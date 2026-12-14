@@ -496,16 +496,17 @@ export class AppStore extends DurableObject<Env> {
   /**
    * The OAuth client `owner` gave this app on this host for host-owned sign-in (oauth-signin.ts), under the config name
    * its definition gives the client id (`name`, "GOOGLE_CLIENT_ID"): { id, secret? }, sealed as the secrets are, bound to
-   * this store, the person and the name. Undefined when none was given.
+   * this store, the person and the name, with the token URL and authorize origin it was given for. Undefined when none
+   * was given.
    */
-  async oauthConfig(owner: string, name: string): Promise<{ id: string; secret?: string } | undefined> {
+  async oauthConfig(owner: string, name: string): Promise<{ id: string; secret?: string; token: string; authorize: string } | undefined> {
     const row = this.ctx.storage.kv.get<{ iv: string; ct: string }>(this.#oauthKey(owner, name));
     if (!row) return undefined;
-    return JSON.parse(await openKey(await keysKey(this.env.APPOS_AI_KEYS_SECRET), this.#oauthKey(owner, name), row)) as { id: string; secret?: string };
+    return JSON.parse(await openKey(await keysKey(this.env.APPOS_AI_KEYS_SECRET), this.#oauthKey(owner, name), row)) as { id: string; secret?: string; token: string; authorize: string };
   }
 
   /** Keeps (or, with null, forgets) the OAuth client `owner` gives this app under `name`. */
-  async setOauthConfig(owner: string, name: string, client: { id: string; secret?: string } | null): Promise<void> {
+  async setOauthConfig(owner: string, name: string, client: { id: string; secret?: string; token: string; authorize: string } | null): Promise<void> {
     const key = this.#oauthKey(owner, name);
     if (!client) {
       this.ctx.storage.kv.delete(key);

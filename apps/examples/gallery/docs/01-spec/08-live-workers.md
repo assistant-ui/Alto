@@ -52,7 +52,7 @@ const mine = await appos.liveWorkers.list(); // [{ id, name, role, url, home? }]
 
 ## Hosts
 
-A host is a backend the shell is signed in to. The shell holds one account per host; Manage accounts (in the avatar's menu) lists them, adds them and signs out of them. The user picks the default one, where new LiveWorkers go.
+A host is a backend the shell is signed in to. The shell holds one account per host; Manage accounts (in appOS's menu) lists them, adds them and signs out of them. The user picks the default one, where new LiveWorkers go.
 
 - **cloud**: the appOS Cloud, signed in to with an assistant-ui account (Add account → appOS Cloud). Each LiveWorker is a Durable Object with its own SQLite ([Cloud backends](04-cloud.md)). The default until the user picks another.
 - **Any other host**, like nomOS on a Mac at `home.example.com`. Its name in ids is its URL's host. Its LiveWorkers are the user's alone there and never touch the cloud.

@@ -29,12 +29,7 @@ Apps without `appos.build` still work. Their `version` must then be one to four 
 
 ## Say where updates are
 
-`appos.update` is the app's feed: the `updates.json` that lists its builds.
-
-- The URL is inside the signed bundle, so nobody else can change it. A newer signed build can move it.
-- It must be `https` on port 443, on a public host: no IP addresses, `localhost`, `.local` or other special-use names.
-
-To let share links find the feed, list it in the DID document too:
+The app's feed is the `updates.json` that lists its builds. For a `did:web` or `did:plc` app, list it in the DID document. Every copy follows the feed named there, and share links find the app by it:
 
 ```json
 "service": [{
@@ -43,6 +38,10 @@ To let share links find the feed, list it in the DID document too:
   "serviceEndpoint": "https://simonfarshid.com/apps/todo/updates.json"
 }]
 ```
+
+- The DID document is the publisher's say now: appOS reads it again with every identity check (every 10 minutes while the app runs), so moving the feed there moves every copy. When it differs from `appos.update`, the DID's wins.
+- `appos.update` in the manifest is the feed for a `did:key` app, which has no DID document, and the fallback when the document names none. The URL is inside the signed bundle, so nobody else can change it. `appos publish` warns when the two differ.
+- Either way it must be `https` on port 443, on a public host: no IP addresses, `localhost`, `.local` or other special-use names. A custom feed or channel picked in App info still comes first, and every build a feed lists is checked against the DID's keys.
 
 ## A minimum build
 
@@ -85,7 +84,7 @@ A channel is another feed. List them in `appos.channels`:
 }
 ```
 
-- `appos.update` is the `stable` channel. Channel names are lowercase, like `beta` or `dev`.
+- The app's feed (the DID document's, else `appos.update`) is the `stable` channel. Channel names are lowercase, like `beta` or `dev`.
 - In App info, "Channel" lists the app's channels and "Custom feed URL…" for development. A custom feed follows the same URL rules.
 - Every channel gets the same checks: the DID's keys, pinned keys, the app's origin, a higher build.
 - Builds only go up. Moving from beta back to stable keeps the beta build until stable has a higher one.
@@ -166,4 +165,4 @@ If a check or an update fails, the installed build keeps running and its data st
 
 ## Apps without an update URL
 
-Apps made on this device, dev apps, and apps with no `appos.update` aren't checked. They update when you install or push them again.
+Apps made on this device, dev apps, and apps with no feed (none in their DID document, no `appos.update`) aren't checked. They update when you install or push them again.

@@ -46,7 +46,7 @@ import { providerOf } from "./providers";
 import { type DriveFile } from "./drive";
 import { addressPath } from "../dashboard/src/lib/address";
 import { appSealKey } from "./seal-key";
-import { OAUTH_FLOW_MS, clientInput, errorCode, fileRef, keepFlow, newNonce, oauthDefinition, redirectUriFor, startFlow, takeFlow, type Flow } from "./oauth-signin";
+import { OAUTH_FLOW_MS, clientInput, errorCode, fileRef, keepFlow, keptClient, networkRefusal, newNonce, oauthDefinition, redirectUriFor, startFlow, takeFlow, type Flow, type KeptClient } from "./oauth-signin";
 import { SIG_PARAM, canonicalPath, signPath, signedUrlLifetime } from "./signed-url";
 import { drop, endable, isLongLived } from "./streams";
 import { cleanImage, cleanName } from "./token";
@@ -102,19 +102,20 @@ const SECRETS_RECHECK_MS = 60_000;
 const SECRETS_RETRY_MAX_MS = 60 * 60_000;
 
 /**
- * The feeds a build trusts: its own appos.update and its DID document's
- * AppOSUpdates entries. `strict`: a DID document that can't be read throws
- * (the caller tries again later) instead of counting as no feed.
+ * The feeds a build follows: its DID document's AppOSUpdates entries, the publisher's say now (identity.ts
+ * followedFeed), else its own appos.update (a did:key app, or a document that names none). `strict`: a DID document
+ * that can't be read throws (the caller tries again later) instead of counting as no feed.
  */
 async function trustedFeeds(env: Env, exports: any, record: Deployed, strict = false): Promise<string[]> {
-  const feeds = record.update ? [record.update] : [];
   const did = parseDid(record.did);
   if (did && did.method !== "key") {
     const res = await didFetcher(env, exports)(`/__appos/did?id=${encodeURIComponent(did.id)}`);
-    if (res.ok) feeds.push(...updateFeedsFromDidDocument(await res.json(), did.id));
-    else if (strict) throw new Error(`the DID document of ${did.id} answered ${res.status}`);
+    if (res.ok) {
+      const feeds = updateFeedsFromDidDocument(await res.json(), did.id);
+      if (feeds.length) return feeds;
+    } else if (strict) throw new Error(`the DID document of ${did.id} answered ${res.status}`);
   }
-  return [...new Set(feeds)];
+  return record.update ? [record.update] : [];
 }
 
 /** A feed's bundle that isn't what the feed says (unsigned, another build, another hash): not tried again. */
@@ -2278,6 +2279,8 @@ export class AppRunner extends DurableObject<Env> {
     if (body === undefined) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
     const def = oauthDefinition(body?.client);
     if (typeof def === "string") return fail("bad-client", def, 400);
+    const refused = networkRefusal(def, this.#running()?.network);
+    if (refused) return fail("bad-client", refused, 400);
     const op = body?.op;
     if (op !== "state" && !(isOwner && !call.via && !call.agent)) return fail("owner-only", "Only the file's owner, in the app, signs it in.", 403);
     const host = shellOrigins(this.env)[0] ?? "";
@@ -2293,7 +2296,8 @@ export class AppRunner extends DurableObject<Env> {
       case "set-client": {
         const client = clientInput(def, body?.input);
         if (typeof client === "string") return fail("bad-request", client, 400);
-        await store.setOauthConfig(meta.owner, def.clientId, client);
+        // Bound to this token URL and authorize origin: the runtime gives it to no other.
+        await store.setOauthConfig(meta.owner, def.clientId, keptClient(def, client));
         log("oauth-client", { app: meta.app, set: true });
         return state();
       }
@@ -2352,8 +2356,11 @@ export class AppRunner extends DurableObject<Env> {
     return { outcome, ...(taken.flow.back ? { back: taken.flow.back } : {}) };
   }
 
-  /** env.appos.oauth(): the client the file's owner gave this app on this host under the config name `name`. */
-  async platformOauthClient(name: unknown): Promise<{ id: string; secret?: string } | undefined> {
+  /**
+   * env.appos.oauth(): the client the file's owner gave this app on this host under the config name `name`, with the
+   * token URL and authorize origin it was given for (the runtime uses it for those only).
+   */
+  async platformOauthClient(name: unknown): Promise<KeptClient | undefined> {
     this.#budget.charge();
     const meta = this.#meta()!;
     return typeof name === "string" ? this.#store(meta.app).oauthConfig(meta.owner, name) : undefined;

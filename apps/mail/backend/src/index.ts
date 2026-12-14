@@ -17,6 +17,7 @@
 // logs mail.
 import { DurableObject } from "cloudflare:workers";
 import { GoogleAccount, type OAuthHost } from "../../../shared/google/account";
+import { retireRelaySignIn } from "../../../shared/google/legacy";
 import { Vault } from "../../../shared/google/vault";
 import { GMAIL, GoogleSource } from "./google";
 import { MailError, type MailFolder, type MailList, type MailMessage, type MailSource } from "./types";
@@ -122,8 +123,12 @@ export class Mail extends DurableObject {
 
   // ---- The page (RPC)
 
+  /** The sign-in Mail kept itself before the host's: revoked and deleted once (shared/google/legacy.ts). */
+  #retired = false;
+
   async status(): Promise<Status> {
     this.#person();
+    if (!this.#retired) this.#retired = await retireRelaySignIn(this.ctx.storage.sql, await this.#openVault()).catch(() => false);
     const source = await this.#source();
     let accounts: Status["accounts"];
     try {

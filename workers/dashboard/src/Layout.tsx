@@ -10,7 +10,6 @@ import { DbatBroker } from "./lib/dbat";
 import { closeTab, getTabs, lastUsedTab, openTab, reorderTabs, useIsAwake, useTabInfo, useTabs } from "./lib/tabs";
 import { closeSide, isWide, openFromApp, pruneSide, setMain, sideId, useWindows } from "./lib/windows";
 import { HomeTab } from "./components/HomeTab";
-import { AccountMenu } from "./components/AccountMenu";
 import { OPEN_HISTORY, OPEN_LIVE_FILE, OPEN_SETTINGS, OPEN_SHARE } from "./lib/sandbox";
 import { anyPrompt, onAnyPrompt } from "./lib/prompt-kinds";
 import { currentPick, onPicks } from "./lib/picker";
@@ -111,7 +110,6 @@ export function Layout() {
       <header className="header">
         <HomeTab />
         <AppTabs />
-        <AccountMenu />
       </header>
       <main className={`main${inApp ? " in-app" : ""}`}>
         {/* A page that fails (a lazy page whose download failed) stops alone: the open apps beside it stay. Going elsewhere clears it. */}

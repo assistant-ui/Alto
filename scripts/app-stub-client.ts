@@ -41,7 +41,9 @@ appos.dbat.fetch = toStub("direct");
 appos.liveFile = async () => file;
 appos.files.open = (async () => ({ ids: [file.actor ?? file.id] })) as typeof appos.files.open;
 // The stub's LiveWorker takes the page's requests as its owner (app-stub.mjs), so the page holds that role, as open() says.
-appos.liveWorkers.open = async (id) => Object.assign(new LiveWorker(id), { roles: ["owner" as const] });
+// ?role=editor (or viewer) has the page see itself so instead: a file someone else shared with the person.
+const role = new URLSearchParams(location.search).get("role");
+appos.liveWorkers.open = async (id) => Object.assign(new LiveWorker(id), { roles: [role === "editor" || role === "viewer" ? role : ("owner" as const)] });
 appos.markSpace = async () => 0;
 // Signed in, a local file moves to the stub's LiveWorker under its own id (appos.moveLiveFile); ?signedout keeps it here.
 const signedOut = new URLSearchParams(location.search).has("signedout");

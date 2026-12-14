@@ -400,6 +400,8 @@ interface PublisherKeys {
   reached: boolean;
   /** The document's build floor (buildFloorFromDidDocument), from the same read. */
   floor?: number;
+  /** The document's update feeds (updateFeedsFromDidDocument), from the same read. */
+  feeds?: string[];
 }
 
 /**
@@ -416,7 +418,8 @@ export async function allowedKeys(identity: AppIdentity, fetcher: (url: string) 
     if (!res.ok) return { keys: [], reached: true };
     const doc = await res.json();
     const floor = buildFloorFromDidDocument(doc, identity.id);
-    return { keys: keysFromDidDocument(doc, identity.id), reached: true, ...(floor !== undefined ? { floor } : {}) };
+    const feeds = updateFeedsFromDidDocument(doc, identity.id);
+    return { keys: keysFromDidDocument(doc, identity.id), reached: true, ...(floor !== undefined ? { floor } : {}), ...(feeds.length ? { feeds } : {}) };
   } catch {
     return { keys: [], reached: false };
   }
@@ -442,6 +445,20 @@ export interface VerifiedIdentity {
    * the publisher's sets it: asTrust drops it, so a parent's Trust never carries one in.
    */
   floor?: number;
+  /**
+   * The update feeds the DID document lists (updateFeedsFromDidDocument) as read at verifiedAt: the first is the feed
+   * every copy follows (followedFeed). Only a read of the publisher's sets them; asTrust drops them.
+   */
+  feeds?: string[];
+}
+
+/**
+ * The feed a copy of an app follows as its stable channel: its DID document's (the publisher's say now, re-read with
+ * every identity check), else the bundle's own appos.update (a did:key app, which has no document, or a document that
+ * names none). `identity` must be the app's own, from a read of the publisher (the shell's, never a page's word).
+ */
+export function followedFeed(did: string, identity: Pick<VerifiedIdentity, "id" | "feeds"> | undefined, bundleFeed: string | undefined): string | undefined {
+  return (identity?.id === did ? identity.feeds?.[0] : undefined) ?? bundleFeed;
 }
 
 /** How long a read of an app's DID holds before it is read again: an open's (sandbox-frame.ts), the sandbox's service worker's. */
@@ -558,7 +575,7 @@ export async function checkIdentity(
   const found = await allowedKeys(did, fetcher);
   // An outage, not a removed key: nothing is decided without the publisher.
   if (!found.reached) throw new PublisherUnavailableError(id);
-  const { keys, floor } = found;
+  const { keys, floor, feeds } = found;
   if (!signers.some((s) => keys.includes(s))) {
     throw new IdentityError(
       did.method === "key"
@@ -598,6 +615,7 @@ export async function checkIdentity(
     keysChanged,
     verifiedAt: now,
     ...(floor !== undefined ? { floor } : {}),
+    ...(feeds ? { feeds } : {}),
   };
 }
 

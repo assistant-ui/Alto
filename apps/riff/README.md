@@ -1,8 +1,12 @@
 # Riff
 
 `apps/riff` is Riff (live conversation map) as an appOS app: each recording
-is a local file, Riff's engine runs in the page, AI and voice come from the
-shell. It builds with `apps/static-app.vite.ts` and `pnpm app publish riff`
+is a file, kept in its LiveWorker on the person's host (`backend/index.ts`,
+appos.actors.Recording: the state in parts, the words to listen for), Riff's
+engine runs in the page, AI and voice come from the shell. Signed out, a
+recording lives on this device in the page's IndexedDB, only a cache (Safari
+wipes it at every quit), and moves to the person's host the next time it opens
+signed in. It builds with `apps/static-app.vite.ts` and `pnpm app publish riff`
 signs a release (its did:key, `~/.config/appos/keys/appos-riff.pem`) and
 uploads it to the App Store, like the other store apps. Store installs update
 from `https://appos.assistant-ui.workers.dev/apps/riff/updates.json` (members

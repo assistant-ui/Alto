@@ -23,9 +23,9 @@
 // The host's routes, from the person's browser, signed in to the host:
 //   GET /dbcr/<DID>/start?flow=…[&redirect_uri&state: the shell's way back]   sets the flow cookie, 302 to the provider
 //   GET /dbcr/<DID>/callback?code&state (or ?error&state)                     the code to the file's runtime, 302 back to the shell
-import { parseDid } from "../dashboard/src/lib/swbn/identity";
-import { parseLiveWorkerId } from "../dashboard/src/lib/live-workers/model";
-import { loopback } from "../dashboard/src/lib/web-origin";
+import { parseDid } from "../dashboard/src/lib/swbn/identity.ts";
+import { parseLiveWorkerId } from "../dashboard/src/lib/live-workers/model.ts";
+import { loopback } from "../dashboard/src/lib/web-origin.ts";
 
 /** How long a sign-in waits for its code, from its start. */
 export const OAUTH_FLOW_MS = 10 * 60_000;
@@ -84,6 +84,36 @@ export function oauthDefinition(raw: unknown): OAuthDefinition | string {
     }
   }
   return { authorize, token, ...(revoke ? { revoke } : {}), scopes: scopes as string[], params, clientId: d.clientId, ...(typeof d.clientSecret === "string" ? { clientSecret: d.clientSecret } : {}) };
+}
+
+/**
+ * Why the app may not use this definition here, or undefined: its token and revoke URLs (which get the code, the
+ * client's secret and the tokens) must be https on a host the running build lists in appos.network ("public": any).
+ */
+export function networkRefusal(def: OAuthDefinition, network: "public" | readonly string[] | undefined): string | undefined {
+  for (const raw of [def.token, ...(def.revoke ? [def.revoke] : [])]) {
+    const u = new URL(raw);
+    if (u.protocol !== "https:" || u.port !== "") return `${u.host} isn't https: a client's token and revoke URLs are.`;
+    if (network !== "public" && !(network ?? []).includes(u.hostname)) return `${u.hostname} is not in this app's appos.network: list it to sign in there.`;
+  }
+  return undefined;
+}
+
+/** A client the owner gave, as the host keeps it: bound to the token URL and the authorize origin it was given for. */
+export interface KeptClient {
+  id: string;
+  secret?: string;
+  token: string;
+  authorize: string;
+}
+
+/** The client the owner gives for `def`, bound to its token URL and authorize origin. */
+export const keptClient = (def: OAuthDefinition, client: { id: string; secret?: string }): KeptClient => ({ ...client, token: def.token, authorize: new URL(def.authorize).origin });
+
+/** The kept client, only for a definition with the token URL and authorize origin it was given for. */
+export function clientFor(def: OAuthDefinition, kept: KeptClient | undefined): { id: string; secret?: string } | undefined {
+  if (!kept || kept.token !== def.token || kept.authorize !== new URL(def.authorize).origin) return undefined;
+  return { id: kept.id, ...(kept.secret !== undefined ? { secret: kept.secret } : {}) };
 }
 
 /** A client the owner gives: shape only (no provider's format), and a secret exactly when the definition names one. */

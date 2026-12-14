@@ -82,6 +82,7 @@ export function rolesOf(g: Grants, user: string): Role[] {
   return r ? [r] : [];
 }
 
+// Plain fields, no parameter properties: Node runs this file as it is (workers/cloud/oauth-signin.test.ts).
 export class GrantError extends Error {
   readonly code: string;
   readonly status: number;

@@ -23,7 +23,7 @@
 // It listens on the app's dev port, or the next free one, and prints the page's URL. The LiveWorker's env is the app's
 // apps/<app>/.env, if it has one (git ignores it): the secrets `appos secrets` gives it in the cloud, Calendar's
 // GOOGLE_* for a fake Google, say. A check script can import startStub(app, { env }) instead, which
-// answers { url, close }.
+// answers { url, close }, and `storage`, the LiveWorker's ctx.storage, for an app that has one.
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseEnv } from "node:util";
@@ -115,6 +115,8 @@ export async function startStub(app, { env = {} } = {}) {
     const { op, client, input } = JSON.parse(body.toString("utf8") || "{}");
     const def = oauth.oauthDefinition(client);
     if (typeof def === "string") return sendJson(res, 400, { error: "bad-client", message: def });
+    const refused = oauth.networkRefusal(def, manifest.appos.network);
+    if (refused) return sendJson(res, 400, { error: "bad-client", message: refused });
     const redirectUri = oauth.redirectUriFor(url, manifest.appos.did);
     const state = async () => {
       const r = await worker.__apposOAuth("state", def, {});
@@ -124,7 +126,7 @@ export async function startStub(app, { env = {} } = {}) {
     if (op === "set-client") {
       const c = oauth.clientInput(def, input);
       if (typeof c === "string") return sendJson(res, 400, { error: "bad-request", message: c });
-      oauthClients.set(def.clientId, c);
+      oauthClients.set(def.clientId, oauth.keptClient(def, c));
       return state();
     }
     if (op === "forget-client" || op === "sign-out") {
@@ -201,7 +203,8 @@ export async function startStub(app, { env = {} } = {}) {
   oauth = await server.ssrLoadModule(join(repo, "workers/cloud/oauth-signin.ts"));
   modules = backendModules(`export * from ${JSON.stringify(entry)};`, [className]);
   const LiveWorker = (await server.ssrLoadModule("virtual:app-stub"))[className];
-  worker = new LiveWorker({ storage: durableStorage(new DatabaseSync(":memory:")) }, { ...env });
+  const storage = durableStorage(new DatabaseSync(":memory:"));
+  worker = new LiveWorker({ storage }, { ...env });
 
   await server.listen();
   url = `http://127.0.0.1:${server.httpServer.address().port}`;
@@ -231,7 +234,7 @@ export async function startStub(app, { env = {} } = {}) {
     blobList: async (options) => blobs.list(options ?? {}),
   };
   worker.__apposAttach(platform, { app: manifest.appos.did, owner: OWNER, version: "0", instance: { className, name: "stub", owner: OWNER }, origins: [url] });
-  return { url, close: () => server.close() };
+  return { url, storage, close: () => server.close() };
 }
 
 if (import.meta.main) {

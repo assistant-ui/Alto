@@ -142,86 +142,35 @@ body {
   font-size: 12px;
 }
 
-/* The avatar, last in the header (src/components/AccountMenu.tsx), and its menu. */
-.account-menu {
-  flex: none;
-  margin-left: auto;
-  padding-left: 8px;
+.home-account {
+  padding: 8px 10px 0;
 }
 
-.account-menu-button {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  cursor: pointer;
+.home-account hr {
+  margin: 8px -6px 4px;
 }
 
-.account-menu-button:hover .avatar,
-.account-menu-button[aria-expanded="true"] .avatar {
-  box-shadow: 0 0 0 2px var(--subtle);
-}
-
-.account-menu-button:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--muted);
-}
-
-.account-menu-button .avatar {
-  width: 28px;
-  height: 28px;
-  font-size: 12px;
-  border: 1px solid var(--border);
-}
-
-.avatar-blank {
-  color: var(--muted);
-}
-
-.account-menu-list {
-  z-index: 30;
-  width: min(300px, calc(100vw - 24px));
-}
-
-.account-menu-empty {
-  margin: 0;
-  padding: 8px 10px 4px;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.account-menu-accounts {
-  list-style: none;
-  margin: 0;
-  padding: 4px 0;
-}
-
-.account-menu-accounts li {
+/* Manage accounts, first in appOS's menu: the accounts' faces and a summary. */
+.menu button.home-menu-accounts {
+  height: auto;
+  min-height: 44px;
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 6px 10px;
 }
 
-.account-menu-accounts li > span {
+.home-menu-accounts-text {
   display: grid;
   min-width: 0;
 }
 
-.account-menu-accounts small {
+.home-menu-accounts-text small {
   color: var(--muted);
   font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.account-menu-notes {
-  padding: 4px 10px;
 }
 
 .avatar-stack {
@@ -1984,8 +1933,8 @@ button.ghost.danger:hover {
   vertical-align: -2px;
 }
 
-/* --- The notifications, in the avatar's menu */
-.account-menu-notes p {
+/* --- The account, in appOS's menu */
+.home-account p {
   margin: 0 0 6px;
 }
 .account-name {

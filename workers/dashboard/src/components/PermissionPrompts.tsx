@@ -444,9 +444,9 @@ function InstallDialog({ prompt }: { prompt: InstallPrompt }) {
 }
 
 /**
- * "Mail wants to sign you in": an app sends the tab to its file's host to sign in to a provider (liveWorker.oauth's
- * signIn), with the file the sign-in is for, on its host. The shell never sees which provider: the host's page goes on
- * there. Continue's click takes the tab there; Escape or Cancel: it stays.
+ * "Mail wants to sign you in with Google": an app sends the tab to its relay to sign in (appos.signInRedirect). The host
+ * the tab goes to shows under it, and the file the sign-in is for, on its host. A provider the shell couldn't check (signInWith) isn't named: "Mail wants to open a
+ * sign-in page", with the host in a box of its own. Continue's click takes the tab there; Escape or Cancel: it stays.
  */
 function LeaveDialog({ prompt }: { prompt: LeavePrompt }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -466,7 +466,7 @@ function LeaveDialog({ prompt }: { prompt: LeavePrompt }) {
       <div className="app-info-head">
         <AppIcon name={prompt.appName} icon={prompt.icon} appKey={prompt.appKey} />
         <h2 id="leave-title">
-          {`${prompt.appName} wants to sign you in`}
+          {prompt.provider ? `${prompt.appName} wants to sign you in with ${prompt.provider}` : prompt.viaHost ? `${prompt.appName} wants to sign you in` : `${prompt.appName} wants to open a sign-in page`}
         </h2>
       </div>
       {prompt.file && (
@@ -474,7 +474,16 @@ function LeaveDialog({ prompt }: { prompt: LeavePrompt }) {
           It is for {prompt.file.name} on {prompt.file.host}.
         </p>
       )}
-      <p className="notice">This tab goes to the sign-in page {prompt.appName} uses, and comes back to appOS after.</p>
+      {prompt.viaHost ? (
+        <p className="notice">This tab goes to the sign-in page {prompt.appName} uses, and comes back to appOS after.</p>
+      ) : prompt.provider ? (
+        <p className="notice">This tab goes to {prompt.host} and comes back to appOS after.</p>
+      ) : (
+        <>
+          <p className="notice">This tab goes to this site, and comes back to appOS after:</p>
+          <code className="install-address">{prompt.host}</code>
+        </>
+      )}
       <div className="app-info-actions permission-actions">
         <button type="button" className="ghost" autoFocus onClick={() => answer(false)}>
           Cancel

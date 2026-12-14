@@ -45,7 +45,7 @@ import { appHash, appManifest, isHosted, readHosted, saveHosted, servedFrom, sto
 import { addedHosts, hostsText } from "./swbn/network";
 import { askNetworkUpdate } from "./network-question";
 import { shownName } from "./shown-name";
-import { asTrust, PublisherUnavailableError } from "./swbn/identity";
+import { asTrust, followedFeed, PublisherUnavailableError } from "./swbn/identity";
 import { bundleHash, identitySummary, type VerifiedBundle } from "./swbn/verify";
 import { sha256Hex, sha512Hex } from "./swbn/digest";
 import { confirmTrust, hiddenBootFrame } from "./sandbox-frame";
@@ -99,7 +99,14 @@ export function updateMode(app: Pick<AppSummary, "updates">): UpdateMode {
   return app.updates?.mode ?? "auto";
 }
 
-type FeedFields = Pick<AppSummary, "updateUrl" | "channels" | "updates">;
+type FeedFields = Pick<AppSummary, "updateUrl" | "channels" | "updates" | "bundleId" | "trust" | "followsUrl">;
+
+/**
+ * The app's stable feed: its DID document's AppOSUpdates entry, as this shell last read it (its identity check, every
+ * KEYS_RECHECK_MS while the app runs), else the bundle's appos.update (identity.ts followedFeed). An app opened by URL
+ * follows the URL, not a feed.
+ */
+const withStable = (app: FeedFields) => ({ ...app, updateUrl: app.followsUrl ? undefined : followedFeed(app.bundleId, app.trust?.identity, app.updateUrl) });
 
 /** The channel App info shows: "custom", a manifest channel, or "stable". */
 export function currentChannel(app: FeedFields): string {
@@ -108,19 +115,20 @@ export function currentChannel(app: FeedFields): string {
   return c && app.channels?.[c] ? c : DEFAULT_CHANNEL;
 }
 
-/** The feed this device follows for the app: a custom URL, its channel's, or appos.update. */
+/** The feed this device follows for the app: a custom URL, its channel's, or the stable one (withStable). */
 export function feedUrl(app: FeedFields): string | undefined {
   if (app.updates?.customFeed) return app.updates.customFeed;
-  return channelFeed(app, currentChannel(app));
+  return channelFeed(withStable(app), currentChannel(app));
 }
 
 /**
- * The channels App info offers: "stable" (appos.update) if the app has one,
+ * The channels App info offers: "stable" (withStable: the DID's feed, else appos.update) if the app has one,
  * then the manifest's channels this dashboard may fetch.
  */
-export function channelOptions(app: Pick<AppSummary, "updateUrl" | "channels">): { name: string; url: string }[] {
+export function channelOptions(app: FeedFields): { name: string; url: string }[] {
   const out: { name: string; url: string }[] = [];
-  if (app.updateUrl) out.push({ name: DEFAULT_CHANNEL, url: app.updateUrl });
+  const stable = withStable(app).updateUrl;
+  if (stable) out.push({ name: DEFAULT_CHANNEL, url: stable });
   for (const [name, url] of Object.entries(app.channels ?? {})) {
     if (typeof checkUpdateUrl(url, DEV_ORIGINS) !== "string") out.push({ name, url });
   }

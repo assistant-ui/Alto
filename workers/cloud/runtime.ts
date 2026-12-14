@@ -128,6 +128,8 @@ function makeOAuth(state, later) {
     if (typeof id === "string" && id && (!def.clientSecret || (typeof secret === "string" && secret))) return { id, ...(def.clientSecret ? { secret } : {}), own: false };
     const mine = await later((p) => (typeof p.oauthClient === "function" ? p.oauthClient(def.clientId) : undefined));
     if (!mine || typeof mine.id !== "string" || (def.clientSecret && typeof mine.secret !== "string")) return undefined;
+    // Only for the token URL and authorize origin the owner gave it for: its secret goes to no other.
+    if (mine.token !== def.token || mine.authorize !== new URL(def.authorize).origin) return undefined;
     return { id: mine.id, ...(def.clientSecret ? { secret: mine.secret } : {}), own: true };
   };
   // The sign-in, when it is this client's, at this token URL, with every scope def asks for.

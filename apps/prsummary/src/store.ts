@@ -85,11 +85,16 @@ function fileStore(worker: LiveWorker): Store {
   };
 }
 
-/** What this browser kept from before the file moved to a host goes into it (oldest first), then leaves here. */
+/**
+ * What this browser kept from before the file moved to a host goes into it (oldest first), then leaves here, once the
+ * file lists every one (or a newer summary of its PR). A put is the same however often it runs.
+ */
 async function moveIn(store: Store) {
   const list = kept();
-  for (const s of [...list].reverse()) await store.put(s);
-  if (list.length) localStorage.removeItem(SUMMARIES);
+  let inFile: Saved[] = [];
+  for (const s of [...list].reverse()) inFile = await store.put(s);
+  if (list.length && list.every((s) => inFile.some((f) => f.key === s.key || (sameRef(f.ref, s.ref) && (f.read ?? f.at) >= (s.read ?? s.at)))))
+    localStorage.removeItem(SUMMARIES);
   const token = localStorage.getItem(TOKEN);
   if (token) {
     if (!(await store.token())) await store.setToken(token);
@@ -109,7 +114,11 @@ export async function openStore(): Promise<Store> {
   }
   const actor = file?.actor ?? (file?.kind === "local" ? (await appos.moveLiveFile().catch(() => null))?.actor : undefined);
   if (!actor) return browserStore();
-  const store = fileStore(await appos.liveWorkers.open(actor));
-  await moveIn(store).catch((e: unknown) => console.error("[prsummary] couldn't move this browser's summaries into the file; they stay here:", e));
+  const worker = await appos.liveWorkers.open(actor);
+  const store = fileStore(worker);
+  // Only into the person's own file, never one shared with them. Each summary stays here until the file has it, so a
+  // move cut short finishes on the next open; one done leaves nothing here to move again.
+  if (worker.roles.includes("owner"))
+    await moveIn(store).catch((e: unknown) => console.error("[prsummary] couldn't move this browser's summaries into the file; they stay here:", e));
   return store;
 }

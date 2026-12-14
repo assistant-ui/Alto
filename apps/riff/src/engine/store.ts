@@ -1,19 +1,25 @@
 // One recording = one appOS live file. Its whole state (transcript, map,
-// agent runs) is one record in this origin's IndexedDB, keyed by the
-// live file's id. The Session (session.ts) runs here in the page: it mutates the state in place, so the state sits
+// agent runs) is kept in the file's LiveWorker on the person's host (backend/index.ts), or, for a file on this device
+// (signed out), as one record in this origin's IndexedDB, keyed by the live file's id. That storage is only a cache
+// (Safari wipes it at every quit): a file on this device moves to the person's host as soon as one takes it, and its
+// record moves into the file (openFile). The Session (session.ts) runs here in the page: it mutates the state in place, so the state sits
 // behind a proxy that marks it dirty; the page re-renders from snapshots,
 // and the record is saved a moment after each change.
 //
 // One tab runs a recording: it holds the recording's Web Lock, runs the updater and saves. Another tab of the same
 // recording shows it read-only, follows the running tab's saves, and takes over once that tab closes.
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { appos, CloudError } from "@assistant-ui/appos";
+import { appos, CloudError, type LiveFile, type LiveWorker } from "@assistant-ui/appos";
 import type { SessionState } from "@shared/protocol";
 import { restoreSessionState, Session } from "./session.ts";
 
 const DB = "riff";
 const STORE = "recordings";
 const SAVE_MS = 500;
+/** A file on a host is saved less often: each save goes over the network. */
+const HOST_SAVE_MS = 2000;
+/** The most text one write to the file carries (its LiveWorker takes a state in parts). */
+const PART_CHARS = 700_000;
 const RENDER_MS = 50;
 
 type RecordingRecord = { id: string; createdAt: number; state: SessionState };
@@ -49,6 +55,77 @@ function run<T>(d: IDBDatabase, mode: IDBTransactionMode, fn: (s: IDBObjectStore
 function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   return opened ? run(opened, mode, fn) : db().then((d) => run(d, mode, fn));
 }
+
+/** Where a recording's record is kept: this origin's IndexedDB, or its file's LiveWorker. */
+interface Kept {
+  load(): Promise<RecordingRecord | undefined>;
+  save(rec: RecordingRecord): Promise<void>;
+}
+
+function deviceKept(id: string): Kept {
+  return {
+    load: async () => (await tx("readonly", (s) => s.get(id))) as RecordingRecord | undefined,
+    save: async (rec) => void (await tx("readwrite", (s) => s.put(rec))),
+  };
+}
+
+/** The file's LiveWorker: the state as JSON, written in parts that become the state together. One save at a time. */
+function fileKept(id: string, worker: LiveWorker): Kept {
+  let last = "";
+  let saving = Promise.resolve();
+  return {
+    async load() {
+      // A save that lands between reading the revision and its parts answers null: read again.
+      for (let tries = 0; tries < 5; tries++) {
+        const head = await worker.call<{ rev: number; parts: number; createdAt?: number }>("read");
+        if (!head.parts) return undefined;
+        const parts = await Promise.all(Array.from({ length: head.parts }, (_, i) => worker.call<string | null>("part", i, head.rev)));
+        if (parts.some((p) => p === null)) continue;
+        last = parts.join("");
+        return { id, createdAt: head.createdAt ?? Date.now(), state: JSON.parse(last) as SessionState };
+      }
+      throw new Error("The recording kept changing while it was read.");
+    },
+    save(rec) {
+      const run = async () => {
+        const text = JSON.stringify(rec.state);
+        if (text === last) return;
+        const version = crypto.randomUUID();
+        const n = Math.max(1, Math.ceil(text.length / PART_CHARS));
+        for (let i = 0; i < n; i++) await worker.call("write", version, i, n, text.slice(i * PART_CHARS, (i + 1) * PART_CHARS), rec.createdAt);
+        last = text;
+      };
+      saving = saving.then(run, run);
+      return saving;
+    },
+  };
+}
+
+/**
+ * This frame's file: its live file id, and where its recording is kept. A file on this device moves to the person's
+ * host as soon as one takes it (signed in), and the record this origin kept for it goes into the file, then leaves
+ * here; a file that has a recording already keeps its own, and the record here stays. Signed out, it stays here.
+ */
+let opening: Promise<{ id: string; kept: Kept; worker?: LiveWorker }> | undefined;
+export const openFile = () =>
+  (opening ??= (async () => {
+    const file = await currentFile();
+    const actor = file.actor ?? (file.kind === "local" ? (await appos.moveLiveFile().catch(() => null))?.actor : undefined);
+    if (!actor) return { id: file.id, kept: deviceKept(file.id) };
+    const worker = await appos.liveWorkers.open(actor);
+    const kept = fileKept(file.id, worker);
+    const here = await deviceKept(file.id).load().catch(() => undefined);
+    if (here) {
+      try {
+        if (!(await kept.load())) await kept.save(here);
+        // In the file now (or the file has its own): this device's copy goes only once it's in.
+        if (JSON.stringify((await kept.load())?.state) === JSON.stringify(here.state)) await tx("readwrite", (s) => s.delete(file.id));
+      } catch (e) {
+        console.error("[riff] couldn't move this device's recording into the file; it stays here:", e);
+      }
+    }
+    return { id: file.id, kept, worker };
+  })());
 
 /** Deletes the data of recordings the user deleted in appOS (they share this origin). */
 appos.onLiveFileRemoved(async (ids) => {
@@ -103,6 +180,8 @@ export class Recording {
     readonly createdAt: number,
     restored: SessionState | undefined,
     readonly readOnly = false,
+    private readonly kept: Kept = deviceKept(id),
+    private readonly saveMs = SAVE_MS,
   ) {
     const raw = restoreSessionState(restored, readOnly);
     this.snapshot = plain(raw);
@@ -131,13 +210,13 @@ export class Recording {
       this.listeners.forEach((fn) => fn());
     }, RENDER_MS);
     clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => void this.save(), SAVE_MS);
+    this.saveTimer = setTimeout(() => void this.save(), this.saveMs);
   }
 
   async save() {
     clearTimeout(this.saveTimer);
     if (this.readOnly) return;
-    await tx("readwrite", (s) => s.put({ id: this.id, createdAt: this.createdAt, state: plain(this.state) } satisfies RecordingRecord));
+    await this.kept.save({ id: this.id, createdAt: this.createdAt, state: plain(this.state) });
     saves.postMessage(this.id);
   }
 
@@ -154,23 +233,21 @@ export class Recording {
   }
 }
 
-async function readRecord(id: string) {
-  return (await tx("readonly", (s) => s.get(id))) as RecordingRecord | undefined;
+async function openRecording(readOnly: boolean): Promise<Recording> {
+  const { id, kept, worker } = await openFile();
+  const rec = await kept.load();
+  return new Recording(id, rec?.createdAt ?? Date.now(), rec?.state, readOnly, kept, worker ? HOST_SAVE_MS : SAVE_MS);
 }
 
-async function openRecording(id: string, readOnly: boolean): Promise<Recording> {
-  const rec = await readRecord(id);
-  return new Recording(id, rec?.createdAt ?? Date.now(), rec?.state, readOnly);
-}
-
-/** This frame's file: its live file id in appOS, or "dev" when Riff runs on its own (pnpm dev). */
-async function currentFileId(): Promise<string> {
+/** This frame's file in appOS, or "dev" when Riff runs on its own (pnpm dev). */
+async function currentFile(): Promise<Pick<LiveFile, "id"> & Partial<Pick<LiveFile, "kind" | "actor">>> {
+  const of = (file: LiveFile | undefined) => ({ id: file?.id ?? "primary", ...(file && { kind: file.kind }), ...(file?.actor && { actor: file.actor }) });
   try {
-    return (await appos.liveFile())?.id ?? "primary";
+    return of(await appos.liveFile());
   } catch (e) {
-    if (e instanceof CloudError && e.code === "no-shell") return "dev";
+    if (e instanceof CloudError && e.code === "no-shell") return { id: "dev" };
     // A lookup that failed inside appOS is asked again; another failure shows, never another file's recording.
-    return (await appos.liveFile())?.id ?? "primary";
+    return of(await appos.liveFile());
   }
 }
 
@@ -192,25 +269,25 @@ export function useRecording(): Recording | "failed" | undefined {
     };
     const follow = async ({ data }: MessageEvent) => {
       if (!opened?.readOnly || data !== opened.id) return;
-      const saved = await readRecord(opened.id);
+      const saved = await (await openFile()).kept.load();
       if (saved && opened.readOnly) opened.follow(saved.state);
     };
     saves.addEventListener("message", follow);
     // Holds the lock until this frame lets the recording go (or is already gone when the lock comes).
-    const run = async (id: string) => {
+    const run = async () => {
       const held = new Promise<void>((resolve) => (release = resolve));
       if (!live) return;
-      show(await openRecording(id, false));
+      show(await openRecording(false));
       return held;
     };
-    void currentFileId().then(async (id) => {
+    void openFile().then(async ({ id }) => {
       // Without Web Locks (an old browser), every tab runs the recording, as before.
-      if (!navigator.locks) return void run(id);
+      if (!navigator.locks) return void run();
       const name = `riff:${id}`;
-      const first = await navigator.locks.request(name, { ifAvailable: true }, (lock) => (lock ? run(id).then(() => true) : false));
+      const first = await navigator.locks.request(name, { ifAvailable: true }, (lock) => (lock ? run().then(() => true) : false));
       if (first || !live) return;
-      show(await openRecording(id, true));
-      await navigator.locks.request(name, () => (live ? run(id) : undefined));
+      show(await openRecording(true));
+      await navigator.locks.request(name, () => (live ? run() : undefined));
     }).catch((e: unknown) => {
       // Not knowing which file this is (or unable to read it), the page opens none, and writes none, until it asks again.
       console.error("[riff] couldn't open the recording:", e);

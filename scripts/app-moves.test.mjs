@@ -1,0 +1,197 @@
+// node --test scripts/app-moves.test.mjs (Playwright's WebKit: `pnpm exec playwright install webkit` once)
+// An app's frame storage is only a cache: Safari and the iPhone app wipe a cross-site frame's IndexedDB and
+// localStorage at every quit. Each app here keeps its data in its file's LiveWorker, and what an older build kept in
+// the frame moves into the file when the file opens signed in (appos.moveLiveFile). For each: data kept the old way
+// moves in and leaves the frame, and is still there after a quit (a new browser context: the frame's storage gone).
+// The apps run on scripts/app-stub.mjs: ?local=<id> opens a file on this device, ?signedout keeps it there.
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { webkit } from "playwright";
+import { startStub } from "./app-stub.mjs";
+
+let browser;
+before(async () => (browser = await webkit.launch()));
+after(() => browser?.close());
+
+/** Runs `fn` with a page in a fresh context (a browser just started: no frame storage), then closes it. */
+async function inBrowser(fn) {
+  const context = await browser.newContext();
+  try {
+    return await fn(await context.newPage());
+  } finally {
+    await context.close();
+  }
+}
+
+/** One record of an object store in the page's IndexedDB: `put` writes `value` (null deletes), else reads `key`. */
+const idb = (page, db, store, keyPath, key, value) =>
+  page.evaluate(
+    ([db, store, keyPath, key, value]) =>
+      new Promise((resolve, reject) => {
+        const open = indexedDB.open(db, 1);
+        open.onupgradeneeded = () => open.result.createObjectStore(store, { keyPath });
+        open.onsuccess = () => {
+          const t = open.result.transaction(store, value === undefined ? "readonly" : "readwrite");
+          const s = t.objectStore(store);
+          const r = value === undefined ? s.get(key) : value === null ? s.delete(key) : s.put(value);
+          t.oncomplete = () => resolve(value === undefined ? (r.result ?? null) : true);
+          t.onerror = () => reject(t.error);
+        };
+      }),
+    [db, store, keyPath, key, value],
+  );
+
+const rpc = (page, method, ...args) =>
+  page.evaluate(
+    ([method, args]) => fetch("/__appos/actor/stub/_rpc", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ method, args }) }).then((r) => r.json()),
+    [method, args],
+  );
+
+test("Markdown: a document kept on this device moves into its file and survives a quit", async () => {
+  const { url, close } = await startStub("markdown");
+  try {
+    await inBrowser(async (page) => {
+      await page.goto(`${url}/?local=m1&signedout`);
+      await page.locator("textarea").fill("# Old doc\n\nwritten before the move");
+      await page.waitForTimeout(1000);
+      assert.equal((await idb(page, "markdown", "docs", "id", "m1"))?.text, "# Old doc\n\nwritten before the move");
+      await page.goto(`${url}/?local=m1`);
+      await page.locator("article").waitFor();
+      assert.match(await page.locator("article").innerText(), /written before the move/);
+      await page.waitForTimeout(300);
+      assert.equal(await idb(page, "markdown", "docs", "id", "m1"), null);
+    });
+    await inBrowser(async (page) => {
+      await page.goto(`${url}/?local=m1`);
+      await page.locator("article").waitFor();
+      assert.match(await page.locator("article").innerText(), /written before the move/);
+    });
+  } finally {
+    await close();
+  }
+});
+
+/** A Frame node, as the editor makes them. */
+const frameNode = (id, parentId, type, name) => ({
+  id, parentId, index: "a0", name, x: 40, y: 40, width: 200, height: 120, rotation: 0, opacity: 1, visible: true, locked: false,
+  type, fills: [{ color: "#ffffff", opacity: 1 }], strokes: [], cornerRadius: 0,
+  ...(type === "frame" ? { layoutDirection: "none", layoutGap: 8, layoutPadding: 8, clipsContent: true } : {}),
+});
+
+test("Frame: a design kept on this device moves into its file, and a move cut short finishes", async () => {
+  const { url, storage, close } = await startStub("frame");
+  try {
+    const [a, b] = ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"];
+    const doc = { version: 1, nodes: { [b]: frameNode(b, a, "rect", "Moved rect"), [a]: frameNode(a, null, "frame", "Moved frame") }, viewport: { x: 10, y: 20, zoom: 1 } };
+    // A move cut short: the file has the frame already, not the rect.
+    storage.sql.exec(`CREATE TABLE IF NOT EXISTS nodes (id TEXT PRIMARY KEY, json TEXT NOT NULL)`);
+    storage.sql.exec(`INSERT INTO nodes (id, json) VALUES (?, ?)`, a, JSON.stringify(doc.nodes[a]));
+    await inBrowser(async (page) => {
+      await page.goto(`${url}/?local=f1&signedout`);
+      await idb(page, "frame", "docs", "id", "f1", { id: "f1", json: JSON.stringify(doc) });
+      await page.goto(`${url}/?local=f1`);
+      await page.getByText("Moved rect").first().waitFor({ timeout: 15000 });
+      await page.waitForTimeout(500);
+      assert.equal(await idb(page, "frame", "docs", "id", "f1"), null);
+    });
+    assert.deepEqual(storage.sql.exec(`SELECT id FROM nodes ORDER BY id`).toArray().map((r) => r.id), [a, b]);
+    await inBrowser(async (page) => {
+      await page.goto(`${url}/?local=f1`);
+      await page.getByText("Moved rect").first().waitFor({ timeout: 15000 });
+    });
+  } finally {
+    await close();
+  }
+});
+
+test("Brain Dump: dumps kept in the browser move into the person's file; one too long stays", async () => {
+  const { url, close } = await startStub("braindump");
+  const dump = (text, title) => JSON.stringify({ text, outputs: [{ id: 1, kind: "bullets", title, items: ["one"], at: 1 }] });
+  try {
+    await inBrowser(async (page) => {
+      await page.goto(`${url}/?local=b1&signedout`);
+      await page.evaluate(([a, b]) => (localStorage.setItem("braindump:b1", a), localStorage.setItem("braindump", b)), [dump("file dump", "From the file"), dump("no-file dump", "From no file")]);
+      await page.goto(`${url}/?local=b1`);
+      await page.getByText("From no file").first().waitFor({ timeout: 15000 });
+      await page.waitForTimeout(500);
+      assert.equal(await page.locator("textarea").first().inputValue(), "file dump\n\nno-file dump");
+      assert.deepEqual(await page.evaluate(() => [localStorage.getItem("braindump:b1"), localStorage.getItem("braindump")]), [null, null]);
+      // Opened again (a move cut short, run again): nothing is added twice.
+      await page.evaluate((a) => localStorage.setItem("braindump:b1", a), dump("file dump", "From the file"));
+      await page.reload();
+      await page.getByText("From no file").first().waitFor({ timeout: 15000 });
+      await page.waitForTimeout(500);
+      assert.equal(await page.locator("textarea").first().inputValue(), "file dump\n\nno-file dump");
+      // Too long for the file: it stays, and says so.
+      await page.evaluate((t) => localStorage.setItem("braindump", JSON.stringify({ text: t, outputs: [] })), "x".repeat(100_001));
+      await page.reload();
+      await page.getByText("doesn't fit in this file").waitFor({ timeout: 15000 });
+      assert.ok((await page.evaluate(() => localStorage.getItem("braindump")))?.length > 100_000);
+    });
+    await inBrowser(async (page) => {
+      await page.goto(`${url}/`);
+      await page.getByText("From no file").first().waitFor({ timeout: 15000 });
+      assert.equal(await page.locator("textarea").first().inputValue(), "file dump\n\nno-file dump");
+    });
+  } finally {
+    await close();
+  }
+});
+
+const summary = (n) => ({ key: `o/r#${n}@abc`, ref: `o/r#${n}`, title: `PR ${n}`, url: `https://github.com/o/r/pull/${n}`, headSha: "abc", markdown: `# Summary ${n}\n\nbody`, at: n, read: n });
+
+test("PR Summaries: summaries and the token move into the person's own file, the token sealed", async () => {
+  const { url, storage, close } = await startStub("prsummary");
+  const keep = (page) => page.evaluate((list) => (localStorage.setItem("prsummary:summaries", list), localStorage.setItem("prsummary:github-token", "ghp_test_token_123")), JSON.stringify([summary(2), summary(1)]));
+  try {
+    await inBrowser(async (page) => {
+      await page.goto(`${url}/?signedout&local=p1`);
+      await keep(page);
+      // A file someone shared with the person takes nothing from this browser.
+      await page.goto(`${url}/?role=editor`);
+      await page.waitForTimeout(1500);
+      assert.deepEqual((await rpc(page, "list")).result, []);
+      assert.ok(await page.evaluate(() => localStorage.getItem("prsummary:summaries")));
+      await page.goto(`${url}/?local=p1`);
+      await page.getByText("Summary 2").waitFor({ timeout: 15000 });
+      assert.deepEqual(await page.getByText(/^Summary \d$/).allInnerTexts(), ["Summary 2", "Summary 1"]);
+      assert.deepEqual(await page.evaluate(() => [localStorage.getItem("prsummary:summaries"), localStorage.getItem("prsummary:github-token")]), [null, null]);
+    });
+    await inBrowser(async (page) => {
+      await page.goto(`${url}/`);
+      await page.getByText("Summary 2").waitFor({ timeout: 15000 });
+      assert.equal((await rpc(page, "token")).result, "ghp_test_token_123");
+    });
+    const sealed = storage.kv.get("token");
+    assert.match(sealed, /^v1\./);
+    assert.ok(!sealed.includes("ghp_test_token_123"));
+  } finally {
+    await close();
+  }
+});
+
+test("Riff: a recording kept on this device moves into its file", async () => {
+  const { url, close } = await startStub("riff");
+  const state = { subjectsText: '{"subjects":[],"timeline":[]}', transcript: [{ id: "s1", speaker: 0, text: "Words from before the move", start: 0, end: 1000 }], partial: null, runs: [], processed: 1, updaterModel: "claude-haiku-5-5", failing: null };
+  try {
+    await inBrowser(async (page) => {
+      await page.goto(`${url}/?local=r1&signedout`);
+      await idb(page, "riff", "recordings", "id", "r1", { id: "r1", createdAt: 1, state });
+      await page.evaluate(() => localStorage.setItem("riff.vocabulary", JSON.stringify(["Riff", "appOS"])));
+      await page.goto(`${url}/?local=r1`);
+      await page.waitForTimeout(2000);
+      assert.equal(await idb(page, "riff", "recordings", "id", "r1"), null);
+    });
+    await inBrowser(async (page) => {
+      await page.goto(`${url}/`);
+      await page.waitForTimeout(1500);
+      const head = (await rpc(page, "read")).result;
+      assert.equal(head.parts, 1);
+      const saved = JSON.parse((await rpc(page, "part", 0, head.rev)).result);
+      assert.equal(saved.transcript[0].text, "Words from before the move");
+      assert.deepEqual((await rpc(page, "vocabulary")).result, ["Riff", "appOS"]);
+    });
+  } finally {
+    await close();
+  }
+});

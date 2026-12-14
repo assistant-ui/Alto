@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Copies of a `did:web` or `did:plc` app follow the feed its DID document names (the `AppOSUpdates` entry), re-read
+  with every identity check, over the manifest's `appos.update`. `appos.update` is the feed of a `did:key` app, and the
+  fallback when the document names none; `appos publish` warns when the two differ.
 - `appos.dbat.fetch()` shows the same sheets as `backend.fetch` for what the person can act on: Sign in when they're
   signed out of the host, and a file's pending or denied upgrade.
 - Experimental: host-owned sign-in. `liveWorker.oauth(client)` answers where the file's sign-in to a provider stands
@@ -11,8 +14,8 @@
   `https://<host>/dbcr/<app DID>/callback` and on to the file's backend, which redeems it; the backend asks for a
   token with `env.appos.oauth(client).token()`. The page never sees a code or a token, and no frame or third-party
   cookie is involved, so it works in Safari.
-- Removed `appos.relay` and `appos.signInRedirect` (experimental): `liveWorker.oauth` replaces them. The manifest's
-  `"sign-in"` now covers `liveWorker.oauth`.
+- Deprecated `appos.relay` and `appos.signInRedirect` (experimental): `liveWorker.oauth` replaces them, and they go in
+  the next release after this one. The manifest's `"sign-in"` covers `liveWorker.oauth` too.
 
 ## 0.0.34
 
