@@ -36,7 +36,6 @@ import { parseResourcePath } from "../cloud/oauth";
 import { OAUTH_FRONT, ipKey } from "../cloud/oauth-routes";
 import { MEMBERS_ONLY } from "../cloud/auth";
 import { atprotoClientMetadata } from "../cloud/atproto-client";
-import { connectorPage } from "./connector-pages";
 import { clientMetadata } from "./client-metadata";
 import { dbatRoute, endBrokerCookie, isDbatPath, syncBrokerCookie, type DbatCloud, type DbatDeps } from "./dbat";
 
@@ -841,9 +840,6 @@ export default {
 async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   const requestUrl = new URL(request.url);
   const { pathname } = requestUrl;
-  // The Google Calendar connector's developer site (connector-pages.ts): its own headers, no session, no shell.
-  const developer = connectorPage(requestUrl, request.method);
-  if (developer) return developer;
   // DBAT (dbat.ts): the broker sets its own headers (any shell frames it; every other page of it, none).
   if (isDbatPath(pathname)) {
     const res = env.CLOUD ? await dbatRoute(request, dbatDeps(request, env, ctx, env.CLOUD)) : Response.json({ error: "no-cloud" }, { status: 404 });

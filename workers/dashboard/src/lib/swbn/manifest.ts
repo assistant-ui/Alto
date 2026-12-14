@@ -32,7 +32,6 @@
 // No DOMParser: this runs in the sandbox's boot page, workers and Node.
 import { bootManifestInfo, findWbnManifest, type BootManifestInfo, type ManifestJson } from "./boot-manifest.ts";
 import { parseRoles, type RoleName } from "../roles.ts";
-import { parseService, type ServiceInfo } from "../services.ts";
 
 export { manifestPath, manifestPaths } from "./boot-manifest.ts";
 
@@ -88,8 +87,6 @@ export interface ManifestInfo extends BootManifestInfo {
   embeddable?: string[];
   /** appos.roles: the OS roles the app can fill (src/lib/roles.ts), which the person may give it in Settings. */
   roles?: RoleName[];
-  /** appos.service: the app serves other apps through fixed actions, to the apps it lists by DID (src/lib/services.ts). */
-  service?: ServiceInfo;
   /**
    * appos.connections: the person's accounts at other services the app uses through appOS (appos-examples/gallery/docs/01-spec/10-connections.md),
    * which holds each credential and makes the calls; the app never sees one. `github`: their GitHub, with these
@@ -436,8 +433,6 @@ export function manifestInfo(m: ManifestJson | undefined): ManifestInfo {
     if (connections) out.connections = connections;
     const roles = parseRoles(appos.roles);
     if (roles) out.roles = roles;
-    const service = parseService(appos.service);
-    if (service) out.service = service;
   }
   const description = typeof m.description === "string" ? m.description.replace(/\s+/g, " ").trim().slice(0, DESCRIPTION_MAX) : "";
   if (description) out.description = description;

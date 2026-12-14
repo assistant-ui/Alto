@@ -34,9 +34,8 @@
 //   app  -> host  appos:painted, appos:hold { hold }, appos:release { hold }   FCP and appos.delayShow() holds before onPainted
 //   app  -> host  appos:location { path }, appos:restart (it opens again where it was)
 //   app  -> host  anything else: onMessage
-import { asTrust, bundleUrlId, canOpenCached, PUBLISHER_REQUIRED, parseDid, type Trust } from "../../../workers/dashboard/src/lib/swbn/identity.ts";
-import { normalizeAppUrl } from "../../../workers/dashboard/src/lib/remote.ts";
-import { browserTrustStore, checkSalt, copyOf, eraseCopy, keepTrust, preconnectSandbox, readTrust, EmbedError, type TrustStore } from "./copies.ts";
+import { asTrust, canOpenCached, PUBLISHER_REQUIRED, parseDid, type Trust } from "../../../workers/dashboard/src/lib/swbn/identity.ts";
+import { browserTrustStore, checkSalt, copyId, copyOf, eraseCopy, keepTrust, preconnectSandbox, readTrust, EmbedError, type TrustStore } from "./copies.ts";
 import { EMBED_CACHE_PREFIX, manifestKept, readEmbedCache, writeEmbedRecord, type EmbedCacheEntry } from "./embed-cache.ts";
 import { innerBundle, isSigned, isWebBundle, parseSignedBundle, verifySignatures } from "../../../workers/dashboard/src/lib/swbn/integrity.ts";
 import { verifyHead, type KeptPart } from "../../../workers/dashboard/src/lib/swbn/range.ts";
@@ -202,8 +201,8 @@ export async function loadBundle(src: string | URL | ArrayBuffer | Uint8Array, s
   const hash = await sha256Hex(bytes);
   if (!isSigned(view)) {
     if (!isWebBundle(view)) throw new EmbedError("not-a-bundle", "Not an app bundle (.wbn or .swbn).");
-    const id = url ? bundleUrlId(url) : undefined;
-    if (!url || !id) throw new EmbedError("unsigned", "An unsigned bundle (.wbn) needs an https URL (or http on localhost, *.localhost or 127.0.0.1).");
+    if (!url) throw new EmbedError("unsigned", "An unsigned bundle (.wbn) needs an https URL (or http on localhost, *.localhost or 127.0.0.1).");
+    const id = copyId(url);
     if (new URL(id).origin !== location.origin) {
       throw new EmbedError("unsigned", `An unsigned bundle must come from this site (${location.origin}). Sign it (appos sign) to embed it from ${new URL(id).origin}.`);
     }
@@ -238,8 +237,7 @@ interface RemoteApp {
 }
 
 function remoteApp(src: RemoteSrc): RemoteApp {
-  const base = normalizeAppUrl(new URL(src.remote, location.href).href);
-  if (typeof base !== "string") throw new EmbedError("bad-url", base.error);
+  const base = copyId(src);
   const start = src.start ?? new URL(base).pathname;
   if (!start.startsWith("/")) throw new EmbedError("bad-url", "`start` is a path on the app's server, starting with /.");
   return { remote: true, id: base, start, signed: false, name: new URL(base).host };
@@ -819,8 +817,8 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       if (stale()) return;
       if (!matchesDid(candidate.id)) throw new EmbedError("wrong-app", `This bundle is ${candidate.id}, not ${wantDid}.`);
       if (pinned?.hash && "build" in candidate && candidate.build !== pinned.hash) throw new EmbedError("wrong-build", `This bundle is another build than ${pinned.hash.slice(0, 12)}….`);
-      // An app from a URL takes no salt: it runs on labelIn(its URL, this page), which its boot page checks.
-      const salt = "remote" in candidate ? undefined : checkedSalt;
+      // Only a signed app takes the salt (identity.ts takesSalt, which copyOf applies).
+      const salt = checkedSalt;
       const { origin, boot } = await copyOf(candidate.id, options.sandbox, salt);
       if (stale()) return;
       bundle = candidate;

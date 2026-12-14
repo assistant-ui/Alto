@@ -32,6 +32,9 @@ import { allowedKeys, isChain, keysFromDidDocument, labelInChain, parseDid, rela
 import { verifyOne } from "../dashboard/src/lib/swbn/integrity.ts";
 import { fromBase64, parseKey } from "../dashboard/src/lib/swbn/keys.ts";
 import { cleanText, shownName } from "../dashboard/src/lib/shown-name.ts";
+import { fetchCimd } from "../dashboard/src/lib/cimd.ts";
+import { CLICK_ARMING_SCRIPT } from "../dashboard/src/lib/click-arming.ts";
+import { loopback, webProtocol } from "../dashboard/src/lib/web-origin.ts";
 
 interface Env {
   NAMES: { idFromName(name: string): unknown; get(id: unknown): Names & { fetch?: never } };
@@ -62,7 +65,6 @@ class Refusal extends Error {
 }
 
 const PRINTABLE = /^[\x21-\x7e]*$/;
-const loopback = (host: string) => host === "localhost" || host.endsWith(".localhost") || host === "127.0.0.1" || host === "[::1]";
 
 /** https, or http on this machine (a local shell or provider); no credentials or fragment. */
 function webUrl(raw: string | null, what: string, max = 4096): URL {
@@ -72,7 +74,7 @@ function webUrl(raw: string | null, what: string, max = 4096): URL {
   } catch {
     throw new Refusal(`${what} isn't an address.`);
   }
-  if (u.username || u.password || u.hash || raw!.length > max || !(u.protocol === "https:" || (u.protocol === "http:" && loopback(u.hostname)))) {
+  if (u.username || u.password || u.hash || raw!.length > max || !webProtocol(u)) {
     throw new Refusal(`${what} must be an https address.`);
   }
   return u;
@@ -200,30 +202,16 @@ function named(did: string, doc: AppDoc): { app: string; by: string } {
 
 // ---- The shell's CIMD
 
-const CIMD_MS = 5 * 60_000;
-const CIMD_MAX = 16_384;
-const cimds = new Map<string, { uris: string[]; at: number }>();
-
 /**
  * The shell's DBCR addresses: its client metadata document (the one it signs in to hosts with) at `shell`, which names
  * itself as client_id, and of its dbcr_redirect_uris the ones on its own origin. Cached five minutes.
  */
-async function shellRedirects(shell: string): Promise<string[]> {
+async function shellRedirects(shell: string, relayHost: string): Promise<string[]> {
   const url = webUrl(shell, "shell", 2048);
   if (url.href !== shell) throw new Refusal("shell must be the URL of the shell's client metadata, as written there.");
-  const hit = cimds.get(shell);
-  if (hit && Date.now() - hit.at < CIMD_MS) return hit.uris;
-  let doc: { client_id?: unknown; dbcr_redirect_uris?: unknown };
-  try {
-    const res = await fetch(shell, { redirect: "manual", signal: AbortSignal.timeout(5_000), headers: { accept: "application/json" } });
-    if (res.status !== 200 || Number(res.headers.get("content-length") ?? 0) > CIMD_MAX) throw new Error();
-    const body = await res.text();
-    if (body.length > CIMD_MAX) throw new Error();
-    doc = JSON.parse(body);
-  } catch {
-    throw new Refusal("The shell's client metadata didn't load.", 502);
-  }
-  if (doc?.client_id !== shell) throw new Refusal("The shell's client metadata names another client_id.");
+  // fetchCimd (cimd.ts): bounded, and a document that names another client_id counts as none.
+  const doc = await fetchCimd(url, { local: loopback(relayHost) });
+  if (!doc) throw new Refusal("The shell's client metadata didn't load, or names another client_id.", 502);
   const uris = (Array.isArray(doc.dbcr_redirect_uris) ? doc.dbcr_redirect_uris : []).filter((u): u is string => {
     if (typeof u !== "string") return false;
     try {
@@ -233,8 +221,6 @@ async function shellRedirects(shell: string): Promise<string[]> {
       return false;
     }
   });
-  if (cimds.size > 200) cimds.clear();
-  cimds.set(shell, { uris, at: Date.now() });
   return uris;
 }
 
@@ -257,7 +243,7 @@ async function askOf(q: URLSearchParams, host: string, env: Env): Promise<Ask> {
   // The shell's address first: until it checks out the relay can't send anyone anywhere.
   const shell = q.get("shell") ?? "";
   const redirectUri = q.get("redirect_uri") ?? "";
-  const uris = await shellRedirects(shell);
+  const uris = await shellRedirects(shell, host);
   if (!uris.includes(redirectUri)) throw new Refusal("redirect_uri isn't one the shell lists for DBCR.");
   const state = text(q, "state");
   const back = returnTo(redirectUri, state, "invalid_request");
@@ -475,29 +461,16 @@ function startPage(ask: Ask): Response {
   );
 }
 
-const CLAIM_SCRIPT = `
+const CLAIM_SCRIPT = `${CLICK_ARMING_SCRIPT}
 const button = document.getElementById("claim"), status = document.getElementById("status");
 const say = (t) => (status.textContent = t);
 let origin, claim;
-// Clickjacking (the spec's Section 7): a click counts only once the claim checked out and the frame has been in full
-// view, uncovered where the browser can tell (IntersectionObserver v2), for ARM_MS since it appeared, resized or moved.
-// The row is watched, not the button: a dimmed (disabled) target never counts as visible.
-const ARM_MS = 500;
-let checked = false, since = 0, timer;
-function arm() {
-  clearTimeout(timer);
-  const ok = checked && since && performance.now() - since >= ARM_MS;
-  button.disabled = !ok;
-  if (checked && since && !ok) timer = setTimeout(arm, ARM_MS - (performance.now() - since) + 10);
-}
-const seen = (entries) => {
-  for (const en of entries) since = en.isIntersecting && en.intersectionRatio >= 0.99 && en.isVisible !== false ? performance.now() : 0;
-  arm();
-};
-let io;
-try { io = new IntersectionObserver(seen, { threshold: [0, 0.5, 0.99, 1], trackVisibility: true, delay: 100 }); } catch { io = new IntersectionObserver(seen, { threshold: [0, 0.5, 0.99, 1] }); }
-io.observe(button.parentElement);
-addEventListener("resize", () => { since = since ? performance.now() : 0; arm(); });
+// Clickjacking (the spec's Section 7, click-arming.ts): a click counts only once the claim checked out and the row has
+// been in full view, uncovered, a while.
+let checked = false;
+const armed = armClicks(button, button.parentElement, () => checked);
+const arm = armed.arm;
+armed.watch();
 addEventListener("message", async (e) => {
   if (origin || e.source !== parent || parent === window || e.data?.type !== "dbcr:claim" || typeof e.data.did !== "string" || typeof e.data.chain !== "string") return;
   // The browser says which origin framed this: the checks are against it, never words the parent sends.

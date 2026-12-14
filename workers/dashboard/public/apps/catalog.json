@@ -145,6 +145,33 @@
       "bundle": "code/code.swbn"
     },
     {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:aigateway",
+      "name": "AI Gateway",
+      "description": "Your AI provider keys in one place: Anthropic, OpenAI and Google. Make it your AI gateway in appOS Settings, under Roles, and every app's AI calls go through it. Apps never see a key.",
+      "icon": "aigateway/icon.svg",
+      "publisher": "appos.assistant-ui.workers.dev",
+      "feed": "aigateway/updates.json",
+      "bundle": "aigateway/aigateway.swbn"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:blueprints",
+      "name": "Blueprints",
+      "description": "Your philosophies, and your software as it is now, one short blueprint per system. You look at every change agents make, one at a time.",
+      "icon": "blueprints/icon.svg",
+      "publisher": "appos.assistant-ui.workers.dev",
+      "feed": "blueprints/updates.json",
+      "bundle": "blueprints/blueprints.swbn"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:calendar",
+      "name": "Calendar",
+      "description": "Today's and upcoming events from your Google Calendar, read-only. You sign in to Google once in Calendar; your events go from Google to your file and nowhere else.",
+      "icon": "calendar/icon.svg",
+      "publisher": "appos.assistant-ui.workers.dev",
+      "feed": "calendar/updates.json",
+      "bundle": "calendar/calendar.swbn"
+    },
+    {
       "id": "did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples",
       "name": "appOS examples",
       "description": "Every appOS example, each running as an app inside this one, with its source beside it.",

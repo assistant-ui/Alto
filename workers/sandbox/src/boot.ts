@@ -1,4 +1,4 @@
-import { asTrust, bundleUrlId, canOpenCached, checkIdentity, PUBLISHER_REQUIRED, PublisherUnavailableError, IdentityError, KeysChangedError, chainOf, labelIn, labelInChain, type Trust, type VerifiedIdentity } from "../../dashboard/src/lib/swbn/identity";
+import { asTrust, bundleUrlId, canOpenCached, checkIdentity, PUBLISHER_REQUIRED, PublisherUnavailableError, IdentityError, KeysChangedError, chainOf, labelIn, labelInChain, takesSalt, type Trust, type VerifiedIdentity } from "../../dashboard/src/lib/swbn/identity";
 import { readFragment, SALT_RE } from "../../dashboard/src/lib/fragment";
 import { browserDidFetch, DID_CORS_HEADER, prefetchDid } from "../../dashboard/src/lib/swbn/did-fetch";
 import { isSigned, isWebBundle } from "../../dashboard/src/lib/swbn/integrity";
@@ -285,7 +285,7 @@ async function urlBundleAllowed(url: unknown, parent: string): Promise<string> {
   if (!id || id !== url) throw new Error("An unsigned bundle needs an https URL (or http on localhost, *.localhost or 127.0.0.1), with no query.");
   const from = new URL(id).origin;
   if (from !== parent) throw new Error(`An unsigned bundle must come from the embedding site's own origin (${parent}), not ${from}.`);
-  if (!(await owns(id))) throw new Error(`${location.host} is not the origin of ${id} for ${parentOrigin()}.`);
+  if (!(await owns(id))) throw Object.assign(new Error(`${location.host} is not the origin of ${id} for ${parentOrigin()}.`), { code: "wrong-origin" });
   return id;
 }
 
@@ -383,7 +383,7 @@ const parentOrigin = () => (parent && !("refused" in parent) ? parent.origin : "
 async function labelFor(id: string): Promise<string | undefined> {
   if (!id) return label;
   const p = parentOrigin();
-  if (label && key && id.startsWith("did:")) {
+  if (label && key && takesSalt(id)) {
     const chain = await chainOf(p, key);
     if (label === (await labelInChain(id, chain).catch(() => ""))) {
       boundId = id;
@@ -699,7 +699,7 @@ async function handle(origin: string, message: unknown) {
       if (typeof base !== "string") throw new Error(base.error);
       // An app from a URL takes no salt.
       const ok = base === url && !!label && label === (await labelIn(base, origin));
-      if (!ok) throw new Error(`${location.host} is not the origin of ${String(url)} for ${origin}.`);
+      if (!ok) throw Object.assign(new Error(`${location.host} is not the origin of ${String(url)} for ${origin}.`), { code: "wrong-origin" });
       const startPath = appPath(start) ?? new URL(base).pathname;
       const db = await openStore();
       await writeRemote(db, { base, start: startPath }, bindingDelta(origin));

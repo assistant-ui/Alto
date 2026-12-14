@@ -18,7 +18,10 @@
 // Errors a requester sees: wrong_origin (its origin isn't what it says), interaction_required (a tap on the broker's
 // own button, then dbat:ready, then ask again), login_required (sign in at dbat_signin_endpoint), consent_required
 // (the same page asks), temporarily_unavailable.
+import { fetchCimd } from "./src/lib/cimd";
+import { CLICK_ARMING_SCRIPT } from "./src/lib/click-arming";
 import { isChain, parseDid, provesOrigin } from "./src/lib/swbn/identity";
+import { loopback, webOrigin } from "./src/lib/web-origin";
 import { BROKER_RENEW_MS, parseBrokerCookie, parseRefreshCookie, sidTag, type MintResult, type Requester } from "../cloud/dbat";
 
 export const BROKER_COOKIE = "__Host-dbat_session";
@@ -107,20 +110,6 @@ export async function endBrokerCookie(request: Request, cloud: DbatCloud): Promi
 
 // ---- Who asks
 
-const loopback = (host: string) => host === "localhost" || host.endsWith(".localhost") || host === "127.0.0.1" || host === "[::1]";
-
-/** An origin a browser names: https, or http on this machine. */
-function webOrigin(v: unknown): string | undefined {
-  if (typeof v !== "string" || v.length > 300) return undefined;
-  try {
-    const u = new URL(v);
-    if (u.origin !== v || !(u.protocol === "https:" || (u.protocol === "http:" && loopback(u.hostname)))) return undefined;
-    return v;
-  } catch {
-    return undefined;
-  }
-}
-
 /** The shell's client_id: an https URL (http on this machine) without credentials or fragment. */
 function clientIdUrl(v: unknown): URL | undefined {
   if (typeof v !== "string" || v.length > 2048) return undefined;
@@ -139,30 +128,9 @@ interface Cimd {
   redirect_uris?: unknown;
 }
 
-const cimdCache = new Map<string, { at: number; doc: Cimd | undefined }>();
-
-/**
- * A shell's client metadata (CIMD) at `url`, whose client_id must be `url`: fetched here (no redirects, 5 s, 64 KB), kept
- * 5 minutes. Undefined when there is none. Never from this machine unless the host runs on it.
- */
-async function cimdOf(url: URL, host: URL, fetchFn: typeof fetch): Promise<Cimd | undefined> {
-  if (url.protocol !== "https:" && !loopback(host.hostname)) return undefined;
-  const hit = cimdCache.get(url.href);
-  if (hit && Date.now() - hit.at < 5 * 60_000) return hit.doc;
-  let doc: Cimd | undefined;
-  try {
-    const res = await fetchFn(url.href, { redirect: "manual", headers: { accept: "application/json" }, signal: AbortSignal.timeout(5000) });
-    // No redirect is followed: a 3xx is no document.
-    const text = res.status === 200 && Number(res.headers.get("content-length") ?? 0) <= 64 * 1024 ? await res.text() : "";
-    const v = text && text.length <= 64 * 1024 ? (JSON.parse(text) as Cimd) : undefined;
-    doc = v && typeof v === "object" && v.client_id === url.href ? v : undefined;
-  } catch {
-    doc = undefined;
-  }
-  if (cimdCache.size >= 256) cimdCache.delete(cimdCache.keys().next().value!);
-  cimdCache.set(url.href, { at: Date.now(), doc });
-  return doc;
-}
+/** A shell's CIMD (cimd.ts): fetched from this machine only when this host runs on it. */
+const cimdOf = async (url: URL, host: URL, fetchFn: typeof fetch) =>
+  (await fetchCimd(url, { local: loopback(host.hostname), fetchFn })) as Cimd | undefined;
 
 /** This host's own shell's CIMD (client-metadata.ts) URL. */
 const ownClientId = (host: URL) => `${host.origin}/oauth-client.json`;
@@ -212,19 +180,27 @@ async function mint(request: Request, deps: DbatDeps, via: "refresh" | "broker")
   if (typeof who === "string") return json({ error: who }, STATUS[who]);
   const cookie = cookieOf(request, via === "refresh" ? REFRESH_COOKIE : BROKER_COOKIE);
   const parsed = via === "refresh" ? parseRefreshCookie(cookie) : parseBrokerCookie(cookie);
-  if (!cookie || !parsed) return json({ error: via === "refresh" ? "no_refresh" : "login_required" }, 401);
-  let r: MintResult;
-  try {
-    r = await deps.cloud.dbatMint({ via, cookie, requester: who.requester, issuer: host.origin, ownShell: who.ownShell });
-  } catch {
-    return json({ error: "temporarily_unavailable" }, 503);
+  const once = async (c: string): Promise<MintResult | undefined> =>
+    deps.cloud.dbatMint({ via, cookie: c, requester: who.requester, issuer: host.origin, ownShell: who.ownShell }).catch(() => undefined);
+  let r: MintResult | undefined = cookie && parsed ? await once(cookie) : { ok: false, error: via === "refresh" ? "no_refresh" : "login_required" };
+  if (!r) return json({ error: "temporarily_unavailable" }, 503);
+  const set: string[] = [];
+  // The broker cookie missing or ended while the person is signed in here: in this host's own shell (the only page whose
+  // broker requests carry the SameSite=Lax sign-in), a new one, once. It heals a cookie a race or an older record ended.
+  if (!r.ok && r.error === "login_required" && via === "broker" && site === "same-origin") {
+    const { session, setCookies } = await deps.session().catch(() => ({ session: null, setCookies: [] as string[] }));
+    const next = session ? await deps.cloud.dbatOpen(session.accessToken, session.sid, deps.members).catch(() => undefined) : undefined;
+    if (next) {
+      set.push(...setCookies, brokerCookie(next));
+      r = (await once(next)) ?? r;
+    }
   }
   if (!r.ok) {
     // A refresh cookie that will never work again goes; a refusal of the shell keeps it (consent may come).
     const drop = via === "refresh" && (r.error === "no_refresh" || r.error === "login_required") ? [refreshCookie("", 0)] : [];
-    return json({ error: r.error }, STATUS[r.error] ?? 400, drop);
+    return json({ error: r.error }, STATUS[r.error] ?? 400, [...set, ...drop]);
   }
-  return json({ token: r.token, expires_in: r.expires_in }, 200, [refreshCookie(r.refresh)]);
+  return json({ token: r.token, expires_in: r.expires_in }, 200, [...set, refreshCookie(r.refresh)]);
 }
 
 // ---- Pages
@@ -267,11 +243,9 @@ body.frame main{margin:0;padding:6px 8px;max-width:none}body.frame .row{margin:0
  * The broker's script. Requests go one at a time (across this shell's tabs too, with a Web Lock): each use of the
  * refresh cookie replaces it, and the old one used again would end it. The refresh cookie first, without a tap; only
  * when there is none, storage access and the broker cookie. Where storage access needs a tap, the button: clicks count
- * only once the frame has been fully in view, uncovered where the browser can tell (IntersectionObserver v2), for
- * ARM_MS since it appeared, resized or moved.
+ * only once the frame has been fully in view a while (click-arming.ts).
  */
-const BROKER_SCRIPT = `
-const ARM_MS = 500;
+const BROKER_SCRIPT = `${CLICK_ARMING_SCRIPT}
 const button = document.getElementById("go"), status = document.getElementById("status"), ui = document.getElementById("ui");
 const say = (t) => (status.textContent = t);
 let shell, shellError, shellWaiters = [], access = false, busy = Promise.resolve();
@@ -340,30 +314,10 @@ addEventListener("message", async (e) => {
   if (!s) return post(e.source, { type: "dbat:error", error: shellError || "temporarily_unavailable" }, origin);
   serve(e.source, origin, { did: d.did, chain: d.chain, origin, shell: s });
 });
-// Clickjacking: the button counts a click only when the frame has been in full view, uncovered, for ARM_MS.
-let since = 0, timer;
-function arm() {
-  clearTimeout(timer);
-  const ok = since && performance.now() - since >= ARM_MS;
-  button.disabled = !ok;
-  if (since && !ok) timer = setTimeout(arm, ARM_MS - (performance.now() - since) + 10);
-}
-const moved = () => { since = since ? performance.now() : 0; arm(); };
-let io;
-try {
-  io = new IntersectionObserver((entries) => {
-    for (const en of entries) {
-      const full = en.isIntersecting && en.intersectionRatio >= 0.99 && en.isVisible !== false;
-      since = full ? performance.now() : 0;
-    }
-    arm();
-  }, { threshold: [0, 0.5, 0.99, 1], trackVisibility: true, delay: 100 });
-} catch {
-  io = new IntersectionObserver((entries) => { for (const en of entries) since = en.isIntersecting && en.intersectionRatio >= 0.99 ? performance.now() : 0; arm(); }, { threshold: [0, 0.5, 0.99, 1] });
-}
-addEventListener("resize", moved);
-// The row is what is watched: the button dims while disabled, and a dimmed target never counts as visible.
-function show() { if (ui.hidden) { ui.hidden = false; since = 0; arm(); io.observe(ui); } }
+// Clickjacking (click-arming.ts): the button counts a click only once the row has been in full view, uncovered, a while.
+const armed = armClicks(button, ui, () => true);
+const arm = armed.arm;
+function show() { if (ui.hidden) { ui.hidden = false; armed.watch(); } }
 button.addEventListener("click", async (e) => {
   if (!e.isTrusted || button.disabled) return;
   button.disabled = true;
@@ -374,7 +328,7 @@ button.addEventListener("click", async (e) => {
   }
   say("");
   ui.hidden = true;
-  io.unobserve(ui);
+  armed.unwatch();
   // Everyone waiting asks again now.
   for (const [w, o] of pending) post(w, { type: "dbat:ready" }, o);
   pending.clear();

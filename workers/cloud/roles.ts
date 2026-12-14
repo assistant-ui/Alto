@@ -47,8 +47,7 @@ const NO_FILE = (message: string) =>
   Response.json({ error: { message, type: "invalid_request_error", code: "no-gateway" } }, { status: 403, headers: { "cache-control": "no-store" } });
 
 /**
- * Sends one call the host makes for `serving` (an OS role and the app it serves, or a service app's caller:
- * services.ts) to `user`'s home file of `holder`: POST `path` with `headers` and `body`. The holder's answer comes back
+ * Sends one call the host makes for `serving` (an OS role and the app it serves) to `user`'s home file of `holder`: POST `path` with `headers` and `body`. The holder's answer comes back
  * as it is, but for the platform's headers. With no home file: undefined.
  */
 export async function toHome(

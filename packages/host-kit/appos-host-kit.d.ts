@@ -64,8 +64,6 @@ export interface Deployed {
   apis?: ("ai" | "microphone" | "files" | "install" | "sign-in")[];
   /** appos.roles: the OS roles the build can fill. */
   roles?: "ai-gateway"[];
-  /** appos.service: the apps that may call this build's actions, by DID. */
-  service?: { callers: string[] };
   /** SHA-256 of the actor module, hex ("" without LiveWorkers). */
   codeHash: string;
   deployedAt: number;

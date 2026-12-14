@@ -91,7 +91,7 @@ function follow(session: Session, runId: string, model: LanguageModel, asked: st
   const steps: string[] = [];
   let thought = false;
   let lastInput = 0;
-  let lastOutput = 0;
+  let lastFinish: LanguageModelCallUsage["finishReason"] | null = null;
   const onReasoning = (e: Event) => {
     thought = true;
     session.appendReasoning(runId, (e as Event & { delta: string }).delta);
@@ -101,7 +101,7 @@ function follow(session: Session, runId: string, model: LanguageModel, asked: st
     if (thought) session.appendReasoning(runId, "\n\n");
     thought = false;
     lastInput = usage.inputTokens;
-    lastOutput = usage.outputTokens;
+    lastFinish = usage.finishReason;
     session.addCall(runId, modelCall(asked, usage));
     steps.push(`${Date.now() - t0}ms ${usage.inputTokens} in (${usage.cacheReadTokens} cached) · ${usage.outputTokens} out (${usage.reasoningTokens} thinking)`);
   };
@@ -116,11 +116,12 @@ function follow(session: Session, runId: string, model: LanguageModel, asked: st
     },
     {
       /**
-       * Throws when the prompt ended on a call cut off at the output limit: an answer that ran out before its edits or
-       * its stop is not a finished run, so its transcript stays for the next one.
+       * Throws when the prompt ended on a call cut off at its output limit (MAX_OUTPUT_TOKENS, or less when appOS cut
+       * the call to fit Riff's AI spend limit): an answer that ran out before its edits or its stop is not a finished
+       * run, so its transcript stays for the next one. The model's own finish reason says so, not a token count.
        */
       assertWhole() {
-        if (lastOutput >= MAX_OUTPUT_TOKENS) throw new Error("The model reached its output limit before it finished; the transcript is left for the next run.");
+        if (lastFinish === "length") throw new Error("The model reached its output limit before it finished; the transcript is left for the next run.");
       },
     },
   );

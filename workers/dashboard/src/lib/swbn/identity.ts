@@ -148,6 +148,13 @@ export async function labelIn(id: string, parent?: string): Promise<string> {
 }
 
 /**
+ * Whether a copy of `id` takes its page's salt (labelInSalted): only a signed app's, named by its DID. An app from a URL
+ * or an unsigned bundle runs on labelIn(its URL, the page) even where the page brings a salt. The one rule for the
+ * sandbox (boot.ts), appOS (origins.ts) and appos-host (copies.ts).
+ */
+export const takesSalt = (id: string): boolean => id.startsWith("did:");
+
+/**
  * The origin label of an app whose page brings a secret salt (appOS's per-install salt, src/lib/origins.ts; any site's
  * `salt`, @assistant-ui/appos-host): labelInChain on the chain from the page's origin and the app's key from that salt
  * (chainOf, copyKey). Still bound to the page around it, which the sandbox checks against the origin the browser

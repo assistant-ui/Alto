@@ -8,7 +8,6 @@ import { parseSignedBundle, verifyOne } from "../dashboard/src/lib/swbn/integrit
 import { parseKey } from "../dashboard/src/lib/swbn/keys";
 import { manifestInfo, type Api, type BackendInfo, type ConnectionsInfo, type OpenWebInfo, type ServerInfo } from "../dashboard/src/lib/swbn/manifest";
 import type { RoleName } from "../dashboard/src/lib/roles";
-import type { ServiceInfo } from "../dashboard/src/lib/services";
 import { BundleRangeError, RangeBundle, rangeManifest, readHead, truncated, verifyHead, type RangeHead, type RangeSource } from "../dashboard/src/lib/swbn/range";
 import { hex } from "../dashboard/src/lib/swbn/digest";
 import { asRelease, compareReleases, type Release } from "../dashboard/src/lib/swbn/release";
@@ -69,8 +68,6 @@ export interface Deployed {
   connections?: ConnectionsInfo;
   /** appos.roles: the OS roles the build can fill (workers/dashboard/src/lib/roles.ts). */
   roles?: RoleName[];
-  /** appos.service: the apps that may call this build's actions, by DID (workers/cloud/services.ts). */
-  service?: ServiceInfo;
   /** SHA-256 of the LiveWorkers' module text, hex; checked again before it runs ("" without LiveWorkers). */
   codeHash: string;
   deployedAt: number;
@@ -306,7 +303,6 @@ async function deployed(
       ...(manifest.embeddable ? { embeddable: manifest.embeddable } : {}),
       ...(manifest.connections ? { connections: manifest.connections } : {}),
       ...(manifest.roles ? { roles: manifest.roles } : {}),
-      ...(manifest.service ? { service: manifest.service } : {}),
       network: manifest.network ?? [],
       ...(manifest.apis ? { apis: manifest.apis } : {}),
       codeHash: liveWorkers ? await sha256Hex(liveWorkers.file) : "",

@@ -18,8 +18,8 @@
 // An app with no LiveWorker in its manifest gets its page alone, on a local file (appos.liveFile() has no actor).
 //
 // It listens on the app's dev port, or the next free one, and prints the page's URL. The LiveWorker's env is the app's
-// apps/<app>/.env, if it has one (git ignores it): the secrets `appos secrets` gives it in the cloud, Google Calendar
-// Connector's GOOGLE_* for a dummy Google, say. A check script can import startStub(app, { env }) instead, which
+// apps/<app>/.env, if it has one (git ignores it): the secrets `appos secrets` gives it in the cloud, Calendar's
+// GOOGLE_* for a fake Google, say. A check script can import startStub(app, { env }) instead, which
 // answers { url, close }.
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";

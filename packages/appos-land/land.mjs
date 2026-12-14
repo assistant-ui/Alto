@@ -6,6 +6,10 @@
 //      It refuses first a branch with a merge commit (a rebase would flatten it) and a commit subject over 72 characters.
 //      pnpm land --run <agent id> (the builder's): each commit being landed gets a `Run: <id>` trailer (git rebase
 //      --trailer), so a review finding about it reaches the builder that made it. Without it, no trailer.
+//      A rebase gives each commit a new hash. TraceHub finds a commit's trace by its Assisted-by trailer, which a rebase
+//      keeps, or, for one traced after it was made (`tracehub backfill`), by its hash, which a rebase loses: its
+//      pre-push hook would then refuse the rebased commit. So before rebasing, a commit with no Assisted-by trailer
+//      that TraceHub has a trace of gets that trace's trailer (carryTraces).
 //   2. install when the lockfile moved, and check what the branch's commits can break (the repo's `checks`, when it
 //      has any: appOS has none, its build errors are caught when the release builds)
 //   3. push what it rebased to main (HEAD moved meanwhile, by a branch switch or a commit, stops it). Main having moved
@@ -28,6 +32,10 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const TRIES = 5;
+/** Where a TraceHub trailer points (the hook reads the trace id at its end). */
+const TRACEHUB_WEB = "https://tracehub.aui.dev";
+/** A trace id in an Assisted-by trailer, anywhere in a message (TraceHub's own pattern). */
+const ASSISTED_BY = /^[ \t]*Assisted-by:[ \t]*(?:\S*\/)?[0-9a-f]{16}[ \t]*$/m;
 /** The longest commit subject land takes, in characters (Simon, Dec 12: "your PR commit names have gotten out of hand"). */
 const SUBJECT_MAX = 72;
 
@@ -87,6 +95,16 @@ export async function land({ name, checks, argv = process.argv.slice(2) }) {
     return r.stdout;
   }
 
+  /** A git command given `input` on stdin; its output, or throws. */
+  function gitIn(args, input, env) {
+    return new Promise((resolve, reject) => {
+      const child = execFile("git", args, { cwd: ROOT, env: { ...process.env, ...env } }, (err, out, errOut) =>
+        err ? reject(new Error(`git ${args[0]} failed:\n${`${errOut}`.trim() || err.message}`)) : resolve(out),
+      );
+      child.stdin.end(input);
+    });
+  }
+
   let t = Date.now();
   /** One line per phase, with its time. */
   function phase(what, detail = "") {
@@ -143,6 +161,51 @@ export async function land({ name, checks, argv = process.argv.slice(2) }) {
     );
   }
 
+  /**
+   * Gives each commit of main..tip with no Assisted-by trailer the trailer of the trace TraceHub has linked to its hash
+   * (a backfilled one), so the trace stays with it through the rebase. The rewrite keeps the commits' authors, dates
+   * and trees, and runs no hook. Returns the new tip (tip itself when nothing needed it). Without tracehub, or with no
+   * trace found, a commit stays as it is and the pre-push hook says what's missing.
+   */
+  async function carryTraces(main, tip) {
+    const shas = (await git(["rev-list", "--reverse", `${main}..${tip}`])).split("\n").filter(Boolean);
+    if (!shas.length) return tip;
+    let parent = (await git(["rev-parse", `${shas[0]}^`])).trim();
+    let moved = false;
+    for (const sha of shas) {
+      // The message exactly as stored: after the header's blank line.
+      const raw = await git(["cat-file", "commit", sha]);
+      const message = raw.slice(raw.indexOf("\n\n") + 2);
+      let url;
+      if (!ASSISTED_BY.test(message)) {
+        const r = await run("tracehub", ["show", sha, "--json"]);
+        let doc;
+        try {
+          doc = r.code === 0 ? JSON.parse(r.stdout) : undefined;
+        } catch {}
+        const trace = doc?.traces?.find((t) => /^[0-9a-f]{16}$/.test(t.traceId ?? ""));
+        if (trace) url = `${TRACEHUB_WEB}/t/${doc.owner.toLowerCase()}/${doc.repo.toLowerCase()}/${trace.traceId}`;
+      }
+      if (!url && !moved) {
+        parent = sha;
+        continue;
+      }
+      const [an, ae, ad, cn, ce, cd, tree] = (await git(["log", "-1", "--format=%an%x00%ae%x00%ad%x00%cn%x00%ce%x00%cd%x00%T", "--date=raw", sha])).trim().split("\0");
+      let msg = message;
+      if (url) {
+        msg = await gitIn(["interpret-trailers", "--trailer", `Assisted-by: ${url}`], message);
+        console.log(`land: ${sha.slice(0, 8)} carries its TraceHub trace ${url.slice(-16)} as a trailer`);
+      }
+      const env = { GIT_AUTHOR_NAME: an, GIT_AUTHOR_EMAIL: ae, GIT_AUTHOR_DATE: ad, GIT_COMMITTER_NAME: cn, GIT_COMMITTER_EMAIL: ce, GIT_COMMITTER_DATE: cd };
+      parent = (await gitIn(["commit-tree", tree, "-p", parent, "-F", "-"], msg, env)).trim();
+      moved = true;
+    }
+    if (!moved) return tip;
+    // Only from tip: a commit or branch switch meanwhile fails it, and nothing moves.
+    await git(["update-ref", "-m", "land: carry TraceHub traces", "HEAD", parent, tip]);
+    return parent;
+  }
+
   /** pnpm install, when the lockfile changed between two commits. */
   async function installIfMoved(from, to) {
     if (!(await changedFiles(from, to, ROOT)).includes("pnpm-lock.yaml")) return;
@@ -180,6 +243,8 @@ export async function land({ name, checks, argv = process.argv.slice(2) }) {
     if (now !== start) {
       throw new Error(`land: HEAD moved from ${start.slice(0, 8)} to ${now.slice(0, 8)} while land fetched (a branch switch or a commit); nothing was rebased or pushed. Run pnpm land again.`);
     }
+    step = "trace";
+    await carryTraces(main, start);
     await rebase(main);
     let prepared = (await git(["rev-parse", "HEAD"])).trim();
     phase("rebase", `${(await git(["rev-list", "--count", `${main}..HEAD`])).trim()} commit(s) onto main`);

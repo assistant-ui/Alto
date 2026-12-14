@@ -24,7 +24,7 @@ const LISTED = [...catalog.apps, ...UNLISTED].filter((a) => !/^[a-z]+:/i.test(a.
 /**
  * An app this dashboard is the DID host of, by its folder: did:web:appos.assistant-ui.workers.dev:apps:<name>, whose
  * DID document is public/apps/<name>/did.json (`pnpm app:new` writes it). Its feed is <name>/updates.json and its
- * bundle <name>/<name>.swbn, listed in the catalog or not (Blueprints isn't).
+ * bundle <name>/<name>.swbn, listed in the catalog or not.
  */
 const OWN_APP = /^did:web:appos\.assistant-ui\.workers\.dev:apps:([a-z0-9][a-z0-9-]{0,62})$/;
 

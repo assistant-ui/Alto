@@ -184,6 +184,8 @@
   --radius: 0.625rem;
   /* The canvas surfaces float over (they separate by tint, not lines). */
   --sidebar: oklch(0.955 0.003 280);
+  /* A select's chevron (select.tsx), in --muted-foreground: an image can't take a color from the page. */
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23737373' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 }
 
 @media (prefers-color-scheme: dark) {
@@ -207,6 +209,7 @@
     --input: oklch(1 0 0 / 15%);
     --ring: oklch(0.556 0 0);
     --sidebar: oklch(0.135 0.002 280);
+    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a1a1a1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   }
 }
 
@@ -341,5 +344,79 @@
   }
   :where(.prose) :where(th + th, td + td) {
     @apply border-l;
+  }
+}
+
+/*
+ * The select (select.tsx): its chevron, and in a browser with customizable select (appearance: base-select) its list,
+ * drawn as DropdownMenuContent and its radio rows are, with the check at the end. Other browsers open their own list.
+ */
+@layer components {
+  [data-slot="select"] {
+    appearance: none;
+    background-image: var(--select-chevron);
+    background-repeat: no-repeat;
+    background-position: right 0.625rem center;
+    background-size: 0.875rem;
+  }
+  [data-slot="select"][data-size="sm"] {
+    background-position: right 0.375rem center;
+    background-size: 0.75rem;
+  }
+  @supports (appearance: base-select) {
+    [data-slot="select"],
+    [data-slot="select"]::picker(select) {
+      appearance: base-select;
+    }
+    [data-slot="select"] {
+      display: inline-flex;
+      align-items: center;
+    }
+    [data-slot="select"]::picker-icon {
+      display: none;
+    }
+    [data-slot="select"]::picker(select) {
+      @apply my-1 rounded-surface border-0 bg-popover p-1 text-popover-foreground;
+      box-shadow:
+        0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent),
+        0 4px 6px -1px rgb(0 0 0 / 0.1),
+        0 2px 4px -2px rgb(0 0 0 / 0.1);
+      opacity: 0;
+      scale: 0.95;
+      transition-property: opacity, scale, overlay, display;
+      transition-duration: 100ms;
+      transition-behavior: allow-discrete;
+    }
+    [data-slot="select"]:open::picker(select) {
+      opacity: 1;
+      scale: 1;
+    }
+    @starting-style {
+      [data-slot="select"]:open::picker(select) {
+        opacity: 0;
+        scale: 0.95;
+      }
+    }
+    [data-slot="select"] option {
+      @apply flex min-h-item cursor-default items-center gap-1.5 rounded-control px-1.5 py-1 text-sm outline-hidden select-none;
+    }
+    [data-slot="select"] option:hover,
+    [data-slot="select"] option:focus-visible {
+      @apply bg-accent text-accent-foreground;
+    }
+    [data-slot="select"] option:disabled {
+      @apply opacity-50;
+    }
+    [data-slot="select"] option::checkmark {
+      @apply order-1 ml-auto block size-4;
+      content: "";
+      background-color: currentColor;
+      mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      [data-slot="select"]::picker(select) {
+        transition: none;
+      }
+    }
   }
 }

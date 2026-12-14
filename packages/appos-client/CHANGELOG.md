@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `LanguageModelCallUsage.finishReason`: why each model call ended, as the AI SDK's `FinishReason` (`"stop"`,
+  `"length"`, `"content-filter"`, `"tool-calls"`, `"error"`, `"interrupted"` or `"other"`), on the session's `"usage"`
+  event. `"length"` means the answer was cut off at its output limit, which may be below `maxOutputTokens` when the
+  shell shortened the call to fit the app's AI spend limit: check it instead of comparing `outputTokens` with the limit.
+
 - `appos.dbat.token()` (experimental): a DID-bound token from the host this app runs on, `{ token, expires_in }`, for
   this app only (`aud` its DID, `origin` its origin, 10 minutes), from the host's broker frame window to window; the
   shell never holds it. A backend checks it with the host's `/.well-known/openid-configuration` `jwks_uri`. Rejects

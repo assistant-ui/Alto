@@ -317,7 +317,7 @@ export async function listLiveWorkers(app: BackendApp): Promise<LiveWorkerEntry[
  * prompt, App info, Files; src/lib/open-web.ts), giving it room (src/lib/storage.ts) and its version history (the
  * History sheet): never an app frame's.
  */
-export type ShellCall = "_delete" | "_restore" | "_purge";
+export type ShellCall = "_delete" | "_restore";
 const shellOnly = (path: string, method: string) =>
   /^\/trash(?:[/?]|$)|^\/actor\/[^/?]+\/_(?:delete|restore|purge|openweb|agents|storage|links|invite|join|history)(?:[/?]|$)/.test(path) ||
   // Who is on a file the app may read, and the owner's app may take someone off it (liveWorkers.revoke): only adding
@@ -380,6 +380,31 @@ export async function liveWorkerCall(app: BackendApp, id: string, call: ShellCal
   const res = await actorCall(app, id, call, "POST", body ?? {});
   if (!res.ok) throw refusal(res, await res.json().catch(() => null));
   dropLiveWorkersCache(app.did);
+}
+
+/**
+ * Delete now on a cloud file in Trash, by its app's DID alone: deleting for good runs no app code (the cloud's runner
+ * answers _purge before it picks a build, workers/cloud/app-runner.ts #trashCall), so it needs no build, no bundle
+ * and no app on this device. Throws the cloud's refusal, as a CloudError.
+ */
+export async function purgeByDid(did: string, id: string): Promise<void> {
+  dropWarmedInfo(id);
+  const url = backendUrl(`/actor/${id}/_purge`);
+  if (!url) throw new CloudError("bad-path", "Not a file in the cloud.");
+  const go = async (bearer: string) =>
+    fetch(url, {
+      method: "POST",
+      headers: { authorization: `Bearer ${bearer}`, [SHELL_CALL_HEADER]: "1", "content-type": "application/json" },
+      body: "{}",
+      credentials: "omit",
+      cache: "no-store",
+      redirect: "manual",
+    });
+  let res = await go(await token(did));
+  // An expired or rotated token: once more with a new one.
+  if (res.status === 401) res = await go(await token(did, true));
+  if (!res.ok) throw refusal(res, await res.json().catch(() => null));
+  dropLiveWorkersCache(did);
 }
 
 /**

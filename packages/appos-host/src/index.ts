@@ -31,6 +31,8 @@ export { aiGateway, type AiGatewayOptions, type AiRequest, type AiService, type 
 export type { SpendLimit } from "../../../workers/dashboard/src/lib/ai-spend.ts";
 export { AiError, type AiErrorCode, type AiErrorData } from "../../../workers/dashboard/src/lib/ai-call.ts";
 export type { ColorScheme, ColorSchemePreference } from "../../../workers/dashboard/src/lib/color-scheme.ts";
+// Where an app runs for a page: its origin in the sandbox.
+export { copyOrigin } from "./copies.ts";
 // The rule every parent follows for an app whose DID may have dropped its keys (appOS, embeds, other shells such as nomOS).
 export { checkKeys, type KeysCheck } from "../../../workers/dashboard/src/lib/sandbox-frame.ts";
 // The record checkKeys takes, and the DID read it answers with: what such a shell keeps for its copy.

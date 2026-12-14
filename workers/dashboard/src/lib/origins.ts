@@ -23,7 +23,7 @@ import { updateApp, type InstalledApp } from "./apps";
 import { db, META, req } from "./db";
 import { SALT_RE, writeFragment } from "./fragment";
 import { toBase64Url } from "./swbn/keys";
-import { copyKey, labelIn, labelInSalted } from "./swbn/identity";
+import { copyKey, labelIn, labelInSalted, takesSalt } from "./swbn/identity";
 import { sandboxOrigin } from "./sandbox";
 import { hiddenBootFrame } from "./sandbox-frame";
 import { BOOT_PATH, KEEP_LABEL } from "../../../sandbox/src/config";
@@ -95,7 +95,7 @@ export function runsOn(app: Pick<InstalledApp, "key" | "runsOn">): string {
 
 /** Whether `app` runs on a salted origin when placed: any app with a signed id (an installed app or a dev preview), not a URL app. */
 export function salts(app: Pick<InstalledApp, "remote" | "bundleId">): boolean {
-  return !app.remote && app.bundleId.startsWith("did:");
+  return !app.remote && takesSalt(app.bundleId);
 }
 
 // --- The salt

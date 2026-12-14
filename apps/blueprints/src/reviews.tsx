@@ -4,7 +4,7 @@
 //             diff. Compare: Simon agrees or disagrees with each verdict (a one-line note), and adds hunches it missed.
 // He still reviews the change himself; this page is where his hunches meet the agent's. Quiet like the rest: one tap
 // records an answer, nothing moves on its own.
-import { Button, cn, Input } from "appos-ui";
+import { Button, cn, Input, Select } from "appos-ui";
 import { LineCounts } from "appos-ui/diff";
 import { useEffect, useRef, useState } from "react";
 import type { Answer, Evidence, Hunch, Miss, PrincipleTrust, Review, ReviewSummary, Trust } from "../backend/src/reviews";
@@ -449,19 +449,14 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
         >
           <Input aria-label="A hunch you had that it missed" placeholder="A hunch you had that it missed" maxLength={300} enterKeyHint="done" value={missText} className="h-control-lg" onChange={(e) => setMissText(e.target.value)} />
           <div className="flex gap-2">
-            <select
-              aria-label="Its principle"
-              value={picked}
-              onChange={(e) => setMissPrinciple(e.target.value)}
-              className="h-control-lg min-w-0 flex-1 rounded-lg border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
-            >
+            <Select aria-label="Its principle" value={picked} onChange={(e) => setMissPrinciple(e.target.value)} className="h-control-lg flex-1">
               <option value="">No principle</option>
               {principles.map((q) => (
                 <option key={q} value={q}>
                   {q}
                 </option>
               ))}
-            </select>
+            </Select>
             <Button type="submit" size="lg" disabled={missBusy || !missText.trim()}>
               {missBusy ? "Adding" : "Add"}
             </Button>

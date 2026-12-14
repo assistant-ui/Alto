@@ -49,8 +49,6 @@ import { declares, notDeclared, type Api } from "../dashboard/src/lib/swbn/manif
 import { AiAccount } from "./ai-account";
 import { aiByRole } from "./roles";
 import { mayHoldRole, type RoleName, type RolesState } from "../dashboard/src/lib/roles";
-import { SERVICE_ROLE, parseServiceUrl } from "../dashboard/src/lib/services";
-import { serviceCall } from "./services";
 import { MintStore, mintOrigin, mintPublic } from "./mint";
 import { parseMintPath } from "./mint-core";
 import { ConnectionsAccount } from "./connections-account";
@@ -676,9 +674,6 @@ export class Gateway extends WorkerEntrypoint<Env> {
       log("ai", { app, status: res.status, model: request.headers.get("ai-language-model-id") });
       return res;
     }
-    // A service app's action (services.ts): only from an app's server, which names the person it serves.
-    const service = parseServiceUrl(url);
-    if (service) return serviceCall(this.ctx.exports, { user, caller: app, ...service, request });
     // The rules (workers/cloud/egress.ts): a listed host, or any for "public"; never the platform, a private name, or a
     // name that resolves to a private address. Backends reach appOS services only through env.appos (bindings).
     const verdict = await checkEgress(url, allow);
@@ -806,11 +801,10 @@ export interface Call {
    */
   agent?: { grant: string; client: string; role: Role; resource: string; exp: number; gitPush?: true };
   /**
-   * The host's own call to the person's holder of an OS role (roles.ts toHolder), or to their home file of a service
-   * app ("service": services.ts), for `app`, the caller the host vouches for: the home file sees it as
+   * The host's own call to the person's holder of an OS role (roles.ts toHolder), for `app`, the caller the host vouches for: the home file sees it as
    * env.appos.caller().serving. Never from a client.
    */
-  serving?: { role: RoleName | typeof SERVICE_ROLE; app: string };
+  serving?: { role: RoleName; app: string };
 }
 
 // --- AppEntry: requests an app made through its backend handle (through the dashboard worker)

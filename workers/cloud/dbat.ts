@@ -126,11 +126,14 @@ export class DbatStore extends DurableObject {
     return this.ctx.storage.sql.exec(`SELECT 1 FROM brokers WHERE sid = ? AND revoked = 0 AND exp > ? LIMIT 1`, sid, now).toArray().length > 0;
   }
 
-  /** A new broker cookie's secret hash for sign-in `sid`; the sign-in's older ones end. */
+  /**
+   * A new broker cookie's secret hash for sign-in `sid`. The sign-in's other ones stay good: concurrent opens (tabs
+   * restored at once, two page loads past the renewal mark) must each stay valid, since the browser keeps whichever
+   * Set-Cookie arrives last. Each ends at its expiry (BROKER_MS), and close() ends them all at sign-out.
+   */
   open(hash: string, sid: string, now = Date.now()): void {
     this.#prune(now);
     const sql = this.ctx.storage.sql;
-    sql.exec(`UPDATE brokers SET revoked = 1 WHERE sid = ?`, sid);
     sql.exec(`INSERT OR REPLACE INTO brokers (hash, sid, exp, revoked) VALUES (?, ?, ?, 0)`, hash, sid, now + BROKER_MS);
   }
 

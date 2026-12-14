@@ -3,6 +3,7 @@
 // says where the broker is (its frame name) and the host's origin. Both directions name an exact origin: the request
 // goes only to a frame on the host's origin, and only an answer from there counts. A shell that points elsewhere can
 // only keep the token from coming; it can't read or fake one (the host signs it).
+import { webOrigin } from "../../../workers/dashboard/src/lib/web-origin.ts";
 
 export interface BrokerInfo {
   /** The broker's frame name in the shell. */
@@ -34,18 +35,8 @@ export class DbatError extends Error {
   }
 }
 
-const loopback = (host: string) => host === "localhost" || host.endsWith(".localhost") || host === "127.0.0.1" || host === "[::1]";
-
 /** The host's origin as the shell gave it: https (http on this machine), an origin and nothing more. */
-export function hostOrigin(raw: unknown): string | undefined {
-  if (typeof raw !== "string") return undefined;
-  try {
-    const u = new URL(raw);
-    return u.origin === raw && (u.protocol === "https:" || (u.protocol === "http:" && loopback(u.hostname))) ? raw : undefined;
-  } catch {
-    return undefined;
-  }
-}
+export const hostOrigin = (raw: unknown): string | undefined => webOrigin(raw, 2048);
 
 /** The windows that may be the broker: the shell's frame of that name, else each of the shell's frames. */
 function candidates(frame: string): Window[] {

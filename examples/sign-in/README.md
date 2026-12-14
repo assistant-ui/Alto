@@ -95,7 +95,7 @@ what the app's code asks for. A host can refuse or break sign-in. It can't act a
 - The proxy is one fixed appOS origin, `https://appos-auth.apps.auiusercontent.com/__appos/auth.html` (a hyphen, so
   it's never an app's origin; `http://appos-auth.localhost:10032/__appos/auth.html` on the local sandbox). Here it's
   localhost:4101. It takes `label` beside the proof (the button's words, "Connect Google"), and names the provider's
-  host under it. apps/gcal signs in through it, with examples/calendar.
+  host under it.
 - To sign in to a provider like Google without a developer site of its own, an app uses its own DBCR relay
   (workers/relay, `appos.relay`), the same redirect and claim as above on a relay named from its DID: apps/mail does.
   In appOS, `appos.signInRedirect` adds the shell's DBCR part (`shell`, `redirect_uri`, `state`) rather than `return`.

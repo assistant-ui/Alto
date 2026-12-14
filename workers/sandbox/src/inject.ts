@@ -174,6 +174,26 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: 
   window.addEventListener("unhandledrejection", (e) => send("error", ["Unhandled rejection:", e.reason]));
   // The reports, by the rule the shell's own follow too (page-reports.ts).
   pageReports(report);
+  // An app this page embeds (appos-host's embedApp, <AppOSApp>) that failed to load: its boot page, on an app origin
+  // beside this one, says appos:error to this page. Filed as "embed-load-failed" with the boot page's own code (a fixed
+  // word: "wrong-origin", "not-yours"...), never its message, which names URLs; each failure counts, 50 at most a page.
+  // Here, not in appos-host, so a page built with any version of it reports. The page's onError still shows it.
+  let embedFailures = 0;
+  const appHost = location.hostname.slice(location.hostname.indexOf(".") + 1);
+  window.addEventListener("message", (e) => {
+    const d = e.data as { type?: unknown; code?: unknown } | null;
+    if (!d || d.type !== "appos:error" || !e.source || e.source === window.parent || embedFailures >= 50) return;
+    let host = "";
+    try {
+      host = new URL(e.origin).hostname;
+    } catch {
+      return;
+    }
+    if (host.slice(host.indexOf(".") + 1) !== appHost) return;
+    embedFailures++;
+    const code = typeof d.code === "string" && /^[a-z0-9-]{1,40}$/.test(d.code) ? d.code : "unknown";
+    post({ type: "appos:error-report", report: { code: "embed-load-failed", message: `An embedded app failed to load (${code}).`, route: location.pathname } });
+  });
 
   // Slow spots (slow-spots.ts), as appos:perf-report for the shell to file (workers/dashboard/src/lib/perf-reports.ts).
   slowSpots((report) => post({ type: "appos:perf-report", report }));

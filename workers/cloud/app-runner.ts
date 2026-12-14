@@ -521,7 +521,7 @@ export class AppRunner extends DurableObject<Env> {
       body = await this.#streamIn(request, pushLimit);
       if (body === "over") return tooBig(pushLimit);
     } else if (call.serving) {
-      // An AI call or a service call (roles.ts aiByRole, services.ts serviceCall read it, capped, already).
+      // An OS role's call (roles.ts aiByRole read it, capped, already).
       body = await readRequestCapped(request, MAX_AI_REQUEST);
       if (body === undefined) return tooBig(MAX_AI_REQUEST);
     } else {

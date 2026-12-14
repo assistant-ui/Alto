@@ -10,7 +10,7 @@
 import { CLOUD, parseLiveWorkerId, type Role } from "./live-workers/model";
 import { liveWorkerHosts, defaultLiveWorkerHost, type LiveWorkerEntry, type AppRef, type HostFile } from "./live-workers/hosts";
 import { getApp, listApps, type AppSummary, type InstalledApp } from "./apps";
-import { liveWorkerCall, backendApp, listLiveWorkers, listTrash, newLiveWorker, type TrashEntry } from "./backend";
+import { liveWorkerCall, backendApp, listLiveWorkers, listTrash, newLiveWorker, purgeByDid, type TrashEntry } from "./backend";
 import { CloudError, dropCloudTreeCache, loadAccount, ownCloudTree, type CloudFolder, type CloudTrashed } from "./cloud";
 import { createLiveFile, deleteLiveWorkerLiveFiles, deleteLiveFile, findLiveWorkerLiveFile, liveFilesOf, hiddenLiveWorkers, hideLiveWorker, listLiveFiles, newLiveFile, type Eraser, type LiveFile } from "./live-files";
 import { appManifest, installFrom, servedFrom } from "./hosted";
@@ -265,7 +265,7 @@ export interface TrashFile {
   app: AppSummary;
   title: string;
   deleted: number;
-  /** Its app isn't on this device: `app` is a stand-in, and Restore or Delete forever installs it from here first. */
+  /** Its app isn't on this device: `app` is a stand-in, and Restore installs it from here first (Delete now needs no app). */
   install?: AppRef;
 }
 
@@ -286,7 +286,7 @@ export function trashFiles(apps: AppSummary[], trash: Map<string, TrashEntry[]>,
   return out.sort((a, b) => b.deleted - a.deleted);
 }
 
-/** The installed app of a file in Trash: installed now when it isn't on this device (as opening one of its files does). */
+/** The installed app of a file Restore brings back: installed now when it isn't on this device (as opening one of its files does). */
 async function trashApp(t: TrashFile): Promise<InstalledApp> {
   const id = t.install ? (await installRef(t.install)).id : t.app.id;
   if (t.install) dropCloudTreeCache();
@@ -303,10 +303,9 @@ export async function restoreFile(t: TrashFile): Promise<void> {
   await createLiveFile(app, { kind: "cloud", actor: t.key, from: "home", ...(t.title !== app.name ? { title: t.title } : {}) });
 }
 
-/** Delete now: gone for good, before its 30 days. */
+/** Delete now: gone for good, before its 30 days. By its app's DID: no app code runs, so its app needn't be here. */
 export async function purgeFile(t: TrashFile): Promise<void> {
-  const app = await trashApp(t);
-  await liveWorkerCall(backendApp(app), t.key, "_purge");
+  await purgeByDid(t.app.bundleId, t.key);
 }
 
 /** This device's live file for a LiveWorker file: the one it has, or a new one. Returns the live file's id to open. */
