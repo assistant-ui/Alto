@@ -277,6 +277,10 @@ page sets it: `spendLimit` (dollars per UTC day, `5` when you leave it out,
   the calls still running may cost (their prompt and output limit, at the
   dearest price), so the last one can go over by what one call costs. Over it, the app gets `over-limit`:
   "This app reached its AI spend limit for today on this site ($5/day)."
+- **Your service is sent that output limit** as `maxOutputTokens` (and any
+  thinking budget the app names): the app's own, else 4,096 tokens as in
+  appOS, cut to what the limit has left. A service that raises it writes
+  past what the limit counted.
 - **Why the host's limit, not the visitor's appOS account:** an embed has
   no appOS sign-in, and your backend pays for the calls, so the limit is
   yours to set.
