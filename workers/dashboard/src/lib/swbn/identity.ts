@@ -15,7 +15,9 @@
 //   The keys allowed to sign are the Ed25519 keys in the DID
 //   document's assertionMethod: embedded, or a "<did>#fragment" into this
 //   same document's verificationMethod, with controller === the DID. Nothing
-//   is fetched to dereference a key.
+//   is fetched to dereference a key. A did:plc has no assertionMethod
+//   (plc.directory writes none): its one key is "<did>#appos" in its
+//   verificationMethod, which only the account's rotation keys can change.
 //
 // Origin labels (the first DNS label of the sandbox origin, AUI-856)
 //   An app runs on labelIn(id, parent): lowercase base32 (RFC 4648, no
@@ -265,18 +267,21 @@ export function isPlatformHost(host: string): boolean {
  * assertionMethod, each embedded or a "<did>#fragment" reference into this
  * document's verificationMethod, with controller === the DID. Keys
  * elsewhere (authentication, other documents) don't count. Other key types (P-256,
- * the secp256k1 atproto key of most did:plc accounts) are skipped.
+ * the secp256k1 atproto key of most did:plc accounts) are skipped. A did:plc has
+ * no assertionMethod (plc.directory writes none): its key is "<did>#appos" alone.
  */
-function keysFromDidDocument(doc: unknown, did: string): string[] {
+function keysFromDidDocument(doc: unknown, { id: did, method }: AppIdentity): string[] {
   type Method = { id?: unknown; controller?: unknown; publicKeyMultibase?: unknown; publicKeyJwk?: unknown };
   const d = doc as { id?: unknown; verificationMethod?: unknown; assertionMethod?: unknown } | null;
-  if (!d || typeof d !== "object" || d.id !== did || !Array.isArray(d.assertionMethod)) return [];
+  if (!d || typeof d !== "object" || d.id !== did) return [];
+  const assertion = method === "plc" ? [`${did}#appos`] : d.assertionMethod;
+  if (!Array.isArray(assertion)) return [];
   const local = new Map<string, Method>();
   for (const m of Array.isArray(d.verificationMethod) ? (d.verificationMethod as Method[]) : []) {
     if (m && typeof m === "object" && typeof m.id === "string") local.set(m.id, m);
   }
   const keys: string[] = [];
-  for (const entry of d.assertionMethod as unknown[]) {
+  for (const entry of assertion as unknown[]) {
     const m =
       typeof entry === "string"
         ? entry.startsWith(`${did}#`)
@@ -327,7 +332,7 @@ export async function allowedKeys(identity: AppIdentity, fetcher: (url: string) 
     // 5xx: the publisher could not be asked. 4xx (no document) is an answer.
     if (res.status >= 500) return { keys: [], reached: false };
     if (!res.ok) return { keys: [], reached: true };
-    return { keys: keysFromDidDocument(await res.json(), identity.id), reached: true };
+    return { keys: keysFromDidDocument(await res.json(), identity), reached: true };
   } catch {
     return { keys: [], reached: false };
   }
@@ -470,7 +475,10 @@ export async function checkIdentity(
       did.method === "key"
         ? `This bundle is not signed by the key its DID (${id}) names.`
         : keys.length === 0
-          ? `${id} lists no Ed25519 keys${did.method === "web" ? ` in ${did.url}` : ""}, so nothing may sign it.`
+          ? did.method === "plc"
+            ? `${id} has no Ed25519 key at ${id}#appos in ${did.url}, so nothing may sign it. ` +
+              "Its publisher adds one with a PLC operation that sets verificationMethods.appos to the signing key's did:key."
+            : `${id} lists no Ed25519 keys in ${did.url}, so nothing may sign it.`
           : `${id} does not list the key that signed this bundle (${signers.join(", ")}).`,
     );
   }
