@@ -72,7 +72,7 @@ function agentRefused(): Response {
  */
 async function bodyBytes(request: Request): Promise<BodyInit | null | undefined> {
   if (request.body === null) return null;
-  return (await readRequestCapped(request, LIMITS.requestBytes)) as BodyInit | undefined;
+  return await readRequestCapped(request, LIMITS.requestBytes);
 }
 
 /** A LiveWorker reads its feeds on a request at most this often (in memory; the store's poll is the rest). */
@@ -304,10 +304,13 @@ export class AppRunner extends DurableObject<Env> {
       return fail("bad-call", "Missing call.", 400);
     }
     const res = await this.#handle(request, call).catch((e) => {
+      // A deploy reset this object, Cloudflare dropped its connection, or its facet was replaced for a new build,
+      // mid-request: the edge tries a read again (workers/cloud/runner-reset.ts). Not an error of the code's.
+      if (isRestart(e)) {
+        log("runner-cut", { app: call.app, message: (e as Error).message.slice(0, 200) });
+        return resetAnswer();
+      }
       log("runner-error", { app: call.app, message: e instanceof Error ? e.stack : String(e) });
-      // A deploy reset this object, or its facet was replaced for a new build, mid-request: the edge tries a read again
-      // (workers/cloud/runner-reset.ts).
-      if (isRestart(e)) return resetAnswer();
       return fail(e instanceof UpgradeFailed ? "upgrade-failed" : "backend-error", e instanceof Error ? e.message : String(e), 500);
     });
     // A person's call hears their role now (none: not on it), whatever the app's answer says: the shell tells the app's
@@ -519,7 +522,7 @@ export class AppRunner extends DurableObject<Env> {
       if (body === "over") return tooBig(pushLimit);
     } else if (call.serving) {
       // An AI call or a service call (roles.ts aiByRole, services.ts serviceCall read it, capped, already).
-      body = (await readRequestCapped(request, MAX_AI_REQUEST)) as BodyInit | undefined;
+      body = await readRequestCapped(request, MAX_AI_REQUEST);
       if (body === undefined) return tooBig(MAX_AI_REQUEST);
     } else {
       body = await bodyBytes(request);
@@ -2368,12 +2371,13 @@ export class AppRunner extends DurableObject<Env> {
     let res: Response;
     try {
       res = await this.#withFacet((facet) =>
-        facet.fetch(new Request("https://actor.invalid/_webhook", { method: "POST", headers, body: body as BodyInit })),
+        facet.fetch(new Request("https://actor.invalid/_webhook", { method: "POST", headers, body })),
       );
     } catch (e) {
-      log("webhook-error", { app: meta.app, message: e instanceof Error ? e.message : String(e) });
-      // A deploy's reset: the sender retries a 503 (workers/cloud/runner-reset.ts).
-      res = isRestart(e) ? resetAnswer() : fail("backend-error", "The LiveWorker's webhook handler failed.", 500);
+      // A deploy's reset or a dropped connection: the sender retries a 503 (workers/cloud/runner-reset.ts).
+      const cut = isRestart(e);
+      log(cut ? "webhook-cut" : "webhook-error", { app: meta.app, message: e instanceof Error ? e.message.slice(0, cut ? 200 : undefined) : String(e) });
+      res = cut ? resetAnswer() : fail("backend-error", "The LiveWorker's webhook handler failed.", 500);
     }
     log("request", { app: meta.app, kind: "webhook", class: meta.className, status: res.status, ms: Date.now() - started });
     // The sender learns the status and a short body; nothing the app set in headers goes out.

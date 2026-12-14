@@ -302,8 +302,16 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
 
 // ---- Accounts: Gmail, through the publisher's Google OAuth client or your own
 
-/** Set while the tab is away at the relay: back here, the claim frame shows even if the host dropped `signin`. */
+/**
+ * Set while the tab is away at the relay: back here, the claim frame shows even if the shell dropped `dbcr=ok`. It holds
+ * when the tab left, and counts for 10 minutes, the relay's own limit for a sign-in: one abandoned at Google is over.
+ */
 const AWAY = "mail:signin-relay";
+const AWAY_MS = 10 * 60_000;
+const awayNow = () => {
+  const at = Number(stored.get());
+  return Number.isFinite(at) && at > 0 && Date.now() - at <= AWAY_MS;
+};
 const stored = {
   get: () => {
     try {
@@ -317,36 +325,33 @@ const stored = {
       if (v === null) localStorage.removeItem(AWAY);
       else localStorage.setItem(AWAY, v);
     } catch {
-      // Without storage the return is told only by `signin` in the address.
+      // Without storage the return is told only by `dbcr` in the address.
     }
   },
 };
 
-/** How the relay sent the tab back (signin=ok or failed in this page's address), read once and taken out of it. */
-function relayReturn(): "ok" | "failed" | undefined {
-  const q = new URLSearchParams(location.search);
-  const r = q.get("signin");
-  if (r !== "ok" && r !== "failed") return undefined;
-  q.delete("signin");
-  history.replaceState(history.state, "", `${location.pathname}${q.size ? `?${q}` : ""}${location.hash}`);
-  return r;
-}
-const returned = relayReturn();
+/** How the relay sent the tab back, by the shell (dbcr=ok or dbcr_error in this page's address), read once. */
+const returned = appos.relay.returned();
+const returnedError = returned && "error" in returned ? returned.error : undefined;
 
 /**
- * Sign in with Google through appOS Relay (appos.relay), the one way, for the publisher's client and the person's own:
- *   1. The file makes the sign-in (googleStart: its PKCE secret and state stay there) before the tap, so the tap goes
- *      straight to appOS, which names the relay and takes the tab there. One Continue there, then Google.
- *   2. Google comes back to the relay, which keeps the code in its own cookie and sends the tab back here.
+ * Sign in with Google through Mail's DBCR relay (appos.relay), the one way, for the publisher's client and the person's own:
+ *   1. The file makes the sign-in (googleStart: its PKCE secret and claim state stay there) before the tap, so the tap
+ *      goes straight to appOS, which names the relay and takes the tab there. One Continue there, then Google.
+ *   2. Google comes back to the relay, which keeps the code in its own cookie and sends the tab back here, by appOS,
+ *      saying only whether it worked.
  *   3. This page frames the relay's claim page. Its Complete sign-in asks for storage access and hands the code to this
  *      origin only, with the file's state; the file redeems it (googleFinish) with its secret.
  */
 function GoogleSignIn({ worker, relay, onChange }: { worker: LiveWorker; relay: string; onChange: () => void }) {
   const [round, setRound] = useState(0);
-  const [claiming, setClaiming] = useState(() => returned === "ok" || (returned === undefined && stored.get() !== null));
-  const [note, setNote] = useState(() => (returned === "failed" ? "Google sign-in didn't finish. Try again." : undefined));
+  const [claiming, setClaiming] = useState(() => (returned ? !returnedError : awayNow()));
+  const [note, setNote] = useState(() =>
+    returnedError === "access_denied" ? "Google sign-in was cancelled." : returnedError === "expired" ? "That sign-in ran out. Try again." : returnedError ? "Google sign-in didn't finish. Try again." : undefined,
+  );
   useEffect(() => {
-    if (returned === "failed") stored.set(null);
+    // A failed return, or a flag past its time, is over: nothing is held, so nothing to claim.
+    if (returnedError || !awayNow()) stored.set(null);
   }, []);
   const again = () => {
     stored.set(null);
@@ -357,23 +362,25 @@ function GoogleSignIn({ worker, relay, onChange }: { worker: LiveWorker; relay: 
   return claiming ? (
     <ClaimFrame key={round} worker={worker} relay={relay} onChange={onChange} onAgain={again} />
   ) : (
-    <RelayStart key={round} worker={worker} note={note} />
+    <RelayStart key={round} worker={worker} relay={relay} note={note} />
   );
 }
 
-function RelayStart({ worker, note: initial }: { worker: LiveWorker; note?: string }) {
-  const [start, setStart] = useState<{ relay: string; params: Record<string, string> }>();
+type Start = { relay: string; authorize: string; claimState: string };
+
+function RelayStart({ worker, relay, note: initial }: { worker: LiveWorker; relay: string; note?: string }) {
+  const [start, setStart] = useState<Start>();
   const [note, setNote] = useState(initial);
   useEffect(() => {
     let live = true;
-    worker.call<{ relay: string; params: Record<string, string> }>("googleStart").then(
+    worker.call<Start>("googleStart", relay).then(
       (s) => live && setStart(s),
       (e) => live && setNote(errorText(e)),
     );
     return () => {
       live = false;
     };
-  }, [worker]);
+  }, [worker, relay]);
   return (
     <div className="flex flex-col gap-2 pt-2">
       <Button
@@ -383,7 +390,7 @@ function RelayStart({ worker, note: initial }: { worker: LiveWorker; note?: stri
         onClick={() => {
           if (!start) return;
           stored.set(String(Date.now()));
-          appos.relay.start(start.relay, start.params).catch((e) => {
+          appos.relay.start(start.relay, { authorize: start.authorize, claimState: start.claimState }).catch((e) => {
             stored.set(null);
             setNote(e instanceof CloudError && e.code === "declined" ? undefined : errorText(e));
           });
@@ -409,17 +416,17 @@ function ClaimFrame({ worker, relay, onChange, onAgain }: { worker: LiveWorker; 
       setFailed(true);
     };
     appos.relay.claim(relay, frame.current!).then(
-      async ({ code, state }) => {
+      async ({ claim_state, authorize_hash, result }) => {
         if (live) setNote("Signing in…");
         try {
-          await worker.call("googleFinish", { code, state });
+          await worker.call("googleFinish", { code: result.code, state: claim_state, authorize_hash });
           stored.set(null);
           onChange();
         } catch (e) {
           fail(errorText(e));
         }
       },
-      (e) => fail(e instanceof CloudError && e.code === "none" ? "No sign-in was waiting: start again." : errorText(e)),
+      (e) => fail(e instanceof CloudError && e.code === "none" ? "No sign-in was waiting: start again." : e instanceof CloudError && e.code === "wrong_origin" ? "That sign-in was for another app." : errorText(e)),
     );
     return () => {
       live = false;
@@ -428,9 +435,9 @@ function ClaimFrame({ worker, relay, onChange, onAgain }: { worker: LiveWorker; 
   return (
     <div className="flex flex-col gap-2 pt-2">
       <iframe ref={frame} title="Complete sign-in" className="block h-12 w-full border-0" />
-      {note && <p className="text-meta text-muted-foreground">{note}</p>}
-      <Button variant="ghost" size="sm" className="self-start" onClick={onAgain}>
-        {failed ? "Start again" : "Cancel"}
+      {note && <p className={`text-meta ${failed ? "text-destructive" : "text-muted-foreground"}`}>{note}</p>}
+      <Button variant={failed ? "secondary" : "ghost"} size="sm" className="self-start" onClick={onAgain}>
+        Start over
       </Button>
     </div>
   );
@@ -445,6 +452,20 @@ function GoogleSetup({ worker, google, onChange }: { worker: LiveWorker; google?
       () => setProblem(undefined),
       (e) => setProblem(errorText(e)),
     );
+  // Mail's own relay, named from its DID: where the person's own client (or a publisher's that registered no other) signs in.
+  const [ownRelay, setOwnRelay] = useState<string>();
+  useEffect(() => {
+    let live = true;
+    appos.relay.url().then(
+      (u) => live && setOwnRelay(u),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  const relay = google?.relay ?? ownRelay;
+  const redirectUri = google?.redirectUri ?? (ownRelay && `${ownRelay}/callback`);
 
   if (google?.noVault) return <p className="py-3">This copy of Mail has no vault key from its publisher, so it can't keep a Google sign-in here.</p>;
   const publisher = !!google?.client?.publisher;
@@ -466,7 +487,7 @@ function GoogleSetup({ worker, google, onChange }: { worker: LiveWorker; google?
           <h3 className="font-medium">1. Your own Google OAuth client</h3>
           <p className="text-meta text-muted-foreground">
             Mail reads Gmail with an OAuth client from your own Google Cloud project, so your mail goes from Google to this file and nowhere else. In Google Cloud: turn on the Gmail API, set up the consent screen
-            (External, Testing, yourself as a test user), then Credentials → Create OAuth client ID → Web application, with this authorized redirect URI: <code className="break-all">{google?.redirectUri ?? "https://appos-relay.apps.auiusercontent.com/callback"}</code>. Mail asks only for gmail.readonly. The secret is kept sealed in this file.
+            (External, Testing, yourself as a test user), then Credentials → Create OAuth client ID → Web application, with this authorized redirect URI: <code className="break-all">{redirectUri ?? "(this copy of Mail isn't on an origin appOS vouches for)"}</code>. Mail asks only for gmail.readonly. The secret is kept sealed in this file.
           </p>
           {google?.client ? (
             <p className="pt-2 text-meta">
@@ -492,11 +513,11 @@ function GoogleSetup({ worker, google, onChange }: { worker: LiveWorker; google?
           )}
         </section>
       )}
-      {google?.client && google.relay && (
+      {google?.client && relay && (
         <section>
           <h3 className="font-medium">{publisher ? "Sign in to Google" : "2. Sign in to Google"}</h3>
-          <p className="text-meta text-muted-foreground">Mail asks only to read your Gmail. This tab goes to appOS Relay and Google, and comes back here; then one tap finishes it.</p>
-          <GoogleSignIn worker={worker} relay={google.relay} onChange={onChange} />
+          <p className="text-meta text-muted-foreground">Mail asks only to read your Gmail. This tab goes to Mail's relay and Google, and comes back here; then one tap finishes it.</p>
+          <GoogleSignIn worker={worker} relay={relay} onChange={onChange} />
         </section>
       )}
       {problem && <p className="text-meta text-destructive">{problem}</p>}

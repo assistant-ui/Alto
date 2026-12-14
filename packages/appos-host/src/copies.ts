@@ -26,11 +26,11 @@ export class EmbedError extends Error {
 }
 
 /**
- * In an app's own page (an origin `<label>.<sandbox host>`, its label 26 base32 characters), the sandbox it runs in, as a template: its
+ * In an app's own page (an origin `<label>.<sandbox host>`, its label 52 base32 characters), the sandbox it runs in, as a template: its
  * apps run beside it, in a local or test sandbox too, not in the hosted one.
  */
 export function ownSandbox(at: Pick<Location, "protocol" | "hostname" | "port"> = location): string | undefined {
-  const m = /^[a-z2-7]{26}\.(.+)$/.exec(at.hostname);
+  const m = /^[a-z2-7]{52}\.(.+)$/.exec(at.hostname);
   return m ? `${at.protocol}//{key}.${m[1]}${at.port ? `:${at.port}` : ""}` : undefined;
 }
 
@@ -112,10 +112,14 @@ export function browserTrustStore(): TrustStore {
   };
 }
 
-/** The copy's record, or none (`{}`: checked as a first install). A store that fails counts as none. */
+/**
+ * The copy's record, or none (`{}`: checked as a first install). A store that fails counts as none. A copy with no record
+ * yet takes its old origin's (before AUI-941 a label was its first 26 characters), as its data moves from there too.
+ */
 export async function readTrust(store: TrustStore, copy: string): Promise<Trust> {
   try {
-    const raw = await store.get(copy);
+    const old = copy.replace(/^(https?:\/\/)([a-z2-7]{26})[a-z2-7]{26}\./, "$1$2.");
+    const raw = (await store.get(copy)) ?? (old !== copy ? await store.get(old) : undefined);
     return (raw ? asTrust(JSON.parse(raw)) : undefined) ?? {};
   } catch {
     return {};

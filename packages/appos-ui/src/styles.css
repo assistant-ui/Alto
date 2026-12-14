@@ -260,7 +260,12 @@
   .prose {
     @apply text-message break-words;
   }
-  :where(.prose > * + *) {
+  /* Every block but the first: the elements `* + *` matches, without the `+`. Chromium tests `* + *` against every
+     element on every page that imports this file, and then any element coming or going before a big one restyles all
+     of the big one: a link's preview card as the Board's conversation scrolled under the pointer restyled the whole
+     page, 17,600 elements and about 100 ms at 4x CPU (AUI-907, the Mac's PF-298). An nth-child past the first costs
+     nothing in Chromium or WebKit; :not(:first-child) would cost WebKit the same (AUI-785). */
+  :where(.prose > :nth-child(n + 2)) {
     @apply mt-3;
   }
   :where(.prose) :where(h1, h2, h3, h4, h5, h6) {

@@ -25,6 +25,7 @@ import { upgradeSheet } from "./update-text.ts";
 import { cliInstallLine } from "./cli-line.ts";
 import { LanguageModel } from "./language-model.ts";
 import { parentOrigin } from "./parent-origin.ts";
+import { askBroker, DbatError, type BrokerInfo } from "./dbat.ts";
 
 export { LanguageModel } from "./language-model.ts";
 export type {
@@ -63,6 +64,34 @@ function fromShell(e: MessageEvent, origin = parentOrigin()): boolean {
 }
 
 let seq = 0;
+
+/** This app's origin proof (the sandbox's /__appos/proof): its DID and chain. */
+async function originProof(): Promise<{ did: string; chain: string }> {
+  const proof = (await fetch("/__appos/proof")
+    .then((r) => (r.ok ? r.json() : undefined))
+    .catch(() => undefined)) as { did?: string; chain?: string } | undefined;
+  if (!proof?.did || !proof.chain) throw new CloudError("no-proof", "This copy of the app isn't on an origin appOS can vouch for, so it can't sign in through its relay.");
+  return { did: proof.did, chain: proof.chain };
+}
+
+/** RFC 4648 base32, lowercase, no padding. */
+function base32(bytes: Uint8Array): string {
+  const abc = "abcdefghijklmnopqrstuvwxyz234567";
+  let bits = 0;
+  let value = 0;
+  let out = "";
+  for (const b of bytes) {
+    value = ((value << 8) | b) & 0xffff;
+    bits += 8;
+    while (bits >= 5) {
+      out += abc[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += abc[(value << (5 - bits)) & 31];
+  return out;
+}
+
 /** Asks the appOS shell; it answers only frames it opened, on their own origin. */
 function ask<T>(
   type: string,
@@ -124,6 +153,8 @@ interface Hello {
   selection?: EmbeddedSelection | null;
   /** A site runs this frame (appos-host's embed), not appOS (appos.onSite). */
   site?: true;
+  /** Where the host's DBAT broker is (appos.dbat.token()): its frame name in the shell and the host's origin. */
+  dbat?: BrokerInfo;
 }
 
 /** What is selected in an app (appos.setSelection): the words, and where they are. */
@@ -267,6 +298,8 @@ async function openFiles(arg: string | { multiple?: boolean; kind?: string } = {
 }
 
 let hello: Promise<Hello> | undefined;
+/** This app's DBAT token (appos.dbat.token()), until a minute before it runs out. */
+let dbatKept: { token: string; until: number } | undefined;
 
 async function readBootHello(): Promise<Hello | undefined> {
   if (typeof window === "undefined") return undefined;
@@ -1854,11 +1887,13 @@ export const appos = {
     await ask("appos:open-external", { url });
   },
   /**
-   * Experimental. Takes the whole tab to a sign-in page (https): appOS Relay's start page (`appos.relay.start`) or the
-   * app's own. appOS adds `return`, the address the person is at now, which the sign-in page sends them back to; the
-   * app opens again there and finishes the sign-in from a frame of that site. appOS first asks the person, naming the
-   * page's origin; a no rejects with code "declined". Call it from the tap or click itself: without one it rejects with
-   * code "needs-user-gesture" and nothing moves. Outside appOS it goes there itself, with no `return`.
+   * Experimental. DBCR's Go (the DID-Bound Code Relay, workers/relay in appOS): takes the whole tab to a relay's
+   * `/start` (https), normally through `appos.relay.start`. appOS adds the shell's part: `shell` (its client metadata
+   * URL), `redirect_uri` (its /dbcr/callback, which its metadata lists as a dbcr_redirect_uri) and `state` (which window
+   * to reopen). Back there, appOS reopens this page with `dbcr=ok`, or `dbcr_error=<OAuth error>`, in its address
+   * (`appos.relay.returned()`). appOS first asks the person, naming the relay's origin; a no rejects with code
+   * "declined". Call it from the tap or click itself: without one it rejects with code "needs-user-gesture" and
+   * nothing moves. Outside appOS it goes there itself, with no shell's part.
    */
   async signInRedirect(url: string): Promise<void> {
     if (window.parent === window) {
@@ -1868,51 +1903,98 @@ export const appos = {
     await ask("appos:sign-in-redirect", { url });
   },
   /**
-   * Experimental. Sign in to an OAuth provider through appOS Relay (workers/relay in appOS): a neutral site that takes
-   * the provider's code and hands it only to this app's origin. The app keeps its PKCE verifier and redeems the code
-   * itself (its backend, with its client secret).
-   *   - `start(relay, params)`: from the person's tap. `relay` is the relay's origin (the shared one, appos.relay.url, or a
-   *     developer's own, https://<dev>.relay.auiusercontent.com); `params` are the provider's authorize parameters the
-   *     app sets (client_id, scope, code_challenge with code_challenge_method S256, access_type, prompt…) and its own
-   *     `state`, which comes back with the code. The relay's /callback is the client's redirect URI. The tab goes to
-   *     the relay (appos.signInRedirect, so the manifest lists "sign-in"), which names the app from its DID, and
-   *     comes back here with `signin=ok` or `signin=failed` in the page's address.
-   *   - `claim(relay, frame)`: back here, points `frame` (an iframe the app shows, about 48px high) at the relay's claim
-   *     page. Its "Complete sign-in" button asks the browser for storage access and resolves with `{ code, state }`;
-   *     it rejects with a CloudError ("none": nothing waiting, "origin", "expired") when the relay has nothing for this
-   *     origin.
+   * Experimental. Sign in to an OAuth provider through this app's own relay (DBCR, workers/relay in appOS): it takes the
+   * provider's code and hands it only to this app's origin, so the shell never sees it. The app keeps its PKCE verifier
+   * and redeems the code itself (its backend, with its client secret).
+   *   - `url()`: this app's own relay, `https://<label>.relay.auiusercontent.com` (label: lowercase base32 of SHA-256 of
+   *     "appos:relay\n" + its DID, all 52 characters). Its `/callback` is the redirect URI to register with the provider.
+   *     A relay serves one app; a developer may serve it from a domain of their own instead.
+   *   - `start(relay, { authorize, claimState })`: from the person's tap. `authorize` is the provider's whole sign-in
+   *     URL (client_id, scope, code_challenge…); the relay sets its redirect_uri and state. `claimState` is the app's
+   *     own, handed back only in the claim. The tab goes to the relay (appos.signInRedirect, so the manifest lists
+   *     "sign-in"), which names the app from its DID, and comes back here (`returned()`).
+   *   - `returned()`: how the last sign-in came back, read once from this page's address and taken out of it:
+   *     `{ ok: true }`, `{ error }` (an OAuth error: access_denied, invalid_request, expired…), or undefined.
+   *   - `claim(relay, frame)`: after `{ ok: true }`, points `frame` (an iframe the app shows, about 48px high) at the
+   *     relay's claim page. Its "Complete sign-in" button asks the browser for storage access and resolves with
+   *     `{ did, claim_state, authorize_hash, result }` (`result.code`: the provider's code); check claim_state is the
+   *     one you sent, and `authorize_hash` (base64url SHA-256 of the `authorize` URL the relay sent the person to) is
+   *     that of the one you made: a shell could have swapped in another sign-in page. It
+   *     rejects with a CloudError ("none": nothing waiting, "wrong_origin", "expired") when the relay has nothing for
+   *     this origin.
    */
   relay: {
-    /** The shared relay: any app may sign in through it. Its redirect URI is `${url}/callback`. */
-    url: "https://appos-relay.apps.auiusercontent.com",
-    async start(relay: string, params: Record<string, string>): Promise<void> {
+    async url(): Promise<string> {
+      const { did } = await originProof();
+      const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`appos:relay\n${did}`)));
+      return `https://${base32(hash)}.relay.auiusercontent.com`;
+    },
+    async start(relay: string, { authorize, claimState }: { authorize: string; claimState: string }): Promise<void> {
       const base = new URL(relay).origin;
-      const proof = (await fetch("/__appos/proof")
-        .then((r) => (r.ok ? r.json() : undefined))
-        .catch(() => undefined)) as { did?: string; chain?: string } | undefined;
-      if (!proof?.did || !proof.chain) throw new CloudError("no-proof", "This copy of the app isn't on an origin appOS can vouch for, so it can't sign in through the relay.");
-      const q = new URLSearchParams({ provider: "google", ...params, did: proof.did, chain: proof.chain });
+      const { did } = await originProof();
+      const q = new URLSearchParams({ did, claim_state: claimState, authorize: new URL(authorize).href });
       await appos.signInRedirect(`${base}/start?${q}`);
     },
-    claim(relay: string, frame: HTMLIFrameElement): Promise<{ code: string; state: string }> {
+    returned(): { ok: true } | { error: string } | undefined {
+      const q = new URLSearchParams(location.search);
+      const ok = q.get("dbcr");
+      const error = q.get("dbcr_error");
+      if (ok === null && error === null) return undefined;
+      q.delete("dbcr");
+      q.delete("dbcr_error");
+      history.replaceState(history.state, "", `${location.pathname}${q.size ? `?${q}` : ""}${location.hash}`);
+      return error !== null ? { error: /^[a-z_]{1,64}$/.test(error) ? error : "invalid_request" } : ok === "ok" ? { ok: true } : undefined;
+    },
+    claim(relay: string, frame: HTMLIFrameElement): Promise<{ did: string; claim_state: string; authorize_hash: string; result: { code: string } & Record<string, unknown> }> {
       const base = new URL(relay).origin;
-      return new Promise((resolve, reject) => {
-        const onMessage = (e: MessageEvent) => {
-          if (e.source !== frame.contentWindow || e.origin !== base) return;
-          const d = e.data as { type?: string; code?: string; state?: string; reason?: string } | null;
-          // Names this origin to the relay's frame: the browser says it, so it can't be anyone else's.
-          if (d?.type === "relay:ready") frame.contentWindow?.postMessage({ type: "relay:claim" }, base);
-          else if (d?.type === "relay:code" && typeof d.code === "string") {
-            removeEventListener("message", onMessage);
-            resolve({ code: d.code, state: d.state ?? "" });
-          } else if (d?.type === "relay:failed") {
-            removeEventListener("message", onMessage);
-            reject(new CloudError(d.reason ?? "failed", d.reason === "none" ? "No sign-in is waiting at the relay." : "The relay didn't hand over the sign-in."));
-          }
-        };
-        addEventListener("message", onMessage);
-        frame.src = `${base}/claim`;
-      });
+      return originProof().then(
+        ({ did, chain }) =>
+          new Promise((resolve, reject) => {
+            const onMessage = (e: MessageEvent) => {
+              if (e.source !== frame.contentWindow || e.origin !== base) return;
+              const d = e.data as { type?: string; did?: string; claim_state?: string; authorize_hash?: string; result?: { code?: unknown }; error?: string } | null;
+              // The browser names this origin to the relay's frame; the DID and chain prove it's this app's.
+              if (d?.type === "dbcr:ready") frame.contentWindow?.postMessage({ type: "dbcr:claim", did, chain }, base);
+              else if (d?.type === "dbcr:result" && typeof d.result?.code === "string") {
+                removeEventListener("message", onMessage);
+                resolve({ did: String(d.did), claim_state: String(d.claim_state ?? ""), authorize_hash: String(d.authorize_hash ?? ""), result: d.result as { code: string } });
+              } else if (d?.type === "dbcr:error") {
+                removeEventListener("message", onMessage);
+                const error = d.error ?? "failed";
+                reject(new CloudError(error, error === "none" ? "No sign-in is waiting at the relay." : error === "expired" ? "That sign-in ran out." : "The relay didn't hand over the sign-in."));
+              }
+            };
+            addEventListener("message", onMessage);
+            frame.src = `${base}/claim`;
+          }),
+      );
+    },
+  },
+  /**
+   * Experimental. DBAT (DID-Bound App Tokens): a short token from the person's host for this app alone, which the app
+   * presents to its own backend (one outside appOS too). The host's broker, a frame the shell shows beside the app,
+   * hands it straight to this app's origin after checking it against the app's DID, so the shell never holds it.
+   *   - `token()`: `{ token, expires_in }`, a JWT whose `aud` is this app's DID, `iss` the host's origin, `sub` the
+   *     person there and `origin` this app's origin, signed with a key at the host's
+   *     `/.well-known/openid-configuration` jwks_uri. Kept until a minute before it runs out. When the broker needs a
+   *     tap (Safari, a new shell), it shows its own button and this waits for it. Rejects with a CloudError: "no-broker"
+   *     (this appOS has no host to ask, or it's signed out), "login_required", "consent_required", "wrong_origin",
+   *     "timeout".
+   */
+  dbat: {
+    async token(): Promise<{ token: string; expires_in: number }> {
+      const now = Date.now();
+      if (dbatKept && dbatKept.until > now) return { token: dbatKept.token, expires_in: Math.floor((dbatKept.until - now) / 1000) + 60 };
+      const info = (await getHello()).dbat;
+      if (!info) throw new CloudError("no-broker", "This appOS has no host to ask for a token, or nobody is signed in.");
+      const proof = await originProof();
+      try {
+        const t = await askBroker(info, proof);
+        dbatKept = { token: t.token, until: Date.now() + Math.max(0, t.expires_in - 60) * 1000 };
+        return t;
+      } catch (e) {
+        throw e instanceof DbatError ? new CloudError(e.code === "no_broker" ? "no-broker" : e.code, e.message) : e;
+      }
     },
   },
   /**

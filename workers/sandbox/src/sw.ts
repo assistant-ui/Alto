@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import { ASSETS_PREFIX, BOOT_PATH, COMPANION_PARAM, COMPANION_PATH, COMPANION_RELAY, FONTS_PREFIX, OPEN_PATH, PROOF_PATH, RESERVED_PREFIX, companionApp, companionOrigin, originLabel } from "./config";
+import { ASSETS_PREFIX, BOOT_PATH, COMPANION_PARAM, COMPANION_PATH, COMPANION_RELAY, FONTS_PREFIX, OPEN_PATH, PROOF_PATH, RESERVED_PREFIX, companionApp, companionOrigin, movedFrom, originLabel } from "./config";
 import { agentScript, companionRelayScript, injectIntoHtml } from "./inject";
 import {
   bundleDigests,
@@ -9,6 +9,7 @@ import {
   matchesBundle,
   openStore,
   parseBundle,
+  moveDue,
   readOriginMeta,
   readBundleBytes,
   toResponse,
@@ -782,6 +783,9 @@ async function quickOpen(event: FetchEvent, url: URL): Promise<Response> {
   try {
     if (path && want) {
       const database = await getDb();
+      // The old origin's data hasn't come over yet and a try is due (move.ts): the long way, whose boot page tries it and
+      // records a failure, so its own open of the app here goes through. Offline it wouldn't try.
+      if (movedFrom(self.location.origin) && navigator.onLine && (await moveDue(database))) throw new Error("move due");
       const meta = await readOriginMeta(database);
       if (want === (await servedBuild(database, meta, url.searchParams.getAll("key")))) {
         const target = new URL(path, self.location.origin);

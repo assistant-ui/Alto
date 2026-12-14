@@ -118,6 +118,8 @@ export default defineConfig({
         index: resolve(root, "index.html"),
         // appOS's auth proxy, served on its own origin only (worker.ts, src/config.ts AUTH_LABEL).
         auth: resolve(root, "__appos/auth.html"),
+        // A copy's old origin handing its data to the new one (src/move.ts, src/config.ts MOVE_PATH).
+        move: resolve(root, "__appos/move.html"),
       },
       output: {
         entryFileNames: "__appos/assets/[name]-[hash].js",

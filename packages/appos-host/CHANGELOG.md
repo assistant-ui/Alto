@@ -1,6 +1,12 @@
 # @assistant-ui/appos-host
 
-## Unreleased
+## 0.0.48
+
+- Every copy's label is now the whole SHA-256, 52 base32 characters instead of its first 26 (130 bits): a verifier
+  accepts any chain, so two salted labels could be made to collide in about 2^65 hashes, and one app pass as another.
+  **Every copy moves to a new origin, and its data comes along:** the new origin's boot page asks the old one once,
+  which hands the app's IndexedDB, localStorage and private files only to that app's new origin. A copy's trust record
+  is read from its old origin's until it has its own. `ownSandbox` reads 52-character labels.
 
 - Offline reopening keeps working for a copy the page sent whole from a URL that can change (one the sandbox can't
   read), and after `stageApp({ apply: true })`: the page remembers the stored copy's hash for both, so an open without

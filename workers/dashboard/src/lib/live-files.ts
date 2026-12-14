@@ -295,7 +295,8 @@ export async function ackRemoved(appId: string, ids: readonly string[]): Promise
   const list = ((await req(s.get(REMOVED_PREFIX + appId))) as string[] | undefined) ?? [];
   const left = list.filter((id) => !done.has(id));
   if (left.length === list.length) return;
-  await req(left.length ? s.put(left, REMOVED_PREFIX + appId) : s.delete(REMOVED_PREFIX + appId));
+  if (left.length) await req(s.put(left, REMOVED_PREFIX + appId));
+  else await req(s.delete(REMOVED_PREFIX + appId));
 }
 
 /** Live files of this app deleted since it last ran; cleared once the app has them (an older SDK, which says nothing back). */

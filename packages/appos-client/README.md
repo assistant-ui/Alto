@@ -118,7 +118,7 @@ and appOS asks the person nothing.
 | `"microphone"` | `appos.voice.transcribe` | the first time it listens |
 | `"files"` | `appos.files` (the Open and New dialogs, `list`, `recent`, the Files app's calls), `newLiveFile`, `openLiveFile`, `shareFile` | never: declared is enough |
 | `"install"` | `appos.install` | appOS's install prompt, as before |
-| `"sign-in"` | `appos.signInRedirect` and `appos.relay.start` (experimental) | each time: appOS names the sign-in page's origin before the tab goes there |
+| `"sign-in"` | `appos.signInRedirect` and `appos.relay.start` (experimental, the app's own DBCR relay) | each time: appOS names the relay's origin before the tab goes there |
 
 What has a field of its own is declared there, as before: `appos.network`
 (what its server and LiveWorkers may fetch), `appos.actors` (LiveWorkers, and

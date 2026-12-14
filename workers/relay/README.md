@@ -1,79 +1,122 @@
 # appOS Relay
 
-OAuth sign-in for appOS apps, on any host. A small, neutral site between the app and the provider (Google first). It
-belongs to no app and no host, keeps no accounts, and stores no codes: a sign-in in progress lives in the person's own
-first-party cookie on the relay. `worker.ts` is all of it.
+The DID-Bound Code Relay (DBCR) for appOS apps: sign-in to a provider (Google first) on any host and in any shell,
+with the code handed only to the app that asked. Every app has a relay of its own, named from its DID; one codebase
+(`worker.ts`) serves every name. It keeps no accounts and stores no codes: a sign-in in progress lives in the person's
+own first-party cookies on the relay.
 
-- Shared: `https://appos-relay.apps.auiusercontent.com` (any app; Google needs no domain check for a client in testing).
-- A developer's own: `https://<dev>.relay.auiusercontent.com`, the same relay, only for that developer's apps, which
-  they can verify with Google (below).
+```
+https://<label>.relay.auiusercontent.com     label = lowercase base32(SHA-256("appos:relay\n" + DID)), all 52 characters
+```
 
-Each name is its own site: `*.auiusercontent.com` is on the Public Suffix List, so `apps.auiusercontent.com` and
-`relay.auiusercontent.com` are public suffixes and every name under them is a registrable domain of its own.
+`appos.relay.url()` (`@assistant-ui/appos`, experimental) gives it; `appos relay --key <key>` prints it. Its
+`/callback` is the redirect URI to register with the provider. `*.auiusercontent.com` is on the Public Suffix List,
+so each name is a site of its own.
+
+There's no shared relay: on one, any app could start a sign-in with another app's `client_id`, get the code, and
+redeem it with its own PKCE secret. `/start` computes the label from the DID and refuses any other app.
 
 ## The flow
 
-1. **The app keeps its secrets.** The app makes the PKCE verifier and keeps it (Mail: in its LiveWorker). Its OAuth
-   client is its own: its publisher's secrets, or the person's.
-2. **The tab goes to the relay.** On the person's tap, `appos.relay.start(relay, params)` (`@assistant-ui/appos`,
-   experimental) reads the app's origin proof (`/__appos/proof`: its DID and chain) and calls `appos.signInRedirect`,
-   which asks the person ("Go to appos-relay.apps.auiusercontent.com to sign in?") and adds `return`:
-   `GET /start?provider=google&did&chain&state&return&client_id&scope&code_challenge&code_challenge_method=S256&…`
-3. **The relay's page.** It computes the app's origin from the proof (`labelInChain(did, chain)` on the sandbox,
-   `https://<label>.apps.auiusercontent.com`) and says "<app> by <developer> wants to sign in with Google": the app is
-   the DID's last path segment and the developer its host (`did:web:simonfarshid.com:apps:mail`: "mail by
-   simonfarshid.com"), never words the app sends. Continue is the person's one real click on the relay, so browsers
-   don't take it for a bounce tracker (and it's what makes Safari offer storage access later). The page can't be framed.
-4. **To Google.** `POST /go` (from the page itself: `Sec-Fetch-Site: same-origin`) makes a `state`, binds it to the
-   app's exact origin, its DID, the app's own state and `return` in `__Host-relay-flow` (Secure, HttpOnly,
-   SameSite=Lax, 10 minutes), and redirects to Google with `redirect_uri=<relay>/callback`. Only the parameters a
-   provider lists pass (Google: client_id, scope, code_challenge(_method), access_type, prompt, login_hint,
-   include_granted_scopes, hd); PKCE S256 is required.
-5. **The callback.** `GET /callback` takes the flow cookie away on any return, so a replayed or late address finds
-   nothing ("This sign-in is over", 400). A match keeps the code in `__Host-relay-code` (SameSite=None, 5 minutes,
-   once) and sends the tab to `return` with `signin=ok` (or `signin=failed`): the host learns how it went, never the
-   code. appOS opens the same file again.
-6. **The claim.** The app frames `GET /claim` (`appos.relay.claim(relay, iframe)`), which says `relay:ready`; the app
-   answers `relay:claim`, so the frame knows its parent's origin from the browser. "Complete sign-in" (the person's
-   tap) asks for storage access when the frame has no cookie access, then `POST /claim { origin }` (its own request:
-   `x-relay-claim`, same-origin). The code comes back only when `origin` is exactly the bound one, and the cookie goes;
-   the frame posts `{ code, state }` to that origin only. Anyone else gets `origin` (403) and the code stays.
-7. **The exchange.** The app's backend redeems the code at Google with its verifier and client secret, with
-   `redirect_uri=<relay>/callback`.
+1. **Go.** On the person's tap the app (`appos.relay.start(relay, { authorize, claimState })`) asks the shell
+   (`appos.signInRedirect`), which asks the person ("Go to <relay> to sign in?") and adds its own part:
+   `GET /start?did&claim_state&authorize&shell&redirect_uri&state`. `authorize` is the provider's whole sign-in URL
+   (client_id, scope, code_challenge…), https only (http only on a relay running on this machine); `shell` is the shell's CIMD URL (appOS: `/oauth-client.json`), whose
+   `dbcr_redirect_uris` must list `redirect_uri` exactly, on the document's origin, or the relay stops (no open
+   redirect). `state` is the shell's (which window to reopen), `claim_state` the app's.
+2. **The relay's page.** First the relay reads the app's DID document from its publisher (as appOS's cloud does,
+   kept 5 minutes): one that's missing, isn't the DID's or lists no signing key stops it, so it never vouches for a
+   name nobody checked (a did:key is its own document). Then "<app> by <developer> wants to sign in with <provider's
+   host>": the app is the document's name (below), else the DID's last part (`did:web:simonfarshid.com:apps:mail`:
+   "mail by simonfarshid.com"), on one line with no control or bidi characters, 40 at most; the developer is the DID's
+   host. Continue is the person's one real click on the relay, so browsers don't take it for a bounce tracker (and
+   it's what makes Safari offer storage access later). The page can't be framed. Cancel goes back with
+   `error=access_denied`.
+3. **Hold.** `POST /go` comes only from that page: `Sec-Fetch-Site: same-origin`, and the page's token in both its
+   form and `__Host-dbcr-go` (SameSite=Strict), which a cross-site page or sandboxed frame neither sends nor reads,
+   even in a browser that sends no `Sec-Fetch-Site` (Safari before 16.4). It keeps the flow in `__Host-dbcr-flow`
+   (Secure, HttpOnly, SameSite=Lax, 10 minutes): the relay's own state bound to the DID, `claim_state`, a hash of
+   `authorize`, and the shell's `redirect_uri` and `state`. The tab goes to `authorize` with its `redirect_uri` set to `<relay>/callback`
+   and its `state` to the relay's. `GET /callback` takes the flow cookie away on any return, so a replayed or late
+   address finds nothing ("This sign-in is over", 400). A code goes into `__Host-dbcr-result` (Secure, HttpOnly,
+   SameSite=None, 5 minutes, once).
+4. **Return.** The tab goes to `<redirect_uri>?dbcr=ok&state=…`, or `?error=<OAuth error>&state=…` (the provider's
+   RFC 6749 error, else `invalid_request`; `expired` past 10 minutes). Never the code, `claim_state` or the DID.
+   appOS's shell (`/dbcr/callback`, workers/dashboard/src/lib/dbcr.ts) reopens the window its state names, with
+   `dbcr=ok` or `dbcr_error=<error>` in the app page's address (`appos.relay.returned()`).
+5. **Claim.** The app frames `GET /claim` (`appos.relay.claim(relay, iframe)`; appOS's frames carry
+   `allow-storage-access-by-user-activation`). The frame posts `{ type: "dbcr:ready" }`; the app answers
+   `{ type: "dbcr:claim", did, chain }`, and the frame takes the app's origin from the browser (`event.origin`).
+   Before anything touches storage, `POST /claim/check { origin, did, chain }` (no cookies) checks that this relay is
+   `did`'s (`relayLabel(did)` is its name, or a domain's record names `did`) and that `origin` is a trusted web shim's
+   (`SANDBOXES`) with `labelInChain(did, chain)` as its label, as a backend does for CORS; otherwise the frame posts
+   `{ type: "dbcr:error", error: "wrong_origin" }` and its button stays off. On the person's tap it asks for storage
+   access when it has none, then `POST /claim { origin, did, chain }` (its own request: `x-dbcr-claim`, same-origin),
+   which makes the same checks before it reads the cookie, and hands over the result only if it is `did`'s. Then the
+   cookie goes and the frame posts `{ type: "dbcr:result", did, claim_state, authorize_hash, result: { code } }` to
+   that origin only. Anyone else gets `wrong_origin` and the result stays; `none` and `expired` when there's nothing.
+6. **The exchange.** The app checks `claim_state` and `authorize_hash` (base64url SHA-256 of the `authorize` URL as
+   `/start` took it, before the relay set its `redirect_uri` and `state`) against the URL it made, and its backend
+   redeems the code with its verifier and client secret, with `redirect_uri=<relay>/callback`.
 
-A host can start a sign-in for an app itself (it knows the app's proof): the code still goes only to the app's origin,
-and it's worth nothing without the app's verifier. A host can refuse or break sign-in; it can't sign in as the app.
+A shell can start a sign-in for an app itself: the code still goes only to the app's origin, and it's worth nothing
+without the app's verifier. A shell can refuse or break sign-in; it can't sign in as the app. Nor can it swap the
+app's `authorize` for its own server, or a real provider with another client, that sends a code for someone else's
+account to `/callback` with the relay's state (a login CSRF): `authorize_hash` wouldn't be the app's, and Mail's
+backend refuses it.
 
-## A developer's own name
+## The app's DID document
 
-On the shared relay any app's code can come back for any client that registered the shared callback, so it's for
-confidential clients (a client secret the app's backend holds) and trying things out. A developer's own name serves
-only their apps, and they can verify it in Google Search Console, so Google treats it as their domain:
+An app may say more in a service entry of its DID document:
+
+```json
+{ "id": "<did>#relay", "type": "AppOSRelay", "name": "Mail", "serviceEndpoint": ["https://accounts.google.com"] }
+```
+
+`name` is what the relay's page calls the app. `serviceEndpoint` lists the origins of the providers it signs in with
+(https): with it, `/start` refuses an `authorize` anywhere else. Without the entry, any https provider.
+
+The spec keeps the cookies in the relay's own script so the relay could be a static page. This relay is a Worker and
+keeps them HttpOnly instead: it fetches the shell's CIMD server side (shells don't need CORS on it), checks the
+claim's origin server side, and no script on the relay can read a code. The flow is the same.
+
+## A developer's own domain, and Google verification
+
+A developer can serve their app's relay from a domain of their own (`signin.example.com`, the DID's host or a name
+under it, routed to this Worker), so the storage prompt names something friendlier than a hash. They sign a record
+that ties the domain to the app, with the app's key, as `appos secrets` does:
 
 ```sh
-appos relay <dev> --key <app key> [--app <DID>]… [--google <token>]
+appos relay signin.example.com --key <app key> [--google <token>]   # a domain of their own
+appos relay --key <app key> --google <token>                         # Google verification of the app's relay name
+appos relay --key <app key>                                          # prints the app's relay and redirect URI
 ```
 
-signs `POST https://<dev>.relay.auiusercontent.com/_relay/name` `{ payload, sig }` (base64url) with the app's key, as
-`appos secrets` does:
+`POST https://<name>/_relay/name` `{ payload, sig }` (base64url):
 
 ```
-payload: JSON { type: "appos-relay-name", name: <dev>, did, iat (ms), apps?: [DID…], google?: <token> }
+payload: JSON { type: "appos-relay-name", name: <host>, did, iat (ms), google?: <token> }
 sig:     Ed25519 over the payload bytes, by a key the DID's document lists now
 ```
 
-The first signed request claims the name for its DID; later ones must be signed for the same DID, newer each time.
-`apps` are the other DIDs that may sign in through it (the owner always may). `google` is Search Console's HTML file
-name (`google0123456789abcdef.html`, served at that path with its `google-site-verification:` line) or its meta tag's
-content (served on `/`). `GET /_relay/name` shows the record. The client then registers
-`https://<dev>.relay.auiusercontent.com/callback`, and the app's sign-in goes to that relay.
+On the app's relay name only that DID may sign. On a domain, the first signed record claims it and later ones must be
+the same DID's, newer each time. `google` is Search Console's HTML file name (`google0123456789abcdef.html`, served at
+that path) or its meta tag's content (served on `/`). `GET /_relay/name` shows the record.
+
+## Logs
+
+A `/callback`'s address holds the provider's code, and `/claim`'s cookie the result. The Worker keeps no invocation
+logs (they keep each request's URL and headers) and Cloudflare redacts query strings from what it does log
+(`wrangler.jsonc`: `observability.logs.invocation_logs: false`, `redact_query_string: true`). The relay logs each
+request itself as `{ route, method, status }`: never a query, cookie, body or DID.
 
 ## Deploying
 
-`scripts/deploy.mjs` deploys it with appOS (`wrangler.jsonc`: the routes, `SANDBOXES`, `DEV_SUFFIX`, the `Names`
-Durable Object). The shared name needs nothing new: `*.apps.auiusercontent.com`'s DNS record and certificate serve it,
-and its route is more specific than the sandbox's. Developers' names need a proxied `*.relay.auiusercontent.com` DNS
-record and an edge certificate that covers `*.relay.auiusercontent.com`.
+`scripts/deploy.mjs` deploys it with appOS (`wrangler.jsonc`: the routes, `SANDBOXES`, `RELAY_SUFFIX`, the
+`Names` Durable Object). Apps' names need the proxied `*.relay.auiusercontent.com` DNS record and an edge certificate
+for `*.relay.auiusercontent.com`.
 
-Locally: `wrangler dev` with a config of its own (routes rewrite the request's host), `--local-protocol https`, and
-`SANDBOXES=http://{key}.localhost:10032` for the local sandbox; `GOOGLE_AUTHORIZE` points at a fake Google.
+Locally: `wrangler dev` with a config of its own, `--local-protocol https`, `RELAY_SUFFIX=relay.localhost` (an app's
+relay is `https://<label>.relay.localhost:<port>`) and `SANDBOXES=http://{key}.localhost:10032` for the local sandbox.
+The dev dashboard serves its CIMD at `/oauth-client.json`. A test against a fake Google sets Mail's
+`GOOGLE_AUTHORIZE_URL`; a relay on `relay.localhost` (or 127.0.0.1) takes an http `authorize` on this machine.

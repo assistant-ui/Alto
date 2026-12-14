@@ -104,8 +104,8 @@ export interface InstalledApp {
   manifest?: ManifestInfo;
   /**
    * The label of the origin the app runs on in this appOS: labelInSalted(bundleId, appOS's origin, this install's salt),
-   * or labelIn(bundleId, appOS's origin) for an app that doesn't salt (src/lib/origins.ts). Missing or 52 characters: an
-   * old label, from before AUI-856, which bootTarget places anew before the app boots.
+   * or labelIn(bundleId, appOS's origin) for an app that doesn't salt (src/lib/origins.ts). Missing or any other: an old
+   * label, which bootTarget places anew before the app boots.
    */
   runsOn?: string;
   /**

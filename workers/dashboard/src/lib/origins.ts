@@ -11,15 +11,15 @@
 //
 // The sandbox opens neither of those old labels any more (AUI-856's cut), nor a salted label from before AUI-874, which
 // hashed the salt itself, nor one from before AUI-917, which hashed the app's id, appOS's origin and its key in one
-// step (labelInSalted now hashes them in two, so the app can prove its origin). An app installed before and not opened since still names one (runsOn missing, 52 characters,
-// or not its labelInSalted now); bootTarget places it on its new origin before it boots, and it starts fresh there:
-// nothing moves. placeApp and onOldLabel are the only readers of old labels. Both go on Jan 12, 2027: an install still
-// on an old label after that is reinstalled.
+// step (labelInSalted now hashes them in two, so the app can prove its origin), nor a label of 26 characters, the
+// first half of today's (before AUI-941). An app installed before and not opened since still names one (runsOn
+// missing, or not the label it gets now); bootTarget places it on its new origin before it boots. From the 26-character
+// one, its data comes along (the boot page there moves it, workers/sandbox/src/move.ts); from the older ones it
+// started fresh. placeApp and onOldLabel are the only readers of old labels.
 //
 // Not salted: apps from a URL, on labelIn(their URL, appOS's origin): the sandbox's server proxies their files and
 // checks that origin, and has no salt.
 import { updateApp, type InstalledApp } from "./apps";
-import { COPY_LABEL_CHARS } from "./swbn/identity";
 import { db, META, req } from "./db";
 import { SALT_RE, writeFragment } from "./fragment";
 import { toBase64Url } from "./swbn/keys";
@@ -64,21 +64,21 @@ async function copyKeyFor(currentSalt: string, did: string): Promise<string> {
 }
 
 /**
- * Whether `app` still names a label that no longer opens: from before AUI-856 (its id's own, or the salted one), or a
- * salted one from before AUI-874 (labelInSalted hashed the salt itself then) or AUI-917 (in one step). Remove on Jan 12,
- * 2027, with placeApp.
+ * Whether `app` still names a label that no longer opens: any but the one it gets now (newPlacement). From before
+ * AUI-856 (its id's own, or the salted one), a salted one from before AUI-874 (labelInSalted hashed the salt itself
+ * then) or AUI-917 (in one step), or one of 26 characters from before AUI-941.
  */
 async function onOldLabel(app: Placeable): Promise<boolean> {
-  if (runsOn(app).length !== COPY_LABEL_CHARS) return true;
-  return salts(app) && app.runsOn !== (await saltedLabelFor(app.bundleId, await getSalt()));
+  const now = salts(app) ? await saltedLabelFor(app.bundleId, await getSalt()) : await labelIn(app.bundleId, location.origin);
+  return runsOn(app) !== now;
 }
 
 /** What placing an app reads and writes. */
 type Placeable = Pick<InstalledApp, "id" | "key" | "runsOn" | "remote" | "bundleId">;
 
 /**
- * `app`, placed: one still on an old label goes to its new origin and starts fresh there. Nothing moves; its old
- * origin's data is left behind. Only bootTarget calls it.
+ * `app`, placed: one still on an old label goes to its new origin. From a 26-character label its data follows (the new
+ * origin's boot page moves it, workers/sandbox/src/move.ts); from older ones it starts fresh. Only bootTarget calls it.
  */
 async function placeApp<T extends Placeable>(app: T): Promise<T> {
   if (!(await onOldLabel(app))) return app;

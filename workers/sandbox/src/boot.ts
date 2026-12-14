@@ -8,6 +8,7 @@ import { FRAME_TOKEN_KEY, KEEP_LABEL, OPEN_PATH, SW_PATH, originLabel } from "./
 import { frameParent, type FrameParent } from "./frame-policy";
 import { eraseCompanion } from "./companion";
 import { eraseOrigin } from "./erase";
+import { fromOldOrigin, moveIn } from "./move";
 import { appPath } from "./app-path";
 import {
   clearBundle,
@@ -20,6 +21,7 @@ import {
   writeUrlBundle,
   writeIdentity,
   writeKeptSalt,
+  writeMoved,
   writeRange,
   writeRemote,
   type OriginBinding,
@@ -239,6 +241,8 @@ async function navigate(
   });
   reply(origin, { type: "appos:loaded", ...loaded });
   await Promise.all([taken, warm ? warmServiceWorker(reg, loaded.hash, warm) : undefined]);
+  // A copy on a new origin (AUI-941): the app's data from its old one, before the app's first page here.
+  await moveIn(say).catch(() => {});
   // Only local requests: the service worker answers each from what it keeps.
   if (head) await primeScripts(head).catch(() => {});
   markFrame(origin);
@@ -319,13 +323,17 @@ async function recheck(db: IDBDatabase, stored: RangeMeta, head: RangeHead, prev
 }
 
 /**
- * Erases this origin whole, the sandbox's own records and the boot page's cache too, and its companion origin
- * (companion.ts). The service worker goes with it: the next app opened here registers it again.
+ * Erases this origin whole, the sandbox's own records and the boot page's cache too, its companion origin
+ * (companion.ts) and what its origin from before AUI-941 kept, which would otherwise move in later (move.ts). The service
+ * worker goes with it: the next app opened here registers it again.
  */
 async function eraseAppData() {
+  const dropped = await fromOldOrigin(true).catch(() => false);
   await eraseCompanion(location.origin);
   await eraseOrigin();
   registration = undefined;
+  // The old origin couldn't be reached: this one never takes its data, which stays there unreachable.
+  if (!dropped) await openStore().then((db) => writeMoved(db).finally(() => db.close()));
 }
 
 /**

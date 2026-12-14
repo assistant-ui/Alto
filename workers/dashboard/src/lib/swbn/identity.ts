@@ -19,13 +19,17 @@
 //
 // Origin labels (the first DNS label of the sandbox origin, AUI-856)
 //   An app runs on labelIn(id, parent): lowercase base32 (RFC 4648, no
-//   padding) of SHA-256 of [id, parent origin] as JSON, 26 characters, or
+//   padding) of SHA-256 of [id, parent origin] as JSON, all 52 characters, or
 //   labelInSalted, a label the app can prove is its own, when the page around it brings a salt; origin =
 //   https://<label>.apps.auiusercontent.com. The boot page checks the bundle's
 //   DID against that label (workers/sandbox/src/frame-policy.md). An app's own
-//   label (labelForId: all 52 characters of SHA-256 of the DID) is no origin's;
-//   it keys the app. Labels that are not app identities contain a hyphen (for
-//   example <label>-companion), so they never equal a hash label.
+//   label (labelForId: SHA-256 of the DID alone) is no origin's; it keys the
+//   app. Each kind hashes input that starts differently, so no two kinds share
+//   a label. Labels that are not app identities contain a hyphen (for example
+//   <label>-companion), so they never equal a hash label. Every label is the
+//   whole hash: until AUI-941 a copy's was its first 26 characters (130 bits),
+//   and a verifier accepts any chain, so two labels could be made to collide in
+//   about 2^65 hashes (workers/sandbox/src/move.ts moves those copies' data).
 //
 // Keys over time
 //   The first keys that sign an app are pinned on its origin. An update must
@@ -110,13 +114,8 @@ export function parseDid(id: unknown): AppIdentity | undefined {
   return undefined;
 }
 
-/** Characters of base32 in an app's own label (labelForId, labelForUrl): all 256 bits of SHA-256. */
-const LABEL_CHARS = 52;
-/**
- * Characters of base32 in the label of a page's copy of an app (labelIn with a parent, labelInSalted): the first 128
- * bits of SHA-256 (AUI-856). Shorter than an own label, so the two kinds never meet.
- */
-export const COPY_LABEL_CHARS = 26;
+/** Characters of base32 in every label (own, a copy's, a relay's): all 256 bits of SHA-256, under DNS's 63 per label. */
+export const LABEL_CHARS = 52;
 
 /** The origin label a DID runs on. */
 export async function labelForId(id: string): Promise<string> {
@@ -139,13 +138,13 @@ export async function labelForUrl(base: string): Promise<string> {
  * unsigned, its URL; `parent` is that page's origin. The hash of [id, parent] as JSON, which starts with "[" where a
  * DID starts with "did:" and a URL with "http", so it never equals another app's own label. A parent that is itself an
  * app has such a label in its origin, so the whole chain is folded in, one step at a time, without being spelled out
- * anywhere: 26 characters (COPY_LABEL_CHARS) at any depth. Without a parent, its own label (labelForId, or labelForUrl):
+ * anywhere: 52 characters at any depth. Without a parent, its own label (labelForId, or labelForUrl):
  * no origin's since AUI-856, the name the sandbox checks a bundle's signatures and appOS keys an app by.
  */
 export async function labelIn(id: string, parent?: string): Promise<string> {
   const own = await (id.startsWith("did:") ? labelForId(id) : labelForUrl(id));
   if (parent === undefined) return own;
-  return base32(await sha256(new TextEncoder().encode(JSON.stringify([id, parent])))).slice(0, COPY_LABEL_CHARS);
+  return base32(await sha256(new TextEncoder().encode(JSON.stringify([id, parent])))).slice(0, LABEL_CHARS);
 }
 
 /**
@@ -177,7 +176,7 @@ export async function copyKey(salt: string, id: string): Promise<string> {
 // who knew the page could check it, and proving to an outside service which app runs on an origin would name the host.
 // It is now split in two (salted labels from before open nowhere):
 //   chain = chainOf(parent, key)        base64url SHA-256 of ["appos:chain", parent origin, the app's key]
-//   label = labelInChain(id, chain)     base32 SHA-256 of ["appos:chained", chain, id], 26 characters
+//   label = labelInChain(id, chain)     base32 SHA-256 of ["appos:chained", chain, id], all 52 characters
 // The app learns (chain, id). Anyone can recompute labelInChain(id, chain) and compare it with the app's origin as the
 // browser reports it (provesOrigin), which proves the code there is id's: the sandbox serves only code signed as id on
 // it. The chain names neither the page nor how deep the app is nested without the key. An app nested in another app
@@ -200,7 +199,16 @@ export async function chainOf(parent: string, key: string): Promise<string> {
 export async function labelInChain(id: string, chain: string): Promise<string> {
   if (!parseDid(id)) throw new Error(`Not a supported DID: ${id}`);
   if (!isChain(chain)) throw new Error("Not a chain.");
-  return base32(await sha256(new TextEncoder().encode(JSON.stringify(["appos:chained", chain, id])))).slice(0, COPY_LABEL_CHARS);
+  return base32(await sha256(new TextEncoder().encode(JSON.stringify(["appos:chained", chain, id])))).slice(0, LABEL_CHARS);
+}
+
+/**
+ * The label of an app's own DBCR relay (workers/relay): `https://<label>.relay.auiusercontent.com`. Lowercase base32 of
+ * SHA-256 of "appos:relay\n" and the DID, all 52 characters, as every label is.
+ */
+export async function relayLabel(id: string): Promise<string> {
+  if (!parseDid(id)) throw new Error(`Not a supported DID: ${id}`);
+  return base32(await sha256(new TextEncoder().encode(`appos:relay\n${id}`))).slice(0, LABEL_CHARS);
 }
 
 /** What an app on a salted origin shows to prove which app it is. */
@@ -267,7 +275,7 @@ export function isPlatformHost(host: string): boolean {
  * elsewhere (authentication, other documents) don't count. Other key types (P-256,
  * the secp256k1 atproto key of most did:plc accounts) are skipped.
  */
-function keysFromDidDocument(doc: unknown, did: string): string[] {
+export function keysFromDidDocument(doc: unknown, did: string): string[] {
   type Method = { id?: unknown; controller?: unknown; publicKeyMultibase?: unknown; publicKeyJwk?: unknown };
   const d = doc as { id?: unknown; verificationMethod?: unknown; assertionMethod?: unknown } | null;
   if (!d || typeof d !== "object" || d.id !== did || !Array.isArray(d.assertionMethod)) return [];

@@ -385,7 +385,7 @@ may open, load, update (`stageApp`), erase and take over (`onKeysChanged`) an ap
 copy only.
 
 **Its own copy.** An app runs on an origin made for the page right around its frame:
-`labelIn(id, the page's origin)`, 26 base32 characters of SHA-256 of `[id, origin]`. The sandbox checks it against the
+`labelIn(id, the page's origin)`, 52 base32 characters, all of SHA-256 of `[id, origin]`. The sandbox checks it against the
 origin the browser names for the page's messages (`event.origin`), never against anything the page says. So two pages
 never share a copy, same-site ones included (two `localhost` ports, `a.example.com` and `b.example.com`), and a page
 can't open, erase or take over another's. Takeover only goes through when the app's DID really lists new keys, and it

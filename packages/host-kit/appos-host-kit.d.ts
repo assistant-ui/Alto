@@ -60,6 +60,12 @@ export interface Deployed {
    * the service ignores it.
    */
   connections?: { github?: { scopes: ("read" | "write")[] }; atproto?: { scopes: string[] }; custom?: true };
+  /** appos.apis: the appOS APIs the build may use; absent means every API. */
+  apis?: ("ai" | "microphone" | "files" | "install" | "sign-in")[];
+  /** appos.roles: the OS roles the build can fill. */
+  roles?: "ai-gateway"[];
+  /** appos.service: the apps that may call this build's actions, by DID. */
+  service?: { callers: string[] };
   /** SHA-256 of the actor module, hex ("" without LiveWorkers). */
   codeHash: string;
   deployedAt: number;

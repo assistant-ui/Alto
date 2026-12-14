@@ -53,7 +53,7 @@ const NO_FILE = (message: string) =>
  */
 export async function toHome(
   exports: any,
-  opts: { user: string; holder: string; serving: Call["serving"] & {}; path: string; headers: Headers; body: Uint8Array; signal?: AbortSignal },
+  opts: { user: string; holder: string; serving: Call["serving"] & {}; path: string; headers: Headers; body: Uint8Array<ArrayBuffer>; signal?: AbortSignal },
 ): Promise<Response | undefined> {
   const { user, holder } = opts;
   const home: { className: string; name: string } | null = await exports.AppStore.getByName(holder).homeOf(user);
@@ -80,7 +80,7 @@ export async function toHome(
  */
 export async function toHolder(
   exports: any,
-  opts: { user: string; role: RoleName; holder: string; caller: string; path: string; headers: Headers; body: Uint8Array; signal?: AbortSignal },
+  opts: { user: string; role: RoleName; holder: string; caller: string; path: string; headers: Headers; body: Uint8Array<ArrayBuffer>; signal?: AbortSignal },
 ): Promise<Response> {
   const { role, caller, ...rest } = opts;
   return (
@@ -104,7 +104,7 @@ export async function aiByRole(
   exports: any,
   user: string,
   caller: string,
-  call: { modelId: string | null; streaming: boolean; body: Uint8Array | Request; signal?: AbortSignal },
+  call: { modelId: string | null; streaming: boolean; body: Uint8Array<ArrayBuffer> | Request; signal?: AbortSignal },
   grant: () => Promise<GatewayRefusal | undefined>,
 ): Promise<Response | undefined> {
   const holder = (await rolesOf(exports, user)).holders["ai-gateway"];

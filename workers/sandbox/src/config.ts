@@ -55,12 +55,26 @@ export const APP_HOST_SUFFIXES = ["apps.auiusercontent.com", "localhost"];
 
 /**
  * The label of the origin where an appOS install keeps a copy of its salt (workers/dashboard/src/lib/origins.ts). Never an app's: app
- * labels are 26 base32 characters, with no hyphen.
+ * labels are 52 base32 characters, with no hyphen.
  */
 export const KEEP_LABEL = "appos-keep";
 
-/** Whether a label is an app's: 26 base32 characters (identity.ts labelIn), never the keep or a companion origin's. */
-export const isAppLabel = (label: string | undefined) => !!label && /^[a-z2-7]{26}$/.test(label);
+/** Whether a label is an app's: 52 base32 characters (identity.ts labelIn), never the keep or a companion origin's. */
+export const isAppLabel = (label: string | undefined) => !!label && /^[a-z2-7]{52}$/.test(label);
+
+/**
+ * The page on an app's old origin that hands its data to the new one (move.ts): until AUI-941 a copy's label was the
+ * first 26 characters of the hash whose 52 it is now, so the old origin of `<label>.<suffix>` is
+ * `<label's first 26>.<suffix>`. Remove with move.ts.
+ */
+export const MOVE_PATH = `${RESERVED_PREFIX}move.html`;
+
+/** The origin an app's origin was before AUI-941 (MOVE_PATH), or undefined for any other origin. */
+export function movedFrom(origin: string): string | undefined {
+  const m = /^(https?:\/\/)([a-z2-7]{52})\.([a-z0-9.-]+?)(:\d+)?$/.exec(origin);
+  if (!m || !APP_HOST_SUFFIXES.includes(m[3])) return undefined;
+  return `${m[1]}${m[2].slice(0, 26)}.${m[3]}${m[4] ?? ""}`;
+}
 
 /** This origin's app label, or undefined if it is not a per-app origin. */
 export function originLabel(hostname: string): string | undefined {
@@ -91,12 +105,12 @@ export const COMPANION_PARAM = "appos-companion";
 
 /**
  * The companion origin of an app's origin, or the app origin of a companion origin (`toApp`), or undefined: a label of
- * 26 base32 characters (a page's copy of an app, identity.ts), then `-companion` for a companion, under one of `suffixes`.
+ * 52 base32 characters (a page's copy of an app, identity.ts), then `-companion` for a companion, under one of `suffixes`.
  * Self-contained (no imports, no outer names): the Code app's extension host page runs a copy
  * (apps/code/vite.config.ts).
  */
 export function companionPair(origin: string, suffixes: readonly string[], toApp: boolean): string | undefined {
-  const m = /^(https?:\/\/)([a-z2-7]{26})(-companion)?\.([a-z0-9.-]+?)(:\d+)?$/.exec(origin);
+  const m = /^(https?:\/\/)([a-z2-7]{52})(-companion)?\.([a-z0-9.-]+?)(:\d+)?$/.exec(origin);
   if (!m || !suffixes.includes(m[4]) || toApp !== !!m[3]) return undefined;
   return `${m[1]}${m[2]}${toApp ? "" : "-companion"}.${m[4]}${m[5] ?? ""}`;
 }

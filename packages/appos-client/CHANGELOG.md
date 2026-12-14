@@ -2,13 +2,28 @@
 
 ## Unreleased
 
-- `appos.relay.start(relay, params)` and `appos.relay.claim(relay, iframe)` (experimental), with `appos.relay.url`, the shared relay: sign in to
-  an OAuth provider (Google) through appOS Relay (workers/relay), on any host. The app keeps its PKCE verifier; the tab
-  goes to the relay, which names the app from its DID and takes the person's Continue, and comes back with
-  `signin=ok`; the relay's claim frame hands the code, on the person's tap and with storage access, to this app's
+- `appos.dbat.token()` (experimental): a DID-bound token from the host this app runs on, `{ token, expires_in }`, for
+  this app only (`aud` its DID, `origin` its origin, 10 minutes), from the host's broker frame window to window; the
+  shell never holds it. A backend checks it with the host's `/.well-known/openid-configuration` `jwks_uri`. Rejects
+  with `"no-broker"` on a shell without one, else with the broker's error.
+
+## 0.0.33
+
+- `appos.relay.url()`'s label is the whole SHA-256 of `"appos:relay\n" + DID`, 52 base32 characters, as every appOS
+  label now is: each app's relay has a new address, so register its new `/callback` with the provider.
+  `appos.relay.claim()` sends `{ did, chain }`, and the relay checks both before the person's tap reaches its storage.
+
+- `appos.relay` (experimental) follows the DID-Bound Code Relay (DBCR): every app has a relay of its own,
+  `appos.relay.url()` (async: `https://<label>.relay.auiusercontent.com`, from the app's DID), and there is no shared
+  relay. `appos.relay.start(relay, { authorize, claimState })` takes the provider's whole sign-in URL and the app's own
+  state; `appos.relay.returned()` reads how the tab came back (`{ ok: true }` or `{ error }`); `appos.relay.claim(relay,
+  iframe)` resolves with `{ did, claim_state, authorize_hash, result: { code } }`, and rejects with `"none"`,
+  `"wrong_origin"` or `"expired"`. `authorize_hash` is the relay's base64url SHA-256 of the `authorize` URL it sent the
+  person to: compare it with the one you made, since a shell could swap in another sign-in page. The relay's claim frame hands the code, on the person's tap and with storage access, to this app's
   origin only.
-- `appos.signInRedirect(url)` (experimental): takes the whole tab to a sign-in page (the relay's) once the person says
-  yes to appOS's question naming that page's origin, with `return` added for the way back to the same file.
+- `appos.signInRedirect(url)` (experimental): DBCR's Go. Takes the whole tab to a relay's `/start` once the person says
+  yes to appOS's question naming its origin; appOS adds its own part (`shell`, `redirect_uri`, `state`), and reopens
+  the app with `dbcr=ok` or `dbcr_error` in its address. No `return` any more.
 - `appos.onLiveFileRemoved`: the shell keeps the removed files' ids until the callback's promise resolves, so a launch
   closed before its deletes ran (or a callback that rejects) gets the same ids again next launch. Up to 5000 wait, not 200.
 - `appos.files.delete(key, { expect })` (the Files app only): `expect` is what the caller showed the person, `"trash"`,

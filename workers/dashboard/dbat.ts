@@ -1,0 +1,499 @@
+// DBAT's broker and its routes on this host (the spec's Section 4; workers/cloud/dbat.ts keeps the record and signs).
+// Apps and shells get short tokens from the host here without the shell ever holding one of an app's:
+//
+//   GET  /.well-known/openid-configuration   issuer, jwks_uri, dbat_frame_endpoint, dbat_signin_endpoint
+//   GET  /.well-known/jwks.json              the key DBAT tokens are signed with
+//   GET  /dbat/frame                         the broker: the one frame of this host a shell embeds (name "dbat"). It
+//                                            sends dbat:ready to its parent; a requester sends { type: "dbat:token",
+//                                            did, chain } (an app) or { type: "dbat:token", client_id } (the shell, its
+//                                            parent, first) to this origin exactly, and the broker answers that window
+//                                            only, on the origin the browser named: { type: "dbat:token", token,
+//                                            expires_in } or { type: "dbat:error", error }
+//   POST /dbat/token                         the broker's own request: a token from the refresh cookie, which it replaces
+//   POST /dbat/refresh                       the same from the broker cookie, which needs storage access: starts a
+//                                            refresh cookie
+//   GET  /dbat/signin?client_id&redirect_uri sign in here, and let a shell use the account (top-level only), then back
+//                                            to one of the shell's CIMD redirect_uris
+//
+// Errors a requester sees: wrong_origin (its origin isn't what it says), interaction_required (a tap on the broker's
+// own button, then dbat:ready, then ask again), login_required (sign in at dbat_signin_endpoint), consent_required
+// (the same page asks), temporarily_unavailable.
+import { isChain, parseDid, provesOrigin } from "./src/lib/swbn/identity";
+import { BROKER_RENEW_MS, parseBrokerCookie, parseRefreshCookie, sidTag, type MintResult, type Requester } from "../cloud/dbat";
+
+export const BROKER_COOKIE = "__Host-dbat_session";
+export const REFRESH_COOKIE = "__Host-dbat_refresh";
+const CONSENT_COOKIE = "__Host-dbat_consent";
+/** The broker's frame name in a shell (the spec's `<iframe name="dbat">`). */
+export const BROKER_NAME = "dbat";
+const BROKER_COOKIE_S = 14 * 24 * 3600;
+const REFRESH_COOKIE_S = 24 * 3600;
+
+/** The cloud's DBAT calls (workers/cloud/shell-entry.ts). */
+export interface DbatCloud {
+  dbatJwks(): Promise<{ keys: JsonWebKey[] }>;
+  dbatOpen(accessToken: string, sid: string, members?: string): Promise<string | undefined>;
+  dbatClose(value: string): Promise<void>;
+  dbatApprove(accessToken: string, origin: string, members?: string): Promise<boolean>;
+  dbatApproved(accessToken: string, origin: string, members?: string): Promise<boolean>;
+  dbatMint(input: { via: "refresh" | "broker"; cookie: string; requester: Requester; issuer: string; ownShell: boolean }): Promise<MintResult>;
+}
+
+export interface DbatSession {
+  accessToken: string;
+  /** The sign-in's session id at accounts. */
+  sid: string;
+}
+
+export interface DbatDeps {
+  cloud: DbatCloud;
+  /**
+   * The sign-in on this request (asked only for top-level and same-origin requests: a frame in another site's page gets
+   * no SameSite=Lax cookie), the cookies its renewal sets, and members-only's refusal of it.
+   */
+  session(): Promise<{ session: DbatSession | null; setCookies: string[]; refusal?: Response | null }>;
+  /** The web shims apps run on, `{key}` for the label. */
+  sandboxes: string[];
+  /** Members-only's extra members, for the cloud's own check of a sign-in (workers/cloud/auth.ts MEMBERS_ONLY). */
+  members?: string;
+  /** What fetches a shell's CIMD (a test's stub). */
+  fetch?: typeof fetch;
+}
+
+export const isDbatPath = (p: string) =>
+  p === "/dbat/frame" || p === "/dbat/token" || p === "/dbat/refresh" || p === "/dbat/signin" || p === "/.well-known/openid-configuration" || p === "/.well-known/jwks.json";
+
+// ---- Cookies
+
+function cookieOf(request: Request, name: string): string | undefined {
+  for (const part of (request.headers.get("cookie") ?? "").split(";")) {
+    const i = part.indexOf("=");
+    if (i > 0 && part.slice(0, i).replace(/^[ \t]+|[ \t]+$/g, "") === name) return part.slice(i + 1).trim();
+  }
+  return undefined;
+}
+
+const brokerCookie = (v: string, maxAge = BROKER_COOKIE_S) => `${BROKER_COOKIE}=${v}; Path=/; Secure; HttpOnly; SameSite=None; Max-Age=${maxAge}`;
+const refreshCookie = (v: string, maxAge = REFRESH_COOKIE_S) => `${REFRESH_COOKIE}=${v}; Path=/; Secure; HttpOnly; SameSite=None; Partitioned; Max-Age=${maxAge}`;
+
+/**
+ * The broker cookie next to the sign-in, on a top-level or same-origin request of this host's own: set when the
+ * sign-in has none, or one of another sign-in or due for renewal; ended (here and in the record) when the sign-in is
+ * gone. A request from a frame in another site's page carries no SameSite=Lax sign-in, so it changes nothing. Returns
+ * the cookies to set.
+ */
+export async function syncBrokerCookie(request: Request, session: DbatSession | null, cloud: DbatCloud, members?: string): Promise<string[]> {
+  const site = request.headers.get("sec-fetch-site");
+  if (site !== null && site !== "same-origin" && site !== "none") return [];
+  const value = cookieOf(request, BROKER_COOKIE);
+  const held = parseBrokerCookie(value);
+  if (!session) {
+    if (!value) return [];
+    if (held) await cloud.dbatClose(value!).catch(() => {});
+    return [brokerCookie("", 0)];
+  }
+  if (held && held.tag === (await sidTag(session.sid)) && Date.now() - held.iat * 1000 < BROKER_RENEW_MS) return [];
+  const next = await cloud.dbatOpen(session.accessToken, session.sid, members).catch(() => undefined);
+  return next ? [brokerCookie(next)] : [];
+}
+
+/** Sign-out (aui-auth's /api/auth/logout answered): the broker cookie's sign-in ends, its refresh cookies with it. */
+export async function endBrokerCookie(request: Request, cloud: DbatCloud): Promise<string[]> {
+  const value = cookieOf(request, BROKER_COOKIE);
+  if (!value) return [];
+  await cloud.dbatClose(value).catch(() => {});
+  return [brokerCookie("", 0)];
+}
+
+// ---- Who asks
+
+const loopback = (host: string) => host === "localhost" || host.endsWith(".localhost") || host === "127.0.0.1" || host === "[::1]";
+
+/** An origin a browser names: https, or http on this machine. */
+function webOrigin(v: unknown): string | undefined {
+  if (typeof v !== "string" || v.length > 300) return undefined;
+  try {
+    const u = new URL(v);
+    if (u.origin !== v || !(u.protocol === "https:" || (u.protocol === "http:" && loopback(u.hostname)))) return undefined;
+    return v;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The shell's client_id: an https URL (http on this machine) without credentials or fragment. */
+function clientIdUrl(v: unknown): URL | undefined {
+  if (typeof v !== "string" || v.length > 2048) return undefined;
+  try {
+    const u = new URL(v);
+    if (u.href !== v || u.username || u.password || u.hash || !webOrigin(u.origin)) return undefined;
+    return u;
+  } catch {
+    return undefined;
+  }
+}
+
+interface Cimd {
+  client_id: string;
+  client_name?: unknown;
+  redirect_uris?: unknown;
+}
+
+const cimdCache = new Map<string, { at: number; doc: Cimd | undefined }>();
+
+/**
+ * A shell's client metadata (CIMD) at `url`, whose client_id must be `url`: fetched here (no redirects, 5 s, 64 KB), kept
+ * 5 minutes. Undefined when there is none. Never from this machine unless the host runs on it.
+ */
+async function cimdOf(url: URL, host: URL, fetchFn: typeof fetch): Promise<Cimd | undefined> {
+  if (url.protocol !== "https:" && !loopback(host.hostname)) return undefined;
+  const hit = cimdCache.get(url.href);
+  if (hit && Date.now() - hit.at < 5 * 60_000) return hit.doc;
+  let doc: Cimd | undefined;
+  try {
+    const res = await fetchFn(url.href, { redirect: "manual", headers: { accept: "application/json" }, signal: AbortSignal.timeout(5000) });
+    // No redirect is followed: a 3xx is no document.
+    const text = res.status === 200 && Number(res.headers.get("content-length") ?? 0) <= 64 * 1024 ? await res.text() : "";
+    const v = text && text.length <= 64 * 1024 ? (JSON.parse(text) as Cimd) : undefined;
+    doc = v && typeof v === "object" && v.client_id === url.href ? v : undefined;
+  } catch {
+    doc = undefined;
+  }
+  if (cimdCache.size >= 256) cimdCache.delete(cimdCache.keys().next().value!);
+  cimdCache.set(url.href, { at: Date.now(), doc });
+  return doc;
+}
+
+/** This host's own shell's CIMD (client-metadata.ts) URL. */
+const ownClientId = (host: URL) => `${host.origin}/oauth-client.json`;
+
+/**
+ * The requester the broker names, checked again here: an app's origin must be its DID's on its chain (on a web shim
+ * this host trusts), a shell's the origin of its client_id, whose CIMD names it. The origin is the one the browser
+ * gave the broker's page (MessageEvent.origin); only that page, on this origin, reaches these routes.
+ */
+async function requesterOf(body: unknown, host: URL, deps: DbatDeps): Promise<{ requester: Requester; ownShell: boolean } | "wrong_origin" | "invalid_request"> {
+  const b = body as Record<string, unknown> | null;
+  if (!b || typeof b !== "object") return "invalid_request";
+  const origin = webOrigin(b.origin);
+  if (!origin) return "invalid_request";
+  if (typeof b.client_id === "string") {
+    const id = clientIdUrl(b.client_id);
+    if (!id || id.origin !== origin) return "wrong_origin";
+    if (origin === host.origin) return id.href === ownClientId(host) ? { requester: { client_id: id.href, origin }, ownShell: true } : "wrong_origin";
+    const doc = await cimdOf(id, host, deps.fetch ?? fetch);
+    return doc ? { requester: { client_id: id.href, origin }, ownShell: false } : "wrong_origin";
+  }
+  const shell = webOrigin(b.shell);
+  if (typeof b.did !== "string" || !parseDid(b.did) || !isChain(b.chain) || !shell) return "invalid_request";
+  if (!(await provesOrigin(origin, { did: b.did, chain: b.chain }, deps.sandboxes))) return "wrong_origin";
+  return { requester: { did: b.did, chain: b.chain, origin, shell }, ownShell: shell === host.origin };
+}
+
+// ---- Routes
+
+const NO_STORE = { "cache-control": "no-store" };
+
+function json(body: unknown, status = 200, setCookies: string[] = [], extra: Record<string, string> = {}): Response {
+  const h = new Headers({ "content-type": "application/json", ...NO_STORE, ...extra });
+  for (const c of setCookies) h.append("set-cookie", c);
+  return new Response(JSON.stringify(body), { status, headers: h });
+}
+
+const STATUS: Record<string, number> = { no_refresh: 401, login_required: 401, consent_required: 403, wrong_origin: 403, invalid_request: 400 };
+
+/** POST /dbat/token and /dbat/refresh: the broker page's own requests (a custom header, and same-origin by fetch metadata). */
+async function mint(request: Request, deps: DbatDeps, via: "refresh" | "broker"): Promise<Response> {
+  const site = request.headers.get("sec-fetch-site");
+  if (request.method !== "POST" || request.headers.get("x-dbat") !== "1" || (site !== null && site !== "same-origin")) return json({ error: "forbidden" }, 403);
+  const host = new URL(request.url);
+  const body = await request.json().catch(() => null);
+  const who = await requesterOf(body, host, deps);
+  if (typeof who === "string") return json({ error: who }, STATUS[who]);
+  const cookie = cookieOf(request, via === "refresh" ? REFRESH_COOKIE : BROKER_COOKIE);
+  const parsed = via === "refresh" ? parseRefreshCookie(cookie) : parseBrokerCookie(cookie);
+  if (!cookie || !parsed) return json({ error: via === "refresh" ? "no_refresh" : "login_required" }, 401);
+  let r: MintResult;
+  try {
+    r = await deps.cloud.dbatMint({ via, cookie, requester: who.requester, issuer: host.origin, ownShell: who.ownShell });
+  } catch {
+    return json({ error: "temporarily_unavailable" }, 503);
+  }
+  if (!r.ok) {
+    // A refresh cookie that will never work again goes; a refusal of the shell keeps it (consent may come).
+    const drop = via === "refresh" && (r.error === "no_refresh" || r.error === "login_required") ? [refreshCookie("", 0)] : [];
+    return json({ error: r.error }, STATUS[r.error] ?? 400, drop);
+  }
+  return json({ token: r.token, expires_in: r.expires_in }, 200, [refreshCookie(r.refresh)]);
+}
+
+// ---- Pages
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+/** A name from a CIMD, as shown: printable, one line, at most 60 characters. */
+const shownName = (v: unknown) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, "").replace(/\s+/g, " ").trim().slice(0, 60) : "");
+
+function page(
+  title: string,
+  body: string,
+  { status = 200, script, frame = false, setCookies = [], formTo = "" }: { status?: number; script?: string; frame?: boolean; setCookies?: string[]; formTo?: string } = {},
+): Response {
+  const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>${esc(title)}</title><style>
+:root{color-scheme:light dark;--fg:#111;--muted:#666;--bg:#fff;--line:#ddd;--accent:#111;--on-accent:#fff}
+@media (prefers-color-scheme:dark){:root{--fg:#eee;--muted:#999;--bg:#111;--line:#333;--accent:#eee;--on-accent:#111}}
+body{margin:0;font:15px/1.5 system-ui,sans-serif;color:var(--fg);background:var(--bg)}
+main{max-width:30rem;margin:12vh auto;padding:0 16px}h1{font-size:1.25rem;line-height:1.35;margin:0 0 .75rem}
+p{margin:.5rem 0}.muted{color:var(--muted);font-size:13px}code{font-size:12px;word-break:break-all}
+button,.button{font:inherit;font-weight:600;padding:.55rem 1rem;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:var(--on-accent);cursor:pointer;text-decoration:none;display:inline-block}
+.secondary{background:transparent;color:var(--fg);border-color:var(--line)}button:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:.5rem;align-items:center;margin-top:1.25rem;flex-wrap:wrap}
+body.frame main{margin:0;padding:6px 8px;max-width:none}body.frame .row{margin:0}[hidden]{display:none!important}
+</style></head><body${frame ? ' class="frame"' : ""}><main>${body}</main>${script ? `<script nonce="${nonce}">${script}</script>` : ""}</body></html>`;
+  const h = new Headers({
+    "content-type": "text/html; charset=utf-8",
+    ...NO_STORE,
+    "referrer-policy": "no-referrer",
+    "x-content-type-options": "nosniff",
+    // The broker is framed by any shell; every other page is top-level only (Section 7: consent never in a frame).
+    "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src 'self'; form-action 'self'${formTo ? ` ${formTo}` : ""}; base-uri 'none'; frame-ancestors ${frame ? "*" : "'none'"}`,
+  });
+  if (!frame) h.set("x-frame-options", "DENY");
+  for (const c of setCookies) h.append("set-cookie", c);
+  return new Response(html, { status, headers: h });
+}
+
+/**
+ * The broker's script. Requests go one at a time (across this shell's tabs too, with a Web Lock): each use of the
+ * refresh cookie replaces it, and the old one used again would end it. The refresh cookie first, without a tap; only
+ * when there is none, storage access and the broker cookie. Where storage access needs a tap, the button: clicks count
+ * only once the frame has been fully in view, uncovered where the browser can tell (IntersectionObserver v2), for
+ * ARM_MS since it appeared, resized or moved.
+ */
+const BROKER_SCRIPT = `
+const ARM_MS = 500;
+const button = document.getElementById("go"), status = document.getElementById("status"), ui = document.getElementById("ui");
+const say = (t) => (status.textContent = t);
+let shell, shellError, shellWaiters = [], access = false, busy = Promise.resolve();
+const pending = new Map();
+const post = (w, m, o) => { try { w.postMessage(m, o); } catch {} };
+function call(path, requester) {
+  const run = async () => {
+    let r;
+    try { r = await fetch(path, { method: "POST", credentials: "include", headers: { "content-type": "application/json", "x-dbat": "1" }, body: JSON.stringify(requester) }); } catch {}
+    const body = r ? await r.json().catch(() => ({})) : {};
+    return r && r.ok && body.token ? body : { error: body.error || "temporarily_unavailable" };
+  };
+  // Where the browser keeps storage from a frame of another site (third-party cookies off), Web Locks refuse
+  // (SecurityError): then only this document's own queue orders them.
+  const locked = () => {
+    let started = false;
+    const go = () => ((started = true), run());
+    if (!navigator.locks) return run();
+    try {
+      return navigator.locks.request("dbat", go).catch((e) => (started ? Promise.reject(e) : run()));
+    } catch {
+      return run();
+    }
+  };
+  return (busy = busy.then(locked, locked));
+}
+async function mint(requester) {
+  const r = await call("/dbat/token", requester);
+  if (r.token || r.error !== "no_refresh") return r;
+  if (!access) {
+    try { access = document.hasStorageAccess ? await document.hasStorageAccess() : true; } catch { access = false; }
+    // Granted before for this shell: Chrome and Firefox let a new document have it without a tap.
+    if (!access && document.requestStorageAccess) { try { await document.requestStorageAccess(); access = true; } catch {} }
+  }
+  if (!access) return { error: "interaction_required" };
+  return call("/dbat/refresh", requester);
+}
+const shellKnown = () => (shell || shellError ? Promise.resolve(shell) : new Promise((done) => { shellWaiters.push(done); setTimeout(() => done(undefined), 15000); }));
+async function serve(source, origin, requester) {
+  const r = await mint(requester);
+  if (r.token) return post(source, { type: "dbat:token", token: r.token, expires_in: r.expires_in }, origin);
+  if (r.error === "interaction_required") {
+    pending.set(source, origin);
+    show();
+    if (shell) post(parent, { type: "dbat:error", error: "interaction_required" }, shell);
+  }
+  post(source, { type: "dbat:error", error: r.error }, origin);
+}
+addEventListener("message", async (e) => {
+  const d = e.data;
+  if (!d || typeof d !== "object" || d.type !== "dbat:token" || !e.source || parent === window) return;
+  // The browser names the sender's origin: that, never words in the message, is whom the answer goes to.
+  const origin = e.origin;
+  if (e.source === parent && typeof d.client_id === "string") {
+    const r = await mint({ client_id: d.client_id, origin });
+    // Apps are served only in a shell that named itself and that the host let use the account.
+    if (r.token || r.error === "interaction_required") shell = origin;
+    else if (r.error === "login_required" || r.error === "consent_required") shellError = r.error;
+    shellWaiters.splice(0).forEach((f) => f(shell));
+    if (r.token) return post(parent, { type: "dbat:token", token: r.token, expires_in: r.expires_in }, origin);
+    if (r.error === "interaction_required") { pending.set(parent, origin); show(); }
+    return post(parent, { type: "dbat:error", error: r.error }, origin);
+  }
+  if (typeof d.did !== "string" || typeof d.chain !== "string") return;
+  const s = await shellKnown();
+  if (!s) return post(e.source, { type: "dbat:error", error: shellError || "temporarily_unavailable" }, origin);
+  serve(e.source, origin, { did: d.did, chain: d.chain, origin, shell: s });
+});
+// Clickjacking: the button counts a click only when the frame has been in full view, uncovered, for ARM_MS.
+let since = 0, timer;
+function arm() {
+  clearTimeout(timer);
+  const ok = since && performance.now() - since >= ARM_MS;
+  button.disabled = !ok;
+  if (since && !ok) timer = setTimeout(arm, ARM_MS - (performance.now() - since) + 10);
+}
+const moved = () => { since = since ? performance.now() : 0; arm(); };
+let io;
+try {
+  io = new IntersectionObserver((entries) => {
+    for (const en of entries) {
+      const full = en.isIntersecting && en.intersectionRatio >= 0.99 && en.isVisible !== false;
+      since = full ? performance.now() : 0;
+    }
+    arm();
+  }, { threshold: [0, 0.5, 0.99, 1], trackVisibility: true, delay: 100 });
+} catch {
+  io = new IntersectionObserver((entries) => { for (const en of entries) since = en.isIntersecting && en.intersectionRatio >= 0.99 ? performance.now() : 0; arm(); }, { threshold: [0, 0.5, 0.99, 1] });
+}
+addEventListener("resize", moved);
+// The row is what is watched: the button dims while disabled, and a dimmed target never counts as visible.
+function show() { if (ui.hidden) { ui.hidden = false; since = 0; arm(); io.observe(ui); } }
+button.addEventListener("click", async (e) => {
+  if (!e.isTrusted || button.disabled) return;
+  button.disabled = true;
+  try { await document.requestStorageAccess(); access = true; } catch {
+    say("Your browser didn't allow it. Tap again and allow it.");
+    arm();
+    return;
+  }
+  say("");
+  ui.hidden = true;
+  io.unobserve(ui);
+  // Everyone waiting asks again now.
+  for (const [w, o] of pending) post(w, { type: "dbat:ready" }, o);
+  pending.clear();
+});
+if (parent !== window) parent.postMessage({ type: "dbat:ready" }, "*");
+`;
+
+function brokerPage(host: URL, setCookies: string[]): Response {
+  return page(
+    "appOS",
+    `<div id="ui" class="row" hidden><button id="go" disabled>Continue with appOS</button><span class="muted">${esc(host.host)}</span><span class="muted" id="status" role="status"></span></div>`,
+    { frame: true, script: BROKER_SCRIPT, setCookies },
+  );
+}
+
+/** A redirect_uri the shell may be sent back to: one of its CIMD's redirect_uris exactly, on the client_id's origin. */
+function backTo(raw: string | null, id: URL, doc: Cimd | undefined, host: URL): URL | undefined {
+  if (!raw) return undefined;
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return undefined;
+  }
+  if (u.origin !== id.origin) return undefined;
+  if (id.origin === host.origin) return u;
+  return Array.isArray(doc?.redirect_uris) && doc.redirect_uris.includes(raw) ? u : undefined;
+}
+
+const refused = (message: string, status = 400) => page("Can't continue", `<h1>Can't continue</h1><p>${esc(message)}</p>`, { status });
+
+/**
+ * dbat_signin_endpoint: sign in on this host (top-level), and let the shell use the account if it isn't this host's
+ * own and the person hasn't yet; then back to the shell. GET shows; POST is the Allow button.
+ */
+async function signin(request: Request, deps: DbatDeps): Promise<Response> {
+  const host = new URL(request.url);
+  const form = request.method === "POST" ? new URLSearchParams(await request.text().catch(() => "")) : undefined;
+  const q = form ?? host.searchParams;
+  const id = clientIdUrl(q.get("client_id"));
+  if (!id) return refused("This sign-in doesn't name the page that asked (client_id).");
+  const own = id.origin === host.origin;
+  if (own && id.href !== ownClientId(host)) return refused("This sign-in names an unknown page.");
+  const doc = own ? undefined : await cimdOf(id, host, deps.fetch ?? fetch);
+  if (!own && !doc) return refused(`${id.origin} doesn't describe itself (its client metadata), so appOS won't send you there.`);
+  const back = backTo(q.get("redirect_uri"), id, doc, host);
+  if (!back) return refused("That return address isn't one the page lists, so appOS won't send you there.");
+  const { session, setCookies, refusal } = await deps.session();
+  if (refusal) return refusal;
+  if (!session) {
+    const here = `/dbat/signin?${new URLSearchParams({ client_id: id.href, redirect_uri: back.href })}`;
+    return new Response(null, { status: 302, headers: { location: `/api/auth/login?return=${encodeURIComponent(here)}`, ...NO_STORE } });
+  }
+  const cookies = [...setCookies, ...(await syncBrokerCookie(request, session, deps.cloud, deps.members))];
+  const go = (to: URL) => {
+    const h = new Headers({ location: to.href, ...NO_STORE, "referrer-policy": "no-referrer" });
+    for (const c of cookies) h.append("set-cookie", c);
+    return new Response(null, { status: 303, headers: h });
+  };
+  if (own || (await deps.cloud.dbatApproved(session.accessToken, id.origin, deps.members).catch(() => false))) return go(back);
+  const name = shownName(doc?.client_name) || id.host;
+  if (form) {
+    // Allow, from the page below only: same-origin by fetch metadata, and its form token, which a cross-site page
+    // neither sends (SameSite=Strict) nor reads.
+    const site = request.headers.get("sec-fetch-site");
+    const token = cookieOf(request, CONSENT_COOKIE);
+    if ((site !== null && site !== "same-origin") || !token || token !== form.get("go")) return refused("Allow from appOS's own page.", 403);
+    if (!(await deps.cloud.dbatApprove(session.accessToken, id.origin, deps.members).catch(() => false))) return refused("appOS couldn't save that. Try again.", 503);
+    cookies.push(`${CONSENT_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0`);
+    return go(back);
+  }
+  const token = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(24)))).replace(/[+/=]/g, "");
+  cookies.push(`${CONSENT_COOKIE}=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=600`);
+  const cancel = new URL(back);
+  cancel.searchParams.set("error", "access_denied");
+  const fields = Object.entries({ client_id: id.href, redirect_uri: back.href, go: token })
+    .map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`)
+    .join("");
+  return page(
+    `Use appOS in ${name}`,
+    `<h1><span id="name">${esc(name)}</span> wants to open your apps with your appOS account</h1>
+<p>It runs at <code id="origin">${esc(id.origin)}</code>. Each app you open there gets a short token for itself only; ${esc(name)} never sees an app's token or your sign-in.</p>
+<form method="post" action="/dbat/signin">${fields}<div class="row"><button id="allow" type="submit">Allow</button><a class="button secondary" id="cancel" href="${esc(cancel.href)}">Cancel</a></div></form>`,
+    // Allow's answer is a redirect to the shell: browsers check form-action against it too.
+    { setCookies: cookies, formTo: back.origin },
+  );
+}
+
+/** The DBAT routes, or null for any other path. */
+export async function dbatRoute(request: Request, deps: DbatDeps): Promise<Response | null> {
+  const url = new URL(request.url);
+  const p = url.pathname;
+  if (!isDbatPath(p)) return null;
+  const cors = { "access-control-allow-origin": "*", "cache-control": "public, max-age=300" };
+  if (p === "/.well-known/openid-configuration" && request.method === "GET") {
+    return Response.json(
+      { issuer: url.origin, jwks_uri: `${url.origin}/.well-known/jwks.json`, dbat_frame_endpoint: `${url.origin}/dbat/frame`, dbat_signin_endpoint: `${url.origin}/dbat/signin` },
+      { headers: cors },
+    );
+  }
+  if (p === "/.well-known/jwks.json" && request.method === "GET") {
+    try {
+      return Response.json(await deps.cloud.dbatJwks(), { headers: cors });
+    } catch {
+      return json({ error: "temporarily_unavailable" }, 503, [], { "access-control-allow-origin": "*", "retry-after": "2" });
+    }
+  }
+  if (p === "/dbat/frame" && request.method === "GET") {
+    // Framed by this host's own shell, the request carries the sign-in: the broker cookie is put next to it.
+    const site = request.headers.get("sec-fetch-site");
+    let cookies: string[] = [];
+    if (site === "same-origin") {
+      const { session, setCookies, refusal } = await deps.session();
+      cookies = [...setCookies, ...(refusal ? [] : await syncBrokerCookie(request, session, deps.cloud, deps.members))];
+    }
+    return brokerPage(url, cookies);
+  }
+  if (p === "/dbat/token") return mint(request, deps, "refresh");
+  if (p === "/dbat/refresh") return mint(request, deps, "broker");
+  if (p === "/dbat/signin" && (request.method === "GET" || request.method === "POST")) return signin(request, deps);
+  return json({ error: "method" }, 405);
+}

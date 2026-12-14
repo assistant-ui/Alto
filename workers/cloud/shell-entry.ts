@@ -13,7 +13,7 @@ import { oauthRoute } from "./oauth-routes";
 import { accountsMembership } from "./accounts-membership";
 import { liveFileRoute } from "./livefile";
 import { relayRoute } from "./relay";
-import { toRunner } from "./runner-reset";
+import { cutAnswer, isDropped, toRunner } from "./runner-reset";
 import { leaving, readRequestCapped } from "./bodies";
 import { modelCall } from "./ai";
 import { MAX_AI_REQUEST } from "../dashboard/src/lib/ai-call";
@@ -34,7 +34,8 @@ import { cleanHandle } from "../dashboard/src/lib/handles";
 import { addressPath } from "../dashboard/src/lib/address";
 import { MAX_REPORTS, MAX_REPORTS_BYTES, SHELL_APP, isReportApp, readErrorReports, urlAppReportId } from "../dashboard/src/lib/error-reports";
 import { MAX_PERF, MAX_PERF_BYTES, readPerfReports, reportVersion } from "../dashboard/src/lib/perf-reports";
-import { TOKEN_LIFETIME_S, mintAppToken } from "./token";
+import { TOKEN_LIFETIME_S, importSigningKey, mintAppToken, type SigningKey } from "./token";
+import { closeBroker, mintFor, openBroker, type MintResult, type Requester } from "./dbat";
 import { fail, json } from "./answers";
 import type { AppStore } from "./app-store";
 import { Drive, type DriveOp, type Env, HASH, LIMITS, type Profile, STORE_CATALOG, aiBudget, aiGrant, bundleKey, getPublicWith, jsonBody, log, platformKeys, safeDecode, shellOrigins, storeOrigins } from "./worker";
@@ -388,7 +389,66 @@ async function connectionsRoute(request: Request, path: string, user: string, en
   return fail("not-found", "Not found", 404);
 }
 
+/** The DBAT key (KeyStore "dbat"): kept once read, as keyCache is (workers/cloud/worker.ts platformKeys). */
+let dbatKeyCache: { signing: SigningKey; jwk: JsonWebKey } | undefined;
+
 export class ShellEntry extends WorkerEntrypoint<Env> {
+  // --- DBAT (workers/cloud/dbat.ts): the dashboard's broker routes (workers/dashboard/dbat.ts) call these.
+
+  async #dbatKey(): Promise<{ signing: SigningKey; jwk: JsonWebKey }> {
+    if (dbatKeyCache) return dbatKeyCache;
+    const k = await this.ctx.exports.KeyStore.getByName("dbat").key();
+    const { kty, crv, x } = k.publicJwk as JsonWebKey;
+    return (dbatKeyCache = { signing: await importSigningKey(k.kid, k.privateJwk), jwk: { kty, crv, x, kid: k.kid, alg: "EdDSA", use: "sig" } as JsonWebKey });
+  }
+
+  #dbatStore = (sub: string) => this.ctx.exports.DbatStore.getByName(sub);
+
+  /** The person an accounts access token names (a browser's sign-in), or undefined; NotAMember past members-only. */
+  async #dbatPerson(accessToken: string, members?: string): Promise<string | undefined> {
+    const headers = new Headers({ Authorization: `Bearer ${accessToken}` });
+    if (members !== undefined) headers.set(MEMBERS_ONLY, members);
+    return (await this.#person(new Request("https://appos-cloud.internal/api/cloud/dbat", { headers })))?.sub;
+  }
+
+  /** The key DBAT tokens are signed with, as a JWK Set: the host's jwks_uri. */
+  async dbatJwks(): Promise<{ keys: JsonWebKey[] }> {
+    return { keys: [(await this.#dbatKey()).jwk] };
+  }
+
+  /** A new broker cookie for the sign-in `sid` whose access token this is; undefined when it names nobody. */
+  async dbatOpen(accessToken: string, sid: string, members?: string): Promise<string | undefined> {
+    const sub = await this.#dbatPerson(accessToken, members).catch(() => undefined);
+    return sub ? openBroker(this.#dbatStore, sub, sid) : undefined;
+  }
+
+  /** Sign-out, or the sign-in gone: ends the broker cookie's sign-in and its refresh cookies. */
+  async dbatClose(value: string): Promise<void> {
+    await closeBroker(this.#dbatStore, value);
+  }
+
+  /** The person let the shell on `origin` use their account (the host's own top-level page asked them). */
+  async dbatApprove(accessToken: string, origin: string, members?: string): Promise<boolean> {
+    const sub = await this.#dbatPerson(accessToken, members).catch(() => undefined);
+    if (!sub) return false;
+    await this.#dbatStore(sub).approve(origin);
+    return true;
+  }
+
+  async dbatApproved(accessToken: string, origin: string, members?: string): Promise<boolean> {
+    const sub = await this.#dbatPerson(accessToken, members).catch(() => undefined);
+    return sub ? this.#dbatStore(sub).approved(origin) : false;
+  }
+
+  /** A token for a requester the dashboard checked, from a refresh or broker cookie (workers/cloud/dbat.ts mintFor). */
+  async dbatMint(input: { via: "refresh" | "broker"; cookie: string; requester: Requester; issuer: string; ownShell: boolean }): Promise<MintResult> {
+    if (!shellOrigins(this.env).includes(input.issuer)) return { ok: false, error: "invalid_request" };
+    const r = await mintFor(this.#dbatStore, (await this.#dbatKey()).signing, input);
+    if (r.ok) log("dbat-token", { via: input.via, kind: "client_id" in input.requester ? "shell" : "app" });
+    else log("dbat-refused", { via: input.via, error: r.error });
+    return r;
+  }
+
   /** The dashboard's record of sign-in renewals (workers/dashboard/renewal.ts, workers/cloud/renewals.ts). */
   renewalGet(id: string): Promise<string | null> {
     return this.ctx.exports.SignInRenewals.getByName("host").get(id);
@@ -564,6 +624,11 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       if (e instanceof SignInUnavailable) {
         log("sign-in-unavailable", { error: e.message.slice(0, 200) });
         return fail("sign-in-unavailable", "appOS couldn't check your sign-in just now. Try again.", 503);
+      }
+      // A call Cloudflare dropped on the way (runner-reset.ts isDropped): the next try goes through.
+      if (isDropped(e)) {
+        log("shell-cut", { path: new URL(request.url).pathname });
+        return cutAnswer();
       }
       log("shell-error", { path: new URL(request.url).pathname, error: e instanceof Error ? e.message.slice(0, 300) : String(e) });
       return fail("cloud-error", "The appOS cloud hit an error. Try again.", 500);

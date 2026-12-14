@@ -439,7 +439,7 @@ async function send(comment: string) {
   try {
     // Read when the pin was placed; now only if its page hadn't loaded by then.
     const iframe = world.querySelector<HTMLIFrameElement>(`[data-frame="${CSS.escape(f.id)}"] iframe`);
-    const report = await (spot.report ?? (iframe ? inspect(iframe, x, y) : {}));
+    const report: Report = await (spot.report ?? (iframe ? inspect(iframe, x, y) : {}));
     say("Sending…");
     const pin = { id, scene: f.scene.id, device: f.device, scheme: f.scheme, x, y, comment: comment.trim(), ...(report.element && { element: report.element }) };
     const res = await sourceFetch(registry.feedback, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin, ...(report.crop && { crop: report.crop }) }) });

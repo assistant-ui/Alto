@@ -5,7 +5,7 @@
 // Once the service worker is installed it answers app paths itself.
 import { handleApi } from "./api";
 import { cachedResponse, type CachedAsset } from "../dashboard/src/lib/cached-asset";
-import { ASSETS_PREFIX, AUTH_LABEL, AUTH_PATH, BOOT_HASH_PATH, BOOT_PATH, CLOUD_PREFIX, EMBEDDER_SOURCES, FONTS_PREFIX, SW_PATH, companionApp, companionOrigin, originLabel } from "./src/config";
+import { ASSETS_PREFIX, AUTH_LABEL, AUTH_PATH, BOOT_HASH_PATH, BOOT_PATH, CLOUD_PREFIX, EMBEDDER_SOURCES, FONTS_PREFIX, SW_PATH, companionApp, companionOrigin, movedFrom, originLabel } from "./src/config";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -17,7 +17,8 @@ interface Env {
  * @assistant-ui/appos-host; app origins are https). The boot page checks the rest itself (src/frame-policy.ts): an app
  * runs only on the origin made for its parent. A companion origin's page (src/companion.ts)
  * opens only in frames of its app, so that app's origin is its one ancestor source besides the shells above it. The
- * boot page frames the app's companion origin to erase it with the app (boot.ts), and frames nothing else.
+ * boot page frames the app's companion origin to erase it with the app (boot.ts), and the app's origin from before
+ * AUI-941 to bring its data over (src/move.ts), and nothing else.
  */
 function pageCsp(origin: string, scriptHash?: string, boot = false): string {
   const app = companionApp(origin);
@@ -36,7 +37,7 @@ function pageCsp(origin: string, scriptHash?: string, boot = false): string {
     "base-uri 'none'",
     "form-action 'none'",
     `frame-ancestors ${ancestors.join(" ")}`,
-    `frame-src ${companionOrigin(origin) ?? "'none'"}`,
+    `frame-src ${[companionOrigin(origin), boot ? movedFrom(origin) : undefined].filter(Boolean).join(" ") || "'none'"}`,
   ].join("; ");
 }
 

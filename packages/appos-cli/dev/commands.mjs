@@ -82,9 +82,10 @@ const USAGE =
   "  appos secrets <dir> --key <keyfile> [--did <did>] [--env <file>] [--cloud <dashboard-url>]\n" +
   "             the app's server env (not NEXT_PUBLIC_*), for its server Worker and LiveWorkers in the appOS\n" +
   "             cloud: a Next app's .env files, else <dir>/.env or --env\n" +
-  "  appos relay <name> --key <keyfile> [--did <did>] [--apps <did,did…>] [--google <token>] [--suffix <domain>]\n" +
-  "             experimental: claims or updates your own appOS Relay, https://<name>.relay.auiusercontent.com, for\n" +
-  "             the app's DID (and --apps), with Google Search Console's verification token (workers/relay)\n" +
+  "  appos relay [<domain>] --key <keyfile> [--did <did>] [--google <token>] [--suffix <domain>]\n" +
+  "             experimental: prints the app's own DBCR relay, https://<label>.relay.auiusercontent.com, and its\n" +
+  "             redirect URI; with --google, signs its Google Search Console verification. With <domain> (the DID's\n" +
+  "             host or a name under it, pointed at the relay), signs the record that ties it to the app (workers/relay)\n" +
   "  appos git-setup [<appOS origin>]\n" +
   "             git signs in to appOS's files (git clone <appOS>/<handle>/<name>.git) through appos git-credential\n" +
   "  appos git-credential --origin <appOS origin> <get|store|erase>\n" +
@@ -1167,18 +1168,43 @@ async function secrets(target, opts) {
   console.log(`${did}: ${names.length ? names.join(", ") : "no secrets"} set (revision ${body.rev}).`);
 }
 
-// --- appOS Relay: a developer's own name (workers/relay/README.md)
+// --- appOS Relay: the app's own DBCR relay and a domain of the developer's own (workers/relay/README.md)
 
-/** Claims or updates <name>.relay.auiusercontent.com for the key's app: its other apps and its Google verification. */
-async function relayName(name, opts) {
+/** The label of a DID's relay: lowercase base32 of SHA-256("appos:relay\n" + DID), all 52 characters. */
+function relayLabel(did) {
+  const hash = crypto.createHash("sha256").update(`appos:relay\n${did}`).digest();
+  const abc = "abcdefghijklmnopqrstuvwxyz234567";
+  let bits = 0, value = 0, out = "";
+  for (const b of hash) {
+    value = ((value << 8) | b) & 0xffff;
+    bits += 8;
+    while (bits >= 5) {
+      out += abc[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += abc[(value << (5 - bits)) & 31];
+  return out;
+}
+
+/**
+ * The key's app's relay. Without a domain it prints the app's own name and, with --google, signs its Google
+ * verification there; with one, signs the record that ties that domain to the app.
+ */
+async function relayName(domain, opts) {
   if (!opts.key) die("appos relay needs --key <keyfile>: the key that signs the app.");
-  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(name)) die(`${name} isn't a DNS label: lowercase letters, digits and hyphens.`);
   const key = readKey(pathArg(opts.key));
   const did = resolveDid(opts.did, key, undefined);
-  const apps = opts.apps ? opts.apps.split(",").map((a) => a.trim()).filter(Boolean) : [];
-  const payload = Buffer.from(JSON.stringify({ type: "appos-relay-name", name, did, iat: Date.now(), ...(apps.length && { apps }), ...(opts.google && { google: opts.google }) }));
+  if (domain !== undefined && !/^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*$/.test(domain)) die(`${domain} isn't a domain name: lowercase letters, digits, hyphens and dots.`);
+  const host = domain ?? `${relayLabel(did)}.${opts.suffix ?? "relay.auiusercontent.com"}`;
+  const origin = `https://${host}`;
+  if (domain === undefined && !opts.google) {
+    console.log(`${did}'s relay: ${origin}`);
+    console.log(`Its OAuth redirect URI: ${origin}/callback`);
+    return;
+  }
+  const payload = Buffer.from(JSON.stringify({ type: "appos-relay-name", name: host, did, iat: Date.now(), ...(opts.google && { google: opts.google }) }));
   const b64 = (b) => Buffer.from(b).toString("base64url");
-  const origin = `https://${name}.${opts.suffix ?? "relay.auiusercontent.com"}`;
   const res = await fetch(`${origin}/_relay/name`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -1186,7 +1212,7 @@ async function relayName(name, opts) {
   }).catch((e) => die(`Could not reach ${origin}: ${e.cause?.message ?? e.message}`));
   const body = await res.json().catch(() => ({}));
   if (!res.ok) die(`The relay refused: ${res.status} ${body.error ?? ""}`);
-  console.log(`${origin} is ${did}'s${body.apps?.length ? `, with ${body.apps.join(", ")}` : ""}${body.google ? `; Google verification ${body.google}` : ""}.`);
+  console.log(`${origin} is ${did}'s relay${body.google ? `; Google verification ${body.google}` : ""}.`);
   console.log(`Its OAuth redirect URI: ${origin}/callback`);
 }
 
@@ -1819,7 +1845,7 @@ export async function devCommand(argv) {
   else if (cmd === "keygen" && opts._.length <= 1) keygen(opts._[0], opts);
   else if (cmd === "origin" && opts._.length === 1) await origin(opts._[0], opts);
   else if (cmd === "secrets" && opts._.length === 1) await secrets(opts._[0], opts);
-  else if (cmd === "relay" && opts._.length === 1) await relayName(opts._[0], opts);
+  else if (cmd === "relay" && opts._.length <= 1) await relayName(opts._[0], opts);
   else if (cmd === "git-credential" && opts._.length === 1) await gitCredential(opts._[0], opts);
   else if (cmd === "git-setup" && opts._.length <= 1) gitSetup(opts._[0]);
   else usage();

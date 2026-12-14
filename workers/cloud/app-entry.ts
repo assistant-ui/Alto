@@ -409,7 +409,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     } else if (write && request.body) {
       const bytes = await readRequestCapped(request, LIMITS.requestBytes);
       if (!bytes) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
-      body = bytes as BodyInit;
+      body = bytes;
     }
     // How it came (via) is the grant's to say (AppRunner #handle), not the token's.
     const call: Call = {

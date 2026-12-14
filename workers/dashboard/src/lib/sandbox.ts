@@ -42,6 +42,8 @@ import { ask as askKept, askKey, forgetKept, keep, keepKey } from "./kept";
 import { bootTarget, runsOn } from "./origins";
 import { KEEP_LABEL } from "../../../sandbox/src/config";
 import { serveEmbeds, type EmbedOf, type EmbedShell } from "./embeds";
+import { addShellPart } from "./dbcr";
+import { brokerHello } from "./dbat";
 
 /**
  * Whose an app's device key is here (kept.ts keepKey): the person signed in to appOS, "" on a shell with no one
@@ -191,6 +193,8 @@ async function cloudRequest(
       removed,
       // A page another app shows (src/lib/embeds.ts): which app, and what is selected there now.
       ...(embed ? { embedded: { app: embed.by }, selection: embed.selection.get() } : {}),
+      // DBAT: where this host's broker is (src/lib/dbat.ts), for the app's own token (appos.dbat.token()).
+      ...(brokerHello() ? { dbat: brokerHello() } : {}),
     };
   }
   if (msg.type === "appos:removed-done") {
@@ -1247,9 +1251,9 @@ export function launch(
         break;
       }
       case "appos:sign-in-redirect": {
-        // appos.signInRedirect(url): a sign-in in the tab, appOS Relay's (workers/relay; appos.relay.start). The whole
-        // tab goes to the sign-in page, from the person's tap in the app only, with `return` (where it is now) for that
-        // site to send them back to; the app's page opens again there.
+        // appos.signInRedirect(url): DBCR's Go (workers/relay; appos.relay.start). The whole tab goes to the relay's
+        // /start, from the person's tap in the app only, with the shell's part (src/lib/dbcr.ts): its client metadata,
+        // its /dbcr/callback, and a state naming this window, which opens again there.
         const msg = event.data as { id?: unknown; url?: unknown };
         const id = typeof msg.id === "string" ? msg.id : "";
         if (!declares(app.apis, "sign-in")) {
@@ -1277,7 +1281,7 @@ export function launch(
           break;
         }
         // Back to this very address: the app's window on the same file.
-        url.searchParams.set("return", location.href);
+        addShellPart(url, location.href);
         post({ type: "appos:sign-in-redirect:reply", id });
         location.assign(url.href);
         break;
