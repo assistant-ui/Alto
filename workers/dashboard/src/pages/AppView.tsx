@@ -368,8 +368,8 @@ function AppPane({ id, active, side, behind }: PaneProps) {
   const grantsRead = grants !== undefined;
   const heldDid = held?.did;
   // The person opened the app, or brought its pane back into view (a recent app's pane stays mounted, hidden; Settings
-  // is a page of its own): an AI notice they closed may show again. An app's own restart keeps this pane, and its
-  // visibility.
+  // is a page of its own): an AI or Connect notice they closed may show again. An app's own restart keeps this pane,
+  // and its visibility.
   const inSight = active;
   useEffect(() => {
     if (inSight && bundleDid) forgetAiNotNow(bundleDid);
