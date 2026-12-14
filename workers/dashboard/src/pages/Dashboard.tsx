@@ -1,5 +1,7 @@
 import { fileRemoveFailed } from "../lib/error-filing";
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { installFiles } from "../components/DropToInstall";
+import { isIos } from "../lib/pwa";
 import { Invited } from "../components/Invited";
 import { useNavigate } from "react-router";
 import {
@@ -46,6 +48,19 @@ const sheetKeys = new WeakMap<object, number>();
 let sheetCount = 0;
 const sheetKey = (s: object) => sheetKeys.get(s) ?? (sheetKeys.set(s, ++sheetCount), sheetCount);
 
+/** Home's filter: which of the apps the grid shows. */
+type AppFilter = "all" | "updates" | "created" | "imported";
+
+const FILTERS: Record<AppFilter, { label: string; keep: (a: AppSummary) => boolean }> = {
+  all: { label: "All apps", keep: () => true },
+  updates: { label: "Updates available", keep: (a) => Boolean(a.updates?.available) },
+  created: { label: "Made here", keep: (a) => a.provenance === "created" },
+  imported: { label: "Added", keep: (a) => a.provenance !== "created" },
+};
+
+/** iOS greys out unknown types when `accept` lists custom extensions: there installFromFile checks the extension. */
+const IOS = isIos();
+
 const AppInfo = lazy(() => import("../components/AppInfo").then((m) => ({ default: m.AppInfo })));
 
 /**
@@ -66,6 +81,9 @@ export function Dashboard() {
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ items: MenuItem[]; label: string; x: number; y: number } | null>(null);
   const [sheet, setSheet] = useState<Sheet | null>(null);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<AppFilter>("all");
+  const addInput = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const closeMenu = useCallback(() => setMenu(null), []);
   // The App Store: only for its members (workers/dashboard/store.ts).
@@ -258,7 +276,9 @@ export function Dashboard() {
     };
   }, [store, noFiles]);
 
-  const appItems = [...(apps?.values() ?? [])].filter((a) => a !== filesApp).map(appItem);
+  const allApps = [...(apps?.values() ?? [])].filter((a) => a !== filesApp);
+  const q = query.trim().toLowerCase();
+  const appItems = allApps.filter((a) => FILTERS[filter].keep(a) && (!q || a.name.toLowerCase().includes(q))).map(appItem);
 
   const dockItems: AppsItem[] = [
     ...(store ? [{ key: "store", ...BUILTIN_APPS.store, open: () => navigate(`/apps/${STORE_ID}`) }] : []),
@@ -288,12 +308,48 @@ export function Dashboard() {
           {error}
         </p>
       )}
-      <h2 className="home-head" id="home-title">
-        Apps
-      </h2>
+      <header className="home-bar">
+        <h2 className="home-head" id="home-title">
+          Apps
+        </h2>
+        <div className="home-tools">
+          <input
+            type="search"
+            className="home-search"
+            placeholder="Search apps"
+            aria-label="Search apps"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <select aria-label="Filter apps" value={filter} onChange={(e) => setFilter(e.target.value as AppFilter)}>
+            {(Object.keys(FILTERS) as AppFilter[]).map((f) => (
+              <option key={f} value={f}>
+                {FILTERS[f].label}
+              </option>
+            ))}
+          </select>
+          <button type="button" onClick={() => addInput.current?.click()}>
+            Add
+          </button>
+          <input
+            ref={addInput}
+            type="file"
+            accept={IOS ? "" : ".swbn,.wbn"}
+            aria-label="App file to add"
+            multiple
+            hidden
+            onChange={(e) => {
+              const picked = [...(e.target.files ?? [])];
+              e.target.value = "";
+              installFiles(picked);
+            }}
+          />
+        </div>
+      </header>
       <Invited account={account} onAccepted={() => setRelist((n) => n + 1)} />
       {appItems.length > 0 && <AppGrid items={appItems} className="home-grid" />}
-      {apps && appItems.length === 0 && <p className="home-empty">No apps yet. Drag an app file here.</p>}
+      {apps && allApps.length === 0 && <p className="home-empty">No apps yet. Add an app file, or drag one here.</p>}
+      {allApps.length > 0 && appItems.length === 0 && <p className="home-empty">No apps match.</p>}
 
       <div className="dock-area">
         <AppGrid items={dockItems} className="dock" label="Dock" />
