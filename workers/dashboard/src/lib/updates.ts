@@ -433,9 +433,13 @@ export function checkForUpdate(id: string, { manual = false, install = false } =
     const feed = feedUrl(app);
     if (!feed || (mode === "off" && !manual)) return { status: "skipped" };
     // Another window shares the app's record and checks on its own: this check's answer is kept only while the app
-    // still follows the feed it read, and no check that started later has answered.
+    // still follows the feed it read, and no check has started since. Each check marks its start in the record, as an
+    // id rather than a time: two windows can start in one millisecond, and a clock set back would leave a stored time
+    // ahead of every later start.
     const started = Date.now();
-    const current = (a: InstalledApp) => feedUrl(a) === feed && (a.updates?.lastCheck ?? 0) <= started;
+    const check = crypto.randomUUID();
+    await updateApp(id, { updates: { check } });
+    const current = (a: InstalledApp) => feedUrl(a) === feed && a.updates?.check === check;
     try {
       const url = checkUpdateUrl(feed, DEV_ORIGINS);
       if (typeof url === "string") throw new UpdateError(`The app's update URL is not allowed: ${url}.`);

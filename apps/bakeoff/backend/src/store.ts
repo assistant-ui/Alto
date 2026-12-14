@@ -344,7 +344,14 @@ export class Store {
       if (same) return { run: runOf(same), abandoned: [] };
     }
     this.#sql(`INSERT OR REPLACE INTO runners (name, agents, seen) VALUES (?, ?, ?)`, runner, JSON.stringify(agents), now);
-    const abandoned = this.#sql(`UPDATE runs SET status = 'failed', finished = ?, error = 'The runner stopped during this run.' WHERE status = 'running' AND runner = ? RETURNING *`, now, runner).map(runOf);
+    // Counted as finish counts them: the files it sent before it stopped stay.
+    const abandoned = this.#sql(
+      `UPDATE runs SET status = 'failed', finished = ?, error = 'The runner stopped during this run.',
+        files = (SELECT count(*) FROM files WHERE files.run = runs.id), lines = (SELECT coalesce(sum(lines), 0) FROM files WHERE files.run = runs.id)
+       WHERE status = 'running' AND runner = ? RETURNING *`,
+      now,
+      runner,
+    ).map(runOf);
     if (!agents.length) return { abandoned };
     const [r] = this.#sql(
       `UPDATE runs SET status = 'running', started = ?, runner = ?, ticket = ? WHERE id = (SELECT id FROM runs WHERE status = 'queued' AND agent IN (SELECT value FROM json_each(?)) AND ${KIND_SQL} IN (SELECT value FROM json_each(?)) AND coalesce(place, 'local') = ? ORDER BY id LIMIT 1) RETURNING *`,

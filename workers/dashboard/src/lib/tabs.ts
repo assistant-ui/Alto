@@ -87,7 +87,6 @@ function onto(stored: TabsState, prev: TabsState, next: TabsState): TabsState {
       ids.splice(after === undefined ? 0 : ids.indexOf(after) + 1, 0, id);
     });
   }
-  ids = ids.slice(0, MAX_TABS);
   const field = <T,>(of: (s: TabsState) => Record<string, T>) => {
     const out: Record<string, T> = { ...of(stored) };
     for (const k of new Set([...Object.keys(of(prev)), ...Object.keys(of(next))])) {
@@ -95,11 +94,18 @@ function onto(stored: TabsState, prev: TabsState, next: TabsState): TabsState {
       if (k in of(next)) out[k] = of(next)[k]!;
       else delete out[k];
     }
-    const open = new Set(ids);
-    for (const k of Object.keys(out)) if (!open.has(k)) delete out[k];
     return out;
   };
-  return { ids, used: field((s) => s.used), paths: field((s) => s.paths) };
+  const used = field((s) => s.used);
+  const paths = field((s) => s.paths);
+  // Both windows' tabs past the limit: the least recently used go, as openTab closes them in one window.
+  while (ids.length > MAX_TABS) {
+    const lru = ids.reduce((a, b) => ((used[a] ?? 0) <= (used[b] ?? 0) ? a : b));
+    ids = ids.filter((id) => id !== lru);
+  }
+  const open = new Set(ids);
+  for (const map of [used, paths]) for (const k of Object.keys(map)) if (!open.has(k)) delete map[k];
+  return { ids, used, paths };
 }
 
 function subscribe(fn: () => void) {

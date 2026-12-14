@@ -397,7 +397,8 @@ function Harvest({ startProblem }: { startProblem?: string }) {
     const read = isOpen ? whole.get(item.id) : undefined;
     const full = read && read.updated === item.updated && read.size === item.size && read.text.startsWith(item.text) ? read : undefined;
     const { title, rest } = split(full?.text ?? item.text);
-    const cut = !full && item.size > item.text.length;
+    // size counts code points, as the preview is cut: an emoji is one, not two of JavaScript's length.
+    const cut = !full && item.size > [...item.text].length;
     const from = item.source === "review" ? fromLine(item) : factsLine(item);
     const severity = item.facts?.severity;
     const Chevron = isOpen ? ChevronDown : ChevronRight;

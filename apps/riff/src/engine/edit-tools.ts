@@ -4,7 +4,7 @@ import type { LanguageModelPromptOptions, LanguageModelTool } from "@assistant-u
 export type LanguageModelStep = Parameters<NonNullable<LanguageModelPromptOptions["stopWhen"]>>[0];
 import { z } from "zod";
 import type { Session } from "./session.ts";
-import { applyEdit, EditError, type FileEdit, unescapeQuotesIn } from "./subjects-file.ts";
+import { applyEdit, EditError, type FileEdit, tidyText, unescapeQuotesIn } from "./subjects-file.ts";
 
 /** A response whose edits fail is rolled back and retried; after this many failed responses the run gives up. */
 const MAX_FAILED_BATCHES = 3;
@@ -62,7 +62,7 @@ export function editTools(session: Session, runId: string, fallbackAt: number, o
     if (failed) return "Not applied: an earlier call in this response failed, so every edit in it is rolled back. Send this again along with the fix.";
     snapshot ??= session.subjectsText;
     try {
-      const next = applyEdit(session.subjectsText, edit);
+      const next = applyEdit(session.subjectsText, edit, false);
       session.setSubjects(next.text);
       onEdit?.(next.text);
       session.addEdit(runId, { command: edit.op === "subject" ? "update_subject" : edit.op === "replace" ? "edit_file" : edit.op, ok: true, detail: detail.slice(0, 80) });
@@ -73,13 +73,22 @@ export function editTools(session: Session, runId: string, fallbackAt: number, o
     }
   };
   const stamp = (at: number | undefined, text?: string) => session.stamp(at, fallbackAt, text);
-  /** Closes one response's batch, rolling it back if any call failed; true when it failed. */
+  /**
+   * Closes one response's batch, rolling it back if any call failed; true when it failed. A batch that went through has
+   * its stretches tidied now that all of it is in (see tidy).
+   */
   const endBatch = () => {
     const bad = failed;
     if (bad && snapshot !== null && session.subjectsText !== snapshot) {
       session.setSubjects(snapshot);
       onEdit?.(snapshot);
       session.addEdit(runId, { command: "rollback", ok: false, detail: "Rolled back this response's edits; the model is retrying." });
+    } else if (!bad && snapshot !== null) {
+      const tidied = tidyText(session.subjectsText);
+      if (tidied !== session.subjectsText) {
+        session.setSubjects(tidied);
+        onEdit?.(tidied);
+      }
     }
     snapshot = null;
     failed = false;

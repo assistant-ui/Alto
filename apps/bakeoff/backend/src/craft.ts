@@ -116,15 +116,16 @@ export function refusal(craft: Craft, place: Place): string | undefined {
 /**
  * The progress after a runner's report: its state, the cards with each question still waiting kept as it was (with
  * the page's answer), new ones added and the ones no longer waiting closed; and the answers to hand the runner now,
- * which count as sent.
+ * which count as sent. `delivered`: the cards whose answers the runner says it handed Craft Anything; with it, every
+ * other answer comes back at each report until it is, so one whose reply was lost on the way is handed again.
  */
-export function merge(before: Progress | undefined, report: Report): { progress: Progress; answers: (Answer & { id: string })[] } {
+export function merge(before: Progress | undefined, report: Report, delivered?: ReadonlySet<string>): { progress: Progress; answers: (Answer & { id: string })[] } {
   const waiting = new Map(report.questions.map((q) => [q.id, q]));
   const cards: Card[] = (before?.cards ?? []).map((c) => (waiting.has(c.id) || c.closed ? c : { ...c, closed: true }));
   for (const q of report.questions) if (!cards.some((c) => c.id === q.id)) cards.push({ ...q });
   const answers: (Answer & { id: string })[] = [];
   for (const [i, c] of cards.entries()) {
-    if (!c.answer || c.sent || c.closed) continue;
+    if (!c.answer || c.closed || (delivered ? delivered.has(c.id) : c.sent)) continue;
     answers.push({ id: c.id, ...c.answer });
     cards[i] = { ...c, sent: true };
   }

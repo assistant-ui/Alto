@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/cli.ts at 0c446355f4bd071e4b0cc58010ad26b697abf11f: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/cli.ts at bd2b237685a5ab38f777eaadf56194055333f667: change it there, then pnpm -C packages/appos-cli sync:board.
 import { spawn } from "node:child_process";
 import { readFileSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -1429,7 +1429,7 @@ async function placeEntry(io: Out, args: Args, inbox: InboxClient, entry: InboxE
   return 0;
 }
 
-/** How many moves of its task Move back follows to the copy. */
+/** How many moves of its task Move back follows to the copy: the next one is refused. */
 const HOPS_MAX = 10;
 
 /**
@@ -1467,7 +1467,7 @@ async function moveBack(io: Out, args: Args, inbox: InboxClient, entry: InboxEnt
       },
     );
     if (!to) break;
-    if (hop + 1 >= HOPS_MAX) throw new Usage(`${p.task} moved more than ${HOPS_MAX} times (last to ${to}); the copy of ${entry.id} wasn't deleted. ${entry.id} stays placed.`);
+    if (hop >= HOPS_MAX) throw new Usage(`${p.task} moved more than ${HOPS_MAX} times (last to ${to}); the copy of ${entry.id} wasn't deleted. ${entry.id} stays placed.`);
     try {
       board = boardFor({ key: to }, {});
     } catch {

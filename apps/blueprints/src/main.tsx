@@ -21,6 +21,7 @@ import { Button, Textarea } from "appos-ui";
 import { History } from "lucide-react";
 import { DiffRows, LineCounts, lineDiff, patchLines, tally, type DiffLine } from "appos-ui/diff";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
 import type { Proposal } from "../backend/src/store";
@@ -209,7 +210,11 @@ async function act(p: Proposal, path: string, body: unknown) {
   patch({ busy: true, failed: undefined });
   try {
     await post(`/proposals/${p.id}/${path}`, body);
-    const { waiting } = await call<{ waiting: Summary[] }>("/blueprints");
+    // Decided: it moves on even when reading what waits now fails (then, by what waited before), so it's never sent twice.
+    const waiting = await call<{ waiting: Summary[] }>("/blueprints").then(
+      (r) => r.waiting,
+      () => was.filter((w) => w.id !== p.id),
+    );
     if (!here()) return;
     const next = nextOf(was, waiting, p.id);
     if (next) open(next);
@@ -409,9 +414,6 @@ async function saveRule(id: string, r: { id?: number; text?: string; remove?: bo
   patch({ busy: true, failed: undefined });
   try {
     await post("/constraints", { blueprint: id, ...(r.id !== undefined && { id: r.id, was: r.was }), ...(r.remove ? { remove: true } : { text: r.text }) });
-    const fresh = await blueprintShown(id);
-    // Gone elsewhere meanwhile (Back, another blueprint, even back here anew): that page, and any draft on it, stay.
-    if (shown?.name === "blueprint" && shown.page.id === id && shown.busy) setShown(fresh);
   } catch (e) {
     const failed = errorText(e);
     // Changed meanwhile: read again, the words typed kept, now against the rule as it is (said in the failure).
@@ -423,6 +425,19 @@ async function saveRule(id: string, r: { id?: number; text?: string; remove?: bo
       setShown({ ...fresh, rule: rule.id !== undefined && !now ? undefined : { ...rule, ...(now && { was: now.text }) }, failed });
     } catch {
       patch({ busy: false, failed });
+    }
+    return;
+  }
+  // Saved: the form closes even when reading it back fails (a read after shows it), so it is never sent twice.
+  // Gone elsewhere meanwhile (Back, another blueprint, even back here anew): that page, and any draft on it, stay.
+  const here = () => shown?.name === "blueprint" && shown.page.id === id && shown.busy;
+  try {
+    const fresh = await blueprintShown(id);
+    if (here()) setShown(fresh);
+  } catch {
+    if (here()) {
+      patch({ busy: false, rule: undefined });
+      void refresh();
     }
   }
 }
@@ -446,6 +461,7 @@ function RuleForm({ s }: { s: BlueprintShown }) {
         rows={2}
         maxLength={500}
         value={rule.text}
+        readOnly={s.busy}
         onChange={(e) => patch({ rule: { ...rule, text: e.target.value.replace(/\n/g, " ") } })}
         onKeyDown={(e) => {
           if (e.key === "Escape") patch({ rule: undefined, failed: undefined });
@@ -518,9 +534,15 @@ function BlueprintScreen({ s }: { s: BlueprintShown }) {
   const showing = front && (front.since && !s.whole ? front.since : front.diff);
   const lines = useMemo(() => patchLines(showing ?? ""), [showing]);
   useEffect(() => void (hunkAt.current = -1), [front?.proposal.id, showing]);
-  // Each hunk's header in turn, of those drawn (DiffRows draws DIFF_ROWS rows at first).
+  // Each hunk's header in turn. DiffRows draws DIFF_ROWS rows at first: past the last hunk drawn, it draws more first.
   const nextHunk = () => {
-    const hunks = diff.current?.querySelectorAll<HTMLElement>('[data-kind="hunk"]') ?? [];
+    const drawn = () => diff.current?.querySelectorAll<HTMLElement>('[data-kind="hunk"]') ?? [];
+    const more = () => diff.current?.querySelector<HTMLButtonElement>(":scope > div > button");
+    let hunks = drawn();
+    for (let button = more(); button && hunkAt.current + 1 >= hunks.length; button = more()) {
+      flushSync(() => button!.click());
+      hunks = drawn();
+    }
     if (!hunks.length) return;
     hunkAt.current = (hunkAt.current + 1) % hunks.length;
     hunks[hunkAt.current]!.scrollIntoView({ block: "center" });

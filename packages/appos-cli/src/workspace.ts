@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/workspace.ts at 0c446355f4bd071e4b0cc58010ad26b697abf11f: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/workspace.ts at bd2b237685a5ab38f777eaadf56194055333f667: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * A person's board workspace (apps/board/src/actor/workspace.ts): one actor that links the boards they work across and
  * holds their Inbox. Attaching it here attaches its Inbox (inbox.json, as `board inbox attach` does) and every board it

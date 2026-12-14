@@ -82,7 +82,10 @@ export function LayersPanel() {
     e.preventDefault();
     const zone = drop?.zone ?? zoneFor(e, target);
     setDrop(null);
-    const ids = dragged.current.filter((id) => id !== target.id && !isAncestor(doc, id, target.id));
+    // Only a layer dragged here moves: text dragged from a field drops nothing.
+    const layers = dragged.current;
+    dragged.current = [];
+    const ids = layers.filter((id) => id !== target.id && !isAncestor(doc, id, target.id));
     if (ids.length === 0) return;
     if (zone === "into") {
       editor.commit(reparentOps(doc, ids, target.id));
@@ -122,6 +125,8 @@ export function LayersPanel() {
                 onDoubleClick={() => setRenaming(node.id)}
                 onKeyDown={(e) => e.target === e.currentTarget && onKeyDown(e, row, i)}
                 onDragStart={(e) => {
+                  // Text dragged out of the name field starts a drag here too: it moves no layer.
+                  if (e.target !== e.currentTarget) return void (dragged.current = []);
                   dragged.current = selected ? selection : [node.id];
                   e.dataTransfer.effectAllowed = "move";
                   e.dataTransfer.setData("text/plain", node.name);
@@ -132,7 +137,10 @@ export function LayersPanel() {
                   if (drop?.id !== node.id || drop.zone !== next) setDrop({ id: node.id, zone: next });
                 }}
                 onDrop={(e) => onDrop(e, node)}
-                onDragEnd={() => setDrop(null)}
+                onDragEnd={() => {
+                  dragged.current = [];
+                  setDrop(null);
+                }}
                 className={`group relative flex h-7 cursor-default items-center gap-1 pr-1 text-[12px] outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-mark ${
                   selected ? "bg-mark-soft" : "hover:bg-hover"
                 } ${zone === "into" ? "outline-2 -outline-offset-2 outline-mark" : ""} ${node.visible ? "" : "text-dim"}`}

@@ -104,6 +104,8 @@ function MapBody({
   children: Parameters<typeof MapLayout>[0]["children"];
 }) {
   const sidebar = useSidebar();
+  // On a phone the transcript is a sheet with its own open state; the desktop panel's doesn't fold the toggle there.
+  const folded = sidebar.isMobile ? sidebar.openMobile : panel.open;
   const [openSubjectId, setOpenSubjectId] = useState<string | null>(null);
   // Bumped on every pick, so picking the same point twice scrolls to it again.
   const [jump, setJump] = useState<Jump | null>(null);
@@ -130,9 +132,9 @@ function MapBody({
               as a sliver.
             */}
             <span
-              className={cn("flex justify-end overflow-hidden transition-[width,opacity] duration-200 ease-out", panel.open ? "w-0 opacity-0" : "w-9")}
-              aria-hidden={panel.open}
-              inert={panel.open}
+              className={cn("flex justify-end overflow-hidden transition-[width,opacity] duration-200 ease-out", folded ? "w-0 opacity-0" : "w-9")}
+              aria-hidden={folded}
+              inert={folded}
             >
               <span className="shrink-0 pl-2">
                 <Tooltip>

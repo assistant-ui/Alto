@@ -114,21 +114,30 @@ export function SharedFile({ worker, viewport }: { worker: LiveWorker; viewport:
     if (state) editor?.receive(state.nodes);
   }, [editor, state]);
 
-  // Presence: the newest cursor and selection, and again every HEARTBEAT_MS so the others keep showing this person.
+  // Presence: the newest cursor and selection, and a beat every HEARTBEAT_MS so the others keep showing this person. A
+  // beat with nothing changed since the last send says only that: this person's other window, where they last did
+  // something, keeps its cursor and selection for the others.
   const mine = useRef<{ cursor: Vec | null; selection: string[] }>({ cursor: null, selection: [] });
   const tell = useMemo(() => {
+    let changed = true;
     const send = newest(
-      (p: { cursor: Vec | null; selection: string[] }) =>
-        commands.presence(p).then(
+      (p: { cursor: Vec | null; selection: string[] }) => {
+        const beat = !changed;
+        changed = false;
+        return commands.presence({ ...p, beat }).then(
           ({ user, writer }) => {
             setMe(user);
             setWriter(writer);
           },
           (error: unknown) => console.error("[frame] presence failed:", error),
-        ),
+        );
+      },
       PRESENCE_MS,
     );
-    return () => send({ ...mine.current });
+    return (beat?: "beat") => {
+      if (!beat) changed = true;
+      send({ ...mine.current });
+    };
   }, [commands]);
   useEffect(() => {
     if (!editor) return;
@@ -139,7 +148,7 @@ export function SharedFile({ worker, viewport }: { worker: LiveWorker; viewport:
       mine.current.selection = editor.getState().selection;
       tell();
     });
-    const heartbeat = setInterval(tell, HEARTBEAT_MS);
+    const heartbeat = setInterval(() => tell("beat"), HEARTBEAT_MS);
     return () => {
       unsubscribe();
       clearInterval(heartbeat);

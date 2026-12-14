@@ -17,7 +17,7 @@
 // after a failure picks up where the file is, and two runs at once can't interleave. The blob part goes first and the
 // row after: if the LiveWorker stops between them, the blob has a frame the row doesn't count; the next append finds
 // the blob's parts and the row's frames apart, and starts that file over from 0.
-import { agentFiles, emptySummary, modelsOf, usageOf, type FileSummary } from "atif";
+import { agentFiles, emptySummary, isoTime, modelsOf, usageOf, type FileSummary } from "atif";
 import { decompress } from "fzstd";
 
 /** The most raw bytes one frame may hold: the CLI's frames are at most 8 MB, so a frame's summary fits in one call. */
@@ -141,7 +141,7 @@ export class Store {
   }
 
   sessions(): Session[] {
-    return this.#sql(`SELECT * FROM sessions ORDER BY last DESC`).map(toSession);
+    return this.#sql(`SELECT * FROM sessions ORDER BY julianday(last) DESC`).map(toSession);
   }
 
   /** What the file holds from one machine: each file's size and the hash of its last raw bytes. */
@@ -260,8 +260,11 @@ export class Store {
       s.output += u.output;
       s.cacheRead += u.cacheRead;
       s.cacheWrite += u.cacheWrite;
-      if (f.first && (!s.first || f.first < s.first)) s.first = f.first;
-      if (f.last && (!s.last || f.last > s.last)) s.last = f.last;
+      // As instants: a summary kept before isoTime may spell its times another way.
+      const first = isoTime(f.first);
+      const last = isoTime(f.last);
+      if (first && (!s.first || first < s.first)) s.first = first;
+      if (last && (!s.last || last > s.last)) s.last = last;
       const m = modelsOf(f);
       for (const [k, v] of Object.entries(m)) models[k] = (models[k] ?? 0) + v;
       if (r.role === "main") {

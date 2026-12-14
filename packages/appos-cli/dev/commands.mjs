@@ -234,7 +234,7 @@ const BUILT = ["node_modules/.appos/dist", "dist", "build", "out"];
 
 /**
  * The built app in `dir`, or undefined: for a Next app, only the folder its last build for appOS named
- * (node_modules/.appos/next.json); else, of BUILT's folders with an index.html, the one whose index.html is newest, the
+ * (node_modules/.appos/next.json); else, of BUILT's folders with an index.html, the one whose index.html was written last, the
  * last build's (an app that dropped the appos() plugin, or took it up, leaves the other behind). The one place a command
  * finds a build (appRoot, secrets).
  */
@@ -243,7 +243,8 @@ function findBuilt(dir) {
   const pkg = existsSync(pkgPath) ? JSON.parse(readFileSync(pkgPath, "utf8")) : undefined;
   if (isNext(dir, pkg)) return nextBuilt(dir);
   const built = BUILT.map((d) => join(dir, d)).filter((d) => existsSync(join(d, "index.html")));
-  return built.map((d) => ({ d, at: statSync(join(d, "index.html")).mtimeMs })).sort((a, b) => b.at - a.at)[0]?.d;
+  // ctime, not mtime: a copy that keeps its source's times (cp -p, cpSync's preserveTimestamps) is still the newest write.
+  return built.map((d) => ({ d, at: statSync(join(d, "index.html")).ctimeMs })).sort((a, b) => b.at - a.at)[0]?.d;
 }
 
 /** Whether the page in `root` is unbuilt source: its index.html loads a script Vite would compile (/src/main.tsx). */

@@ -95,6 +95,7 @@ export async function saveDraft(draft: Draft) {
   const s = (await db()).transaction("drafts", "readwrite").objectStore("drafts");
   if (draft.changes.length || draft.message) await req(s.put(draft));
   else await req(s.delete(draft.id));
+  channel.postMessage({ type: "draft", id: draft.id });
 }
 
 /** Deletes a repository: the person deleted its file in appOS. */

@@ -200,9 +200,14 @@ export function Dashboard() {
 
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
   const go = (liveFileId: string) => openWhenReady(liveFileId, () => navigate(`/apps/${liveFileId}`));
+  /** `go`, unless the person went elsewhere (another tab) while the file was looked up: then it doesn't open over them. */
+  const goFromHere = () => {
+    const at = window.location.href;
+    return (liveFileId: string) => void (window.location.href === at && go(liveFileId));
+  };
 
   /** An app opened without a file: a file-based app's open tab or start page; any other's home file, else its last-used file, or a new one. */
-  const launch = (appId: string) => openApp(appId).then(go, fail);
+  const launch = (appId: string) => openApp(appId).then(goFromHere(), fail);
 
   // appOS's menu: Open by URL.
   useEffect(() => {
@@ -299,7 +304,8 @@ export function Dashboard() {
   }
 
   async function confirmRemoveApp(app: AppSummary) {
-    setSheet({ kind: "confirm", ...(await removeAppConfirm(app)), run: () => removeAppWithFiles(app.id, eraseAppData) });
+    const { local, ...ask } = await removeAppConfirm(app);
+    setSheet({ kind: "confirm", ...ask, run: () => removeAppWithFiles(app.id, eraseAppData, local) });
   }
 
   function appMenuItems(app: AppSummary): MenuItem[] {
@@ -397,7 +403,7 @@ export function Dashboard() {
                 className="file-row-open"
                 onClick={(e) => {
                   if (longPress.swallowClick()) return e.preventDefault();
-                  void openHomeFile(f).then(go, fail);
+                  void openHomeFile(f).then(goFromHere(), fail);
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault();

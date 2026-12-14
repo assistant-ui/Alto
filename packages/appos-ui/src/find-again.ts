@@ -39,14 +39,47 @@ export function beginAt(was: string, now: string, d: Stretch, at: number): Stret
 
 /**
  * Where `start`–`end` of `was` begins in `now`: the stretch with up to CONTEXT characters on each side, once in both
- * texts. Undefined when it isn't (it changed, or the text around it did).
+ * texts. Undefined when it isn't (it changed, or the text around it did). A short context can be the same text in
+ * another place ("€200/" moving from one line to the next as two currencies swap), so of the stretch's copies in `now`
+ * one whose text around it agrees more with `was` wins; two that agree as much are undefined.
  */
 export function findAgain(was: string, now: string, start: number, end: number): number | undefined {
   for (const k of CONTEXT) {
     const before = was.slice(Math.max(0, start - k), start);
     const around = before + was.slice(start, end) + was.slice(end, end + k);
     const at = once(now, around);
-    if (at >= 0 && once(was, around) >= 0) return at + before.length;
+    if (at >= 0 && once(was, around) >= 0) return best(was, now, start, end, at + before.length);
   }
   return undefined;
+}
+
+/**
+ * Of the copies of `start`–`end` of `was` in `now`, the one whose text around it agrees more with `was` (up to 200
+ * characters a side): `found`, unless another does. Text both texts start or end with alike doesn't count: a copy where
+ * the stretch was would win by it alone.
+ */
+function best(was: string, now: string, start: number, end: number, found: number): number | undefined {
+  const part = was.slice(start, end);
+  const n = Math.min(was.length, now.length);
+  let pre = 0;
+  while (pre < n && was[pre] === now[pre]) pre++;
+  let suf = 0;
+  while (suf < n - pre && was[was.length - 1 - suf] === now[now.length - 1 - suf]) suf++;
+  const score = (at: number) => {
+    let back = 0;
+    while (back < 200 && start - back > 0 && at - back > 0 && was[start - back - 1] === now[at - back - 1] && !(start - back <= pre && at - back <= pre)) back++;
+    const [a, b] = [end, at + part.length];
+    let ahead = 0;
+    while (ahead < 200 && a + ahead < was.length && b + ahead < now.length && was[a + ahead] === now[b + ahead] && !(a + ahead >= was.length - suf && b + ahead >= now.length - suf)) ahead++;
+    return back + ahead;
+  };
+  let top = score(found);
+  let pick: number | undefined = found;
+  for (let at = now.indexOf(part); at >= 0; at = at < now.length ? now.indexOf(part, at + 1) : -1) {
+    if (at === found) continue;
+    const s = score(at);
+    if (s > top) [top, pick] = [s, at];
+    else if (s === top && pick !== found) pick = undefined;
+  }
+  return pick;
 }

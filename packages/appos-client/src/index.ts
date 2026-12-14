@@ -1610,10 +1610,11 @@ export const appos = {
     },
     /**
      * The Files app only: renames a file. Names are unique in a folder by name alone; a taken one rejects with
-     * CloudError "name-taken". Resolves to the name it has now.
+     * CloudError "name-taken". Resolves to the name it has now. `from`: the name the caller showed the person; when the
+     * file is called something else now, nothing changes and it rejects with CloudError "changed".
      */
-    async rename(key: string, name: string): Promise<string> {
-      return (await ask<{ title: string }>("appos:files-do", { op: "rename", key, name }, 60_000)).title;
+    async rename(key: string, name: string, { from }: { from?: string } = {}): Promise<string> {
+      return (await ask<{ title: string }>("appos:files-do", { op: "rename", key, name, ...(from !== undefined ? { from } : {}) }, 60_000)).title;
     },
     /** The Files app only: moves a file into a folder on its host ("" for the top). */
     async move(key: string, folder: string): Promise<void> {
@@ -1624,10 +1625,11 @@ export const appos = {
      * elsewhere ("delete"); anyone else's leaves their view on this device ("remove") and stays for its owner.
      * `expect`: what the caller showed the person. When the shell would now do something else (the file's app was
      * installed meanwhile, say), it does nothing and rejects with CloudError "changed", whose `details.kind` is what
-     * it would do now.
+     * it would do now. `at`: the file's `at` as listed; a file on this device made since under the same key (another
+     * one) stays, and it rejects with CloudError "no-file".
      */
-    async delete(key: string, { expect }: { expect?: "trash" | "delete" | "remove" } = {}): Promise<"trash" | "delete" | "remove"> {
-      return (await ask<{ kind: "trash" | "delete" | "remove" }>("appos:files-do", { op: "delete", key, ...(expect ? { expect } : {}) }, 60_000)).kind;
+    async delete(key: string, { expect, at }: { expect?: "trash" | "delete" | "remove"; at?: number } = {}): Promise<"trash" | "delete" | "remove"> {
+      return (await ask<{ kind: "trash" | "delete" | "remove" }>("appos:files-do", { op: "delete", key, ...(expect ? { expect } : {}), ...(at !== undefined ? { at } : {}) }, 60_000)).kind;
     },
     /** The Files app only: opens the shell's Share sheet on a file (its people, roles and links). */
     async share(key: string): Promise<void> {
@@ -1655,9 +1657,12 @@ export const appos = {
         throw e;
       }
     },
-    /** The Files app only: deletes every file in Trash for good. */
-    async emptyTrash(): Promise<void> {
-      await ask("appos:files-do", { op: "empty" }, 300_000);
+    /**
+     * The Files app only: deletes every file in Trash for good. `files`: the ones the caller showed (trash() entries);
+     * only those go, and none when one of them changed since (CloudError "changed").
+     */
+    async emptyTrash(files?: Pick<TrashedFile, "key" | "deleted">[]): Promise<void> {
+      await ask("appos:files-do", { op: "empty", ...(files ? { files: files.map(({ key, deleted }) => ({ key, deleted })) } : {}) }, 300_000);
     },
     /** The Files app only: a host's folders. Folders only organize; sharing is per file. */
     folders: {

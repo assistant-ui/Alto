@@ -248,10 +248,14 @@ export async function runBuild(workspace: Workspace, log: (text: string) => void
     return into;
   };
   const sources = await readAll(listed.filter((path) => !isDependency(path) && !isOutput(path)), new Map());
+  // What the last build wrote and this script doesn't is still on disk for esbuild to find: an old output may be a
+  // source now (imported), and hiding it lets esbuild take a sibling in its place (price.ts for ./price.js). It counts
+  // as a source for the hash and Tailwind's classes too.
+  const earlier = await readAll(listed.filter((path) => !isDependency(path) && isOutput(path) && !isWritten(path)), new Map());
   // Besides the sources and the dependencies' manifests, the output changes with this runner (its flags, the shim),
   // esbuild and Tailwind: an appOS update rebuilds. The key can't be a workspace path.
   const runner = encoder.encode([runnerSource, shimSource, esbuild.version, ...Object.values(TAILWIND)].join("\0"));
-  const hashed = await readAll(listed.filter((path) => isDependency(path) && isManifest(path)), new Map([...sources, ["\0runner", runner]]));
+  const hashed = await readAll(listed.filter((path) => isDependency(path) && isManifest(path)), new Map([...sources, ...earlier, ["\0runner", runner]]));
   const hash = await seedHash(hashed);
   const present = new Set(listed);
   if (stampedHash === hash && outputs.length && outputs.every((path) => present.has(path))) {
@@ -263,11 +267,8 @@ export async function runBuild(workspace: Workspace, log: (text: string) => void
   if (built) await workspace.write(stamp, new Uint8Array());
   const disk = await startEsbuild(wasm);
   const files = new Map<string, Uint8Array>();
-  // What the last build wrote and this script doesn't is still on disk for esbuild to find: an old output may be a
-  // source now (imported), and hiding it lets esbuild take a sibling in its place (price.ts for ./price.js).
-  const earlier = listed.filter((path) => !isDependency(path) && isOutput(path) && !isWritten(path));
-  for (const [path, data] of [...(await readAll(earlier, new Map())), ...sources, ...(await readAll(listed.filter(isDependency), new Map()))]) files.set(`${workspace.root}/${path}`, data);
-  const classes = candidates(sources);
+  for (const [path, data] of [...earlier, ...sources, ...(await readAll(listed.filter(isDependency), new Map()))]) files.set(`${workspace.root}/${path}`, data);
+  const classes = candidates([...earlier, ...sources]);
   const written: string[] = [];
 
   for (const step of steps) {

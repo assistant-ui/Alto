@@ -624,7 +624,7 @@ export class Store {
       const p = this.#apply(proposalOf(row!), merged as string, now);
       this.#revision(p, merged as string);
       this.#note(p.id, "agent", o.by, "edited", reason, 1, now);
-      this.#change("applied", p, { title, version: p.version }, now);
+      this.#change("applied", p, { title: titleOf(merged as string) ?? title, version: p.version }, now);
       return p;
     }
     return this.#propose({ blueprint: id, kind, base, text, reason, by: o.by, via: o.via }, { title }, now);
@@ -658,7 +658,7 @@ export class Store {
       const next = this.#apply(proposalOf(row!), merged as string, now);
       this.#revision(next, merged as string);
       this.#note(id, "agent", o.by, "revised", reason, next.revision, now);
-      this.#change("applied", next, { title, version: next.version }, now);
+      this.#change("applied", next, { title: titleOf(merged as string) ?? title, version: next.version }, now);
       return next;
     }
     const base = o.base === undefined || o.base === null ? p.base : Number(o.base);
@@ -706,7 +706,7 @@ export class Store {
       const [row] = this.#sql(`UPDATE proposals SET status = 'acknowledged', decided = ?, updated = ? WHERE id = ? RETURNING *`, now, now, id);
       const done = proposalOf(row!);
       this.#note(id, "owner", by, "acknowledged", undefined, p.revision, now);
-      this.#change("acknowledged", done, { title: this.get(p.blueprint)?.title, version: done.version, edit: true }, now);
+      this.#change("acknowledged", done, { title: titleOf(done.text) ?? this.get(p.blueprint)?.title, version: done.version, edit: true }, now);
       return { proposal: done, version: done.version };
     }
     if (p.status !== "pending") refuse(409, "not-pending", p.status === "returned" ? "This one went back to its author: it waits for their answer." : `This proposal is ${p.status} already.`);

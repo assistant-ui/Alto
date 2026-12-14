@@ -74,9 +74,35 @@ function sortTimeline(timeline: TimelineEntry[]) {
     .map(({ entry }) => entry);
 }
 
-/** Puts the timeline in time order and tidies its stretches (see normalizeTimeline), after anything moved an entry. */
-export function tidy(file: SubjectsFile) {
-  file.timeline = normalizeTimeline(sortTimeline(file.timeline));
+/**
+ * Puts the timeline in time order and tidies its stretches (see normalizeTimeline), after anything moved an entry.
+ * Without `stretches`, only the order: a batch of edits tidies its stretches once it is all in, so a span added just
+ * before its point isn't dropped as a passing mention in between.
+ */
+export function tidy(file: SubjectsFile, stretches = true) {
+  const sorted = sortTimeline(file.timeline);
+  file.timeline = stretches ? normalizeTimeline(sorted) : sorted;
+}
+
+/** The file with its stretches tidied, as one batch of edits leaves it. */
+export function tidyText(text: string) {
+  const file = parse(text);
+  tidy(file);
+  return serialize(file);
+}
+
+/**
+ * The sub-points right after a point on its subject, which elaborate it. Removing or moving the point alone leaves them
+ * on their own rather than under whichever point comes before them now.
+ */
+function subPointsOf(timeline: TimelineEntry[], point: PointEntry) {
+  const subs: PointEntry[] = [];
+  for (const e of timeline.slice(timeline.indexOf(point) + 1)) {
+    if (e.kind !== "point" || e.subjectId !== point.subjectId) continue;
+    if (!e.sub) break;
+    subs.push(e);
+  }
+  return subs;
 }
 
 /** Where an entry goes on the timeline: `at` in seconds, and the transcript segment it came from when known. */
@@ -119,9 +145,10 @@ export type FileEdit =
 
 /**
  * Mends the commas an edit to the one-entry-per-line JSON tends to break: a line deleted from the end of a list leaves
- * a trailing comma, and one added at the end lacks the comma before it.
+ * a trailing comma, and one added at the end lacks the comma before it. Both patterns span a line break, which a JSON
+ * string can't hold, so a point's own text ("[0-9]{6,}") is never touched.
  */
-const mendCommas = (text: string) => text.replace(/,(\s*[\]}])/g, "$1").replace(/}(\s*\n\s*){/g, "},$1{");
+const mendCommas = (text: string) => text.replace(/,([^\S\n]*\n\s*[\]}])/g, "$1").replace(/}([^\S\n]*\n\s*){/g, "},$1{");
 
 /** Applies a replace edit to the file's text; the caller checks and tidies the result like any other edit. */
 function replaceText(current: string, edit: FileEdit & { op: "replace" }) {
@@ -148,8 +175,11 @@ function findPoint(timeline: TimelineEntry[], subjectId: string, text: string) {
   return entry;
 }
 
-/** Applies one edit and returns the new file; the result is checked, and a rejected edit leaves the file unchanged. */
-export function applyEdit(current: string, edit: FileEdit): { output: string; text: string; data: SubjectsFile } {
+/**
+ * Applies one edit and returns the new file; the result is checked, and a rejected edit leaves the file unchanged.
+ * `stretches` tidies the stretches too (see tidy); one edit of a batch leaves that to the end of the batch.
+ */
+export function applyEdit(current: string, edit: FileEdit, stretches = true): { output: string; text: string; data: SubjectsFile } {
   // edit_file's text is taken as written, so it can match the file's own escapes; the result loses stray ones.
   const data = edit.op === "replace" ? unescapeQuotesIn(parse(replaceText(current, edit))) : parse(current);
   const subject = (id: string) => {
@@ -220,7 +250,16 @@ export function applyEdit(current: string, edit: FileEdit): { output: string; te
     }
     case "move_point": {
       subject(edit.toSubjectId);
+      // A point moved after its own point already took it along.
+      const already = data.timeline.find((e) => e.kind === "point" && e.subjectId === edit.toSubjectId && e.text === edit.text);
+      if (already && !data.timeline.some((e) => e.kind === "point" && e.subjectId === edit.subjectId && e.text === edit.text)) {
+        output = `"${edit.toSubjectId}" has that point already.`;
+        break;
+      }
       const entry = findPoint(data.timeline, edit.subjectId, edit.text);
+      // Its sub-points go with it; a sub-point moved alone stands on its own there.
+      for (const sub of entry.sub ? [] : subPointsOf(data.timeline, entry)) sub.subjectId = edit.toSubjectId;
+      delete entry.sub;
       entry.subjectId = edit.toSubjectId;
       break;
     }
@@ -230,11 +269,13 @@ export function applyEdit(current: string, edit: FileEdit): { output: string; te
       if (edit.from === edit.into) throw new EditError("A subject cannot be merged into itself.");
       for (const entry of data.timeline) if (entry.subjectId === edit.from) entry.subjectId = edit.into;
       data.subjects = data.subjects.filter((s) => s.id !== edit.from);
-      // Subjects under the merged one move under its target, unless that is the target itself or nested already.
+      // Subjects under the merged one move under its target, unless that is the target itself or nested elsewhere. A
+      // target that was under the merged one is top-level now, so its siblings go under it.
       const into = subject(edit.into);
+      const intoTopLevel = into.parentId === undefined || into.parentId === edit.from;
       for (const s of data.subjects) {
         if (s.parentId !== edit.from) continue;
-        if (s.id === edit.into || into.parentId !== undefined) delete s.parentId;
+        if (s.id === edit.into || !intoTopLevel) delete s.parentId;
         else s.parentId = edit.into;
       }
       break;
@@ -251,7 +292,10 @@ export function applyEdit(current: string, edit: FileEdit): { output: string; te
         );
       }
       const point = data.timeline[index] as PointEntry;
-      if (edit.remove) data.timeline.splice(index, 1);
+      if (edit.remove) {
+        if (!point.sub) for (const sub of subPointsOf(data.timeline, point)) delete sub.sub;
+        data.timeline.splice(index, 1);
+      }
       // A rewording keeps the old text, so the timeline can show how a point read before.
       else if (edit.text !== undefined && edit.text !== point.text) {
         point.history = [...(point.history ?? []), point.text];
@@ -260,7 +304,7 @@ export function applyEdit(current: string, edit: FileEdit): { output: string; te
       break;
     }
   }
-  tidy(data);
+  tidy(data, stretches);
   const text = serialize(data);
   return { output, text, data: parse(text) };
 }

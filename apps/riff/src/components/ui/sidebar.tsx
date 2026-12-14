@@ -79,6 +79,14 @@ function SidebarProvider({
     [onOpenChange, open]
   )
   const maxWidthFn = React.useCallback(() => (typeof maxWidth === "function" ? maxWidth() : maxWidth), [maxWidth])
+  // A width kept from a wider window still fits this one: drawn at most maxWidth now, and again whenever it resizes.
+  const [, setWindowWidth] = React.useState(0)
+  React.useEffect(() => {
+    const resized = () => setWindowWidth(window.innerWidth)
+    window.addEventListener("resize", resized)
+    return () => window.removeEventListener("resize", resized)
+  }, [])
+  const shownWidth = Math.min(width, maxWidthFn())
   const [resizing, setResizing] = React.useState(false)
 
   // Helper to toggle the sidebar.
@@ -118,14 +126,14 @@ function SidebarProvider({
       openMobile,
       setOpenMobile,
       toggleSidebar,
-      width,
+      width: shownWidth,
       setWidth: onWidthChange,
       minWidth,
       maxWidth: maxWidthFn,
       resizing,
       setResizing,
     }),
-    [state, open, setOpen, isMobile, openMobile, setOpenMobile, toggleSidebar, width, onWidthChange, minWidth, maxWidthFn, resizing]
+    [state, open, setOpen, isMobile, openMobile, setOpenMobile, toggleSidebar, shownWidth, onWidthChange, minWidth, maxWidthFn, resizing]
   )
   return (
       <SidebarContext.Provider value={contextValue}>
@@ -133,7 +141,7 @@ function SidebarProvider({
           data-slot="sidebar-wrapper"
           style={
             {
-              "--sidebar-width": `${width}px`,
+              "--sidebar-width": `${shownWidth}px`,
               ...style,
             } as React.CSSProperties
           }

@@ -8,7 +8,7 @@ export const SCHEME = "appos-device";
 export const READY_COMMAND = "workspaceFs.ready";
 
 /** vscode.FileType's values. */
-const FILE = 1;
+export const FILE = 1;
 export const DIRECTORY = 2;
 
 /** vscode.FileChangeType's values. */
@@ -193,11 +193,16 @@ export async function writeFile(db: IDBDatabase, path: string, data: Uint8Array,
 /** Whether anything is in the folder `path`. */
 const hasChildren = async (files: IDBObjectStore, path: string) => (await request(files.getKey(under(path)))) !== undefined;
 
-/** Deletes a file, or a folder with everything in it; not `recursive`, only an empty one (NotEmpty), checked as it's deleted. */
-export async function remove(db: IDBDatabase, path: string, options: { recursive?: boolean } = {}): Promise<void> {
+/**
+ * Deletes a file, or a folder with everything in it; not `recursive`, only an empty one (NotEmpty), and with `type`,
+ * only an entry of that type (FileNotADirectory, FileIsADirectory), checked as it's deleted.
+ */
+export async function remove(db: IDBDatabase, path: string, options: { recursive?: boolean; type?: Entry["type"] } = {}): Promise<void> {
   await transact(db, [FILES], "readwrite", async (t) => {
     const files = t.objectStore(FILES);
-    if (path === "/" || !(await get(files, path))) throw new StoreError("FileNotFound", path);
+    const entry = await get(files, path);
+    if (path === "/" || !entry) throw new StoreError("FileNotFound", path);
+    if (options.type !== undefined && entry.type !== options.type) throw new StoreError(options.type === DIRECTORY ? "FileNotADirectory" : "FileIsADirectory", path);
     if (options.recursive === false && (await hasChildren(files, path))) throw new StoreError("NotEmpty", path);
     await removeTree(files, path);
   });

@@ -183,11 +183,15 @@ export async function listAllLiveWorkers(): Promise<{
       }),
   );
   const all = await listed;
+  inTrash = new Set(lists.flatMap(([, , t]) => t.map((e) => e.id)));
   const named = new Map(all.flatMap((x) => x.files).filter((f) => f.title || f.folder || f.path).map((f) => [f.id, { title: f.title, folder: f.folder, path: f.path }]));
   // The cloud's are the first list; other hosts keep no folders yet.
   const folders = all[0]!.hostFolders;
   return { actors: new Map(lists.map(([id, l]) => [id, l])), trash: new Map(lists.map(([id, , t]) => [id, t])), others: await others, named, folders };
 }
+
+/** The cloud Trash as last listed here: opening an app never goes to a file in it. */
+let inTrash = new Set<string>();
 
 /** A URL that names a signed bundle, not a feed: a .swbn, or a host's bundle by hash. */
 const bundlePath = (url: string) => /(\.swbn|\/bundles\/[^/]+\/[0-9a-f]{128})$/i.test(new URL(url).pathname);
@@ -237,7 +241,8 @@ export async function signedInTo(host: FileHost): Promise<boolean> {
  */
 export async function deleteFile(f: HomeFile, erase: Eraser): Promise<void> {
   const kind = deleteKind(f);
-  if (!f.liveWorker || f.workspace) return f.liveFile ? deleteLiveFile(f.liveFile.id, erase) : undefined;
+  // The file the person was asked about: not a new one that took its id since.
+  if (!f.liveWorker || f.workspace) return f.liveFile ? deleteLiveFile(f.liveFile.id, erase, f.liveFile.createdAt) : undefined;
   if (kind === "remove") return hideLiveWorker(f.liveWorker, erase);
   if (!(await signedInTo(f.host))) throw new Error(`Sign in to ${hostLabel(f.host)} to delete.`);
   const app = await getApp(f.app.id);
@@ -274,6 +279,7 @@ export async function restoreFile(t: TrashFile): Promise<void> {
   const app = await getApp(t.app.id);
   if (!app) throw new Error("That app is gone.");
   await liveWorkerCall(backendApp(app), t.key, "_restore");
+  inTrash.delete(t.key);
   await createLiveFile(app, { kind: "cloud", actor: t.key, from: "home", ...(t.title !== app.name ? { title: t.title } : {}) });
 }
 
@@ -340,7 +346,7 @@ async function whereAppOpens(appId: string, make: boolean): Promise<string | und
   if (app.extension) return fileAppTab(app.id, await liveFilesOf(app.id), getTabs());
   if (!app.home) {
     const [localFiles, hidden] = await Promise.all([liveFilesOf(app.id), hiddenLiveWorkers()]);
-    const local = homeFiles([app], localFiles, new Map(), hidden);
+    const local = homeFiles([app], localFiles, new Map(), new Set([...hidden, ...inTrash]));
     // Every local live file has `at > 0` and sorts ahead of remote-only entries (`at` undefined), so it wins without a network read.
     if (local.length) return make ? openHomeFile(local[0]) : local[0].liveFile?.id;
     if (!make) return undefined;
@@ -362,7 +368,7 @@ async function whereAppOpens(appId: string, make: boolean): Promise<string | und
     }
     return make ? liveFileForLiveWorker(app, liveWorker) : (await findLiveWorkerLiveFile(app.id, liveWorker))?.id;
   }
-  const own = homeFiles([app], await liveFilesOf(app.id), new Map([[app.id, liveWorkers]]), await hiddenLiveWorkers());
+  const own = homeFiles([app], await liveFilesOf(app.id), new Map([[app.id, liveWorkers]]), new Set([...(await hiddenLiveWorkers()), ...inTrash]));
   // Newest first: the one opened last here.
   if (own.length) return make ? openHomeFile(own[0]) : own[0].liveFile?.id;
   return make ? newFile(app) : undefined;

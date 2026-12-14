@@ -128,7 +128,8 @@ export class Host extends DurableObject<Env> {
       name,
       r.agent,
       r.title ?? null,
-      r.committedAt,
+      // In UTC, so its text sorts as its time does: git writes the committer's own offset.
+      Number.isFinite(Date.parse(r.committedAt)) ? new Date(Date.parse(r.committedAt)).toISOString() : r.committedAt,
       r.retractedAt ?? r.uploadedAt ?? "",
       r.uploader.id,
       r.retractedAt ? 1 : 0,
@@ -269,7 +270,10 @@ export class Host extends DurableObject<Env> {
   async #api(seg: string[], caller: Caller): Promise<Response | undefined> {
     if (seg.length === 1 && seg[0] === "host") {
       const repos = this.#sql<{ owner: string; repo: string; traces: number; latest: string }>(
-        `SELECT owner, repo, COUNT(DISTINCT trace) AS traces, MAX(committed) AS latest FROM sessions WHERE retracted = 0 GROUP BY owner, repo ORDER BY latest DESC`,
+        // By instant (julianday reads offsets), as rows stored before times were kept in UTC may use the committer's
+        // own; latest is the committed of the row with the latest instant.
+        `SELECT owner, repo, traces, latest FROM (SELECT owner, repo, COUNT(DISTINCT trace) AS traces, committed AS latest, MAX(julianday(committed)) AS at
+          FROM sessions WHERE retracted = 0 GROUP BY owner, repo) ORDER BY at DESC`,
       );
       const may = await Promise.all(repos.map((r) => this.#may(r, caller)));
       const people = (await this.env.appos.profiles().catch(() => [])).map(({ id, name, image }) => ({ id, name, image }));
@@ -299,7 +303,7 @@ export class Host extends DurableObject<Env> {
   /** A repository's traces, newest commit first, each with its sessions' agents, uploaders and titles. */
   #traceList(scope: RepoScope): TraceSummary[] {
     const rows = this.#sql<{ trace: string; agent: Agent; title: string | null; committed: string; uploader: string }>(
-      `SELECT trace, agent, title, committed, uploader FROM sessions WHERE owner = ? AND repo = ? AND retracted = 0 ORDER BY committed DESC`,
+      `SELECT trace, agent, title, committed, uploader FROM sessions WHERE owner = ? AND repo = ? AND retracted = 0 ORDER BY julianday(committed) DESC`,
       scope.owner,
       scope.repo,
     );

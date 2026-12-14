@@ -238,7 +238,9 @@ function NewRun({ client, from }: { client: Client; from?: Run }) {
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
   }, [prompt]);
-  const ready = !!prompt.trim();
+  // An agent no runner runs any more (its runner came back without it) waits for another pick, never a stuck run.
+  const gone = job === "build" && !(agent in offered);
+  const ready = !!prompt.trim() && !gone;
   function start(e: FormEvent) {
     e.preventDefault();
     if (!ready) return;
@@ -314,6 +316,7 @@ function NewRun({ client, from }: { client: Client; from?: Run }) {
         </div>
       </div>
       {problem && <p className="px-1 text-meta text-destructive">{problem}</p>}
+      {gone && <p className="px-1 text-meta text-muted-foreground">{`No runner runs ${AGENTS[agent] ?? agent} now: pick an agent.`}</p>}
       {!prompt && job === "build" && (
         <ul aria-label="Examples" className="flex flex-wrap gap-2">
           {EXAMPLES.map((text) => (

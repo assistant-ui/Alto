@@ -230,7 +230,11 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
     if (app && at) rememberPlace(app.bundleId, { host: at.host, folder: keepsFolders(at.host) ? at.folder : "" });
   };
   const open = (ids: string[]) => {
-    remember();
+    // Where a picked file is: here when one is, else the first one's place (the person may have browsed on after).
+    const picked = (files ?? []).filter((f) => ids.includes(f.id));
+    const here = picked.find((f) => place && hostOf(f) === place.host && folderOf(f.id) === place.folder);
+    const first = picked[0] && hostOf(picked[0]);
+    remember(here || !picked[0] || !first ? place : { host: first, folder: folderOf(picked[0].id) });
     // One file: its name as shown here, for its tab.
     answer(ids, ids.length === 1 ? titleOf(ids[0]) : undefined);
   };
@@ -511,6 +515,8 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
                       autoFocus
                       onFocus={(e) => e.currentTarget.select()}
                       onKeyDown={(e) => {
+                        // Enter and Esc while an input method composes are its own.
+                        if (e.nativeEvent.isComposing) return;
                         if (e.key === "Enter") (e.preventDefault(), void makeFolder(e.currentTarget.value));
                         if (e.key === "Escape") (e.preventDefault(), e.stopPropagation(), (e.currentTarget.dataset.dropped = "1"), setMaking(false));
                       }}

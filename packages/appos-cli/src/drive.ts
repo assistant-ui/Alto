@@ -49,7 +49,9 @@ async function call(host: string, init: RequestInit): Promise<unknown> {
 
 async function readDrive(host: string): Promise<Drive> {
   const answer = (await call(host, { method: "GET" })) as Partial<Drive> | null;
-  return { folders: Array.isArray(answer?.folders) ? answer.folders : [], files: Array.isArray(answer?.files) ? answer.files : [] };
+  // A body cut short or of another shape is no answer, not an empty Drive.
+  if (!Array.isArray(answer?.folders) || !Array.isArray(answer.files)) throw new Refused("bad-answer", `${host} answered with no list of your files. Try again.`);
+  return { folders: answer.folders, files: answer.files };
 }
 
 /** A folder's path from the top ("" for the top), each name joined by "/". */

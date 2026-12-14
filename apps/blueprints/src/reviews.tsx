@@ -193,8 +193,8 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
     const fresh = await call<Shown>(`/reviews/${data.shown.review.id}`);
     if (n === reads.current) setShown((old) => ({ ...old, ...fresh }));
   };
-  /** The hunch whose note field is open, and what's typed in it. */
-  const [noting, setNoting] = useState<{ hunch: string; text: string }>();
+  /** The hunch whose note field is open, the answer it goes with (the one just sent, before the review reads it back), and what's typed in it. */
+  const [noting, setNoting] = useState<{ hunch: string; agree: boolean; text: string }>();
   /** The hunch whose answer is on its way (its buttons show it, nothing spins). */
   const [sending, setSending] = useState<string>();
   const [problem, setProblem] = useState<{ hunch: string; text: string }>();
@@ -206,6 +206,8 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
   missNow.current = { text: missText, principle: missPrinciple };
   const [missProblem, setMissProblem] = useState<string>();
   const { review: r, answers, misses, principles } = shown;
+  /** The principle picked, while the menu still offers it: one renamed or gone meanwhile reads and sends as none. */
+  const picked = principles.includes(missPrinciple) ? missPrinciple : "";
   const id = r.id;
   const s = r.subject;
 
@@ -220,7 +222,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
       setSending(undefined);
       // A disagreement opens its note field; a saved note closes it, unless more was typed meanwhile (kept, not lost).
       setNoting((now) =>
-        note === undefined ? (!agree ? { hunch: h.id, text: said?.note ?? "" } : now?.hunch === h.id ? undefined : now) : now?.hunch === h.id && now.text.trim() === note ? undefined : now,
+        note === undefined ? (!agree ? { hunch: h.id, agree, text: said?.note ?? "" } : now?.hunch === h.id ? undefined : now) : now?.hunch === h.id && now.text.trim() === note ? undefined : now,
       );
       await readAgain();
     } catch (e) {
@@ -235,7 +237,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
     setMissBusy(true);
     setMissProblem(undefined);
     try {
-      await post(`/reviews/${id}/miss`, { text, ...(missPrinciple && { principle: missPrinciple }) });
+      await post(`/reviews/${id}/miss`, { text, ...(picked && { principle: picked }) });
       if (missNow.current.text.trim() === text) {
         setMissText("");
         setMissPrinciple("");
@@ -254,13 +256,13 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
 
   function noteField(h: Hunch, said: Answer | undefined) {
     const field = noting!;
-    const label = said?.agree === false ? "Why? One line, optional." : "A note, one line.";
+    const label = field.agree === false ? "Why? One line, optional." : "A note, one line.";
     return (
       <form
         className="flex flex-col gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          if (said) void answer(h, said.agree, said, field.text.trim());
+          void answer(h, field.agree, said, field.text.trim());
         }}
       >
         <Input
@@ -306,7 +308,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
           {button(true)}
           {button(false)}
           {said && !open && (
-            <Button variant="ghost" className="text-muted-foreground" onClick={() => setNoting({ hunch: h.id, text: said.note ?? "" })}>
+            <Button variant="ghost" className="text-muted-foreground" onClick={() => setNoting({ hunch: h.id, agree: said.agree, text: said.note ?? "" })}>
               {said.note ? "Edit note" : "Add a note"}
             </Button>
           )}
@@ -449,7 +451,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
           <div className="flex gap-2">
             <select
               aria-label="Its principle"
-              value={missPrinciple}
+              value={picked}
               onChange={(e) => setMissPrinciple(e.target.value)}
               className="h-control-lg min-w-0 flex-1 rounded-lg border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
             >

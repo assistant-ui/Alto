@@ -989,7 +989,8 @@ export class Repo<F extends GitFs = GitFs> {
       if (ref.startsWith("refs/heads/") && type !== "commit") throw new Error(`The bundle's branch ${ref.slice(11)} names a ${type}, not a commit.`);
     }
     // A fetched commit only a left-out remote branch names (a fetch not merged into the branch of that name) would be
-    // lost: it becomes a branch of its own, <remote>-<name>.
+    // lost: it becomes a branch of its own, <remote>-<name>, or with its folders flattened (<remote>-a-b for a/b) when a
+    // branch is one of those folders.
     const reached = await this.reachedFrom(
       kept.map(([oid]) => oid),
       aside.map(([oid]) => oid),
@@ -997,14 +998,11 @@ export class Repo<F extends GitFs = GitFs> {
     for (const [oid, remote, name] of aside) {
       if (reached.has(oid) || (await this.typeOf(oid)) !== "commit") continue;
       reached.add(oid);
-      const stem = `refs/heads/${remote}-${name}`;
-      for (let n = 1; n < 100; n++) {
-        const ref = n === 1 ? stem : `${stem}-${n}`;
-        if (!validRef(ref) || names.has(ref) || folderClash(ref, names)) continue;
-        names.add(ref);
-        kept.push([oid, ref]);
-        break;
-      }
+      const stems = [`refs/heads/${remote}-${name}`, `refs/heads/${remote}-${name.replaceAll("/", "-")}`];
+      const ref = stems.flatMap((stem) => Array.from({ length: 99 }, (_, n) => (n ? `${stem}-${n + 1}` : stem))).find((r) => validRef(r) && !names.has(r) && !folderClash(r, names));
+      if (!ref) throw new Error(`No branch name is free for ${remote}/${name}, whose commits nothing else in the bundle reaches.`);
+      names.add(ref);
+      kept.push([oid, ref]);
     }
     for (const [oid, ref] of kept) await git.writeRef({ fs: this.fs, gitdir: GITDIR, ref, value: oid, force: true });
     const pick =

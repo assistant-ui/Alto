@@ -43,9 +43,11 @@ function kept(was: string, now: string, start: number, end: number): [number, nu
   const before = start < end && d.to === d.from && start === d.from;
   const outside = (i: number) => (i <= d.from && !(before && i === start) ? i : i >= d.to ? i + d.toB - d.to : undefined);
   const [from, to] = [outside(start), outside(end)];
-  if (from !== undefined && to !== undefined) return [from, to];
-  const found = findAgain(was, now, start, end);
+  // A change within the selection (one save putting lines on both sides of it) would stretch it over that change:
+  // the selected text found again, untouched, is where it went.
+  const found = from === undefined || to === undefined || (d.from < end && d.to > start) ? findAgain(was, now, start, end) : undefined;
   if (found !== undefined) return [found, found + end - start];
+  if (from !== undefined && to !== undefined) return [from, to];
   const at = Math.min(start, d.toB);
   return [at, at];
 }
@@ -223,6 +225,8 @@ function Deck({ worker }: { worker: LiveWorker }) {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const editor = useRef<HTMLTextAreaElement>(null);
   const selection = useRef<[number, number]>([0, 0]);
+  /** Someone else's change moved the remembered selection while the text box didn't have the focus: put back on focus. */
+  const moved = useRef(false);
   /**
    * The file's deck the draft is typed over, and its revision: the newest the page knows. Each change the page hears is
    * merged into the draft as it comes and becomes the base, so a merge only ever lays a few keystrokes over one change.
@@ -355,6 +359,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
     // for Edit to put back.
     if (!t || document.activeElement !== t) {
       selection.current = [from, to];
+      moved.current = true;
       return;
     }
     if (!move && t.selectionStart === start && t.selectionEnd === end) return;
@@ -368,9 +373,19 @@ function Deck({ worker }: { worker: LiveWorker }) {
     const t = editor.current;
     if (!editing || !t) return;
     const [start, end] = selection.current;
+    moved.current = false;
     t.setSelectionRange(start, end);
     track();
   }, [editing]);
+
+  // Back in the text box without leaving Edit (Tab from Present or Done): the selection someone else's change moved.
+  function onFocus() {
+    const t = editor.current;
+    if (!moved.current || !t) return;
+    moved.current = false;
+    t.setSelectionRange(...selection.current);
+    track();
+  }
 
   useEffect(() => {
     addEventListener("pagehide", flush);
@@ -445,7 +460,9 @@ function Deck({ worker }: { worker: LiveWorker }) {
             spellCheck
             value={text}
             onChange={onInput}
-            onSelect={track}
+            onFocus={onFocus}
+            // Only the person's own selection: setting the text while the focus is elsewhere moves the browser's.
+            onSelect={() => document.activeElement === editor.current && track()}
             placeholder={"# Title\n\nA subtitle\n\n---\n\n## The next slide\n\n- A point\n- Another"}
             className="min-h-48 resize-none rounded-lg border bg-transparent px-3 py-2.5 font-mono text-meta leading-5 outline-none placeholder:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring/50 md:order-1"
           />

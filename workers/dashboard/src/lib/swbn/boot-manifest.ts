@@ -21,9 +21,11 @@ export interface BootManifestInfo {
  * undefined when the page links none.
  */
 export function manifestPath(html: string, primary: string): string | undefined {
-  for (const tag of html.match(/<link\b[^>]*>/gi) ?? []) {
-    const rel = /\brel\s*=\s*["']?([^"'>]+)/i.exec(tag)?.[1] ?? "";
-    const href = /\bhref\s*=\s*["']?([^"'\s>]+)/i.exec(tag)?.[1];
+  // A link in a comment or a <template> is no link; an attribute is its own name, not the end of data-href.
+  const live = html.replace(/<!--[\s\S]*?(?:-->|$)|<template\b[\s\S]*?(?:<\/template\s*>|$)/gi, "");
+  for (const tag of live.match(/<link\b[^>]*>/gi) ?? []) {
+    const rel = /\srel\s*=\s*["']?([^"'>]+)/i.exec(tag)?.[1] ?? "";
+    const href = /\shref\s*=\s*["']?([^"'\s>]+)/i.exec(tag)?.[1];
     if (href && rel.toLowerCase().split(/\s+/).includes("manifest")) return pathOfUrl(href.replace(/&amp;/g, "&"), primary);
   }
   return undefined;

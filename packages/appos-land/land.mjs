@@ -7,8 +7,9 @@
 //      --trailer), so a review finding about it reaches the builder that made it. Without it, no trailer.
 //   2. install when the lockfile moved, and check what the branch's commits can break (the repo's `checks`, when it
 //      has any: appOS has none, its build errors are caught when the release builds)
-//   3. push HEAD to main. Main having moved meanwhile: fetch, rebase and push again, up to 5 times, checking again
-//      only what came in touches, and whatever wasn't checked before
+//   3. push what it rebased to main (HEAD moved meanwhile, by a branch switch or a commit, stops it). Main having moved
+//      meanwhile: fetch, rebase and push again, up to 5 times, checking again only what came in touches, and whatever
+//      wasn't checked before
 // A land that fails at a step (fetch, rebase, install, the check, push) leaves a line in the machine's failure log,
 // ~/.local/state/appos/land-failures.log (nomOS Server reads it as error cases): the repo, the step and the error's
 // first line. It never stashes, force-pushes or skips the pre-push hook.
@@ -150,10 +151,10 @@ export async function land({ name, checks, argv = process.argv.slice(2) }) {
     phase("install", "the lockfile moved");
   }
 
-  /** Pushes HEAD to main: "landed", "moved" (main moved first: try again), or throws. */
-  async function push() {
+  /** Pushes commit `sha` to main: "landed", "moved" (main moved first: try again), or throws. */
+  async function push(sha) {
     step = "push";
-    const r = await run("git", ["push", "--porcelain", "origin", "HEAD:refs/heads/main"]);
+    const r = await run("git", ["push", "--porcelain", "origin", `${sha}:refs/heads/main`]);
     if (r.code === 0) return "landed";
     if (/\[rejected\].*\((fetch first|non-fast-forward)\)|\[remote rejected\].*(cannot lock|incorrect old value|failed to update ref)/.test(r.out)) return "moved";
     throw new Error(`git push failed:\n${r.out.trim()}`);
@@ -174,6 +175,7 @@ export async function land({ name, checks, argv = process.argv.slice(2) }) {
     step = "";
     await refuseUnlandable(main);
     await rebase(main);
+    let prepared = (await git(["rev-parse", "HEAD"])).trim();
     phase("rebase", `${(await git(["rev-list", "--count", `${main}..HEAD`])).trim()} commit(s) onto main`);
     await installIfMoved(start, "HEAD");
 
@@ -187,8 +189,14 @@ export async function land({ name, checks, argv = process.argv.slice(2) }) {
     }
 
     for (let attempt = 1; ; attempt++) {
+      // What this attempt pushes is what it rebased (and installed and checked): a checkout switched or committed to
+      // meanwhile stops it, never lands in its place.
       const head = (await git(["rev-parse", "HEAD"])).trim();
-      const result = await push();
+      if (head !== prepared) {
+        step = "";
+        throw new Error(`land: HEAD moved from ${prepared.slice(0, 8)} to ${head.slice(0, 8)} while land ran (a branch switch or a commit); nothing was pushed. Run pnpm land again.`);
+      }
+      const result = await push(head);
       if (result === "landed") {
         phase("push", attempt > 1 ? `try ${attempt}` : "");
         console.log(`land: landed ${head}`);
@@ -201,6 +209,7 @@ export async function land({ name, checks, argv = process.argv.slice(2) }) {
       step = "fetch";
       main = await fetchMain();
       await rebase(main);
+      prepared = (await git(["rev-parse", "HEAD"])).trim();
       phase("rebase", `onto ${main.slice(0, 8)}`);
       await installIfMoved(before, "HEAD");
       if (!checks) continue;

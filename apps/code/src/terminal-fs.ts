@@ -4,7 +4,7 @@
 // when the guest syncs or closes it; every fid on one path shares that copy. The extension's file system reports its
 // own changes, so the guest's are reported here (`changed`), for the page to pass on (options/store-port.ts).
 import type { Fs, FsAttr, FsFile } from "unkernel";
-import { CHANGED, type ChangeType, CREATED, createDirectory, DELETED, DIRECTORY, type Entry, readDirectory, readFileEntry, remove, rename, stat, StoreError, type StoreErrorCode, writeFile } from "./store";
+import { CHANGED, type ChangeType, CREATED, createDirectory, DELETED, DIRECTORY, type Entry, FILE, readDirectory, readFileEntry, remove, rename, stat, StoreError, type StoreErrorCode, writeFile } from "./store";
 
 const ERRNO: Record<StoreErrorCode, string> = { FileNotFound: "ENOENT", FileExists: "EEXIST", FileNotADirectory: "ENOTDIR", FileIsADirectory: "EISDIR", NoPermissions: "EACCES", NotEmpty: "ENOTEMPTY" };
 
@@ -31,6 +31,8 @@ interface Open {
   dirty: boolean;
   /** Removed or replaced while open: nothing is written back. */
   gone: boolean;
+  /** A rename of it (or over it) under way: settles once its path and `gone` are final. */
+  moving?: Promise<void>;
 }
 
 const attrOf = (entry: Entry): FsAttr => ({ type: entry.type === DIRECTORY ? "dir" : "file", size: entry.size, mtimeMs: entry.mtime, ctimeMs: entry.ctime });
@@ -55,10 +57,14 @@ export function storeFs(db: IDBDatabase, root: string, changed: (type: ChangeTyp
   };
 
   const flush = async (file: Open) => {
+    // A rename under way decides where it's written, or whether: wait for it, then write at the path it leaves.
+    while (file.moving) await file.moving;
     if (!file.dirty || file.gone) return;
     file.dirty = false;
-    const created = await guard(() => writeFile(db, file.path, file.buffer.slice(0, file.size), { create: true, overwrite: true }));
-    changed(created ? CREATED : CHANGED, file.path);
+    // The path it's written at: a rename may move the file on while the write is under way.
+    const { path } = file;
+    const created = await guard(() => writeFile(db, path, file.buffer.slice(0, file.size), { create: true, overwrite: true }));
+    changed(created ? CREATED : CHANGED, path);
   };
 
   /** Every open file at `path` or under it. */
@@ -126,6 +132,8 @@ export function storeFs(db: IDBDatabase, root: string, changed: (type: ChangeTyp
     async create(path, _mode) {
       const full = at(path);
       await guard(() => writeFile(db, full, new Uint8Array(), { create: true, overwrite: false }));
+      // A new file: a copy still open from a file that was here before (moved or deleted outside this Fs) isn't its.
+      forget(full);
       changed(CREATED, full);
       return handle(await acquire(full, new Uint8Array()));
     },
@@ -135,24 +143,47 @@ export function storeFs(db: IDBDatabase, root: string, changed: (type: ChangeTyp
     },
     async remove(path, dir) {
       const full = at(path);
-      const entry = await guard(() => stat(db, full));
-      if (dir && entry.type !== DIRECTORY) throw errno("ENOTDIR", full);
-      if (!dir && entry.type === DIRECTORY) throw errno("EISDIR", full);
-      // Not recursive: a folder must be empty, checked as it's removed (a save may land in it after a check here).
-      await guard(() => remove(db, full, { recursive: false }));
+      // Not recursive: a folder must be empty, and the entry of the type asked for, both checked as it's removed (a save
+      // may land in it, or a file take its place, after a check here).
+      await guard(() => remove(db, full, { recursive: false, type: dir ? DIRECTORY : FILE }));
       forget(full);
       changed(DELETED, full);
     },
     async rename(from, to) {
       const [source, target] = [at(from), at(to)];
-      // What it replaces is checked in the move's own transaction (emptyOnly): a file saved there meanwhile stays.
-      await guard(() => rename(db, source, target, { overwrite: true, emptyOnly: true }));
-      forget(target);
-      // Files open under the old path go on, under the new one.
-      for (const file of openUnder(source)) {
+      if (source === target) return void (await guard(() => stat(db, source)));
+      // Open files move before the move's transaction starts: what it replaces writes nothing back, and files open
+      // under the old path go on under the new one. A move that fails puts them back. A flush (close, fsync) begun
+      // meanwhile waits for the move to settle, so it writes at the path the file ends up at, never at the target of a
+      // move that failed.
+      const replaced = openUnder(target);
+      const moved = openUnder(source);
+      const place = (files: Open[], from: string, to: string) => {
+        for (const file of files) open.delete(file.path);
+        for (const file of files) open.set((file.path = to + file.path.slice(from.length)), file);
+      };
+      for (const file of replaced) {
+        file.gone = true;
         open.delete(file.path);
-        file.path = target + file.path.slice(source.length);
-        open.set(file.path, file);
+      }
+      place(moved, source, target);
+      let settle!: () => void;
+      const settled = new Promise<void>((resolve) => (settle = resolve));
+      for (const file of [...replaced, ...moved]) file.moving = settled;
+      try {
+        // What it replaces is checked in the move's own transaction (emptyOnly): a file saved there meanwhile stays.
+        await guard(() => rename(db, source, target, { overwrite: true, emptyOnly: true }));
+      } catch (error) {
+        place(moved, target, source);
+        for (const file of replaced) {
+          if (open.has(file.path)) continue;
+          file.gone = false;
+          open.set(file.path, file);
+        }
+        throw error;
+      } finally {
+        for (const file of [...replaced, ...moved]) if (file.moving === settled) file.moving = undefined;
+        settle();
       }
       changed(DELETED, source);
       changed(CREATED, target);

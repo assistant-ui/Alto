@@ -345,9 +345,9 @@ export function useReorder<T>(options: ReorderOptions<T>) {
         if (touch) gesture.current.timer = window.setTimeout(lift, LIFT_MS);
         listen(true);
       },
-      /** True once for a click that ends a lift or a drag; skip opening. */
-      consumeClick() {
-        const v = suppressClick.current;
+      /** True once for a click that ends a lift or a drag; skip opening. A keyboard click (`detail` 0) never ends one. */
+      consumeClick(detail = 1) {
+        const v = suppressClick.current && detail !== 0;
         suppressClick.current = false;
         return v;
       },

@@ -87,8 +87,14 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
       return { files: list };
     }
     if (op === "empty") {
-      // Empty Trash: every file in it, for good.
-      for (const t of trash) if (t.app.bundleId !== self) await purgeFile(t);
+      // Empty Trash: every file in it, for good. `files`: the ones the person was shown (key and when deleted); only
+      // those go, and none when one of them changed since (restored, or deleted again).
+      const all = trash.filter((t) => t.app.bundleId !== self);
+      const shown = Array.isArray(msg.files) ? (msg.files as { key?: unknown; deleted?: unknown }[]) : undefined;
+      if (shown && shown.some((s) => !all.some((t) => t.key === s?.key && t.deleted === s?.deleted))) {
+        throw new CloudError("changed", "Trash changed since it was listed. Nothing was deleted.");
+      }
+      for (const t of all) if (!shown || shown.some((s) => s.key === t.key)) await purgeFile(t);
       return {};
     }
     const t = trash.find((x) => x.key === msg.key);
@@ -117,6 +123,10 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
   const all = await loadAllFiles();
   const f = all.find((x) => x.key === msg.key && x.app.bundleId !== self);
   if (!f) throw gone();
+  // The Files app says what it showed: the name it asked about, and when the file was opened (a file on this device).
+  // When that's no longer this file (renamed elsewhere, or a new file that took a deleted one's id), nothing happens.
+  if (typeof msg.from === "string" && msg.from !== f.title) throw new CloudError("changed", `That file is called ${f.title} now. Nothing was done.`);
+  if (typeof msg.at === "number" && !f.liveWorker && f.liveFile && f.liveFile.createdAt > msg.at) throw gone();
   switch (op) {
     case "rename": {
       if (!f.liveWorker && f.liveFile && !f.workspace) {

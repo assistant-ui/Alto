@@ -150,8 +150,12 @@ let status = "";
 let statusTimer: ReturnType<typeof setTimeout> | undefined;
 let draftTimer: ReturnType<typeof setTimeout> | undefined;
 
-/** The page as render() last made it, and the changes under it. A new `n` is a new page, drawn fresh. */
-let page: { n: number; node: ReactNode } = { n: 0, node: null };
+/**
+ * The page as render() last made it, and the changes under it. A page at a new `place` is drawn fresh; one drawn again
+ * at the same place (a change undone in the bar, a return to the tab) keeps what's typed in it, an open editor's text
+ * and its undo included.
+ */
+let page: { place: string; node: ReactNode } = { place: "", node: null };
 let bar: { n: number; items: { path: string; status: Status }[] } | undefined;
 let started = false;
 
@@ -263,13 +267,18 @@ function openView(v: View) {
   });
 }
 
-async function switchBranch(next: string) {
+/** Shows the branch `next` from now on, and when the repository opens again (with the draft, which commits to it). */
+function setBranch(next: string) {
   branch = next;
   try {
     localStorage.setItem(`codestorage:branch:${id}`, branch);
   } catch {
     /* remembered for this visit only */
   }
+}
+
+async function switchBranch(next: string) {
+  setBranch(next);
   shownCommit = undefined;
   editing = false;
   moveTo(await repo.head(branch));
@@ -278,10 +287,19 @@ async function switchBranch(next: string) {
 
 // --- Changes
 
+/** A save of the draft is due: until it's done, another window's draft doesn't replace this one's. */
+let draftDue = false;
 function draftSoon() {
   clearTimeout(draftTimer);
-  draftTimer = setTimeout(() => void saveDraft({ id, changes: [...changes], message }).catch(fail), 300);
+  draftDue = true;
+  draftTimer = setTimeout(() => {
+    draftDue = false;
+    void saveDraft({ id, changes: [...changes], message }).catch(fail);
+  }, 300);
 }
+
+/** Counts edits kept, undone or dropped: one finishing after a later one (a slow ⌘S, then another) stages nothing. */
+let edits = 0;
 
 async function stage(p: string, data: Uint8Array | null) {
   const committedFile = await isCommitted(p);
@@ -294,18 +312,22 @@ async function stage(p: string, data: Uint8Array | null) {
  * Stages `text`, typed over `from` (the bytes edited), written as `from` was: a text box gives back LF line endings
  * and no byte order mark, so a file whose lines all end in CRLF keeps them, and one with a mark keeps it.
  */
-async function stageText(p: string, text: string, from: Uint8Array) {
+async function stageText(p: string, text: string, from: Uint8Array): Promise<boolean> {
+  const mine = ++edits;
   const was = new TextDecoder().decode(from);
   const crlf = was.includes("\r\n") && !/(^|[^\r])\n/.test(was);
   const bom = from[0] === 0xef && from[1] === 0xbb && from[2] === 0xbf;
   const bytes = enc((bom ? "\uFEFF" : "") + (crlf ? text.replace(/\r?\n/g, "\r\n") : text));
   const base = head && (await isCommitted(p)) ? await repo.read(head, p) : undefined;
+  if (mine !== edits) return false;
   if (base && base.byteLength === bytes.byteLength && base.every((b, i) => b === bytes[i])) changes.delete(p);
   else changes.set(p, bytes);
   draftSoon();
+  return true;
 }
 
 async function undo(p: string) {
+  edits++;
   changes.delete(p);
   draftSoon();
   if (path === p) {
@@ -317,6 +339,7 @@ async function undo(p: string) {
 }
 
 function discard() {
+  edits++;
   changes = new Map();
   message = "";
   editing = false;
@@ -1224,7 +1247,8 @@ function Editor({ text, label, placeholder, onDone, autoFocus = true, ref }: { t
           void onDone(area.value);
         } else if (e.key === "Tab" && !e.shiftKey) {
           e.preventDefault();
-          area.setRangeText("\t", area.selectionStart, area.selectionEnd, "end");
+          // As typed, so Undo takes it back; setRangeText where the browser has no insertText.
+          if (!document.execCommand("insertText", false, "\t")) area.setRangeText("\t", area.selectionStart, area.selectionEnd, "end");
         }
       }}
     />
@@ -1277,8 +1301,8 @@ async function fileBox(p: string, data: Uint8Array | null, st: Status | undefine
   if (text !== undefined && editing) {
     let area: HTMLTextAreaElement | null = null;
     const done = async (value: string) => {
-      // Untouched (a text box reads CRLF as LF): nothing to stage.
-      if (value !== text.replace(/\r\n?/g, "\n")) await stageText(p, value, data);
+      // Untouched (a text box reads CRLF as LF): nothing to stage. A later edit or Cancel came first: it stands.
+      if (value !== text.replace(/\r\n?/g, "\n") && !(await stageText(p, value, data))) return;
       editing = false;
       await render();
     };
@@ -1294,7 +1318,7 @@ async function fileBox(p: string, data: Uint8Array | null, st: Status | undefine
               </span>
             </Editing>
             <Grow />
-            <Button variant="ghost" size="sm" onClick={() => ((editing = false), void render())}>
+            <Button variant="ghost" size="sm" onClick={() => (edits++, (editing = false), void render())}>
               Cancel
             </Button>
             <Button size="sm" title="Keep this edit with your changes (⌘S)" onClick={() => void done(area?.value ?? text)}>
@@ -1736,7 +1760,7 @@ async function branchesView(): Promise<ReactNode> {
               title={`Show ${b}`}
               className="max-w-full truncate rounded-md bg-brand/10 px-1.5 py-0.5 font-mono text-meta text-brand outline-none hover:bg-brand/15 focus-visible:ring-2 focus-visible:ring-ring/50"
               onClick={async () => {
-                branch = b;
+                setBranch(b);
                 moveTo(await repo.head(b));
                 await go(() => ((view = "code"), (path = ""), (isFile = false)));
               }}
@@ -1779,7 +1803,7 @@ async function branchesView(): Promise<ReactNode> {
               run={async () => {
                 await repo.deleteBranch(b);
                 if (branch === b) {
-                  branch = def;
+                  setBranch(def);
                   moveTo(await repo.head(def));
                 }
                 say(`Deleted ${b}.`);
@@ -1815,7 +1839,7 @@ async function branchesView(): Promise<ReactNode> {
               try {
                 await repo.createBranch(name, head);
                 say(`Made ${name} from ${branch}.`);
-                branch = name;
+                setBranch(name);
                 moveTo(head);
                 await render();
               } catch (e) {
@@ -2112,7 +2136,7 @@ async function render() {
   const mine = ++renderSeq;
   if (meta.movedTo) {
     bar = undefined;
-    page = { n: mine, node: <Moved /> };
+    page = { place: "moved", node: <Moved /> };
     return redraw();
   }
   await Promise.all([readHeader(), readBar()]);
@@ -2140,7 +2164,7 @@ async function render() {
     );
   }
   if (mine === renderSeq) {
-    page = { n: mine, node };
+    page = { place: JSON.stringify([view, branch, path, isFile, creating, editing, shownCommit, historyPath, historyIsFile]), node };
     redraw();
   }
 }
@@ -2466,8 +2490,8 @@ function CodeStorage() {
       <Header v={v} />
       {v.started && local && !v.moved && <Notice />}
       <main ref={(e) => void (scroller = e)} className="min-h-0 flex-1 overflow-y-auto">
-        {/* Each render is a page of its own: nothing typed on one stays on the next. */}
-        <div key={v.page.n} className="contents">
+        {/* Each place is a page of its own: nothing typed on one stays on the next. */}
+        <div key={v.page.place} className="contents">
           {v.page.node}
         </div>
       </main>
@@ -2489,6 +2513,12 @@ channel.addEventListener("message", async (e: MessageEvent<{ type: string; id: s
     local.fs.load(await loadFiles(id));
     local.reset();
     moveTo(await local.head(branch));
+    await render();
+  } else if (e.data?.id === id && e.data.type === "draft" && !draftDue) {
+    // Another window kept or committed this repository's changes: take them, so a save here doesn't put back an older draft.
+    const draft = await loadDraft(id);
+    changes = new Map(draft?.changes ?? []);
+    message = draft?.message ?? "";
     await render();
   } else if (e.data?.id === id && e.data.type === "meta") {
     meta = (await getMeta(id)) ?? meta;

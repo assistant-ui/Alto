@@ -118,7 +118,7 @@ export async function findOrCreateLiveFile(
     kind,
     ...(kind === "cloud" ? (opts.actors ? { actors: [...opts.actors] } : { actor: opts.actor }) : opts.link ? { link: opts.link } : {}),
     ...(kind === "local" && opts.live ? { live: { id: opts.live.id, key: opts.live.key } } : {}),
-    ...(opts.title ? { title: opts.title } : !first && opts.from === "new" ? { title: `${app.name} ${existing.length + 1}` } : {}),
+    ...(opts.title ? { title: opts.title } : !first && opts.from === "new" ? { title: nextName(app.name, existing) } : {}),
     from: opts.from,
     ...(first ? { primary: true } : {}),
     createdAt: Date.now(),
@@ -129,6 +129,14 @@ export async function findOrCreateLiveFile(
   if (liveFile.actor) await unhide(liveFile.actor);
   notifyLiveFilesChanged();
   return liveFile;
+}
+
+/** New's name for an app's next file: "<app> <n>", the first n from its count up that none of its files has. */
+function nextName(name: string, files: LiveFile[]): string {
+  const taken = new Set(files.map((g) => (g.title || name).toLowerCase()));
+  let n = files.length + 1;
+  while (taken.has(`${name} ${n}`.toLowerCase())) n++;
+  return `${name} ${n}`;
 }
 
 /** The app's live file for a LiveWorker, if this device has one. */
@@ -160,11 +168,13 @@ export type Eraser = (app: AppSummary) => Promise<void>;
  * keeps the file and throws, so no one is told data went that didn't; otherwise
  * the app is told at its next launch (appos.onLiveFileRemoved), since live files
  * share the origin. A cloud live file leaves this device; the LiveWorker stays on
- * its host.
+ * its host. `created`: the createdAt of the file the person was asked about; a new file that took its id since (an
+ * app's first file takes the app's id) is not it, and stays.
  */
-export async function deleteLiveFile(id: string, erase: Eraser): Promise<void> {
+export async function deleteLiveFile(id: string, erase: Eraser, created?: number): Promise<void> {
   const g = await getLiveFile(id);
   if (!g) return;
+  if (created !== undefined && g.createdAt !== created) throw new Error("That file is gone, and a new one has its place. Nothing was deleted.");
   const rest = (await listLiveFiles()).filter((o) => o.app === g.app && o.id !== g.id);
   const app = (await listApps()).find((a) => a.id === g.app);
   const last = g.kind === "local" && app && !rest.some((o) => o.kind === "local");
@@ -197,19 +207,29 @@ export async function separateWorkspace(id: string, erase: Eraser): Promise<stri
  * The one confirm before removeAppWithFiles (Home's Remove, an app that can no longer open): its data on this device
  * always goes, with any files here; files on hosts stay.
  */
-export async function removeAppConfirm(app: { id: string; name: string }): Promise<{ title: string; text: string; action: string }> {
+export async function removeAppConfirm(app: { id: string; name: string }): Promise<{ title: string; text: string; action: string; local: string[] }> {
   const files = await liveFilesOf(app.id);
-  const here = files.filter((f) => f.kind === "local").length;
+  const local = localIds(files);
+  const here = local.length;
   const text = [
     here === 0 ? "Its data on this device is deleted." : here === 1 ? "Its file on this device and its data are deleted." : `Its ${here} files on this device and its data are deleted.`,
     files.length > here ? "Its files on your hosts stay there." : "",
   ];
-  return { title: `Remove ${app.name}?`, text: text.filter(Boolean).join(" "), action: "Remove" };
+  return { title: `Remove ${app.name}?`, text: text.filter(Boolean).join(" "), action: "Remove", local };
 }
 
-/** Removes an app (Apps → Remove): its files on this device, their data and its code. LiveWorkers stay on their hosts. */
-export async function removeAppWithFiles(appId: string, erase: Eraser): Promise<void> {
+const localIds = (files: LiveFile[]) => files.filter((f) => f.kind === "local").map((f) => f.id).sort();
+
+/**
+ * Removes an app (Apps → Remove): its files on this device, their data and its code. LiveWorkers stay on their hosts.
+ * `confirmed`: the files on this device the confirm counted (removeAppConfirm's `local`); when they changed since (a
+ * file made in another window), nothing is removed, so the person is asked again.
+ */
+export async function removeAppWithFiles(appId: string, erase: Eraser, confirmed?: string[]): Promise<void> {
   const app = (await listApps()).find((a) => a.id === appId);
+  if (confirmed && localIds(await liveFilesOf(appId)).join("\n") !== [...confirmed].sort().join("\n")) {
+    throw new Error(`${app?.name ?? "The app"}'s files on this device changed since you were asked. Nothing was removed; remove it again to see what goes.`);
+  }
   // Its data first, once: if that fails, nothing is gone. Then its files' rows, and the note of removed files that
   // only the app itself would have read.
   if (app) {

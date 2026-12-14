@@ -86,9 +86,11 @@ function moved(was: string, now: string, start: number, end: number): [number, n
   const at = (offset: number, isStart: boolean) =>
     offset < from || (offset === from && !(isStart && start < end && to === from)) ? offset : offset >= to ? offset + now.length - was.length : undefined;
   const [a, b] = [at(start, true), at(end, false)];
-  if (a !== undefined && b !== undefined) return [a, b];
-  const found = findAgain(was, now, start, end);
+  // A change within the selection (one save putting lines on both sides of it) would stretch it over that change:
+  // the selected text found again, untouched, is where it went.
+  const found = a === undefined || b === undefined || (from < end && to > start) ? findAgain(was, now, start, end) : undefined;
   if (found !== undefined) return [found, found + end - start];
+  if (a !== undefined && b !== undefined) return [a, b];
   const close = (offset: number | undefined) => offset ?? now.length - same;
   return [close(a), close(b)];
 }
@@ -105,11 +107,9 @@ function showInEditor(el: HTMLTextAreaElement) {
 function setEditing(on: boolean) {
   if (editing && !on) void flush();
   editing = on;
-  // A text box already showing takes the text (one that opens starts with it, focused: editorRef).
-  if (on && editor) {
-    showInEditor(editor);
-    editor.focus();
-  }
+  // A text box already showing takes the text, the focus left where it is (a save from another window doesn't take it
+  // from Done). One that opens starts with it, focused: editorRef.
+  if (on && editor) showInEditor(editor);
   redraw();
 }
 
@@ -241,8 +241,10 @@ channel.addEventListener("message", (e: MessageEvent<{ type: string; id: string 
   if (e.data?.type !== "saved" || e.data.id !== id || saveTimer) return;
   // A live file hears changes from the cloud instead.
   if (live) return;
+  const before = text;
   void loadDoc(id).then((rec) => {
-    if (!rec || rec.text === text) return;
+    // Typing while it was read is newer than what it read.
+    if (!rec || rec.text === text || text !== before || saveTimer) return;
     // An empty editor (a file Import just made) switches to the document.
     const keepEditing = editing && editor?.value.trim() !== "";
     text = rec.text;
