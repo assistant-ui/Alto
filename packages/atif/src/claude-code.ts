@@ -38,7 +38,7 @@
 // OpenRouter's plain reasoning inside redacted_thinking, and how a tool result's content becomes text.
 import { lineCounts } from "appos-ui/diff-counts";
 import type { Action, AtifTrajectoriesDocument, CanonicalAction, ContentPart, FinalMetrics, OutputContentPart, Step, StepMetrics, TrajectoryWithSteps } from "atif-ui/atif";
-import { NAMESPACE, documentMeta, finish, link, sessionOf, type AgentFiles, type Converter, type FileRole, type FileSummary, type Usage } from "./atif.ts";
+import { NAMESPACE, documentMeta, finish, link, sessionOf, type AgentFiles, type Converter, type FileRole, type FileSummary, type Usage, stretchTimes } from "./atif.ts";
 
 /** The converter's version: a document records which one wrote it. */
 const CONVERTER = "claude-code@1";
@@ -70,36 +70,25 @@ function usageFrom(u: unknown): Usage | undefined {
   return { input: input + cacheRead + cacheWrite, output: num(u.output_tokens) ?? 0, cacheRead, cacheWrite };
 }
 
-const field = (line: string, name: string): string | undefined => {
-  const m = new RegExp(`"${name}":"((?:[^"\\\\]|\\\\.)*)"`).exec(line);
-  if (!m) return undefined;
-  try {
-    return JSON.parse(`"${m[1]}"`) as string;
-  } catch {
-    return undefined;
-  }
-};
-
-/** Folds one line of a log into its summary. Reads JSON only for the lines it needs (messages and titles). */
+/**
+ * Folds one line of a log into its summary, from the line's own top-level fields (a tool's input can hold a
+ * "timestamp" or "type" of its own). A message seen again within the open window replaces its entry rather than adding.
+ */
 function summarize(s: FileSummary, line: string): void {
   if (!line.trim()) return;
   s.lines++;
-  const at = field(line, "timestamp");
-  if (at) {
-    if (!s.first || at < s.first) s.first = at;
-    if (!s.last || at > s.last) s.last = at;
-  }
-  if (!s.cwd) s.cwd = field(line, "cwd");
-  const kind = line.includes('"type":"assistant"') ? "assistant" : line.includes('"type":"custom-title"') ? "custom" : line.includes('"type":"ai-title"') ? "ai" : undefined;
-  if (!kind) return;
   let o: Json;
   try {
-    o = JSON.parse(line) as Json;
+    const v: unknown = JSON.parse(line);
+    if (!isObj(v)) return;
+    o = v;
   } catch {
     return;
   }
-  if (kind === "custom" && o.type === "custom-title" && str(o.customTitle)) Object.assign(s, { title: o.customTitle, titleFrom: "custom" });
-  if (kind === "ai" && o.type === "ai-title" && str(o.aiTitle) && s.titleFrom !== "custom") Object.assign(s, { title: o.aiTitle, titleFrom: "ai" });
+  stretchTimes(s, str(o.timestamp));
+  if (!s.cwd) s.cwd = str(o.cwd);
+  if (o.type === "custom-title" && str(o.customTitle)) Object.assign(s, { title: o.customTitle, titleFrom: "custom" });
+  if (o.type === "ai-title" && str(o.aiTitle) && s.titleFrom !== "custom") Object.assign(s, { title: o.aiTitle, titleFrom: "ai" });
   if (o.type !== "assistant" || !isObj(o.message)) return;
   const id = str(o.message.id);
   const usage = usageFrom(o.message.usage);
@@ -342,6 +331,8 @@ function trajectoryOf(path: string, text: string, files: ReadonlyMap<string, str
     return s;
   };
 
+  // A line written twice (same uuid) is one event: read once.
+  const seen = new Set<string>();
   for (const r of recs) {
     const o = r.o;
     const type = o.type;
@@ -353,6 +344,10 @@ function trajectoryOf(path: string, text: string, files: ReadonlyMap<string, str
     else if (type === "ai-title") ai = str(o.aiTitle) ?? ai;
     else if (type === "cost-state") cost = num(o.totalCostUSD) ?? cost;
     if (!on.has(r)) continue;
+    if (typeof o.uuid === "string") {
+      if (seen.has(o.uuid)) continue;
+      seen.add(o.uuid);
+    }
     version ??= str(o.version);
     cwd ??= str(o.cwd);
     branch ??= str(o.gitBranch);
@@ -380,7 +375,8 @@ function trajectoryOf(path: string, text: string, files: ReadonlyMap<string, str
           let plain: string | undefined;
           if (data.startsWith("openrouter.reasoning:")) {
             try {
-              plain = str((JSON.parse(atob(data.slice("openrouter.reasoning:".length))) as Json).text);
+              const bytes = Uint8Array.from(atob(data.slice("openrouter.reasoning:".length)), (ch) => ch.charCodeAt(0));
+              plain = str((JSON.parse(new TextDecoder().decode(bytes)) as Json).text);
             } catch {
               plain = undefined;
             }
@@ -425,7 +421,7 @@ function trajectoryOf(path: string, text: string, files: ReadonlyMap<string, str
         let parts = partsOf(c.content);
         const preview = textOf(c.content);
         if (preview.includes("<persisted-output>")) {
-          const saved = isObj(o.toolUseResult) ? str(o.toolUseResult.persistedOutputPath) : /saved to: (\S+)/.exec(preview)?.[1];
+          const saved = (isObj(o.toolUseResult) ? str(o.toolUseResult.persistedOutputPath) : undefined) ?? /saved to: (.+)/.exec(preview)?.[1]?.trim();
           const name = saved?.split("/").pop();
           const full = name ? files.get(`${dir}/tool-results/${name}`) : undefined;
           if (full !== undefined) {

@@ -1,0 +1,21 @@
+{
+  "name": "appos-example-without-react-host",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "npm run build:app && vite",
+    "build": "npm run typecheck && npm run build:app && vite build",
+    "build:app": "npm --prefix ../app run build && mkdir -p public/apps && cp ../app/dist/app.wbn public/apps/without-react.wbn",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@assistant-ui/appos-host": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2",
+    "vite": "8.4.2"
+  }
+}

@@ -21,23 +21,40 @@ function json(body: unknown, status: number): Response {
   });
 }
 
-/** Reads at most `max` bytes of a body; undefined if it is bigger. */
-export async function readCapped(res: Response, max: number): Promise<Uint8Array | undefined> {
+/**
+ * Reads at most `max` bytes of a body; undefined if it is bigger. With `ms`, a body that isn't all there by then rejects;
+ * either way the body is cancelled, so the request lets go. Pass `ms` only for a body no fetch signal already guards.
+ */
+export async function readCapped(res: Response, max: number, ms?: number): Promise<Uint8Array | undefined> {
   const declared = Number(res.headers.get("content-length"));
   if (declared > max) return undefined;
   if (!res.body) return new Uint8Array();
   const reader = res.body.getReader();
+  let late = false;
+  const timer =
+    ms === undefined
+      ? undefined
+      : setTimeout(() => {
+          late = true;
+          void reader.cancel().catch(() => {});
+        }, ms);
   const chunks: Uint8Array[] = [];
   let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.length;
-    if (size > max) {
-      await reader.cancel().catch(() => {});
-      return undefined;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      // The cancel ends the read as if the body were done: what came isn't all of it.
+      if (late) throw new Error("The body didn't come in time.");
+      if (done) break;
+      size += value.length;
+      if (size > max) {
+        await reader.cancel().catch(() => {});
+        return undefined;
+      }
+      chunks.push(value);
     }
-    chunks.push(value);
+  } finally {
+    clearTimeout(timer);
   }
   const out = new Uint8Array(size);
   let at = 0;

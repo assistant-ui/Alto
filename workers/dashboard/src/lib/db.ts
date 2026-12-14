@@ -23,6 +23,27 @@ export function req<T>(r: IDBRequest<T>): Promise<T> {
   });
 }
 
+/**
+ * A write's request, resolved once its transaction commits. A request's success isn't the write: the browser can still
+ * abort the transaction after it (a full storage quota), and nothing is kept.
+ */
+export function committed<T>(r: IDBRequest<T>): Promise<T> {
+  return done(r.transaction!).then(() => r.result);
+}
+
+/** Resolves when the transaction commits; rejects with a message people can read when it aborts. */
+export function done(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.addEventListener("complete", () => resolve());
+    tx.addEventListener("abort", () => reject(notSaved(tx.error)));
+  });
+}
+
+function notSaved(error: DOMException | null): Error {
+  if (error?.name === "QuotaExceededError") return new Error("Not saved: this device's storage is full");
+  return new Error(error?.message ? `Not saved: ${error.message}` : "Not saved");
+}
+
 let dbPromise: Promise<IDBDatabase> | undefined;
 export function db(): Promise<IDBDatabase> {
   if (!dbPromise) {

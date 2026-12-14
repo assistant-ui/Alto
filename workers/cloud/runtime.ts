@@ -60,6 +60,197 @@ const ATTACH_FIRST = __ATTACH_FIRST__;
 const UNATTACHED = __UNATTACHED__;
 const UNATTACHED_HEADER = __UNATTACHED_HEADER__;
 const UNATTACHED_ANSWER = freeze({ [UNATTACHED]: true });
+// Host-owned sign-in (oauth-signin.ts), the file's side: env.appos.oauth(def).token() for the backend, and the supervisor's
+// __apposOAuth. The PKCE verifier, the tokens and the last outcome are kept here, in the file's own storage, sealed with
+// the host's sealing key for this app; the client is the publisher's (its secrets, under the names def gives) or the one
+// the file's owner gave the host. A flow waits OAUTH_FLOW_MS (oauth-signin.ts) for its code.
+const OAUTH_FLOW_MS = 10 * 60 * 1000;
+const CONFIG_NAME = /^[A-Z_][A-Z0-9_]{0,63}$/;
+const b64url = (bytes) => {
+  let s = "";
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return btoa(s).replace(/[+]/g, "-").replace(/[/]/g, "_").replace(/=+$/, "");
+};
+const unb64url = (text) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+const utf8 = (text) => new TextEncoder().encode(text);
+function makeOAuth(state, later) {
+  let key;
+  const refreshing = new Map();
+  const exec = (q, ...args) => {
+    const sql = state.sql();
+    call("exec", sql, "exec", ["CREATE TABLE IF NOT EXISTS _appos_oauth (name TEXT PRIMARY KEY, value TEXT NOT NULL, at INTEGER NOT NULL)"]);
+    return call("exec", sql, "exec", [q, ...args]);
+  };
+  const aes = async () => {
+    if (key) return key;
+    const raw = await later((p) => (typeof p.sealKey === "function" ? p.sealKey() : undefined));
+    if (!raw) throw new ERROR("unsupported: this host gives no sealing key, so it can't keep a sign-in.");
+    return (key = await crypto.subtle.importKey("raw", unb64url(raw), "AES-GCM", false, ["encrypt", "decrypt"]));
+  };
+  const put = async (name, value) => {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: utf8("appos-oauth:" + name) }, await aes(), utf8(JSON_STRINGIFY(value))));
+    exec("INSERT INTO _appos_oauth (name, value, at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value, at = excluded.at", name, b64url(iv) + "." + b64url(ct), Date.now());
+  };
+  const get = async (name) => {
+    let row;
+    try {
+      row = call("one", exec("SELECT value FROM _appos_oauth WHERE name = ?", name), "one", []);
+    } catch {
+      return undefined;
+    }
+    const parts = apply(STRING_SPLIT, own(row, "value"), ["."]);
+    try {
+      const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64url(parts[0]), additionalData: utf8("appos-oauth:" + name) }, await aes(), unb64url(parts[1]));
+      return JSON_PARSE(new TextDecoder().decode(plain));
+    } catch {
+      return undefined;
+    }
+  };
+  const drop = (name) => void exec("DELETE FROM _appos_oauth WHERE name = ?", name);
+  const https = (u) => typeof u === "string" && (apply(STARTS_WITH, u, ["https://"]) || apply(STARTS_WITH, u, ["http://127.0.0.1"]) || apply(STARTS_WITH, u, ["http://localhost"]));
+  const checked = (def) => {
+    if (!def || typeof def !== "object" || !https(def.authorize) || !https(def.token) || (def.revoke !== undefined && !https(def.revoke))) throw new ERROR("oauth: the client's authorize, token and revoke are https URLs.");
+    if (typeof def.clientId !== "string" || !CONFIG_NAME.test(def.clientId)) throw new ERROR("oauth: clientId names a config value (like GOOGLE_CLIENT_ID), not the id.");
+    if (def.clientSecret !== undefined && (typeof def.clientSecret !== "string" || !CONFIG_NAME.test(def.clientSecret))) throw new ERROR("oauth: clientSecret names a config value, not the secret.");
+    if (!IS_ARRAY(def.scopes)) throw new ERROR("oauth: scopes is a list.");
+    return def;
+  };
+  const keyOf = (def) => def.token + "\n" + def.clientId;
+  // The publisher's client (its secrets under the names def gives, all of them), else the owner's own on this host.
+  const clientOf = async (def) => {
+    const env = state.env ?? {};
+    const id = env[def.clientId];
+    const secret = def.clientSecret ? env[def.clientSecret] : undefined;
+    if (typeof id === "string" && id && (!def.clientSecret || (typeof secret === "string" && secret))) return { id, ...(def.clientSecret ? { secret } : {}), own: false };
+    const mine = await later((p) => (typeof p.oauthClient === "function" ? p.oauthClient(def.clientId) : undefined));
+    if (!mine || typeof mine.id !== "string" || (def.clientSecret && typeof mine.secret !== "string")) return undefined;
+    // Only for the token URL and authorize origin the owner gave it for: its secret goes to no other.
+    if (mine.token !== def.token || mine.authorize !== new URL(def.authorize).origin) return undefined;
+    return { id: mine.id, ...(def.clientSecret ? { secret: mine.secret } : {}), own: true };
+  };
+  // The sign-in, when it is this client's, at this token URL, with every scope def asks for.
+  const tokensOf = async (def, client) => {
+    const t = await get("tokens:" + keyOf(def));
+    if (!t || !client || t.client !== client.id || t.token !== def.token) return undefined;
+    for (let i = 0; i < def.scopes.length; i++) if (!IS_ARRAY(t.scopes) || t.scopes.indexOf(def.scopes[i]) < 0) return undefined;
+    return t;
+  };
+  const exchange = async (def, client, params) => {
+    const body = new URLSearchParams(params);
+    body.set("client_id", client.id);
+    if (client.secret) body.set("client_secret", client.secret);
+    const res = await fetch(def.token, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" }, body });
+    let answer = {};
+    try {
+      answer = await res.json();
+    } catch {}
+    return { ok: res.ok, answer: answer && typeof answer === "object" ? answer : {} };
+  };
+  const status = async (def) => {
+    const client = await clientOf(def);
+    if (!client) return { status: "needs-client" };
+    if (await tokensOf(def, client)) return { status: "signed-in" };
+    const error = await get("error:" + keyOf(def));
+    if (error) drop("error:" + keyOf(def));
+    return { status: "signed-out", own: client.own, ...(typeof error === "string" ? { error } : {}) };
+  };
+  const signOut = async (def) => {
+    const t = await get("tokens:" + keyOf(def));
+    drop("tokens:" + keyOf(def));
+    drop("error:" + keyOf(def));
+    if (t && def.revoke) {
+      try {
+        await fetch(def.revoke, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: t.refresh ?? t.access }) });
+      } catch {}
+    }
+  };
+  const ops = {
+    __proto__: null,
+    state: (def) => status(def),
+    "sign-out": async (def) => (await signOut(def), status(def)),
+    async start(def, input) {
+      const client = await clientOf(def);
+      if (!client) return { error: "needs-client" };
+      exec("DELETE FROM _appos_oauth WHERE name LIKE 'flow:%' AND at < ?", Date.now() - OAUTH_FLOW_MS);
+      const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
+      const challenge = b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(verifier))));
+      const url = new URL(def.authorize);
+      const params = def.params ?? {};
+      for (const k of Object.keys(params)) url.searchParams.set(k, params[k]);
+      url.searchParams.set("response_type", "code");
+      url.searchParams.set("client_id", client.id);
+      url.searchParams.set("redirect_uri", input.redirectUri);
+      if (def.scopes.length) url.searchParams.set("scope", def.scopes.join(" "));
+      url.searchParams.set("state", input.state);
+      url.searchParams.set("code_challenge", challenge);
+      url.searchParams.set("code_challenge_method", "S256");
+      await put("flow:" + input.state, { verifier, client: client.id, redirect: input.redirectUri, def, at: Date.now() });
+      return { url: url.href };
+    },
+    async finish(_, input) {
+      const flow = await get("flow:" + input.state);
+      drop("flow:" + input.state);
+      if (!flow || Date.now() - flow.at > OAUTH_FLOW_MS) return { error: "expired" };
+      const def = flow.def;
+      const fail = async (error) => (await put("error:" + keyOf(def), error), { error });
+      if (typeof input.error === "string") return fail(input.error === "access_denied" ? "denied" : "failed");
+      const client = await clientOf(def);
+      if (!client || client.id !== flow.client) return fail("failed");
+      const { ok, answer } = await exchange(def, client, { grant_type: "authorization_code", code: input.code, redirect_uri: flow.redirect, code_verifier: flow.verifier });
+      if (!ok || typeof answer.access_token !== "string") return fail("failed");
+      if (typeof answer.scope === "string") {
+        const got = answer.scope.split(" ");
+        for (let i = 0; i < def.scopes.length; i++) if (got.indexOf(def.scopes[i]) < 0) return fail("scope");
+      }
+      await put("tokens:" + keyOf(def), {
+        access: answer.access_token,
+        ...(typeof answer.refresh_token === "string" ? { refresh: answer.refresh_token } : {}),
+        ...(typeof answer.expires_in === "number" ? { expires: Date.now() + answer.expires_in * 1000 } : {}),
+        client: client.id,
+        token: def.token,
+        scopes: def.scopes,
+      });
+      drop("error:" + keyOf(def));
+      return { ok: true };
+    },
+  };
+  /** A fresh access token for def, refreshed when under a minute is left (one refresh at a time); undefined: not signed in. */
+  const token = async (def) => {
+    const client = await clientOf(def);
+    const t = await tokensOf(def, client);
+    if (!t) return undefined;
+    if (typeof t.expires !== "number" || t.expires - 60000 > Date.now()) return t.access;
+    if (!t.refresh) return undefined;
+    const k = keyOf(def);
+    if (!refreshing.has(k)) {
+      const p = (async () => {
+        const { ok, answer } = await exchange(def, client, { grant_type: "refresh_token", refresh_token: t.refresh });
+        if (!ok) {
+          if (answer.error === "invalid_grant") {
+            drop("tokens:" + k);
+            return undefined;
+          }
+          throw new ERROR("oauth: the provider's token endpoint refused a refresh (" + (typeof answer.error === "string" ? answer.error.slice(0, 64) : "error") + ").");
+        }
+        if (typeof answer.access_token !== "string") throw new ERROR("oauth: the provider's token endpoint gave no access token.");
+        await put("tokens:" + k, { ...t, access: answer.access_token, ...(typeof answer.refresh_token === "string" ? { refresh: answer.refresh_token } : {}), ...(typeof answer.expires_in === "number" ? { expires: Date.now() + answer.expires_in * 1000 } : {}) });
+        return answer.access_token;
+      })();
+      refreshing.set(k, p);
+      p.then(() => refreshing.delete(k), () => refreshing.delete(k));
+    }
+    return refreshing.get(k);
+  };
+  return {
+    // A finish carries no definition: the flow kept the one it started with.
+    op: (op, def, input) => (ops[op] ? ops[op](op === "finish" ? undefined : checked(def), input) : { error: "bad-op" }),
+    client: (def) => {
+      checked(def);
+      return freeze({ token: () => token(def) });
+    },
+  };
+}
 
 // The storage quota, or null on a host without one. A unit of writing that ends over it with the SQLite file bigger
 // is rolled back and throws storage-full, however far under it started; one that keeps or shrinks it (a delete, a
@@ -260,6 +451,13 @@ const GRANT_RE = /^[A-Za-z0-9_-]{16}$/;
 // The agent a host's login names (x-appos-agent): the caller is that agent of the user's.
 const AGENT_RE = __AGENT_NAME__;
 const agentOf = (agent) => (typeof agent === "string" && AGENT_RE.test(agent) ? { agent } : {});
+// The OS role a host's call serves, and the app it serves it for (x-appos-serving, "<role> <app>"): the host's own call
+// to the person's holder of that role (workers/cloud/roles.ts), such as their AI gateway app.
+const SERVING_RE = /^([a-z][a-z0-9-]{0,31}) (\S{1,2048})$/;
+const servingOf = (v) => {
+  const m = typeof v === "string" ? apply(REGEXP_EXEC, SERVING_RE, [v]) : null;
+  return m ? { serving: freeze({ role: m[1], app: m[2] }) } : {};
+};
 
 /**
  * Who the platform says sent a request: { user, roles, via?, agent? } from the x-appos-* headers the supervisor set
@@ -287,6 +485,7 @@ function stampOf(headers) {
     roles,
     ...(VIAS.has(via) ? { via } : {}),
     ...agentOf(headers.get("x-appos-agent")),
+    ...servingOf(get("x-appos-serving")),
     ...(grant && matches(GRANT_RE, grant) ? { grant } : {}),
     ...(ticket && matches(TICKET_RE, ticket) ? { ticket } : {}),
   };
@@ -310,7 +509,7 @@ function codedError(code, message) {
   return e;
 }
 
-/** env.appos.connections (appos-examples/gallery/docs/01-spec/10-connections.md), and env.appos.github, which is its "github" connection. */
+/** env.appos.connections (apps/examples/gallery/docs/01-spec/10-connections.md), and env.appos.github, which is its "github" connection. */
 function makeConnections(platform) {
   const ask = async (op, input) => {
     const p = platform();
@@ -386,7 +585,7 @@ function makeAppos(state) {
     return state.platform;
   };
   // In a backend's constructor: every env.appos call that answers with a promise (schedule, cancelSchedule, notify,
-  // clearNotification, members, webhookUrl, signUrl, profiles, people) waits there until the platform attaches, which the host does
+  // clearNotification, members, webhookUrl, signUrl, sealKey, profiles, people) waits there until the platform attaches, which the host does
   // before its first call into the backend (worker.ts #withFacet), and then goes on as anywhere. The rest (identity,
   // instance, caller, blobs, connections, github, host) throw until then. So a constructor may start such a call, as
   // Harvest arms its schedule, but must not hold the object for it: awaited inside ctx.blockConcurrencyWhile, it never
@@ -409,6 +608,7 @@ function makeAppos(state) {
             }
           }),
         );
+  state.oauth = makeOAuth(state, later);
   const passport = Object.freeze({
     async validate(request) {
       const headers = request?.headers;
@@ -459,6 +659,8 @@ function makeAppos(state) {
      * (a personal host's CLIs sign in as agents). Only the platform sets these, never a request. A request from the open
      * web (a file its owner opened to it) has { roles: [], web: true }: nobody the platform vouches for. A request at a
      * URL this LiveWorker signed (signUrl) has { roles: [], signed: true }: nobody signed in, only the URL's holder.
+     * serving: { role, app } on the host's own call to the person's home file of this app, as the holder of an OS role
+     * (role "ai-gateway"): the app it serves, as the host knows it.
      */
     caller() {
       const c = current();
@@ -590,7 +792,7 @@ function makeAppos(state) {
     },
     /**
      * The person's accounts at other services through appOS, for an app whose manifest declares appos.connections
-     * (appos-examples/gallery/docs/01-spec/10-connections.md): list() and fetch(id, url, init), with a token or key the app never sees.
+     * (apps/examples/gallery/docs/01-spec/10-connections.md): list() and fetch(id, url, init), with a token or key the app never sees.
      * Undefined on a host without the service.
      */
     get connections() {
@@ -598,7 +800,7 @@ function makeAppos(state) {
       return typeof p.connections === "function" ? connections : undefined;
     },
     /**
-     * The person's GitHub (appos-examples/gallery/docs/01-spec/09-github.md): fetch(path, init) and permission(owner, repo), through the
+     * The person's GitHub (apps/examples/gallery/docs/01-spec/09-github.md): fetch(path, init) and permission(owner, repo), through the
      * "github" connection. Undefined on a host without the service.
      */
     get github() {
@@ -611,6 +813,24 @@ function makeAppos(state) {
      */
     webhookUrl() {
       return later((p) => p.webhookUrl());
+    },
+    /**
+     * Experimental. This app's own sealing key on this host: 32 bytes, base64url, for sealing what the backend keeps
+     * that must not be readable at rest (a person's own OAuth client secret, tokens) when its publisher set no key of
+     * its own. The host derives it from its own master secret and the app's DID (and, on a host with many people, the
+     * file's owner): the same on every start, never another app's. Undefined on a host that gives none.
+     */
+    /**
+     * Experimental. Host-owned sign-in for the provider the client definition describes (OAuthClient in
+     * @assistant-ui/appos, the same object the page passes to liveWorker.oauth()): token() is a fresh access token for
+     * the file's sign-in, refreshed as needed, or undefined while it isn't signed in. The runtime made the sign-in and
+     * redeemed its code; the app never holds a code, a verifier or a refresh token.
+     */
+    oauth(client) {
+      return state.oauth.client(client);
+    },
+    sealKey() {
+      return later(async (p) => (typeof p.sealKey === "function" ? (await p.sealKey()) ?? undefined : undefined));
     },
     /**
      * A URL of path under this file's address ("/pkg.tgz") that GET and HEAD reach with no sign-in until it expires:
@@ -726,6 +946,8 @@ function wrap(Base, name) {
       this.#ctx = ctx;
       realOf(ctx);
       const state = this.#state;
+      state.env = env;
+      state.sql = () => this.#sql();
       // Hibernatable WebSockets carry their person, in tags only the platform writes (an app's own appos.* tags are
       // dropped), so __apposCloseUser and __apposCloseGrant find them and their events run as that person (#socket).
       // workerd keeps them with the socket through hibernation: the platform's record of who opened it. A socket is
@@ -942,6 +1164,14 @@ function wrap(Base, name) {
       const app = this.#app;
       if (typeof app.onUpgrade === "function") await app.onUpgrade(from, to);
       return true;
+    }
+    /**
+     * Host-owned sign-in's calls from the supervisor (oauth-signin.ts): op "state", "start" ({ state, redirectUri }) and
+     * "sign-out" for the client definition def, and "finish" ({ state, code } or { state, error }). No app code runs.
+     */
+    async __apposOAuth(op, def, input) {
+      if (this.#unattached()) return UNATTACHED_ANSWER;
+      return this.#state.oauth.op(op, def, input ?? {});
     }
     // This object's own storage, each time: never one read once for every object in the isolate.
     #sql() {

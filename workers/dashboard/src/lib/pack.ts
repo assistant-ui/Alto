@@ -1,7 +1,7 @@
 import { BundleBuilder } from "wbn";
 import { CHUNK_CUTOFF, CHUNKS_PREFIX, STARTUP_MARKER, chunkTable } from "./swbn/chunks.ts";
 import { findManifestAt, manifestPaths, readBootManifest } from "./swbn/boot-manifest.ts";
-import { readWbn, wbnText } from "./swbn/wbn.ts";
+import { pathOfUrl, readWbn, wbnText } from "./swbn/wbn.ts";
 
 // Packs a set of files into a Web Bundle. Shared by the browser (dev apps,
 // promote) and the dev relay.
@@ -50,14 +50,15 @@ interface PackFile {
 }
 
 /**
- * Normalizes a file path to "/a/b.js". Rejects empty paths, `..`, and
- * paths reserved by the sandbox.
+ * Normalizes a file path to "/a/b.js", as a URL path: a space or a non-ASCII name is percent-encoded once, as a
+ * reader of the bundle (swbn/wbn.ts pathOfUrl) gives it back, so a bundle packs again to the same bytes (withBuild).
+ * A "?" or "#" is part of the name. Rejects empty paths, `..`, and paths reserved by the sandbox.
  */
 export function normalizePath(input: string): string {
   const parts = input.replace(/\\/g, "/").split("/").filter((p) => p && p !== ".");
   if (parts.length === 0) throw new Error(`Invalid path: "${input}"`);
   if (parts.some((p) => p === "..")) throw new Error(`Path may not contain "..": ${input}`);
-  const path = "/" + parts.join("/");
+  const path = pathOfUrl("/" + parts.map((p) => p.replace(/[?#]/g, encodeURIComponent)).join("/"));
   if (path.startsWith("/__appos/") || path === "/__appos") {
     throw new Error("Paths under /__appos/ are reserved");
   }
@@ -158,6 +159,19 @@ export function withBuild(wbn: Uint8Array, build: number): Uint8Array | undefine
 
 /** withBuild's check done once: a function that packs `wbn` again under any build, or undefined when it can't. */
 export function buildRewriter(wbn: Uint8Array): ((build: number) => Uint8Array) | undefined {
+  const rewrite = manifestRewriter(wbn);
+  return rewrite && ((build) => rewrite((manifest) => ({ ...manifest, appos: { ...apposOf(manifest), build } })));
+}
+
+const apposOf = (manifest: Record<string, unknown>): Record<string, unknown> =>
+  manifest.appos && typeof manifest.appos === "object" ? (manifest.appos as Record<string, unknown>) : {};
+
+/**
+ * A function that packs `wbn` again with its manifest as `edit` makes it (withBuild's build, a fork's identity:
+ * src/lib/fork.ts), every other file as it was. Only for a bundle packFiles wrote, checked by packing it again to the
+ * same bytes; undefined for any other, or one without a manifest.
+ */
+export function manifestRewriter(wbn: Uint8Array): ((edit: (manifest: Record<string, unknown>) => Record<string, unknown>) => Uint8Array) | undefined {
   const wbnRead = readWbn(wbn);
   const { primary, responses, byPath } = wbnRead;
   const found = findManifestAt(wbnText(wbnRead), primary ?? "/");
@@ -173,9 +187,8 @@ export function buildRewriter(wbn: Uint8Array): ((build: number) => Uint8Array) 
     files.push({ path: STARTUP_INPUT, body: JSON.stringify(startup) });
   }
   if (!sameBytes(packFiles(files), wbn)) return undefined;
-  const appos = found.manifest.appos && typeof found.manifest.appos === "object" ? found.manifest.appos : {};
-  return (build) => {
-    const body = `${JSON.stringify({ ...found.manifest, appos: { ...appos, build } }, null, 2)}\n`;
+  return (edit) => {
+    const body = `${JSON.stringify(edit(found.manifest as Record<string, unknown>), null, 2)}\n`;
     return packFiles(files.map((f) => (f.path === found.path ? { path: f.path, body } : f)));
   };
 }

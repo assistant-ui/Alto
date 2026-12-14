@@ -16,12 +16,14 @@
 // appOS's additions, which change none of the standard fields: `model` on create(), a hint the shell's provider maps
 // or ignores; `maxOutputTokens` on create() and prompt(), how much one model call may write (4,096 unless set, up to
 // the model's most); `stopWhen` on a prompt, which can end a tool loop after any step; `usage` on a session, what it
-// has used so far (tokens, cache reads and writes, and cost), and its "usage" event after each model call; its
+// has used so far (tokens, cache reads and writes, and cost), and its "usage" event after each model call (with the
+// model and why the call ended, finishReason: "length" when the output limit, or the app's spend limit, cut it); its
 // "reasoning" event with the model's thinking as it comes. The shell caches the prompt (Anthropic's automatic prompt
 // caching), so each prompt of a session reads the conversation before it from the cache. A failed call rejects with the shell's
 // CloudError and its `code` ("not-configured", "denied", "over-limit", …); an aborted or destroyed one with an
 // "AbortError" DOMException, as in the browser. A call the model refused (even after the shell's refusal fallback)
-// rejects with code "refused". This never sets the page's global LanguageModel.
+// rejects with code "refused"; one whose stream ended before the model finished (a dropped connection) with code
+// "interrupted", its partial answer and tool calls dropped, so the same prompt can be sent again. This never sets the page's global LanguageModel.
 
 // index.ts and this file import each other: each uses the other's exports only when called, never as it loads.
 import { aiCall, appos, CloudError, type StreamPart } from "./index.ts";
@@ -120,9 +122,25 @@ export interface Usage {
 
 const NO_USAGE: Usage = { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0, costUsd: 0 };
 
-/** appOS: one model call's usage, and the model that answered (when the shell says). */
+/** appOS: one model call's usage, the model that answered (when the shell says), and why the call ended. */
 export interface CallUsage extends Usage {
   model?: string;
+  /**
+   * Why the model stopped, as the AI SDK's FinishReason ("ai" 7): "length" when it ran out of output tokens, which may
+   * be fewer than maxOutputTokens when the shell cut the call to fit the app's AI spend limit; "tool-calls" when it
+   * called tools; "stop" when it finished; "interrupted" when the stream ended before it finished.
+   */
+  finishReason: "stop" | "length" | "content-filter" | "tool-calls" | "error" | "interrupted" | "other";
+}
+
+const FINISH_REASONS: readonly string[] = ["stop", "length", "content-filter", "tool-calls", "error", "interrupted", "other"];
+
+/** A model call's finish reason from its finish part: the AI SDK's unified one (or a plain string), "interrupted" with none. */
+function finishReasonOf(finish: StreamPart | undefined): CallUsage["finishReason"] {
+  if (!finish) return "interrupted";
+  const r = finish.finishReason as { unified?: unknown } | string | undefined;
+  const reason = typeof r === "string" ? r : r?.unified;
+  return typeof reason === "string" && FINISH_REASONS.includes(reason) ? (reason as CallUsage["finishReason"]) : "other";
 }
 
 export interface Params {
@@ -145,6 +163,11 @@ const MAX_STEPS = 32;
 function refused(finish: StreamPart | undefined): boolean {
   const r = finish?.finishReason as { unified?: unknown; raw?: unknown } | string | undefined;
   return typeof r === "string" ? r === "content-filter" : r?.unified === "content-filter" || r?.raw === "refusal";
+}
+
+/** Whether a model call's stream ended before the model finished: the AI SDK's "interrupted", or no finish part. */
+function interrupted(finish: StreamPart | undefined): boolean {
+  return finishReasonOf(finish) === "interrupted";
 }
 
 const abortError = (reason?: unknown) =>
@@ -223,6 +246,7 @@ function usageOf(finish: StreamPart | undefined, model: string | undefined): Cal
     reasoningTokens: typeof u.outputTokens === "object" && u.outputTokens ? n(u.outputTokens.reasoning) : 0,
     costUsd: n(appos.costUsd),
     model: typeof appos.model === "string" ? appos.model : model,
+    finishReason: finishReasonOf(finish),
   };
 }
 
@@ -369,6 +393,7 @@ export class LanguageModel extends EventTarget {
       const added = await toWire(input, this.#s.images, false);
       const messages = [...this.#s.history, ...added];
       const prefixed = Array.isArray(input) && !!input[input.length - 1]?.prefix;
+      if (signal.aborted) throw abortError(signal.reason);
       const counted = await this.#run(messages, prefixed, options, signal, (t) => ctrl.enqueue(t));
       // Only a prompt that finished joins the conversation, and its size with it: the model's count, else an estimate.
       this.#s.history = messages;
@@ -382,8 +407,9 @@ export class LanguageModel extends EventTarget {
 
   /** Adds messages to the conversation without asking for an answer. */
   async append(input: Input, options: { signal?: AbortSignal } = {}): Promise<void> {
-    await this.#enqueue(options.signal, new AbortController(), async () => {
+    await this.#enqueue(options.signal, new AbortController(), async (signal) => {
       const added = await toWire(input, this.#s.images, false);
+      if (signal.aborted) throw abortError(signal.reason);
       this.#s.history = [...this.#s.history, ...added];
       this.#s.contextUsage += estimate(JSON.stringify(added));
     });
@@ -485,7 +511,9 @@ export class LanguageModel extends EventTarget {
       for (const k of Object.keys(NO_USAGE) as (keyof Usage)[]) s.usage[k] += used[k];
       const counted = used.inputTokens + used.outputTokens > 0 ? used.inputTokens + used.outputTokens : undefined;
       this.dispatchEvent(Object.assign(new Event("usage"), { usage: used }));
+      if (signal.aborted) throw abortError(signal.reason);
       if (refused(finish)) throw new CloudError("refused", "The model refused to answer.");
+      if (interrupted(finish)) throw new CloudError("interrupted", "The model's answer was cut off before it finished.");
 
       const assistant: unknown[] = text ? [{ type: "text", text }] : [];
       for (const c of calls) assistant.push({ type: "tool-call", ...c });
@@ -501,6 +529,7 @@ export class LanguageModel extends EventTarget {
       for (const c of calls) {
         const tool = s.tools.find((t) => t.name === c.toolName);
         let output: { type: string; value: unknown };
+        if (signal.aborted) throw abortError(signal.reason);
         try {
           if (!tool) throw new Error(`There is no tool named ${c.toolName}.`);
           const value = await tool.execute(c.input);

@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useNavigate } from "react-router";
 import { Avatar } from "../components/Avatar";
 import { CLOUD_NAME, useAccounts, type ShellAccount } from "../lib/accounts";
 import { endFileAgent, fileAgents, myHandle, setMyHandle, signIn, signOut, type FileAgent } from "../lib/cloud";
 import { CLOUD } from "../lib/live-workers/model";
-import { addHost, endHostLogin, finishAddHost, hostLogins, removeHost, setDefaultHost, type SavedHost } from "../lib/live-workers/saved-hosts";
+import { addHost, endHostLogin, finishAddHost, hostLogins, removeHost, setDefaultHost } from "../lib/live-workers/saved-hosts";
 import type { HostLogin } from "../lib/live-workers/host-client";
 import { AGENT_SCOPES, AGENT_VIA } from "../lib/agent-scopes";
 
 /** A host's answer to Add account → Custom, read once at load (it's in the URL). */
-let answer: Promise<SavedHost | undefined> | undefined;
+let answer: ReturnType<typeof finishAddHost> | undefined;
 
 /**
  * Manage accounts: every account this shell is signed in to, on the appOS
@@ -19,9 +20,16 @@ export function Accounts() {
   const { accounts, cloud, saved } = useAccounts();
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string>();
+  const navigate = useNavigate();
   useEffect(() => {
     answer ??= finishAddHost(location.search);
-    answer.catch((e: unknown) => setError(e instanceof Error ? e.message : String(e))).finally(() => (answer = undefined));
+    answer
+      .then(
+        // Added from a file's link: back to it.
+        (added) => added?.then && navigate(added.then, { replace: true }),
+        (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
+      )
+      .finally(() => (answer = undefined));
   }, []);
   const ready = saved !== null && cloud.status !== "loading";
   return (

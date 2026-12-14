@@ -16,7 +16,8 @@
 //   Inbox           one per user: notifications apps sent them, the apps they have files of, their profile
 //   Drive           one per user: their folders, and the name and folder of each file they own (drive.ts)
 //   Directory       one: handles, each person's unique name here (handles.ts)
-//   Workspace       one per user: their webhook relays' count, and which files they let an agent into
+//   Workspace       one per user: their webhook relays' count, which files they let an agent into, and which app
+//                   holds each of their OS roles (roles.ts)
 //   AiAccount       one per user: their AI key (encrypted) and each app's spend limit (ai-account.ts)
 //   GithubAccount   one per user: their connections (ConnectionsAccount, connections-account.ts)
 //   LiveFile        one per live file: no owner, the link is the key; text + live sync (livefile.ts)
@@ -39,10 +40,13 @@ import { FileQuota, LiveFile } from "./livefile";
 import { HookRelay } from "./relay";
 import { RELAY_LIMITS } from "./relay-client";
 import { SignInRenewals } from "./renewals";
-import { invocationLine, logText, routeOf, type TracedInvocation } from "./invocation-log";
+import { invocationLine, logText, readerGone, routeOf, type TracedInvocation } from "./invocation-log";
 import { readJson } from "./bodies";
-import { gatewayResponse, isApposGatewayCall, type CallBudget, type Refusal } from "./ai";
+import { gatewayResponse, isApposGatewayCall, refusalResponse, type CallBudget, type Refusal } from "./ai";
+import { declares, notDeclared, type Api } from "../dashboard/src/lib/swbn/manifest";
 import { AiAccount } from "./ai-account";
+import { aiByRole } from "./roles";
+import { mayHoldRole, type RoleName, type RolesState } from "../dashboard/src/lib/roles";
 import { MintStore, mintOrigin, mintPublic } from "./mint";
 import { parseMintPath } from "./mint-core";
 import { ConnectionsAccount } from "./connections-account";
@@ -536,9 +540,9 @@ export class Drive extends DurableObject<Env> {
       const t = this.#tree;
       switch (op.op) {
         case "rename":
-          return { file: t.rename(op.app, op.id, op.name, { auto: op.auto === true }) };
+          return { file: t.rename(op.app, op.id, op.name, { auto: op.auto === true, from: op.from }) };
         case "move":
-          return { file: t.move(op.app, op.id, op.folder) };
+          return { file: t.move(op.app, op.id, op.folder, op.from) };
         case "mkdir":
           return { folder: t.mkdir(op.name, op.parent, Date.now()) };
         case "folder":
@@ -555,8 +559,8 @@ export class Drive extends DurableObject<Env> {
 }
 
 export type DriveOp =
-  | { op: "rename"; app: string; id: string; name: unknown; auto?: boolean }
-  | { op: "move"; app: string; id: string; folder: string }
+  | { op: "rename"; app: string; id: string; name: unknown; auto?: boolean; from?: string }
+  | { op: "move"; app: string; id: string; folder: string; from?: string }
   | { op: "mkdir"; name: unknown; parent: string }
   | { op: "folder"; id: string; name?: unknown; parent?: string }
   | { op: "rmdir"; id: string };
@@ -653,6 +657,32 @@ export class Workspace extends DurableObject<Env> {
   forgetFileAgent(n: { app: string; lw: string; grant: string }) {
     this.ctx.storage.kv.delete(`fileagent:${n.app}\n${n.lw}\n${n.grant}`);
   }
+
+  /** Which app holds each of this person's OS roles (none: the built-in one), and developer mode (roles.ts). */
+  roles(): RolesState {
+    const kv = this.ctx.storage.kv;
+    return { holders: kv.get<RolesState["holders"]>("roles") ?? {}, devMode: kv.get<boolean>("roles-dev") === true };
+  }
+  /** Gives `role` to `app`, or with null back to the built-in one. The checks are pickHolder's (roles.ts). */
+  setRole(role: RoleName, app: string | null): RolesState {
+    const holders = this.roles().holders;
+    if (app) holders[role] = app;
+    else delete holders[role];
+    this.ctx.storage.kv.put("roles", holders);
+    return this.roles();
+  }
+  /** Developer mode on or off; off, each role held by an app that needs it goes back to the built-in one. */
+  setRolesDevMode(on: boolean): RolesState {
+    const kv = this.ctx.storage.kv;
+    if (on) kv.put("roles-dev", true);
+    else {
+      kv.delete("roles-dev");
+      const holders = this.roles().holders;
+      for (const [role, app] of Object.entries(holders)) if (!mayHoldRole(role as RoleName, app, false)) delete holders[role as RoleName];
+      kv.put("roles", holders);
+    }
+    return this.roles();
+  }
 }
 
 /** What appOS knows of a person besides their id: a display name and an avatar URL. Never an email. */
@@ -669,6 +699,14 @@ const REFUSALS: Record<string, (limit?: number | null) => Refusal> = {
   "no-key": () => ({ status: 403, type: "invalid_request_error", code: "no-key", message: NO_KEY_MESSAGE }),
   "over-limit": (limit) => ({ status: 429, type: "rate_limit_exceeded", code: "over-limit", message: overLimitMessage(limit ?? null) }),
 };
+
+/** The person's AI grant for `app` alone, for a call their AI gateway app serves (roles.ts aiByRole): its refusal, if any. */
+export function aiGrant(exports: any, user: string, app: string): () => Promise<Refusal | undefined> {
+  return async () => {
+    const r: { refused: string } | { ok: true } = await exports.AiAccount.getByName(user).grant(app);
+    return "refused" in r ? REFUSALS[r.refused]!() : undefined;
+  };
+}
 
 /**
  * One user's call for one app: their policy and key, its hold while it runs, and its spend after. `waitUntil` is the
@@ -697,13 +735,29 @@ export function aiBudget(exports: any, user: string, app: string, waitUntil: (p:
 /**
  * globalOutbound for app code: https to the hosts its appos.network lists, or to any public host ("public").
  * An app server's (props.user, the signed-in caller) also reaches appOS's AI gateway: requests to
- * the Vercel AI Gateway host with appOS's key (workers/cloud/ai.ts).
+ * the Vercel AI Gateway host with appOS's key (workers/cloud/ai.ts), unless its build's appos.apis (props.apis) leaves
+ * out "ai": a ceiling the shell keeps for the page too, refused here before any grant or role is read.
  */
 export class Gateway extends WorkerEntrypoint<Env> {
   async fetch(request: Request): Promise<Response> {
-    const { allow, app, user } = this.ctx.props as { allow: Network; app: string; user?: string };
+    const { allow, app, user, apis } = this.ctx.props as { allow: Network; app: string; user?: string; apis?: Api[] };
     const url = new URL(request.url);
     if (user && isApposGatewayCall(request)) {
+      if (!declares(apis, "ai")) {
+        log("ai", { app, status: 403, refused: "not-declared" });
+        return refusalResponse({ status: 403, type: "invalid_request_error", code: "not-declared", message: notDeclared("ai") });
+      }
+      // The person's AI gateway app, when one holds the role, with this server's app as the caller.
+      const byRole = /^\/v\d+\/ai\/language-model$/.test(url.pathname) && request.method === "POST"
+        ? await aiByRole(
+            this.ctx.exports,
+            user,
+            app,
+            { modelId: request.headers.get("ai-language-model-id"), streaming: request.headers.get("ai-language-model-streaming") === "true", body: request, signal: request.signal },
+            aiGrant(this.ctx.exports, user, app),
+          )
+        : undefined;
+      if (byRole) return byRole;
       const res = await gatewayResponse(request, aiBudget(this.ctx.exports, user, app, (p) => this.ctx.waitUntil(p)));
       log("ai", { app, status: res.status, model: request.headers.get("ai-language-model-id") });
       return res;
@@ -740,7 +794,10 @@ export class Tail extends WorkerEntrypoint<Env> {
         if (l.level === "error") log("app-error", { app, message: logText(l.message), ...(route && { route }) });
         else log("app-log", { app, level: l.level, message: logText(l.message) });
       }
-      for (const x of e.exceptions ?? []) log("app-exception", { app, message: x.message, ...(route && { route }) });
+      // A stream that lost its connection (its client left, or the app's upstream dropped) is its own non-error line
+      // (invocation-log.ts readerGone), carrying its CPU too; invocationLine decides whether it also gets an app-invocation line.
+      if (readerGone(e)) log("app-stream-closed", { app, cpuMs: e.cpuTime, wallMs: e.wallTime, ...(route && { route }) });
+      else for (const x of e.exceptions ?? []) log("app-exception", { app, message: x.message, ...(route && { route }) });
       const invocation = invocationLine(e, LIMITS.cpuMs);
       if (invocation) log("app-invocation", { app, ...invocation });
     }
@@ -775,6 +832,12 @@ export class InstanceApi extends WorkerEntrypoint<Env> {
   }
   webhookUrl() {
     return this.#runner().platformWebhookUrl();
+  }
+  sealKey() {
+    return this.#runner().platformSealKey();
+  }
+  oauthClient(name: unknown) {
+    return this.#runner().platformOauthClient(name);
   }
   connections(ticket: unknown, op: unknown, input: unknown) {
     return this.#runner().platformConnections(ticket, op, input);
@@ -820,6 +883,8 @@ export interface Call {
    * which the shell strips of x-appos-* headers: only these change who a file is shared with or join a link.
    */
   shell?: true;
+  /** The app's own call from its origin, with its DBAT token (AppEntry): it never passed through a shell. */
+  direct?: true;
   /** A request from the open web: no user, no token (AppEntry #atAddress). */
   open?: true;
   /**
@@ -834,6 +899,11 @@ export interface Call {
    * the build declares for git.
    */
   agent?: { grant: string; client: string; role: Role; resource: string; exp: number; gitPush?: true };
+  /**
+   * The host's own call to the person's holder of an OS role (roles.ts toHolder), for `app`, the caller the host vouches for: the home file sees it as
+   * env.appos.caller().serving. Never from a client.
+   */
+  serving?: { role: RoleName; app: string };
 }
 
 // --- AppEntry: requests an app made through its backend handle (through the dashboard worker)
@@ -877,6 +947,7 @@ export function withoutPlatformHeaders(res: Response): Response {
 export { ConnectionsAccount as GithubAccount };
 export { AppRunner } from "./app-runner";
 export { LiveFile, FileQuota, AiAccount, HookRelay, SignInRenewals, OAuthClients, MintStore };
+export { DbatStore } from "./dbat";
 
 /**
  * `search` without the parameters `names` holds (by name as URLSearchParams reads it), the rest byte for byte and in

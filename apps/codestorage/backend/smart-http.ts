@@ -129,17 +129,19 @@ function commandShaped(bytes: Uint8Array, at: number, end: number): boolean {
  * no flush when `whole`. Not `whole` (the start of a body, for a refusal's report): what came before a line cut off or
  * not a pkt-line, never an error.
  */
-function pushCommands(body: Uint8Array, whole = true): { commands: Command[]; caps: string[]; end: number | null } {
+function pushCommands(body: Uint8Array, whole = true): { commands: Command[]; caps: string[]; shallow: string[]; end: number | null } {
   const commands: Command[] = [];
   let caps: string[] = [];
+  /** The commits a shallow sender's history stops at ("shallow <oid>" before the commands). */
+  const shallow: string[] = [];
   const stop = (why: string) => {
     if (whole) throw new GitError(why);
-    return { commands, caps, end: null };
+    return { commands, caps, shallow, end: null };
   };
   for (let at = 0; ; ) {
     if (at + 4 > body.byteLength) return stop("bad pkt-line: no flush after the commands");
     const len = pktLength(body, at);
-    if (len === 0) return { commands, caps, end: at + 4 };
+    if (len === 0) return { commands, caps, shallow, end: at + 4 };
     if (len === 1) {
       at += 4;
       continue;
@@ -151,6 +153,9 @@ function pushCommands(body: Uint8Array, whole = true): { commands: Command[]; ca
       if (capText !== undefined && commands.length === 0) caps = capText.trim().split(" ");
       const m = /^([0-9a-f]{40}) ([0-9a-f]{40}) (.+)$/.exec(line);
       if (m) commands.push({ old: m[1], new: m[2], ref: m[3] });
+    } else if (!commands.length && len >= 52 && len <= 53 && shallow.length < PUSH_REFS_MAX) {
+      const m = /^shallow ([0-9a-f]{40})\n?$/.exec(dec.decode(body.subarray(at + 4, at + len)));
+      if (m) shallow.push(m[1]);
     }
     at += len;
   }
@@ -459,7 +464,7 @@ export async function receivePack(s: Server, body: PushBody): Promise<Response> 
     body.drop();
     return refusePush(body.commands, e instanceof Error ? e.message : String(e), "bad request");
   }
-  const { commands, caps } = parsed;
+  const { commands, caps, shallow } = parsed;
   const results = new Map<string, string>();
   let unpack = "ok";
   if (commands.some((c) => c.new !== ZERO_OID)) {
@@ -469,10 +474,22 @@ export async function receivePack(s: Server, body: PushBody): Promise<Response> 
       unpack = e instanceof Error ? e.message.replace(/\n/g, " ").slice(0, 200) : "unpack failed";
     }
   } else body.drop();
+  // A shallow sender's history stops at these commits; one whose parents this repository lacks would publish a history
+  // no clone can get whole (stock git refuses it the same way).
+  let cutShort = false;
+  if (unpack === "ok") {
+    for (const oid of shallow) {
+      const c = await s.repo.readCommit(oid).catch(() => undefined);
+      if (!c) continue;
+      for (const p of c.commit.parent) if (!(await s.repo.typeOf(p))) cutShort = true;
+      if (cutShort) break;
+    }
+  }
   const defaultRef = `refs/heads/${await s.repo.defaultBranch()}`;
   // What each update needs that only the object store can say, before the transaction (which can't wait).
   for (const c of commands) {
     if (unpack !== "ok") results.set(c.ref, "unpacker error");
+    else if (cutShort && c.new !== ZERO_OID) results.set(c.ref, "shallow update not allowed: push from a complete clone (git fetch --unshallow)");
     else if (!validRef(c.ref)) results.set(c.ref, "funny refname");
     else if (c.new !== ZERO_OID) {
       const type = await s.repo.typeOf(c.new);

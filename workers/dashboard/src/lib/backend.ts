@@ -1,13 +1,18 @@
-// The shell's end of an app's backend handle (packages/appos-client,
-// `backend.fetch` / `backend.connect`). The app's frame hands the shell a
-// MessagePort; requests on it go to /api/cloud/app/v1/<path> on this origin
-// with the app's token and its running build, which the shell adds itself.
-// The frame never sees the token, and no URL an app fetches reaches a
-// backend: the sandbox has no cloud path.
+// The shell's end of an app's port (packages/appos-client). An app's own data never comes here: backend.fetch's data
+// calls and backend.connect go straight from the app's origin to the host they reach, with the app's own token
+// (DBAT: appos-client's ownCall, and workers/dashboard/app-direct.ts on the cloud's side). What the port carries:
 //
-// LiveWorker paths (/actors, /actor/<id>/…) go through the LiveWorker router first
-// (src/lib/live-workers/hosts.ts): it picks a new LiveWorker's host and sends requests
-// for LiveWorkers on other hosts there.
+//   - appOS's controls (appos-client's controlCall): /actors and /trash, a file's _info, _members, _profiles,
+//     _upgrade, _invite and _join, and what only the shell does (shellOnlyCall). They go to
+//     /api/cloud/app/v1/<path> on this origin with the app's token and its running build, which the shell adds
+//     itself, or to the host a file is on (the LiveWorker router, src/lib/live-workers/hosts.ts, which also picks a
+//     new file's host). The frame never sees that token.
+//   - "seen": what one of the app's own calls answered (its status, the role it says, an AI call refused), for the
+//     shell's notices; an AI refusal is checked with the cloud (aiRefusedSince), never taken on the app's word.
+//   - Data calls and sockets from an app built on appos-client 0.0.34 or older, before the direct calls, relayed as
+//     before (doSocket, deprecated: removed Jan 14, 2027).
+//
+// The direct calls get only the build they name from the shell (uploadedBuild, sandbox.ts's appos:dbat-build).
 import type { InstalledApp } from "./apps";
 import { CloudError, dropCloudTreeCache, liveWorkerLink, appToken, ensureUploaded, forgetUploaded, loadAccount, type LazyBundle } from "./cloud";
 import { bundleHash } from "./swbn/verify";
@@ -16,6 +21,7 @@ import { isRole, parseLiveWorkerId, type Role } from "./live-workers/model";
 import { createLiveWorker, liveWorkerHosts, routeLiveWorker, type LiveWorkerEntry, type CloudSide } from "./live-workers/hosts";
 import { AI_REFUSED_HEADER, AI_SINCE_HEADER, ROLE_HEADER, SHELL_CALL_HEADER } from "./cloud-headers";
 import { innerBundle } from "./swbn/integrity";
+import { shellOnlyCall } from "./shell-calls";
 import { readManifest } from "./swbn/manifest";
 
 /** What the bridge needs to know about the app on the other end. */
@@ -65,9 +71,12 @@ const pathOf = (url: URL) => url.pathname.slice(BASE.length) + url.search;
 type Message =
   | { op: "fetch"; id: number; method: string; path: string; headers: [string, string][]; body?: ArrayBuffer }
   | { op: "abort"; id: number }
+  /** @deprecated The socket relay, for apps on appos-client 0.0.34 and older; removed Jan 14, 2027 (doSocket). */
   | { op: "ws"; id: number; path: string; protocols: string[] }
   | { op: "ws-send"; id: number; data: string | ArrayBuffer }
-  | { op: "ws-close"; id: number; code?: number; reason?: string };
+  | { op: "ws-close"; id: number; code?: number; reason?: string }
+  /** One of the app's own calls, made straight to its host (appos-client ownCall): what its answer said. */
+  | { op: "seen"; id?: undefined; path: string; status: number; error?: string; "x-appos-role"?: string; "x-appos-ai-refused"?: string; "x-appos-ai-since"?: string };
 
 async function checkSignedIn() {
   const acct = await loadAccount();
@@ -103,7 +112,7 @@ async function sendToCloud(app: BackendApp, url: URL, method: string, headers: H
     // Signed out: say so before uploading the bundle for nothing; signed in, mint the token and check the bundle in parallel.
     await checkSignedIn();
     const needsUpload =
-      !(method === "GET" && /^\/(actors|trash)$/.test(url.pathname.slice(BASE.length))) && !shellOnly(url.pathname.slice(BASE.length), method);
+      !(method === "GET" && /^\/(actors|trash)$/.test(url.pathname.slice(BASE.length))) && !shellOnlyCall(url.pathname.slice(BASE.length), method);
     const [bearer, hash] = await Promise.all([
       token(app.did, false),
       needsUpload ? ensureUploaded(app.did, uploadOf(app)) : Promise.resolve(""),
@@ -151,6 +160,51 @@ function cloudSide(app: BackendApp): CloudSide {
     declared: async () => declares(app),
     link: async (id) => liveWorkerLink(app.did, id, await hashOf(app)),
   };
+}
+
+/**
+ * The build an app's own calls to the cloud name (backend.fetch(): x-appos-client-hash), held by the cloud first: the
+ * bundle goes up only if the cloud doesn't have it. `again`: the cloud said it lost it, so it goes up once more.
+ */
+export async function uploadedBuild(app: BackendApp, again = false): Promise<string> {
+  await checkSignedIn();
+  if (again) forgetUploaded(app.did, await hashOf(app));
+  const hash = await ensureUploaded(app.did, uploadOf(app));
+  await allowBuildNetwork(app, hash);
+  return hash;
+}
+
+/** The builds whose network the cloud hasn't taken yet, by `${did} ${hash}`: each keeps trying (allowBuildNetwork). */
+const networkTries = new Map<string, Promise<boolean>>();
+
+/**
+ * Tells the cloud this build runs here (POST /network): the build installed on this device is one the person allowed
+ * (updates.ts holds one that adds hosts till they do), and the cloud runs the app's server for the app's own calls
+ * only within what they allowed (workers/cloud/server-network.ts). Waits for the first try; one that fails keeps
+ * trying in the background (the app keeps the build it was handed and doesn't ask again), and a later ask for the
+ * same build joins it.
+ */
+async function allowBuildNetwork(app: BackendApp, hash: string): Promise<void> {
+  const key = `${app.did} ${hash}`;
+  let tries = networkTries.get(key);
+  if (!tries) {
+    const once = () =>
+      sendToCloud(app, new URL(`${BASE}/network`, location.origin), "POST", new Headers(), undefined, AbortSignal.timeout(15_000)).then(
+        (res) => res.ok,
+        () => false,
+      );
+    const first = once();
+    tries = first;
+    networkTries.set(key, first);
+    void first.then(async (ok) => {
+      for (let wait = 5_000; !ok; wait = Math.min(wait * 2, 300_000)) {
+        await new Promise((done) => setTimeout(done, wait));
+        ok = await once();
+      }
+      networkTries.delete(key);
+    });
+  }
+  await tries;
 }
 
 /** The app as the backend handle sees it. */
@@ -316,12 +370,7 @@ export async function listLiveWorkers(app: BackendApp): Promise<LiveWorkerEntry[
  * Home's own calls on a LiveWorker (Delete, Restore, Delete now), its Trash, opening it to the web (appOS's
  * prompt, App info, Files; src/lib/open-web.ts) and giving it room (src/lib/storage.ts): never an app frame's.
  */
-export type ShellCall = "_delete" | "_restore" | "_purge";
-const shellOnly = (path: string, method: string) =>
-  /^\/trash(?:[/?]|$)|^\/actor\/[^/?]+\/_(?:delete|restore|purge|openweb|agents|storage|links|invite|join)(?:[/?]|$)/.test(path) ||
-  // Who is on a file the app may read, and the owner's app may take someone off it (liveWorkers.revoke): only adding
-  // someone or changing a role is the Share sheet's.
-  (/^\/actor\/[^/?]+\/_members(?:[/?]|$)/.test(path) && method !== "GET" && method !== "DELETE");
+export type ShellCall = "_delete" | "_restore";
 /**
  * Who a file is shared with grows by the person's choice in appOS's Share sheet, never an app's (Simon, Dec 12): an
  * app frame's call to add members or make links (`_members` POST, `_links`, `_invite`) is refused and opens the Share
@@ -381,6 +430,31 @@ export async function liveWorkerCall(app: BackendApp, id: string, call: ShellCal
   dropLiveWorkersCache(app.did);
 }
 
+/**
+ * Delete now on a cloud file in Trash, by its app's DID alone: deleting for good runs no app code (the cloud's runner
+ * answers _purge before it picks a build, workers/cloud/app-runner.ts #trashCall), so it needs no build, no bundle
+ * and no app on this device. Throws the cloud's refusal, as a CloudError.
+ */
+export async function purgeByDid(did: string, id: string): Promise<void> {
+  dropWarmedInfo(id);
+  const url = backendUrl(`/actor/${id}/_purge`);
+  if (!url) throw new CloudError("bad-path", "Not a file in the cloud.");
+  const go = async (bearer: string) =>
+    fetch(url, {
+      method: "POST",
+      headers: { authorization: `Bearer ${bearer}`, [SHELL_CALL_HEADER]: "1", "content-type": "application/json" },
+      body: "{}",
+      credentials: "omit",
+      cache: "no-store",
+      redirect: "manual",
+    });
+  let res = await go(await token(did));
+  // An expired or rotated token: once more with a new one.
+  if (res.status === 401) res = await go(await token(did, true));
+  if (!res.ok) throw refusal(res, await res.json().catch(() => null));
+  dropLiveWorkersCache(did);
+}
+
 /** The shell's Share sheet: a file's people, links and info, as its host answers them. Throws the host's refusal. */
 export async function shareCall<T>(app: BackendApp, id: string, call: "_info" | "_members" | "_links" | "_people" | "_openweb" | "_agents" | "_storage" | "_join", method = "GET", body?: unknown): Promise<T> {
   if (method !== "GET") dropWarmedInfo(id);
@@ -390,6 +464,21 @@ export async function shareCall<T>(app: BackendApp, id: string, call: "_info" | 
   const out = (await res.json().catch(() => null)) as (T & { error?: string; message?: string }) | null;
   if (!res.ok || !out) throw refusal(res, out);
   return out;
+}
+
+/**
+ * One step of forking a file (POST /actor/<id>/_fork, workers/cloud/fork.ts): the shell's own call, made once the
+ * file's owner said yes. `more`: the copy isn't whole yet, and the next step goes on with it.
+ */
+export async function forkStep(app: BackendApp, id: string, body: { app?: string; hash?: string; fork?: string }): Promise<{ more: string } | { id: string; title: string }> {
+  const res = await actorCall(app, id, "_fork", "POST", body);
+  const out = (await res.json().catch(() => null)) as { fork?: string; id?: string; title?: string; error?: string; message?: string } | null;
+  if (!res.ok || !out) throw refusal(res, out);
+  if (res.status === 202 && out.fork) return { more: out.fork };
+  if (!out.id) throw refusal(res, null);
+  dropLiveWorkersCache(app.did);
+  if (body.app) dropLiveWorkersCache(body.app);
+  return { id: out.id, title: out.title ?? "" };
 }
 
 /**
@@ -430,7 +519,7 @@ export interface TrashEntry {
 export async function newLiveWorker(
   app: BackendApp,
   name: string,
-  { home = false, host, title, folder }: { home?: boolean; host?: string; title?: string; folder?: string } = {},
+  { home = false, host, title, folder }: { home?: boolean | "if-free"; host?: string; title?: string; folder?: string } = {},
 ): Promise<LiveWorkerEntry & { host: string }> {
   const res = await createLiveWorker(app, name, cloudSide(app), { home, host, title, folder });
   const body = (await res.json().catch(() => null)) as (LiveWorkerEntry & { host: string; error?: string; message?: string }) | null;
@@ -506,7 +595,7 @@ export function serveBackend(
       if (!url) res = jsonError(400, "bad-path", "Not a backend path.");
       else if (!METHODS.has(method)) res = jsonError(405, "method", `${m.method} is not allowed.`);
       else if (await joinedByShell(await current(), path.split("?")[0]!, method, m.body instanceof ArrayBuffer ? m.body : undefined)) res = Response.json({ joined: true });
-      else if (shellOnly(path, method)) {
+      else if (shellOnlyCall(path, method)) {
         const sharing = shareCallOf(path);
         if (sharing) {
           onShareCall?.(decodeURIComponent(sharing));
@@ -569,6 +658,11 @@ export function serveBackend(
     }
   }
 
+  /**
+   * @deprecated The shell's relay of backend.connect, for apps built on appos-client 0.0.34 and older, whose sockets
+   * still come here; a newer client opens its socket straight to the host (appos-client directSocket). Removed on
+   * Jan 14, 2027, a release after the direct calls.
+   */
   async function doSocket(m: Extract<Message, { op: "ws" }>) {
     const url = backendUrl(m.path);
     const path = url ? pathOf(url) : "";
@@ -618,9 +712,31 @@ export function serveBackend(
       aborts.delete(m.id);
     }
   }
+  /**
+   * What one of the app's own calls found (it went straight to the host, so the shell only hears of it): the access
+   * it says, for the shell's notices, and an AI call the host refused, which the shell checks with the cloud itself
+   * (aiRefusedSince) rather than take the app's word.
+   */
+  async function seen(m: Extract<Message, { op: "seen" }>) {
+    if (typeof m.path !== "string" || typeof m.status !== "number") return;
+    const path = m.path.slice(0, 4096);
+    const headers = new Headers();
+    const role = m["x-appos-role"];
+    if (typeof role === "string") headers.set(ROLE_HEADER, role.slice(0, 32));
+    const error = typeof m.error === "string" ? m.error.slice(0, 64) : undefined;
+    const status = m.status >= 200 && m.status <= 599 ? m.status : 500;
+    const access = await accessOf(new Response(error ? JSON.stringify({ error }) : null, { status, headers }), path);
+    if (access) onAccess?.(access);
+    const since = m["x-appos-ai-since"] ?? (m["x-appos-ai-refused"] !== undefined ? String(Date.now() - 60_000) : undefined);
+    if (onAiRefused && typeof since === "string" && /^\d{1,16}$/.test(since)) {
+      const app = await current();
+      void aiRefusedSince(app.did, since).then((r) => r && onAiRefused(r));
+    }
+  }
 
   port.onmessage = (e: MessageEvent<Message>) => {
     const m = e.data;
+    if (m && typeof m === "object" && m.op === "seen") return void seen(m);
     if (!m || typeof m !== "object" || typeof m.id !== "number") return;
     switch (m.op) {
       case "fetch":
@@ -630,6 +746,7 @@ export function serveBackend(
         aborts.get(m.id)?.abort();
         aborts.delete(m.id);
         break;
+      // The deprecated socket relay (doSocket), until Jan 14, 2027.
       case "ws":
         void doSocket(m);
         break;

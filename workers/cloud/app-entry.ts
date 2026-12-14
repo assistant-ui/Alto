@@ -2,11 +2,14 @@
 // LiveWorker (AppRunner). Moved out of worker.ts as it was.
 import { randomId } from "./b64";
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { parseDid } from "../dashboard/src/lib/swbn/identity";
+import { labelForId, parseDid } from "../dashboard/src/lib/swbn/identity";
+import { shellOnlyCall } from "../dashboard/src/lib/shell-calls";
+import { DBAT_TOKEN_TYPE, dbatVerifyingKey, verifyDbatToken } from "./dbat";
 import { type Deployed } from "./deploy";
 import { sha256Hex } from "../dashboard/src/lib/swbn/digest";
 import { AI_REFUSED_HEADER, AI_SINCE_HEADER, SHELL_CALL_HEADER } from "../dashboard/src/lib/cloud-headers";
 import { isDisplayVersion, parseBuild } from "../dashboard/src/lib/swbn/release";
+import { hostsText } from "../dashboard/src/lib/swbn/network";
 import { APP_PROTOCOL, API_PREFIX, BEARER_PROTOCOL, OriginError, bearerOf, checkShell, instanceName, parseTarget, type InstanceTarget } from "./routing";
 import { liveWorkerId, type Role } from "../dashboard/src/lib/live-workers/model";
 import { parseResource, parseResourcePath, resourceMetadataUrl, underResource } from "./oauth";
@@ -147,20 +150,40 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     if (url.pathname.startsWith(`${API_PREFIX}at/`)) return this.#atAddress(request, url);
     const token = bearerOf(request);
     if (!token) return signedOut();
-    const { verifying } = await platformKeys(this.ctx.exports);
-    let claims;
-    try {
-      claims = await verifyAppToken(token, [verifying]);
-    } catch (e) {
-      return fail("bad-token", e instanceof TokenError ? e.message : "bad token", 401);
-    }
-    try {
-      await checkShell(request, claims, shellOrigins(this.env));
-    } catch (e) {
-      return fail("wrong-origin", e instanceof OriginError ? e.message : "wrong origin", 403);
+    // An app's own DBAT token (workers/cloud/dbat.ts), from the app's origin: its call never passed through the shell.
+    // Else the app token the shell adds to what an app sends through it, from the shell's origin (or a CLI's).
+    const direct = peekTokenType(token) === DBAT_TOKEN_TYPE;
+    let claims: { sub: string; aud: string; lbl: string; name?: string; img?: string; via?: "cli" };
+    if (direct) {
+      try {
+        const c = await verifyDbatToken(token, [await dbatVerifyingKey(this.ctx.exports)], shellOrigins(this.env));
+        claims = { sub: c.sub, aud: c.aud, lbl: await labelForId(c.aud) };
+        // Only from the origin the broker handed it to: the browser's Origin, which a page can't set.
+        if (request.headers.get("origin") !== c.origin) return fail("wrong-origin", "This token was handed to another origin.", 403);
+      } catch (e) {
+        // The key store not answering is no bad token: it fails as the cloud does, not as a refusal to sign in again.
+        if (!(e instanceof TokenError)) throw e;
+        return fail("bad-token", e.message, 401);
+      }
+    } else {
+      const { verifying } = await platformKeys(this.ctx.exports);
+      try {
+        claims = await verifyAppToken(token, [verifying]);
+      } catch (e) {
+        return fail("bad-token", e instanceof TokenError ? e.message : "bad token", 401);
+      }
+      try {
+        await checkShell(request, claims, shellOrigins(this.env));
+      } catch (e) {
+        return fail("wrong-origin", e instanceof OriginError ? e.message : "wrong origin", 403);
+      }
     }
     const target = parseTarget(url.pathname);
     if (!target) return fail("not-found", "No such cloud path.", 404);
+    // What only appOS's shell does (Trash, deleting, sharing, opening to the web, agents, room): never an app's own call.
+    if (direct && shellOnlyCall(url.pathname.slice(API_PREFIX.length - 1), request.method)) {
+      return fail("shell-only", "Only appOS itself deletes, restores, joins and shares files, opens them to the web and manages their agents.", 403);
+    }
     if (target.kind === "whoami") return json({ user: claims.sub, app: claims.aud });
     if (target.kind === "actors") {
       if (request.method !== "GET") return fail("method", "GET.", 405);
@@ -182,7 +205,17 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     const hash = request.headers.get("x-appos-client-hash") ?? url.searchParams.get("appos_h") ?? "";
     // The platform's, as the x-appos-client-* headers are (forwardedHeaders): app code never sees them in its URL.
     url.search = withoutParams(url.search, CLIENT_PARAMS);
-    if (target.kind === "server") return this.#server(request, url, claims, hash, target.path);
+    if (target.kind === "server") return this.#server(request, url, claims, hash, target.path, !direct && claims.via !== "cli");
+    if (target.kind === "network") {
+      // The shell runs this build on the person's device: what it may reach is theirs to allow (server-network.ts).
+      if (claims.via === "cli") return fail("shell-only", "Only appOS itself says which build a person runs.", 403);
+      if (request.method !== "POST") return fail("method", "POST.", 405);
+      const store = this.ctx.exports.AppStore.getByName(claims.aud);
+      const record: Deployed | null = HASH.test(hash) ? await store.get(hash) : null;
+      if (!record) return fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash });
+      await store.allowServerNetwork(claims.sub, record.network);
+      return json({ allowed: true });
+    }
     let instance: InstanceTarget;
     if (target.kind === "create") {
       // A new LiveWorker in the cloud with a fresh key, owned by the caller.
@@ -192,8 +225,9 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       if (!record.backend?.classes.includes(target.className)) {
         return fail("no-class", `This app declares no LiveWorker ${target.className}.`, 404);
       }
-      // ?home: the user's home file of this app, the one there is or a new one (marked once it exists).
-      if (url.searchParams.has("home")) {
+      // ?home: the user's home file of this app, the one there is or a new one (marked once it exists). ?home=if-free
+      // (New): always a new file, marked the home file only while there is none.
+      if (url.searchParams.has("home") && url.searchParams.get("home") !== "if-free") {
         const home = await this.ctx.exports.AppStore.getByName(claims.aud).homeOf(claims.sub);
         if (home) return json({ id: liveWorkerId({ host: "cloud", name: home.className, key: home.name }), name: home.className, role: "owner", home: true });
       }
@@ -219,7 +253,8 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       },
       ...(claims.name || claims.img ? { profile: { name: claims.name, image: claims.img } } : {}),
       ...(claims.via === "cli" ? { via: "cli" as const } : {}),
-      ...(claims.via !== "cli" && request.headers.get(SHELL_CALL_HEADER) === "1" ? { shell: true as const } : {}),
+      ...(!direct && claims.via !== "cli" && request.headers.get(SHELL_CALL_HEADER) === "1" ? { shell: true as const } : {}),
+      ...(direct ? { direct: true as const } : {}),
     };
     // Nothing the frame sent about identity reaches the app.
     const headers = forwardedHeaders(request);
@@ -249,7 +284,10 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       // Two first opens at once: the one marked first is the home file.
       const home = await this.ctx.exports.AppStore.getByName(claims.aud).setHome(claims.sub, instance.className, instance.name);
       const status = home.name === instance.name ? 201 : 200;
-      return json({ id: liveWorkerId({ host: "cloud", name: home.className, key: home.name }), name: home.className, role: "owner", home: true }, status);
+      // New (?home=if-free) asked for a new file: with another already the home file, this one is a plain file.
+      if (status === 201 || url.searchParams.get("home") !== "if-free") {
+        return json({ id: liveWorkerId({ host: "cloud", name: home.className, key: home.name }), name: home.className, role: "owner", home: true }, status);
+      }
     }
     if (res.status === 101 && res.webSocket) {
       const offered = (request.headers.get("sec-websocket-protocol") ?? "").split(",").map((s) => s.trim());
@@ -405,7 +443,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     } else if (write && request.body) {
       const bytes = await readRequestCapped(request, LIMITS.requestBytes);
       if (!bytes) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
-      body = bytes as BodyInit;
+      body = bytes;
     }
     // How it came (via) is the grant's to say (AppRunner #handle), not the token's.
     const call: Call = {
@@ -438,9 +476,10 @@ export class AppEntry extends WorkerEntrypoint<Env> {
    * The app's server Worker: its appos.server module, the build the client runs,
    * one stateless Worker per build, secrets revision, runtime version and user (the loader's key). It gets the app's
    * secrets as env, the verified user as x-appos-user, and the network its
-   * manifest lists plus appOS's AI gateway (Gateway, props.user).
+   * manifest lists plus appOS's AI gateway (Gateway, props.user). A call its person's shell didn't send (`fromShell`)
+   * runs only a build whose network adds no host to what they allowed (server-network.ts).
    */
-  async #server(request: Request, url: URL, claims: { aud: string; lbl: string; sub: string }, hash: string, path: string): Promise<Response> {
+  async #server(request: Request, url: URL, claims: { aud: string; lbl: string; sub: string }, hash: string, path: string, fromShell: boolean): Promise<Response> {
     const started = Date.now();
     const store = this.ctx.exports.AppStore.getByName(claims.aud);
     const stored: { record: Deployed; code: string } | { retired: number } | null = HASH.test(hash) ? await store.serverCode(hash) : null;
@@ -450,6 +489,17 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       return known ? fail("no-server", "This app declares no appos.server.", 404) : fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash });
     }
     const { record, code } = stored;
+    // The shell's call names the build on the person's device, which they allowed: theirs from now on, too.
+    if (fromShell) await store.allowServerNetwork(claims.sub, record.network);
+    const added: string[] = fromShell ? [] : await store.unallowedServerHosts(claims.sub, record.network);
+    if (added.length) {
+      return fail(
+        "network-unapproved",
+        `This build of the app wants to reach ${hostsText(added)}, which you haven't allowed. Open the app in appOS and allow its update first.`,
+        409,
+        { reaches: added },
+      );
+    }
     if ((await sha256Hex(new TextEncoder().encode(code))) !== record.server!.codeHash) {
       return fail("backend-error", "The stored server does not match its verified hash.", 500);
     }
@@ -463,7 +513,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       modules: { "server.js": { js: code } },
       env: { AI_GATEWAY_API_KEY: APPOS_GATEWAY_KEY, ...secrets.values },
       globalOutbound: this.ctx.exports.Gateway({
-        props: { allow: record.network, app: record.did, user: claims.sub },
+        props: { allow: record.network, app: record.did, user: claims.sub, ...(record.apis ? { apis: record.apis } : {}) },
       }),
       tails: [this.ctx.exports.Tail({ props: { app: record.did } })],
     }));

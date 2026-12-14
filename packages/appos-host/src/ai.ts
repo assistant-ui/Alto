@@ -79,12 +79,16 @@ function revive(part: AiStreamPart): AiStreamPart {
   return part;
 }
 
-async function* parts(source: AsyncIterable<AiStreamPart> | ReadableStream<AiStreamPart>): AsyncIterable<AiStreamPart> {
-  if (Symbol.asyncIterator in source) {
-    yield* source as AsyncIterable<AiStreamPart>;
+async function* parts(source: AsyncIterable<AiStreamPart> | ReadableStream<AiStreamPart>, signal: AbortSignal): AsyncIterable<AiStreamPart> {
+  // A ReadableStream is read with its reader even where it is async iterable too, so an abort can cancel it.
+  if (!("getReader" in source)) {
+    yield* source;
     return;
   }
   const reader = (source as ReadableStream<AiStreamPart>).getReader();
+  // An abort cancels the stream at once, ending a read that waits on a quiet source, not only at its next part.
+  const cancel = () => void reader.cancel().catch(() => {});
+  signal.addEventListener("abort", cancel, { once: true });
   try {
     for (;;) {
       const { done, value } = await reader.read();
@@ -92,6 +96,7 @@ async function* parts(source: AsyncIterable<AiStreamPart> | ReadableStream<AiStr
       yield value;
     }
   } finally {
+    signal.removeEventListener("abort", cancel);
     // An early stop (an abort, or the port closing) cancels the stream, so a service that doesn't watch its signal
     // still stops its model call. A stream that ended takes the cancel as a no-op.
     reader.cancel().catch(() => {});
@@ -202,6 +207,8 @@ export function serveAiPort(
     try {
       if (!service) throw new AiError("unavailable", "This site doesn't offer AI to its apps.");
       if (!(await allowed())) throw new AiError("denied", "AI is turned off for this app on this site.");
+      // Stopped or closed while the check ran: no call, and nothing held or charged.
+      abort.signal.throwIfAborted();
       const options = sanitizeAiOptions(msg.options);
       const model = typeof msg.model === "string" ? msg.model : undefined;
       // The model that answered (response-metadata, callMeter) prices the call; without one, the dearest. Never the
@@ -216,8 +223,12 @@ export function serveAiPort(
       });
       // Charged once the model answered, or the call was stopped after it went out: either may have been billed.
       let answered = false;
+      // A stop ends the hold at once, as charged; a service slow to see its signal (or an async iterable, which
+      // can't be cancelled mid-read) doesn't keep the app over its limit meanwhile.
+      const stopped = () => end?.(meter.cost(""));
+      abort.signal.addEventListener("abort", stopped, { once: true });
       try {
-        for await (const part of parts(service({ options, model, signal: abort.signal }))) {
+        for await (const part of parts(service({ options, model, signal: abort.signal }), abort.signal)) {
           answered = true;
           meter.part(part);
           if (abort.signal.aborted) break;
@@ -225,6 +236,7 @@ export function serveAiPort(
           if (p) send({ part: p });
         }
       } finally {
+        abort.signal.removeEventListener("abort", stopped);
         end?.(answered || abort.signal.aborted ? meter.cost("") : 0);
       }
       send({ done: true });

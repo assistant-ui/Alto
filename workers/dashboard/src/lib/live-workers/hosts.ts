@@ -1,4 +1,4 @@
-// The shell's hosts (appos-examples/gallery/docs/01-spec/08-live-workers.md). An app asks for an
+// The shell's hosts (apps/examples/gallery/docs/01-spec/08-live-workers.md). An app asks for an
 // LiveWorker; the shell picks the host it runs on and routes every request to it.
 //
 // Requests arrive on the backend handle (src/lib/backend.ts) as paths:
@@ -9,7 +9,7 @@
 // through CloudSide). The others are backends the shell is signed in to
 // (host-client.ts); they plug in with registerLiveWorkerHost.
 import type { LazyBundle } from "../cloud";
-import { CLOUD, parseLiveWorkerId, type LiveWorkerRef, type Role } from "./model";
+import { CLOUD, parseLiveWorkerId, type LiveWorkerRef, type Role } from "./model.ts";
 import type { ErrorReport } from "../error-reports";
 
 export interface LiveWorkerEntry {
@@ -18,7 +18,7 @@ export interface LiveWorkerEntry {
   role: Role;
   /** A link that opens the app on this LiveWorker, for people who hold a role. */
   url?: string;
-  /** The app's home file on its host (appos-examples/gallery/docs/01-spec/01-app-files.md, "Home files"). */
+  /** The app's home file on its host (apps/examples/gallery/docs/01-spec/01-app-files.md, "Home files"). */
   home?: true;
   /** Its storage in bytes, when its host measures it (the appOS cloud does). */
   size?: number;
@@ -40,7 +40,7 @@ export interface LiveWorkerEntry {
 
 /**
  * The app a host's file belongs to, so a shell without it can show the file
- * and get the app (appos-examples/gallery/docs/01-spec/01-app-files.md, "Files from other devices").
+ * and get the app (apps/examples/gallery/docs/01-spec/01-app-files.md, "Files from other devices").
  */
 export interface AppRef {
   did: string;
@@ -89,12 +89,22 @@ export interface LiveWorkerHost {
   readonly id: string;
   /** It says it's always on (`appos_always_on` in its sign-in metadata): a server, not a computer that sleeps. */
   readonly alwaysOn?: boolean;
-  /** `home`: the user's home file of this app there, made the first time (POST /actors/<Class>?home). */
-  create(app: HostedApp, name: string, opts?: { home?: boolean }): Promise<{ id: string }>;
+  /** It's on the person's own network (`appos_local_network` in its sign-in metadata). */
+  readonly localNetwork?: boolean;
+  /**
+   * `home`: the user's home file of this app there, made the first time (POST /actors/<Class>?home). "if-free" (New):
+   * a new file always, the home file only while there is none.
+   */
+  create(app: HostedApp, name: string, opts?: { home?: boolean | "if-free" }): Promise<{ id: string }>;
   list(app: HostedApp): Promise<LiveWorkerEntry[]>;
   /** The user's LiveWorkers there of every app, each with its app (GET /files). */
   files(): Promise<HostFile[]>;
   fetch(app: HostedApp, ref: LiveWorkerRef, req: LiveWorkerHostRequest): Promise<Response>;
+  /**
+   * The build the app's own calls to this host name (backend.fetch(): x-appos-client-hash). `again`: the host said it
+   * lacks it, so it goes up first.
+   */
+  holdBuild?(app: HostedApp, again: boolean): Promise<string>;
   /** Files errors in the app's pages (POST /error-reports, src/lib/error-reports.ts), as a keepalive request within the page's budget. */
   errorReports?(app: HostedApp, reports: ErrorReport[]): Promise<void>;
   /** Readies what the next `batches` errorReports need ahead (a signed proof each), so a page that's closing can send them all at once. */
@@ -113,6 +123,9 @@ export function registerLiveWorkerHost(host: LiveWorkerHost): () => void {
   };
 }
 
+/** The registered host of that name, if any. */
+export const liveWorkerHost = (id: string): LiveWorkerHost | undefined => hosts.get(id);
+
 export function liveWorkerHosts(): LiveWorkerHost[] {
   return [...hosts.values()];
 }
@@ -124,6 +137,18 @@ export function liveWorkerHosts(): LiveWorkerHost[] {
  */
 export function isServerHost(host: string): boolean {
   return host === CLOUD || hosts.get(host)?.alwaysOn === true;
+}
+
+/**
+ * Whether an app opened on a file of `host` gets the local network delegated to its frame (AppView): only a host the
+ * person connected in this shell (a saved host, registered here) whose sign-in metadata says it is on their own network
+ * (appos_local_network), so the app's own calls reach it (appos.dbat). Never from the file's id alone: anyone can name
+ * any host in a link (`localhost-Board-x`). Chrome keys the grant on the shell's origin, not the host: such an app can
+ * reach anything on the person's network that the shell may, so no other app gets it this way.
+ */
+export function onLocalNetwork(host: string | undefined): boolean {
+  if (!host || host === CLOUD) return false;
+  return hosts.get(host)?.localNetwork === true;
 }
 
 /** Where new LiveWorkers go now: "cloud" or a registered host's id. */
@@ -210,7 +235,8 @@ export async function routeLiveWorker(app: HostedApp, req: LiveWorkerHostRequest
  * A new LiveWorker of class `name` on the user's default host (or the one the user
  * picked in the shell's New); the app has no say.
  * `home` (the shell only, never an app's own create): the user's home file of
- * this app there, the one that exists or a new one.
+ * this app there, the one that exists or a new one. "if-free" (New): a new file
+ * always, the home file only while there is none.
  */
 export async function createLiveWorker(
   app: HostedApp,
@@ -223,9 +249,8 @@ export async function createLiveWorker(
     signal,
     title,
     folder,
-  }: { home?: boolean; host?: string; headers?: Headers; signal?: AbortSignal; title?: string; folder?: string } = {},
+  }: { home?: boolean | "if-free"; host?: string; headers?: Headers; signal?: AbortSignal; title?: string; folder?: string } = {},
 ): Promise<Response> {
-  const mark = home ? { home: true as const } : {};
   // `host`: one the user picked (the shell's New); else the default.
   const host = hosts.get(on ?? defaultHost);
   if (on && on !== CLOUD && !host) return json({ error: "no-host", message: `${on} isn't one of your hosts.` }, 503);
@@ -241,14 +266,14 @@ export async function createLiveWorker(
         ? json({ error: code, message }, status)
         : json({ error: "no-host", message: `${host.id} didn't answer: ${message}` }, 503);
     }
-    return json({ id, name, role: "owner", host: host.id, ...mark, url: await cloud.link(id) }, 201);
+    return json({ id, name, role: "owner", host: host.id, ...(home === true && { home: true }), url: await cloud.link(id) }, 201);
   }
   // ?name=: what the new file is called (the name the user gave in New, else the app's; then " (2)", …), and
   // ?folder=: where in their files (the cloud's Drive; the top when absent).
   const label = title ?? app.name;
-  const q = [home ? "home" : "", label ? `name=${encodeURIComponent(label)}` : "", folder ? `folder=${encodeURIComponent(folder)}` : ""].filter(Boolean).join("&");
+  const q = [home === "if-free" ? "home=if-free" : home ? "home" : "", label ? `name=${encodeURIComponent(label)}` : "", folder ? `folder=${encodeURIComponent(folder)}` : ""].filter(Boolean).join("&");
   const res = await cloud.fetch(`/actors/${name}${q ? `?${q}` : ""}`, { method: "POST", headers, signal });
   if (!res.ok) return res;
-  const made = (await res.json()) as { id: string; name: string; role: Role };
-  return json({ ...made, host: CLOUD, ...mark, url: await cloud.link(made.id) }, res.status);
+  const made = (await res.json()) as { id: string; name: string; role: Role; home?: true };
+  return json({ ...made, host: CLOUD, url: await cloud.link(made.id) }, res.status);
 }

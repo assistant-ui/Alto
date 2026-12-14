@@ -275,9 +275,10 @@ export function pinsByScene(scenes: Scene[], pins: PinState[]): { scene: Scene; 
 /** A new pin's id: the source dedupes on it, so a retry is harmless. */
 export const newPinId = () => `lbx_${Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("")}`;
 
-/** A point on a frame's box on screen, in the frame's own pixels. */
+/** A point on a frame's box on screen, in the frame's own pixels: the pixel it falls in, so always one of the page's. */
 export function framePoint(box: { left: number; top: number; width: number; height: number }, frame: { width: number; height: number }, clientX: number, clientY: number) {
-  return { x: Math.round(((clientX - box.left) / box.width) * frame.width), y: Math.round(((clientY - box.top) / box.height) * frame.height) };
+  const pixel = (at: number, size: number) => Math.min(size - 1, Math.max(0, Math.floor(at * size)));
+  return { x: pixel((clientX - box.left) / box.width, frame.width), y: pixel((clientY - box.top) / box.height, frame.height) };
 }
 
 /** A source URL as typed: http(s) only, ending in "/" (a lightbox.json URL means its folder). */

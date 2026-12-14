@@ -8,7 +8,7 @@
 // The bytes don't go through Statewire: the CLI appends them, and the page reads them, through the LiveWorker's own
 // routes (index.ts).
 import { resource } from "@assistant-ui/tap";
-import { statewireFile } from "appos-statewire/server";
+import { statewireFile, type Sql as FileSql } from "appos-statewire/server";
 import { useStatewireCommands, useStatewireState } from "statewire/host";
 import { useEffect } from "react";
 import { useMcpServer } from "statewire/mcp";
@@ -24,6 +24,8 @@ interface TracelakeFile {
 }
 
 const same = (a: Session, b: Session) => a.machine === b.machine && a.agent === b.agent && a.session === b.session;
+/** A session's last activity as a time, for ordering: rows written before times were stored in UTC may use offsets. */
+const lastTime = (s: Session) => (s.last === undefined ? -Infinity : Date.parse(s.last) || -Infinity);
 
 const TracelakeHost = resource((file: TracelakeFile) => {
   const [state] = useStatewireState<State>(() => ({ sessions: file.store.sessions(), ...file.store.usage() }));
@@ -32,7 +34,7 @@ const TracelakeHost = resource((file: TracelakeFile) => {
       file.store.listen((s) => {
         const i = state.sessions.findIndex((x) => same(x, s));
         if (i >= 0) state.sessions.splice(i, 1);
-        const at = state.sessions.findIndex((x) => (x.last ?? "") <= (s.last ?? ""));
+        const at = state.sessions.findIndex((x) => lastTime(x) <= lastTime(s));
         state.sessions.splice(at === -1 ? state.sessions.length : at, 0, s);
         const usage = file.store.usage();
         state.stored = usage.stored;
@@ -65,4 +67,4 @@ const TracelakeHost = resource((file: TracelakeFile) => {
  * The file's Statewire host as one fetch handler (appos-statewire's statewireFile): its state for the page at /sw, and
  * its MCP server for onMcp's request. Built once per LiveWorker, on its first request; `env` is the LiveWorker's.
  */
-export const tracelakeHost = (file: TracelakeFile, env: unknown): ((request: Request) => Promise<Response>) => statewireFile(() => TracelakeHost(file), env);
+export const tracelakeHost = (file: TracelakeFile, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => TracelakeHost(file), env, sql);

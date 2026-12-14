@@ -12,7 +12,7 @@ from elsewhere while the Mac is down: `node scripts/deploy.mjs build|sign|deploy
 - Two users, so build code can't reach a secret: `builder` (uid 1001) installs and builds, with no secret, in a tree,
   pnpm store and home of its own; `node` signs and deploys from its own checkout of the same commit, with its own
   install, and only the build's output (the dashboard's and sandbox's `dist`, the packed CLI) copied in by root, plain
-  files only. Neither can read or write the other's, and every process of builder's is ended before the copy, so
+  files only (`ARTIFACTS` in `runner.mjs`: the dashboard's, the sandbox's and the examples gallery's). Neither can read or write the other's, and every process of builder's is ended before the copy, so
   nothing the build starts outlives it: the build can't change what runs with a secret, nor read it.
 - The pre-push path, for a push from this Mac: appOS's pre-push hook (`scripts/pre-push.sh`, shared by every
   worktree of the clone) POSTs the commit to `/prepush` as the push starts. Nothing of it is fetched until GitHub's main is
@@ -35,7 +35,7 @@ from elsewhere while the Mac is down: `node scripts/deploy.mjs build|sign|deploy
 | ----------------------- | ------------------------------------ | -------------------------------------------------- |
 | `deploy_key`            | `APPOS_DEPLOY_RUNNER_DEPLOY_KEY`     | read-only SSH deploy key of assistant-ui/appOS     |
 | `webhook_secret`        | `APPOS_DEPLOY_RUNNER_WEBHOOK_SECRET` | the push webhook's secret                          |
-| `cloudflare_api_token`  | `APPOS_DEPLOY_CLOUDFLARE_TOKEN`      | deploys appos, appos-cloud and appos-sandbox       |
+| `cloudflare_api_token`  | `APPOS_DEPLOY_CLOUDFLARE_TOKEN`      | deploys appOS's Workers and appos-examples         |
 | `appos_cli_release_key` | `APPOS_CLI_RELEASE_KEY`              | signs the CLI's release                            |
 | `github_app_id`         | `HARVEST_APP_ID`                     | the assistant-ui-harvest GitHub App's id           |
 | `github_app_key`        | `HARVEST_APP_PRIVATE_KEY`            | its private key: posts each deploy's check run     |

@@ -2,7 +2,7 @@
 // (apps/baseline/backend/src/index.ts):
 //
 //   #host?: (request: Request) => Promise<Response>;
-//   #serve(request) { return (this.#host ??= statewireFile(() => NotesHost(this), this.env))(request); }
+//   #serve(request) { return (this.#host ??= statewireFile(() => NotesHost(this), this.env, this.ctx.storage.sql))(request); }
 //   onMcp(request) { return this.#serve(request); }    // agents: the file's address + /mcp
 //   fetch(request) { return this.#serve(request); }    // the page: /sw, Statewire's stream and frames; else 404
 //
@@ -88,11 +88,12 @@ const AT = "/file/this";
  * The file's Statewire host as one fetch handler: its state for the page at /sw/stream and /sw/frames (Statewire over
  * HTTP, cloudTransport), and its MCP server (useMcpServer) at /mcp, which is onMcp's request; any other path is 404.
  * Who calls is the person the platform verified (appOSStatewireOptions: `this.caller.auth` is their id, `this.caller.claims` AppOSClaims), and a page's
- * attach comes only from the shell's origins. Build it once per LiveWorker, on its first request (env.appos is ready
- * then).
+ * attach comes only from the shell's origins. A command a page sends again after a restart never runs twice (fileClients,
+ * in `sql`, the LiveWorker's SQLite). Build it once per LiveWorker, on its first request (env.appos is ready then).
  */
-export function statewireFile(host: () => ReturnType<StatewireHost.Config["hosts"][string]>, env: unknown): (request: Request) => Promise<Response> {
-  const handler = statewire({ hosts: { "/file": () => host() }, ...appOSStatewireOptions(env) });
+export function statewireFile(host: () => ReturnType<StatewireHost.Config["hosts"][string]>, env: unknown, sql: Sql): (request: Request) => Promise<Response> {
+  const clients = fileClients(sql);
+  const handler = statewire({ hosts: { "/file": () => host() }, clients: () => clients, clientIdleMs: CLIENT_IDLE_MS, ...appOSStatewireOptions(env) });
   return async (request) => {
     const url = new URL(request.url);
     const sub = url.pathname === "/mcp" ? "/mcp" : url.pathname.startsWith("/sw/") ? url.pathname.slice("/sw".length) : undefined;
@@ -101,9 +102,37 @@ export function statewireFile(host: () => ReturnType<StatewireHost.Config["hosts
   };
 }
 
-/** The part of a LiveWorker's SQLite (ctx.storage.sql) that fileEvents uses. */
+/** The part of a LiveWorker's SQLite (ctx.storage.sql) that statewireFile and fileEvents use. */
 export interface Sql {
   exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[] };
+}
+
+/** How long the file remembers a page that sent it nothing: a retry after that starts over (statewire's lost session). */
+const CLIENT_IDLE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Statewire's client store, in the file's SQLite: each page's (client id's) last admitted command number per lane, so a
+ * command the page sends again after the LiveWorker restarted (its result was lost) answers `expired` instead of running
+ * twice. The save is synchronous and statewire runs the command right after it, in the same turn, so the LiveWorker's
+ * implicit transaction keeps the number and the command's own writes together: neither is kept without the other. Rows
+ * idle past CLIENT_IDLE_MS are pruned.
+ */
+function fileClients(sql: Sql): NonNullable<StatewireHost.Options["clients"]> {
+  const all = (query: string, ...bindings: unknown[]) => sql.exec(query, ...bindings).toArray();
+  all("CREATE TABLE IF NOT EXISTS statewire_clients (id TEXT PRIMARY KEY, touched INTEGER NOT NULL, lanes TEXT NOT NULL, principal TEXT)");
+  return {
+    load: (id) => {
+      const [r] = all("SELECT touched, lanes, principal FROM statewire_clients WHERE id = ?", id);
+      if (!r) return null;
+      return { id, touched: Number(r.touched), lanes: JSON.parse(String(r.lanes)) as Record<string, number>, principal: r.principal === null ? undefined : String(r.principal) };
+    },
+    save: (records) => {
+      for (const r of records) {
+        all("INSERT OR REPLACE INTO statewire_clients (id, touched, lanes, principal) VALUES (?, ?, ?, ?)", r.id, r.touched, JSON.stringify(r.lanes), r.principal ?? null);
+      }
+    },
+    prune: (before) => void all("DELETE FROM statewire_clients WHERE touched < ?", before),
+  };
 }
 
 /** How many occurrences of each event statewire's MCP server keeps; an event written while it isn't up keeps as many. */

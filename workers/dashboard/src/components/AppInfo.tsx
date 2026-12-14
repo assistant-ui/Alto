@@ -13,7 +13,7 @@ import { runsOn } from "../lib/origins";
 import { releaseLabel } from "../lib/swbn/release";
 import { GrantList, useGrants } from "../pages/Settings";
 import type { UpdateMode } from "../lib/swbn/updates";
-import type { FramePermission } from "../lib/swbn/manifest";
+import { heritageLine, type FramePermission } from "../lib/swbn/manifest";
 import {
   channelOptions,
   checkForUpdate,
@@ -86,6 +86,7 @@ export function AppInfo({ app, onClose, files }: { app: AppSummary; onClose: () 
   const origin = sandboxOrigin(runsOn(app));
   const publisher = publisherLabel(app);
   const identity = app.sandbox?.identity;
+  const heritage = heritageLine(app.heritage ?? app.manifest?.heritage);
   return (
     <dialog {...sheet} className="app-info" aria-labelledby="app-info-title">
       <div className="app-info-head">
@@ -93,6 +94,8 @@ export function AppInfo({ app, onClose, files }: { app: AppSummary; onClose: () 
         <div>
           <h2 id="app-info-title">{app.name}</h2>
           <p className={`app-publisher${publisher.verified ? " verified" : ""}`}>{publisher.text}</p>
+          {/* A fork's credit (appos.heritage): what its own manifest says, so never with a check mark. */}
+          {heritage && <p className="app-publisher" data-heritage>{heritage}</p>}
         </div>
       </div>
       {publisher.unsigned && (

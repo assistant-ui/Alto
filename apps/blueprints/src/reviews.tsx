@@ -4,9 +4,9 @@
 //             diff. Compare: Simon agrees or disagrees with each verdict (a one-line note), and adds hunches it missed.
 // He still reviews the change himself; this page is where his hunches meet the agent's. Quiet like the rest: one tap
 // records an answer, nothing moves on its own.
-import { Button, cn, Input } from "appos-ui";
+import { Button, cn, Input, Select } from "appos-ui";
 import { LineCounts } from "appos-ui/diff";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Answer, Evidence, Hunch, Miss, PrincipleTrust, Review, ReviewSummary, Trust } from "../backend/src/reviews";
 import { inline } from "./markdown";
 import { call, Colophon, errorText, Header, Lede, Link, plural, post, Quiet, Row, Screen, Section, Tag, Time } from "./page";
@@ -182,17 +182,32 @@ const ACTIONS = "flex flex-wrap items-center gap-2";
 /** /r/<id>: Verify, then Compare. */
 export function ReviewScreen({ data }: { data: ReviewData }) {
   const [shown, setShown] = useState(data.shown);
-  useEffect(() => setShown(data.shown), [data]);
-  /** The hunch whose note field is open, and what's typed in it. */
-  const [noting, setNoting] = useState<{ hunch: string; text: string }>();
+  /** Which read of the review is the newest: one that answers after a newer one (or the page's) never has the last word. */
+  const reads = useRef(0);
+  useEffect(() => {
+    reads.current++;
+    setShown(data.shown);
+  }, [data]);
+  const readAgain = async () => {
+    const n = ++reads.current;
+    const fresh = await call<Shown>(`/reviews/${data.shown.review.id}`);
+    if (n === reads.current) setShown((old) => ({ ...old, ...fresh }));
+  };
+  /** The hunch whose note field is open, the answer it goes with (the one just sent, before the review reads it back), and what's typed in it. */
+  const [noting, setNoting] = useState<{ hunch: string; agree: boolean; text: string }>();
   /** The hunch whose answer is on its way (its buttons show it, nothing spins). */
   const [sending, setSending] = useState<string>();
   const [problem, setProblem] = useState<{ hunch: string; text: string }>();
   const [missText, setMissText] = useState("");
   const [missPrinciple, setMissPrinciple] = useState("");
   const [missBusy, setMissBusy] = useState(false);
+  /** What the missed-hunch field holds now: an add that answers clears only the words it sent. */
+  const missNow = useRef({ text: missText, principle: missPrinciple });
+  missNow.current = { text: missText, principle: missPrinciple };
   const [missProblem, setMissProblem] = useState<string>();
   const { review: r, answers, misses, principles } = shown;
+  /** The principle picked, while the menu still offers it: one renamed or gone meanwhile reads and sends as none. */
+  const picked = principles.includes(missPrinciple) ? missPrinciple : "";
   const id = r.id;
   const s = r.subject;
 
@@ -205,9 +220,11 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
       const keep = note ?? (said?.agree === agree ? said.note : undefined);
       await post(`/reviews/${id}/answer`, { hunch: h.id, agree, ...(keep && { note: keep }) });
       setSending(undefined);
-      setNoting(note === undefined && !agree ? { hunch: h.id, text: said?.note ?? "" } : undefined);
-      const fresh = await call<Shown>(`/reviews/${id}`);
-      setShown((old) => ({ ...old, ...fresh }));
+      // A disagreement opens its note field; a saved note closes it, unless more was typed meanwhile (kept, not lost).
+      setNoting((now) =>
+        note === undefined ? (!agree ? { hunch: h.id, agree, text: said?.note ?? "" } : now?.hunch === h.id ? undefined : now) : now?.hunch === h.id && now.text.trim() === note ? undefined : now,
+      );
+      await readAgain();
     } catch (e) {
       setSending(undefined);
       setProblem({ hunch: h.id, text: errorText(e) });
@@ -215,15 +232,17 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
   }
 
   async function addMiss() {
-    if (missBusy || !missText.trim()) return;
+    const text = missText.trim();
+    if (missBusy || !text) return;
     setMissBusy(true);
     setMissProblem(undefined);
     try {
-      await post(`/reviews/${id}/miss`, { text: missText.trim(), ...(missPrinciple && { principle: missPrinciple }) });
-      setMissText("");
-      setMissPrinciple("");
-      const fresh = await call<Shown>(`/reviews/${id}`);
-      setShown((old) => ({ ...old, ...fresh }));
+      await post(`/reviews/${id}/miss`, { text, ...(picked && { principle: picked }) });
+      if (missNow.current.text.trim() === text) {
+        setMissText("");
+        setMissPrinciple("");
+      }
+      await readAgain();
     } catch (e) {
       setMissProblem(errorText(e));
     }
@@ -237,13 +256,13 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
 
   function noteField(h: Hunch, said: Answer | undefined) {
     const field = noting!;
-    const label = said?.agree === false ? "Why? One line, optional." : "A note, one line.";
+    const label = field.agree === false ? "Why? One line, optional." : "A note, one line.";
     return (
       <form
         className="flex flex-col gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          if (said) void answer(h, said.agree, said, field.text.trim());
+          void answer(h, field.agree, said, field.text.trim());
         }}
       >
         <Input
@@ -258,7 +277,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
           onKeyDown={(e) => e.key === "Escape" && setNoting(undefined)}
         />
         <div className={ACTIONS}>
-          <Button type="submit" disabled={sending === h.id}>
+          <Button type="submit" disabled={!!sending}>
             Save note
           </Button>
           <Button type="button" variant="ghost" className="text-muted-foreground" onClick={() => setNoting(undefined)}>
@@ -276,7 +295,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
       <Button
         variant="outline"
         aria-pressed={said?.agree === agree}
-        disabled={busy}
+        disabled={!!sending}
         className={agree ? "aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground" : "aria-pressed:border-transparent aria-pressed:bg-destructive/10 aria-pressed:text-destructive dark:aria-pressed:bg-destructive/20"}
         onClick={() => void answer(h, agree, said)}
       >
@@ -289,7 +308,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
           {button(true)}
           {button(false)}
           {said && !open && (
-            <Button variant="ghost" className="text-muted-foreground" onClick={() => setNoting({ hunch: h.id, text: said.note ?? "" })}>
+            <Button variant="ghost" className="text-muted-foreground" onClick={() => setNoting({ hunch: h.id, agree: said.agree, text: said.note ?? "" })}>
               {said.note ? "Edit note" : "Add a note"}
             </Button>
           )}
@@ -430,19 +449,14 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
         >
           <Input aria-label="A hunch you had that it missed" placeholder="A hunch you had that it missed" maxLength={300} enterKeyHint="done" value={missText} className="h-control-lg" onChange={(e) => setMissText(e.target.value)} />
           <div className="flex gap-2">
-            <select
-              aria-label="Its principle"
-              value={missPrinciple}
-              onChange={(e) => setMissPrinciple(e.target.value)}
-              className="h-control-lg min-w-0 flex-1 rounded-lg border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
-            >
+            <Select aria-label="Its principle" value={picked} onChange={(e) => setMissPrinciple(e.target.value)} className="h-control-lg flex-1">
               <option value="">No principle</option>
               {principles.map((q) => (
                 <option key={q} value={q}>
                   {q}
                 </option>
               ))}
-            </select>
+            </Select>
             <Button type="submit" size="lg" disabled={missBusy || !missText.trim()}>
               {missBusy ? "Adding" : "Add"}
             </Button>

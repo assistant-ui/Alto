@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/stream.ts at 6e42cc1824cf0e04aec01c5f7c26a83da4c3179c: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/stream.ts at 69acaad0e8585a29173394fb6de4ea4663cbdc20: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * `board stream`: the events lane of every attached board as lines an agent follows. The board plugin's monitor runs it
  * for the whole of a Claude Code session (`board codex` for a Codex one); an agent starts one itself only as `board connect` says (its Monitor on `board stream --for 29m`, connect.ts).
@@ -421,7 +421,15 @@ export async function stream(
                   saidDown = false;
                   write(JSON.stringify({ kind: "back", board: board.prefix, text: `${board.prefix}: connected to this board's events again.` }));
                 }
-                if (from === "now") from = start.seq;
+                // A first watch starts at the head: kept as its position at once, so the next one resumes there even
+                // when nothing came in this one (a quiet lane saved nothing, and the next began at its own head).
+                if (from === "now") {
+                  from = start.seq;
+                  if (!options.json) {
+                    reached.set(board.prefix, { seq: start.seq, key });
+                    timer ??= setTimeout(flush, DEBOUNCE_MS);
+                  }
+                }
                 if (!announced && (options.starts ?? options.json)) write(JSON.stringify({ kind: "start", board: board.prefix, seq: start.seq, head: start.head }));
                 announced = true;
                 if (ask) {

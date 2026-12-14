@@ -56,16 +56,13 @@ export function outlineFromBlocks(blocks: readonly OutlineBlock[], options: Outl
     if (options.sections && !options.sections.has(root.id)) continue;
     const parent = section(root, block.at ?? 0, top);
     const target = block.parent ? section(block.subject, block.at ?? 0, parent.children) : parent;
-    // A sub-bullet whose point was left out reads as a bullet of its own.
+    // A sub-bullet whose point was left out reads as a bullet of its own, as do its siblings.
     let kept = false;
     for (const point of block.points) {
       const skip = (point.state === "discarded" && !options.includeDropped) || (options.points && !options.points.has(point.key));
-      if (skip) {
-        if (!point.sub) kept = false;
-        continue;
-      }
+      if (!point.sub) kept = !skip;
+      if (skip) continue;
       target.points.push({ text: point.text.trim(), sub: !!point.sub && kept, ...(point.state ? { state: point.state } : {}) });
-      kept = true;
     }
   }
   const prune = (list: OutlineSection[]): OutlineSection[] =>

@@ -47,7 +47,7 @@
 // running when it stopped fails at its next claim, and its next start removes that run's folders, sign-in and container
 // (sweep).
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -80,6 +80,8 @@ const SNAPSHOT_MS = 25_000;
 const SNAPSHOT_GAP_MS = 5_000;
 /** A batch of files under the cloud's 1 MB request cap. */
 const BATCH_BYTES = 700 * 1024;
+/** One piece of a trace file, in UTF-8 bytes as JSON: a batch of one stays under the cap. */
+const TRACE_PIECE_BYTES = 600 * 1024;
 /**
  * How long one wait for `queued` holds its stream before the runner claims again anyway: a stream can outlive the
  * file's instance it was opened on (a host replacing it for a new build or a release keeps it running on the old one
@@ -143,6 +145,9 @@ export class Bakeoff {
         const at = (params as { cursor?: unknown } | undefined)?.cursor;
         if (typeof at === "string") next = at;
         if (method === "notifications/events/event" || method === "notifications/events/error") resolve();
+        // A first stream (no cursor) starts at the file's head: a run queued between the claim and now is behind it, so
+        // the runner claims once more from here.
+        if (method === "notifications/events/active" && cursor === undefined && typeof at === "string") resolve();
       };
     });
     const timer = setTimeout(() => stop.abort(), ms);
@@ -183,18 +188,20 @@ export type Sent = Omit<Entry, "at">;
 /**
  * Sends entries to a running run's log (with the model the agent said it runs on, if any). A batch the file refuses is
  * split in halves until each refused entry is alone, so one entry it won't take doesn't lose the rest. Answers how
- * many it refused and the file's reason; any other failure throws, with the entries not yet sent.
+ * many it refused and the file's reason; any other failure throws, with the entries not yet sent. Resending is
+ * output()'s: it sends a chunk that failed so again with the same ticket, which the file takes as the same call.
  */
-async function sendLog(file: Pick<Bakeoff, "call">, id: number, entries: Sent[], model?: string): Promise<{ refused: number; why?: string }> {
+async function sendLog(file: Pick<Bakeoff, "call">, id: number, entries: Sent[], ticket: string, model?: string): Promise<{ refused: number; why?: string }> {
   try {
-    await file.call("log", { id, entries, ...(model && { model }) });
+    await file.call("log", { id, entries, ...(model && { model }), ticket });
     return { refused: 0 };
   } catch (error) {
     if (!(error instanceof Refused)) throw error;
     if (entries.length <= 1) return { refused: entries.length, why: error.message };
     const half = Math.ceil(entries.length / 2);
-    const first = await sendLog(file, id, entries.slice(0, half), model);
-    const second = await sendLog(file, id, entries.slice(half), first.refused === half ? model : undefined);
+    // The halves' tickets follow from the whole's, so sent again they are the same calls.
+    const first = await sendLog(file, id, entries.slice(0, half), `${ticket}a`, model);
+    const second = await sendLog(file, id, entries.slice(half), `${ticket}b`, first.refused === half ? model : undefined);
     return { refused: first.refused + second.refused, ...((first.why ?? second.why) !== undefined && { why: first.why ?? second.why }) };
   }
 }
@@ -399,7 +406,7 @@ type Traced = Record<string, [number, string, number]>;
 export interface Built {
   files: File[];
   removed: string[];
-  tree: Record<string, [string, number]>;
+  tree: Record<string, [string, number, string?]>;
   commits: Commit[];
   more: number;
   trace: TraceRead[];
@@ -411,7 +418,7 @@ export interface Built {
  */
 export const readBuilt = (dir: string, traceDir: string | undefined, tree: Built["tree"], traced: Traced, final: boolean, start = false) =>
   dockerAsync(
-    ["run", "--rm", "-i", "--network", "none", "--user", "node", "-v", `${dir}:/work`, ...(traceDir ? ["-v", `${traceDir}:/trace:ro`] : []), "-w", "/work", IMAGE, "node", "--input-type=module", "-e", collect, JSON.stringify({ files: LIMITS.files, fileText: LIMITS.fileText, runText: LIMITS.runText, traceText: LIMITS.trace, final, start })],
+    ["run", "--rm", "-i", "--network", "none", "--user", "node", "-v", `${dir}:/work`, ...(traceDir ? ["-v", `${traceDir}:/trace:ro`] : []), "-w", "/work", IMAGE, "node", "--input-type=module", "-e", collect, JSON.stringify({ files: LIMITS.files, fileText: LIMITS.fileText, fileBytes: BATCH_BYTES - 64 * 1024, runText: LIMITS.runText, traceText: LIMITS.trace, final, start })],
     JSON.stringify({ tree, trace: Object.fromEntries(Object.entries(traced).map(([path, [bytes, hash]]) => [path, [bytes, hash]])) }),
   ).then((out) => JSON.parse(out) as Built);
 
@@ -431,7 +438,7 @@ async function sendTrace(file: Pick<Bakeoff, "call">, id: number, reads: TraceRe
     }
     const text = redact(r.text);
     const at = r.from === 0 ? 0 : (traced[r.path]?.[2] ?? 0);
-    for (let i = 0; i < text.length || i === 0; i += LIMITS.traceChunk) parts.push({ path: r.path, at: at + i, text: text.slice(i, i + LIMITS.traceChunk) });
+    for (const [i, piece] of pieces(text)) parts.push({ path: r.path, at: at + i, text: piece });
     ends.set(parts.length - 1, () => void (traced[r.path] = [r.to, r.hash, at + text.length]));
   }
   let sent = 0;
@@ -452,51 +459,75 @@ export function output(file: Pick<Bakeoff, "call">, id: number, redact: (text: s
   const pending: Sent[] = [];
   let model: string | undefined;
   let sent = 0;
+  /** A chunk whose send failed without an answer, with its ticket: sent first at the next flush, as the same call. */
+  let unsure: { chunk: Sent[]; ticket: string } | undefined;
   let sending = Promise.resolve();
   const flush = () =>
     (sending = sending.then(async () => {
-      const batch = pending.splice(0).slice(0, Math.max(0, LIMITS.entries - sent)).map((e) => ({ ...e, text: cut(redact(e.text), LIMITS.entry) }));
+      const batch = pending.splice(0).slice(0, Math.max(0, LIMITS.entries - sent - (unsure?.chunk.length ?? 0))).map((e) => ({ ...e, text: cut(redact(e.text), LIMITS.entry) }));
+      const chunks: { chunk: Sent[]; ticket: string }[] = unsure ? [unsure] : [];
+      unsure = undefined;
+      for (let i = 0; i < batch.length; i += 100) chunks.push({ chunk: batch.slice(i, i + 100), ticket: randomUUID() });
       let lost = 0;
       let why: string | undefined;
-      for (let i = 0; i < batch.length; i += 100) {
-        const chunk = batch.slice(i, i + 100);
+      for (const [n, { chunk, ticket }] of chunks.entries()) {
         try {
-          const result = await sendLog(file, id, chunk, model && cut(model, 100));
+          const result = await sendLog(file, id, chunk, ticket, model && cut(model, 100));
           if (result.refused < chunk.length) model = undefined;
           sent += chunk.length - result.refused;
           lost += result.refused;
           why ??= result.why;
         } catch (e) {
-          pending.unshift(...batch.slice(i));
+          unsure = chunks[n];
+          pending.unshift(...chunks.slice(n + 1).flatMap((c) => c.chunk));
           say(`Run ${id}: couldn't send output, again at the next send: ${e instanceof Error ? e.message : String(e)}`);
           break;
         }
       }
       if (lost) {
         say(`Run ${id}: the file refused ${lost} entries of output: ${why}`);
-        await file.call("log", { id, entries: [{ kind: "note", text: cut(redact(`${lost} ${lost === 1 ? "entry" : "entries"} of the agent's output didn't reach this run: the file refused ${lost === 1 ? "it" : "them"} (${why}).`), LIMITS.entry) }] }).catch(() => {});
+        await file.call("log", { id, entries: [{ kind: "note", text: cut(redact(`${lost} ${lost === 1 ? "entry" : "entries"} of the agent's output didn't reach this run: the file refused ${lost === 1 ? "it" : "them"} (${why}).`), LIMITS.entry) }], ticket: randomUUID() }).catch(() => {});
       }
     }).catch((e: unknown) => void say(`Run ${id}: couldn't send output: ${e instanceof Error ? e.message : String(e)}`)));
   return { pending, flush, model: (said: string) => void (model = said) };
 }
 
-/** Sends files that changed in batches under the request cap (`redact` applied to each text), and the paths that went with the first. */
+/**
+ * Sends the paths gone, then the files that changed (`redact` applied to each text), each in batches under the request
+ * cap: the removals first, so a long list of them never pushes a batch of files past it.
+ */
 export async function sendFiles(file: Pick<Bakeoff, "call">, id: number, files: File[], removed: string[], redact: (text: string) => string): Promise<void> {
-  let gone = removed.length ? removed : undefined;
-  const send = async (batch: File[]) => {
-    await file.call("add_files", { id, files: batch, ...(gone && { removed: gone }) });
-    gone = undefined;
-  };
-  await inBatches(files.map((f) => (f.text === undefined ? f : { ...f, text: redact(f.text) })), send);
-  if (gone) await send([]);
+  await inBatches(removed, (batch) => file.call("add_files", { id, files: [], removed: batch }));
+  await inBatches(
+    files.map((f) => (f.text === undefined ? f : { ...f, text: redact(f.text) })),
+    (batch) => file.call("add_files", { id, files: batch }),
+  );
 }
 
-/** Sends `items` in batches of whole items under BATCH_BYTES. */
+/**
+ * `text` cut into pieces of at most LIMITS.traceChunk characters and TRACE_PIECE_BYTES bytes as JSON (what the request
+ * cap counts), never inside a character: each with where it starts. An empty text is one empty piece.
+ */
+function pieces(text: string): [number, string][] {
+  const out: [number, string][] = [];
+  for (let i = 0; i < text.length || i === 0; ) {
+    let end = Math.min(text.length, i + LIMITS.traceChunk);
+    while (end > i + 1 && Buffer.byteLength(JSON.stringify(text.slice(i, end))) > TRACE_PIECE_BYTES) end = i + Math.ceil((end - i) / 2);
+    // Not between the halves of a surrogate pair.
+    if (end < text.length && end > i + 1 && /[\uD800-\uDBFF]/.test(text[end - 1]!)) end--;
+    out.push([i, text.slice(i, end)]);
+    if (end === text.length) break;
+    i = end;
+  }
+  return out;
+}
+
+/** Sends `items` in batches of whole items under BATCH_BYTES, counted as the request does: UTF-8 bytes of JSON. */
 async function inBatches<T>(items: readonly T[], send: (batch: T[]) => Promise<unknown>): Promise<void> {
   let batch: T[] = [];
   let bytes = 0;
   for (const item of items) {
-    const size = JSON.stringify(item).length;
+    const size = Buffer.byteLength(JSON.stringify(item));
     if (batch.length && bytes + size > BATCH_BYTES) {
       await send(batch);
       batch = [];
@@ -512,16 +543,38 @@ async function inBatches<T>(items: readonly T[], send: (batch: T[]) => Promise<u
  * Copies the ended runs of file `from` that file `to` lacks into it, each as it was there (the file's copy tool): the
  * run and its commits, its output, its files, its trace and its app's bundle (`appOf`), then end. Oldest first, so a
  * convert run's source is there before it. Queued and running runs stay behind, and craft runs: a copy carries none of
- * their steps, cards, checks or pictures. How a file's runs move to a file on another host (`bakeoff-runner copy`).
+ * their steps, cards, checks or pictures. A run `to` has partly (a copy that stopped: still copying) is copied again
+ * from the start. Run ids are kept, so a run whose id `to` has for another run (another file's history), or a convert
+ * run whose source is one, isn't copied: `conflicts`. How a file's runs move to a file on another host
+ * (`bakeoff-runner copy`).
  */
-async function copyRuns(from: Pick<Bakeoff, "call">, to: Pick<Bakeoff, "call">, appOf: (id: number) => Promise<Uint8Array>, tell: (line: string) => void = () => {}): Promise<{ copied: number[]; left: number[]; crafts: number[] }> {
+async function copyRuns(
+  from: Pick<Bakeoff, "call">,
+  to: Pick<Bakeoff, "call">,
+  appOf: (id: number) => Promise<Uint8Array>,
+  tell: (line: string) => void = () => {},
+): Promise<{ copied: number[]; left: number[]; crafts: number[]; conflicts: number[] }> {
   const { runs } = await from.call<{ runs: Run[] }>("list", {});
-  const have = new Set((await to.call<{ runs: Run[] }>("list", {})).runs.map((r) => r.id));
+  const have = new Map((await to.call<{ runs: Run[] }>("list", {})).runs.map((r) => [r.id, r]));
   const copied: number[] = [];
   const left: number[] = [];
   const crafts: number[] = [];
+  const conflicts: number[] = [];
+  // The same run as `to` has under its id: queued at the same moment, by the same agent, on the same prompt.
+  const same = (a: Run, b: Run) => a.created === b.created && a.agent === b.agent && a.prompt === b.prompt;
   for (const listed of [...runs].reverse()) {
-    if (have.has(listed.id)) continue;
+    const there = have.get(listed.id);
+    if (there && !same(there, listed)) {
+      conflicts.push(listed.id);
+      tell(`Run ${listed.id}: not copied, ${listed.id} there is another run.`);
+      continue;
+    }
+    if (listed.from !== undefined && conflicts.includes(listed.from)) {
+      conflicts.push(listed.id);
+      tell(`Run ${listed.id}: not copied, its source run ${listed.from} wasn't.`);
+      continue;
+    }
+    if (there && !there.copying) continue;
     if (listed.craft) {
       crafts.push(listed.id);
       continue;
@@ -545,7 +598,7 @@ async function copyRuns(from: Pick<Bakeoff, "call">, to: Pick<Bakeoff, "call">, 
     copied.push(run.id);
     tell(`Run ${run.id}: copied (${plural(log.length, "entry")}, ${plural(files.length, "file")}${run.app ? `, its app` : ""}).`);
   }
-  return { copied, left, crafts };
+  return { copied, left, crafts, conflicts };
 }
 
 /** The sandbox image, built from Dockerfile the first time this version of it is needed. */
@@ -590,7 +643,15 @@ async function runOne(file: Bakeoff, run: Run, token: string): Promise<void> {
   const traced: Traced = {};
   let untraced = false;
   const sendBuilt = async (built: Built) => {
-    await sendFiles(file, run.id, built.files, built.removed, redact);
+    try {
+      await sendFiles(file, run.id, built.files, built.removed, redact);
+    } catch (e) {
+      // Some batches may have reached the file: what this send touched is unknown there now (blob id ""), so the next
+      // collect sends each again, or removes it.
+      for (const f of built.files) tree[f.path] = ["", 0];
+      for (const path of built.removed) tree[path] = ["", 0];
+      throw e;
+    }
     tree = built.tree;
     if (untraced) return;
     try {
@@ -698,7 +759,7 @@ async function runOne(file: Bakeoff, run: Run, token: string): Promise<void> {
       await flush();
     }
     await sendBuilt(built);
-    if (pending.length) await flush();
+    await flush();
     if (kit && !failed) {
       // The app: packed and signed in a container of its own.
       try {
@@ -775,7 +836,7 @@ async function serve(file: Bakeoff, runner: string, token: string, agents: reado
   let cursor: string | undefined;
   for (;;) {
     try {
-      const { run } = await file.call<{ run: Run | null }>("claim", { runner, agents, kinds: ["build", "convert", "craft"] });
+      const { run } = await file.call<{ run: Run | null }>("claim", { runner, agents, kinds: ["build", "convert", "craft"], ticket: randomUUID() });
       if (run) {
         await (run.craft ? runCraft(file, run, token) : runOne(file, run, token));
         continue;
@@ -805,8 +866,10 @@ if (process.argv[2] === "copy") {
     if (!res.ok) throw new Error(`Run ${id}'s app didn't come (${res.status}).`);
     return new Uint8Array(await res.arrayBuffer());
   };
-  const { copied, left, crafts } = await copyRuns(fileAt(from), fileAt(to), appOf, say);
-  say(`Copied ${plural(copied.length, "run")}${left.length ? `; left ${left.join(", ")}, not ended` : ""}${crafts.length ? `; left craft runs ${crafts.join(", ")}, which a copy can't carry whole` : ""}.`);
+  const { copied, left, crafts, conflicts } = await copyRuns(fileAt(from), fileAt(to), appOf, say);
+  say(
+    `Copied ${plural(copied.length, "run")}${left.length ? `; left ${left.join(", ")}, not ended` : ""}${crafts.length ? `; left craft runs ${crafts.join(", ")}, which a copy can't carry whole` : ""}${conflicts.length ? `; left ${conflicts.join(", ")}, whose ids the other file has for its own runs` : ""}.`,
+  );
   process.exit(0);
 } else {
   const [link] = process.argv.slice(2);

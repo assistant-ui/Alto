@@ -1,4 +1,4 @@
-import { req } from "./db";
+import { committed, done, req } from "./db";
 import { normalizePath, packFiles } from "./pack";
 import { reactSource } from "./react-runtime";
 import { createSigningKey, deleteKey, signBuild } from "./signing";
@@ -180,7 +180,7 @@ export async function createDevApp(
     updatedAt: now,
     files: await templateFiles(clean, template),
   };
-  await req((await store("readwrite")).put(app));
+  await committed((await store("readwrite")).put(app));
   notify({ id: app.id, kind: "created" });
   return app;
 }
@@ -191,7 +191,62 @@ export async function listDevApps(): Promise<DevAppSummary[]> {
 }
 
 export async function getDevApp(id: string): Promise<DevApp | undefined> {
-  return req((await store("readonly")).get(id));
+  const app = (await req((await store("readonly")).get(id))) as DevApp | undefined;
+  if (!app) return undefined;
+  const next = rekeyed(app);
+  if (next !== app) await change(id, () => {});
+  return next;
+}
+
+/**
+ * Files saved before paths were URL-encoded (normalizePath, Dec 13) are keyed by their raw name ("/a b.html"): they
+ * move to the key a read or delete now looks for, written back once. A file saved since under the new key wins.
+ */
+function rekeyed(app: DevApp): DevApp {
+  const files: Record<string, string> = {};
+  let moved = false;
+  for (const [path, content] of Object.entries(app.files)) {
+    let p = path;
+    try {
+      p = normalizePath(path);
+    } catch {
+      // Not a path packFiles takes: kept as it was.
+    }
+    if (p !== path) moved = true;
+    if (p === path || !(p in app.files)) files[p] = content;
+  }
+  return moved ? { ...app, files } : app;
+}
+
+/**
+ * Reads the dev app and writes back what `edit` made of it, in one transaction: two writes at once (an agent's tools,
+ * another tab) each start from the other's result instead of the older record. Resolves once the write commits.
+ */
+async function change<T>(id: string, edit: (app: DevApp) => T): Promise<T> {
+  const tx = (await db()).transaction(STORE, "readwrite");
+  const s = tx.objectStore(STORE);
+  const committed = done(tx);
+  let result: T;
+  let failure: unknown;
+  const get = s.get(id);
+  get.onsuccess = () => {
+    try {
+      const found = get.result as DevApp | undefined;
+      if (!found) throw new Error(`No dev app with id ${id}`);
+      const app = rekeyed(found);
+      result = edit(app);
+      s.put(app);
+    } catch (e) {
+      failure = e;
+      tx.abort();
+    }
+  };
+  try {
+    await committed;
+  } catch (e) {
+    throw failure ?? e;
+  }
+  return result!;
 }
 
 async function mustGet(id: string): Promise<DevApp> {
@@ -200,21 +255,37 @@ async function mustGet(id: string): Promise<DevApp> {
   return app;
 }
 
-async function put(app: DevApp) {
-  await req((await store("readwrite")).put(app));
+function checkContent(content: string) {
+  if (typeof content !== "string") throw new Error("content must be a string");
+  if (content.length > MAX_FILE_CHARS) throw new Error("File too large (5 MB max)");
 }
 
 export async function writeFile(id: string, path: string, content: string) {
-  if (typeof content !== "string") throw new Error("content must be a string");
-  if (content.length > MAX_FILE_CHARS) throw new Error("File too large (5 MB max)");
+  checkContent(content);
   const p = normalizePath(path);
-  const app = await mustGet(id);
-  const created = !(p in app.files);
-  app.files = { ...app.files, [p]: content };
-  app.updatedAt = Date.now();
-  await put(app);
+  const created = await change(id, (app) => {
+    const created = !(p in app.files);
+    app.files = { ...app.files, [p]: content };
+    app.updatedAt = Date.now();
+    return created;
+  });
   notify({ id, path: p, kind: "file" });
   return { path: p, size: content.length, created };
+}
+
+/** Makes an empty file, leaving one already at that path as it is. The dev app as it is now, to show. */
+export async function createFile(id: string, path: string): Promise<{ path: string; app: DevApp }> {
+  const p = normalizePath(path);
+  let created = false;
+  const app = await change(id, (app) => {
+    if (p in app.files) return app;
+    created = true;
+    app.files = { ...app.files, [p]: "" };
+    app.updatedAt = Date.now();
+    return app;
+  });
+  if (created) notify({ id, path: p, kind: "file" });
+  return { path: p, app };
 }
 
 export async function readFile(id: string, path: string): Promise<string> {
@@ -233,12 +304,12 @@ export async function listFiles(id: string) {
 
 export async function deleteFile(id: string, path: string) {
   const p = normalizePath(path);
-  const app = await mustGet(id);
-  if (!(p in app.files)) throw new Error(`No file ${p} in ${app.name}`);
-  const { [p]: _, ...rest } = app.files;
-  app.files = rest;
-  app.updatedAt = Date.now();
-  await put(app);
+  await change(id, (app) => {
+    if (!(p in app.files)) throw new Error(`No file ${p} in ${app.name}`);
+    const { [p]: _, ...rest } = app.files;
+    app.files = rest;
+    app.updatedAt = Date.now();
+  });
   notify({ id, path: p, kind: "file" });
 }
 
@@ -246,8 +317,7 @@ export async function updateDevApp(
   id: string,
   patch: Partial<Pick<DevApp, "name" | "promotedAppId">>,
 ) {
-  const app = await mustGet(id);
-  await put({ ...app, ...patch });
+  await change(id, (app) => void Object.assign(app, patch));
   notify({ id, kind: "updated" });
 }
 
@@ -257,7 +327,7 @@ export async function updateDevApp(
  */
 export async function removeDevApp(id: string) {
   const app = await getDevApp(id);
-  await req((await store("readwrite")).delete(id));
+  await committed((await store("readwrite")).delete(id));
   if (app) {
     await deleteKey(app.signingKey);
     const release = app.releaseKey;
@@ -275,9 +345,11 @@ function packDevApp(app: DevApp): Uint8Array {
 async function releaseKey(app: DevApp): Promise<string> {
   if (app.releaseKey) return app.releaseKey;
   const did = await createSigningKey();
-  await put({ ...(await mustGet(app.id)), releaseKey: did });
-  app.releaseKey = did;
-  return did;
+  // A promotion in another tab may have made one first: that one stays.
+  const kept = await change(app.id, (a) => (a.releaseKey ??= did));
+  if (kept !== did) await deleteKey(did);
+  app.releaseKey = kept;
+  return kept;
 }
 
 /**

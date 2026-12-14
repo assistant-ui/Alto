@@ -7,7 +7,7 @@ import { staticApp } from "../static-app.vite.ts";
 
 const root = import.meta.dirname;
 
-export default mergeConfig(staticApp(root, 10065, { startup: ["src/App.tsx"] }), {
+export default mergeConfig(staticApp(root, 10065, { startup: ["src/App.tsx"], backend: "backend/index.ts" }), {
   resolve: {
     alias: {
       "@": path.resolve(root, "./src"),

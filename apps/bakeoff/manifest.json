@@ -12,6 +12,7 @@
     }
   ],
   "appos": {
+    "apis": ["files", "install"],
     "did": "did:web:appos.assistant-ui.workers.dev:apps:bakeoff",
     "extension": "bakeoff",
     "update": "https://appos.assistant-ui.workers.dev/apps/bakeoff/updates.json",

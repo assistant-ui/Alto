@@ -7,7 +7,7 @@ import { getSalt, runsOn } from "./origins";
 import { frameAllowFor } from "./permissions";
 import { sandboxOrigin } from "./sandbox";
 import { createSandboxFrame, type SandboxFrame, type SandboxFrameOptions } from "./sandbox-frame";
-import { copyKey, labelInKeyed } from "./swbn/identity";
+import { chainOf, copyKey, labelInChain } from "./swbn/identity";
 
 export interface StoreBoot {
   iframe: HTMLIFrameElement;
@@ -34,7 +34,7 @@ export function startStoreBoot(did: string): () => void {
   }
   void (async () => {
     const key = await copyKey(await getSalt(), did);
-    const label = await labelInKeyed(did, location.origin, key);
+    const label = await labelInChain(did, await chainOf(location.origin, key));
     if (waiting.get(did) !== item) return;
     const origin = sandboxOrigin(label);
     if (new URL(origin).hostname.split(".")[0] !== label) return cancel();

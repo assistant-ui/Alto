@@ -163,7 +163,7 @@ function History({ steps }: { steps: Step[] }) {
 }
 
 /** The reason field under an item's buttons: the triage goes once it says why (for fixed: where). */
-function ReasonForm({ to, note, onNote, onSend, onCancel }: { to: State; note: string; onNote: (note: string) => void; onSend: () => void; onCancel: () => void }) {
+function ReasonForm({ to, note, sending, onNote, onSend, onCancel }: { to: State; note: string; sending: boolean; onNote: (note: string) => void; onSend: () => void; onCancel: () => void }) {
   const { question, button } = ASK[to]!;
   return (
     <form
@@ -171,11 +171,11 @@ function ReasonForm({ to, note, onNote, onSend, onCancel }: { to: State; note: s
       className="mt-1.5 ml-5.5 flex items-center gap-1"
       onSubmit={(e) => {
         e.preventDefault();
-        if (note.trim()) onSend();
+        if (note.trim() && !sending) onSend();
       }}
     >
       <Input autoFocus aria-label={question} placeholder={question} maxLength={to === "fixed" ? 200 : 500} value={note} className="h-control flex-1" onChange={(e) => onNote(e.target.value)} onKeyDown={(e) => e.key === "Escape" && onCancel()} />
-      <Button type="submit" variant="secondary" disabled={!note.trim()}>
+      <Button type="submit" variant="secondary" disabled={!note.trim() || sending}>
         {button}
       </Button>
       <Button type="button" variant="ghost" className="text-muted-foreground" onClick={onCancel}>
@@ -215,6 +215,12 @@ function Harvest({ startProblem }: { startProblem?: string }) {
   const shown = useRef({ source, view });
   /** How many pages of the tab are on screen: a reload reads as many, so Older's items stay. */
   const pages = useRef(1);
+  /** The newest read of the tab, and of each item whole: an answer to an older one is dropped, never shown over it. */
+  const loads = useRef(0);
+  const wholeLoads = useRef(new Map<string, number>());
+  /** Items whose triage is on its way: one at a time each, so a later choice never lands before an earlier one. */
+  const sending = useRef(new Set<string>());
+  const [, setSent] = useState(0);
 
   const counts = view === "overview" ? board?.counts : page?.counts;
   const sources = (view === "overview" ? board : page)?.sources;
@@ -230,9 +236,10 @@ function Harvest({ startProblem }: { startProblem?: string }) {
   const itemsPath = (s: Source, state: State, before?: number) => `/items?state=${state}&source=${s}${s === "review" ? "" : "&sort=severity"}${before !== undefined ? `&before=${before}` : ""}`;
 
   async function load(s: Source, v: View) {
+    const n = ++loads.current;
     if (v === "overview") {
       const d = await call<Dashboard>(`/dashboard?source=${s}`);
-      if (shown.current.source !== s || shown.current.view !== v) return;
+      if (n !== loads.current || shown.current.source !== s || shown.current.view !== v) return;
       setBoard(d);
     } else {
       let p = await call<Page>(itemsPath(s, v));
@@ -240,7 +247,7 @@ function Harvest({ startProblem }: { startProblem?: string }) {
         const more = await call<Page>(itemsPath(s, v, p.next));
         p = { ...more, items: [...p.items, ...more.items] };
       }
-      if (shown.current.source !== s || shown.current.view !== v) return;
+      if (n !== loads.current || shown.current.source !== s || shown.current.view !== v) return;
       setPage(p);
     }
     setProblem(undefined);
@@ -273,10 +280,14 @@ function Harvest({ startProblem }: { startProblem?: string }) {
     if (page?.next === undefined || view === "overview") return;
     const { source: s, view: v } = shown.current;
     if (v === "overview") return;
+    // The list read again meanwhile (a change heard): this page goes on from the older list, so the pages are read
+    // again, one more of them, against the list as it is now.
+    const n = loads.current;
     try {
       const more = await call<Page>(itemsPath(s, v, page.next));
       if (shown.current.source !== s || shown.current.view !== v) return;
       pages.current++;
+      if (n !== loads.current) return await load(s, v);
       setPage({ ...more, items: [...page.items, ...more.items] });
     } catch (e) {
       setProblem(errorText(e));
@@ -284,25 +295,35 @@ function Harvest({ startProblem }: { startProblem?: string }) {
   }
 
   async function loadWhole(id: string) {
+    const n = (wholeLoads.current.get(id) ?? 0) + 1;
+    wholeLoads.current.set(id, n);
     try {
       const item = await call<Item>(`/items/${encodeURIComponent(id)}`);
+      if (wholeLoads.current.get(id) !== n) return;
       setWhole((m) => new Map(m).set(id, item));
       failedAs(id);
     } catch (e) {
-      failedAs(id, errorText(e));
+      if (wholeLoads.current.get(id) === n) failedAs(id, errorText(e));
     }
   }
 
   async function triage(item: Item, to: State, note?: string) {
     // Fixed says where: its one link, and a note saying so.
     const mark = to === "fixed" && note ? { state: to, note: `Fixed in ${note}`, links: [note] } : { state: to, ...(note && { note }) };
+    if (sending.current.has(item.id)) return;
+    sending.current.add(item.id);
+    setSent((x) => x + 1);
     try {
       await call(`/items/${encodeURIComponent(item.id)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(mark) });
       failedAs(item.id);
-      setAsking((a) => (a?.id === item.id ? undefined : a));
+      // The field closes only if it still holds what was sent: words typed since stay.
+      setAsking((a) => (a?.id === item.id && a.to === to && a.note.trim() === (note ?? "") ? undefined : a));
       await load(shown.current.source, shown.current.view);
     } catch (e) {
       failedAs(item.id, errorText(e));
+    } finally {
+      sending.current.delete(item.id);
+      setSent((x) => x + 1);
     }
   }
 
@@ -362,7 +383,7 @@ function Harvest({ startProblem }: { startProblem?: string }) {
           ))}
         </dl>
         {section("Open", d.open, d.source === "error" ? "No open error cases." : "No open slow-frame groups.", open)}
-        {section("Came back", d.back, "Nothing came back.")}
+        {section("Came back", d.back, "Nothing came back.", d.backCount)}
         {section("Parked", d.parked, "Nothing parked.", d.counts.park)}
       </>
     );
@@ -370,9 +391,14 @@ function Harvest({ startProblem }: { startProblem?: string }) {
 
   function row(item: Item) {
     const isOpen = open.has(item.id);
-    const full = whole.get(item.id);
+    // Its whole text only while it is open (opening reads it again), and only while it is the text the list has now (an
+    // older read, from before a post replaced it, isn't: the post's time tells, even past the preview): otherwise the
+    // row says what the list says.
+    const read = isOpen ? whole.get(item.id) : undefined;
+    const full = read && read.updated === item.updated && read.size === item.size && read.text.startsWith(item.text) ? read : undefined;
     const { title, rest } = split(full?.text ?? item.text);
-    const cut = !full && item.size > item.text.length;
+    // size counts code points, as the preview is cut: an emoji is one, not two of JavaScript's length.
+    const cut = !full && item.size > [...item.text].length;
     const from = item.source === "review" ? fromLine(item) : factsLine(item);
     const severity = item.facts?.severity;
     const Chevron = isOpen ? ChevronDown : ChevronRight;
@@ -412,7 +438,7 @@ function Harvest({ startProblem }: { startProblem?: string }) {
           {failed.has(item.id) && <span className="ml-2 text-meta text-destructive">{failed.get(item.id)}</span>}
         </div>
         {asking?.id === item.id && (
-          <ReasonForm to={asking.to} note={asking.note} onNote={(n) => setAsking({ ...asking, note: n })} onSend={() => void triage(item, asking.to, asking.note.trim())} onCancel={() => setAsking(undefined)} />
+          <ReasonForm to={asking.to} note={asking.note} sending={sending.current.has(item.id)} onNote={(n) => setAsking({ ...asking, note: n })} onSend={() => void triage(item, asking.to, asking.note.trim())} onCancel={() => setAsking(undefined)} />
         )}
       </article>
     );
@@ -467,7 +493,8 @@ function Live({ worker, onChange }: { worker: LiveWorker; onChange: () => void }
     if (head === undefined) return;
     const was = heard.current;
     heard.current = head;
-    if (was !== undefined && head !== was) onChange();
+    // The first head too: a change between the first read and the stream's start shows without waiting for another.
+    if (head !== was) onChange();
   }, [head]);
   return null;
 }

@@ -123,8 +123,8 @@ export function opened(id: string) {
   changed();
 }
 
-/** The person went elsewhere while `id` waited: it doesn't open. */
-function abandon(id: string) {
+/** The person went elsewhere while `id` waited (or closed its tab): it doesn't open. */
+export function abandon(id: string) {
   const o = openings.get(id);
   if (!o) return;
   o.go = undefined;

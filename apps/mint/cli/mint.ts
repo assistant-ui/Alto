@@ -28,7 +28,7 @@ import { fileURLToPath } from "node:url";
 import { basename, join, relative, resolve } from "node:path";
 import { deviceHeaders, signIn, SignedOut } from "../../../packages/appos-cli/src/auth.ts";
 import { packFiles } from "../../../workers/dashboard/src/lib/pack.ts";
-import { isBuildOutput, packWalk } from "../../../packages/appos-client/src/pack-walk.ts";
+import { isBuildOutput, packPath, packWalk } from "../../../packages/appos-client/src/pack-walk.ts";
 // @ts-expect-error: plain JS, no types
 import { crashText, logFailure } from "../../../packages/appos-cli/bin/failure-log.js";
 
@@ -109,7 +109,7 @@ const call = (op: string, input: Record<string, unknown> = {}) =>
 
 /** The files under `dir` a pack takes, as packFiles takes them: packWalk's, so .env and other dot files stay out, as with appos pack. */
 function filesIn(dir: string, built: boolean) {
-  return packWalk(dir, built).map((p) => ({ path: `/${relative(dir, p).split("\\").join("/")}`, body: readFileSync(p) }));
+  return packWalk(dir, built).map((p) => ({ path: packPath(dir, p), body: readFileSync(p) }));
 }
 
 /** The build to deploy, and the name it suggests for the app. */

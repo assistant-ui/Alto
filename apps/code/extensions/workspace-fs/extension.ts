@@ -4,7 +4,7 @@
 // extension host's worker, on the app's companion origin: the page makes its store calls (src/store-bridge.ts), over
 // the port it gives this extension (src/options/store-port.ts).
 import * as vscode from "vscode";
-import { findMatches, fuzzyMatches, type Position, textOf } from "./search";
+import { findMatches, fuzzyMatches, type Glob, inSearch, type Position, textOf } from "./search";
 import { READY_COMMAND, SCHEME, StoreError } from "../../src/store";
 import { storeOverPort } from "../../src/store-bridge";
 import { terminalsOverPort } from "../../src/terminal";
@@ -27,7 +27,10 @@ export function activate(context: vscode.ExtensionContext) {
     try {
       return await fn(store);
     } catch (error) {
-      throw error instanceof StoreError ? vscode.FileSystemError[error.code](error.path === uri.path ? uri : uri.with({ path: error.path })) : error;
+      if (!(error instanceof StoreError)) throw error;
+      const at = error.path === uri.path ? uri : uri.with({ path: error.path });
+      // A folder not empty has no factory of its own.
+      throw error.code === "NotEmpty" ? new vscode.FileSystemError(`${at.path} is not empty.`) : vscode.FileSystemError[error.code](at);
     }
   };
 
@@ -49,8 +52,8 @@ export function activate(context: vscode.ExtensionContext) {
       const created = await run(uri, (s) => s.call("writeFile", uri.path, content, options));
       fire(created ? vscode.FileChangeType.Created : vscode.FileChangeType.Changed, uri);
     },
-    delete: async (uri) => {
-      await run(uri, (s) => s.call("remove", uri.path));
+    delete: async (uri, options) => {
+      await run(uri, (s) => s.call("remove", uri.path, { recursive: options.recursive }));
       fire(vscode.FileChangeType.Deleted, uri);
     },
     rename: async (from, to, options) => {
@@ -59,14 +62,15 @@ export function activate(context: vscode.ExtensionContext) {
       fire(vscode.FileChangeType.Created, to);
     },
   };
-  // Search goes through every file under each folder searched (Quick Open by path only, never reading files); the
-  // workbench applies the include and exclude globs.
+  // Search goes through every file under each folder searched (Quick Open by path only, never reading files), less
+  // those its include and exclude globs leave out.
   const fileSearch: vscode.FileSearchProvider2 = {
     async provideFileSearchResults(pattern, options, token) {
       const found: vscode.Uri[] = [];
-      for (const { folder } of options.folderOptions) {
+      for (const { folder, includes, excludes } of options.folderOptions) {
         for (const path of await run(folder, (s) => s.call("pathsUnder", folder.path))) {
           if (found.length >= options.maxResults || token.isCancellationRequested) return found;
+          if (!inSearch(path, folder.path, includes, excludes as Glob[])) continue;
           if (fuzzyMatches(pattern, path.slice(folder.path.length + 1))) found.push(folder.with({ path }));
         }
       }
@@ -77,10 +81,11 @@ export function activate(context: vscode.ExtensionContext) {
   const textSearch: vscode.TextSearchProvider2 = {
     async provideTextSearchResults(query, options, progress, token) {
       let count = 0;
-      for (const { folder } of options.folderOptions) {
+      for (const { folder, includes, excludes, encoding } of options.folderOptions) {
         for (const [path, entry] of await run(folder, (s) => s.call("filesUnder", folder.path))) {
           if (token.isCancellationRequested) return {};
-          const text = options.maxFileSize && entry.size > options.maxFileSize ? undefined : textOf(entry.data);
+          if (!inSearch(path, folder.path, includes, excludes as Glob[])) continue;
+          const text = options.maxFileSize && entry.size > options.maxFileSize ? undefined : textOf(entry.data, encoding);
           if (text === undefined) continue;
           const uri = folder.with({ path });
           for (const m of findMatches(text, query)) {

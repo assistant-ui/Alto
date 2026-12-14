@@ -6,6 +6,7 @@
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
   "appos": {
+    "apis": [],
     "did": "did:web:appos.assistant-ui.workers.dev:apps:frame",
     "extension": "frame",
     "update": "https://appos.assistant-ui.workers.dev/apps/frame/updates.json",

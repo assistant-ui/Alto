@@ -7,6 +7,7 @@ import { sha256Hex } from "../lib/swbn/digest";
 import {
   bundleDevApp,
   createDevApp,
+  createFile,
   deleteFile,
   getDevApp,
   listDevApps,
@@ -128,6 +129,9 @@ function DevWorkspace({ id }: { id: string }) {
   const [selected, setSelected] = useState<string>("/index.html");
   const [status, setStatus] = useState<string | null>(null);
   const [newPath, setNewPath] = useState("");
+  const [promoting, setPromoting] = useState(false);
+  /** Saves the editor's unsaved text now (set by the Editor). */
+  const flush = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
     const load = () => getDevApp(id).then((a) => setApp(a ?? null));
@@ -143,11 +147,17 @@ function DevWorkspace({ id }: { id: string }) {
   }, [app, paths, selected]);
 
   async function promote() {
+    setPromoting(true);
     setStatus("Promoting…");
-    const r = await promoteDevApp(id).catch((e: Error) => {
-      setStatus(e.message);
-      return null;
-    });
+    // The home screen gets what's in the editor, not the last autosave.
+    const r = await flush
+      .current()
+      .then(() => promoteDevApp(id))
+      .catch((e: Error) => {
+        setStatus(e.message);
+        return null;
+      });
+    setPromoting(false);
     if (r) setStatus(r.updated ? "Updated on the home screen" : "Added to the home screen");
   }
 
@@ -156,7 +166,9 @@ function DevWorkspace({ id }: { id: string }) {
     const p = newPath.trim();
     if (!p) return;
     try {
-      const { path } = await writeFile(id, p, "");
+      // An existing file opens; it isn't emptied. Shown with the record that has it, so the selection holds.
+      const { path, app } = await createFile(id, p);
+      setApp(app);
       setSelected(path);
       setNewPath("");
     } catch (err) {
@@ -179,7 +191,7 @@ function DevWorkspace({ id }: { id: string }) {
             Open installed
           </Link>
         )}
-        <button className="ghost" onClick={() => void promote()}>
+        <button className="ghost" disabled={promoting} onClick={() => void promote()}>
           {app.promotedAppId ? "Update home screen app" : "Add to home screen"}
         </button>
         <button
@@ -221,6 +233,7 @@ function DevWorkspace({ id }: { id: string }) {
           appId={id}
           path={selected}
           content={app.files[selected]}
+          flush={flush}
           onDelete={async () => {
             await deleteFile(id, selected);
           }}
@@ -240,11 +253,13 @@ function Editor({
   appId,
   path,
   content,
+  flush,
   onDelete,
 }: {
   appId: string;
   path: string;
   content: string | undefined;
+  flush: { current: () => Promise<void> };
   onDelete: () => Promise<void>;
 }) {
   const [draft, setDraft] = useState(content ?? "");
@@ -260,16 +275,24 @@ function Editor({
     if (!dirty.current && content !== undefined) setDraft(content);
   }, [content]);
 
+  // The save under way, so a flush waits for it too.
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
   const save = useCallback(
     async (text: string) => {
       clearTimeout(timer.current);
       pending.current = undefined;
-      await writeFile(appId, path, text);
+      const write = writeFile(appId, path, text);
+      saving.current = write.catch(() => {});
+      await write;
       // Typing during the write is still unsaved: don't let the store's echo of the older text replace it.
       if (latest.current === text) dirty.current = false;
     },
     [appId, path],
   );
+  flush.current = async () => {
+    if (pending.current !== undefined) await save(pending.current);
+    else await saving.current;
+  };
   useEffect(
     () => () => {
       clearTimeout(timer.current);

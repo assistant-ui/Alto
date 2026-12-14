@@ -71,7 +71,7 @@ export async function leaving(request: Request, answer: () => Promise<Response>,
  * A request's body as bytes, at most `max` of them: an empty one without a body, undefined past `max` (its
  * Content-Length says more, or more came), once the rest is read and dropped.
  */
-export async function readRequestCapped(request: Request, max: number): Promise<Uint8Array | undefined> {
+export async function readRequestCapped(request: Request, max: number): Promise<Uint8Array<ArrayBuffer> | undefined> {
   const body = request.body;
   if (!body) return new Uint8Array();
   const declared = Number(request.headers.get("content-length"));

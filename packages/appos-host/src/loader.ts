@@ -34,15 +34,15 @@
 //   app  -> host  appos:painted, appos:hold { hold }, appos:release { hold }   FCP and appos.delayShow() holds before onPainted
 //   app  -> host  appos:location { path }, appos:restart (it opens again where it was)
 //   app  -> host  anything else: onMessage
-import { asTrust, bundleUrlId, canOpenCached, PUBLISHER_REQUIRED, parseDid, type Trust } from "../../../workers/dashboard/src/lib/swbn/identity.ts";
-import { normalizeAppUrl } from "../../../workers/dashboard/src/lib/remote.ts";
-import { browserTrustStore, checkSalt, copyOf, eraseCopy, keepTrust, preconnectSandbox, readTrust, EmbedError, type TrustStore } from "./copies.ts";
+import { asTrust, canOpenCached, PUBLISHER_REQUIRED, parseDid, type Trust } from "../../../workers/dashboard/src/lib/swbn/identity.ts";
+import { browserTrustStore, checkSalt, copyId, copyOf, eraseCopy, keepTrust, preconnectSandbox, readTrust, EmbedError, type TrustStore } from "./copies.ts";
+import { EMBED_CACHE_PREFIX, manifestKept, readEmbedCache, writeEmbedRecord, type EmbedCacheEntry } from "./embed-cache.ts";
 import { innerBundle, isSigned, isWebBundle, parseSignedBundle, verifySignatures } from "../../../workers/dashboard/src/lib/swbn/integrity.ts";
 import { verifyHead, type KeptPart } from "../../../workers/dashboard/src/lib/swbn/range.ts";
 import { sha256Hex, sha512Hex } from "../../../workers/dashboard/src/lib/swbn/digest.ts";
 import { checkUpdateUrl } from "../../../workers/dashboard/src/lib/swbn/updates.ts";
 import { BUNDLES_ORIGIN } from "../../../workers/dashboard/src/lib/bundle-url.ts";
-import { readBundleAt, type BundleAt, type CachedBundleMeta } from "../../../workers/dashboard/src/lib/read-hosted.ts";
+import { readBundleAt, type BundleAt } from "../../../workers/dashboard/src/lib/read-hosted.ts";
 import { type Release } from "../../../workers/dashboard/src/lib/swbn/release.ts";
 import { readBundleMeta } from "../../../workers/dashboard/src/lib/bundle-meta.ts";
 import { BASE_FRAME_ALLOW, frameAllow, readManifest, type FramePermission } from "../../../workers/dashboard/src/lib/swbn/manifest.ts";
@@ -201,8 +201,8 @@ export async function loadBundle(src: string | URL | ArrayBuffer | Uint8Array, s
   const hash = await sha256Hex(bytes);
   if (!isSigned(view)) {
     if (!isWebBundle(view)) throw new EmbedError("not-a-bundle", "Not an app bundle (.wbn or .swbn).");
-    const id = url ? bundleUrlId(url) : undefined;
-    if (!url || !id) throw new EmbedError("unsigned", "An unsigned bundle (.wbn) needs an https URL (or http on localhost, *.localhost or 127.0.0.1).");
+    if (!url) throw new EmbedError("unsigned", "An unsigned bundle (.wbn) needs an https URL (or http on localhost, *.localhost or 127.0.0.1).");
+    const id = copyId(url);
     if (new URL(id).origin !== location.origin) {
       throw new EmbedError("unsigned", `An unsigned bundle must come from this site (${location.origin}). Sign it (appos sign) to embed it from ${new URL(id).origin}.`);
     }
@@ -237,8 +237,7 @@ interface RemoteApp {
 }
 
 function remoteApp(src: RemoteSrc): RemoteApp {
-  const base = normalizeAppUrl(new URL(src.remote, location.href).href);
-  if (typeof base !== "string") throw new EmbedError("bad-url", base.error);
+  const base = copyId(src);
   const start = src.start ?? new URL(base).pathname;
   if (!start.startsWith("/")) throw new EmbedError("bad-url", "`start` is a path on the app's server, starting with /.");
   return { remote: true, id: base, start, signed: false, name: new URL(base).host };
@@ -253,66 +252,36 @@ interface RangedBundle extends Omit<LoadedBundle, "bytes" | "hash"> {
   seed: KeptPart[];
 }
 
-const EMBED_CACHE_PREFIX = "appos:embed:v1:";
-
-interface EmbedCacheEntry extends CachedBundleMeta {
-  /** Primary document path once the sandbox has stored this build: lets repeat visits open directly and offline. */
-  primaryPath?: string;
-  /** SHA-256 of the bytes, hex, for a bundle this page sent whole: the sandbox stores it under it (appos:open). */
-  stored?: string;
-}
-
 /**
  * Where this page keeps what it read of a bundle at a URL: by the URL, or for a URL of one build (`hash` given) by its
  * DID, so each new build's URL takes the last one's place instead of adding one.
  */
 const cacheKeyOf = (url: string, src: BundleUrl) => EMBED_CACHE_PREFIX + (src.hash && src.did ? `did:${src.did}@${new URL(url).origin}` : url);
 
-function readEmbedCache(key: string): EmbedCacheEntry | undefined {
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return undefined;
-    const c = JSON.parse(raw) as Partial<EmbedCacheEntry>;
-    if (typeof c.did !== "string" || typeof c.hash !== "string" || !/^[0-9a-f]{128}$/.test(c.hash) || !parseDid(c.did)) return undefined;
-    return {
-      did: c.did,
-      hash: c.hash,
-      manifest: c.manifest && typeof c.manifest === "object" ? c.manifest : {},
-      name: typeof c.name === "string" ? c.name : undefined,
-      icon: typeof c.icon === "string" ? c.icon : undefined,
-      primaryPath: typeof c.primaryPath === "string" && c.primaryPath.startsWith("/") ? c.primaryPath : undefined,
-      stored: typeof c.stored === "string" && /^[0-9a-f]{64}$/.test(c.stored) ? c.stored : undefined,
-    };
-  } catch {
-    return undefined;
-  }
-}
-
 function writeEmbedCache(key: string, read: BundleAt, primaryPath?: string) {
   try {
     const icon = read.icon && read.icon.length <= 32 * 1024 ? read.icon : undefined;
-    localStorage.setItem(
-      key,
-      JSON.stringify({
-        did: read.did,
-        hash: read.hash,
-        manifest: read.manifest,
-        name: read.name,
-        icon,
-        ...(primaryPath && primaryPath.startsWith("/") ? { primaryPath } : {}),
-      } satisfies EmbedCacheEntry),
-    );
+    writeEmbedRecord(key, {
+      did: read.did,
+      hash: read.hash,
+      manifest: read.manifest,
+      name: read.name,
+      icon,
+      ...(primaryPath && primaryPath.startsWith("/") ? { primaryPath } : {}),
+    });
   } catch {
     // Storage blocked or full.
   }
 }
 
-/** What this page keeps of a bundle it read whole from a URL of one build, once the sandbox stored it. */
-function writeWholeCache(key: string, b: LoadedBundle, primaryPath: string) {
+/**
+ * What this page keeps of a bundle it read whole from a URL, once the sandbox stored it: the stored hash, for opening it
+ * without the network. `primaryPath` only from a URL of one build, which then opens directly next time.
+ */
+function writeWholeCache(key: string, b: LoadedBundle, primaryPath?: string) {
   try {
-    const manifest = { ...(b.permissions && { permissions: b.permissions }), ...(b.release && { version: b.release.version, ...(b.release.build !== undefined && { build: b.release.build }) }) };
     const icon = b.icon && b.icon.length <= 32 * 1024 ? b.icon : undefined;
-    localStorage.setItem(key, JSON.stringify({ did: b.id, hash: b.build, manifest, name: b.name, icon, primaryPath, stored: b.hash } satisfies EmbedCacheEntry));
+    writeEmbedRecord(key, { did: b.id, hash: b.build, manifest: manifestKept(b.permissions, b.release), name: b.name, icon, ...(primaryPath && { primaryPath }), stored: b.hash });
   } catch {
     // Storage blocked or full.
   }
@@ -322,7 +291,7 @@ function setEmbedPrimaryPath(key: string, primaryPath: string | undefined) {
   const existing = readEmbedCache(key);
   if (!existing) return;
   try {
-    localStorage.setItem(key, JSON.stringify({ ...existing, primaryPath: primaryPath?.startsWith("/") ? primaryPath : undefined } satisfies EmbedCacheEntry));
+    writeEmbedRecord(key, { ...existing, primaryPath: primaryPath?.startsWith("/") ? primaryPath : undefined });
   } catch {
     // Storage blocked or full.
   }
@@ -695,7 +664,8 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
           // Read by range: the sandbox can read this host.
           markUnread(new URL(bundle.url).origin, false);
         }
-        else if (bundle.signed && pinned?.hash === bundle.build) writeWholeCache(cacheKey, bundle, data.primaryPath);
+        // A whole one from a URL that can change: its stored hash only, for an open without the network.
+        else if (bundle.signed) writeWholeCache(cacheKey, bundle, pinned?.hash === bundle.build ? data.primaryPath : undefined);
       }
     },
     onBootError: (d) => {
@@ -847,8 +817,8 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       if (stale()) return;
       if (!matchesDid(candidate.id)) throw new EmbedError("wrong-app", `This bundle is ${candidate.id}, not ${wantDid}.`);
       if (pinned?.hash && "build" in candidate && candidate.build !== pinned.hash) throw new EmbedError("wrong-build", `This bundle is another build than ${pinned.hash.slice(0, 12)}….`);
-      // An app from a URL takes no salt: it runs on labelIn(its URL, this page), which its boot page checks.
-      const salt = "remote" in candidate ? undefined : checkedSalt;
+      // Only a signed app takes the salt (identity.ts takesSalt, which copyOf applies).
+      const salt = checkedSalt;
       const { origin, boot } = await copyOf(candidate.id, options.sandbox, salt);
       if (stale()) return;
       bundle = candidate;

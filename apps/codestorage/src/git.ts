@@ -153,7 +153,8 @@ export const BLOB_MAX = 100 * 1024 * 1024;
 /**
  * Where a repository keeps its answers about commits (rows' last commits, activity, languages) across restarts: the
  * server's SQLite, so a LiveWorker that starts again doesn't walk the history again. A commit never changes, so an
- * answer never goes stale.
+ * answer never goes stale, until the way it's worked out changes: then its key's version goes up, and answers kept
+ * under the old key are never read again.
  */
 export interface Answers {
   get(key: string): unknown;
@@ -313,16 +314,34 @@ export class Repo<F extends GitFs = GitFs> {
     const head = await this.head(branch);
     if (!head) return [];
     if (!path) return git.log({ ...this.o, ref: `refs/heads/${branch}`, depth });
-    return this.remember(`log:${head}:${depth}:${path}`, async () => {
+    return this.remember(`log2:${head}:${depth}:${path}`, async () => {
       const [dir, name] = splitPath(path);
       const folder = this.folders(dir);
       const out: Commit[] = [];
-      for await (const c of this.walk(head, PATH_WALK_MAX)) {
-        if (out.length >= depth) break;
+      // The commits whose history the path's comes from: past a parent it's the same in, only that parent (git's
+      // history simplification), so a merge that kept one side's version never credits the other side's.
+      // Only commits passed on to are queued, so no clock skew between commits can skip one.
+      const queue = this.queue();
+      const seen = new Set<string>();
+      await queue.push(head);
+      for (let n = 0; n < PATH_WALK_MAX && out.length < depth; n++) {
+        const c = queue.pop();
+        if (!c) break;
+        if (seen.has(c.oid)) continue;
+        seen.add(c.oid);
         const mine = (await folder(c.oid))?.entries.get(name);
         const parents = await Promise.all(c.commit.parent.map(async (p) => (await folder(p))?.entries.get(name)));
-        if (mine === undefined && parents.every((p) => p === undefined)) continue;
-        if (parents.some((p) => p === mine)) continue;
+        // Not there, nor in any parent (a first commit without it): nothing to go on to.
+        if (mine === undefined && parents.every((p) => p === undefined)) {
+          if (c.commit.parent.length) await queue.push(c.commit.parent[0]);
+          continue;
+        }
+        const same = parents.findIndex((p) => p === mine);
+        if (same >= 0) {
+          await queue.push(c.commit.parent[same]);
+          continue;
+        }
+        for (const p of c.commit.parent) await queue.push(p);
         out.push(leanCommit(c));
       }
       return out;
@@ -335,7 +354,7 @@ export class Repo<F extends GitFs = GitFs> {
    * reach have none.
    */
   lastCommits(commit: string, dir = ""): Promise<Record<string, CommitInfo>> {
-    const key = (oid: string) => `last:${oid}:${dir}`;
+    const key = (oid: string) => `last2:${oid}:${dir}`;
     return this.remember(key(commit), async () => {
       const folder = this.folders(dir);
       // From an earlier commit's answer: what each newer commit changed in the folder, oldest first, the newest winning.
@@ -352,16 +371,44 @@ export class Repo<F extends GitFs = GitFs> {
       }
       const left = new Set((await folder(commit))?.entries.keys());
       const out: Record<string, CommitInfo> = {};
-      for await (const c of this.walk(commit, PATH_WALK_MAX)) {
-        if (!left.size) break;
+      // Each commit's names still looked for in it: past a parent an entry is the same in, only that parent (git's
+      // history simplification), so a merge that kept one side's version never credits the other side's.
+      // Only commits passed on to are queued, each with its names (again, if more come after it was looked at: clock
+      // skew between commits), so none is skipped.
+      const live = new Map<string, Set<string>>();
+      const queue = this.queue();
+      const pass = async (oid: string, names: Iterable<string>) => {
+        const got = live.get(oid) ?? new Set<string>();
+        for (const n of names) if (left.has(n)) got.add(n);
+        if (!got.size) return;
+        live.set(oid, got);
+        await queue.push(oid);
+      };
+      await pass(commit, left);
+      for (let n = 0; n < PATH_WALK_MAX && left.size; n++) {
+        const c = queue.pop();
+        if (!c) break;
+        const names = live.get(c.oid);
+        live.delete(c.oid);
+        if (!names) continue;
         const mine = await folder(c.oid);
         if (!mine) continue;
         const parents = await Promise.all(c.commit.parent.map(folder));
         // The folder is as it was in a parent: nothing in it changed here.
-        if (parents.some((p) => p?.oid === mine.oid)) continue;
-        for (const name of [...left]) {
+        const sameFolder = parents.findIndex((p) => p?.oid === mine.oid);
+        if (sameFolder >= 0) {
+          await pass(c.commit.parent[sameFolder], names);
+          continue;
+        }
+        for (const name of names) {
+          if (!left.has(name)) continue;
           const e = mine.entries.get(name);
-          if (e === undefined || parents.some((p) => p?.entries.get(name) === e)) continue;
+          if (e === undefined) continue;
+          const same = parents.findIndex((p) => p?.entries.get(name) === e);
+          if (same >= 0) {
+            await pass(c.commit.parent[same], [name]);
+            continue;
+          }
           out[name] = infoOf(c);
           left.delete(name);
         }
@@ -468,27 +515,47 @@ export class Repo<F extends GitFs = GitFs> {
   /** Commits reachable from `start`, newest first by commit time, at most `max`. A parent the repository lacks (a shallow clone's edge) ends that line. */
   private async *walk(start: string, max: number): AsyncGenerator<Commit> {
     const seen = new Set([start]);
-    const queue: Commit[] = [];
-    const add = async (oid: string) => {
-      try {
-        queue.push(await this.readCommit(oid));
-      } catch (e) {
-        /* not in this repository */
-        unlessFatal(e, undefined);
-      }
-    };
-    await add(start);
-    for (let n = 0; queue.length && n < max; n++) {
-      let i = 0;
-      for (let j = 1; j < queue.length; j++) if (queue[j].commit.committer.timestamp > queue[i].commit.committer.timestamp) i = j;
-      const [c] = queue.splice(i, 1);
+    const queue = this.queue();
+    await queue.push(start);
+    for (let n = 0; n < max; n++) {
+      const c = queue.pop();
+      if (!c) return;
       yield c;
       for (const p of c.commit.parent) {
         if (seen.has(p)) continue;
         seen.add(p);
-        await add(p);
+        await queue.push(p);
       }
     }
+  }
+
+  /**
+   * Commits to look at, the newest by commit time first: one queued already isn't queued twice, and one the repository
+   * lacks (a shallow clone's edge) isn't queued.
+   */
+  private queue() {
+    const items: Commit[] = [];
+    const queued = new Set<string>();
+    return {
+      push: async (oid: string) => {
+        if (queued.has(oid)) return;
+        queued.add(oid);
+        try {
+          items.push(await this.readCommit(oid));
+        } catch (e) {
+          queued.delete(oid);
+          unlessFatal(e, undefined);
+        }
+      },
+      pop: (): Commit | undefined => {
+        if (!items.length) return undefined;
+        let i = 0;
+        for (let j = 1; j < items.length; j++) if (items[j].commit.committer.timestamp > items[i].commit.committer.timestamp) i = j;
+        const [c] = items.splice(i, 1);
+        queued.delete(c.oid);
+        return c;
+      },
+    };
   }
 
   /** `dir` in any commit's tree, read once per commit for one walk. */
@@ -594,7 +661,7 @@ export class Repo<F extends GitFs = GitFs> {
       if (!clean) throw new Error(`"${path}" can't be a file name in git.`);
       split.push([clean.split("/"), data]);
     }
-    const tree = (await this.writeTree(base, split)) ?? (await git.writeTree({ fs: this.fs, gitdir: GITDIR, tree: [] }));
+    const tree = (await this.writeTree(base, split, "")) ?? (await git.writeTree({ fs: this.fs, gitdir: GITDIR, tree: [] }));
     const now = Date.now();
     const who = { name: author.name, email: author.email, timestamp: Math.floor(now / 1000), timezoneOffset: new Date(now).getTimezoneOffset() };
     const oid = await git.writeCommit({
@@ -635,28 +702,40 @@ export class Repo<F extends GitFs = GitFs> {
     }
   }
 
-  /** `base` with the changes under it applied; undefined when nothing is left in it. */
-  private async writeTree(base: string | undefined, changes: [string[], Uint8Array | BlobRef | null][]): Promise<string | undefined> {
+  /**
+   * `base` (the folder `prefix`) with the changes under it applied; undefined when nothing is left in it. A file where a
+   * folder is, or a folder where a file is, throws: the change would drop one silently. Deleting the one first is fine.
+   */
+  private async writeTree(base: string | undefined, changes: [string[], Uint8Array | BlobRef | null][], prefix: string): Promise<string | undefined> {
     const entries = new Map<string, TreeEntry>();
     if (base) for (const e of (await git.readTree({ ...this.o, oid: base })).tree) entries.set(e.path, e);
+    // isomorphic-git reads a name that isn't UTF-8 with U+FFFD in it, and would write it back so: renamed, or two made one.
+    const lossy = [...entries.keys()].find((n) => n.includes("\uFFFD"));
+    if (lossy !== undefined) throw new Error(`${prefix}${lossy} has a name that isn't UTF-8, so a commit here would rename it. Commit to ${prefix || "this folder"} with git instead.`);
     const deeper = new Map<string, [string[], Uint8Array | BlobRef | null][]>();
+    const files: [string, Uint8Array | BlobRef][] = [];
     for (const [[name, ...rest], data] of changes) {
       if (rest.length) deeper.set(name, [...(deeper.get(name) ?? []), [rest, data]]);
       else if (data === null) entries.delete(name);
-      else {
-        const had = entries.get(name);
-        let oid: string;
-        if (data instanceof Uint8Array) oid = await git.writeBlob({ fs: this.fs, gitdir: GITDIR, blob: data });
-        else if ((await this.typeOf(data.oid)) === "blob") oid = data.oid;
-        else throw new Error(`No uploaded file ${data.oid} for ${name}.`);
-        entries.set(name, { mode: had?.type === "blob" ? had.mode : "100644", path: name, oid, type: "blob" });
-      }
+      else files.push([name, data]);
     }
     for (const [name, sub] of deeper) {
       const had = entries.get(name);
-      const oid = await this.writeTree(had?.type === "tree" ? had.oid : undefined, sub);
+      if (had && had.type !== "tree") throw new Error(`${prefix}${name} is a file, so nothing can go in it. Delete it first.`);
+      const oid = await this.writeTree(had?.oid, sub, `${prefix}${name}/`);
       if (oid) entries.set(name, { mode: "040000", path: name, oid, type: "tree" });
       else entries.delete(name);
+    }
+    for (const [name, data] of files) {
+      const had = entries.get(name);
+      if (had?.type === "tree") throw new Error(`${prefix}${name} is a folder, so it can't be a file too. Delete what's in it first.`);
+      // A submodule isn't shown, but its path is taken: a file doesn't replace it unseen.
+      if (had?.type === "commit") throw new Error(`${prefix}${name} is a submodule, so it can't be a file too.`);
+      let oid: string;
+      if (data instanceof Uint8Array) oid = await git.writeBlob({ fs: this.fs, gitdir: GITDIR, blob: data });
+      else if ((await this.typeOf(data.oid)) === "blob") oid = data.oid;
+      else throw new Error(`No uploaded file ${data.oid} for ${name}.`);
+      entries.set(name, { mode: had?.type === "blob" ? had.mode : "100644", path: name, oid, type: "blob" });
     }
     if (!entries.size) return undefined;
     return git.writeTree({ fs: this.fs, gitdir: GITDIR, tree: [...entries.values()] });
@@ -838,6 +917,25 @@ export class Repo<F extends GitFs = GitFs> {
     await this.fs.flush();
   }
 
+  /** Which of `wanted` the history of `tips` holds (their commits and their parents', tags followed); stops once all are found. */
+  async reachedFrom(tips: string[], wanted: string[]): Promise<Set<string>> {
+    const want = new Set(wanted);
+    const found = new Set<string>();
+    if (!want.size) return found;
+    const seen = new Set<string>();
+    const stack = [...tips];
+    while (stack.length && found.size < want.size) {
+      const oid = stack.pop()!;
+      if (seen.has(oid)) continue;
+      seen.add(oid);
+      if (want.has(oid)) found.add(oid);
+      const obj = await git.readObject({ ...this.o, oid, format: "parsed" }).catch(() => undefined);
+      if (obj?.type === "commit") stack.push(...(obj.object as CommitObject).parent);
+      else if (obj?.type === "tag") stack.push((obj.object as TagObject).object);
+    }
+    return found;
+  }
+
   /** Fills an empty repository from a git bundle (`git bundle create x.bundle --all`): its branches, tags and history. */
   async importBundle(bytes: Uint8Array): Promise<void> {
     const { refs, pack } = parseBundle(bytes);
@@ -849,28 +947,64 @@ export class Repo<F extends GitFs = GitFs> {
    * server's from where its upload is: backend/index.ts), then the refs are written.
    */
   async fillFromBundle(refs: [string, string][], store: () => Promise<unknown>): Promise<void> {
-    if ((await this.branches()).length) throw new Error("Bundles go into a new, empty repository.");
-    const branches = refs.filter(([, r]) => r.startsWith("refs/heads/")).map(([oid, r]) => [oid, r.slice(11)] as const);
+    if ((await this.branches()).length || (await git.listTags({ fs: this.fs, gitdir: GITDIR })).length) throw new Error("Bundles go into a new, empty repository.");
+    const kept = refs.filter(([, r]) => r.startsWith("refs/heads/") || r.startsWith("refs/tags/"));
+    // A clone's other branches are only under refs/remotes/<remote>/: each becomes a branch of its name, unless the
+    // bundle has one by that name. And a HEAD on a commit no branch is at (a detached checkout) gets a branch, so
+    // neither its commits nor the checkout git clone would give are lost.
+    // One of a clone's remote branches that is a kept ref's folder, or has one as its folder, doesn't take its name: the
+    // bundle's own branches and tags come first, and both can't be refs. Its commit is kept under another name when
+    // nothing else reaches it.
+    const named = new Set(kept.map(([, r]) => r));
+    /** Remote branches left out for a name taken: kept under another name below, when nothing kept reaches them. */
+    const aside: [string, string, string][] = [];
+    for (const [oid, r] of refs) {
+      const [, remote, name] = /^refs\/remotes\/([^/]+)\/(.+)$/.exec(r) ?? [];
+      if (!remote || !name || name === "HEAD") continue;
+      if (named.has(`refs/heads/${name}`) || folderClash(`refs/heads/${name}`, named)) {
+        aside.push([oid, remote, name]);
+        continue;
+      }
+      named.add(`refs/heads/${name}`);
+      kept.push([oid, `refs/heads/${name}`]);
+    }
+    const head = refs.find(([, r]) => r === "HEAD")?.[0];
+    if (head && !kept.some(([oid, r]) => oid === head && r.startsWith("refs/heads/"))) {
+      const name = `refs/heads/detached-${head.slice(0, 7)}`;
+      if (!named.has(name)) kept.push([head, name]);
+    }
+    const branches = kept.filter(([, r]) => r.startsWith("refs/heads/")).map(([oid, r]) => [oid, r.slice(11)] as const);
     if (!branches.length) throw new Error("This bundle has no branches.");
     // Every ref checked before any is written, so a bad bundle leaves no refs (a ref git refuses, one above or below
     // another, or one naming an object its pack lacks): only its pack, which nothing reaches.
-    const kept = refs.filter(([, r]) => r.startsWith("refs/heads/") || r.startsWith("refs/tags/"));
     for (const [, ref] of kept) if (!validRef(ref)) throw new Error(`The bundle names a ref git refuses: ${ref}.`);
     // A ref above another is one of its folders: each ref's folders looked up in the set of names (not a sort: a-b
     // sorts between a and a/b).
     const names = new Set(kept.map(([, r]) => r));
-    for (const name of names) {
-      const parts = name.split("/");
-      for (let i = 3; i < parts.length; i++) if (names.has(parts.slice(0, i).join("/"))) throw new RefClash(name);
-    }
+    for (const name of names) if (aboveIn(name, names)) throw new RefClash(name);
     await store();
     for (const [oid, ref] of kept) {
       const type = await this.typeOf(oid);
       if (!type) throw new Error(`The bundle's ${ref} names ${oid.slice(0, 7)}, which its pack lacks.`);
       if (ref.startsWith("refs/heads/") && type !== "commit") throw new Error(`The bundle's branch ${ref.slice(11)} names a ${type}, not a commit.`);
     }
+    // A fetched commit only a left-out remote branch names (a fetch not merged into the branch of that name) would be
+    // lost: it becomes a branch of its own, <remote>-<name>, or with its folders flattened (<remote>-a-b for a/b) when a
+    // branch is one of those folders.
+    const reached = await this.reachedFrom(
+      kept.map(([oid]) => oid),
+      aside.map(([oid]) => oid),
+    );
+    for (const [oid, remote, name] of aside) {
+      if (reached.has(oid) || (await this.typeOf(oid)) !== "commit") continue;
+      reached.add(oid);
+      const stems = [`refs/heads/${remote}-${name}`, `refs/heads/${remote}-${name.replaceAll("/", "-")}`];
+      const ref = stems.flatMap((stem) => Array.from({ length: 99 }, (_, n) => (n ? `${stem}-${n + 1}` : stem))).find((r) => validRef(r) && !names.has(r) && !folderClash(r, names));
+      if (!ref) throw new Error(`No branch name is free for ${remote}/${name}, whose commits nothing else in the bundle reaches.`);
+      names.add(ref);
+      kept.push([oid, ref]);
+    }
     for (const [oid, ref] of kept) await git.writeRef({ fs: this.fs, gitdir: GITDIR, ref, value: oid, force: true });
-    const head = refs.find(([, r]) => r === "HEAD")?.[0];
     const pick =
       branches.find(([oid, b]) => oid === head && (b === "main" || b === "master")) ??
       branches.find(([oid]) => oid === head) ??
@@ -879,4 +1013,18 @@ export class Repo<F extends GitFs = GitFs> {
     await git.writeRef({ fs: this.fs, gitdir: GITDIR, ref: "HEAD", value: `refs/heads/${pick[1]}`, symbolic: true, force: true });
     await this.fs.flush();
   }
+}
+
+/** Whether one of `ref`'s folders (refs/heads/a of refs/heads/a/b) is a ref in `names`. */
+function aboveIn(ref: string, names: ReadonlySet<string>): boolean {
+  const parts = ref.split("/");
+  for (let i = 3; i < parts.length; i++) if (names.has(parts.slice(0, i).join("/"))) return true;
+  return false;
+}
+
+/** Whether `ref` can't sit beside `names`: one of its folders is one of them, or it is one of theirs. */
+function folderClash(ref: string, names: ReadonlySet<string>): boolean {
+  if (aboveIn(ref, names)) return true;
+  for (const n of names) if (n.startsWith(`${ref}/`)) return true;
+  return false;
 }

@@ -10,7 +10,7 @@ import { loadReview, loadReviews, type ReviewData, type ReviewsData } from "./re
 
 export type Listed = Omit<Blueprint, "text"> & { waiting: number; back: number; reads: number; summary: string };
 export type Summary = Omit<Proposal, "text"> & { title: string; removal?: true; rule?: string };
-type View = { proposal: Proposal; notes: Note[]; conflict: boolean; diff: string; seen: number; since?: string };
+export type View = { proposal: Proposal; notes: Note[]; conflict: boolean; diff: string; seen: number; since?: string; landing?: { current: number; currentText: string } };
 type Page = {
   blueprint: (Omit<Blueprint, "text" | "garden"> & { text?: undefined }) | null;
   id: string;
@@ -53,7 +53,8 @@ export function routeOf(loc: Location): Route {
 /** The review bar's open field: a comment, or a rejection's reason. */
 export type Asking = { kind: "comment" | "reject"; text: string };
 /** A constraint you're writing: a new one, or one you change (its id). */
-type Rule = { id?: number; text: string };
+/** A constraint being written: `was`, the rule as it read when opened (a change's), so a newer one isn't overwritten. */
+type Rule = { id?: number; text: string; was?: string };
 /**
  * A blueprint, the change in front, what waits for you (everywhere, in order), and what's open on screen: the review
  * bar's field, a constraint you're writing, an action on its way (its button shows it, nothing spins), what that
@@ -125,8 +126,10 @@ export async function liveRead(s: Shown, route: Route): Promise<Shown> {
 function mergedIn(old: BlueprintShown, fresh: BlueprintShown): BlueprintShown {
   if (old.front) {
     const f = fresh.front;
-    const same = f && f.proposal.revision === old.front.proposal.revision && f.proposal.status === old.front.proposal.status;
-    return { ...old, page: { ...old.page, open: fresh.page.open, constraints: fresh.page.constraints }, waiting: fresh.waiting, revised: same ? undefined : f };
+    // The proposal as it was, landing on the blueprint (or rule) as it was: a newer one under it is a change too.
+    const same = f && f.proposal.revision === old.front.proposal.revision && f.proposal.status === old.front.proposal.status && f.landing?.current === old.front.landing?.current && f.landing?.currentText === old.front.landing?.currentText;
+    // The same revision, said more about (a reply, a comment from elsewhere): its words show in place.
+    return { ...old, page: { ...old.page, open: fresh.page.open, constraints: fresh.page.constraints }, waiting: fresh.waiting, ...(same && { front: { ...old.front, notes: f.notes } }), revised: same ? undefined : f };
   }
   const newer = fresh.page.blueprint?.version;
   if (newer === old.page.version) return { ...fresh, whole: old.whole };

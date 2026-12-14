@@ -128,7 +128,8 @@ export class Host extends DurableObject<Env> {
       name,
       r.agent,
       r.title ?? null,
-      r.committedAt,
+      // In UTC, so its text sorts as its time does: git writes the committer's own offset.
+      Number.isFinite(Date.parse(r.committedAt)) ? new Date(Date.parse(r.committedAt)).toISOString() : r.committedAt,
       r.retractedAt ?? r.uploadedAt ?? "",
       r.uploader.id,
       r.retractedAt ? 1 : 0,
@@ -214,6 +215,8 @@ export class Host extends DurableObject<Env> {
   }
 
   async #upload(request: Request, scope: RepoScope, traceId: string, name: string, caller: Caller): Promise<Response> {
+    // When the upload began, before anything it waits on: a retraction after this refuses it (putTrace).
+    const began = new Date();
     const ref = parseSessionName(name);
     if (!ref) return error(400, `session name must be <${AGENTS.join("|")}>-<id>.jsonl`);
     if (!isTraceId(traceId)) return error(400, "id must be a 16-hex trace id");
@@ -224,7 +227,7 @@ export class Host extends DurableObject<Env> {
     const upload = parseTraceUpload(JSON.parse(text));
     if (!upload || upload.agent !== ref.agent) return error(400, "body must be a trace: agent, committedAt, turns, sourcemap, title? and model?");
     try {
-      const stored = await putTrace(this.#bucket, scope, traceId, { ...ref, name }, upload, await this.#uploader(caller.user), new Date());
+      const stored = await putTrace(this.#bucket, scope, traceId, { ...ref, name }, upload, await this.#uploader(caller.user), began);
       return json({ name, traceId, ...stored });
     } catch (e) {
       if (e instanceof OwnershipError) return error(403, e.message);
@@ -267,7 +270,10 @@ export class Host extends DurableObject<Env> {
   async #api(seg: string[], caller: Caller): Promise<Response | undefined> {
     if (seg.length === 1 && seg[0] === "host") {
       const repos = this.#sql<{ owner: string; repo: string; traces: number; latest: string }>(
-        `SELECT owner, repo, COUNT(DISTINCT trace) AS traces, MAX(committed) AS latest FROM sessions WHERE retracted = 0 GROUP BY owner, repo ORDER BY latest DESC`,
+        // By instant (julianday reads offsets), as rows stored before times were kept in UTC may use the committer's
+        // own; latest is the committed of the row with the latest instant.
+        `SELECT owner, repo, traces, latest FROM (SELECT owner, repo, COUNT(DISTINCT trace) AS traces, committed AS latest, MAX(julianday(committed)) AS at
+          FROM sessions WHERE retracted = 0 GROUP BY owner, repo) ORDER BY at DESC`,
       );
       const may = await Promise.all(repos.map((r) => this.#may(r, caller)));
       const people = (await this.env.appos.profiles().catch(() => [])).map(({ id, name, image }) => ({ id, name, image }));
@@ -297,7 +303,7 @@ export class Host extends DurableObject<Env> {
   /** A repository's traces, newest commit first, each with its sessions' agents, uploaders and titles. */
   #traceList(scope: RepoScope): TraceSummary[] {
     const rows = this.#sql<{ trace: string; agent: Agent; title: string | null; committed: string; uploader: string }>(
-      `SELECT trace, agent, title, committed, uploader FROM sessions WHERE owner = ? AND repo = ? AND retracted = 0 ORDER BY committed DESC`,
+      `SELECT trace, agent, title, committed, uploader FROM sessions WHERE owner = ? AND repo = ? AND retracted = 0 ORDER BY julianday(committed) DESC`,
       scope.owner,
       scope.repo,
     );

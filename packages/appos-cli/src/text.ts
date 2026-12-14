@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/text.ts at 6e42cc1824cf0e04aec01c5f7c26a83da4c3179c: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/text.ts at 69acaad0e8585a29173394fb6de4ea4663cbdc20: change it there, then pnpm -C packages/appos-cli sync:board.
 /** How the CLI prints a board: one line per task, a task with its steps, an event as one short sentence. */
 // ".ts", as in every file here but the tests (node-loads.test.ts): the board app loads this file as it is under Node
 // too (apps/board/src/actor/cli.ts, `board dev-server`); tsc writes ".js" (tsconfig rewriteRelativeImportExtensions).
@@ -682,9 +682,10 @@ function briefOf(event: BoardEvent, board: string, names: Names, context?: Messa
       return { ...base, text: clip(`The PR on ${key} changed: ${(data.fields ?? []).join(", ")}.`, 200), next: `board show ${key}` };
     case "date.moved": {
       // A wait that moved with its named date (dates.move): the agent checks it still holds.
-      const day = (t: unknown) => (typeof t === "string" && !Number.isNaN(Date.parse(t)) ? new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "?");
+      // The date's days as its owner named them (day, was); an event from before they came: its time's.
+      const day = (named: unknown, t: unknown) => (typeof named === "string" ? named : typeof t === "string" ? t.slice(0, 10) : "?");
       const name = `'${clip(String(data.date ?? ""), 60)}'`;
-      const moved = data.until === null ? `${name} is gone: ${key}'s wait stays until ${day(data.from)} as a plain date` : `${key}'s wait moved with ${name} to ${day(data.until)} (was ${day(data.from)})`;
+      const moved = data.until === null ? `${name} is gone: ${key}'s wait stays until ${day(data.was, data.from)} as a plain date` : `${key}'s wait moved with ${name} to ${day(data.day, data.until)} (was ${day(data.was, data.from)})`;
       return { ...base, text: clip(`${moved}. Is it still right? Keep it, or change it.`, 300), next: `board show ${key}` };
     }
     default:

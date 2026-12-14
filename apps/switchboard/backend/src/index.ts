@@ -24,7 +24,7 @@ export class Switchboard extends DurableObject {
 
   /** The file's Statewire host, built on its first request (env.appos is ready then). */
   #serve(request: Request): Promise<Response> {
-    this.#host ??= switchboardHost({ store: this.#store, events: this.#events, connections: () => (this.env as { appos?: { connections?: Connections } }).appos?.connections }, this.env);
+    this.#host ??= switchboardHost({ store: this.#store, events: this.#events, connections: () => (this.env as { appos?: { connections?: Connections } }).appos?.connections }, this.env, this.ctx.storage.sql);
     return this.#host(request);
   }
 

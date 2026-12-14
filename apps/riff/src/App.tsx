@@ -35,6 +35,16 @@ function mainSubjectTitle(subjects: readonly { title: string; spans: { start: nu
 export default function App() {
   const recording = useRecording();
   if (!recording) return null;
+  if (recording === "failed") {
+    return (
+      <div role="alert" className="flex h-dvh flex-col items-center justify-center gap-3 p-6 text-center">
+        <p>This recording can't be opened right now. Nothing in it was changed.</p>
+        <button type="button" className="rounded-md border px-3 py-1.5 text-sm" onClick={() => location.reload()}>
+          Try again
+        </button>
+      </div>
+    );
+  }
   // A read-only tab that takes over gets a new Recording, and a fresh view of it.
   return <SessionView key={String(recording.readOnly)} recording={recording} />;
 }

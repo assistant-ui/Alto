@@ -22,6 +22,8 @@ export const ROOT = "";
 const DRIVE_LIMITS = {
   folders: 1000,
   name: 120,
+  /** Folders deep: what a file's address and the shell's folder paths read (shell-entry.ts, app-files.ts). */
+  depth: 64,
 };
 
 export interface Folder {
@@ -83,7 +85,10 @@ function freeName(base: string, taken: ReadonlySet<string>): string {
   const stem = base.replace(/ \(\d+\)$/, "") || base;
   for (let n = 2; ; n++) {
     const suffix = ` (${n})`;
-    const name = stem.slice(0, DRIVE_LIMITS.name - suffix.length).trimEnd() + suffix;
+    let cut = stem.slice(0, DRIVE_LIMITS.name - suffix.length);
+    // Never half an emoji: SQLite would store it as U+FFFD, and two such names as one.
+    if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
+    const name = cut.trimEnd() + suffix;
     if (!taken.has(key(name))) return name;
   }
 }
@@ -143,13 +148,35 @@ export class Tree {
     return out;
   }
 
+  /** How many folders deep `folder` is (ROOT 0, a folder at the top 1). */
+  #depth(folder: string): number {
+    let n = 0;
+    for (let at = folder; at !== ROOT && n <= DRIVE_LIMITS.depth; n++) at = this.#folder(at)?.parent ?? ROOT;
+    return n;
+  }
+
+  /** How many folders deep the tree under `id` goes, `id` counted (1 for a folder with none in it). */
+  #height(id: string): number {
+    let n = 0;
+    for (let level = [id]; level.length && n <= DRIVE_LIMITS.depth; n++) {
+      level = level.flatMap((p) => this.sql.exec(`SELECT id FROM folders WHERE parent = ?`, p).toArray().map((r) => r.id as string));
+    }
+    return n;
+  }
+
+  #needRoom(parent: string, height: number) {
+    if (this.#depth(parent) + height > DRIVE_LIMITS.depth) throw new DriveError(`Folders go at most ${DRIVE_LIMITS.depth} deep.`, "too-deep", 400);
+  }
+
   #needFolder(folder: string) {
     if (folder !== ROOT && !this.#folder(folder)) throw new DriveError("That folder is gone.", "no-folder", 404);
   }
 
-  #needFile(app: string, id: string): DriveFile {
+  /** The file, in the person's files; with `from`, only while it is still called that (what they were shown). */
+  #needFile(app: string, id: string, from?: string): DriveFile {
     const f = this.get(app, id);
     if (!f || f.trashed !== undefined) throw new DriveError("That file isn't in your files here.", "no-file", 404);
+    if (from !== undefined && f.name !== from) throw new DriveError(`That file is called ${f.name} now. Nothing was done.`, "changed", 409);
     return f;
   }
 
@@ -167,8 +194,8 @@ export class Tree {
    * Renames a file. A person's name (`auto` false) is refused on a taken name and sticks; an app's
    * (appos.setTitle, `auto`) takes the next free one, and only while nobody renamed the file.
    */
-  rename(app: string, id: string, raw: unknown, { auto = false }: { auto?: boolean } = {}): DriveFile {
-    const f = this.#needFile(app, id);
+  rename(app: string, id: string, raw: unknown, { auto = false, from }: { auto?: boolean; from?: string } = {}): DriveFile {
+    const f = this.#needFile(app, id, from);
     if (auto && f.named) return f;
     const wanted = cleanName(raw);
     if (wanted === f.name) {
@@ -183,8 +210,8 @@ export class Tree {
   }
 
   /** Moves a file into a folder (ROOT: the top). Refused when its name is taken there. */
-  move(app: string, id: string, folder: string): DriveFile {
-    const f = this.#needFile(app, id);
+  move(app: string, id: string, folder: string, from?: string): DriveFile {
+    const f = this.#needFile(app, id, from);
     this.#needFolder(folder);
     if (f.folder === folder) return f;
     if (this.#taken(folder).has(key(f.name))) throw new DriveError(`There's already "${f.name}" there.`, "name-taken", 409);
@@ -216,6 +243,7 @@ export class Tree {
   mkdir(raw: unknown, parent: string, now: number): Folder {
     const base = cleanName(raw);
     this.#needFolder(parent);
+    this.#needRoom(parent, 1);
     const n = this.sql.exec(`SELECT count(*) AS n FROM folders`).toArray()[0]!.n as number;
     if (n >= DRIVE_LIMITS.folders) throw new DriveError(`You can have at most ${DRIVE_LIMITS.folders} folders here.`, "too-many", 429);
     const id = newId();
@@ -233,6 +261,7 @@ export class Tree {
     for (let at = to; at !== ROOT; at = this.#folder(at)!.parent) {
       if (at === id) throw new DriveError("A folder can't go inside itself.", "bad-move", 400);
     }
+    if (to !== f.parent) this.#needRoom(to, this.#height(id));
     if ((name !== f.name || to !== f.parent) && this.#taken(to, { id }).has(key(name))) {
       throw new DriveError(`There's already "${name}" ${to === f.parent ? "here" : "there"}.`, "name-taken", 409);
     }

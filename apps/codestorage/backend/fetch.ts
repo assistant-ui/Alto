@@ -329,8 +329,9 @@ export async function objectsToSend(repo: Repo<SqlFs>, store: PackObjects, wants
         break;
       }
       if (o.type !== "tag") {
+        // A tree is marked sent by its walk below, which skips one already marked (and what's under it).
         if (o.type === "tree") trees.push(i);
-        send(i);
+        else send(i);
         break;
       }
       send(i);

@@ -1,7 +1,8 @@
-// Users' AI keys (workers/cloud/ai-account.ts) and their connections' tokens, provider states and custom
-// connections' keys and sign-ins (workers/cloud/connections-account.ts), at rest. AES-GCM with a key from the
-// APPOS_AI_KEYS_SECRET cloud secret (named for its first use), bound by associated data to its owner
-// (the user's id, or a string such as "custom:<id>:<user>"), so a ciphertext opens only where it was sealed.
+// Users' AI keys (workers/cloud/ai-account.ts), their connections' tokens, provider states and custom
+// connections' keys and sign-ins (workers/cloud/connections-account.ts), and app servers' secrets
+// (AppStore.secrets), at rest. AES-GCM with a key from the APPOS_AI_KEYS_SECRET cloud secret (named for its first
+// use), bound by associated data to its owner (the user's id, or a string such as "custom:<id>:<user>" or
+// "app-secrets:<store>"), so a ciphertext opens only where it was sealed.
 
 import { b64 } from "./b64";
 

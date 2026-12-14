@@ -216,7 +216,10 @@ export function PropertiesPanel() {
           />
           <button
             type="button"
-            onClick={() => void exportNodes(editor.getState().doc, selection, format)}
+            onClick={() => {
+              endTyping();
+              void exportNodes(editor.getState().doc, selection, format);
+            }}
             className="h-7 shrink-0 rounded-md bg-mark px-3 text-[11px] font-medium text-mark-foreground hover:brightness-110"
           >
             Export
@@ -225,6 +228,15 @@ export function PropertiesPanel() {
       </Section>
     </Shell>
   );
+}
+
+/**
+ * Ends typing in a field (a property's, a text layer's), which keeps the focus through a button's click (useKeyboard
+ * cancels its mousedown): blurred, its onBlur commits what was typed, before the button reads or changes the document.
+ */
+function endTyping() {
+  const el = document.activeElement;
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) el.blur();
 }
 
 function withPercent(v: number | "mixed"): number | "mixed" {
@@ -295,7 +307,15 @@ function PaintSection({
                 />
               )}
             </div>
-            <IconButton icon="minus" label={`Remove ${noun} ${i + 1}`} onClick={() => onChange((l) => l.filter((_, j) => j !== i))} />
+            <IconButton
+              icon="minus"
+              label={`Remove ${noun} ${i + 1}`}
+              onClick={() => {
+                // A field being typed in (this row's or another's) commits to the paint it was on before the rows shift.
+                endTyping();
+                onChange((l) => l.filter((_, j) => j !== i));
+              }}
+            />
           </div>
         ))}
     </Section>

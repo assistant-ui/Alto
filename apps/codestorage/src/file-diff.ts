@@ -31,6 +31,11 @@ export async function fileDiff(f: FileChange, read: (oid: string) => Promise<Uin
   if (ta === undefined || tb === undefined) return "A binary file.";
   const lines = lineDiff(ta, tb);
   if (!lines) return "Too large to show here.";
-  if (!lines.length) return "Only the file mode changed.";
+  if (!lines.length) {
+    if (!f.before || !f.after) return "An empty file.";
+    // Different bytes that read as the same text: a byte order mark.
+    if (f.before !== f.after) return "Only a byte order mark changed.";
+    return "Only the file mode changed.";
+  }
   return lines;
 }

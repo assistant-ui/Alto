@@ -1,4 +1,5 @@
 import { exportSvg, type Doc } from "../model";
+import { measureText } from "./measure";
 
 export type ExportFormat = "png1" | "png2" | "svg";
 
@@ -35,7 +36,7 @@ async function svgToPng(svg: string, scale: number): Promise<Blob> {
 
 /** Downloads the nodes as SVG or PNG (1x / 2x), named after the first one. */
 export async function exportNodes(doc: Doc, ids: readonly string[], format: ExportFormat) {
-  const svg = exportSvg(doc, ids);
+  const svg = exportSvg(doc, ids, (node) => measureText(node).width);
   if (!svg) return;
   const name = safeName(doc.nodes[ids[0] ?? ""]?.name ?? "export");
   if (format === "svg") {

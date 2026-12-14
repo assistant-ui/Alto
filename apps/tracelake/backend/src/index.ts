@@ -32,7 +32,7 @@ export class Tracelake extends DurableObject<Env> {
   #host: ((request: Request) => Promise<Response>) | undefined;
 
   #serve(request: Request): Promise<Response> {
-    this.#host ??= tracelakeHost({ store: this.#store }, this.env);
+    this.#host ??= tracelakeHost({ store: this.#store }, this.env, this.ctx.storage.sql);
     return this.#host(request);
   }
 

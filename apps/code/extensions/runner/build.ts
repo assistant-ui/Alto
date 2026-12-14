@@ -222,7 +222,22 @@ export async function runBuild(workspace: Workspace, log: (text: string) => void
 
   const listed = await workspace.list(() => true);
   const isDependency = (path: string) => path.startsWith("node_modules/");
-  const isOutput = (path: string) => path === stamp || outputs.includes(path) || places.some((place) => (place.endsWith("/") ? path.startsWith(place) : path === place));
+  const relative = (path: string) => path.replace(/^\.\//, "");
+  /** Whether a step before step `i` writes `path`. */
+  const madeBefore = (path: string, i: number) =>
+    steps.slice(0, i).some((step, j) => (step.options.outfile === undefined ? path.startsWith(places[j]) : path === relative(step.output)));
+  // What a step names to build from is a source, though an earlier build (another script) wrote it, unless a step
+  // before it in this script makes it.
+  const inputs = new Set(steps.flatMap((step, i) => ((step.options.entryPoints ?? []) as string[]).map(relative).filter((path) => !madeBefore(path, i))));
+  // An --outdir's output is what the last build wrote into its folder, less what a step now builds from: the folder may
+  // hold the sources too (--outdir=src). An --outfile is that file (and its map), not the folder it's in.
+  const isWritten = (path: string) =>
+    path === stamp ||
+    steps.some((step, i) =>
+      step.options.outfile === undefined
+        ? path.startsWith(places[i]) && outputs.includes(path) && !inputs.has(path)
+        : [step.output.replace(/^\.\//, ""), `${step.output.replace(/^\.\//, "")}.map`].includes(path));
+  const isOutput = (path: string) => isWritten(path) || (outputs.includes(path) && !inputs.has(path));
   // A dependency's own files would mean reading all of node_modules on every build; its manifest changes with its
   // version, and node_modules' top files (npm's .package-lock.json, pnpm's .modules.yaml) with any install.
   const isManifest = (path: string) => path.endsWith("/package.json") || !path.slice("node_modules/".length).includes("/");
@@ -237,10 +252,14 @@ export async function runBuild(workspace: Workspace, log: (text: string) => void
     return into;
   };
   const sources = await readAll(listed.filter((path) => !isDependency(path) && !isOutput(path)), new Map());
+  // What the last build wrote and this script doesn't is still on disk for esbuild to find: an old output may be a
+  // source now (imported), and hiding it lets esbuild take a sibling in its place (price.ts for ./price.js). It counts
+  // as a source for the hash and Tailwind's classes too.
+  const earlier = await readAll(listed.filter((path) => !isDependency(path) && isOutput(path) && !isWritten(path)), new Map());
   // Besides the sources and the dependencies' manifests, the output changes with this runner (its flags, the shim),
   // esbuild and Tailwind: an appOS update rebuilds. The key can't be a workspace path.
   const runner = encoder.encode([runnerSource, shimSource, esbuild.version, ...Object.values(TAILWIND)].join("\0"));
-  const hashed = await readAll(listed.filter((path) => isDependency(path) && isManifest(path)), new Map([...sources, ["\0runner", runner]]));
+  const hashed = await readAll(listed.filter((path) => isDependency(path) && isManifest(path)), new Map([...sources, ...earlier, ["\0runner", runner]]));
   const hash = await seedHash(hashed);
   const present = new Set(listed);
   if (stampedHash === hash && outputs.length && outputs.every((path) => present.has(path))) {
@@ -252,13 +271,14 @@ export async function runBuild(workspace: Workspace, log: (text: string) => void
   if (built) await workspace.write(stamp, new Uint8Array());
   const disk = await startEsbuild(wasm);
   const files = new Map<string, Uint8Array>();
-  for (const [path, data] of [...sources, ...(await readAll(listed.filter(isDependency), new Map()))]) files.set(`${workspace.root}/${path}`, data);
-  disk.use(files);
-  const classes = candidates(sources);
+  for (const [path, data] of [...earlier, ...sources, ...(await readAll(listed.filter(isDependency), new Map()))]) files.set(`${workspace.root}/${path}`, data);
+  const classes = candidates([...earlier, ...sources]);
   const written: string[] = [];
 
   for (const step of steps) {
     log(`> ${step.command}`);
+    // The disk lists what earlier steps wrote too, so this step finds it.
+    disk.use(files);
     const plugins = [aiSdkShim(workspace.root), ...(step.tailwind ? [tailwind(`${workspace.root}/${step.tailwind.replace(/^\.\//, "")}`, files, classes)] : [])];
     let result: esbuild.BuildResult<{ write: false }>;
     try {
@@ -273,6 +293,8 @@ export async function runBuild(workspace: Workspace, log: (text: string) => void
     for (const file of result.outputFiles) {
       const path = file.path.slice(workspace.root.length + 1);
       await workspace.write(path, file.contents);
+      // A later step may read it.
+      files.set(file.path, file.contents);
       written.push(path);
       log(`  ${path}  ${(file.contents.byteLength / 1024).toFixed(1)} KB`);
     }

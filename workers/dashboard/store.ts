@@ -16,11 +16,14 @@ export const STORE_PAGE = /^\/apps\/store\/?$/;
 const STORE_EMAIL_DOMAIN = "assistant-ui.com";
 
 /**
- * App folders under /apps/ that only the App Store lists. Draw is not here:
- * its install links and update feed predate the store, and everyone's
- * installed copies update from them.
+ * App folders under /apps/ that only the App Store lists: every app the catalog
+ * lists with its feed here but whose DID document this dashboard doesn't host.
+ * Draw is not here: its install links and update feed predate the store, and
+ * everyone's installed copies update from them. Kept by hand, since this file
+ * ships in the page and the catalog is for members; the dashboard's build
+ * fails when it and the catalog disagree (scripts/app-icons.ts checkCatalog).
  */
-const STORE_ONLY_DIRS = new Set(["riff", "indexical", "board", "prsummary"]);
+export const STORE_ONLY_DIRS = new Set(["riff", "indexical", "board", "prsummary"]);
 
 /** The path as the static assets would resolve it: decoded, no repeated slashes, any case. */
 export function normalize(pathname: string) {

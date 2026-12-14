@@ -20,7 +20,7 @@ export class Slides extends DurableObject {
 
   /** The file's Statewire host, built on its first request (env.appos is ready then). */
   #serve(request: Request): Promise<Response> {
-    this.#host ??= slidesHost({ deck: this.#deck, events: this.#events }, this.env);
+    this.#host ??= slidesHost({ deck: this.#deck, events: this.#events }, this.env, this.ctx.storage.sql);
     return this.#host(request);
   }
 

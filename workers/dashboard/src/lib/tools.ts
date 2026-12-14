@@ -144,7 +144,13 @@ export function createTools(host: ToolHost): Record<string, ToolImpl> {
  * Puts a dev app on the home screen: installs its release build, or updates the app it was promoted to before. The Dev
  * page's Promote and the promote_dev_app tool.
  */
-export async function promoteDevApp(id: string): Promise<{ installedAppId: string; name: string; size: number; updated: boolean }> {
+export function promoteDevApp(id: string): Promise<{ installedAppId: string; name: string; size: number; updated: boolean }> {
+  // One promotion of a dev app at a time, across tabs: a second first promotion then updates the app the first made.
+  const run = () => promoteOnce(id);
+  return navigator.locks ? navigator.locks.request(`appos-dev-promote:${id}`, run) : run();
+}
+
+async function promoteOnce(id: string) {
   const { getDevApp, promotionBundle, updateDevApp } = await devApps();
   const dev = await getDevApp(id);
   if (!dev) throw new ToolError(`No dev app with id ${id}`);

@@ -47,7 +47,7 @@
 // A runner (runner/runner.ts) is an agent on the file like any other, signed in as its owner: it waits for `queued`,
 // claims a run, runs the agent in a container, and sends what came of it.
 import { resource } from "@assistant-ui/tap";
-import { canWrite, statewireFile, type AppOSClaims, type FileEvents } from "appos-statewire/server";
+import { canWrite, statewireFile, type AppOSClaims, type FileEvents, type Sql as FileSql } from "appos-statewire/server";
 import { StatewireReject, getStateHost, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useEffect, useState } from "react";
 import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
@@ -63,11 +63,11 @@ export type Commands = {
   play(id: number): { id: number };
   craft(request: string, target?: string, mode?: Mode, on?: Place): { id: number };
   answer(id: number, card: string, answer: Answer): Record<string, never>;
-  claim(runner: string, agents: Agent[], kinds?: Kind[], on?: Place): { run: Run | null };
+  claim(runner: string, agents: Agent[], kinds?: Kind[], on?: Place, ticket?: string): { run: Run | null };
   progress(id: number, report: Report): { answers: (Answer & { id: string })[] };
   addImage(id: number, name: string, part: number, data: string): { size: number };
   addApp(id: number, part: number, data: string, app?: { name: string; did: string }): { size: number };
-  log(id: number, entries: Omit<Entry, "at">[], model?: string): { entries: number };
+  log(id: number, entries: Omit<Entry, "at">[], model?: string, ticket?: string): { entries: number };
   addFiles(id: number, files: File[], removed?: string[]): { files: number };
   addTrace(id: number, parts: TracePart[]): { chars: number };
   finish(id: number, status: "done" | "failed", commits: Commit[], error?: string): Run;
@@ -87,6 +87,7 @@ export const DETAIL_PROTOCOL = "default";
 /** The LiveWorker's blob storage (env.appos.blobs), as far as the host uses it. */
 export interface Blobs {
   put(key: string, bytes: Uint8Array, options?: { type?: string; append?: boolean }): Promise<{ size: number }>;
+  head?(key: string): { size: number } | null | Promise<{ size: number } | null>;
 }
 
 /** The file as the host reads and writes it. Bakeoff (index.ts) gives it. */
@@ -184,9 +185,12 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       if (!f || typeof f !== "object") return reject("A file is { path, size, lines, text? | skipped? }.", "bad-files");
       path(f.path);
       if (!Number.isSafeInteger(f.size) || f.size < 0 || !Number.isSafeInteger(f.lines) || f.lines < 0) reject("A file's size and lines are whole numbers.", "bad-files");
-      if (f.text !== undefined) return { path: f.path, size: f.size, lines: f.lines, text: text(f.text, LIMITS.fileText, "A file's text") };
+      if (f.oid !== undefined && (typeof f.oid !== "string" || !/^[0-9a-f]{40,64}$/.test(f.oid))) reject("A file's oid is its git blob id.", "bad-files");
+      if (f.mode !== undefined && f.mode !== "100755" && f.mode !== "120000") reject("A file's mode is 100755 or 120000, or none.", "bad-files");
+      const meta = { ...(f.oid !== undefined && { oid: f.oid }), ...(f.mode !== undefined && { mode: f.mode }) };
+      if (f.text !== undefined) return { path: f.path, size: f.size, lines: f.lines, text: text(f.text, LIMITS.fileText, "A file's text"), ...meta };
       if (f.skipped !== "binary" && f.skipped !== "too-large") reject("A file without text says why: skipped is binary or too-large.", "bad-files");
-      return { path: f.path, size: f.size, lines: f.lines, skipped: f.skipped };
+      return { path: f.path, size: f.size, lines: f.lines, skipped: f.skipped, ...meta };
     });
     // What stays: the run's other files, those not replaced or removed.
     const totals = file.runs.fileTotals(id, [...clean.map((f) => f.path), ...(removed as string[])]);
@@ -217,7 +221,8 @@ const BakeoffHost = resource((file: BakeoffFile) => {
     const added: TraceChunk[] = [];
     const replaced: string[] = [];
     let total = file.runs.traceChars(id);
-    for (const [i, c] of chunks.entries()) {
+    for (const [i, part] of chunks.entries()) {
+      let c = part;
       const at = whole((parts as TracePart[])[i]!.at, "A trace part's at");
       const has = held.get(c.path) ?? file.runs.traceChars(id, c.path);
       if (at === 0) {
@@ -225,6 +230,8 @@ const BakeoffHost = resource((file: BakeoffFile) => {
         total -= has;
         added.splice(0, added.length, ...added.filter((a) => a.path !== c.path));
       } else if (at + c.text.length <= has) continue;
+      // Partly held already (a send whose answer was lost, then read again with more): only the rest is new.
+      else if (at < has) c = { ...c, text: c.text.slice(has - at) };
       else if (at !== has) reject(`${c.path} holds ${has} characters, so a part goes at ${has}, not ${at}.`, "bad-offset");
       traceRoom(total, c.text.length);
       total += c.text.length;
@@ -235,12 +242,31 @@ const BakeoffHost = resource((file: BakeoffFile) => {
     return { added, replaced };
   };
 
-  /** A part of a blob, base64, of at most `max` bytes in all: the first replaces, each next appends. Answers its size so far. */
-  const putBlob = async (key: string, type: string, max: number, part: unknown, data: unknown): Promise<number> => {
+  /**
+   * A part of a blob, base64, of at most `max` bytes in all: the first replaces, each next appends. Answers its size so
+   * far. Every part but the last is whole (LIMITS.appPart characters), so part n goes on n whole parts: one the blob
+   * holds already (sent again after a lost answer) is skipped, and one with a part missing before it is refused. A key's
+   * puts run one at a time (this file's one instance holds `writing`), so a resend that comes while the first send's
+   * write is still going waits for it, then sees its size: the check and the append are never split by another put.
+   */
+  const writing = new Map<string, Promise<unknown>>();
+  const putBlob = (key: string, type: string, max: number, part: unknown, data: unknown): Promise<number> => {
+    const run = (writing.get(key) ?? Promise.resolve()).catch(() => {}).then(() => putBlobNow(key, type, max, part, data));
+    writing.set(key, run);
+    void run.catch(() => {}).finally(() => writing.get(key) === run && writing.delete(key));
+    return run;
+  };
+  const putBlobNow = async (key: string, type: string, max: number, part: unknown, data: unknown): Promise<number> => {
     if (!Number.isSafeInteger(part) || (part as number) < 0 || (part as number) > max / ((LIMITS.appPart * 3) / 4)) reject("part counts from 0.", "bad-part");
     if (typeof data !== "string" || data.length > LIMITS.appPart || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) reject(`data is base64 of at most ${LIMITS.appPart} characters.`, "bad-part");
     const blobs = file.blobs() ?? reject("This host keeps no files for runs.", "no-blobs");
     const bytes = Uint8Array.from(atob(data as string), (c) => c.charCodeAt(0));
+    if ((part as number) > 0 && blobs.head) {
+      const start = (part as number) * ((LIMITS.appPart * 3) / 4);
+      const has = (await blobs.head(key))?.size ?? 0;
+      if (has > start) return has;
+      if (has < start) reject(`It holds ${has} bytes: send the parts before part ${part as number} first.`, "bad-part");
+    }
     const { size } = await blobs.put(key, bytes, { type, append: (part as number) > 0 });
     if (size > max) reject(`It is at most ${max} bytes.`, "too-big");
     return size;
@@ -298,7 +324,8 @@ const BakeoffHost = resource((file: BakeoffFile) => {
   /** A run as another file had it, checked: ended, with what a run may hold. */
   const copiedRun = (id: number, run: Run): Run => {
     if (!run || typeof run !== "object" || run.id !== id) reject("run is the run being copied, with its id.", "bad-run");
-    if (file.runs.get(id)) reject(`This file has a run ${id} already.`, "exists");
+    // A copy of it that stopped partway (still copying) is the one exception: it starts over (Store.copyIn).
+    if (file.runs.get(id) && !file.runs.copying(id)) reject(`This file has a run ${id} already.`, "exists");
     if (run.status !== "done" && run.status !== "failed") reject(`Run ${id} is ${String(run.status)}; only ended runs are copied.`, "not-ended");
     text(run.prompt, LIMITS.prompt, "A prompt");
     if (!isAgent(run.agent)) reject(`No agent ${String(run.agent)}. Bakeoff runs ${Object.keys(AGENTS).join(", ")}.`, "bad-agent");
@@ -357,15 +384,26 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       if (run.from !== undefined) reject(`Run ${run.id} makes an app already; play it from its page.`, "convert");
       if (run.craft !== undefined) reject(`Run ${run.id} made a signed app already; open it from its page.`, "craft");
       if (run.status !== "done") reject(`Run ${run.id} is ${run.status}; only a finished run can be played.`, "not-done");
+      if (run.copying) reject(`Run ${run.id} is still being copied in; copy it again to finish it.`, "copying");
+      // The build's agent converts it, unless the runners run others but not it now: then one they run, so the
+      // convert run doesn't wait for good. A queued convert run its agent no runner runs moves to that one too.
+      const offered = file.runs.agents();
+      const agent = offered.length && !offered.includes(run.agent) ? offered[0]! : run.agent;
       const made = file.runs.conversion(run.id);
-      if (made) return { id: made.id };
-      const queued = file.runs.add(convertPrompt(run), run.agent, defaultModel(run.agent), EFFORTS[run.agent].default, run.id);
+      if (made) {
+        const moved = made.status === "queued" && made.agent !== agent && !offered.includes(made.agent) && file.runs.setAgent(made.id, agent, defaultModel(agent), EFFORTS[agent].default);
+        if (moved) show(moved);
+        return { id: made.id };
+      }
+      const queued = file.runs.add(convertPrompt(run), agent, defaultModel(agent), EFFORTS[agent].default, run.id);
       show(queued);
       file.events.emit("queued", { ...queued }, this.caller);
       return { id: queued.id };
     },
-    craft(request: string, target?: string, mode: Mode = "clean", on: Place = "local") {
+    craft(request: string, target?: string | null, mode: Mode = "clean", on: Place = "local") {
       writer(this, "start runs");
+      // The page leaves a blank address out, which JSON carries as null.
+      if (target === null) target = undefined;
       text(request, LIMITS.prompt, "A request");
       if (!request.trim()) reject("Say what to make.", "empty");
       if (!OFFERED.includes(on)) reject(`A new run runs on ${OFFERED.join(" or ")}.`, "bad-place");
@@ -400,12 +438,13 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       if (mounted.has(run.id)) remount(run.id, file.runs.detail(run.id));
       return {};
     },
-    progress(id: number, report: Report) {
+    progress(id: number, report: Report, delivered?: unknown) {
       writer(this, "report on runs");
       const run = running(id);
       if (!run.craft) reject(`Run ${run.id} isn't a craft run.`, "not-craft");
+      if (delivered !== undefined && !(Array.isArray(delivered) && delivered.length <= CRAFT_LIMITS.cards && delivered.every((d) => typeof d === "string"))) reject(`delivered is a list of at most ${CRAFT_LIMITS.cards} card ids.`, "bad-report");
       const before = file.runs.progress(run.id);
-      const { progress, answers } = merge(before, cleanReport(report));
+      const { progress, answers } = merge(before, cleanReport(report), delivered === undefined ? undefined : new Set(delivered as string[]));
       if (JSON.stringify(progress) !== JSON.stringify(before)) {
         file.runs.setProgress(run.id, progress);
         if (mounted.has(run.id)) remount(run.id, file.runs.detail(run.id));
@@ -420,26 +459,29 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       if (!file.runs.addImage(run.id, name, CRAFT_LIMITS.images)) reject(`A run keeps at most ${CRAFT_LIMITS.images} images.`, "full");
       return { size: await putBlob(imageKey(run.id, name), imageType(name), CRAFT_LIMITS.image, part, data) };
     },
-    claim(runner: string, agents: Agent[], kinds: Kind[] = ["build"], on: Place = "local") {
+    claim(runner: string, agents: Agent[], kinds: Kind[] = ["build"], on: Place = "local", ticket?: string) {
       writer(this, "run runs");
       text(runner, 100, "A runner's name");
       if (!runner.trim()) reject("Name the runner.", "empty");
       if (!Array.isArray(agents) || !agents.every(isAgent)) reject(`agents is a list of ${Object.keys(AGENTS).join(", ")}.`, "bad-agent");
       if (!Array.isArray(kinds) || !kinds.every((k) => KINDS_OF_RUN.includes(k))) reject(`kinds is a list of ${KINDS_OF_RUN.join(", ")}.`, "bad-kind");
       if (!isPlace(on)) reject(`on is ${Object.keys(PLACES).join(" or ")}.`, "bad-place");
-      const { run, abandoned } = file.runs.claim(runner, agents, kinds, on);
+      if (ticket !== undefined) text(ticket, 100, "A claim's ticket");
+      const { run, abandoned } = file.runs.claim(runner, agents, kinds, on, ticket);
       const now = file.runs.agents();
       if (now.join() !== state.agents.join()) state.agents.splice(0, state.agents.length, ...now);
       for (const r of abandoned) show(r);
       if (run) show(run);
       return { run: run ?? null };
     },
-    log(id: number, entries: Omit<Entry, "at">[], model?: string) {
+    log(id: number, entries: Omit<Entry, "at">[], model?: string, ticket?: string) {
       writer(this, "report on runs");
       let run = running(id);
+      // Sent again after a lost answer: it added its entries already, so it answers as it did, before they are counted.
+      if (ticket !== undefined && file.runs.logged(run.id, text(ticket, 100, "A log call's ticket"))) return { entries: mounted.get(run.id)?.log.length ?? file.runs.entries(run.id) };
       const clean = cleanEntries(run.id, entries);
       if (model !== undefined && text(model, 100, "A model").trim() && model !== run.model) show((run = file.runs.setModel(run.id, model)));
-      const added = file.runs.log(run.id, clean);
+      const added = file.runs.log(run.id, clean, ticket);
       const detail = mounted.get(run.id);
       if (detail) remount(run.id, { ...detail, log: [...detail.log, ...added] });
       return { entries: detail ? detail.log.length + added.length : file.runs.entries(run.id) };
@@ -587,10 +629,11 @@ const BakeoffHost = resource((file: BakeoffFile) => {
               agents: { type: "array", items: { type: "string", enum: Object.keys(AGENTS) } },
               kinds: { type: "array", items: { type: "string", enum: [...KINDS_OF_RUN] }, description: "The kinds of run it runs: build (the default), convert (a run with from: make that run's output an appOS app) and craft (Craft Anything on a request)." },
               on: { type: "string", enum: Object.keys(PLACES), description: "Where it runs: local, a runner on the owner's computer, or cloud, appOS's." },
+              ticket: { type: "string", description: "New for each claim, the same when it is sent again after a lost answer: the run that claim took comes back, not failed." },
             },
             required: ["runner", "agents"],
           },
-          execute: ({ runner, agents, kinds, on }, { commands }) => commands.claim(runner, agents as Agent[], kinds as Kind[] | undefined, on as Place | undefined),
+          execute: ({ runner, agents, kinds, on, ticket }, { commands }) => commands.claim(runner, agents as Agent[], kinds as Kind[] | undefined, on as Place | undefined, ticket as string | undefined),
         }),
         progress: tool({
           description: `For a runner, at each look at a running craft run: Craft Anything's status and its label, its step (${Object.keys(STEPS).join(", ")}), its note, the questions it waits on and its checks (each with the names of its pictures, sent with add_image). Answers the answers given to its cards since, to hand Craft Anything.`,
@@ -610,6 +653,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
                   required: ["id", "kind", "title", "choices", "text"],
                 },
               },
+              delivered: { type: "array", items: { type: "string" }, description: "The cards whose answers this runner handed Craft Anything. With it, an answer not among them comes back at every look until it is." },
               checks: {
                 type: "array",
                 items: {
@@ -629,7 +673,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
             },
             required: ["id", "status", "label", "questions", "checks"],
           },
-          execute: ({ id, ...report }, { commands }) => commands.progress(id, report as Report),
+          execute: ({ id, delivered, ...report }, { commands }) => commands.progress(id, report as Report, delivered),
         }),
         add_image: tool({
           description: `For a runner: a picture a running craft run's check took (.png, .jpg or .webp, up to ${CRAFT_LIMITS.image} bytes), base64 in parts of at most ${LIMITS.appPart} characters from part 0 (which replaces any before it).`,
@@ -675,10 +719,11 @@ const BakeoffHost = resource((file: BakeoffFile) => {
                 },
               },
               model: { type: "string" },
+              ticket: { type: "string", description: "New for each call, the same when it is sent again after a lost answer: the entries aren't added twice." },
             },
             required: ["id", "entries"],
           },
-          execute: ({ id, entries, model }, { commands }) => commands.log(id, entries as Omit<Entry, "at">[], model),
+          execute: ({ id, entries, model, ticket }, { commands }) => commands.log(id, entries as Omit<Entry, "at">[], model, ticket as string | undefined),
         }),
         add_files: tool({
           description: `For a runner: adds or replaces files of a running run's repository, and removes the paths in removed: while the agent works, its working tree so far; at its end, the repository at its last commit. A file has its text, or skipped (binary, or past ${LIMITS.fileText} characters). Send them in batches under 1 MB.`,
@@ -690,7 +735,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
                 type: "array",
                 items: {
                   type: "object",
-                  properties: { path: { type: "string" }, size: { type: "integer" }, lines: { type: "integer" }, text: { type: "string" }, skipped: { type: "string", enum: ["binary", "too-large"] } },
+                  properties: { path: { type: "string" }, size: { type: "integer" }, lines: { type: "integer" }, text: { type: "string" }, skipped: { type: "string", enum: ["binary", "too-large"] }, oid: { type: "string", description: "Its git blob id." }, mode: { type: "string", enum: ["100755", "120000"], description: "An executable's or a link's git mode." } },
                   required: ["path", "size", "lines"],
                 },
               },
@@ -735,7 +780,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
               run: RUN,
               commits: { type: "array", items: { type: "object", properties: { sha: { type: "string" }, subject: { type: "string" }, by: { type: "string", enum: ["agent", "runner"] } }, required: ["sha", "subject", "by"] } },
               log: { type: "array", items: { type: "object", properties: { kind: { type: "string", enum: [...KINDS] }, text: { type: "string" }, at: { type: "integer" }, call: { type: "string" }, error: { type: "boolean" }, title: { type: "string" } }, required: ["kind", "text", "at"] } },
-              files: { type: "array", items: { type: "object", properties: { path: { type: "string" }, size: { type: "integer" }, lines: { type: "integer" }, text: { type: "string" }, skipped: { type: "string", enum: ["binary", "too-large"] } }, required: ["path", "size", "lines"] } },
+              files: { type: "array", items: { type: "object", properties: { path: { type: "string" }, size: { type: "integer" }, lines: { type: "integer" }, text: { type: "string" }, skipped: { type: "string", enum: ["binary", "too-large"] }, oid: { type: "string", description: "Its git blob id." }, mode: { type: "string", enum: ["100755", "120000"], description: "An executable's or a link's git mode." } }, required: ["path", "size", "lines"] } },
               trace: { type: "array", items: { type: "object", properties: { path: { type: "string" }, text: { type: "string" } }, required: ["path", "text"] } },
               app: { type: "object", properties: { part: { type: "integer" }, data: { type: "string" } }, required: ["part", "data"] },
               end: { type: "boolean" },
@@ -754,4 +799,4 @@ const BakeoffHost = resource((file: BakeoffFile) => {
 });
 
 /** The file's Statewire host as one fetch handler: its state for the page at /sw, and its MCP server at /mcp. */
-export const bakeoffHost = (file: BakeoffFile, env: unknown): ((request: Request) => Promise<Response>) => statewireFile(() => BakeoffHost(file), env);
+export const bakeoffHost = (file: BakeoffFile, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => BakeoffHost(file), env, sql);

@@ -9,7 +9,7 @@
 // App info. Camera and location slot in as more entries of CAPABILITIES.
 //
 // "notifications" is the shell's alone: an app's frame can't ask the browser for it (it runs on another origin), and
-// a LiveWorker's notice has nobody in front of it. appOS asks as the app opens, or from its notice in the Home menu,
+// a LiveWorker's notice has nobody in front of it. appOS asks as the app opens, or from its notice in the avatar's menu,
 // and only signed in: the account holds the grant, so the cloud pushes only for the apps the person allowed
 // (src/lib/push.ts).
 //
@@ -24,7 +24,7 @@ import { DEFAULT_LIMIT } from "./ai-spend";
 import { loadAccount } from "./cloud";
 import { signedIn } from "./account-resource";
 import { utcDay, type SpendLimit } from "./ai-spend";
-import { BASE_FRAME_ALLOW, frameAllow, type ConnectionsInfo, type FramePermission } from "./swbn/manifest";
+import { APIS, BASE_FRAME_ALLOW, declares, frameAllow, type Api, type ConnectionsInfo, type FramePermission } from "./swbn/manifest";
 
 import type { Capability as AppCapability } from "@assistant-ui/appos";
 /** The SDK's capabilities (appos.permissions), what an app may ask the shell for, and the ones appOS asks about itself. */
@@ -70,12 +70,12 @@ export const CAPABILITIES: Record<Capability, { label: string; ask: string; deta
     ask: "wants to reach devices on your local network",
     detail: "It can connect to devices and servers on your network or tailnet, like a camera, a printer or a nomOS host. Your browser asks too, the first time.",
   },
-  // For an app that declares appos.notifications, asked as it opens or from its notice in Home; see src/lib/push.ts.
+  // For an app that declares appos.notifications, asked as it opens or from its notice in the avatar's menu; see src/lib/push.ts.
   notifications: {
     label: "Notifications",
     ask: "wants to send you notifications",
     detail:
-      "Its notices reach the devices where you turned notifications on, even with appOS closed, under its name. They show on your lock screen. Every notice also stays in appOS Home.",
+      "Its notices reach the devices where you turned notifications on, even with appOS closed, under its name. They show on your lock screen. Every notice also stays in appOS, in the avatar's menu.",
   },
 };
 
@@ -356,10 +356,12 @@ const dismissed = new Set<string>();
  * (the app now declares more than the person saw).
  */
 export function requestPermission(
-  app: { bundleId: string; name: string; icon?: string; key: string; connections?: ConnectionsInfo },
+  app: { bundleId: string; name: string; icon?: string; key: string; connections?: ConnectionsInfo; apis?: Api[] },
   cap: Capability,
   again = false,
 ): Promise<boolean> {
+  // An API the app's manifest doesn't list (appos.apis) is never asked about: the manifest is the ceiling.
+  if (!mayAsk(app.apis, cap)) return Promise.resolve(false);
   const did = app.bundleId;
   const k = `${did} ${cap}`;
   const inflight = pending.get(k);
@@ -386,15 +388,32 @@ export function requestPermission(
   return p;
 }
 
+/** Whether the manifest's appos.apis (undefined: from before it) leaves `cap` to ask about: "ai" and "microphone" are among them. */
+export const mayAsk = (apis: readonly Api[] | undefined, cap: Capability): boolean => !Object.hasOwn(APIS, cap) || declares(apis, cap as Api);
+
 /**
- * The allow attribute for an app's frame: copying and the wake lock (BASE_FRAME_ALLOW), the mic once granted, and what
+ * The allow attribute for an app's frame: copying and the wake lock (BASE_FRAME_ALLOW), the mic once granted (and
+ * listed in appos.apis, for a manifest that has it), and what
  * the app declared (appos.permissions), those appOS asks about (ASKED_FRAME_PERMISSIONS: the clipboard, the local
  * network) only once granted. An iframe reads allow when it navigates, so a grant applies from the app's next launch: a
  * running app is reloaded for it only when it asks (appos.restart()).
  */
-export function frameAllowFor(declared: readonly FramePermission[] | undefined, grants: Grants): string {
+export function frameAllowFor(declared: readonly FramePermission[] | undefined, grants: Grants, apis?: readonly Api[]): string {
   const granted = (cap: Capability) => grants[cap] === "granted";
-  return [...BASE_FRAME_ALLOW, ...(granted("microphone") ? ["microphone"] : []), ...frameAllow(declared, granted)].join("; ");
+  return [...BASE_FRAME_ALLOW, ...(granted("microphone") && mayAsk(apis, "microphone") ? ["microphone"] : []), ...frameAllow(declared, granted)].join("; ");
+}
+
+/**
+ * An app frame's allow, with the local network when the file it opened is on a host the person connected here whose
+ * metadata says it is on their own network (saved-hosts.ts fileOnLocalNetwork): its own calls to that host (appos.dbat) are local-network requests, which Chrome
+ * makes only from a frame the local network was delegated to, every frame up to the shell. Chrome asks the person once
+ * for the shell's origin, and that grant then covers every such frame: the app can reach the person's network as the
+ * shell may, its home server and whatever else is on it. So only apps the person opened on such a host's file get it,
+ * never one on an appOS cloud file or none (AUI-942: Simon chose this over a public endpoint for those calls).
+ */
+export function withFileNetwork(allow: string, onLocalNetwork: boolean): string {
+  if (!onLocalNetwork || allow.split(";").some((f) => f.trim() === "local-network-access")) return allow;
+  return allow ? `${allow}; local-network-access` : "local-network-access";
 }
 
 /** The prompt's answer; called by PermissionPrompts. */

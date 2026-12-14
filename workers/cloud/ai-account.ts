@@ -151,6 +151,19 @@ export class AiAccount extends DurableObject<AiKeyEnv> {
     }
   }
 
+  /**
+   * For a call the person's AI gateway app serves (workers/cloud/roles.ts): only whether they allowed `did` AI, as
+   * begin() decides it before the key; the key, the limit and the spend are the gateway app's. A refusal is remembered
+   * as begin()'s is, so the shell asks.
+   */
+  grant(did: string): { ok: true } | { refused: "ask" | "denied" } {
+    const policy = this.#policies()[did];
+    const refused = !policy ? "ask" : !policy.allowed ? "denied" : undefined;
+    if (!refused) return { ok: true };
+    this.ctx.storage.kv.put(`refused:${did}`, { refused, at: Date.now() });
+    return { refused };
+  }
+
   /** The app's last refusal, if it came at or after `since` (ms). */
   refusedSince(did: string, since: number): AiRefusal | null {
     const r = this.ctx.storage.kv.get<{ refused: AiRefusal; at: number }>(`refused:${did}`);

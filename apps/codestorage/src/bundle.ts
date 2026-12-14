@@ -30,6 +30,8 @@ export function parseBundleHead(bytes: Uint8Array): { refs: [string, string][]; 
     if (line.startsWith("@")) {
       const format = /^@object-format=(.+)$/.exec(line)?.[1];
       if (format && format !== "sha1") throw new Error(`Bundles of ${format} repositories aren't supported.`);
+      // A filtered bundle (--filter) leaves out objects its history needs.
+      if (line.startsWith("@filter=")) throw new Error("This bundle leaves files out (made with --filter). Make it without one.");
     } else if (line.startsWith("-")) {
       throw new Error("This bundle needs commits it doesn't carry. Make it with --all.");
     } else {

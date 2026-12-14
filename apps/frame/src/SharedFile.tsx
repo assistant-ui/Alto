@@ -12,6 +12,7 @@ import { Peers } from "./canvas/Peers";
 import { emptyDoc, parseViewport, type Op, type Vec, type Viewport } from "./model";
 import { Editor, useEditor, useEditorState, VIEW_ONLY } from "./state/editor";
 import type { Storage } from "./storage";
+import { moveDesign } from "./move";
 import { HEARTBEAT_MS, newest, optimistic, peers, PRESENCE_MS, STALE_MS, track, type Seen } from "./sync";
 
 /** A cloud file keeps only its viewport on this device: its nodes are the LiveWorker's. */
@@ -85,10 +86,32 @@ function Notice() {
   );
 }
 
-export function SharedFile({ worker, viewport }: { worker: LiveWorker; viewport: Storage }) {
+/** A design this device kept for the file before it moved to a host (move.ts), and how to delete it here once moved. */
+export type MoveIn = { json: string; done: () => Promise<unknown> };
+
+export function SharedFile({ worker, viewport, moveIn }: { worker: LiveWorker; viewport: Storage; moveIn?: MoveIn }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
   const { state, commands } = useStatewire<State | undefined, Commands>({ transport, optimistic });
   const saved = useSavedViewport(viewport);
+
+  // This device's design goes into the file (what of it the file lacks, after a move cut short); the copy here goes
+  // once all of it is in.
+  const moving = useRef(false);
+  const loaded = state !== undefined;
+  useEffect(() => {
+    if (!moveIn || !loaded || moving.current) return;
+    moving.current = true;
+    void moveDesign(moveIn.json, state.nodes, (ops) => commands.apply(ops)).then(
+      async (view) => {
+        if (!view) return;
+        await viewport.save(JSON.stringify({ x: view.x, y: view.y, zoom: view.zoom }));
+        await moveIn.done();
+      },
+      (error: unknown) => console.error("[frame] couldn't move this device's design into the file; it stays here:", error),
+    );
+    // Once, with the state as it first came.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [moveIn, loaded]);
   const [editor, setEditor] = useState<Editor>();
   const [me, setMe] = useState<string>();
   const [writer, setWriter] = useState<boolean>();
@@ -114,21 +137,30 @@ export function SharedFile({ worker, viewport }: { worker: LiveWorker; viewport:
     if (state) editor?.receive(state.nodes);
   }, [editor, state]);
 
-  // Presence: the newest cursor and selection, and again every HEARTBEAT_MS so the others keep showing this person.
+  // Presence: the newest cursor and selection, and a beat every HEARTBEAT_MS so the others keep showing this person. A
+  // beat with nothing changed since the last send says only that: this person's other window, where they last did
+  // something, keeps its cursor and selection for the others.
   const mine = useRef<{ cursor: Vec | null; selection: string[] }>({ cursor: null, selection: [] });
   const tell = useMemo(() => {
+    let changed = true;
     const send = newest(
-      (p: { cursor: Vec | null; selection: string[] }) =>
-        commands.presence(p).then(
+      (p: { cursor: Vec | null; selection: string[] }) => {
+        const beat = !changed;
+        changed = false;
+        return commands.presence({ ...p, beat }).then(
           ({ user, writer }) => {
             setMe(user);
             setWriter(writer);
           },
           (error: unknown) => console.error("[frame] presence failed:", error),
-        ),
+        );
+      },
       PRESENCE_MS,
     );
-    return () => send({ ...mine.current });
+    return (beat?: "beat") => {
+      if (!beat) changed = true;
+      send({ ...mine.current });
+    };
   }, [commands]);
   useEffect(() => {
     if (!editor) return;
@@ -139,7 +171,7 @@ export function SharedFile({ worker, viewport }: { worker: LiveWorker; viewport:
       mine.current.selection = editor.getState().selection;
       tell();
     });
-    const heartbeat = setInterval(tell, HEARTBEAT_MS);
+    const heartbeat = setInterval(() => tell("beat"), HEARTBEAT_MS);
     return () => {
       unsubscribe();
       clearInterval(heartbeat);

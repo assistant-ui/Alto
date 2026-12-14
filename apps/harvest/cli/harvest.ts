@@ -18,8 +18,9 @@
 // CLI URL).
 // Each post carries what it can find: the agent's session id, --card, the git repository, commit and folder it runs
 // in. A post's text is one quoted argument (or stdin): a bare first word that reads like a command (`harvest show h_x`)
-// is refused, not posted; after `--` everything is text. --since, --changed-since and --until go to Harvest as typed
-// (30m, 2h, 3d, 1w or a date), and Harvest's own checks and words answer them.
+// is refused, not posted; after `--` everything is text. --until goes to Harvest as typed (30m, 2h, 3d, 1w or a
+// date), as do --since and --changed-since, but for 30m, 2h, 3d or 1w, which go as the one time they mean when the list
+// starts (every page has the same cutoff); Harvest's own checks and words answer them.
 //
 // Installed as one file: `pnpm exec vite build -c apps/harvest/cli/vite.config.ts` builds dist/harvest.mjs (vite.config.ts), then
 // `npm i -g "$(npm pack ./apps/harvest/cli | tail -1)"`.
@@ -45,7 +46,7 @@ const USAGE = `usage:
   harvest "<text>" [--card <KEY>]   post it (quoted); prints the item's id
   harvest - [--card <KEY>]          the text from stdin
   harvest list [--status <s>] [--source <source>] [--card <KEY>] [--since <2h|3d|date>] [--changed-since <when>] [--json]
-                                    items, newest first, with their whole text;
+                                    items, newest first, each with its whole text;
                                     --source: review (findings, and every item from
                                     before sources), error or perf (error cases and
                                     slow-frame groups); --changed-since: only those
@@ -155,7 +156,18 @@ async function readStdin(): Promise<string> {
 /** Characters as Harvest counts them (code points). */
 const chars = (s: string) => [...s].length;
 
-const minute = (iso: string) => iso.slice(0, 16).replace("T", " ");
+/** A time to the minute, in UTC, as Harvest keeps its own: a lastSeen posted with another offset is the same instant. */
+const minute = (iso: string) => {
+  const t = Date.parse(iso);
+  return (Number.isNaN(t) ? iso : new Date(t).toISOString()).slice(0, 16).replace("T", " ");
+};
+
+/** --since and --changed-since 30m, 2h, 3d or 1w as one time, so every page of a listing has the same cutoff. A date goes as typed. */
+const UNITS = { m: 60e3, h: 3600e3, d: 86400e3, w: 604800e3 } as const;
+const cutoff = (when: string | undefined, now: number) => {
+  const rel = when === undefined ? null : /^(\d+)([mhdw])$/.exec(when.trim());
+  return rel ? new Date(now - Number(rel[1]) * UNITS[rel[2] as keyof typeof UNITS]).toISOString() : when;
+};
 
 function print(items: Listed[]) {
   const indent = (s: string) => s.replace(/\s+$/, "").replace(/^/gm, "  ");
@@ -173,34 +185,56 @@ function print(items: Listed[]) {
   }
 }
 
-/** Every item of a listing, page by page (each page's next, passed as before). */
+/** Every item of a listing, page by page (each page's next, passed as before), each with its whole text. */
 const listAll = (query: Record<string, unknown>) =>
   withHarvest(async (client) => {
     const items: Listed[] = [];
     for (let before: number | undefined; ; ) {
       const page = (await call(client, "list", { ...query, before })) as { items: Listed[]; next?: number };
       items.push(...page.items);
-      if (page.next === undefined) return items;
+      if (page.next === undefined) break;
       before = page.next;
     }
+    // A long one comes cut in a list: its whole text read as show reads it. Only the text: the row stays the one the
+    // query chose (an item parked since is still the row listed as new), and a text replaced since stays cut.
+    return Promise.all(
+      items.map(async (i) => {
+        if ([...i.text].length >= i.size) return i;
+        const whole = await wholeOf(client, i.id);
+        return whole && whole.size === i.size && whole.updated === i.updated ? { ...i, text: whole.text } : i;
+      }),
+    );
   });
 
-/** One item with its whole text: an item too long for one answer comes cut, so the rest is read `from` where it stopped. */
-const showOne = (id: string) =>
-  withHarvest(async (client) => {
-    const read = async (from?: number) => ((await call(client, "list", { id, from })) as { items: Listed[] }).items[0];
+/**
+ * One item with its whole text: an item too long for one answer comes cut, so the rest is read `from` where it stopped.
+ * A post under its key that replaces the text meanwhile (another size, or updated) starts the read again, a few times.
+ */
+async function wholeOf(client: Client, id: string): Promise<Listed | undefined> {
+  const read = async (from?: number) => ((await call(client, "list", { id, from })) as { items: Listed[] }).items[0];
+  const same = (a: Listed, b: Listed) => a.size === b.size && a.updated === b.updated;
+  for (let tries = 0; tries < 3; tries++) {
     const item = await read();
     if (!item) return undefined;
+    let changed = false;
     // size and from count characters as SQLite does: code points.
     for (let got = [...item.text].length; got < item.size; ) {
       const rest = await read(got);
+      if (rest && !same(rest, item)) {
+        changed = true;
+        break;
+      }
       const more = rest ? [...rest.text].length : 0;
       if (!more) break;
       item.text += rest!.text;
       got += more;
     }
-    return item;
-  });
+    if (!changed) return item;
+  }
+  die(`${id} kept changing while it was read: try again.`);
+}
+
+const showOne = (id: string) => withHarvest((client) => wholeOf(client, id));
 
 /**
  * `harvest login <link>`: the file at the link (its CLI URL, its page's URL, or its address, looked up as you), signed
@@ -275,7 +309,8 @@ async function main(argv: string[]) {
   const json = flags.json === true;
   if (command === "list" && words.length === 1) {
     only("status", "source", "card", "since", "changed-since", "json");
-    const items = await listAll({ status: str("status"), source: str("source"), card: str("card"), since: str("since"), changedSince: str("changed-since") });
+    const now = Date.now();
+    const items = await listAll({ status: str("status"), source: str("source"), card: str("card"), since: cutoff(str("since"), now), changedSince: cutoff(str("changed-since"), now) });
     if (json) return void process.stdout.write(`${JSON.stringify(items, null, 2)}\n`);
     if (!items.length) return void process.stderr.write("No items.\n");
     return print(items);
@@ -306,7 +341,9 @@ async function main(argv: string[]) {
   only("card");
   const text = words.length === 1 && words[0] === "-" ? await readStdin() : words.join(" ");
   if (!text.trim()) die(USAGE, 2);
-  if (Buffer.byteLength(text) > MAX_BYTES) die("That is over 1 MB: Harvest keeps up to 1 MB an item. Send less (the end of a log, say).");
+  // The request as a whole is capped at 1 MB, and in JSON a quote, a backslash or a newline takes two bytes.
+  if (Buffer.byteLength(JSON.stringify(text)) + 16 * 1024 > MAX_BYTES) die("That is over 1 MB as sent (in JSON a quote, a backslash or a newline counts twice): Harvest keeps up to 1 MB an item. Send less (the end of a log, say).");
+  if (text.includes("\0")) die("That has a NUL character (a -z log?), which Harvest can't keep: send it with newlines instead (git diff --numstat without -z).");
   const posted = await withHarvest((client) => call(client, "post", { text, card: str("card"), ...provenance() }));
   process.stdout.write(`${String(posted.id)}\n`);
 }

@@ -17,6 +17,17 @@ appOS shows an app once its page has first painted. An app that paints before
 it looks ready holds it off: `const show = appos.delayShow()` as it starts,
 then `show()` once it's ready (appOS waits a few seconds at most).
 
+## Keeping data
+
+An app's frame storage (cookies, `localStorage`, IndexedDB, OPFS) is an
+ephemeral cache. Safari and the iPhone app wipe it every time they quit, and
+every browser keeps it apart for each site the app is embedded in. Real data
+goes in files or the app's backend: a LiveWorker (`appos.actors`; open the
+file's with `appos.liveWorkers.open(file.actor)`), on the host appOS picks for
+the person. Keep only what can be rebuilt from there (a view setting, a copy
+for speed) in the frame. A secret a person gives the app goes to its backend,
+sealed with `env.appos.sealKey()`.
+
 ## Making the bundle
 
 Pack a built app (an unsigned `.wbn`, which a site embeds from its own URL):
@@ -74,7 +85,44 @@ go to its server in the appOS cloud, and only there: signed out they answer
 and with the cloud unreachable 503 `{ "error": "cloud-unavailable" }`. Only
 with no appOS shell (the page in a tab of its own, or embedded in a site with
 appos-host) does the same module run in the app's page. Like every
-file of a bundle, the server's code is public: secrets go in `appos secrets`.
+file of a bundle, the server's code is public: secrets go in `appos secrets`,
+which its LiveWorkers get as `env` too (a Next app's `.env` files, else the
+app's `.env` or `--env <file>`).
+
+## The APIs an app uses
+
+An app's manifest lists the appOS APIs it may use in `appos.apis`. The list is
+a ceiling, not a grant: a call to an API it doesn't list fails at once with a
+`CloudError` of code `"not-declared"`, whose message names the entry to add,
+and appOS asks the person nothing.
+
+```json
+{ "name": "Riff", "appos": { "apis": ["ai", "microphone", "files"] } }
+```
+
+| Entry | What it covers | The person is asked |
+| --- | --- | --- |
+| `"ai"` | `appos.LanguageModel` and `aiCall`; without it, the app's server's model calls are refused too | the first time the app calls a model |
+| `"microphone"` | `appos.voice.transcribe` | the first time it listens |
+| `"files"` | `appos.files` (the Open and New dialogs, `list`, `recent`, the Files app's calls), `newLiveFile`, `openLiveFile`, `shareFile` | never: declared is enough |
+| `"install"` | `appos.install` | appOS's install prompt, as before |
+| `"sign-in"` | `liveWorker.oauth(client)` (experimental, host-owned sign-in: the provider sends its code to the file's host at `https://<host>/dbcr/<app DID>/callback`, and the file's backend redeems it); deprecated: `appos.signInRedirect` and `appos.relay.start` | each time `signIn()` takes the tab: appOS asks first, naming the app and the file |
+
+What has a field of its own is declared there, as before: `appos.network`
+(what its server and LiveWorkers may fetch), `appos.actors` (LiveWorkers, and
+sharing their files), `appos.server`, `appos.connections`, `appos.storage`,
+`appos.openWeb`, `appos.mcp`, and `appos.permissions` (`clipboard-read`,
+`local-network`). What every app has needs no entry: the file it runs
+(`liveFile`, `liveText`), `setTitle`, `reportError`, updates, `restart`,
+`openSettings`, `openExternal` and `embed`.
+
+A manifest without `appos.apis` is from before it: appOS leaves every API open
+to it. `appos()` and `withAppOS` fill the list in the built manifest: they add
+each API the app's code calls (`appos()` reads every module the build reads,
+`withAppOS` the app's own source files), keep what it lists, and say what they
+added. A manifest without the field gets one, so every build declares its
+APIs. A call the build can't see (through a package `withAppOS` doesn't read,
+say) fails with `"not-declared"`: add the entry it names.
 
 A Next.js app (16.2+) packs itself with the adapter in `@assistant-ui/appos/next`:
 wrap next.config in `withAppOS`, and `next build` writes the app as an appOS app in

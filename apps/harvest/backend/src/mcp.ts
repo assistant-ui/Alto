@@ -40,7 +40,7 @@
 // react-shim, so a hook inside the resource below runs as tap's.
 import { resource } from "@assistant-ui/tap";
 import { useEffect } from "react";
-import { canWrite, statewireFile, type FileEvents } from "appos-statewire/server";
+import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "appos-statewire/server";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
 import { tool } from "toolport";
@@ -77,7 +77,16 @@ function sinceOf(when: string): number | undefined {
   const rel = SINCE.exec(when.trim());
   if (rel) return now - Number(rel[1]) * UNIT[rel[2] as keyof typeof UNIT];
   const at = Date.parse(when);
-  return Number.isNaN(at) ? undefined : at;
+  return Number.isNaN(at) || !realDate(when) ? undefined : at;
+}
+
+/** A date as written is a real one: Date.parse moves 2027-02-29 to March 1 and 2027-04-31 to May 1, which is refused. */
+function realDate(when: string): boolean {
+  const d = /^\s*(\d{4})-(\d{2})-(\d{2})/.exec(when);
+  if (!d) return true;
+  const [y, m, day] = [Number(d[1]), Number(d[2]), Number(d[3])];
+  const t = new Date(Date.UTC(y, m - 1, day));
+  return t.getUTCMonth() === m - 1 && t.getUTCDate() === day;
 }
 
 /** An until as mark and post's mark take it: text through untilOf, a number as is; one it can't read is refused, never dropped. */
@@ -141,6 +150,8 @@ const HarvestHost = resource((file: HarvestFile) => {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors post here.", { code: "forbidden" });
       if (typeof text !== "string" || !text.trim()) throw new StatewireReject("Send some text.", { code: "empty" });
       if (new TextEncoder().encode(text).byteLength > MAX_BYTES) throw new StatewireReject("An item is at most 1 MB.", { code: "too-big" });
+      // SQLite's text ends at a NUL, so an item would read back cut there: refused whole instead.
+      if (text.includes("\0")) throw new StatewireReject("An item is text: it has a NUL character (a -z log?), which Harvest can't keep. Send it with newlines instead.", { code: "nul" });
       const key = typeof card === "string" ? card.trim() : card;
       if (key !== undefined && (typeof key !== "string" || !key || key.length > CARD_CHARS))
         throw new StatewireReject(`card is a card's key (AUI-420), up to ${CARD_CHARS} characters.`, { code: "bad-card" });
@@ -182,7 +193,7 @@ const HarvestHost = resource((file: HarvestFile) => {
           parameters: {
             type: "object",
             properties: {
-              text: { type: "string", description: "What happened or what you'd change, up to 1 MB." },
+              text: { type: "string", description: "What happened or what you'd change, up to 1 MB as sent (in JSON, a quote, backslash or newline takes two bytes); no NUL characters." },
               card: { type: "string", description: "The card it came up in, by its key (AUI-420)." },
               repo: { type: "string", description: "The repository you're working in: owner/name for GitHub (assistant-ui/appOS)." },
               commit: { type: "string", description: "The commit you're on (git rev-parse HEAD)." },
@@ -283,4 +294,4 @@ const HarvestHost = resource((file: HarvestFile) => {
  * The file's Statewire host as one fetch handler (appos-statewire's statewireFile): its state for the page at /sw, and
  * its MCP server for onMcp's request. Built once per LiveWorker, on its first request; `env` is the LiveWorker's.
  */
-export const harvestHost = (file: HarvestFile, env: unknown): ((request: Request) => Promise<Response>) => statewireFile(() => HarvestHost(file), env);
+export const harvestHost = (file: HarvestFile, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => HarvestHost(file), env, sql);

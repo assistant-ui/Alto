@@ -79,6 +79,18 @@ export function fileAppErrorReport(app: Pick<InstalledApp, "bundleId" | "key" | 
 const shellBuild = () => document.querySelector<HTMLMetaElement>('meta[name="appos-build"]')?.content || "dev";
 
 /**
+ * Why an installed app can't open that no retry fixes: its DID no longer lists the key that signed it ("identity"), its
+ * host keeps no build of it ("gone") or its build can't be checked ("verify"). The shell says it can no longer open and
+ * offers Remove (AppView); the check's own words are a developer's (developer mode, the app's log). A build below its
+ * DID document's floor ("below-floor"), or one that can't be checked, is AppView's TooOld first: an update may fix it,
+ * and one below the floor never ends as "can no longer open" (it waits for a newer build, with its data).
+ */
+export const noLongerOpens = (code: unknown): boolean => code === "verify" || code === "identity" || code === "gone";
+
+/** An app that can no longer open, or whose build is below its DID document's floor: the shell's words, not the check's. */
+const ownWords = (code: unknown): boolean => noLongerOpens(code) || code === "below-floor";
+
+/**
  * An app this shell refused to open, filed under the app as code "open-refused/<reason>" (the boot page's or the
  * shell's code, "unknown" without one), so one broken release is one case with a count. The message names the shell's
  * build and what the person saw, in parentheses, which error grouping leaves out; nothing from the bundle's files.
@@ -88,8 +100,23 @@ export function reportOpenRefusal(app: Pick<InstalledApp, "bundleId" | "key" | "
   if (!navigator.onLine) return;
   // A string code only: a DOMException's is a number.
   const reason = (typeof code === "string" && code ? code : "unknown").toLowerCase().replace(/[^a-z0-9_-]/g, "-").slice(0, 40);
+  // An installed app that won't open is a problem to look at, whatever the reason: one of these is filed as one too
+  // (never as info, where a check that refuses good builds would hide), with no words from the check.
   // No route: a report's route is the app's own page, and the shell's address may name another open file.
-  fileAppErrorReport(app, actor, { code: `open-refused/${reason}`, message: `${app.name} can't open: ${reason} (shell ${shellBuild()}; ${shown})` });
+  const detail = ownWords(code) ? "" : `; ${shown}`;
+  fileAppErrorReport(app, actor, { code: `open-refused/${reason}`, message: `${app.name} can't open: ${reason} (shell ${shellBuild()}${detail})` });
+}
+
+/**
+ * A remove that failed (`what`: which remove), filed as the shell's "remove-failed" with why, in fixed words: "timeout"
+ * (the sandbox frame didn't answer in 30 s), "refused/<code>" (the sandbox answered with an error; codes are its own
+ * fixed strings), "files-changed", "erase" (the erase failed in the shell, before or after the frame), or "other".
+ */
+export function fileRemoveFailed(what: string, e: unknown, seconds: number): void {
+  const code = (e as { code?: unknown } | null)?.code;
+  const why =
+    code === "no-sandbox" ? "timeout" : code === "files-changed" || code === "erase" ? code : typeof code === "string" && /^[a-z][a-z-]{0,39}$/.test(code) ? `refused/${code}` : "other";
+  fileShellError("remove-failed", `Removing ${what} failed (${why}) after ${seconds} s`);
 }
 
 /** One of the shell's own errors, filed as app "appos-shell" with the shell's route. */
