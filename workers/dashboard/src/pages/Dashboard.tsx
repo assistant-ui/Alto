@@ -36,6 +36,7 @@ import {
   openHomeFile,
   purgeFile,
   restoreFile,
+  shareOf,
   trashFiles,
   type HomeFile,
   type HostName,
@@ -44,7 +45,6 @@ import {
 import { hiddenLiveWorkers, listLiveFiles, onLiveFilesChanged, removeAppConfirm, removeAppWithFiles, separateWorkspace, type LiveFile } from "../lib/live-files";
 import { OPEN_SHARE, eraseAppData } from "../lib/sandbox";
 import { hover, openWhenReady, press, unhover, unpress } from "../lib/opening";
-import { CLOUD } from "../lib/live-workers/model";
 import { releaseLabel } from "../lib/swbn/release";
 import { BUILTIN_APPS, STORE_ID } from "../lib/tab-ids";
 
@@ -260,6 +260,7 @@ export function Dashboard() {
 
   function fileMenu(f: HomeFile, x: number, y: number) {
     const remove = deleteKind(f) === "remove";
+    const share = shareOf(f);
     setMenu({
       label: f.title,
       x,
@@ -268,9 +269,7 @@ export function Dashboard() {
         ...(f.install ? [] : [{ label: "App info", run: () => setSheet({ kind: "info", appId: f.app.id }) }]),
         ...(f.workspace && f.liveFile ? [{ label: "Separate", run: () => void runSeparate(f) }] : []),
         // A file in the cloud: the shell's Share sheet, the same for every app.
-        ...(f.liveWorker && f.host === CLOUD && !f.workspace && !f.install
-          ? [{ label: "Share…", run: () => window.dispatchEvent(new CustomEvent(OPEN_SHARE, { detail: { appId: f.app.id, liveWorker: f.liveWorker, title: f.title } })) }]
-          : []),
+        ...(share ? [{ label: "Share…", run: () => window.dispatchEvent(new CustomEvent(OPEN_SHARE, { detail: { appId: f.app.id, liveWorker: share, title: f.title } })) }] : []),
         { separator: !f.install, label: remove ? "Remove from Home" : "Delete…", danger: !remove, run: () => void confirmDelete(f) },
       ],
     });

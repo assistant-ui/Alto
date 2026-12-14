@@ -219,6 +219,9 @@ export async function installRef(ref: AppRef): Promise<AppSummary> {
   return installFrom(src, { did: ref.did, download: async () => bytes });
 }
 
+/** The LiveWorker a file's Share sheet opens on: a file in the appOS cloud whose app is here. None for any other file. */
+export const shareOf = (f: HomeFile): string | undefined => (f.host === CLOUD && !f.workspace && !f.install ? f.liveWorker : undefined);
+
 // --- Delete (apps/examples/gallery/docs/01-spec/01-app-files.md, "Delete")
 
 /** What Delete does to a file: "trash" (the cloud), "delete" (for good: another host, this device), or "remove" (only from Home here). */

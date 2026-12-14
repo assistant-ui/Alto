@@ -5,13 +5,13 @@ import { ago } from "appos-ui/ago";
 import { getApp, onAppsChanged, type InstalledApp } from "../lib/apps";
 import { loadOwnFiles, startList, type Own } from "../lib/app-files";
 import { useAccount } from "../lib/cloud";
-import { DEVICE, deleteFile, deleteKind, deleteQuestion, hostLabel, liveFileForLiveWorker, loadAllFiles, newFromDialog, openHomeFile, type HomeFile } from "../lib/files";
+import { DEVICE, deleteFile, deleteKind, deleteQuestion, hostLabel, liveFileForLiveWorker, loadAllFiles, newFromDialog, openHomeFile, shareOf, type HomeFile } from "../lib/files";
 import { renameFile } from "../lib/files-app";
 import { ConfirmDialog, Menu, useSheet, type MenuItem } from "../components/HomeSheets";
 import { onLiveFilesChanged } from "../lib/live-files";
 import { onHostsChanged } from "../lib/live-workers/saved-hosts";
 import { canMakeOnHosts, classesOf, lastPlace, newHosts, pickFiles } from "../lib/picker";
-import { eraseAppData, markOpenStart } from "../lib/sandbox";
+import { OPEN_SHARE, eraseAppData, markOpenStart } from "../lib/sandbox";
 import { appManifest } from "../lib/hosted";
 import { closeTab, replaceTab, setTabInfo } from "../lib/tabs";
 import { renameScreen } from "../lib/windows";
@@ -170,7 +170,7 @@ export function StartPane({ id, active, side }: { id: string; active: boolean; s
   }
 
   const fileMenu = (f: HomeFile, x: number, y: number) =>
-    setMenu({ label: f.title, x, y, items: fileMenuItems(f, () => setRenaming(f), () => void askDelete(f)) });
+    setMenu({ label: f.title, x, y, items: fileMenuItems(f, () => setRenaming(f), () => void askDelete(f), true) });
 
   const row = (o: Own, meta: (string | false | undefined)[], when: number | undefined) => (
     <li key={o.entry.address} className="start-row-item">
@@ -303,11 +303,16 @@ export function StartPane({ id, active, side }: { id: string; active: boolean; s
   );
 }
 
-/** A file's menu, on its app's start page and in the bar over it open (AppView.tsx): Rename, Delete. */
-export function fileMenuItems(f: HomeFile, rename: () => void, remove: () => void): MenuItem[] {
+/**
+ * A file's menu, on its app's start page and in the bar over it open (AppView.tsx): Rename, Delete. With share, also
+ * Share… for a file in the appOS cloud: the start page's, since the bar has its own Share button.
+ */
+export function fileMenuItems(f: HomeFile, rename: () => void, remove: () => void, share = false): MenuItem[] {
   const only = deleteKind(f) === "remove";
+  const liveWorker = share ? shareOf(f) : undefined;
   return [
     { label: "Rename…", run: rename },
+    ...(liveWorker ? [{ label: "Share…", run: () => window.dispatchEvent(new CustomEvent(OPEN_SHARE, { detail: { appId: f.app.id, liveWorker, title: f.title } })) }] : []),
     { separator: true, label: only ? "Remove from this list" : "Delete…", danger: !only, run: remove },
   ];
 }
