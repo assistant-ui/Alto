@@ -7,6 +7,7 @@ import { currentInstallPrompt, onInstallPrompts } from "./app-install";
 import { currentUrlInstallPrompt, onUrlInstallPrompts } from "./install-question";
 import { currentConnectionPrompt, onConnectionPrompts } from "./connections-account";
 import { currentLeavePrompt, onLeavePrompts } from "./dbcr";
+import { currentConnectPrompt, onConnectPrompts } from "./dbat";
 import { currentNetworkPrompt, onNetworkPrompts } from "./network-question";
 
 /** In the order they show. */
@@ -18,6 +19,7 @@ export const PROMPT_KINDS = [
   { kind: "url-install", current: currentUrlInstallPrompt, on: onUrlInstallPrompts },
   { kind: "connection", current: currentConnectionPrompt, on: onConnectionPrompts },
   { kind: "leave", current: currentLeavePrompt, on: onLeavePrompts },
+  { kind: "connect-host", current: currentConnectPrompt, on: onConnectPrompts },
   { kind: "network", current: currentNetworkPrompt, on: onNetworkPrompts },
 ] as const;
 

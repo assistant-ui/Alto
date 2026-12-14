@@ -92,7 +92,7 @@ import { CommitsChart, ContributorsList, LanguageBar } from "./insights";
 import { renderMarkdown, scrollToSection } from "./markdown";
 import { bringIn, MoveFailed } from "./move";
 import { ServerRepo, type GitToken } from "./server";
-import { channel, deleteRepo, getMeta, loadDraft, loadFiles, openFs, putMeta, putMove, saveDraft, takeMove, type RepoMeta } from "./store";
+import { channel, deleteRepo, getMeta, hasRepo, loadDraft, loadFiles, openFs, putMeta, putMove, saveDraft, takeMove, type RepoMeta } from "./store";
 import { ago } from "appos-ui/ago";
 import { Avatar, fullDate, plural, When } from "./ui";
 
@@ -2332,9 +2332,12 @@ async function adopt(from: string) {
     appos.reportError("move-to-server-failed", e instanceof MoveFailed ? e.step : "finish");
     return say(`Couldn't move ${named ?? "the repository"} to the server: it stays on this device. ${e instanceof Error ? e.message : String(e)}`, 0);
   }
-  // Nothing of it stays on this device; its file says where it went.
+  // Nothing of it stays on this device; its file says where it went (moved in place: it is this file).
+  const draft = from === id ? await loadDraft(id) : undefined;
   await deleteRepo(from);
-  await putMeta({ id: from, name: was?.name ?? NEW_NAME, movedTo: id });
+  // Moved in place: its uncommitted changes are this file's, and stay.
+  if (draft) await saveDraft(draft);
+  if (from !== id) await putMeta({ id: from, name: was?.name ?? NEW_NAME, movedTo: id });
   say(`Moved ${named ?? "the repository"} to the server.`, 4000);
   if (named) await rename(named);
 }
@@ -2702,6 +2705,16 @@ async function start() {
   }
   const had = await getMeta(id);
   meta = had ?? { id, name: NEW_NAME };
+  // A file on this device goes to the person's host as soon as one takes it (signed in), keeping its id: the
+  // repository this origin kept for it moves into it below. Signed out, it stays here.
+  let movedHere = false;
+  if (file?.kind === "local" && !file.actor && !had?.movedTo) {
+    const moved = await appos.moveLiveFile().catch(() => null);
+    if (moved) {
+      file = { ...file, kind: "cloud", actor: moved.actor };
+      movedHere = !!had;
+    }
+  }
   // A file in the appOS cloud: its LiveWorker holds the repository. Anything else keeps it on this device.
   if (file?.kind === "cloud" && file.actor) {
     worker = await appos.liveWorkers.open(file.actor);
@@ -2719,8 +2732,10 @@ async function start() {
       if (canWrite) await server.setName(typed).catch(() => {});
     }
     await putMeta(meta);
-    if (!Object.keys(refs.branches).length) {
-      const from = await takeMove();
+    // Only into the person's own, empty repository, never one shared with them. The copy here goes once the server's
+    // reads back whole, so a move cut short runs again on the next open.
+    if (!Object.keys(refs.branches).length && worker.roles.includes("owner")) {
+      const from = (await takeMove()) ?? (movedHere || (had && !had.movedTo && (await hasRepo(id))) ? id : undefined);
       if (from) await adopt(from);
     }
   } else {

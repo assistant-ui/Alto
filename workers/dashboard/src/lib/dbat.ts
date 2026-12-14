@@ -11,6 +11,7 @@ import { useAccount } from "./cloud";
 import { brokerHello as hostBrokerHello, brokerNamed, unstable_dbatBroker, type DbatBroker as HostBroker } from "../../../../packages/appos-host/src/dbat";
 import { fileHost, onShellHost } from "../../../../packages/appos-client/src/dbat";
 import { clientMetadata } from "../../client-metadata";
+import { promptQueue } from "./prompt-queue";
 
 /** The broker's frame name (dbat.ts BROKER_NAME). */
 export const BROKER_NAME = "dbat";
@@ -34,17 +35,8 @@ export async function brokerHelloFor(actor: string | undefined): Promise<{ frame
   if (onShellHost(actor)) return brokerHello();
   const host = fileHost(actor, location.origin);
   if (!host || missedLately(host) || (retryAfter.get(host) ?? 0) > Date.now()) return undefined;
-  let broker = remote.get(host);
-  if (!broker) {
-    const me = clientMetadata(location.origin);
-    try {
-      broker = unstable_dbatBroker({ host, clientId: me.client_id, redirectUri: me.redirect_uris[0]! });
-    } catch {
-      return undefined;
-    }
-    remote.set(host, broker);
-    framedAt.set(broker, Date.now());
-  }
+  const broker = remote.get(host) ?? frameRemote(host);
+  if (!broker) return undefined;
   const hello = await hostBrokerHello(broker);
   if (!hello) {
     // Still loading (its metadata or its page): kept, so a late load serves the next ask. A host that said it has no
@@ -61,6 +53,134 @@ export async function brokerHelloFor(actor: string | undefined): Promise<{ frame
     }
   }
   return hello;
+}
+
+/** What each remote broker last said: ready, or that the person must sign in there or let this shell in first. */
+type BrokerWord = "ready" | "login_required" | "consent_required";
+const remoteWord = new Map<string, BrokerWord>();
+/** Waiting for a broker framed again (connectHost) to say how it went. */
+const wordWaiters = new Map<string, (word: BrokerWord) => void>();
+
+/** Frames the broker of `host` here, keeping what it says (connectHost reads it). */
+function frameRemote(host: string): HostBroker | undefined {
+  const me = clientMetadata(location.origin);
+  const said = (word: BrokerWord) => {
+    remoteWord.set(host, word);
+    wordWaiters.get(host)?.(word);
+    wordWaiters.delete(host);
+  };
+  try {
+    const broker = unstable_dbatBroker({ host, clientId: me.client_id, redirectUri: me.redirect_uris[0]!, onReady: () => said("ready"), onSignInRequired: said });
+    remote.set(host, broker);
+    framedAt.set(broker, Date.now());
+    return broker;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * "Connect home.example.com": the host of the file an app opened wants the person first, to sign in there or to let this
+ * shell use their account there (its broker said login_required or consent_required), so the app's own calls get no
+ * token. Continue's click opens the host's own sign-in (its dbat_signin_endpoint) in a window of its own, never a frame
+ * (Section 7); the host sends it back to this shell's /accounts, and it closes then.
+ */
+export interface ConnectPrompt {
+  id: number;
+  /** The host's name. */
+  host: string;
+  reason: "login_required" | "consent_required";
+  /** Opens the host's sign-in: run from Continue's own click (a popup needs it). */
+  go: () => void;
+  answer: (went: boolean) => void;
+}
+const connectPrompts = promptQueue<ConnectPrompt>();
+export const currentConnectPrompt = connectPrompts.current;
+export const onConnectPrompts = connectPrompts.on;
+/** The dialog's answer; called by PermissionPrompts. Dismissed is a no. */
+export const answerConnectPrompt = connectPrompts.answer;
+
+/** The host's sign-in for this shell, from its own discovery, on its own origin; undefined without one. */
+async function signInUrl(host: string): Promise<URL | undefined> {
+  try {
+    const res = await fetch(`${host}/.well-known/openid-configuration`, { credentials: "omit" });
+    const meta = res.ok ? ((await res.json()) as { issuer?: unknown; dbat_signin_endpoint?: unknown }) : undefined;
+    if (typeof meta?.dbat_signin_endpoint !== "string") return undefined;
+    const u = new URL(meta.dbat_signin_endpoint);
+    if (u.origin !== host) return undefined;
+    const me = clientMetadata(location.origin);
+    u.searchParams.set("client_id", me.client_id);
+    u.searchParams.set("redirect_uri", me.redirect_uris[0]!);
+    return u;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Resolves once `popup` is back on this shell's /accounts (the host sent it back) or closed; closes it. */
+function popupBack(popup: Window, back: string): Promise<void> {
+  return new Promise((done) => {
+    const timer = setInterval(() => {
+      let home = false;
+      try {
+        home = popup.location.origin === location.origin && popup.location.pathname === back;
+      } catch {
+        // Still on the host.
+      }
+      if (home || popup.closed) {
+        clearInterval(timer);
+        if (!popup.closed) popup.close();
+        done();
+      }
+    }, 300);
+  });
+}
+
+const connecting = new Map<string, Promise<boolean>>();
+/** How long the broker framed again has to say it's ready. */
+const CONNECT_WAIT_MS = 20_000;
+
+/**
+ * For an app whose file is on another host whose broker refused this shell (login_required, consent_required): asks
+ * the person to connect that host (ConnectPrompt), opens its sign-in, then frames its broker again and waits for its
+ * word. True once it hands out tokens, so the app asks again. One question per host at a time; false when there is
+ * nothing to connect or the person says no.
+ */
+export function connectHost(actor: string | undefined): Promise<boolean> {
+  if (onShellHost(actor)) return Promise.resolve(false);
+  const host = fileHost(actor, location.origin);
+  const word = host ? remoteWord.get(host) : undefined;
+  if (!host || !word) return Promise.resolve(false);
+  if (word === "ready") return Promise.resolve(true);
+  let pending = connecting.get(host);
+  if (!pending) {
+    pending = (async () => {
+      const url = await signInUrl(host);
+      if (!url) return false;
+      let popup: Window | null = null;
+      const [went] = await connectPrompts.ask({
+        host: new URL(host).host,
+        reason: word,
+        go: () => {
+          popup = window.open(url.href, "appos-connect", "popup,width=480,height=680");
+        },
+      });
+      if (!went || !popup) return false;
+      await popupBack(popup, new URL(clientMetadata(location.origin).redirect_uris[0]!).pathname);
+      // Its broker framed again asks afresh: the old one keeps its refusal.
+      remote.get(host)?.destroy();
+      remote.delete(host);
+      remoteWord.delete(host);
+      const next = new Promise<BrokerWord | "timeout">((done) => {
+        wordWaiters.set(host, done);
+        setTimeout(() => done("timeout"), CONNECT_WAIT_MS);
+      });
+      if (!frameRemote(host)) return false;
+      return (await next) === "ready";
+    })().finally(() => connecting.delete(host));
+    connecting.set(host, pending);
+  }
+  return pending;
 }
 
 /** When each kept broker was framed: one that hasn't loaded STALE_MS later counts as broken. */

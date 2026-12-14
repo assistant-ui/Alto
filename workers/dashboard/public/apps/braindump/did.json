@@ -9,7 +9,7 @@
       "id": "did:web:appos.assistant-ui.workers.dev:apps:braindump#appos",
       "type": "Multikey",
       "controller": "did:web:appos.assistant-ui.workers.dev:apps:braindump",
-      "publicKeyMultibase": "z6MkhZGedzjDUHhrUvMZhRmULw3Qhy2hhq24nrYk4deMHkey"
+      "publicKeyMultibase": "z6MktFdxJzD74w9WhRsuEGbbsm7ziFDAjRsPHoksiRqgQ7Qk"
     }
   ],
   "assertionMethod": [

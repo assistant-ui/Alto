@@ -98,6 +98,11 @@ export async function saveDraft(draft: Draft) {
   channel.postMessage({ type: "draft", id: draft.id });
 }
 
+/** Whether this origin keeps a repository's files for `id` (a v1 repository on this device). */
+export async function hasRepo(id: string): Promise<boolean> {
+  return (await req((await db()).transaction("git").objectStore("git").count(range(id)))) > 0;
+}
+
 /** Deletes a repository: the person deleted its file in appOS. */
 export async function deleteRepo(id: string) {
   const t = (await db()).transaction(["repos", "git", "drafts"], "readwrite");

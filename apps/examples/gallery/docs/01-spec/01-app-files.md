@@ -124,7 +124,7 @@ await appos.files.folders.create("cloud", "Work");         // rename, move, dele
 
 ## Apps from a URL
 
-An app doesn't have to be a bundle. "Open by URL…" in appOS's menu takes the address of a web app whose page links a web app manifest (`<link rel="manifest">` with a `name`). It runs in the same sandbox as any app:
+An app doesn't have to be a bundle. "Open by URL…" in the header's New menu takes the address of a web app whose page links a web app manifest (`<link rel="manifest">` with a `name`). It runs in the same sandbox as any app:
 
 - Its origin is `<label>.apps.auiusercontent.com`, where the label is the hash of its URL (origin and folder path, like `https://example.com/app/`) and the origin of the page it runs in (appOS's). Its identity is that URL, shown as "Hosted by example.com".
 - There is no signature. appOS serves whatever that server serves now. There are no updates to install and nothing to download.

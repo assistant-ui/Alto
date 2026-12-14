@@ -110,31 +110,88 @@ body {
   overflow: hidden;
 }
 
-/* appOS's own tab (src/components/HomeTab.tsx): Home, and on Home its menu. */
+/* appOS's own tab (src/components/HomeTab.tsx): the link to Home, shaped like an app tab. */
 .home-tab {
   margin-left: -8px;
+  gap: 8px;
+  padding: 0 8px;
+  text-decoration: none;
+  outline: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
-.home-tab-button {
-  /* An app-tab-link that's a button, not a link. */
+.home-tab:focus-visible {
+  box-shadow: 0 0 0 2px var(--muted);
+}
+
+/* New and the avatar, last in the header (src/components/HeaderMenus.tsx), and their menus. */
+.header-menus {
+  flex: none;
+  margin-left: auto;
+  padding-left: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+button.ghost.header-new {
+  height: 30px;
+  gap: 6px;
+  border-color: var(--border);
+  border-radius: 8px;
+  color: var(--fg);
+}
+
+button.ghost.header-new[aria-expanded="true"] {
+  background: var(--subtle);
+}
+
+.header-avatar {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
   border: none;
+  border-radius: 50%;
   background: transparent;
-  font: inherit;
-  cursor: pointer;
 }
 
-/* The chevron sits in the close button's slot (.app-tab-close) and follows
-   the same show/hide rules, so the tab never changes width. */
-.home-tab-chevron {
-  cursor: pointer;
+.header-avatar .avatar {
+  width: 28px;
+  height: 28px;
+  font-size: 12px;
 }
 
-.home-menu {
+.header-avatar:hover .avatar,
+.header-avatar[aria-expanded="true"] .avatar {
+  box-shadow: 0 0 0 2px var(--subtle);
+}
+
+.header-avatar:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--muted);
+}
+
+.avatar-blank {
+  color: var(--muted);
+}
+
+.header-menu {
   z-index: 30;
+  max-width: min(300px, calc(100vw - 24px));
+  max-height: calc(100dvh - 72px - var(--safe-top));
+  overflow-y: auto;
+}
+
+/* appOS's menu, under the avatar: as wide as its notifications need. */
+.header-avatar + .header-menu {
   width: min(300px, calc(100vw - 24px));
 }
 
-.home-menu-version {
+.header-menu-version {
   margin: 4px 0 0;
   padding: 6px 10px 2px;
   border-top: 1px solid var(--border);
@@ -142,16 +199,16 @@ body {
   font-size: 12px;
 }
 
-.home-account {
+.header-menu-notes {
   padding: 8px 10px 0;
 }
 
-.home-account hr {
+.header-menu-notes hr {
   margin: 8px -6px 4px;
 }
 
-/* Manage accounts, first in appOS's menu: the accounts' faces and a summary. */
-.menu button.home-menu-accounts {
+/* Manage accounts, first in the avatar's menu: the accounts' faces and a summary. */
+.header-menu > button:has(.header-menu-accounts) {
   height: auto;
   min-height: 44px;
   display: flex;
@@ -160,12 +217,12 @@ body {
   padding: 6px 10px;
 }
 
-.home-menu-accounts-text {
+.header-menu-accounts {
   display: grid;
   min-width: 0;
 }
 
-.home-menu-accounts-text small {
+.header-menu-accounts small {
   color: var(--muted);
   font-size: 12px;
   overflow: hidden;
@@ -377,6 +434,15 @@ body {
   }
   .app-tab-name {
     max-width: 96px;
+  }
+  /* New is its plus alone. */
+  button.ghost.header-new {
+    width: 30px;
+    padding: 0;
+    justify-content: center;
+  }
+  .header-new span {
+    display: none;
   }
 }
 
@@ -1933,8 +1999,8 @@ button.ghost.danger:hover {
   vertical-align: -2px;
 }
 
-/* --- The account, in appOS's menu */
-.home-account p {
+/* --- The notifications, in the avatar's menu */
+.header-menu-notes p {
   margin: 0 0 6px;
 }
 .account-name {

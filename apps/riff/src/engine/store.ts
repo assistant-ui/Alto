@@ -10,6 +10,7 @@
 // recording shows it read-only, follows the running tab's saves, and takes over once that tab closes.
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { appos, CloudError, type LiveFile, type LiveWorker } from "@assistant-ui/appos";
+import { assemble, batches, diff, fromItems, type Items, toItems } from "./file-state";
 import type { SessionState } from "@shared/protocol";
 import { restoreSessionState, Session } from "./session.ts";
 
@@ -18,8 +19,6 @@ const STORE = "recordings";
 const SAVE_MS = 500;
 /** A file on a host is saved less often: each save goes over the network. */
 const HOST_SAVE_MS = 2000;
-/** The most text one write to the file carries (its LiveWorker takes a state in parts). */
-const PART_CHARS = 700_000;
 const RENDER_MS = 50;
 
 type RecordingRecord = { id: string; createdAt: number; state: SessionState };
@@ -69,31 +68,41 @@ function deviceKept(id: string): Kept {
   };
 }
 
-/** The file's LiveWorker: the state as JSON, written in parts that become the state together. One save at a time. */
+/** The file's LiveWorker: each save sends only the items that changed since the last (file-state.ts). One at a time. */
 function fileKept(id: string, worker: LiveWorker): Kept {
-  let last = "";
+  let last: Items | undefined;
   let saving = Promise.resolve();
   return {
     async load() {
-      // A save that lands between reading the revision and its parts answers null: read again.
+      // A save that lands while the parts are read answers null: read again.
       for (let tries = 0; tries < 5; tries++) {
-        const head = await worker.call<{ rev: number; parts: number; createdAt?: number }>("read");
-        if (!head.parts) return undefined;
-        const parts = await Promise.all(Array.from({ length: head.parts }, (_, i) => worker.call<string | null>("part", i, head.rev)));
-        if (parts.some((p) => p === null)) continue;
-        last = parts.join("");
-        return { id, createdAt: head.createdAt ?? Date.now(), state: JSON.parse(last) as SessionState };
+        const head = await worker.call<{ rev: number; lines: number; runs: string[]; createdAt?: number }>("read");
+        if (!head.rev) return undefined;
+        const parts: [string, number, string][] = [];
+        let after: [string, number] | null = null;
+        let page: { parts: [string, number, string][]; more: boolean } | null;
+        do {
+          page = await worker.call<typeof page>("page", head.rev, after);
+          if (!page) break;
+          parts.push(...page.parts);
+          const end = page.parts.at(-1);
+          after = end ? [end[0], end[1]] : after;
+        } while (page.more);
+        if (!page) continue;
+        last = assemble(parts, head.lines, head.runs);
+        return { id, createdAt: head.createdAt ?? Date.now(), state: fromItems(last) };
       }
       throw new Error("The recording kept changing while it was read.");
     },
     save(rec) {
       const run = async () => {
-        const text = JSON.stringify(rec.state);
-        if (text === last) return;
+        const next = toItems(rec.state);
+        const ops = diff(last, next);
+        if (!ops.length) return;
         const version = crypto.randomUUID();
-        const n = Math.max(1, Math.ceil(text.length / PART_CHARS));
-        for (let i = 0; i < n; i++) await worker.call("write", version, i, n, text.slice(i * PART_CHARS, (i + 1) * PART_CHARS), rec.createdAt);
-        last = text;
+        const sends = batches(ops);
+        for (const [b, batch] of sends.entries()) await worker.call("save", version, b, sends.length, batch, rec.createdAt);
+        last = next;
       };
       saving = saving.then(run, run);
       return saving;
@@ -119,7 +128,8 @@ export const openFile = () =>
       try {
         if (!(await kept.load())) await kept.save(here);
         // In the file now (or the file has its own): this device's copy goes only once it's in.
-        if (JSON.stringify((await kept.load())?.state) === JSON.stringify(here.state)) await tx("readwrite", (s) => s.delete(file.id));
+        const there = await kept.load();
+        if (there && !diff(toItems(there.state), toItems(here.state)).length) await tx("readwrite", (s) => s.delete(file.id));
       } catch (e) {
         console.error("[riff] couldn't move this device's recording into the file; it stays here:", e);
       }

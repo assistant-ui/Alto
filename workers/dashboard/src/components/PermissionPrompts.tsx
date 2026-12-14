@@ -22,6 +22,7 @@ import { DEFAULT_LIMIT, type SpendLimit } from "../lib/ai-spend";
 import { LimitNoticeBar, LimitPicker } from "./SpendLimit";
 import { useArmed } from "./useArmed";
 import { answerLeavePrompt, type LeavePrompt } from "../lib/dbcr";
+import { answerConnectPrompt, type ConnectPrompt } from "../lib/dbat";
 
 /**
  * appOS's own questions, one at a time, in src/lib/prompt-kinds.ts's order: "Riff wants to use your microphone",
@@ -70,6 +71,10 @@ function ShownDialog({ kind, value }: { kind: PromptKind; value: object }) {
     case "leave": {
       const p = value as LeavePrompt;
       return <LeaveDialog key={p.id} prompt={p} />;
+    }
+    case "connect-host": {
+      const p = value as ConnectPrompt;
+      return <ConnectHostDialog key={p.id} prompt={p} />;
     }
     case "network": {
       const p = value as NetworkUpdatePrompt;
@@ -484,6 +489,47 @@ function LeaveDialog({ prompt }: { prompt: LeavePrompt }) {
           <code className="install-address">{prompt.host}</code>
         </>
       )}
+      <div className="app-info-actions permission-actions">
+        <button type="button" className="ghost" autoFocus onClick={() => answer(false)}>
+          Cancel
+        </button>
+        <button type="button" disabled={!armed} onClick={() => answer(true)}>
+          Continue
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
+/**
+ * "Connect home.example.com": an app opened a file on that host, and the host wants the person to sign in there, or to
+ * let this appOS use their account there, before the app's own calls get a token. Continue's click opens the host's
+ * sign-in in a window of its own; the app tries again once it's done. Escape or Cancel: the app's call fails as it was.
+ */
+function ConnectHostDialog({ prompt }: { prompt: ConnectPrompt }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const answered = useRef(false);
+  useEffect(() => {
+    ref.current?.showModal();
+  }, []);
+  const armed = useArmed();
+  const answer = (went: boolean) => {
+    if (answered.current) return;
+    answered.current = true;
+    if (went) prompt.go();
+    answerConnectPrompt(prompt.id, went);
+  };
+  return (
+    <dialog ref={ref} className="app-info permission-prompt" aria-labelledby="connect-host-title" onClose={() => answer(false)}>
+      <div className="app-info-head">
+        <h2 id="connect-host-title">Connect {prompt.host}</h2>
+      </div>
+      <p className="notice">
+        {prompt.reason === "login_required"
+          ? `An app here opened a file on ${prompt.host}. Sign in there so it can reach the file.`
+          : `An app here opened a file on ${prompt.host}. Let this appOS use your account there so it can reach the file.`}
+      </p>
+      <p className="notice">A window opens on {prompt.host}, and closes when you're done.</p>
       <div className="app-info-actions permission-actions">
         <button type="button" className="ghost" autoFocus onClick={() => answer(false)}>
           Cancel

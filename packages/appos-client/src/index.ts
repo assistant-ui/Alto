@@ -27,7 +27,7 @@ import { upgradeSheet } from "./update-text.ts";
 import { cliInstallLine } from "./cli-line.ts";
 import { LanguageModel } from "./language-model.ts";
 import { parentOrigin } from "./parent-origin.ts";
-import { askBroker, DbatError, directFetch, directHost, onShellHost, type BrokerInfo } from "./dbat.ts";
+import { askBroker, DbatError, directFetch, directHost, onShellHost, type BrokerInfo, type DbatToken } from "./dbat.ts";
 import { oauthSnapshot, type OAuthClient, type OAuthState } from "./oauth.ts";
 
 export type { OAuthClient, OAuthState } from "./oauth.ts";
@@ -347,11 +347,37 @@ async function dbatToken(fresh = false): Promise<{ token: string; expires_in: nu
   if (!info) throw new CloudError("no-broker", "This appOS has no host to ask for a token, or nobody is signed in.");
   const proof = await originProof();
   try {
-    const t = await askBroker(info, proof);
+    let t: DbatToken;
+    try {
+      t = await askBroker(info, proof);
+    } catch (e) {
+      // A file on another host that wants the person first: the shell asks them to connect it, then the ask goes again.
+      if (!(e instanceof DbatError) || (e.code !== "login_required" && e.code !== "consent_required") || !(await connectedHost())) throw e;
+      brokerAsked = undefined;
+      const again = await brokerOf(await getHello());
+      if (!again) throw e;
+      t = await askBroker(again, proof);
+    }
     dbatKept = { token: t.token, until: Date.now() + Math.max(0, t.expires_in - 60) * 1000 };
     return t;
   } catch (e) {
     throw e instanceof DbatError ? new CloudError(e.code === "no_broker" ? "no-broker" : e.code, e.message) : e;
+  }
+}
+
+let connectAsked: Promise<boolean> | undefined;
+/** For a file on another host: the shell's "Connect <host>" (appos:dbat-connect); true once that host hands out tokens. */
+async function connectedHost(): Promise<boolean> {
+  const h = await getHello();
+  if (h.site || onShellHost(h.grain?.actor)) return false;
+  const asked = (connectAsked ??= ask<{ connected?: boolean }>("appos:dbat-connect", {}, 15 * 60_000).then(
+    (r) => r.connected === true,
+    () => false,
+  ));
+  try {
+    return await asked;
+  } finally {
+    if (connectAsked === asked) connectAsked = undefined;
   }
 }
 

@@ -7,6 +7,9 @@
   fallback when the document names none; `appos publish` warns when the two differ.
 - `appos.dbat.fetch()` shows the same sheets as `backend.fetch` for what the person can act on: Sign in when they're
   signed out of the host, and a file's pending or denied upgrade.
+- `appos.dbat.fetch()` and `.token()` for a file on another host whose broker wants the person first (sign in
+  there, or let this appOS use their account): the shell shows "Connect <host>", opens that host's sign-in in a window
+  of its own, and the call asks again once the host hands out tokens.
 - Experimental: host-owned sign-in. `liveWorker.oauth(client)` answers where the file's sign-in to a provider stands
   (`OAuthState`: `needs-client` with the host's `redirectUri` and `setClient`, `signed-out` with `signIn()` and the
   last try's `error`, or `signed-in` with `signOut()`); `client` (`OAuthClient`) names the provider's endpoints, scopes

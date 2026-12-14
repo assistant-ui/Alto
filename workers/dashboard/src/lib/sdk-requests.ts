@@ -26,4 +26,5 @@ export const SDK_REQUESTS: ReadonlySet<string> = new Set([
   "appos:check-update",
   "appos:dbat-broker",
   "appos:dbat-build",
+  "appos:dbat-connect",
 ]);

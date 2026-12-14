@@ -1,22 +1,42 @@
-// Riff's LiveWorker (appos.actors.Recording): one recording. Its state (transcript, map, agent runs) is one JSON text
-// the page writes whole a moment after each change (src/engine/store.ts), in parts, since a request to the file is at
-// most 1 MB and a long recording's state can be more. A write's parts wait under its version and become the state
-// together, with its last part, so a reader never sees half of one. The words the transcriber listens for are kept here
-// too.
+// Riff's LiveWorker (appos.actors.Recording): one recording. Its state (transcript, map, agent runs) is kept as items:
+// each transcript line by its index, each run by its id, and the rest ("head": the map and settings) as one text, each
+// item cut into parts small enough for a request (a request to the file is at most 1 MB). The page saves only what
+// changed since its last save (src/engine/file-state.ts): a new line, the run that moved, the map when it changed.
+// A save may take several requests: its batches wait under its version and apply together with the last one, so a
+// reader never sees half of one. The words the transcriber listens for are kept here too.
 import { DurableObject } from "cloudflare:workers";
 
-/** The most text one part carries, and the most parts a state has (about 50 MB). */
+/** The most text one part carries; the page cuts parts by bytes, well under this. */
 const PART_CHARS = 800_000;
-const MAX_PARTS = 64;
+const MAX_BATCHES = 256;
 const MAX_TERMS = 500;
+/** The most bytes of parts one page() answers. */
+const PAGE_BYTES = 700_000;
 
 type Env = { appos: { identity: { roles: readonly string[] } } };
+
+/** One change of a save: a part of an item, how many lines the transcript has, or which runs it keeps, in order. */
+export type Op =
+  | { t: "put"; key: string; part: number; parts: number; text: string }
+  | { t: "lines"; n: number }
+  | { t: "runs"; ids: string[] };
+
+const isOp = (op: unknown): op is Op => {
+  if (typeof op !== "object" || op === null) return false;
+  const o = op as Record<string, unknown>;
+  if (o.t === "put")
+    return typeof o.key === "string" && o.key.length <= 200 && typeof o.text === "string" && o.text.length <= PART_CHARS && Number.isInteger(o.part) && Number.isInteger(o.parts) && (o.part as number) >= 0 && (o.part as number) < (o.parts as number);
+  if (o.t === "lines") return Number.isInteger(o.n) && (o.n as number) >= 0;
+  if (o.t === "runs") return Array.isArray(o.ids) && o.ids.length <= 1000 && o.ids.every((id) => typeof id === "string" && id.length <= 100);
+  return false;
+};
 
 export class Recording extends DurableObject<Env> {
   #made = false;
   #sql(query: string, ...bindings: unknown[]) {
     if (!this.#made) {
-      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS parts (version TEXT NOT NULL, i INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY (version, i))`);
+      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS items (key TEXT NOT NULL, part INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY (key, part))`);
+      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS staged (version TEXT NOT NULL, b INTEGER NOT NULL, ops TEXT NOT NULL, PRIMARY KEY (version, b))`);
       this.#made = true;
     }
     return this.ctx.storage.sql.exec(query, ...bindings).toArray();
@@ -27,42 +47,72 @@ export class Recording extends DurableObject<Env> {
     if (!roles.includes("owner") && !roles.includes("editor")) throw new Error("Only the recording's owner and editors change it.");
   }
 
-  #current(): { version: string; parts: number } | undefined {
-    return this.ctx.storage.kv.get("current");
-  }
+  #rev = () => this.ctx.storage.kv.get<number>("rev") ?? 0;
 
-  /** The state's revision (0: never written), how many parts it has, and when the recording began. */
-  read(): { rev: number; parts: number; createdAt?: number } {
+  /** The revision (0: never saved), how many transcript lines, which runs in order, and when the recording began. */
+  read(): { rev: number; lines: number; runs: string[]; createdAt?: number } {
     const createdAt = this.ctx.storage.kv.get<number>("createdAt");
-    return { rev: this.ctx.storage.kv.get<number>("rev") ?? 0, parts: this.#current()?.parts ?? 0, ...(createdAt !== undefined && { createdAt }) };
-  }
-
-  /** Part `i` of the state, of revision `rev` (read() said it): null once a newer write replaced it. */
-  part(i: unknown, rev: unknown): string | null {
-    const current = this.#current();
-    if (!current || rev !== this.ctx.storage.kv.get<number>("rev")) return null;
-    const row = this.#sql(`SELECT text FROM parts WHERE version = ? AND i = ?`, current.version, Number(i))[0];
-    return row ? String(row.text) : null;
+    return { rev: this.#rev(), lines: this.ctx.storage.kv.get<number>("lines") ?? 0, runs: this.ctx.storage.kv.get<string[]>("runs") ?? [], ...(createdAt !== undefined && { createdAt }) };
   }
 
   /**
-   * Part `i` of `n` of a new state, under the page's `version` (a new one per write). The last part makes them the
-   * state, and answers its revision; the parts before answer nothing. `createdAt`: when the recording began.
+   * The parts after `after` ([key, part], or none: from the start), as many as fit in a page; null once a save newer
+   * than revision `rev` (read() said it) changed them: read again.
    */
-  write(version: unknown, i: unknown, n: unknown, text: unknown, createdAt: unknown): { rev: number } | null {
+  page(rev: unknown, after: unknown): { parts: [string, number, string][]; more: boolean } | null {
+    if (rev !== this.#rev()) return null;
+    const [key, part] = Array.isArray(after) ? [String(after[0]), Number(after[1])] : ["", -1];
+    const rows = this.#sql(`SELECT key, part, text FROM items WHERE key > ? OR (key = ? AND part > ?) ORDER BY key, part LIMIT 2000`, key, key, part);
+    const parts: [string, number, string][] = [];
+    let bytes = 0;
+    for (const row of rows) {
+      const text = String(row.text);
+      bytes += text.length * 3;
+      if (parts.length && bytes > PAGE_BYTES) return { parts, more: true };
+      parts.push([String(row.key), Number(row.part), text]);
+    }
+    return { parts, more: rows.length === 2000 };
+  }
+
+  /**
+   * Batch `b` of `n` of a save under the page's `version` (a new one per save). The last batch applies them all at
+   * once and answers the new revision; the batches before answer null. `createdAt`: when the recording began.
+   */
+  save(version: unknown, b: unknown, n: unknown, ops: unknown, createdAt: unknown): { rev: number } | null {
     this.#writer();
-    if (typeof version !== "string" || version.length > 64 || typeof text !== "string" || text.length > PART_CHARS) throw new Error("Not a part of a recording.");
-    if (!Number.isInteger(n) || !Number.isInteger(i) || (n as number) < 1 || (n as number) > MAX_PARTS || (i as number) < 0 || (i as number) >= (n as number))
-      throw new Error("Not a part of a recording.");
-    this.#sql(`INSERT OR REPLACE INTO parts (version, i, text) VALUES (?, ?, ?)`, version, i, text);
-    if (i !== (n as number) - 1) return null;
-    const have = Number(this.#sql(`SELECT COUNT(*) AS c FROM parts WHERE version = ? AND i < ?`, version, n)[0]?.c ?? 0);
-    if (have !== n) throw new Error("A part of this recording's save is missing; save it again.");
-    this.ctx.storage.kv.put("current", { version, parts: n });
-    this.#sql(`DELETE FROM parts WHERE version != ? OR i >= ?`, version, n);
-    const rev = (this.ctx.storage.kv.get<number>("rev") ?? 0) + 1;
-    this.ctx.storage.kv.put("rev", rev);
-    if (this.ctx.storage.kv.get("createdAt") === undefined && typeof createdAt === "number") this.ctx.storage.kv.put("createdAt", createdAt);
+    if (typeof version !== "string" || version.length > 64 || !Number.isInteger(n) || !Number.isInteger(b) || (n as number) < 1 || (n as number) > MAX_BATCHES || (b as number) < 0 || (b as number) >= (n as number))
+      throw new Error("Not a save of a recording.");
+    if (!Array.isArray(ops) || !ops.every(isOp)) throw new Error("Not a save of a recording.");
+    this.#sql(`INSERT OR REPLACE INTO staged (version, b, ops) VALUES (?, ?, ?)`, version, b, JSON.stringify(ops));
+    if (b !== (n as number) - 1) return null;
+    const batches = this.#sql(`SELECT ops FROM staged WHERE version = ? AND b < ? ORDER BY b`, version, n);
+    if (batches.length !== n) throw new Error("A part of this recording's save is missing; save it again.");
+    const rev = this.ctx.storage.transactionSync(() => {
+      const written = new Set<string>();
+      for (const batch of batches) {
+        for (const op of JSON.parse(String(batch.ops)) as Op[]) {
+          if (op.t === "put") {
+            // An item's first part in a save replaces all it had.
+            if (!written.has(op.key)) this.#sql(`DELETE FROM items WHERE key = ?`, op.key);
+            written.add(op.key);
+            this.#sql(`INSERT OR REPLACE INTO items (key, part, text) VALUES (?, ?, ?)`, op.key, op.part, op.text);
+          } else if (op.t === "lines") {
+            this.#sql(`DELETE FROM items WHERE key >= 'line:' AND key < 'line;' AND CAST(substr(key, 6) AS INTEGER) >= ?`, op.n);
+            this.ctx.storage.kv.put("lines", op.n);
+          } else {
+            const keep = new Set(op.ids.map((id) => `run:${id}`));
+            for (const row of this.#sql(`SELECT DISTINCT key FROM items WHERE key >= 'run:' AND key < 'run;'`)) if (!keep.has(String(row.key))) this.#sql(`DELETE FROM items WHERE key = ?`, row.key);
+            this.ctx.storage.kv.put("runs", op.ids);
+          }
+        }
+      }
+      // One save at a time (the page holds the recording's lock): what another left half-sent goes too.
+      this.#sql(`DELETE FROM staged`);
+      const rev = this.#rev() + 1;
+      this.ctx.storage.kv.put("rev", rev);
+      if (this.ctx.storage.kv.get("createdAt") === undefined && typeof createdAt === "number") this.ctx.storage.kv.put("createdAt", createdAt);
+      return rev;
+    });
     return { rev };
   }
 

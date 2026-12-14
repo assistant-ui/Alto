@@ -44,7 +44,7 @@ import { ERASE_PATH, KEEP_LABEL } from "../../../sandbox/src/config";
 import { SDK_REQUESTS } from "./sdk-requests";
 import { serveEmbeds, type EmbedOf, type EmbedShell } from "./embeds";
 import { addShellPart, askToLeave, signInWith } from "./dbcr";
-import { brokerHello, brokerHelloFor } from "./dbat";
+import { brokerHello, brokerHelloFor, connectHost } from "./dbat";
 import { onShellHost } from "../../../../packages/appos-client/src/dbat";
 
 /**
@@ -391,6 +391,10 @@ async function cloudRequest(
       const dbat = await brokerHelloFor(liveFile?.actor);
       return dbat ? { dbat } : {};
     }
+    case "appos:dbat-connect":
+      // An app whose file's host refused its token (login_required, consent_required): "Connect <host>", then its
+      // broker again. Only the shell's question and the host's own page: the app learns only whether to ask again.
+      return { connected: await connectHost(liveFile?.actor) };
     case "appos:dbat-build":
       // appos.dbat.fetch(): the build the app's own calls to the cloud name, held by the cloud first. Only that: the
       // calls themselves go from the app's origin with its own token, never through here.

@@ -8,14 +8,11 @@ import {
   AppGrid,
   ConfirmDialog,
   Menu,
-  OPEN_URL,
-  OpenUrlSheet,
   TrashSheet,
   type AppsItem,
   type MenuItem,
   useLongPress,
 } from "../components/HomeSheets";
-import { openRemoteApp } from "../lib/remote-apps";
 import { downloadApp, getApp, listApps, onAppsChanged, type AppSummary } from "../lib/apps";
 import { useStoreAccess } from "../lib/catalog";
 import { useAccount, type CloudTrashed } from "../lib/cloud";
@@ -49,7 +46,6 @@ import { BUILTIN_APPS, STORE_ID } from "../lib/tab-ids";
 
 type Sheet =
   | { kind: "info"; appId: string }
-  | { kind: "open-url" }
   | { kind: "trash" }
   | { kind: "confirm"; title: string; text: string; action: string; run: () => Promise<void> };
 
@@ -211,13 +207,6 @@ export function Dashboard() {
 
   /** An app opened without a file: a file-based app's open tab or start page; any other's home file, else its last-used file, or a new one. */
   const launch = (appId: string) => openApp(appId).then(goFromHere(), fail);
-
-  // appOS's menu: Open by URL.
-  useEffect(() => {
-    const show = () => setSheet({ kind: "open-url" });
-    window.addEventListener(OPEN_URL, show);
-    return () => window.removeEventListener(OPEN_URL, show);
-  }, []);
 
   async function makeNew(appId: string) {
     // Made either way; opened only when the person is still where they asked.
@@ -485,15 +474,6 @@ export function Dashboard() {
             }}
           />
         </Suspense>
-      )}
-      {sheet?.kind === "open-url" && (
-        <OpenUrlSheet
-          onClose={() => setSheet(null)}
-          onOpen={async (url) => {
-            const g = await openRemoteApp(url);
-            go(g.id);
-          }}
-        />
       )}
       {sheet?.kind === "trash" && (
         <TrashSheet
