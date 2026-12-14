@@ -8,6 +8,15 @@
   --danger: #d1242f;
   --tile-edge: rgb(0 0 0 / 0.08);
   --badge: #0b6bde;
+  /* Form controls, from assistant-cloud's theme (packages/theme/tokens.css): lines and fills are the foreground over
+     the ground, so they hold on any surface, and floating lists are lifted by a ring, not a shadow. */
+  --input: color-mix(in srgb, var(--fg) 12%, transparent);
+  --fill: color-mix(in srgb, var(--fg) 4.5%, transparent);
+  --fill-hover: color-mix(in srgb, var(--fg) 6%, transparent);
+  --ring: color-mix(in srgb, var(--fg) 55%, transparent);
+  --popover: #ffffff;
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b6b6b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
   /* Safe-area insets (notch, status bar, home indicator), as variables so
      they can be emulated. */
   --safe-top: env(safe-area-inset-top, 0px);
@@ -31,6 +40,12 @@
     --danger: #ff6369;
     --tile-edge: rgb(255 255 255 / 0.1);
     --badge: #3b8eff;
+    --input: color-mix(in srgb, var(--fg) 14%, transparent);
+    --fill: color-mix(in srgb, var(--fg) 5%, transparent);
+    --fill-hover: color-mix(in srgb, var(--fg) 8%, transparent);
+    --ring: color-mix(in srgb, var(--fg) 60%, transparent);
+    --popover: #171717;
+    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238f8f8f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   }
 }
 
@@ -424,6 +439,125 @@ button.ghost:hover,
 a.ghost:hover {
   color: var(--fg);
   background: var(--subtle);
+}
+
+/* Select: assistant-cloud's Select (apps/web/components/ui/select.tsx) on a native <select>, so keyboards, screen
+   readers and phone pickers keep the platform's behavior. Every browser gets the field; a browser with customizable
+   select also gets the list, and the others open their own. */
+select {
+  appearance: none;
+  height: 32px;
+  min-width: 0;
+  padding: 0 32px 0 10px;
+  border: 1px solid var(--input);
+  border-radius: 8px;
+  background: var(--fill) var(--chevron) no-repeat right 10px center / 14px 14px;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+select:hover:not(:disabled) {
+  background-color: var(--fill-hover);
+}
+
+select:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 0;
+}
+
+select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@supports (appearance: base-select) {
+  select,
+  ::picker(select) {
+    appearance: base-select;
+  }
+
+  select {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  select::picker-icon {
+    display: none;
+  }
+
+  select:open {
+    background-color: var(--fill-hover);
+  }
+
+  ::picker(select) {
+    margin-block: 4px;
+    padding: 4px;
+    border: none;
+    border-radius: 10px;
+    background: var(--popover);
+    color: var(--fg);
+    box-shadow: 0 0 0 1px var(--border);
+    opacity: 0;
+    scale: 0.96;
+    transform-origin: top center;
+    transition-property: opacity, scale, overlay, display;
+    transition-duration: 100ms;
+    transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+    transition-behavior: allow-discrete;
+  }
+
+  select:open::picker(select) {
+    opacity: 1;
+    scale: 1;
+    transition-duration: 150ms;
+  }
+
+  @starting-style {
+    select:open::picker(select) {
+      opacity: 0;
+      scale: 0.96;
+    }
+  }
+
+  select option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    font-size: 13px;
+    line-height: 20px;
+    cursor: default;
+  }
+
+  select option:hover,
+  select option:focus-visible {
+    outline: none;
+    background: var(--fill-hover);
+  }
+
+  select option::checkmark {
+    order: 1;
+    display: block;
+    width: 14px;
+    height: 14px;
+    margin-left: auto;
+    content: "";
+    background: var(--muted);
+    mask: var(--check) center / 14px 14px no-repeat;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::picker(select) {
+    transition: none;
+  }
 }
 
 .error {
@@ -1100,14 +1234,9 @@ input.sharing-manual {
   margin-top: 8px;
 }
 
-.app-updates-mode select,
-.app-updates-feed input {
-  font: inherit;
-  color: var(--fg);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 4px 8px;
+/* One width for every picker here, so they line up whatever their options are. */
+.app-updates-mode select {
+  width: 168px;
 }
 
 .app-updates-feed {
@@ -1116,9 +1245,15 @@ input.sharing-manual {
   margin-top: 8px;
 }
 
+/* The feed URL takes the select's field look, since it opens from the channel picker. */
 .app-updates-feed input {
   flex: 1;
   min-width: 0;
+  padding: 0 10px;
+  border-color: var(--input);
+  border-radius: 8px;
+  background: var(--fill);
+  font-size: 13px;
 }
 
 .app-updates-status,
@@ -2141,8 +2276,7 @@ button.file-row-open {
   min-width: 0;
 }
 
-.settings-saved input,
-.settings-row select {
+.settings-saved input {
   height: 32px;
   padding: 0 8px;
   border: 1px solid var(--border);
@@ -2152,10 +2286,6 @@ button.file-row-open {
   font: inherit;
   min-width: 0;
   width: min(260px, 50vw);
-}
-
-.settings-row select {
-  width: auto;
 }
 
 .grant-list {
