@@ -1,7 +1,8 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { Invited } from "../components/Invited";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { AppIcon } from "../components/AppIcon";
+import { HomeBoard, useHomeBoard } from "../components/HomeBoard";
 import { ago } from "appos-ui/ago";
 import {
   AppGrid,
@@ -10,6 +11,7 @@ import {
   OPEN_URL,
   OpenUrlSheet,
   TrashSheet,
+  takeOpenUrl,
   type AppsItem,
   type MenuItem,
   useLongPress,
@@ -24,6 +26,7 @@ import type { TrashEntry } from "../lib/backend";
 import {
   deleteFile,
   deleteKind,
+  deleteQuestion,
   homeFiles,
   hostLabel,
   listAllLiveWorkers,
@@ -33,7 +36,6 @@ import {
   openHomeFile,
   purgeFile,
   restoreFile,
-  signedInTo,
   trashFiles,
   type HomeFile,
   type HostName,
@@ -42,7 +44,7 @@ import {
 import { hiddenLiveWorkers, listLiveFiles, onLiveFilesChanged, removeAppConfirm, removeAppWithFiles, separateWorkspace, type LiveFile } from "../lib/live-files";
 import { OPEN_SHARE, eraseAppData } from "../lib/sandbox";
 import { hover, openWhenReady, press, unhover, unpress } from "../lib/opening";
-import { CLOUD, TRASH_DAYS } from "../lib/live-workers/model";
+import { CLOUD } from "../lib/live-workers/model";
 import { releaseLabel } from "../lib/swbn/release";
 import { BUILTIN_APPS, STORE_ID } from "../lib/tab-ids";
 
@@ -58,20 +60,16 @@ const sheetKey = (s: object) => sheetKeys.get(s) ?? (sheetKeys.set(s, ++sheetCou
 
 const AppInfo = lazy(() => import("../components/AppInfo").then((m) => ({ default: m.AppInfo })));
 
-/** The view Home was left on (the apps first, then Recent files): until a reload, Home comes back to it. */
-let lastView: "apps" | "files" = "apps";
-
 /**
- * Home: the user's apps, and behind Recent files, their files
- * from every host the shell is signed in to and this device, newest first
- * (src/lib/files.ts).
+ * Home: the user's apps, as a board with a Dock (src/components/HomeBoard.tsx). Files aren't listed here: an app's
+ * start page lists its files, and the header's search (/?q=) finds them, from every host the shell is signed in to
+ * and this device (src/lib/files.ts).
  */
 export function Dashboard() {
-  const [view, setViewState] = useState<"apps" | "files">(lastView);
-  const setView = (v: "apps" | "files") => {
-    lastView = v;
-    setViewState(v);
-  };
+  const home = useHomeBoard();
+  const [params] = useSearchParams();
+  // The header's search (HeaderSearch).
+  const q = (params.get("q") ?? "").trim().toLowerCase();
   const [apps, setApps] = useState<Map<string, AppSummary> | null>(null);
   const [liveFiles, setLiveFiles] = useState<LiveFile[]>([]);
   const [liveWorkers, setLiveWorkers] = useState<Map<string, LiveWorkerEntry[]>>(new Map());
@@ -137,8 +135,7 @@ export function Dashboard() {
     };
   }, []);
 
-  const needsLiveWorkersNow =
-    view === "files" || sheet?.kind === "info" || sheet?.kind === "trash";
+  const needsLiveWorkersNow = !!q || sheet?.kind === "info" || sheet?.kind === "trash";
   const [idleReady, setIdleReady] = useState(needsLiveWorkersNow);
   useEffect(() => {
     if (idleReady) return;
@@ -168,7 +165,7 @@ export function Dashboard() {
 
   const liveWorkersActive = idleReady || needsLiveWorkersNow;
 
-  // Every host's LiveWorkers: after the local Apps grid paints (or immediately when files, trash, search or App info show),
+  // Every host's LiveWorkers: after the local Apps grid paints (or immediately when a search, Trash or App info shows),
   // and again when apps, hosts or the sign-in change.
   useEffect(() => {
     if (!liveWorkersActive) return;
@@ -211,9 +208,11 @@ export function Dashboard() {
   /** An app opened without a file: a file-based app's open tab or start page; any other's home file, else its last-used file, or a new one. */
   const launch = (appId: string) => openApp(appId).then(goFromHere(), fail);
 
-  // appOS's menu: Open by URL.
+  // The header's Create menu: Open by link.
   useEffect(() => {
-    const show = () => setSheet({ kind: "open-url" });
+    const show = () => (takeOpenUrl(), setSheet({ kind: "open-url" }));
+    // Asked for from another page: shown now that Home is here.
+    if (takeOpenUrl()) show();
     window.addEventListener(OPEN_URL, show);
     return () => window.removeEventListener(OPEN_URL, show);
   }, []);
@@ -253,27 +252,10 @@ export function Dashboard() {
   /** Delete…: the one confirm, Cancel first. A shared file is only removed from this Home. */
   async function confirmDelete(f: HomeFile) {
     setRowError(null);
-    const kind = deleteKind(f);
-    if (kind === "remove") return void runDelete(f)();
-    if (!(await signedInTo(f.host))) return setRowError({ key: f.key, message: `Sign in to ${hostLabel(f.host)} to delete.` });
-    // A file-based app's next New on that host makes it again; any other app makes it as it opens.
-    const home = f.home ? (f.app.extension ? ` The next ${f.app.name} file you make there is its home file.` : ` ${f.app.name} makes a new one the next time it opens.`) : "";
-    const text = f.workspace
-      ? `Only the workspace goes. Its ${f.workspace.length} files stay on their hosts.`
-      : kind === "trash"
-        ? `It's deleted for good after ${TRASH_DAYS} days. This removes it from ${hostLabel(f.host)} for everyone who has access.`
-        : f.liveWorker
-          ? `This removes it from ${hostLabel(f.host)} for everyone who has access.`
-          : f.liveFile?.live
-            ? "It leaves this device. Anyone with its link can still open it."
-            : "Its data on this device is deleted. This can't be undone.";
-    setSheet({
-      kind: "confirm",
-      title: kind === "trash" ? `Move ${f.title} to Trash?` : `Delete ${f.title}?`,
-      text: text + home,
-      action: kind === "trash" ? "Move to Trash" : "Delete",
-      run: runDelete(f),
-    });
+    const ask = await deleteQuestion(f);
+    if (!ask) return void runDelete(f)();
+    if ("refused" in ask) return setRowError({ key: f.key, message: ask.refused });
+    setSheet({ kind: "confirm", ...ask, run: runDelete(f) });
   }
 
   function fileMenu(f: HomeFile, x: number, y: number) {
@@ -319,13 +301,25 @@ export function Dashboard() {
       ...(app.remote
         ? []
         : [{ label: "Download", run: () => void downloadApp(app.id).catch((e: Error) => setError(`Could not save ${app.name}: ${e.message}`)) }]),
+      { label: home.inDock(app.id) ? "Remove from Dock" : "Add to Dock", run: () => home.toggleDock(app.id) },
       { separator: true, label: "Remove", danger: true, run: () => void confirmRemoveApp(app).catch(fail) },
     ];
   }
 
-  const shownFiles = files;
+  const matches = (...names: (string | undefined)[]) => !q || names.some((n) => n?.toLowerCase().includes(q));
+  const shownFiles = files.filter((f) => matches(f.title, f.app.name));
 
+  // Everything installed, in one grid, with the App Store first (like Finder's Applications).
   const appItems: AppsItem[] = [
+    ...(store
+      ? [
+          {
+            key: "store",
+            ...BUILTIN_APPS.store,
+            open: () => navigate(`/apps/${STORE_ID}`),
+          },
+        ]
+      : []),
     ...[...(apps?.values() ?? [])].map(
       (a): AppsItem => ({
         key: a.id,
@@ -341,66 +335,45 @@ export function Dashboard() {
         menu: (x, y) => setMenu({ label: a.name, x, y, items: appMenuItems(a) }),
       }),
     ),
-    ...(store
-      ? [
-          {
-            key: "store",
-            ...BUILTIN_APPS.store,
-            open: () => navigate(`/apps/${STORE_ID}`),
-          },
-        ]
-      : []),
-  ];
+  ].filter((a) => matches(a.name));
 
   const infoApp = sheet?.kind === "info" ? apps?.get(sheet.appId) : undefined;
-  const showFiles = view === "files";
 
   return (
-    <div className="home">
+    <div className="home" data-wall={home.board.wall !== "none" ? home.board.wall : undefined}>
       {error && (
         <p className="error home-error" role="alert">
           {error}
         </p>
       )}
-      <div className="home-head">
-        <h2 id="home-title">{view === "apps" ? "Apps" : "Recent files"}</h2>
-        <span className="home-head-actions">
-          {trashed.length > 0 && (
-            <button type="button" className="ghost home-trash" aria-haspopup="dialog" onClick={() => setSheet({ kind: "trash" })}>
-              Trash
-            </button>
-          )}
-          {view === "apps" ? (
-            <button type="button" className="ghost home-view" onClick={() => setView("files")}>
-              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
-                <path d="M8 3.5V8l3 2" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-                <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.4" />
-              </svg>
-              Recent files
-            </button>
-          ) : (
-            <button type="button" className="ghost home-view" onClick={() => setView("apps")}>
-              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
-                {[3, 8, 13].flatMap((x) => [3, 8, 13].map((y) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.4" fill="currentColor" />))}
-              </svg>
-              Apps
-            </button>
-          )}
-        </span>
-      </div>
+      {/* No title row: the apps are the page, and the header's + creates. Trash shows only when it has something. */}
+      <h2 id="home-title" className="visually-hidden">
+        Your apps
+      </h2>
+      {trashed.length > 0 && (
+        <div className="home-head">
+          <button type="button" className="ghost home-trash" aria-haspopup="dialog" onClick={() => setSheet({ kind: "trash" })}>
+            Trash
+          </button>
+        </div>
+      )}
       <Invited account={account} onAccepted={() => setRelist((n) => n + 1)} />
       {/* It waits for this device's apps: the App Store alone would show first and then move when the apps land ahead of it. */}
-      {(apps || error) && view === "apps" && appItems.length > 0 && (
-        <AppGrid items={appItems} className="home-grid" />
+      {apps && !q && apps.size === 0 && <p className="home-empty">No apps yet. Drag an app file here.</p>}
+      {(apps || error) && !q && appItems.length > 0 && (
+        <HomeBoard
+          items={appItems}
+          state={home}
+          onDockMenu={(a, x, y) =>
+            setMenu({ label: a.name, x, y, items: [{ label: "Open", run: a.open }, { label: "Remove from Dock", run: () => home.toggleDock(a.key) }] })
+          }
+        />
       )}
-      {apps && view === "apps" && apps.size === 0 && <p className="home-empty">No apps yet. Drag an app file here.</p>}
-      {apps && showFiles && shownFiles.length === 0 && (
-        <p className="home-empty">
-          {apps.size === 0 ? "No files yet. Drag an app file here." : "No files yet. Open an app."}
-        </p>
-      )}
-      {showFiles && shownFiles.length > 0 && (
-        <ul className="files" aria-label="Recent files">
+      {/* A search finds apps, then files. */}
+      {(apps || error) && q && appItems.length > 0 && <AppGrid items={appItems} className="home-found" />}
+      {apps && q && shownFiles.length === 0 && appItems.length === 0 && <p className="home-empty">Nothing matches.</p>}
+      {q && shownFiles.length > 0 && (
+        <ul className="files" aria-label="Files">
           {shownFiles.map((f) => (
             <li key={f.key} className="file-row" data-file={f.key} data-host={f.host}>
               <button

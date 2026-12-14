@@ -36,6 +36,7 @@ import { CapabilityError } from "./capabilities/errors";
 import { ConnectionError, connectionCall, connectionList, loadCloudProvider, removeConnection, requestConnection } from "./connections-account";
 import { serveAi } from "./capabilities/ai";
 import { identitySummary } from "./swbn/verify";
+import { watchThemePreference } from "./theme";
 import { checkHostedHead, watchKeys, createSandboxFrame, confirmTrust, directOpenUrl, hiddenBootFrame, warmSandboxOrigin, type BootErrorData, type BootLoadedData, type SandboxFrameOptions } from "./sandbox-frame";
 import type { StoreBoot } from "./store-boot";
 import { ask as askKept, askKey, forgetKept, keep, keepKey } from "./kept";
@@ -60,7 +61,7 @@ export const launchLinks = new Map<string, string>();
 
 /** Asks the shell's router to open a live file (Layout listens). */
 export const OPEN_LIVE_FILE = "appos:open-live-file";
-/** Asks the shell's router to open Settings (Layout listens). */
+/** Asks the shell to open the Settings dialog: detail, the tab to show, AI & voice when unset (Layout listens). */
 export const OPEN_SETTINGS = "appos:open-settings";
 /** Asks the shell to show a file's Share sheet: detail { appId, LiveWorker } (Layout listens). */
 export const OPEN_SHARE = "appos:open-share";
@@ -1401,6 +1402,9 @@ export function launch(
     onMessage: (type, data, event, post) => void onMessage(type, data, event, post),
   };
   const frame = early?.frame ?? createSandboxFrame(iframe, handlers);
+  // appOS's own light or dark (the device's, or the one picked in the avatar menu: theme.ts), as the frame's
+  // color-scheme: each page it shows sees it as prefers-color-scheme.
+  const offTheme = watchThemePreference((preference) => frame.setColorScheme(preference));
 
   const open = (placed: InstalledApp, initialBootUrl?: string) => {
     if (disposed) return;
@@ -1475,6 +1479,7 @@ export function launch(
     stopCapPorts();
     clearTimeout(timer);
     clearTimeout(wait);
+    offTheme();
     frame.dispose();
     const flushing = dataPorts.splice(0);
     if (flushing.length) {

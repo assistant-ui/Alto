@@ -18,6 +18,8 @@ import { syncAi } from "./lib/ai-account";
 import { watchShellErrors } from "./lib/error-filing";
 import { ErrorBoundary, errorText } from "./components/ErrorBoundary";
 import { dbcrReturn } from "./lib/dbcr";
+import { startTheme } from "./lib/theme";
+import "../../../packages/appos-ui/src/fonts.css";
 import "./styles.css";
 
 /** DBCR's way back (src/lib/dbcr.ts): the window the relay's state names, reopened once (StrictMode renders twice). */
@@ -42,6 +44,9 @@ const Authorize = lazy(() => import("./pages/Authorize").then((m) => ({ default:
 // Desktop.app gives no page of appOS a way in. Only Desktop's own bridge says so: other Electron apps (nomOS.app, Slack,
 // editors' webviews) run appOS as any browser.
 const isApposDesktop = () => "apposDesktop" in window;
+
+// Light or dark, before anything is drawn.
+startTheme();
 
 if (isApposDesktop()) {
   createRoot(document.getElementById("root")!).render(

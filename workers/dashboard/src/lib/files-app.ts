@@ -66,6 +66,29 @@ function owned(f: HomeFile, what: string): string {
 }
 
 /**
+ * Renames a file: on this device, a name unique among its files there (`all`); in the appOS cloud, through its Drive
+ * (its owner only), which checks `from`, the name the person was shown, as it writes. Its tab and Home show the new
+ * name. Answers the name it got. For appos.files.rename and an app's start page (src/start).
+ */
+export async function renameFile(f: HomeFile, raw: unknown, all: HomeFile[], from?: string): Promise<string | undefined> {
+  if (!f.liveWorker && f.liveFile && !f.workspace) {
+    // This device keeps no folders: a name unique among its files.
+    const name = str(raw)?.replace(/\s+/g, " ").trim().slice(0, 120) ?? "";
+    if (!name || /[/\\]/.test(name)) throw new CloudError("bad-name", 'Give it a name without "/".');
+    const taken = all.some((x) => x.host === DEVICE && x.key !== f.key && x.title.toLowerCase() === name.toLowerCase());
+    if (taken) throw new CloudError("name-taken", `There's already "${name}" on this device.`);
+    await updateLiveFile(f.liveFile.id, { title: name });
+    return name;
+  }
+  const id = owned(f, "renamed");
+  // The Drive checks the name again as it writes: another change may have landed since the files were read.
+  const r = await driveChange({ op: "rename", app: f.app.bundleId, id, name: raw, ...(from !== undefined ? { from } : {}) });
+  // Its tab and Home show the new name too.
+  if (f.liveFile && r.file) await updateLiveFile(f.liveFile.id, { title: r.file.name });
+  return r.file?.name;
+}
+
+/**
  * appos.files.rename / move / delete / share / trash / restore / purge, and folders (mkdir, folder, rmdir), for the
  * Files app only. A file is named by the key appos.files.all() gave it. Throws a CloudError the app shows.
  */
@@ -130,23 +153,8 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
   if (typeof msg.from === "string" && msg.from !== f.title) throw new CloudError("changed", `That file is called ${f.title} now. Nothing was done.`);
   if (typeof msg.at === "number" && !f.liveWorker && f.liveFile && f.liveFile.createdAt > msg.at) throw gone();
   switch (op) {
-    case "rename": {
-      if (!f.liveWorker && f.liveFile && !f.workspace) {
-        // This device keeps no folders: a name unique among its files.
-        const name = str(msg.name)?.replace(/\s+/g, " ").trim().slice(0, 120) ?? "";
-        if (!name || /[/\\]/.test(name)) throw new CloudError("bad-name", 'Give it a name without "/".');
-        const taken = all.some((x) => x.host === DEVICE && x.key !== f.key && x.title.toLowerCase() === name.toLowerCase());
-        if (taken) throw new CloudError("name-taken", `There's already "${name}" on this device.`);
-        await updateLiveFile(f.liveFile.id, { title: name });
-        return { title: name };
-      }
-      const id = owned(f, "renamed");
-      // The Drive checks the name again as it writes: another change may have landed since the read above.
-      const r = await driveChange({ op, app: f.app.bundleId, id, name: msg.name, ...(typeof msg.from === "string" ? { from: msg.from } : {}) });
-      // Its tab and Home show the new name too.
-      if (f.liveFile && r.file) await updateLiveFile(f.liveFile.id, { title: r.file.name });
-      return { title: r.file?.name };
-    }
+    case "rename":
+      return { title: await renameFile(f, msg.name, all, typeof msg.from === "string" ? msg.from : undefined) };
     case "move": {
       const id = owned(f, "moved");
       await driveChange({ op, app: f.app.bundleId, id, folder: str(msg.folder) ?? "", ...(typeof msg.from === "string" ? { from: msg.from } : {}) });

@@ -14,7 +14,7 @@ import {
   type InstalledApp,
   type VerifiedSummary,
 } from "../lib/apps";
-import { eraseAppData, launch, launchLinks, sandboxOrigin, type AccessProblem, type OpenTiming } from "../lib/sandbox";
+import { OPEN_SHARE, eraseAppData, launch, launchLinks, sandboxOrigin, type AccessProblem, type OpenTiming } from "../lib/sandbox";
 import { primeSalt, runsOn } from "../lib/origins";
 import { APPS, db, LIVE_FILES, META } from "../lib/db";
 import { loadAccount, ownCloudTree, signIn, useAccount, type Account } from "../lib/cloud";
@@ -43,16 +43,20 @@ import { can } from "../lib/wm";
 import { appForHostFile, appForOpen, updateToFloor, type FloorUpdate } from "../lib/updates";
 import { allowedKeys, parseDid } from "../lib/swbn/identity";
 import { takeStoreBoot } from "../lib/store-boot";
-import { opened, ready, useOpenings } from "../lib/opening";
+import { openWhenReady, opened, ready, useOpenings } from "../lib/opening";
 import { getLiveFile, liveFileTitle, listLiveFiles, onLiveFilesChanged, removeAppConfirm, removeAppWithFiles, updateLiveFile, type LiveFile } from "../lib/live-files";
 import { loadRoles } from "../lib/roles-account";
-import { isBuiltinId, isStartId, isStoreId } from "../lib/tab-ids";
+import { isBuiltinId, isStartId, isStoreId, startId } from "../lib/tab-ids";
 import { forgetAiNotNow, frameAllowFor, grantsOf, onPermissionsChanged, requestPermission, type Grants } from "../lib/permissions";
 import { appPathIn, appUrl, cleanAppPath } from "../lib/app-url";
 import { ErrorBoundary, errorText } from "../components/ErrorBoundary";
-import { StartPane } from "../start/StartPane";
+import { RenameSheet, StartPane, fileMenuItems } from "../start/StartPane";
 import { StorePane } from "../store/StorePane";
-import { ConfirmDialog } from "../components/HomeSheets";
+import { ConfirmDialog, Menu, type MenuItem } from "../components/HomeSheets";
+import { AppIcon } from "../components/AppIcon";
+import { deleteFile, deleteQuestion, hostLabel, newFromDialog, type HomeFile } from "../lib/files";
+import { loadOwnFiles } from "../lib/app-files";
+import { classesOf } from "../lib/picker";
 
 /** Reads a live file, its installed app, permissions and salt in one readonly IndexedDB transaction. */
 async function readPaneRecord(id: string): Promise<{
@@ -640,6 +644,9 @@ function AppPane({ id, active, side, behind }: PaneProps) {
           </div>
         )
       )}
+      {/* Only for apps that make files: an app without any (Files) has nothing to name or share, and its start page
+          would offer a New that makes needless copies. */}
+      {app && liveFile && (app.extension || classesOf(app).length > 0) && <FileBar app={app} liveFile={liveFile} />}
       {app && access && (
         <AccessBar
           problem={access}
@@ -651,6 +658,137 @@ function AppPane({ id, active, side, behind }: PaneProps) {
         />
       )}
       <div ref={slot} style={{ display: "contents" }} />
+    </div>
+  );
+}
+
+/**
+ * The open file's bar, over the app: the app (back to its start page, to pick or make another file), the file's name
+ * and where it's stored, and Share for a file in the appOS cloud (the shell's one Share sheet, as appos.share opens
+ * it). The name opens the file's menu, the start page's own: Rename, Delete; + makes another file of the app, as the
+ * start page's New does. One quiet row, so the app below keeps the room.
+ */
+function FileBar({ app, liveFile }: { app: InstalledApp; liveFile: LiveFile }) {
+  const navigate = useNavigate();
+  const title = liveFileTitle(liveFile, app);
+  const worker = liveFile.kind === "cloud" && !liveFile.actors && liveFile.actor ? parseLiveWorkerId(liveFile.actor) : undefined;
+  const where = liveFile.actors ? `${liveFile.actors.length} files` : worker ? hostLabel(worker.host) : liveFile.live ? "Shared by link" : "This device";
+  const share = worker?.host === CLOUD && liveFile.actor;
+
+  // The file as the start page lists it, which Rename and Delete work on; none for one that isn't the person's to
+  // list (opened by a link), and then the name is plain text.
+  const [file, setFile] = useState<HomeFile | undefined>(undefined);
+  useEffect(() => {
+    let current = true;
+    const load = () =>
+      void loadOwnFiles(app).then(
+        (own) => current && setFile(own.find((o) => o.file.liveFile?.id === liveFile.id)?.file),
+        () => current && setFile(undefined),
+      );
+    load();
+    const off = onLiveFilesChanged(load);
+    return () => {
+      current = false;
+      off();
+    };
+  }, [app, liveFile.id]);
+
+  const [menu, setMenu] = useState<{ label: string; items: MenuItem[]; x: number; y: number } | null>(null);
+  const [confirm, setConfirm] = useState<{ title: string; text: string; action: string; run: () => Promise<void> } | null>(null);
+  const [renaming, setRenaming] = useState<HomeFile | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const why = (e: unknown) => setProblem(e instanceof Error ? e.message : String(e));
+
+  // New, as the app's start page offers it: the new file opens in its own tab, and this one stays open.
+  const [making, setMaking] = useState(false);
+  function newOne() {
+    setProblem(null);
+    setMaking(true);
+    newFromDialog(app)
+      .then((made) => made && openWhenReady(made, () => navigate(`/apps/${made}`)))
+      .catch(why)
+      .finally(() => setMaking(false));
+  }
+
+  async function askDelete(f: HomeFile) {
+    setProblem(null);
+    const del = async () => {
+      try {
+        await deleteFile(f, eraseAppData);
+        // The file is gone: its tab closes, and the app's start page shows what's left.
+        closeTab(liveFile.id);
+        void navigate(`/apps/${startId(app.id)}`);
+      } catch (e) {
+        why(e);
+      }
+    };
+    const ask = await deleteQuestion(f);
+    if (!ask) return void del();
+    if ("refused" in ask) return setProblem(ask.refused);
+    setConfirm({ ...ask, run: del });
+  }
+
+  return (
+    <div className="file-bar">
+      <button type="button" className="file-bar-app" onClick={() => navigate(`/apps/${startId(app.id)}`)} title={`All ${app.name} files`}>
+        <AppIcon name={app.name} icon={app.icon} appKey={app.key} />
+        <span>{app.name}</span>
+      </button>
+      <span className="file-bar-sep" aria-hidden>
+        /
+      </span>
+      {file ? (
+        <button
+          type="button"
+          className="file-bar-file"
+          aria-haspopup="menu"
+          aria-expanded={!!menu}
+          title="Rename or delete"
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            setMenu({ label: title, x: r.left, y: r.bottom + 4, items: fileMenuItems(file, () => setRenaming(file), () => void askDelete(file)) });
+          }}
+        >
+          <span className="file-bar-title">{title}</span>
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M7 10l5 5 5-5" />
+          </svg>
+        </button>
+      ) : (
+        <span className="file-bar-title">{title}</span>
+      )}
+      {problem ? (
+        <span className="file-bar-where file-bar-problem" role="alert">
+          {problem}
+        </span>
+      ) : (
+        <span className="file-bar-where">{where}</span>
+      )}
+      <button type="button" className="file-bar-new" disabled={making} onClick={newOne} aria-label={`New ${app.name} file`} title={`New ${app.name} file`}>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+      </button>
+      {share && (
+        <button type="button" className="file-bar-share" onClick={() => window.dispatchEvent(new CustomEvent(OPEN_SHARE, { detail: { appId: app.id, liveWorker: share, title } }))}>
+          Share
+        </button>
+      )}
+      {menu && <Menu {...menu} onClose={() => setMenu(null)} />}
+      {confirm && (
+        <ConfirmDialog
+          title={confirm.title}
+          text={confirm.text}
+          action={confirm.action}
+          onClose={() => setConfirm(null)}
+          onConfirm={() => {
+            const go = confirm.run;
+            setConfirm(null);
+            void go();
+          }}
+        />
+      )}
+      {renaming && <RenameSheet file={renaming} onClose={() => setRenaming(null)} onDone={() => setRenaming(null)} />}
     </div>
   );
 }

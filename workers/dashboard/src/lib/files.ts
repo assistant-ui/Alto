@@ -7,7 +7,7 @@
 // Any other app follows the home rule: an app with appos.home opens its home
 // file on the default host, made on first open; others open their last-used
 // file (or workspace), or a new one.
-import { CLOUD, parseLiveWorkerId, type Role } from "./live-workers/model";
+import { CLOUD, TRASH_DAYS, parseLiveWorkerId, type Role } from "./live-workers/model";
 import { liveWorkerHosts, defaultLiveWorkerHost, type LiveWorkerEntry, type AppRef, type HostFile } from "./live-workers/hosts";
 import { getApp, listApps, type AppSummary, type InstalledApp } from "./apps";
 import { liveWorkerCall, backendApp, listLiveWorkers, listTrash, newLiveWorker, purgeByDid, type TrashEntry } from "./backend";
@@ -237,6 +237,28 @@ export async function signedInTo(host: FileHost): Promise<boolean> {
 }
 
 /**
+ * What Delete… asks first, wherever the file is listed (Home's search, its app's start page, the bar over it): the one
+ * confirm, why it can't be deleted now, or nothing (a shared file only leaves this device's lists).
+ */
+export async function deleteQuestion(f: HomeFile): Promise<{ title: string; text: string; action: string } | { refused: string } | undefined> {
+  const kind = deleteKind(f);
+  if (kind === "remove") return undefined;
+  if (!(await signedInTo(f.host))) return { refused: `Sign in to ${hostLabel(f.host)} to delete.` };
+  // A file-based app's next New on that host makes it again; any other app makes it as it opens.
+  const home = f.home ? (f.app.extension ? ` The next ${f.app.name} file you make there is its home file.` : ` ${f.app.name} makes a new one the next time it opens.`) : "";
+  const text = f.workspace
+    ? `Only the workspace goes. Its ${f.workspace.length} files stay on their hosts.`
+    : kind === "trash"
+      ? `It's deleted for good after ${TRASH_DAYS} days. This removes it from ${hostLabel(f.host)} for everyone who has access.`
+      : f.liveWorker
+        ? `This removes it from ${hostLabel(f.host)} for everyone who has access.`
+        : f.liveFile?.live
+          ? "It leaves this device. Anyone with its link can still open it."
+          : "Its data on this device is deleted. This can't be undone.";
+  return { title: kind === "trash" ? `Move ${f.title} to Trash?` : `Delete ${f.title}?`, text: text + home, action: kind === "trash" ? "Move to Trash" : "Delete" };
+}
+
+/**
  * Deletes a Home file. A file on this device (or a workspace, or a live
  * file) goes from this device. A LiveWorker its user owns is deleted on its host
  * (the cloud's goes to Trash); one shared with them leaves this Home only.
@@ -343,8 +365,9 @@ function fileAppTab(appId: string, liveFiles: readonly LiveFile[], tabs: readonl
 
 /**
  * What opening an app (from Home, Apps, the App Store or an install link) does: the tab id to go
- * to. A file-based app (appos.extension) goes to its open tab, else its start page (src/start), where the person picks
- * or makes a file. Any other app opens its home file (appos.home), else its last-used file or workspace, else a new one.
+ * to. An app that makes files (appos.extension, or LiveWorkers without a home file) goes to its open tab, else its
+ * start page (src/start), where the person picks a file or makes one: opening an app never makes a file by itself. An
+ * app with a home file (appos.home) opens it; any other app opens its last-used file or workspace, else a new one.
  */
 export async function openApp(appId: string): Promise<string> {
   return (await whereAppOpens(appId, true))!;
@@ -362,7 +385,7 @@ async function whereAppOpens(appId: string, make: boolean): Promise<string | und
   const app = await getApp(appId);
   if (!app) throw new Error("That app is gone.");
   // A tab left open on a file in Trash isn't where the app opens.
-  if (app.extension) return fileAppTab(app.id, (await liveFilesOf(app.id)).filter((g) => !g.actor || !inTrash.has(g.actor)), getTabs());
+  if (app.extension || (!app.home && !app.remote && classesOf(app).length > 0)) return fileAppTab(app.id, (await liveFilesOf(app.id)).filter((g) => !g.actor || !inTrash.has(g.actor)), getTabs());
   if (!app.home) {
     const [localFiles, hidden] = await Promise.all([liveFilesOf(app.id), hiddenLiveWorkers()]);
     const local = homeFiles([app], localFiles, new Map(), new Set([...hidden, ...inTrash]));

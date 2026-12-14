@@ -7,7 +7,7 @@
 }
 .start-head .icon-tile {
   flex: none;
-  border-radius: 24%;
+  border-radius: 28%;
 }
 .start-head .icon-tile.monogram {
   font-size: 22px;
@@ -148,4 +148,68 @@ button.start-row:disabled {
   text-align: right;
   font-size: 12px;
   color: var(--muted);
+}
+
+/* One clear New: the start page's main action, bigger than the rest. */
+.start-new {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 16px;
+}
+
+/* A file row with its ⋯ menu (Rename, Delete), which shows on hover, focus, or always on touch. */
+.start-row-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+}
+.start-row-item > button.start-row {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+.start-row-more {
+  flex: none;
+  width: 32px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  opacity: 0;
+}
+.start-row-item:hover .start-row-more,
+.start-row-more:focus-visible {
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .start-row-more {
+    opacity: 1;
+  }
+}
+.start-row-error {
+  flex-basis: 100%;
+  margin: 0 8px 6px;
+  font-size: 12px;
+}
+
+/* New sits on the title's row, at the right; on a narrow screen it drops under the title. */
+.start-head {
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+}
+.start-head .start-title {
+  flex: 1;
+}
+.start-head .start-actions {
+  flex: none;
+  margin: 0;
+}
+@media (max-width: 520px) {
+  .start-head .start-actions {
+    flex-basis: 100%;
+  }
 }

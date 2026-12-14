@@ -1,15 +1,17 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { AppIcon } from "../components/AppIcon";
 import { ago } from "appos-ui/ago";
 import { getApp, onAppsChanged, type InstalledApp } from "../lib/apps";
-import { loadOwnFiles, startLists, type Own } from "../lib/app-files";
+import { loadOwnFiles, startList, type Own } from "../lib/app-files";
 import { useAccount } from "../lib/cloud";
-import { DEVICE, hostLabel, liveFileForLiveWorker, newFromDialog, openHomeFile } from "../lib/files";
+import { DEVICE, deleteFile, deleteKind, deleteQuestion, hostLabel, liveFileForLiveWorker, loadAllFiles, newFromDialog, openHomeFile, type HomeFile } from "../lib/files";
+import { renameFile } from "../lib/files-app";
+import { ConfirmDialog, Menu, useSheet, type MenuItem } from "../components/HomeSheets";
 import { onLiveFilesChanged } from "../lib/live-files";
 import { onHostsChanged } from "../lib/live-workers/saved-hosts";
 import { canMakeOnHosts, classesOf, lastPlace, newHosts, pickFiles } from "../lib/picker";
-import { markOpenStart } from "../lib/sandbox";
+import { eraseAppData, markOpenStart } from "../lib/sandbox";
 import { appManifest } from "../lib/hosted";
 import { closeTab, replaceTab, setTabInfo } from "../lib/tabs";
 import { renameScreen } from "../lib/windows";
@@ -29,10 +31,11 @@ async function newPlace(app: InstalledApp): Promise<string> {
 }
 
 /**
- * A file-based app's start page (apps/examples/gallery/docs/01-spec/01-app-files.md, "Apps and files"): what the app opens on from Home or Apps
- * when none of its files is open. The shell draws it, so apps need nothing: the app, New file and
- * Open… (the shell's dialogs), the files opened on this device, and every file of the app on every host and here,
- * its home file first. Picking or making one turns this tab into the file, in its place.
+ * An app's start page (apps/examples/gallery/docs/01-spec/01-app-files.md, "Apps and files"): what an app that makes
+ * files opens on from Home or Apps when none of its files is open, so opening an app never makes a file by itself. The
+ * shell draws it, so apps need nothing: the app, one New button (the shell's New dialog), and one list of every file
+ * of the app on every host and here, newest first, its home file first. Open… (the shell's picker) shows only for an
+ * app that opens several files at once. Picking or making one turns this tab into the file, in its place.
  */
 export function StartPane({ id, active, side }: { id: string; active: boolean; side?: boolean }) {
   const appId = startAppId(id);
@@ -93,7 +96,7 @@ export function StartPane({ id, active, side }: { id: string; active: boolean; s
   }, [app?.id, app?.bundleUrl, build, user, relist]);
 
   const description = useMemo(() => (app ? appManifest(app).description : undefined), [app]);
-  const { recent, all } = useMemo(() => startLists(own ?? []), [own]);
+  const all = useMemo(() => startList(own ?? []), [own]);
   const q = filter.trim().toLowerCase();
   const shown = all.length > FILTER_FROM && q ? all.filter((o) => [o.entry.name, o.entry.folder].some((s) => s.toLowerCase().includes(q))) : all;
 
@@ -144,9 +147,44 @@ export function StartPane({ id, active, side }: { id: string; active: boolean; s
     rows[Math.min(Math.max(at + (e.key === "ArrowDown" ? 1 : -1), 0), rows.length - 1)]?.focus();
   };
 
-  const row = (o: Own, meta: (string | false | undefined)[], when?: number) => (
-    <li key={o.entry.address}>
-      <button type="button" className="start-row" data-home={o.file.home ? "" : undefined} disabled={busy} onClick={() => run(() => openHomeFile(o.file))}>
+  // A file's menu (a right-click, or its ⋯): Rename, Delete.
+  const [menu, setMenu] = useState<{ label: string; items: MenuItem[]; x: number; y: number } | null>(null);
+  const [confirm, setConfirm] = useState<{ title: string; text: string; action: string; run: () => Promise<void> } | null>(null);
+  const [renaming, setRenaming] = useState<HomeFile | null>(null);
+  const [rowError, setRowError] = useState<{ key: string; message: string } | null>(null);
+
+  async function askDelete(f: HomeFile) {
+    setRowError(null);
+    const del = async () => {
+      try {
+        await deleteFile(f, eraseAppData);
+        setRelist((n) => n + 1);
+      } catch (e) {
+        setRowError({ key: f.key, message: why(e) });
+      }
+    };
+    const ask = await deleteQuestion(f);
+    if (!ask) return void del();
+    if ("refused" in ask) return setRowError({ key: f.key, message: ask.refused });
+    setConfirm({ ...ask, run: del });
+  }
+
+  const fileMenu = (f: HomeFile, x: number, y: number) =>
+    setMenu({ label: f.title, x, y, items: fileMenuItems(f, () => setRenaming(f), () => void askDelete(f)) });
+
+  const row = (o: Own, meta: (string | false | undefined)[], when: number | undefined) => (
+    <li key={o.entry.address} className="start-row-item">
+      <button
+        type="button"
+        className="start-row"
+        data-home={o.file.home ? "" : undefined}
+        disabled={busy}
+        onClick={() => run(() => openHomeFile(o.file))}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          fileMenu(o.file, e.clientX, e.clientY);
+        }}
+      >
         <span className="start-row-text">
           <span className="start-row-name">{o.entry.name}</span>
           <span className="start-row-meta">{meta.filter(Boolean).join(" · ")}</span>
@@ -154,6 +192,26 @@ export function StartPane({ id, active, side }: { id: string; active: boolean; s
         {o.file.home && <span className="start-home">Home</span>}
         {when !== undefined && <span className="start-row-when">{ago(when)}</span>}
       </button>
+      <button
+        type="button"
+        className="ghost start-row-more"
+        aria-label={`More for ${o.entry.name}`}
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          fileMenu(o.file, r.right - 160, r.bottom + 4);
+        }}
+      >
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden>
+          <circle cx="3" cy="8" r="1.5" fill="currentColor" />
+          <circle cx="8" cy="8" r="1.5" fill="currentColor" />
+          <circle cx="13" cy="8" r="1.5" fill="currentColor" />
+        </svg>
+      </button>
+      {rowError?.key === o.file.key && (
+        <p className="error start-row-error" role="alert">
+          {rowError.message}
+        </p>
+      )}
     </li>
   );
 
@@ -175,17 +233,21 @@ export function StartPane({ id, active, side }: { id: string; active: boolean; s
                 <h1>{app.name}</h1>
                 {description && <p className="start-desc">{description}</p>}
               </div>
-            </header>
-            <div className="start-actions">
-              <button type="button" disabled={busy} onClick={() => newOne(app)}>
-                New file
-              </button>
-              {!!own?.length && !app.remote && classesOf(app).length > 0 && (
-                <button type="button" className="start-secondary" disabled={busy} onClick={() => openOne(app)}>
-                  Open…
+              {/* New (and Open…) on the title's row, at its end. */}
+              <div className="start-actions">
+                <button type="button" className="start-new" disabled={busy} onClick={() => newOne(app)}>
+                  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
+                    <path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                  </svg>
+                  New
                 </button>
-              )}
-            </div>
+                {app.multiple === true && !!own?.length && !app.remote && classesOf(app).length > 0 && (
+                  <button type="button" className="start-secondary" disabled={busy} onClick={() => openOne(app)}>
+                    Open…
+                  </button>
+                )}
+              </div>
+            </header>
             {failed && (
               <p className="error start-error" role="alert">
                 {failed}
@@ -203,35 +265,87 @@ export function StartPane({ id, active, side }: { id: string; active: boolean; s
                 Loading files…
               </p>
             ) : own.length === 0 ? (
-              <p className="start-empty">No files yet. A new one is stored {where === DEVICE ? "on this device" : `in ${hostLabel(where ?? DEVICE)}`}.</p>
+              <p className="start-empty">No files yet. Tap New to make one; it’s stored {where === DEVICE ? "on this device" : `in ${hostLabel(where ?? DEVICE)}`}.</p>
             ) : (
-              <>
-                {recent.length > 0 && (
-                  <section className="start-section" aria-labelledby={`${id}-recent`}>
-                    <h2 id={`${id}-recent`}>Recent</h2>
-                    <ul className="start-rows" aria-label="Recent">
-                      {recent.map((o) => row(o, [o.entry.host, o.entry.shared && "Shared"], o.entry.openedAt))}
-                    </ul>
-                  </section>
+              <section className="start-section" aria-labelledby={`${id}-files`}>
+                <div className="start-section-head">
+                  <h2 id={`${id}-files`}>{all.length === 1 ? "1 file" : `${all.length} files`}</h2>
+                  {all.length > FILTER_FROM && <input type="search" className="start-filter" placeholder="Filter…" aria-label="Filter files" value={filter} onChange={(e) => setFilter(e.target.value)} />}
+                </div>
+                {shown.length ? (
+                  <ul className="start-rows" aria-label="Files">
+                    {shown.map((o) => row(o, [o.entry.host, o.entry.folder, o.entry.shared && "Shared"], o.entry.openedAt ?? o.entry.updatedAt))}
+                  </ul>
+                ) : (
+                  <p className="start-empty">Nothing matches.</p>
                 )}
-                <section className="start-section" aria-labelledby={`${id}-all`}>
-                  <div className="start-section-head">
-                    <h2 id={`${id}-all`}>All files</h2>
-                    {all.length > FILTER_FROM && <input type="search" className="start-filter" placeholder="Filter…" aria-label="Filter files" value={filter} onChange={(e) => setFilter(e.target.value)} />}
-                  </div>
-                  {shown.length ? (
-                    <ul className="start-rows" aria-label="All files">
-                      {shown.map((o) => row(o, [o.entry.host, o.entry.folder, o.entry.shared && "Shared"]))}
-                    </ul>
-                  ) : (
-                    <p className="start-empty">Nothing matches.</p>
-                  )}
-                </section>
-              </>
+              </section>
             )}
           </div>
         )
       )}
+      {menu && <Menu {...menu} onClose={() => setMenu(null)} />}
+      {confirm && (
+        <ConfirmDialog
+          title={confirm.title}
+          text={confirm.text}
+          action={confirm.action}
+          onClose={() => setConfirm(null)}
+          onConfirm={() => {
+            const go = confirm.run;
+            setConfirm(null);
+            void go();
+          }}
+        />
+      )}
+      {renaming && <RenameSheet file={renaming} onClose={() => setRenaming(null)} onDone={() => (setRenaming(null), setRelist((n) => n + 1))} />}
     </div>
+  );
+}
+
+/** A file's menu, on its app's start page and in the bar over it open (AppView.tsx): Rename, Delete. */
+export function fileMenuItems(f: HomeFile, rename: () => void, remove: () => void): MenuItem[] {
+  const only = deleteKind(f) === "remove";
+  return [
+    { label: "Rename…", run: rename },
+    { separator: true, label: only ? "Remove from this list" : "Delete…", danger: !only, run: remove },
+  ];
+}
+
+/** Rename…: the file's name, editable; Enter saves. A refusal (taken, or not the owner) shows under the field. */
+export function RenameSheet({ file, onClose, onDone }: { file: HomeFile; onClose: () => void; onDone: () => void }) {
+  const sheet = useSheet(onClose);
+  const [name, setName] = useState(file.title);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const save = (e: FormEvent) => {
+    e.preventDefault();
+    if (!name.trim() || name.trim() === file.title) return void sheet.ref.current?.close();
+    setSaving(true);
+    loadAllFiles()
+      .then((all) => renameFile(file, name, all, file.title))
+      .then(onDone, (err: unknown) => {
+        setError(why(err));
+        setSaving(false);
+      });
+  };
+  return (
+    <dialog {...sheet} className="app-info sheet" aria-labelledby="rename-title">
+      <h2 id="rename-title">Rename {file.title}</h2>
+      <form className="rename-form" onSubmit={save}>
+        <input autoFocus aria-label="Name" value={name} onChange={(e) => setName(e.target.value)} onFocus={(e) => e.currentTarget.select()} />
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="app-info-actions">
+          <button type="button" className="ghost" onClick={() => sheet.ref.current?.close()}>
+            Cancel
+          </button>
+          <button disabled={saving || !name.trim()}>{saving ? "Renaming…" : "Rename"}</button>
+        </div>
+      </form>
+    </dialog>
   );
 }

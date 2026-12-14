@@ -91,20 +91,14 @@ export function recentOwn(own: readonly Own[], limit: unknown = RECENT_LIMIT.def
     .map((o) => o.entry);
 }
 
-/** How many files an app's start page lists under Recent. */
-const START_RECENT = 8;
-
 /**
- * An app's start page (src/start): Recent, the files opened on this device, newest first, at most START_RECENT; and
- * All files, by name. In each, a home file (appos.home) comes first.
+ * An app's start page (src/start): its files, newest first by when each was last opened here, else last changed on its
+ * host; the never-touched last, by name. A home file (appos.home) comes first.
  */
-export function startLists(own: readonly Own[]): { recent: Own[]; all: Own[] } {
-  const at = new Map(own.map((o) => [o.entry.address, o]));
-  const homeFirst = (entries: AppFile[]) => {
-    const list = entries.map((e) => at.get(e.address)!);
-    return [...list.filter((o) => o.file.home), ...list.filter((o) => !o.file.home)];
-  };
-  return { recent: homeFirst(recentOwn(own, START_RECENT)), all: homeFirst(listOwn(own)) };
+export function startList(own: readonly Own[]): Own[] {
+  const at = (o: Own) => o.entry.openedAt ?? o.entry.updatedAt ?? -1;
+  const sorted = [...own].sort((a, b) => at(b) - at(a) || a.entry.name.localeCompare(b.entry.name, undefined, { numeric: true, sensitivity: "base" }));
+  return [...sorted.filter((o) => o.file.home), ...sorted.filter((o) => !o.file.home)];
 }
 
 /** appos.files.open(address): the app's own file there, or undefined (another app's, one they can't reach, nothing). */

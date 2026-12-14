@@ -1,19 +1,28 @@
 :root {
-  --bg: #ffffff;
-  --fg: #0a0a0a;
-  --muted: #6b6b6b;
-  --border: #e6e6e6;
-  --subtle: #fafafa;
-  --accent: #0a0a0a;
-  --danger: #d1242f;
+  /* The same palette as appOS's apps (packages/appos-ui/src/styles.css), so the shell and the apps in it match:
+     neutral greys, one violet for the brand, and Geist (main.tsx loads appos-ui's font files). */
+  --bg: oklch(1 0 0);
+  --fg: oklch(0.145 0 0);
+  --muted: oklch(0.556 0 0);
+  --border: oklch(0.922 0 0);
+  --subtle: oklch(0.97 0 0);
+  --accent: oklch(0.205 0 0);
+  --danger: oklch(0.577 0.245 27.325);
+  /* A filled red button (Remove, Delete): lighter than the red of text, which has to read on white. */
+  --danger-fill: oklch(0.637 0.237 25.331);
+  --ring: oklch(0.708 0 0);
+  --brand: oklch(0.51 0.23 279);
   --tile-edge: rgb(0 0 0 / 0.08);
-  --badge: #0b6bde;
+  /* The header's pills: their edge, and the fill of the open tab or a hovered button. The shadow is the Dock label's. */
+  --pill-edge: rgb(0 0 0 / 0.08);
+  --pill-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 2px 8px rgb(0 0 0 / 0.05);
+  --pill-fill: oklch(0.955 0 0);
+  --badge: var(--brand);
   /* Form controls, from assistant-cloud's theme (packages/theme/tokens.css): lines and fills are the foreground over
      the ground, so they hold on any surface, and floating lists are lifted by a ring, not a shadow. */
   --input: color-mix(in srgb, var(--fg) 12%, transparent);
   --fill: color-mix(in srgb, var(--fg) 4.5%, transparent);
   --fill-hover: color-mix(in srgb, var(--fg) 6%, transparent);
-  --ring: color-mix(in srgb, var(--fg) 55%, transparent);
   --popover: #ffffff;
   --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b6b6b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
@@ -24,29 +33,33 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   color-scheme: light dark;
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family: "Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 14px;
   line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0a0a0a;
-    --fg: #ededed;
-    --muted: #8f8f8f;
-    --border: #262626;
-    --subtle: #111111;
-    --accent: #ededed;
-    --danger: #ff6369;
-    --tile-edge: rgb(255 255 255 / 0.1);
-    --badge: #3b8eff;
-    --input: color-mix(in srgb, var(--fg) 14%, transparent);
-    --fill: color-mix(in srgb, var(--fg) 5%, transparent);
-    --fill-hover: color-mix(in srgb, var(--fg) 8%, transparent);
-    --ring: color-mix(in srgb, var(--fg) 60%, transparent);
-    --popover: #171717;
-    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238f8f8f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-  }
+/* Dark: appOS sets data-theme on <html> from the Light / Dark / System setting (src/lib/theme.ts). */
+:root:where([data-theme="dark"]) {
+  --bg: oklch(0.178 0.002 280);
+  --fg: oklch(0.985 0 0);
+  --muted: oklch(0.708 0 0);
+  --border: oklch(1 0 0 / 10%);
+  --subtle: oklch(0.269 0 0);
+  --accent: oklch(0.922 0 0);
+  --danger: oklch(0.704 0.191 22.216);
+  --danger-fill: oklch(0.704 0.191 22.216);
+  --ring: oklch(0.556 0 0);
+  --brand: oklch(0.7 0.16 281);
+  --tile-edge: rgb(255 255 255 / 0.1);
+  --pill-edge: rgb(255 255 255 / 0.1);
+  --pill-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
+  --pill-fill: rgb(255 255 255 / 0.08);
+  --input: color-mix(in srgb, var(--fg) 14%, transparent);
+  --fill: color-mix(in srgb, var(--fg) 5%, transparent);
+  --fill-hover: color-mix(in srgb, var(--fg) 8%, transparent);
+  --popover: oklch(0.225 0.002 280);
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238f8f8f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 }
 
 * {
@@ -55,7 +68,13 @@
 
 code,
 pre {
-  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  font-family: "Geist Mono Variable", ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+}
+
+/* Keyboard focus: a soft ring, as appOS's apps show it; never on a mouse click. */
+:focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--ring) 60%, transparent);
+  outline-offset: 2px;
 }
 
 /* The document never scrolls; the shell is exactly the viewport and its
@@ -91,28 +110,77 @@ body {
   background: var(--bg);
 }
 
-/* Solid and sticky at the top edge, up under the status bar: iOS 26 then
-   tints the status bar with it. A transparent header gets Safari's soft
-   scroll-edge blur instead, which washed out the tabs. */
+/* The header: everything in it sits in a floating pill (--pill-*), all 34px tall. Back and forward share one,
+   appOS (Home) is one, the open apps share one, then Search, + and the avatar at the right.
+
+   On a phone the bar is solid and sticky at the top edge, up under the status bar: iOS 26 then tints the status
+   bar with it. A transparent header gets Safari's soft scroll-edge blur instead, which washed out the tabs.
+   Wider than a phone it is glass (see "Glass header" below). */
 .header {
   position: sticky;
   top: 0;
   z-index: 10;
   flex: none;
   background: var(--bg);
-  height: calc(48px + var(--safe-top));
+  height: calc(52px + var(--safe-top));
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 7px;
   padding: var(--safe-top) max(16px, var(--safe-right)) 0 max(16px, var(--safe-left));
-  border-bottom: 1px solid var(--border);
   overflow: hidden;
 }
 
-/* appOS's own tab (src/components/HomeTab.tsx): Home, and on Home its menu. */
+/* The pill itself. */
+.header-nav,
+.home-tab,
+.app-tabs,
+.header-search,
+.header .create-menu-icon,
+.user-menu-button {
+  height: 34px;
+  border: 1px solid var(--pill-edge);
+  border-radius: 999px;
+  background: var(--bg);
+}
+
+/* Back and forward (HomeTab.tsx HeaderNav): one pill with the two arrows side by side. */
+.header-nav {
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding: 0 3px;
+}
+.header-nav-button {
+  width: 30px;
+  height: 26px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 999px;
+  background: none;
+  color: var(--fg);
+  cursor: pointer;
+}
+.header-nav-button:hover:not(:disabled) {
+  background: var(--pill-fill);
+}
+.header-nav-button:disabled {
+  color: var(--muted);
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* appOS's own tab (src/components/HomeTab.tsx): Home. An .app-tab in a pill of its own. */
 .home-tab {
-  margin-left: -8px;
+  padding: 0 3px;
+}
+.home-tab:hover,
+.home-tab.active {
+  color: var(--fg);
+  background: var(--bg);
+  border-color: var(--pill-edge);
 }
 
 .home-tab-button {
@@ -123,15 +191,56 @@ body {
   cursor: pointer;
 }
 
-/* The chevron sits in the close button's slot (.app-tab-close) and follows
-   the same show/hide rules, so the tab never changes width. */
-.home-tab-chevron {
-  cursor: pointer;
-}
-
 .home-menu {
   z-index: 30;
   width: min(300px, calc(100vw - 24px));
+}
+
+/* The menu's Theme row: its name, then System, Light and Dark as one small segmented control. */
+.home-menu-theme {
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px 0 10px;
+}
+.home-menu-theme [role="radiogroup"] {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--subtle);
+}
+.menu .home-menu-theme button {
+  width: 30px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 999px;
+  color: var(--muted);
+}
+.menu .home-menu-theme button:hover {
+  background: transparent;
+  color: var(--fg);
+}
+.menu .home-menu-theme button[aria-checked="true"] {
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+}
+
+/* Background, a row like Theme's: the plain page or the blue wallpaper, shown as the colour. */
+.menu .home-menu-walls button {
+  width: 22px;
+  height: 22px;
+}
+.menu .home-menu-walls button[data-wall="none"] {
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 16%, transparent);
+}
+.menu .home-menu-walls button[aria-checked="true"] {
+  box-shadow: 0 0 0 1.5px var(--fg);
 }
 
 .home-menu-version {
@@ -210,15 +319,18 @@ body {
   object-fit: cover;
 }
 
-/* Open apps, after appOS's own tab. Scrolls sideways when there are more
-   than fit; the header itself never overflows. */
+/* Open apps, after appOS's own tab: one pill they share. It scrolls sideways when there are more than fit; the
+   header itself never overflows. */
 .app-tabs {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
-  height: 100%;
   display: flex;
   align-items: center;
   gap: 2px;
+  margin-top: 0;
+  margin-bottom: 0;
+  padding: 0 3px;
+  list-style: none;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
@@ -228,34 +340,56 @@ body {
   display: none;
 }
 
-.app-tabs {
-  list-style: none;
-  margin-top: 0;
-  margin-bottom: 0;
-}
-
 .app-tabs[hidden] {
   display: none;
 }
 
+/* A tab: appOS's own (.home-tab) and each open app's. */
 .app-tab {
+  --icon: 14px;
   position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+  font-size: 13px;
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
+}
+
+/* An open app's tab hugs its name, so short ones don't leave a gap before the next. It sits 3px in from every
+   edge of the pill, so its rounding follows the pill's. */
+.app-tabs > .app-tab {
+  height: 26px;
+  min-width: 0;
+  max-width: 180px;
+  border-radius: 999px;
+  font-weight: 500;
+}
+
+/* Under the pointer, and the open one: a soft grey fill. */
+.home-tab:hover .app-tab-link,
+.home-tab.active .app-tab-link,
+.app-tabs > .app-tab:hover,
+.app-tabs > .app-tab.active {
+  color: var(--fg);
+  background: var(--pill-fill);
 }
 
 .app-tabs.reordering > .app-tab {
   transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-/* Lifted with a shadow that fits the strip's 9px above and below, so the
-   strip's overflow clip never cuts it. */
+.app-tab.is-lifted {
+  background: var(--subtle);
+}
+
+/* Lifted with a shadow small enough that the strip's overflow clip never cuts it. */
 .app-tabs.reordering > .app-tab.is-dragging,
 .app-tab.is-settling {
   z-index: 2;
   background: var(--bg);
-  border-color: var(--border);
   box-shadow: 0 2px 8px rgb(0 0 0 / 0.14);
 }
 
@@ -269,45 +403,14 @@ body {
   }
 }
 
-.app-tab.is-lifted {
-  background: var(--subtle);
-  border-color: var(--border);
-}
-
-.app-tab,
-.home-tab {
-  --icon: 16px;
-  flex: none;
-  height: 30px;
-  display: flex;
-  align-items: center;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  color: var(--muted);
-}
-
-.app-tab:hover,
-.home-tab:hover {
-  color: var(--fg);
-  background: var(--subtle);
-}
-
-.app-tab.active,
-.home-tab.active {
-  color: var(--fg);
-  background: var(--subtle);
-  border-color: var(--border);
-}
-
 .app-tab-link {
   height: 100%;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 4px 0 8px;
+  gap: 6px;
   color: inherit;
   text-decoration: none;
-  border-radius: 8px;
+  border-radius: 999px;
   outline: none;
 }
 
@@ -315,8 +418,19 @@ body {
   box-shadow: 0 0 0 2px var(--muted);
 }
 
-.app-tab .icon-tile,
-.home-tab .icon-tile {
+.app-tabs > .app-tab .app-tab-link {
+  flex: 1;
+  min-width: 0;
+  padding: 0 2px 0 10px;
+}
+
+.home-tab .app-tab-link {
+  height: 26px;
+  padding: 0 8px;
+  font-weight: 500;
+}
+
+.app-tab .icon-tile {
   border-radius: 4px;
 }
 
@@ -327,56 +441,218 @@ body {
   white-space: nowrap;
 }
 
+.app-tabs > .app-tab .app-tab-name {
+  flex: none;
+  max-width: 130px;
+}
+
 .app-tab.has-error .app-tab-name {
   color: var(--danger);
 }
 
+/* A tab's × shows under the pointer and on keyboard focus; the open tab's only under the pointer. */
 .app-tab-close {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   margin-right: 4px;
   padding: 0;
   display: grid;
   place-items: center;
   border: none;
-  border-radius: 4px;
+  border-radius: 999px;
   background: transparent;
   color: var(--muted);
-  font-size: 15px;
+  font-size: 13px;
   line-height: 1;
   font-weight: 400;
   opacity: 0;
 }
 
+.app-tab.active .app-tab-close {
+  opacity: 0;
+}
+
 .app-tab:hover .app-tab-close,
-.app-tab.active .app-tab-close,
 .app-tab-close:focus-visible {
   opacity: 1;
 }
 
 .app-tab-close:hover {
   color: var(--fg);
-  background: var(--border);
+  background: rgb(0 0 0 / 0.08);
 }
 
 @media (hover: none) {
-  .app-tab-close {
+  .app-tab-close,
+  .app-tab.active .app-tab-close {
     opacity: 1;
+  }
+}
+
+/* Search (HomeTab.tsx HeaderSearch): a pill at the right, before + and the avatar. */
+.header-search {
+  flex: 0 1 185px;
+  min-width: 100px;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  color: var(--muted);
+  cursor: text;
+}
+/* Focused, the pill stays as it is: no ring. The caret and the darker magnifier show where you are. */
+.header-search:hover,
+.header-search:focus-within {
+  color: var(--fg);
+}
+.header-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+}
+.header-search input:focus-visible {
+  outline: none;
+}
+.header-search input::placeholder {
+  color: var(--muted);
+}
+.header-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.header-search svg,
+.header .create-menu-icon svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Create (+) (HomeTab.tsx CreateMenu): a round pill. Its menu is .create-menu-list, further down. */
+.header .create-menu {
+  flex: none;
+}
+.header .create-menu-icon {
+  flex: none;
+  width: 34px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.header .create-menu-icon:hover,
+.header .create-menu-icon[aria-expanded="true"] {
+  background: var(--pill-fill);
+  color: var(--fg);
+}
+
+/* The person's avatar at the header's end (HomeTab.tsx UserMenu): their account, notifications and Settings.
+   A round pill that the picture fills. */
+.user-menu {
+  flex: none;
+  margin-left: auto;
+}
+.header .create-menu + .user-menu {
+  margin-left: 0;
+}
+.user-menu-button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  padding: 0;
+  cursor: pointer;
+}
+.user-menu-button:hover {
+  background: var(--pill-fill);
+}
+.user-menu-button .avatar {
+  width: 28px;
+  height: 28px;
+  border: none;
+  background: var(--pill-fill);
+  font-size: 13px;
+}
+
+/* Glass header (wider than a phone): the page scrolls under the bar, and its pills are frosted glass —
+   see-through with a blur and a bright top edge, no shadow. Pages and open apps start below the bar, so
+   their own tops aren't covered. */
+@media (min-width: 561px) {
+  .header {
+    position: absolute;
+    left: 0;
+    right: 0;
+    background: linear-gradient(var(--bg) 20%, color-mix(in oklab, var(--bg) 0%, transparent));
+  }
+  .header + .main {
+    padding-top: calc(52px + var(--safe-top));
+  }
+  .header + .main > .app-host {
+    top: calc(52px + var(--safe-top));
+  }
+  .header-nav,
+  .home-tab,
+  .app-tabs,
+  .header-search,
+  .header .create-menu-icon,
+  .user-menu-button {
+    background: color-mix(in oklab, var(--bg) 68%, transparent);
+    -webkit-backdrop-filter: blur(18px) saturate(1.8);
+    backdrop-filter: blur(18px) saturate(1.8);
+    border-color: rgb(0 0 0 / 0.07);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.9);
+  }
+}
+@media (min-width: 561px) {
+  :where(:root[data-theme="dark"]) .header-nav,
+  :where(:root[data-theme="dark"]) .home-tab,
+  :where(:root[data-theme="dark"]) .app-tabs,
+  :where(:root[data-theme="dark"]) .header-search,
+  :where(:root[data-theme="dark"]) .header .create-menu-icon,
+  :where(:root[data-theme="dark"]) .user-menu-button {
+    background: color-mix(in oklab, var(--bg) 60%, transparent);
+    border-color: rgb(255 255 255 / 0.1);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
   }
 }
 
 @media (max-width: 560px) {
   .header {
-    gap: 16px;
     padding-left: max(12px, var(--safe-left));
     padding-right: max(12px, var(--safe-right));
   }
+  /* Phones swipe back instead, and need the room. */
+  .header-nav {
+    display: none;
+  }
   .app-tabs {
     margin-left: -8px;
-    padding-left: 8px;
   }
   .app-tab-name {
     max-width: 96px;
+  }
+  /* Search folds to a round magnifier; tapping it opens the field, and it stays open while it has words. */
+  .header-search:not(:focus-within):has(input:placeholder-shown) {
+    flex: none;
+    width: 32px;
+    min-width: 32px;
+    padding: 0;
+    justify-content: center;
+    gap: 0;
+  }
+  .header-search:not(:focus-within):has(input:placeholder-shown) input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+  }
+  .header-search:focus-within,
+  .header-search:has(input:not(:placeholder-shown)) {
+    flex: 1 1 180px;
+    min-width: 140px;
+    padding: 0 12px;
   }
 }
 
@@ -402,13 +678,16 @@ body {
   max-width: 720px;
   margin: 0 auto;
   padding: 48px 16px;
+  /* As tall as its content: stretched to the main area's height instead, a long page (Settings) ran past its own box
+     and lost its bottom padding, so the last section sat cut off at the screen's edge. */
+  align-self: flex-start;
 }
 
 button {
   height: 32px;
   padding: 0 12px;
   border: 1px solid var(--fg);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--fg);
   color: var(--bg);
   font: inherit;
@@ -432,7 +711,7 @@ a.ghost {
   color: var(--muted);
   font-weight: 400;
   text-decoration: none;
-  border-radius: 6px;
+  border-radius: 8px;
 }
 
 button.ghost:hover,
@@ -570,13 +849,26 @@ select:disabled {
   font-weight: 500;
 }
 
+/* Read by a screen reader, not shown. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* Home screen */
 
+/* Full width, with the header's side margins (like Finder's window). */
 .home {
   width: 100%;
-  max-width: 880px;
   margin: 0 auto;
-  padding: 40px 24px;
+  padding: 24px max(16px, var(--safe-right)) 40px max(16px, var(--safe-left));
 }
 
 .home-empty {
@@ -669,7 +961,7 @@ select:disabled {
   display: grid;
   place-items: center;
   overflow: hidden;
-  border-radius: 22%;
+  border-radius: 28%;
   position: relative;
   background: var(--subtle);
 }
@@ -723,9 +1015,6 @@ select:disabled {
 }
 
 @media (max-width: 520px) {
-  .home {
-    padding: 28px 16px;
-  }
   .app-grid {
     --icon: 60px;
     grid-template-columns: repeat(4, 1fr);
@@ -752,6 +1041,7 @@ select:disabled {
   height: 30px;
   padding: 0 10px;
   border: none;
+  /* The menu's 10px corner less its 4px padding. */
   border-radius: 6px;
   background: transparent;
   color: var(--fg);
@@ -858,6 +1148,11 @@ select:disabled {
 
 .app-info-actions {
   gap: 8px;
+}
+/* Cancel is as tall as the button beside it, so the two sit on one line. */
+.app-info-actions button.ghost {
+  height: 32px;
+  padding: 0 12px;
 }
 
 /* The Share sheet (src/components/ShareSheet.tsx), like the New and Open dialogs: the file's name, invite, the
@@ -1363,9 +1658,20 @@ input.sharing-manual {
 .store,
 .start {
   width: 100%;
-  max-width: 640px;
   margin: 0 auto;
-  padding: 32px 16px calc(32px + var(--safe-bottom));
+}
+.store {
+  max-width: 880px;
+  padding: 28px max(24px, var(--safe-right)) calc(40px + var(--safe-bottom)) max(24px, var(--safe-left));
+}
+/* Full width, lined up with the header's edges, like Home. */
+.start {
+  padding: 24px max(16px, var(--safe-right)) calc(32px + var(--safe-bottom)) max(16px, var(--safe-left));
+}
+@media (max-width: 640px) {
+  .store {
+    padding-inline: max(16px, var(--safe-left)) max(16px, var(--safe-right));
+  }
 }
 
 .app-host.active .app-pane.active {
@@ -1545,8 +1851,8 @@ input.sharing-manual {
 }
 
 .app-message button.danger {
-  border-color: var(--danger);
-  background: var(--danger);
+  border-color: var(--danger-fill);
+  background: var(--danger-fill);
   color: #fff;
 }
 
@@ -1605,7 +1911,7 @@ input {
   min-width: 0;
   padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--bg);
   color: var(--fg);
   font: inherit;
@@ -1617,20 +1923,204 @@ textarea:focus-visible {
   outline-offset: -1px;
 }
 
+/* The Dev page (src/pages/Dev.tsx), laid out like Ellie's Panels component: the editor with dev apps at the left,
+   the running preview at the right and logs at the bottom, split by hairlines you can drag. Every panel and the
+   editor has a 40px header (.dev-head) with the panel's toggle in it. A hidden panel folds shut over 200ms and
+   stays mounted. On a phone the left and right panels are sheets. */
 .dev {
   width: 100%;
   display: flex;
   min-height: 0;
+  font-size: 14px;
+}
+
+.dev-panel {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  background: var(--bg);
+  transition:
+    width 0.2s cubic-bezier(0.4, 0, 0.2, 1),
+    height 0.2s cubic-bezier(0.4, 0, 0.2, 1),
+    visibility 0.2s;
+}
+/* A drag follows the pointer, so nothing eases while one is on. */
+.dev[data-dragging] .dev-panel {
+  transition: none;
+}
+.dev[data-dragging] {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.dev[data-dragging] iframe {
+  pointer-events: none;
+}
+.dev-panel > * {
+  height: 100%;
+}
+.dev-panel-left {
+  width: var(--dev-left);
+}
+.dev-panel-left > * {
+  width: var(--dev-left);
+}
+/* The preview gives way before the editor does: on a window too narrow for both, it shrinks. */
+.dev-panel-right {
+  width: var(--dev-right);
+  flex-shrink: 1;
+  min-width: 0;
+}
+.dev-panel-right > * {
+  width: 100%;
+}
+.dev-panel-bottom {
+  height: var(--dev-bottom);
+}
+.dev-panel-bottom > * {
+  height: var(--dev-bottom);
+}
+.dev-panel-left[data-open="false"],
+.dev-panel-right[data-open="false"] {
+  width: 0;
+  visibility: hidden;
+}
+.dev-panel-bottom[data-open="false"] {
+  height: 0;
+  visibility: hidden;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dev-panel {
+    transition: none;
+  }
+}
+
+/* The divider: a hairline with a wider strip to grab. A small grip shows under the pointer and on focus. */
+.dev-handle {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  background: var(--border);
+  outline: none;
+  touch-action: none;
+}
+.dev-handle[data-side="left"],
+.dev-handle[data-side="right"] {
+  width: 1px;
+  cursor: col-resize;
+}
+.dev-handle[data-side="bottom"] {
+  height: 1px;
+  cursor: row-resize;
+}
+.dev-handle::before {
+  content: "";
+  position: absolute;
+  inset: 0 -4px;
+}
+.dev-handle[data-side="bottom"]::before {
+  inset: -4px 0;
+}
+.dev-handle::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
+  transform: translate(-50%, -50%);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.dev-handle[data-side="bottom"]::after {
+  width: 28px;
+  height: 6px;
+}
+.dev-handle:hover::after,
+.dev-handle:focus-visible::after,
+.dev[data-dragging] .dev-handle:active::after {
+  opacity: 1;
+}
+.dev-handle:hover,
+.dev-handle:focus-visible {
+  background: var(--ring);
+}
+
+/* A panel's header: its title at the left, its actions and toggle at the right. */
+.dev-head {
+  height: 40px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+.dev-head-title,
+.dev-head .app-name {
+  padding: 0 4px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--fg);
+}
+.dev-head code {
+  margin-right: 4px;
+  color: var(--muted);
+}
+.dev-head button.ghost,
+.dev-head a.ghost {
+  font-size: 13px;
+}
+.dev-head button.ghost:hover,
+.dev-head a.ghost:hover {
+  background: var(--subtle);
+  color: var(--fg);
+}
+button.dev-toggle {
+  flex: none;
+  width: 28px;
+  justify-content: center;
+  padding: 0;
+}
+
+/* A quiet button, as in the left panel: Upload app file, Create. */
+button.dev-button {
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 500;
+}
+button.dev-button:hover:not(:disabled) {
+  background: var(--subtle);
 }
 
 .dev-side {
-  width: 220px;
-  flex-shrink: 0;
-  padding: 12px;
-  border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+}
+.dev-side-body {
+  flex: 1;
+  min-height: 0;
+  padding: 4px 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+.dev-upload button {
+  width: 100%;
 }
 
 .dev-new {
@@ -1640,19 +2130,24 @@ textarea:focus-visible {
 
 .dev-new input {
   flex: 1;
+  font-size: 13px;
 }
 
 .dev-apps {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
+  margin-top: 4px;
 }
 
 .dev-apps a {
-  color: var(--muted);
+  height: 32px;
+  display: flex;
+  align-items: center;
+  color: var(--fg);
   text-decoration: none;
-  padding: 4px 8px;
-  border-radius: 6px;
+  padding: 0 8px;
+  border-radius: 8px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1660,12 +2155,15 @@ textarea:focus-visible {
 
 .dev-apps a:hover,
 .dev-apps a.active {
-  color: var(--fg);
   background: var(--subtle);
+}
+.dev-apps a.active {
+  font-weight: 500;
 }
 
 .dev-hint {
   margin: 0;
+  padding: 0 4px;
   font-size: 13px;
 }
 
@@ -1679,7 +2177,16 @@ textarea:focus-visible {
   flex: 1;
   min-width: 0;
   display: flex;
+}
+.dev-center {
+  flex: 1 0 340px;
+  min-width: 0;
+  display: flex;
   flex-direction: column;
+}
+/* The editor's header carries the app's name and actions; the rule under it is the panes' top edge. */
+.dev-work .app-bar {
+  border-bottom: none;
 }
 
 .dev-work .app-bar code {
@@ -1698,41 +2205,54 @@ button.ghost.danger:hover {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 180px minmax(0, 1fr) minmax(0, 1.2fr);
+  grid-template-columns: min(var(--dev-files, 180px), 50%) auto minmax(0, 1fr);
+  border-top: 1px solid var(--border);
 }
 
 .dev-files {
   padding: 8px;
-  border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   gap: 8px;
   overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
 }
 
 .dev-files ul {
   list-style: none;
   margin: 0;
   padding: 0;
+  display: grid;
+  gap: 1px;
+}
+
+.dev-files input {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
 }
 
 .dev-files button.ghost {
   width: 100%;
   justify-content: flex-start;
-  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  color: var(--fg);
+  font-family: "Geist Mono Variable", ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
   font-size: 12px;
 }
-
+.dev-files button.ghost:hover,
 .dev-files button.ghost.active {
-  color: var(--fg);
   background: var(--subtle);
+}
+.dev-files button.ghost.active {
+  font-weight: 500;
 }
 
 .dev-editor {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-right: 1px solid var(--border);
 }
 
 .dev-editor-bar {
@@ -1741,9 +2261,16 @@ button.ghost.danger:hover {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 8px;
+  padding: 0 8px 0 12px;
   border-bottom: 1px solid var(--border);
   font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.dev-editor-bar code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .dev-editor textarea {
@@ -1751,41 +2278,39 @@ button.ghost.danger:hover {
   min-height: 240px;
   padding: 12px;
   border: none;
+  border-radius: 0;
+  outline: none;
   resize: none;
   background: var(--bg);
   color: var(--fg);
-  font: 12px/1.6 ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  font: 12px/1.6 "Geist Mono Variable", ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
   tab-size: 2;
-}
-
-.dev-run {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
 }
 
 .dev-preview {
-  flex: 1;
-  min-height: 280px;
   display: flex;
   flex-direction: column;
 }
+.dev-preview .app-stage {
+  border-top: 1px solid var(--border);
+}
 
 .dev-logs {
-  height: 200px;
-  flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--border);
 }
 
 .dev-logs ol {
   flex: 1;
   margin: 0;
-  padding: 4px 8px;
+  padding: 0 12px 8px;
   list-style: none;
   overflow: auto;
-  font: 12px/1.5 ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+  font: 12px/1.5 "Geist Mono Variable", ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
 }
 
 .dev-logs li {
@@ -1810,44 +2335,74 @@ button.ghost.danger:hover {
   font-style: italic;
 }
 
-@media (prefers-color-scheme: dark) {
-  .dev-logs .log-warn {
-    color: #f5a524;
-  }
+/* Dark: appOS sets data-theme on <html> from the Light / Dark / System setting (src/lib/theme.ts). */
+:where(:root[data-theme="dark"]) .dev-logs .log-warn {
+  color: #f5a524;
 }
 
-@media (max-width: 900px) {
+/* A phone: the left and right panels are sheets that slide over the page, with a scrim behind them. With no dev
+   app open (.dev[data-inline]) the dev apps are the page itself. */
+.dev-scrim {
+  display: none;
+}
+@media (max-width: 767px) {
   .dev {
-    flex-direction: column;
+    position: relative;
   }
-  .dev-side {
-    width: auto;
-    border-right: none;
-    border-bottom: 1px solid var(--border);
+  .dev-scrim {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    background: rgb(0 0 0 / 0.3);
   }
-  .dev-apps {
-    flex-direction: row;
-    flex-wrap: wrap;
+  .dev-panel-left,
+  .dev-panel-right {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: 5;
+    width: min(320px, 86vw);
+    box-shadow: 0 0 40px rgb(0 0 0 / 0.18);
+    transition:
+      transform 0.2s cubic-bezier(0.4, 0, 0.2, 1),
+      visibility 0.2s;
+  }
+  .dev-panel-left {
+    left: 0;
+  }
+  .dev-panel-right {
+    right: 0;
+  }
+  .dev-panel-left > *,
+  .dev-panel-right > * {
+    width: 100%;
+  }
+  .dev-panel-left[data-open="false"] {
+    width: min(320px, 86vw);
+    transform: translateX(-100%);
+  }
+  .dev-panel-right[data-open="false"] {
+    width: min(320px, 86vw);
+    transform: translateX(100%);
+  }
+  .dev[data-inline] .dev-panel-left {
+    position: static;
+    width: 100%;
+    box-shadow: none;
+  }
+  .dev[data-inline] .dev-work {
+    display: none;
+  }
+  .dev-center {
+    flex-basis: 0;
   }
   .dev-panes {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .dev-files,
-  .dev-editor {
-    border-right: none;
-    border-bottom: 1px solid var(--border);
+    grid-template-columns: min(var(--dev-files, 132px), 40vw) auto minmax(0, 1fr);
   }
   .dev-work .app-bar {
     overflow-x: auto;
   }
-}
-
-.dev-upload {
-  margin-bottom: 12px;
-}
-
-.dev-upload button {
-  width: 100%;
 }
 
 /* PWA: the update prompt and the one-time iOS install hint. */
@@ -1952,21 +2507,11 @@ button.app-icon {
   cursor: pointer;
 }
 
+/* Home's one row over the apps: Trash, at the end, when it has something. */
 .home-head {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 0 0 8px;
-}
-.home-head h2 {
-  margin: 0;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--muted);
-}
-.home-view {
-  gap: 6px;
-  font-size: 12px;
+  justify-content: flex-end;
+  margin: 0 0 12px;
 }
 .files {
   list-style: none;
@@ -2005,9 +2550,6 @@ button.file-row-open {
 .file-row-open:focus-visible {
   box-shadow: 0 0 0 2px var(--muted);
 }
-.file-row-open .icon-tile {
-  border-radius: 24%;
-}
 .file-row-open .icon-tile.monogram {
   font-size: 14px;
 }
@@ -2028,10 +2570,6 @@ button.file-row-open {
 .file-row-meta {
   font-size: 12px;
   color: var(--muted);
-}
-.home-head-actions {
-  display: flex;
-  gap: 4px;
 }
 .home-trash {
   font-size: 12px;
@@ -2055,9 +2593,230 @@ button.file-row-open {
   padding: 0;
   margin-right: 4px;
 }
-/* Home's apps. */
+/* The apps a search found, over the files it found. */
+.home-found {
+  margin-bottom: 24px;
+}
+/* Home's apps, like the Mac's Applications window (Dashboard.tsx): icons with their names under
+   them, in columns that spread evenly across the window, rows closer than columns. Hover and keyboard focus show
+   Finder's selection: a soft grey tile behind the icon, and on focus the name in a brand pill. */
 .home-grid {
-  margin-top: 16px;
+  --icon: 64px;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 16px 0;
+}
+.home-grid .app-icon {
+  gap: 10px;
+  padding: 10px 6px 8px;
+  /* The icon's own corner (28% of 64px) plus the 10px around it, so the two curves run parallel. */
+  border-radius: 28px;
+}
+.home-grid .app-icon:hover,
+.home-grid .app-icon:focus-visible {
+  background: var(--subtle);
+}
+.home-grid .icon-tile {
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.08),
+    0 3px 8px rgb(0 0 0 / 0.06);
+}
+.home-grid .app-icon:focus-visible .icon-tile {
+  box-shadow: none;
+}
+.home-grid .app-label {
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 18px;
+}
+.home-grid .app-icon:focus-visible .app-label {
+  background: var(--brand);
+  color: #fff;
+}
+@media (min-width: 561px) {
+  .home {
+    padding-top: 36px;
+    padding-left: max(28px, var(--safe-left));
+    padding-right: max(28px, var(--safe-right));
+  }
+}
+@media (max-width: 560px) {
+  .home-grid {
+    --icon: 56px;
+    grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+    gap: 14px 0;
+  }
+  .home-grid .app-icon {
+    gap: 8px;
+    padding: 8px 4px 6px;
+    border-radius: 24px;
+  }
+  .home-grid .app-label {
+    font-size: 12px;
+    line-height: 16px;
+  }
+}
+/* Home's board (HomeBoard.tsx): the same grid with rows of one height, so an app dragged to a square further down
+   has empty rows above it. It fills the window, and the page leaves room at its foot for the Dock. */
+.home {
+  padding-bottom: 120px;
+}
+.home-board {
+  align-content: start;
+  min-height: calc(100dvh - 220px);
+}
+.home-dock-app[data-drag] {
+  z-index: 30;
+  pointer-events: none;
+  transition: none;
+}
+
+/* Home's wallpaper: a soft wash of colour behind everything, which is what the Dock's glass shows. Picked in the
+   account menu: the plain page, or blue. */
+.home[data-wall]::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+}
+.home[data-wall="sky"]::before,
+.menu .home-menu-walls button[data-wall="sky"] {
+  background: linear-gradient(160deg, oklch(0.95 0.03 215), oklch(0.92 0.045 245) 50%, oklch(0.9 0.05 285));
+}
+/* Over a wallpaper the header drops its white fade, so the colour runs to the top edge. */
+@media (min-width: 561px) {
+  .shell:has(.home[data-wall]) .header {
+    background: transparent;
+  }
+}
+/* Dark: appOS sets data-theme on <html> from the Light / Dark / System setting (src/lib/theme.ts). */
+:where(:root[data-theme="dark"]) .home[data-wall]::before {
+  filter: brightness(0.3) saturate(1.6);
+}
+.home-board li[data-drag] {
+  position: relative;
+  z-index: 30;
+  pointer-events: none;
+  transition: none;
+}
+.home-board li[data-drag] .icon-tile {
+  box-shadow: 0 14px 30px rgb(0 0 0 / 0.22);
+}
+.home-board[data-dragging] {
+  cursor: grabbing;
+}
+.home-board[data-dragging] .app-icon:hover {
+  background: transparent;
+}
+
+/* The Dock: a glass bar at the foot of Home with the apps you pinned. An icon lifts under the pointer, with its
+   name above it. It brightens while an app is dragged over it. */
+.home-dock {
+  --icon: 48px;
+  position: fixed;
+  left: 50%;
+  bottom: calc(14px + var(--safe-bottom, 0px));
+  z-index: 15;
+  max-width: calc(100vw - 24px);
+  min-width: 84px;
+  min-height: 74px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 12px 14px;
+  /* Clear glass, like the Mac's Dock: a faint tint over what is behind it, a hairline rim that catches light along
+     its top edge, and next to no shadow. */
+  border: 1px solid rgb(255 255 255 / 0.6);
+  border-radius: 28px;
+  background: rgb(255 255 255 / 0.32);
+  -webkit-backdrop-filter: blur(24px) saturate(1.25);
+  backdrop-filter: blur(24px) saturate(1.25);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.7),
+    0 0 0 0.5px rgb(0 0 0 / 0.06),
+    0 6px 20px rgb(0 0 0 / 0.05);
+  transform: translateX(-50%);
+  transition:
+    background-color 0.2s,
+    transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.home-dock[data-over] {
+  background: rgb(255 255 255 / 0.5);
+  transform: translateX(-50%) scale(1.04);
+}
+button.home-dock-app {
+  position: relative;
+  flex: none;
+  height: auto;
+  display: grid;
+  padding: 0;
+  border: none;
+  border-radius: 28%;
+  background: transparent;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+button.home-dock-app:hover,
+button.home-dock-app:focus-visible {
+  transform: translateY(-6px) scale(1.12);
+}
+button.home-dock-app:active {
+  transform: translateY(-2px) scale(1.04);
+}
+.home-dock-app .icon-tile {
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}
+/* Dark: appOS sets data-theme on <html> from the Light / Dark / System setting (src/lib/theme.ts). */
+:where(:root[data-theme="dark"]) .home-dock {
+  border-color: rgb(255 255 255 / 0.12);
+  background: rgb(255 255 255 / 0.08);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.14),
+    0 6px 20px rgb(0 0 0 / 0.25);
+}
+:where(:root[data-theme="dark"]) .home-dock[data-over] {
+  background: rgb(255 255 255 / 0.16);
+}
+.home-dock-label {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 10px);
+  padding: 3px 8px;
+  border: 1px solid var(--pill-edge);
+  border-radius: 8px;
+  background: var(--bg);
+  box-shadow: var(--pill-shadow);
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%) scale(0.9);
+  transition: opacity 0.12s;
+}
+.home-dock-app:hover .home-dock-label,
+.home-dock-app:focus-visible .home-dock-label {
+  opacity: 1;
+}
+.home-dock-empty {
+  padding: 0 14px;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+@media (max-width: 560px) {
+  .home-dock {
+    --icon: 44px;
+    overflow-x: auto;
+    justify-content: flex-start;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-dock,
+  button.home-dock-app {
+    transition: none;
+  }
 }
 
 /* App info's Files: the app's files and where each is stored. */
@@ -2194,8 +2953,8 @@ button.file-row-open {
   color: var(--danger);
 }
 .sheet button.danger {
-  border-color: var(--danger);
-  background: var(--danger);
+  border-color: var(--danger-fill);
+  background: var(--danger-fill);
   color: #fff;
 }
 .picker-new {
@@ -2208,7 +2967,7 @@ button.file-row-open {
   height: 32px;
   padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--bg);
   color: var(--fg);
   font: inherit;
@@ -2280,7 +3039,7 @@ button.file-row-open {
   height: 32px;
   padding: 0 8px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--bg);
   color: var(--fg);
   font: inherit;
@@ -2555,7 +3314,7 @@ span.picker-crumb {
   gap: 10px;
   padding: 0 8px;
   border: none;
-  border-radius: 6px;
+  border-radius: 8px;
   background: none;
   color: var(--fg);
   font-size: 13px;
@@ -2780,7 +3539,7 @@ input.picker-folder-name:focus-visible {
   height: 32px;
   padding: 0 8px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--bg);
   color: var(--fg);
   font: inherit;
@@ -3238,4 +3997,267 @@ button.consent-secondary:hover {
 .sharing-agents button.sharing-secondary {
   height: 30px;
   padding: 0 12px;
+}
+
+/* The open file's bar over its app (AppView.tsx FileBar): the app, back to its start page; the file and where it's
+   stored; Share for a cloud file. One quiet row. */
+.file-bar {
+  --icon: 18px;
+  /* Over the pane's loading and error states (.app-message), like .app-access: the bar is there before the app is. */
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 13px;
+}
+.file-bar-app {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px 0 4px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.file-bar-app:hover {
+  background: var(--subtle);
+  color: var(--fg);
+}
+.file-bar-sep {
+  color: var(--muted);
+}
+.file-bar-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+/* The file's name as a button: its menu (Rename, Delete). The same quiet button as the app beside it. */
+.file-bar-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 4px 0 6px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+.file-bar-file:hover,
+.file-bar-file[aria-expanded="true"] {
+  background: var(--subtle);
+}
+.file-bar-file svg {
+  flex: none;
+  color: var(--muted);
+}
+/* New: another file of this app. A quiet square at the row's end, before Share. */
+.file-bar-new {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.file-bar-new:hover:not(:disabled) {
+  background: var(--subtle);
+  color: var(--fg);
+}
+.file-bar-problem {
+  color: var(--danger);
+}
+.file-bar-where {
+  flex: 1;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12px;
+}
+.file-bar-share {
+  height: 28px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+@media (max-width: 560px) {
+  .file-bar-where {
+    display: none;
+  }
+  .file-bar-new {
+    margin-left: auto;
+  }
+  .file-bar-title {
+    flex: 1;
+  }
+}
+
+/* Settings → Storage: the row that goes to Accounts (where files are stored). */
+.settings-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--fg);
+  font-size: 14px;
+  text-decoration: none;
+}
+.settings-link:hover {
+  background: var(--subtle);
+}
+.settings-link > span {
+  display: grid;
+  gap: 2px;
+}
+.settings-link .settings-hint {
+  margin: 0;
+}
+
+/* The Settings dialog (SettingsDialog.tsx): tabs down the side, one short section at a time. */
+.settings-dialog {
+  width: min(760px, calc(100vw - 32px));
+  height: min(560px, calc(100dvh - 48px));
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 0.18);
+  overflow: hidden;
+}
+.settings-dialog[open] {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+}
+.settings-dialog::backdrop {
+  background: rgb(0 0 0 / 0.32);
+}
+.settings-dialog-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 16px 8px;
+  border-right: 1px solid var(--border);
+}
+.settings-dialog-title {
+  margin: 0 0 8px;
+  padding: 0 10px;
+  font-size: 15px;
+}
+.settings-dialog-nav button {
+  height: 32px;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 0 10px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font-weight: 400;
+}
+.settings-dialog-nav button:hover {
+  background: var(--subtle);
+  color: var(--fg);
+}
+.settings-dialog-nav button.active {
+  background: var(--subtle);
+  color: var(--fg);
+  font-weight: 500;
+}
+.settings-dialog-body {
+  position: relative;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.settings-dialog-content {
+  padding: 20px 24px 32px;
+}
+/* A tab's first section starts at the top; the ones after it (Connections has several) keep their rule. */
+.settings-dialog-content > section:first-child,
+.settings-dialog-content > .accounts {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.settings-dialog-content h2 {
+  margin: 0 0 8px;
+  padding-right: 40px;
+  font-size: 15px;
+}
+.settings-dialog-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 1;
+  width: 32px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+@media (max-width: 600px) {
+  .settings-dialog[open] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .settings-dialog-nav {
+    flex-direction: row;
+    overflow-x: auto;
+    padding: 12px 48px 8px 8px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .settings-dialog-title {
+    display: none;
+  }
+  .settings-dialog-nav button {
+    flex: none;
+  }
+}
+
+/* Rename… (an app's start page, the bar over an open file): the name field fills the sheet, over Cancel and Rename. */
+.app-info form.rename-form {
+  display: block;
+}
+.rename-form > input {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+.rename-form > .error {
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+.rename-form > .app-info-actions {
+  display: flex;
+  margin-top: 16px;
+}
+
+/* Create's menu (HomeTab.tsx CreateMenu): New app, Open by link. The + itself is with the header's pills. */
+.create-menu-list {
+  width: 180px;
 }

@@ -9,7 +9,8 @@ import { PwaPrompts } from "./components/PwaPrompts";
 import { DbatBroker } from "./lib/dbat";
 import { closeTab, getTabs, lastUsedTab, openTab, reorderTabs, useIsAwake, useTabInfo, useTabs } from "./lib/tabs";
 import { closeSide, isWide, openFromApp, pruneSide, setMain, sideId, useWindows } from "./lib/windows";
-import { HomeTab } from "./components/HomeTab";
+import { CreateMenu, HeaderNav, HeaderSearch, HomeTab, UserMenu } from "./components/HomeTab";
+import type { SettingsTab } from "./components/SettingsDialog";
 import { OPEN_LIVE_FILE, OPEN_SETTINGS, OPEN_SHARE } from "./lib/sandbox";
 import { anyPrompt, onAnyPrompt } from "./lib/prompt-kinds";
 import { currentPick, onPicks } from "./lib/picker";
@@ -21,6 +22,7 @@ const FilePicker = lazy(() => import("./components/FilePicker").then((m) => ({ d
 const ShareSheet = lazy(() => import("./components/ShareSheet").then((m) => ({ default: m.ShareSheet })));
 const PermissionPrompts = lazy(() => import("./components/PermissionPrompts").then((m) => ({ default: m.PermissionPrompts })));
 const VoiceNotice = lazy(() => import("./components/VoiceNotice").then((m) => ({ default: m.VoiceNotice })));
+const SettingsDialog = lazy(() => import("./components/SettingsDialog").then((m) => ({ default: m.SettingsDialog })));
 const AgentBridge = lazy(() => import("./components/AgentBridge").then((m) => ({ default: m.AgentBridge })));
 
 export function Layout() {
@@ -76,8 +78,9 @@ export function Layout() {
       openWhenReady(id, () => navigate(`/apps/${id}`));
     };
     window.addEventListener(OPEN_LIVE_FILE, open);
-    // The shell's "Set up AI" prompt, or an app's appos.openSettings().
-    const settings = () => navigate("/settings");
+    // The Settings dialog, at the tab the avatar's menu named; at AI & voice for the shell's "Set up AI" prompt or an
+    // app's appos.openSettings().
+    const settings = (e: Event) => setSettingsTab((e as CustomEvent<SettingsTab | null>).detail ?? "ai");
     window.addEventListener(OPEN_SETTINGS, settings);
     // Home's or the Files app's "Share…" (with the file's title), or an app's appos.share(id).
     const share = (e: Event) => setShare((e as CustomEvent<{ appId: string; liveWorker: string; title?: string }>).detail);
@@ -89,6 +92,7 @@ export function Layout() {
     };
   }, [navigate]);
   const [share, setShare] = useState<{ appId: string; liveWorker: string; title?: string } | null>(null);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const picking = Boolean(useSyncExternalStore(onPicks, currentPick, currentPick));
   const prompting = useSyncExternalStore(onAnyPrompt, anyPrompt, anyPrompt);
   const [voiceShown, setVoiceShown] = useState(false);
@@ -102,8 +106,12 @@ export function Layout() {
   return (
     <div className="shell">
       <header className="header">
+        <HeaderNav />
         <HomeTab />
         <AppTabs />
+        <HeaderSearch />
+        <CreateMenu />
+        <UserMenu />
       </header>
       <main className={`main${inApp ? " in-app" : ""}`}>
         {/* A page that fails (a lazy page whose download failed) stops alone: the open apps beside it stay. Going elsewhere clears it. */}
@@ -145,6 +153,11 @@ export function Layout() {
       {bridgeReady && (
         <Suspense fallback={null}>
           <AgentBridge />
+        </Suspense>
+      )}
+      {settingsTab && (
+        <Suspense fallback={null}>
+          <SettingsDialog tab={settingsTab} onClose={() => setSettingsTab(null)} />
         </Suspense>
       )}
       {share && (

@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
-import { useLocation, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import { AiSpendRow } from "../components/SpendLimit";
 import { useArmed } from "../components/useArmed";
 import { loadCloudAi, onCloudAiChanged, removeCloudKey, saveCloudKey, type CloudAi } from "../lib/ai-account";
@@ -59,8 +59,37 @@ export function ConnectionSignIn() {
   );
 }
 
-/** Settings: AI & voice (the user's own keys), and what each app may use. */
+/**
+ * Settings: AI & voice (the user's own keys), roles, connections, and what each app may use. The same sections show in
+ * the Settings dialog (src/components/SettingsDialog.tsx), which the avatar menu opens; this page keeps /settings
+ * working for links and for a provider's sign-in, which comes back to /settings/<provider>.
+ */
 export function Settings() {
+  return (
+    <div className="page settings">
+      <h1>Settings</h1>
+      <AiVoiceSection />
+      <RolesSection />
+      <ConnectionSections />
+      <AppPermissions />
+      <section aria-labelledby="storage">
+        <h2 id="storage">Storage</h2>
+        <Link className="settings-link" to="/accounts">
+          <span>
+            Where your files are stored
+            <span className="settings-hint">Your appOS cloud account, and any other places you've added.</span>
+          </span>
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
+            <path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </Link>
+      </section>
+    </div>
+  );
+}
+
+/** AI & voice: the one AI key, transcription, and the ElevenLabs key. */
+export function AiVoiceSection() {
   const [ai, setAi] = useState<AiSettings | null>(null);
   useEffect(() => {
     const load = () => void loadAiSettings().then(setAi);
@@ -68,48 +97,44 @@ export function Settings() {
     return onAiSettingsChanged(load);
   }, []);
   return (
-    <div className="page settings">
-      <h1>Settings</h1>
-      <section aria-labelledby="ai-voice">
-        <h2 id="ai-voice">AI &amp; voice</h2>
-        <p className="settings-hint">
-          Apps that use AI or transcription call them through appOS; apps never see your keys. Signed in, your AI key is kept
-          in your appOS account, encrypted, and serves every app's AI calls, in appOS and in the cloud. Each app spends up to
-          the daily limit you set for it.
-        </p>
-        {ai && (
-          <>
-            <AiKeyField local={ai.anthropicKey} />
-            <label className="settings-row">
-              <span>Transcription</span>
-              <select
-                value={ai.voice ?? "device"}
-                onChange={(e) => void saveAiSettings({ voice: e.target.value as VoiceChoice })}
-                aria-label="Transcription provider"
-              >
-                {VOICE_PROVIDERS.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <KeyField
-              label="ElevenLabs API key"
-              placeholder="Optional"
-              value={ai.elevenlabsKey}
-              onSave={(v) => saveAiSettings({ elevenlabsKey: v })}
-              help="For ElevenLabs transcription. On this device needs no key."
-            />
-          </>
-        )}
-      </section>
-      <RolesSection />
-      <ProviderSection
-        id="github"
-        title="GitHub"
-        hint="Connect GitHub once; apps that use it ask you first, and appOS makes their GitHub calls as you. Apps never see your GitHub sign-in. Read-only unless you allow an app more."
-      />
+    <section aria-labelledby="ai-voice">
+      <h2 id="ai-voice">AI &amp; voice</h2>
+      <p className="settings-hint">Apps use AI and voice through appOS, so they never see your keys. Each app spends up to the daily limit you set for it.</p>
+      {ai && (
+        <>
+          <AiKeyField local={ai.anthropicKey} />
+          <label className="settings-row">
+            <span>Transcription</span>
+            <select
+              value={ai.voice ?? "device"}
+              onChange={(e) => void saveAiSettings({ voice: e.target.value as VoiceChoice })}
+              aria-label="Transcription provider"
+            >
+              {VOICE_PROVIDERS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <KeyField
+            label="ElevenLabs API key"
+            placeholder="Optional"
+            value={ai.elevenlabsKey}
+            onSave={(v) => saveAiSettings({ elevenlabsKey: v })}
+            help="For ElevenLabs transcription. On this device needs no key."
+          />
+        </>
+      )}
+    </section>
+  );
+}
+
+/** Connections: GitHub, Atmosphere, and the servers the person connected for an app. */
+export function ConnectionSections() {
+  return (
+    <>
+      <ProviderSection id="github" title="GitHub" hint="Connect once. Apps that use GitHub ask you first, read only unless you allow more, and never see your sign-in." />
       <ProviderSection
         id="atproto"
         title="Atmosphere"
@@ -117,8 +142,7 @@ export function Settings() {
         handle
       />
       <ConnectionsSection />
-      <AppPermissions />
-    </div>
+    </>
   );
 }
 
@@ -130,7 +154,7 @@ const AI_GATEWAY_INSTALL = "/?install=/apps/aigateway/aigateway.swbn";
  * The list offers installed apps that declare the role, and of those only the ones appOS lists for it unless developer
  * mode is on. Signed in only: the account keeps the choice, and the cloud sends each call to the holder.
  */
-function RolesSection() {
+export function RolesSection() {
   const account = useAccount();
   const signedIn = account.status === "signed-in";
   const [state, setState] = useState<RolesState | null>(null);
@@ -575,7 +599,7 @@ export function useGrants(): Record<string, Grants> {
   return all;
 }
 
-function AppPermissions() {
+export function AppPermissions() {
   const grants = useGrants();
   const [apps, setApps] = useState<AppSummary[]>([]);
   useEffect(() => {
@@ -586,7 +610,7 @@ function AppPermissions() {
   const asked = apps.filter((a) => grants[a.bundleId]);
   return (
     <section aria-labelledby="app-permissions">
-      <h2 id="app-permissions">App permissions</h2>
+      <h2 id="app-permissions">Permissions</h2>
       {asked.length === 0 ? (
         <p className="settings-hint">No app has asked for a permission yet.</p>
       ) : (

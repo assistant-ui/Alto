@@ -16,7 +16,7 @@ let answer: ReturnType<typeof finishAddHost> | undefined;
  * Cloud and on other hosts, and Add account. Apps and their files keep working
  * with the account on their own host; new files go to the default one.
  */
-export function Accounts() {
+export function Accounts({ embedded = false }: { /** In the Settings dialog, which has its own frame and title. */ embedded?: boolean } = {}) {
   const { accounts, cloud, saved } = useAccounts();
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string>();
@@ -33,8 +33,8 @@ export function Accounts() {
   }, []);
   const ready = saved !== null && cloud.status !== "loading";
   return (
-    <div className="page settings accounts">
-      <h1>Accounts</h1>
+    <div className={embedded ? "settings accounts" : "page settings accounts"}>
+      {embedded ? <h2>Accounts</h2> : <h1>Accounts</h1>}
       <p className="settings-hint">
         The services appOS is signed in to. Apps keep their files on them, and each file opens with the account on its own host.
       </p>

@@ -6,8 +6,21 @@ import { AppIcon } from "./AppIcon";
 import { type TrashFile } from "../lib/files";
 import { daysLeft, TRASH_DAYS } from "../lib/live-workers/model";
 
-/** Asks Home to show "Open by URL" (appOS's menu sends it). */
+/** Asks Home to show "Open by URL" (requestOpenUrl sends it). */
 export const OPEN_URL = "appos:open-url";
+/** Set when Open by URL is asked for from another page: Home shows it once it mounts (takeOpenUrl). */
+let openUrlPending = false;
+/** Shows Home's "Open by URL": at once on Home, else once Home is shown. */
+export function requestOpenUrl() {
+  openUrlPending = true;
+  window.dispatchEvent(new Event(OPEN_URL));
+}
+/** True once after requestOpenUrl(): Home, mounting, shows the sheet. */
+export function takeOpenUrl(): boolean {
+  const was = openUrlPending;
+  openUrlPending = false;
+  return was;
+}
 
 export interface MenuItem {
   label: string;
