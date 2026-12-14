@@ -1,11 +1,13 @@
 // How a request through an app's backend handle names an instance, and the
 // checks that tie it to that app. Pure functions; worker.ts wires them up.
 //
-// No app origin serves these paths: an app reaches its backend only through
-// the appos-cloud handle (backend.fetch / backend.connect), a MessagePort to
-// the appOS shell. The shell adds the app's token and sends the request to
-// /api/cloud/app/* on its own origin; the dashboard worker passes it here
-// (AppEntry) without cookies. A URL an app fetches never reaches a backend.
+// No app origin serves these paths. An app reaches its backend through the
+// appos-cloud handle (backend.fetch / backend.connect), a MessagePort to the
+// appOS shell, which adds the app's token and sends the request to
+// /api/cloud/app/* on its own origin; or itself, with its own DBAT token
+// (appos.dbat.fetch; workers/dashboard/app-direct.ts), from the origin the
+// token was handed to. The dashboard worker passes it here (AppEntry) without
+// cookies. A URL an app fetches with no token of its own never reaches a backend.
 //
 //   /v1/whoami                         who the token is for
 //   /v1/actors                         GET: the caller's LiveWorkers (owned or granted)

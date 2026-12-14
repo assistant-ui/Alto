@@ -1,8 +1,8 @@
 // Mail's LiveWorker (appos.actors.Mail): the person's home file, and the page's only door to their mail. Read-only:
 // nothing here sends, drafts, labels, archives, deletes or marks mail read.
 //
-// Where the mail comes from (types.ts MailSource): the person's Gmail, signed in from this file (google.ts), its tokens
-// sealed here (vault.ts). The same code on every host: the Google OAuth client is the publisher's when its server
+// Where the mail comes from (types.ts MailSource): the person's Gmail (google.ts), signed in from this file with apps' one
+// Google sign-in (apps/shared/google), its tokens sealed here. The same code on every host: the Google OAuth client is the publisher's when its server
 // secrets give one (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI), else the person's own, which the page
 // asks for. Until a sign-in, none: the page asks for it.
 //
@@ -15,12 +15,13 @@
 // its own copy for when this file can't be reached. Errors carry a code and a message with no mail in them; nothing
 // logs mail.
 import { DurableObject } from "cloudflare:workers";
-import { GoogleAccount, GoogleSource, publisherClient, type GoogleStatus } from "./google";
+import { GoogleAccount, publisherClient, type GoogleStatus } from "../../../shared/google/account";
+import { Vault } from "../../../shared/google/vault";
+import { GMAIL, GoogleSource } from "./google";
 import { MailError, type MailFolder, type MailList, type MailMessage, type MailSource } from "./types";
-import { Vault } from "./vault";
 
 export type { MailFolder, MailList, MailMessage, MailSummary } from "./types";
-export type { GoogleStatus } from "./google";
+export type { GoogleStatus } from "../../../shared/google/account";
 
 export interface Status {
   /** Where this file reads mail from now. */
@@ -63,7 +64,7 @@ export class Mail extends DurableObject {
     // Bound to this file: its instance (class, key, owner) as the platform names it.
     const i = this.#appos?.instance;
     const file = i?.name ? `${i.className ?? "Mail"}:${i.name}:${i.owner ?? ""}` : String(this.ctx.id ?? "");
-    this.#vault ??= Vault.open((this.env as Record<string, unknown>).MAIL_VAULT_KEY, file);
+    this.#vault ??= Vault.open((this.env as Record<string, unknown>).MAIL_VAULT_KEY, file, "appos-mail-vault-v1");
     return this.#vault;
   }
 
@@ -73,7 +74,7 @@ export class Mail extends DurableObject {
       set: (name: string, value: string) => void this.#sql.exec(`INSERT INTO sealed (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value`, name, value),
       delete: (name: string) => void this.#sql.exec(`DELETE FROM sealed WHERE name = ?`, name),
     };
-    return new GoogleAccount(store, await this.#openVault(), publisherClient(this.env as Record<string, unknown>));
+    return new GoogleAccount(GMAIL, store, await this.#openVault(), publisherClient(this.env as Record<string, unknown>));
   }
 
   async #source(): Promise<MailSource | undefined> {

@@ -1,6 +1,6 @@
 import { getApp, listApps, onAppsChanged, sandboxTrust, updateApp, type InstalledApp, type VerifiedSummary } from "./apps";
 import { asTrust, canOpenCached, PUBLISHER_REQUIRED, type Trust } from "./swbn/identity";
-import { backendApp, serveBackend, warmBackend } from "./backend";
+import { backendApp, serveBackend, uploadedBuild, warmBackend } from "./backend";
 import { appHash, hasSeed, isHosted, prefetchColdSeed, readHosted, saveHosted, takeSeed } from "./hosted";
 import { checkLoadedBuild } from "./loaded-build";
 import { hex, sha256, sha256Hex } from "./swbn/digest";
@@ -366,6 +366,10 @@ async function cloudRequest(
       const result = await updateNow(app.id);
       return { ...result };
     }
+    case "appos:dbat-build":
+      // appos.dbat.fetch(): the build the app's own calls to the cloud name, held by the cloud first. Only that: the
+      // calls themselves go from the app's origin with its own token, never through here.
+      return { hash: await uploadedBuild(backendApp(current), msg.again === true) };
   }
   throw new CloudError("unknown", "Unknown request.");
 }
@@ -1323,7 +1327,8 @@ export function launch(
       case "appos:share-sheet":
       case "appos:share-file":
       case "appos:sign-in":
-      case "appos:check-update": {
+      case "appos:check-update":
+      case "appos:dbat-build": {
         // The appos-client SDK in the frame (packages/appos-client). Answers go
         // to this app's own origin only.
         const msg = event.data as { type: string; id?: unknown } & Record<string, unknown>;

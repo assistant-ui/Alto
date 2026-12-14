@@ -3,7 +3,9 @@
 // MessagePort; requests on it go to /api/cloud/app/v1/<path> on this origin
 // with the app's token and its running build, which the shell adds itself.
 // The frame never sees the token, and no URL an app fetches reaches a
-// backend: the sandbox has no cloud path.
+// backend without a token of the app's own (appos.dbat.fetch, which never
+// comes here: workers/dashboard/app-direct.ts). Here it gets only the build
+// those calls name (uploadedBuild).
 //
 // LiveWorker paths (/actors, /actor/<id>/…) go through the LiveWorker router first
 // (src/lib/live-workers/hosts.ts): it picks a new LiveWorker's host and sends requests
@@ -16,6 +18,7 @@ import { isRole, parseLiveWorkerId, type Role } from "./live-workers/model";
 import { createLiveWorker, liveWorkerHosts, routeLiveWorker, type LiveWorkerEntry, type CloudSide } from "./live-workers/hosts";
 import { AI_REFUSED_HEADER, AI_SINCE_HEADER, ROLE_HEADER, SHELL_CALL_HEADER } from "./cloud-headers";
 import { innerBundle } from "./swbn/integrity";
+import { shellOnlyCall } from "./shell-calls";
 import { readManifest } from "./swbn/manifest";
 
 /** What the bridge needs to know about the app on the other end. */
@@ -103,7 +106,7 @@ async function sendToCloud(app: BackendApp, url: URL, method: string, headers: H
     // Signed out: say so before uploading the bundle for nothing; signed in, mint the token and check the bundle in parallel.
     await checkSignedIn();
     const needsUpload =
-      !(method === "GET" && /^\/(actors|trash)$/.test(url.pathname.slice(BASE.length))) && !shellOnly(url.pathname.slice(BASE.length), method);
+      !(method === "GET" && /^\/(actors|trash)$/.test(url.pathname.slice(BASE.length))) && !shellOnlyCall(url.pathname.slice(BASE.length), method);
     const [bearer, hash] = await Promise.all([
       token(app.did, false),
       needsUpload ? ensureUploaded(app.did, uploadOf(app)) : Promise.resolve(""),
@@ -151,6 +154,16 @@ function cloudSide(app: BackendApp): CloudSide {
     declared: async () => declares(app),
     link: async (id) => liveWorkerLink(app.did, id, await hashOf(app)),
   };
+}
+
+/**
+ * The build an app's own calls to the cloud name (appos.dbat.fetch(): x-appos-client-hash), held by the cloud first: the
+ * bundle goes up only if the cloud doesn't have it. `again`: the cloud said it lost it, so it goes up once more.
+ */
+export async function uploadedBuild(app: BackendApp, again = false): Promise<string> {
+  await checkSignedIn();
+  if (again) forgetUploaded(app.did, await hashOf(app));
+  return ensureUploaded(app.did, uploadOf(app));
 }
 
 /** The app as the backend handle sees it. */
@@ -314,15 +327,9 @@ export async function listLiveWorkers(app: BackendApp): Promise<LiveWorkerEntry[
 
 /**
  * Home's own calls on a LiveWorker (Delete, Restore, Delete now), its Trash, opening it to the web (appOS's
- * prompt, App info, Files; src/lib/open-web.ts), giving it room (src/lib/storage.ts) and its version history (the
- * History sheet): never an app frame's.
+ * prompt, App info, Files; src/lib/open-web.ts) and giving it room (src/lib/storage.ts): never an app frame's.
  */
 export type ShellCall = "_delete" | "_restore";
-const shellOnly = (path: string, method: string) =>
-  /^\/trash(?:[/?]|$)|^\/actor\/[^/?]+\/_(?:delete|restore|purge|openweb|agents|storage|links|invite|join|history)(?:[/?]|$)/.test(path) ||
-  // Who is on a file the app may read, and the owner's app may take someone off it (liveWorkers.revoke): only adding
-  // someone or changing a role is the Share sheet's.
-  (/^\/actor\/[^/?]+\/_members(?:[/?]|$)/.test(path) && method !== "GET" && method !== "DELETE");
 /**
  * Who a file is shared with grows by the person's choice in appOS's Share sheet, never an app's (Simon, Dec 12): an
  * app frame's call to add members or make links (`_members` POST, `_links`, `_invite`) is refused and opens the Share
@@ -541,7 +548,7 @@ export function serveBackend(
       if (!url) res = jsonError(400, "bad-path", "Not a backend path.");
       else if (!METHODS.has(method)) res = jsonError(405, "method", `${m.method} is not allowed.`);
       else if (await joinedByShell(await current(), path.split("?")[0]!, method, m.body instanceof ArrayBuffer ? m.body : undefined)) res = Response.json({ joined: true });
-      else if (shellOnly(path, method)) {
+      else if (shellOnlyCall(path, method)) {
         const sharing = shareCallOf(path);
         if (sharing) {
           onShareCall?.(decodeURIComponent(sharing));

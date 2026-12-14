@@ -42,8 +42,8 @@
     // The cloud's own client at accounts (accounts-membership.ts): its key, AUI_CLIENT_KEY, is a secret the
     // worker-key workflow (.github/workflows/worker-key.yml) registers and writes.
     "ACCOUNTS_CLIENT_ID": "appos-cloud",
-    // The only page that may send app backend requests (an app's handle,
-    // relayed by the shell). App origins have no path to AppEntry.
+    // The page that relays app backend requests (an app's handle) with an app token, and the issuer of DBAT tokens.
+    // An app origin reaches AppEntry only with its own DBAT token (workers/dashboard/app-direct.ts).
     // The first is the address the cloud writes into the URLs it makes (files' addresses, webhooks, CLI URLs).
     "APPOS_SHELL_ORIGINS": "https://appos.assistant-ui.workers.dev",
     // Store-only app folders, read through STORE_FILES, never publicly: on appos, or on app-os (a redirect to appos since

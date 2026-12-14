@@ -11,7 +11,9 @@
 // The backend has no URL. `fetch()` never reaches it, whatever URL it is
 // given: requests go through the backend handle (`backend.fetch`,
 // `backend.connect`), a MessagePort to the appOS shell, which adds the app's
-// token and sends them on. The app never sees a token or a key.
+// token and sends them on. The app never sees that token or a key. Experimental:
+// `appos.dbat.fetch` sends them itself, with the app's own DBAT token, so the
+// shell never sees them.
 //
 // Light or dark comes from the shell too, as plain prefers-color-scheme (the
 // frame's CSS color-scheme): style with @media or light-dark(), read it with
@@ -25,7 +27,7 @@ import { upgradeSheet } from "./update-text.ts";
 import { cliInstallLine } from "./cli-line.ts";
 import { LanguageModel } from "./language-model.ts";
 import { parentOrigin } from "./parent-origin.ts";
-import { askBroker, DbatError, type BrokerInfo } from "./dbat.ts";
+import { askBroker, DbatError, directFetch, hostOrigin, type BrokerInfo } from "./dbat.ts";
 
 export { LanguageModel } from "./language-model.ts";
 export type {
@@ -300,6 +302,24 @@ async function openFiles(arg: string | { multiple?: boolean; kind?: string } = {
 let hello: Promise<Hello> | undefined;
 /** This app's DBAT token (appos.dbat.token()), until a minute before it runs out. */
 let dbatKept: { token: string; until: number } | undefined;
+/** The build the cloud runs for this app's own calls (appos.dbat.fetch()), as the shell said once it held it. */
+let dbatBuild: Promise<string> | undefined;
+
+/** This app's DBAT token from the host's broker: the kept one unless `fresh`. */
+async function dbatToken(fresh = false): Promise<{ token: string; expires_in: number }> {
+  const now = Date.now();
+  if (!fresh && dbatKept && dbatKept.until > now) return { token: dbatKept.token, expires_in: Math.floor((dbatKept.until - now) / 1000) + 60 };
+  const info = (await getHello()).dbat;
+  if (!info) throw new CloudError("no-broker", "This appOS has no host to ask for a token, or nobody is signed in.");
+  const proof = await originProof();
+  try {
+    const t = await askBroker(info, proof);
+    dbatKept = { token: t.token, until: Date.now() + Math.max(0, t.expires_in - 60) * 1000 };
+    return t;
+  } catch (e) {
+    throw e instanceof DbatError ? new CloudError(e.code === "no_broker" ? "no-broker" : e.code, e.message) : e;
+  }
+}
 
 async function readBootHello(): Promise<Hello | undefined> {
   if (typeof window === "undefined") return undefined;
@@ -1982,19 +2002,43 @@ export const appos = {
    *     "timeout".
    */
   dbat: {
-    async token(): Promise<{ token: string; expires_in: number }> {
-      const now = Date.now();
-      if (dbatKept && dbatKept.until > now) return { token: dbatKept.token, expires_in: Math.floor((dbatKept.until - now) / 1000) + 60 };
-      const info = (await getHello()).dbat;
-      if (!info) throw new CloudError("no-broker", "This appOS has no host to ask for a token, or nobody is signed in.");
-      const proof = await originProof();
-      try {
-        const t = await askBroker(info, proof);
-        dbatKept = { token: t.token, until: Date.now() + Math.max(0, t.expires_in - 60) * 1000 };
-        return t;
-      } catch (e) {
-        throw e instanceof DbatError ? new CloudError(e.code === "no_broker" ? "no-broker" : e.code, e.message) : e;
-      }
+    token: (): Promise<{ token: string; expires_in: number }> => dbatToken(),
+    /**
+     * Experimental. A call to this app's backend on the host (a path as `backend.fetch` takes it: "/actors",
+     * "/actor/<id>/…", "/server/…", "/whoami"), sent straight from this app's origin with its own token, so the shell
+     * never sees it, nor what it carries (a sign-in's code from `relay.claim()`, say). The host checks the token is for
+     * this app and was handed to this origin. Only the build goes through the shell: it makes sure the cloud holds the
+     * one this page runs. Unlike `backend.fetch`, live files on other hosts and live connections aren't reached this
+     * way, appOS doesn't see the answer (your role in a file, an AI call it refused), and Trash, deleting, sharing,
+     * opening to the web and agents are refused (403 "shell-only"). Rejects as `token()` does; else resolves to the
+     * host's answer, whatever its status.
+     */
+    async fetch(path: string, init: RequestInit = {}): Promise<Response> {
+      const method = (init.method ?? "GET").toUpperCase();
+      const headers = new Headers(init.headers);
+      const encoded = await bodyBytes(init.body, init.signal);
+      if (encoded.type && !headers.has("content-type")) headers.set("content-type", encoded.type);
+      const h = await getHello();
+      const host = hostOrigin(h.dbat?.host);
+      if (!host) throw new CloudError("no-broker", "This appOS has no host to ask for a token, or nobody is signed in.");
+      return directFetch(
+        {
+          host,
+          token: async (fresh) => (await dbatToken(fresh)).token,
+          build: (again) => {
+            if (again || !dbatBuild) {
+              const asked = ask<{ hash: string }>("appos:dbat-build", again ? { again: true } : {}, 120_000).then((r) => r.hash);
+              asked.catch(() => dbatBuild === asked && (dbatBuild = undefined));
+              dbatBuild = asked;
+            }
+            return dbatBuild;
+          },
+          version: h.version,
+          ...(h.build !== undefined ? { buildNumber: h.build } : {}),
+        },
+        path,
+        { method, headers, ...(encoded.bytes && method !== "GET" && method !== "HEAD" ? { body: encoded.bytes } : {}), signal: init.signal },
+      );
     },
   },
   /**

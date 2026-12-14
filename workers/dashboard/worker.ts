@@ -12,7 +12,8 @@
 // never see. /api/cloud/* goes to the cloud worker's ShellEntry with the
 // person's access token as a bearer, so the cloud verifies who they are
 // itself. /api/cloud/app/* goes to the cloud's
-// AppEntry: app backend requests the shell relays from an app's handle.
+// AppEntry: app backend requests the shell relays from an app's handle, and
+// an app's own with its DBAT token, from its origin (app-direct.ts).
 import { createAuth, resolveEnvironment, tokenCookieNames, type AuiJson } from "aui-auth";
 import aui from "./aui.json";
 import { csp } from "./csp";
@@ -38,6 +39,7 @@ import { MEMBERS_ONLY } from "../cloud/auth";
 import { atprotoClientMetadata } from "../cloud/atproto-client";
 import { clientMetadata } from "./client-metadata";
 import { dbatRoute, endBrokerCookie, isDbatPath, syncBrokerCookie, type DbatCloud, type DbatDeps } from "./dbat";
+import { appPreflight, directAppOrigin, withAppCors } from "./app-direct";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -506,20 +508,25 @@ async function toCloudApp(app: NonNullable<Env["CLOUD_APP"]>, request: Request):
   }
 }
 
+/** The web shims apps run on, `{key}` for the label (APPOS_SANDBOXES). */
+const sandboxesOf = (env: Env) => (env.APPOS_SANDBOXES ?? "https://{key}.apps.auiusercontent.com").split(",").map((t) => t.trim()).filter(Boolean);
+
 /**
  * /api/cloud/app/* to the cloud's AppEntry: what apps send through their
  * backend handle, relayed by this page with the app's token. Only this
- * origin's own page may send them (an app frame is another site), and
- * cookies never go along: the app token is the only credential.
+ * origin's own page may send them, and cookies never go along: the app
+ * token is the only credential. An app's own call with its DBAT token comes
+ * from the app's origin instead (app-direct.ts), and the cloud checks the
+ * token was handed to that origin.
  */
-async function appBackend(request: Request, env: Env): Promise<Response> {
+async function appBackend(request: Request, env: Env, direct: string | undefined): Promise<Response> {
   if (!env.CLOUD_APP) return Response.json({ error: "no-cloud" }, { status: 404 });
   const url = new URL(request.url);
   const origin = request.headers.get("origin");
   const site = request.headers.get("sec-fetch-site");
-  if ((origin !== null && origin !== url.origin) || (site !== null && site !== "same-origin")) {
+  if (!direct && ((origin !== null && origin !== url.origin) || (site !== null && site !== "same-origin"))) {
     return Response.json(
-      { error: "wrong-origin", message: "Only the appOS shell reaches app backends." },
+      { error: "wrong-origin", message: "Only the appOS shell, or an app with its own token, reaches app backends." },
       { status: 403, headers: { "Cache-Control": "no-store" } },
     );
   }
@@ -820,7 +827,7 @@ const extraMembers = (env: Env) => (env.APPOS_MEMBERS_ONLY ? (env.STORE_EXTRA_ME
 function dbatDeps(request: Request, env: Env, ctx: Ctx, cloud: DbatCloud): DbatDeps {
   return {
     cloud,
-    sandboxes: (env.APPOS_SANDBOXES ?? "https://{key}.apps.auiusercontent.com").split(",").map((t) => t.trim()).filter(Boolean),
+    sandboxes: sandboxesOf(env),
     members: extraMembers(env),
     session: async () => {
       if (!signInReady(env)) return { session: null, setCookies: [] };
@@ -860,9 +867,15 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     // The dashboard shows no sign-in (and apps no cloud) until then.
     res = Response.json({ error: "sign-in-not-configured" }, { status: 503 });
   } else if (pathname.startsWith("/api/cloud/app/")) {
-    // App code's answer: never a cookie at this origin (the cloud drops them too), a WebSocket's 101 included.
-    res = appAnswer(await appBackend(request, env));
-    if (res.status === 101) return res;
+    // App code's answer: never a cookie at this origin (the cloud drops them too), a WebSocket's 101 included. An app's
+    // own call with its DBAT token (app-direct.ts): CORS for its origin, after the app's own headers were sorted.
+    if (request.method === "OPTIONS") res = appPreflight(request, sandboxesOf(env));
+    else {
+      const direct = directAppOrigin(request, sandboxesOf(env));
+      res = appAnswer(await appBackend(request, env, direct));
+      if (res.status === 101) return res;
+      if (direct) res = withAppCors(res, direct);
+    }
     addressed = true;
   } else if (pathname.startsWith("/api/auth/")) {
     res = (await authRoute(request, env, ctx)) ?? new Response("Not found\n", { status: 404 });

@@ -16,9 +16,13 @@
 // the shell's client_id, sub, origin: the window it went to, scope, iat, exp (iat + TOKEN_S) }, signed with the DBAT
 // key (KeyStore "dbat", published at the host's /.well-known/jwks.json), never the platform key, so no other token of
 // appOS's verifies against it.
+//
+// An app presents its token to this host's app backends itself (verifyDbatToken; workers/cloud/app-entry.ts), from the
+// origin it was handed to, so its calls never pass through the shell.
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { toBase64Url, fromBase64 } from "../dashboard/src/lib/swbn/keys";
-import { signPlatformJwt, type SigningKey } from "./token";
+import { parseDid } from "../dashboard/src/lib/swbn/identity";
+import { TokenError, importVerifyingKey, signPlatformJwt, verifyPlatformJwt, type SigningKey, type VerifyingKey } from "./token";
 
 export const DBAT_TOKEN_TYPE = "appos-dbat+jwt";
 /** A token's lifetime: at most 10 minutes (the spec's cap). */
@@ -99,6 +103,40 @@ export async function mintDbatToken(
 ): Promise<string> {
   const { token } = await signPlatformJwt(key, DBAT_TOKEN_TYPE, { iss: c.iss, aud: c.aud, sub: c.sub, origin: c.origin, scope: c.scope }, DBAT_TOKEN_S, now);
   return token;
+}
+
+/** An app's DBAT token, verified (verifyDbatToken). */
+export interface DbatClaims {
+  iss: string;
+  /** The app's DID. */
+  aud: string;
+  sub: string;
+  /** The origin the broker handed it to: the app's. */
+  origin: string;
+  scope: "app";
+  iat: number;
+  exp: number;
+}
+
+/**
+ * An app's DBAT token at one of this host's APIs: signed with the DBAT key, issued by this host (one of `issuers`), for
+ * an app (its DID, scope "app"; a shell's token is never one), living at most DBAT_TOKEN_S and not expired. Throws a
+ * TokenError otherwise. Where it came from is the caller's to check: the token's `origin` against the request's.
+ */
+export async function verifyDbatToken(token: string, keys: VerifyingKey[], issuers: readonly string[], now = Date.now()): Promise<DbatClaims> {
+  const c = await verifyPlatformJwt(token, keys, DBAT_TOKEN_TYPE, DBAT_TOKEN_S, now);
+  if (typeof c.iss !== "string" || !issuers.includes(c.iss)) throw new TokenError("wrong issuer");
+  if (c.scope !== "app" || typeof c.aud !== "string" || !parseDid(c.aud)) throw new TokenError("not an app's token");
+  if (typeof c.sub !== "string" || !c.sub || typeof c.origin !== "string" || !c.origin) throw new TokenError("missing claims");
+  return c as unknown as DbatClaims;
+}
+
+let verifyingCache: VerifyingKey | undefined;
+/** The key DBAT tokens verify with (KeyStore "dbat"; ShellEntry signs with it): kept once read. */
+export async function dbatVerifyingKey(exports: { KeyStore: { getByName(name: string): { key(): Promise<{ kid: string; publicJwk: JsonWebKey }> } } }): Promise<VerifyingKey> {
+  if (verifyingCache) return verifyingCache;
+  const k = await exports.KeyStore.getByName("dbat").key();
+  return (verifyingCache = await importVerifyingKey(k.kid, k.publicJwk));
 }
 
 /** One person's broker cookies, refresh cookie families and the shells they let use their account. */

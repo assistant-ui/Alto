@@ -1,5 +1,15 @@
 # @assistant-ui/appos-host
 
+## Unreleased
+
+- `unstable_dbatBroker({ host, clientId, redirectUri, onSignInRequired?, onReady? })` (experimental) and `embedApp`'s
+  `unstable_dbat`: the person's appOS host's DBAT broker on your page, so each app you embed gets a token of its own
+  from it (`appos.dbat.token()` in @assistant-ui/appos), which your page never holds. The page reads the host's
+  `/.well-known/openid-configuration`, frames its broker once (hidden until it needs a tap, then a bar at the foot of
+  the page), names your site to it by `clientId` (your client metadata document, on your origin, listing
+  `redirectUri`), and tells each app where it is. When the host needs the person to sign in or to let your site open
+  their apps, `onSignInRequired` asks you to show a button for `signIn()`, which goes to the host's page top-level.
+
 ## 0.0.49
 
 - The sandbox opens apps only on their whole 52-character labels: a page on appos-host 0.0.47 or older no longer

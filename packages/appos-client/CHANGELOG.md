@@ -11,6 +11,11 @@
   this app only (`aud` its DID, `origin` its origin, 10 minutes), from the host's broker frame window to window; the
   shell never holds it. A backend checks it with the host's `/.well-known/openid-configuration` `jwks_uri`. Rejects
   with `"no-broker"` on a shell without one, else with the broker's error.
+- `appos.dbat.fetch(path, init?)` (experimental): a call to the app's backend on the host (`/actors`, `/actor/<id>/…`,
+  `/server/…`, as `backend.fetch` takes them), sent straight from the app's origin with its DBAT token, so the shell
+  never sees it or what it carries. The host takes the token only from the origin it was handed to. Not for live files
+  on other hosts or live connections, and Trash, deleting, sharing, opening to the web and agents answer 403
+  `"shell-only"`. `backend.fetch` is unchanged.
 
 ## 0.0.33
 

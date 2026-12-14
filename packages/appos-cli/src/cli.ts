@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/cli.ts at 35f75cbadf40104921cd634b677c10c83e3beeff: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/cli.ts at 69acaad0e8585a29173394fb6de4ea4663cbdc20: change it there, then pnpm -C packages/appos-cli sync:board.
 import { spawn } from "node:child_process";
 import { readFileSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -1774,8 +1774,9 @@ const PART_BYTES = 400_000;
  * its log and its conversation read here, each message's files copied there (but a voice recording, to a board others
  * are on: it stays here, kept with the forward, and the message goes as its words), sent in parts (`task.arrive`, the
  * last part files it there in one write), and the departure here (`task.depart`). A step whose PR merged or closed
- * already (read with gh) arrives closed, as no longer actionable. The same command again finishes a stopped move and
- * makes nothing twice. `moved`: told the task's key there once it is there.
+ * already (read with gh) arrives closed, as no longer actionable. It departs on what the other board took (`accepted`):
+ * a message or log entry added here meanwhile goes there too first. The same command again finishes a stopped move,
+ * adds what was added since, and makes nothing twice. `moved`: told the task's key there once it is there.
  */
 async function moveTask(io: Out, args: Args, from: Attached, key: string, to: Attached, moved?: (there: string) => void): Promise<number> {
   let read: { task: Task; log: LogEntry[] };
@@ -1825,60 +1826,95 @@ async function moveTask(io: Out, args: Args, from: Attached, key: string, to: At
   const open = task.steps.filter((s) => s.state !== "closed");
   const settled = await settledSteps(open);
   const path = task.project && doc.projects.some((p) => p.id === task.project) ? projectPath(doc, task.project).split("/") : [];
-  // The parts: log entries and messages in order, each part within PART_BYTES and PART_FILES; a message's files are
-  // copied just before its part goes (each part's files are taken with it).
-  type Part = { log: LogEntry[]; messages: Message[] };
-  const parts: Part[] = [{ log: [], messages: [] }];
-  const sizes = [0];
-  const files = [0];
-  const room = (bytes: number, n = 0) => {
-    if (sizes.at(-1)! + bytes > PART_BYTES || files.at(-1)! + n > PART_FILES) (parts.push({ log: [], messages: [] }), sizes.push(0), files.push(0));
-    sizes[sizes.length - 1]! += bytes;
-    files[files.length - 1]! += n;
-    return parts.at(-1)!;
-  };
-  for (const e of log) room(JSON.stringify(e).length).log.push(e);
   const keep: string[] = [];
-  for (const m of messages) {
-    const held = team ? recordings(m) : [];
-    keep.push(...held);
-    const rest = (m.attachments ?? []).filter((a) => !held.includes(a.id));
-    room(JSON.stringify(m).length, rest.length).messages.push(m);
-  }
   let copied = 0;
-  const send = async (part: Part, done?: Record<string, unknown>) => {
-    const carried: Message[] = [];
-    for (const m of part.messages) {
+  // What the other board has taken: the messages by id, the log up to its last seq (`task.depart` `accepted`).
+  const sent = { messages: new Set<string>(), log: 0 };
+  /**
+   * Carries the task there: log entries and messages in order, in parts within PART_BYTES and PART_FILES (a message's
+   * files are copied just before its part goes; each part's files are taken with it), the last part with the task.
+   */
+  const carry = async (task: Task, log: LogEntry[], messages: Message[], reads: Record<string, string>) => {
+    type Part = { log: LogEntry[]; messages: Message[] };
+    const parts: Part[] = [{ log: [], messages: [] }];
+    const sizes = [0];
+    const files = [0];
+    const room = (bytes: number, n = 0) => {
+      if (sizes.at(-1)! + bytes > PART_BYTES || files.at(-1)! + n > PART_FILES) (parts.push({ log: [], messages: [] }), sizes.push(0), files.push(0));
+      sizes[sizes.length - 1]! += bytes;
+      files[files.length - 1]! += n;
+      return parts.at(-1)!;
+    };
+    for (const e of log) room(JSON.stringify(e).length).log.push(e);
+    for (const m of messages) {
       const held = team ? recordings(m) : [];
-      const copies: NonNullable<Message["attachments"]> = [];
-      for (const a of m.attachments ?? []) {
-        if (!held.includes(a.id)) copies.push(await copyFile(a, from.client, to.client, to.prefix, `${key} is still here, whole`));
-      }
-      copied += copies.length;
-      // A voice note whose recording stayed: its words only (none: a line saying so).
-      // `redacted` stays behind: a board from before message.redact refuses a message that has it (its words are as redacted).
-      const { attachments: _files, redacted: _redacted, ...rest } = m;
-      const text = held.length && !m.text.trim() ? UNTRANSCRIBED : m.text;
-      carried.push({ ...rest, text, ...(copies.length && { attachments: copies }) });
+      keep.push(...held);
+      const rest = (m.attachments ?? []).filter((a) => !held.includes(a.id));
+      room(JSON.stringify(m).length, rest.length).messages.push(m);
     }
-    return to.client.command<Task & { staged?: number }>("task.arrive", { from: { key, board: doc.board?.name ?? from.prefix }, ...(part.log.length && { log: part.log }), ...(carried.length && { messages: carried }), ...(done && { done }) });
+    const send = async (part: Part, done?: Record<string, unknown>) => {
+      const carried: Message[] = [];
+      for (const m of part.messages) {
+        const held = team ? recordings(m) : [];
+        const copies: NonNullable<Message["attachments"]> = [];
+        for (const a of m.attachments ?? []) {
+          if (!held.includes(a.id)) copies.push(await copyFile(a, from.client, to.client, to.prefix, `${key} is still here, whole`));
+        }
+        copied += copies.length;
+        // A voice note whose recording stayed: its words only (none: a line saying so).
+        // `redacted` stays behind: a board from before message.redact refuses a message that has it (its words are as redacted).
+        const { attachments: _files, redacted: _redacted, ...rest } = m;
+        const text = held.length && !m.text.trim() ? UNTRANSCRIBED : m.text;
+        carried.push({ ...rest, text, ...(copies.length && { attachments: copies }) });
+      }
+      return to.client.command<Task & { staged?: number }>("task.arrive", { from: { key, board: doc.board?.name ?? from.prefix }, ...(part.log.length && { log: part.log }), ...(carried.length && { messages: carried }), ...(done && { done }) });
+    };
+    for (const part of parts.slice(0, -1)) await send(part);
+    const { value } = await send(parts.at(-1)!, {
+      task,
+      ...(Object.keys(reads).length && { reads }),
+      ...(path.length && { project: path }),
+      ...(settled.size && { settled: [...settled].map(([step, why]) => ({ step, why: why.slice(0, 1000) })) }),
+    });
+    for (const m of messages) sent.messages.add(m.id);
+    for (const e of log) sent.log = Math.max(sent.log, e.seq);
+    return value;
   };
-  for (const part of parts.slice(0, -1)) await send(part);
-  const { value: arrived } = await send(parts.at(-1)!, {
-    task,
-    ...(Object.keys(reads).length && { reads }),
-    ...(path.length && { project: path }),
-    ...(settled.size && { settled: [...settled].map(([step, why]) => ({ step, why: why.slice(0, 1000) })) }),
-  });
+  let arrived = await carry(task, log, messages, reads);
   // The board answers a move it took before (a retry) with that task: one from another board that had this key once
   // (a prefix detached and taken again) is not this one, and departing would lose this one.
   if (arrived.createdAt !== task.createdAt) throw new Usage(`${to.prefix} took a task moved from another ${key} before (${arrived.key}, "${arrived.title.slice(0, 80)}"), and answers that one for this key: ${key} isn't moved, and is still here, whole.`);
-  const { value: gone } = await depart({ to: arrived.key, ...(keep.length && { keep }) });
+  // It departs on what the other board took. What was added here meanwhile (a message posted during the move) keeps it
+  // here (`changed`): that goes there too (task.arrive again adds what's new), and it departs again.
+  let latest = task;
+  let gone: { kept?: number };
+  for (let tries = 0; ; tries++) {
+    try {
+      gone = (await depart({ to: arrived.key, ...(keep.length && { keep: [...new Set(keep)] }), accepted: { messages: [...sent.messages], log: sent.log } })).value;
+      break;
+    } catch (e) {
+      // A board from before `accepted` departs it as it is.
+      if (e instanceof Refused && e.code === "invalid" && e.message.includes("accepted")) {
+        gone = (await depart({ to: arrived.key, ...(keep.length && { keep: [...new Set(keep)] }) })).value;
+        break;
+      }
+      if (!(e instanceof Refused) || e.code !== "changed" || tries >= 4) throw e;
+      const again = await from.client.task(key);
+      const talk = await from.client.conversation(key);
+      latest = again.task;
+      arrived = await carry(
+        again.task,
+        again.log.filter((x) => x.seq > sent.log),
+        talk.messages.filter((m) => !sent.messages.has(m.id)),
+        talk.reads,
+      );
+    }
+  }
   const left = open.filter((s) => settled.has(s.id)).map((s) => `step ${task.steps.indexOf(s) + 1} arrived closed: ${settled.get(s.id)!}`);
   moved?.(arrived.key);
-  print(io, args, { ok: true, from: key, to: arrived.key, board: to.prefix, steps: task.steps.length, messages: messages.length, files: copied, ...(gone.kept && { kept: gone.kept }), ...(path.length && { project: path.join("/") }), ...(left.length && { settled: left }) }, () =>
+  print(io, args, { ok: true, from: key, to: arrived.key, board: to.prefix, steps: latest.steps.length, messages: sent.messages.size, files: copied, ...(gone.kept && { kept: gone.kept }), ...(path.length && { project: path.join("/") }), ...(left.length && { settled: left }) }, () =>
     [
-      `Moved ${key} to ${arrived.key} on ${to.prefix}${path.length ? ` (project ${path.join("/")})` : ""}: ${task.steps.length} step${task.steps.length === 1 ? "" : "s"}, ${messages.length} message${messages.length === 1 ? "" : "s"}${copied ? `, ${copied} file${copied === 1 ? "" : "s"}` : ""}. ${key} points there now.`,
+      `Moved ${key} to ${arrived.key} on ${to.prefix}${path.length ? ` (project ${path.join("/")})` : ""}: ${latest.steps.length} step${latest.steps.length === 1 ? "" : "s"}, ${sent.messages.size} message${sent.messages.size === 1 ? "" : "s"}${copied ? `, ${copied} file${copied === 1 ? "" : "s"}` : ""}. ${key} points there now.`,
       ...(gone.kept ? [`  Others are on ${to.prefix}: voice notes went as their words only; ${gone.kept === 1 ? "the recording stays" : `${gone.kept} recordings stay`} on ${from.prefix} (board attachment get <id> --board ${from.prefix}).`] : []),
       ...left.map((l) => `  ${l}.`),
     ].join("\n"),

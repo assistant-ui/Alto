@@ -2,7 +2,9 @@
 // LiveWorker (AppRunner). Moved out of worker.ts as it was.
 import { randomId } from "./b64";
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { parseDid } from "../dashboard/src/lib/swbn/identity";
+import { labelForId, parseDid } from "../dashboard/src/lib/swbn/identity";
+import { shellOnlyCall } from "../dashboard/src/lib/shell-calls";
+import { DBAT_TOKEN_TYPE, dbatVerifyingKey, verifyDbatToken } from "./dbat";
 import { type Deployed } from "./deploy";
 import { sha256Hex } from "../dashboard/src/lib/swbn/digest";
 import { AI_REFUSED_HEADER, AI_SINCE_HEADER, SHELL_CALL_HEADER } from "../dashboard/src/lib/cloud-headers";
@@ -147,20 +149,40 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     if (url.pathname.startsWith(`${API_PREFIX}at/`)) return this.#atAddress(request, url);
     const token = bearerOf(request);
     if (!token) return signedOut();
-    const { verifying } = await platformKeys(this.ctx.exports);
-    let claims;
-    try {
-      claims = await verifyAppToken(token, [verifying]);
-    } catch (e) {
-      return fail("bad-token", e instanceof TokenError ? e.message : "bad token", 401);
-    }
-    try {
-      await checkShell(request, claims, shellOrigins(this.env));
-    } catch (e) {
-      return fail("wrong-origin", e instanceof OriginError ? e.message : "wrong origin", 403);
+    // An app's own DBAT token (workers/cloud/dbat.ts), from the app's origin: its call never passed through the shell.
+    // Else the app token the shell adds to what an app sends through it, from the shell's origin (or a CLI's).
+    const direct = peekTokenType(token) === DBAT_TOKEN_TYPE;
+    let claims: { sub: string; aud: string; lbl: string; name?: string; img?: string; via?: "cli" };
+    if (direct) {
+      try {
+        const c = await verifyDbatToken(token, [await dbatVerifyingKey(this.ctx.exports)], shellOrigins(this.env));
+        claims = { sub: c.sub, aud: c.aud, lbl: await labelForId(c.aud) };
+        // Only from the origin the broker handed it to: the browser's Origin, which a page can't set.
+        if (request.headers.get("origin") !== c.origin) return fail("wrong-origin", "This token was handed to another origin.", 403);
+      } catch (e) {
+        // The key store not answering is no bad token: it fails as the cloud does, not as a refusal to sign in again.
+        if (!(e instanceof TokenError)) throw e;
+        return fail("bad-token", e.message, 401);
+      }
+    } else {
+      const { verifying } = await platformKeys(this.ctx.exports);
+      try {
+        claims = await verifyAppToken(token, [verifying]);
+      } catch (e) {
+        return fail("bad-token", e instanceof TokenError ? e.message : "bad token", 401);
+      }
+      try {
+        await checkShell(request, claims, shellOrigins(this.env));
+      } catch (e) {
+        return fail("wrong-origin", e instanceof OriginError ? e.message : "wrong origin", 403);
+      }
     }
     const target = parseTarget(url.pathname);
     if (!target) return fail("not-found", "No such cloud path.", 404);
+    // What only appOS's shell does (Trash, deleting, sharing, opening to the web, agents, room): never an app's own call.
+    if (direct && shellOnlyCall(url.pathname.slice(API_PREFIX.length - 1), request.method)) {
+      return fail("shell-only", "Only appOS itself deletes, restores, joins and shares files, opens them to the web and manages their agents.", 403);
+    }
     if (target.kind === "whoami") return json({ user: claims.sub, app: claims.aud });
     if (target.kind === "actors") {
       if (request.method !== "GET") return fail("method", "GET.", 405);
@@ -220,7 +242,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       },
       ...(claims.name || claims.img ? { profile: { name: claims.name, image: claims.img } } : {}),
       ...(claims.via === "cli" ? { via: "cli" as const } : {}),
-      ...(claims.via !== "cli" && request.headers.get(SHELL_CALL_HEADER) === "1" ? { shell: true as const } : {}),
+      ...(!direct && claims.via !== "cli" && request.headers.get(SHELL_CALL_HEADER) === "1" ? { shell: true as const } : {}),
     };
     // Nothing the frame sent about identity reaches the app.
     const headers = forwardedHeaders(request);

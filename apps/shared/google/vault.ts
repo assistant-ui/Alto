@@ -1,7 +1,7 @@
-// Calendar's vault: what this file keeps that must not be readable at rest (the person's Google client secret, the OAuth
-// tokens) sealed with AES-256-GCM. The key is derived (HKDF-SHA-256) from the app's own
-// secret CALENDAR_VAULT_KEY (its publisher's, `appos secrets`, never in the bundle) and this file's id, so a sealed value opens
-// only in the file that sealed it. No key, no vault: Calendar then keeps nothing secret here and says so.
+// A Google sign-in's vault: what an app's file keeps that must not be readable at rest (the person's Google client secret,
+// the OAuth tokens, what the app cached) sealed with AES-256-GCM. The key is derived (HKDF-SHA-256) from the app's own
+// secret (its publisher's, `appos secrets`, never in the bundle: MAIL_VAULT_KEY, CALENDAR_VAULT_KEY) and the file's id, so
+// a sealed value opens only in the file that sealed it. No key, no vault: the app then keeps nothing secret and says so.
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
@@ -15,12 +15,12 @@ const unb64 = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(
 export class Vault {
   private constructor(private readonly key: CryptoKey) {}
 
-  /** The vault for this file, or undefined when the app's publisher set no CALENDAR_VAULT_KEY. */
-  static async open(secret: unknown, fileId: string): Promise<Vault | undefined> {
+  /** The vault for this file, or undefined when the app's publisher set no vault key. `salt` is the app's own ("appos-mail-vault-v1"). */
+  static async open(secret: unknown, fileId: string, salt: string): Promise<Vault | undefined> {
     if (typeof secret !== "string" || secret.length < 32) return undefined;
     const base = await crypto.subtle.importKey("raw", enc.encode(secret), "HKDF", false, ["deriveKey"]);
     const key = await crypto.subtle.deriveKey(
-      { name: "HKDF", hash: "SHA-256", salt: enc.encode("appos-calendar-vault-v1"), info: enc.encode(fileId) },
+      { name: "HKDF", hash: "SHA-256", salt: enc.encode(salt), info: enc.encode(fileId) },
       base,
       { name: "AES-GCM", length: 256 },
       false,

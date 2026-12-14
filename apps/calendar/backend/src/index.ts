@@ -1,8 +1,8 @@
 // Calendar's LiveWorker (appos.actors.Calendar): the person's home file, and the page's only door to their Google
 // Calendar. Read-only: nothing here makes, changes or answers an event.
 //
-// The events come from the person's Google Calendar, signed in from this file (google.ts), its tokens sealed here
-// (vault.ts). The same code on every host, as Mail's: the Google OAuth client is the publisher's when its server secrets
+// The events come from the person's Google Calendar (google.ts), signed in from this file with apps' one Google sign-in
+// (apps/shared/google, Mail's too), its tokens sealed here. The same code on every host: the Google OAuth client is the publisher's when its server secrets
 // give one (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI), else the person's own, which the page asks
 // for. Until a sign-in, none: the page asks for it.
 //
@@ -11,10 +11,12 @@
 // googleFinish({ code, state, authorize_hash }), googleDisconnect(). Errors carry a message with no event in it; nothing
 // logs an event.
 import { DurableObject } from "cloudflare:workers";
-import { CalendarError, GoogleAccount, getEvent, listEvents, publisherClient, type CalendarEvent, type GoogleStatus } from "./google";
-import { Vault } from "./vault";
+import { GoogleAccount, GoogleError, publisherClient, type GoogleStatus } from "../../../shared/google/account";
+import { Vault } from "../../../shared/google/vault";
+import { GOOGLE_CALENDAR, getEvent, listEvents, type CalendarEvent } from "./google";
 
-export type { CalendarEvent, GoogleStatus } from "./google";
+export type { CalendarEvent } from "./google";
+export type { GoogleStatus } from "../../../shared/google/account";
 
 type Caller = { role?: string; via?: string; web?: boolean; signed?: boolean };
 type Appos = { caller(): Caller | undefined; instance?: { className?: string; name?: string; owner?: string } };
@@ -34,20 +36,20 @@ export class Calendar extends DurableObject {
   /** The person themself, in this app: not an agent's CLI, not the open web. */
   #person() {
     const c = this.#appos?.caller();
-    if (c?.role !== "owner" || c.via || c.web || c.signed) throw new CalendarError("forbidden", "Only this file's owner reads its calendar, in the Calendar app.");
+    if (c?.role !== "owner" || c.via || c.web || c.signed) throw new GoogleError("forbidden", "Only this file's owner reads its calendar, in the Calendar app.");
   }
 
   async #google() {
     // The vault is bound to this file: its instance (class, key, owner) as the platform names it.
     const i = this.#appos?.instance;
     const file = i?.name ? `${i.className ?? "Calendar"}:${i.name}:${i.owner ?? ""}` : String(this.ctx.id ?? "");
-    this.#vault ??= Vault.open((this.env as Record<string, unknown>).CALENDAR_VAULT_KEY, file);
+    this.#vault ??= Vault.open((this.env as Record<string, unknown>).CALENDAR_VAULT_KEY, file, "appos-calendar-vault-v1");
     const store = {
       get: (name: string) => this.#sql.exec(`SELECT value FROM sealed WHERE name = ?`, name).toArray()[0]?.value as string | undefined,
       set: (name: string, value: string) => void this.#sql.exec(`INSERT INTO sealed (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value`, name, value),
       delete: (name: string) => void this.#sql.exec(`DELETE FROM sealed WHERE name = ?`, name),
     };
-    return new GoogleAccount(store, await this.#vault, publisherClient(this.env as Record<string, unknown>));
+    return new GoogleAccount(GOOGLE_CALENDAR, store, await this.#vault, publisherClient(this.env as Record<string, unknown>));
   }
 
   async status(): Promise<{ google: GoogleStatus }> {
@@ -67,7 +69,7 @@ export class Calendar extends DurableObject {
     try {
       return { event: await getEvent(await this.#google(), id) };
     } catch (e) {
-      if (e instanceof CalendarError && e.code === "not-found") return { event: null };
+      if (e instanceof GoogleError && e.code === "not-found") return { event: null };
       throw e;
     }
   }

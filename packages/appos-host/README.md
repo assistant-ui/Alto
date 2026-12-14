@@ -33,6 +33,30 @@ export async function POST(request: Request) {
 }
 ```
 
+
+## Host tokens (experimental)
+
+An app can get a token of its own from the visitor's appOS host, for its own backend: `appos.dbat.token()` (DBAT,
+DID-bound app tokens). The host hands it to the app through one frame of the host's on your page, the broker, so your
+page never holds it. Give your page the broker and each embed its place:
+
+```ts
+import { embedApp, unstable_dbatBroker } from "@assistant-ui/appos-host";
+
+const broker = unstable_dbatBroker({
+  host: "https://appos.assistant-ui.workers.dev",
+  clientId: "https://example.com/appos-client.json", // your client metadata, on your origin
+  redirectUri: "https://example.com/apps", // listed in its redirect_uris
+  onSignInRequired: () => showButton(() => broker.signIn()),
+});
+embedApp(iframe, { src, unstable_dbat: broker });
+```
+
+The client metadata document is JSON at `clientId`: `{ "client_id": <that URL>, "client_name": "Example",
+"redirect_uris": [<redirectUri>] }`. The host fetches it to know your site, and asks the visitor, on its own page, whether
+your site may open their apps. The broker stays hidden until it needs a tap (Safari, or a first visit with third-party
+cookies off): then it shows as a bar at the foot of the page, and the tap lands on its own button.
+
 ## Signed or unsigned
 
 `src` takes either:

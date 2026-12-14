@@ -66,5 +66,11 @@
       "readErrorReports"
     ]
   },
-  "pending": {}
+  "pending": {
+    ".": {
+      "DbatBroker": "AUI-942 step 15: Simon's approval of the experimental DBAT broker for sites",
+      "DbatBrokerOptions": "AUI-942 step 15: Simon's approval of the experimental DBAT broker for sites",
+      "unstable_dbatBroker": "AUI-942 step 15: Simon's approval of the experimental DBAT broker for sites"
+    }
+  }
 }

@@ -93,3 +93,55 @@ export function askBroker(info: BrokerInfo, proof: { did: string; chain: string 
     send();
   });
 }
+
+// ---- The app's own calls to its backend on the host, with its token (appos.dbat.fetch())
+
+/** Where the host serves app backends to an app's own calls (workers/dashboard/app-direct.ts). */
+const BACKEND_BASE = "/api/cloud/app/v1";
+
+/** The URL a backend path goes to on `host`, or undefined if it leaves the backend's paths (dot segments, %2e resolved). */
+export function backendUrlAt(host: string, path: unknown): URL | undefined {
+  if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//") || path.length > 4096 || /[\\\u0000-\u001f]/.test(path)) return undefined;
+  let url: URL;
+  try {
+    url = new URL(BACKEND_BASE + path, host);
+  } catch {
+    return undefined;
+  }
+  return url.origin === new URL(host).origin && url.pathname.startsWith(`${BACKEND_BASE}/`) ? url : undefined;
+}
+
+export interface DirectBackend {
+  /** The host's origin: the broker's, whose token this is. */
+  host: string;
+  /** The app's token (`fresh`: not a kept one). */
+  token(fresh: boolean): Promise<string>;
+  /** The build the cloud runs for this app (x-appos-client-hash), held by it first; `again`: it lost it. Undefined: none known. */
+  build(again: boolean): Promise<string | undefined>;
+  version: string;
+  buildNumber?: number;
+}
+
+/**
+ * One call to the app's backend, straight from this origin with the app's token: the shell never sees it. Once more with a
+ * new token when the host refused the token, and once more after the shell put the build in the cloud again when the
+ * host said it lost it. `body` is bytes, so it can go twice.
+ */
+export async function directFetch(b: DirectBackend, path: string, init: { method: string; headers: Headers; body?: ArrayBuffer; signal?: AbortSignal | null }): Promise<Response> {
+  const url = backendUrlAt(b.host, path);
+  if (!url) throw new TypeError(`appos.dbat.fetch takes a path like "/actor/<id>/x", not ${JSON.stringify(path)}.`);
+  const go = async (fresh: boolean, again: boolean) => {
+    const [token, hash] = await Promise.all([b.token(fresh), b.build(again).catch(() => undefined)]);
+    const h = new Headers(init.headers);
+    h.set("authorization", `Bearer ${token}`);
+    h.set("x-appos-client-version", encodeURIComponent(b.version));
+    if (b.buildNumber !== undefined) h.set("x-appos-client-build", String(b.buildNumber));
+    if (hash) h.set("x-appos-client-hash", hash);
+    return fetch(url, { method: init.method, headers: h, body: init.body, signal: init.signal ?? null, mode: "cors", credentials: "omit", cache: "no-store", redirect: "manual" });
+  };
+  const errorOf = async (res: Response) => ((await res.clone().json().catch(() => null)) as { error?: unknown } | null)?.error;
+  let res = await go(false, false);
+  if (res.status === 401 && (await errorOf(res)) === "bad-token") res = await go(true, false);
+  if (res.status === 409 && (await errorOf(res)) === "bundle-unknown") res = await go(false, true);
+  return res;
+}
