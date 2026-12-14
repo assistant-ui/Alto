@@ -493,7 +493,7 @@ export declare function fileBlobObjects(dir: string): BlobObjects;
 /** The DID a signed bundle says it is, not yet verified: what a host finds the app's newest kept build by before verifyDeploy. Kit 17. */
 export declare function signedBundleId(bytes: Uint8Array): string;
 
-// --- DBAT (workers/cloud/dbat-record.ts, workers/dashboard/dbat.ts, app-direct.ts): a host's broker and app tokens. Kit 21.
+// --- DBAT (workers/cloud/dbat-record.ts, workers/dashboard/dbat.ts, app-direct.ts): a host's broker and app tokens. Kit 21; sessions checked at each mint, kit 22.
 export declare const DBAT_TOKEN_TYPE: "appos-dbat+jwt";
 /** A token's lifetime (s): at most 10 minutes. */
 export declare const DBAT_TOKEN_S: number;
@@ -516,6 +516,10 @@ export declare class DbatRecord {
   approved(origin: string): boolean;
   useRefresh(family: string, hash: string, next: string, shell: string, ownShell: boolean, now?: number): { ok: true } | { ok: false; error: MintError };
   useBroker(hash: string, family: string, next: string, shell: string, ownShell: boolean, now?: number): { ok: true } | { ok: false; error: MintError };
+  /** The sign-in a broker cookie (its secret's hash) or a refresh family was made from. */
+  sidOf(kind: "broker" | "family", key: string): string | null;
+  /** The sign-in ended: its broker cookies and refresh families end. */
+  endSession(sid: string): void;
 }
 export type DbatStoreLike = {
   open(hash: string, sid: string): void | Promise<void>;
@@ -525,6 +529,12 @@ export type DbatStoreLike = {
   useRefresh(family: string, hash: string, next: string, shell: string, ownShell: boolean): { ok: true } | { ok: false; error: MintError } | Promise<{ ok: true } | { ok: false; error: MintError }>;
   useBroker(hash: string, family: string, next: string, shell: string, ownShell: boolean): { ok: true } | { ok: false; error: MintError } | Promise<{ ok: true } | { ok: false; error: MintError }>;
 };
+export type DbatSessionStore = DbatStoreLike & {
+  sidOf(kind: "broker" | "family", key: string): string | null | Promise<string | null>;
+  endSession(sid: string): void | Promise<void>;
+};
+/** `store` with each mint checking its cookie's sign-in with `live`: one no longer good ends, and the mint is login_required. */
+export declare function checkingSessions(store: DbatSessionStore, live: (sid: string) => Promise<boolean>): DbatStoreLike;
 export declare function openBroker(store: (sub: string) => DbatStoreLike, sub: string, sid: string, now?: number): Promise<string>;
 export declare function closeBroker(store: (sub: string) => DbatStoreLike, value: string): Promise<void>;
 export declare function mintFor(
@@ -581,3 +591,63 @@ export declare const shellOnlyCall: (path: string, method: string) => boolean;
 export declare const APP_SANDBOXES: readonly ["https://{key}.apps.auiusercontent.com"];
 
 export declare const KIT_VERSION: number;
+
+// --- Host-owned sign-in (workers/cloud/oauth-signin.ts). Kit 23.
+/** How long a sign-in waits for its code, from its start. */
+export declare const OAUTH_FLOW_MS: number;
+/** The flow cookie: which flow this browser started (set at /start, read at /callback). */
+export declare const FLOW_COOKIE: string;
+/** An app's description of a provider (OAuthClient in @assistant-ui/appos), checked. */
+export interface OAuthDefinition {
+  authorize: string;
+  token: string;
+  revoke?: string;
+  scopes: string[];
+  params: Record<string, string>;
+  clientId: string;
+  clientSecret?: string;
+}
+/** A client the owner gave, bound to the token URL and authorize origin it was given for. */
+export interface KeptClient {
+  id: string;
+  secret?: string;
+  token: string;
+  authorize: string;
+}
+export interface Flow {
+  owner: string;
+  state: string;
+  url: string;
+  at: number;
+  started?: true;
+  back?: { to: string; state: string };
+}
+export interface FlowStore {
+  get<T>(key: string): T | undefined;
+  put(key: string, value: unknown): void;
+  delete(key: string): void;
+}
+/** The definition a call carries, checked; a string says what's wrong. */
+export declare function oauthDefinition(raw: unknown): OAuthDefinition | string;
+/** Why the app may not use this definition (its token and revoke hosts are https and in appos.network), or undefined. */
+export declare function networkRefusal(def: OAuthDefinition, network: "public" | readonly string[] | undefined): string | undefined;
+export declare const keptClient: (def: OAuthDefinition, client: { id: string; secret?: string }) => KeptClient;
+export declare function clientFor(def: OAuthDefinition, kept: KeptClient | undefined): { id: string; secret?: string } | undefined;
+export declare function clientInput(def: OAuthDefinition, raw: unknown): { id: string; secret?: string } | string;
+/** The host's redirect URI for an app: `${host}/dbcr/${did}/callback`. */
+export declare const redirectUriFor: (host: string, did: string) => string;
+export declare function dbcrRoute(pathname: string): { app: string; route: "start" | "callback" } | undefined;
+/** "<LiveWorker id>.<random>": a flow's or a state's, naming the file. */
+export declare const oauthFileRef: (file: string, nonce: string) => string;
+export declare function parseOauthFileRef(raw: unknown): { file: string; nonce: string } | undefined;
+export declare const oauthNonce: () => string;
+export declare const oauthErrorCode: (raw: unknown) => string;
+export declare function shellReturn(q: URLSearchParams, shells: readonly string[]): { to: string; state: string } | undefined;
+export declare function backToShell(back: { to: string; state: string }, outcome: string): Response;
+export declare function keepFlow(kv: FlowStore, flowNonce: string, flow: Flow, stateNonce: string): void;
+export declare function startFlow(kv: FlowStore, flowNonce: string, user: string | undefined, back: Flow["back"]): { url: string } | { refused: string };
+export declare function takeFlow(kv: FlowStore, stateNonce: string, cookie: string | undefined, user: string | undefined): { flow: Flow; flowNonce: string } | { refused: string; back?: Flow["back"] };
+export declare const flowCookie: (value: string | null) => string;
+export declare function cookieOf(header: string | null, name: string): string | undefined;
+/** A page for the person when there is no shell to send them back to. */
+export declare function callbackPage(outcome: string): Response;

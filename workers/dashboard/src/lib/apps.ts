@@ -4,7 +4,7 @@ import { APPS, committed, db, META, req, store } from "./db";
 import { createSigningKey, deleteKey, hasKey, signBuild } from "./signing";
 import { labelForId, parseDid, type Trust } from "./swbn/identity";
 import { isSigned, isWebBundle, parseSignedBundle } from "./swbn/integrity";
-import { manifestDid, type Api, type ConnectionsInfo, type FramePermission, type ManifestInfo } from "./swbn/manifest";
+import { manifestDid, type Api, type Heritage, type ConnectionsInfo, type FramePermission, type ManifestInfo } from "./swbn/manifest";
 import { releaseLabel } from "./swbn/release";
 import { verifyBundle, type VerifiedBundle } from "./swbn/verify";
 import type { UpdateEntry, UpdateMode } from "./swbn/updates";
@@ -76,6 +76,8 @@ export interface InstalledApp {
   placement?: "server";
   /** The signed manifest's appos.channels: more feeds by name, like beta. */
   channels?: Record<string, string>;
+  /** The signed manifest's appos.heritage: the apps it was forked from, oldest first. Shown as credit, nothing more. */
+  heritage?: Heritage[];
   /** OS updates for this app (src/lib/updates.ts). */
   updates?: UpdateState;
   /** A whole update or just its startup ranges. Blobs keep listApps from copying the ranges on every read. */
@@ -181,10 +183,10 @@ interface SandboxState {
 
 /**
  * A dropped or picked file (browsers expose only its name), a URL, an
- * `appos push` slot, or a promoted dev app's name.
+ * `appos push` slot, a promoted dev app's name, or "Fork of <name>" for a fork made here (src/lib/fork.ts).
  */
 export interface AppSource {
-  kind: "file" | "url" | "push" | "dev";
+  kind: "file" | "url" | "push" | "dev" | "fork";
   value: string;
 }
 
@@ -197,9 +199,9 @@ export function sourceLabel(app: Pick<InstalledApp, "name" | "source">): string 
 
 type Provenance = "created" | "imported";
 
-/** Pushes and dev apps are made here; files and URLs come from elsewhere. */
+/** Pushes, dev apps and forks are made here; files and URLs come from elsewhere. */
 function provenanceFor(source: AppSource | undefined): Provenance {
-  return source?.kind === "push" || source?.kind === "dev" ? "created" : "imported";
+  return source?.kind === "push" || source?.kind === "dev" || source?.kind === "fork" ? "created" : "imported";
 }
 
 interface PublisherInfo {
@@ -593,13 +595,14 @@ export async function getApp(id: string): Promise<InstalledApp | undefined> {
 /** What an app record keeps of its build's manifest: every install and update writes these together. */
 export function manifestFields(m: ManifestInfo): Pick<
   InstalledApp,
-  "version" | "build" | "updateUrl" | "channels" | "home" | "multiple" | "extension" | "placement" | "permissions" | "apis" | "network" | "embeddable" | "connections" | "roles"
+  "version" | "build" | "updateUrl" | "channels" | "heritage" | "home" | "multiple" | "extension" | "placement" | "permissions" | "apis" | "network" | "embeddable" | "connections" | "roles"
 > {
   return {
     version: m.version,
     build: m.build,
     updateUrl: m.update,
     channels: m.channels,
+    heritage: m.heritage,
     home: m.home,
     multiple: m.multiple,
     extension: m.extension,

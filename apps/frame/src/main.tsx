@@ -25,14 +25,12 @@ async function page(): Promise<ReactNode> {
       </Problem>
     );
   }
-  const { id, local } = file;
-  let { actor } = file;
+  const { id, actor } = file;
   try {
     // A share link's LiveWorker is joined with the link's key first (launched()); opening it before that is refused.
     const launched = await appos.liveWorkers.launched();
-    // A design on this device moves to the person's host once one takes it (signed in): this origin's storage is
-    // only a cache. Signed out, it stays here.
-    if (!launched && local) actor = (await appos.moveLiveFile().catch(() => null))?.actor;
+    // appOS moves a design on this device to the person's host once one takes it (signed in): this origin's storage
+    // is only a cache. Signed out, it stays here.
     const worker = launched ?? (actor ? await appos.liveWorkers.open(actor) : undefined);
     if (!worker) return <App storage={fileStorage(id)} backup={(json) => keepUnreadable(id, json)} />;
     // A design this device kept for the file goes into it (move.ts), then leaves here.

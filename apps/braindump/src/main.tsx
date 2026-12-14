@@ -736,8 +736,8 @@ function Page({
 
 /**
  * The file appOS opened the app on, or the person's home file; signed out of the cloud, a dump kept in this browser.
- * This browser's storage is only a cache (Safari wipes it at every quit): a file on this device moves to the person's
- * host as soon as one takes it, and what this browser kept moves into the file.
+ * This browser's storage is only a cache (Safari wipes it at every quit): appOS moves a file on this device to the
+ * person's host as soon as one takes it, and what this browser kept moves into the file.
  */
 async function start(): Promise<{
   worker?: LiveWorker;
@@ -751,13 +751,10 @@ async function start(): Promise<{
   const moveIn: string[] = [];
   try {
     const file = await appos.liveFile();
-    if (file && !file.actor) {
-      // A file kept on this device (signed out of the cloud) has no LiveWorker behind it: it moves to the person's host
-      // when one takes it, and its dump with it. Signed out, its dump stays in this browser.
-      const moved = file.kind === "local" ? await appos.moveLiveFile().catch(() => null) : null;
-      if (!moved) return { local: localKey(file.id) };
-      id = moved.actor;
-    } else id = file?.actor ?? (await appos.files.open({ kind: "BrainDump" }))?.ids[0];
+    // A file kept on this device (signed out of the cloud) has no LiveWorker behind it: appOS moves it to the person's
+    // host when one takes it, and its dump goes with it (below). Until then its dump stays in this browser.
+    if (file && !file.actor) return { local: localKey(file.id) };
+    id = file?.actor ?? (await appos.files.open({ kind: "BrainDump" }))?.ids[0];
     // What this browser kept for the file while it was on this device: moved in now, or on a later open when a move
     // failed or was cut short. It stays here until it is in the file.
     if (file) moveIn.push(localKey(file.id));

@@ -62,6 +62,8 @@ export interface ManifestInfo extends BootManifestInfo {
   channels?: Record<string, string>;
   /** appos.update: the update manifest URL, if it is a string. */
   update?: string;
+  /** appos.heritage (experimental): the apps this one was forked from, oldest first. Credit only (Heritage). */
+  heritage?: Heritage[];
   /** appos.home: true when the app has a home file (apps/examples/gallery/docs/01-spec/01-app-files.md, "Home files"). */
   home?: true;
   /** appos.multiple: true when the app opens several files at once (a workspace). */
@@ -413,12 +415,65 @@ function parseChannels(v: unknown): Record<string, string> | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
+/**
+ * One entry of appos.heritage (experimental): an app this one was forked from. Whoever signs a bundle writes its
+ * heritage, and anyone can write any, so it is credit only: nothing is granted on it, no check reads it to decide
+ * anything about the app's identity, and it never shows a check mark.
+ */
+export interface Heritage {
+  /** The DID of the app forked from (for an app from a URL, the URL). */
+  did: string;
+  name?: string;
+  version?: string;
+  build?: number;
+  /** The day it was forked, YYYY-MM-DD. */
+  forked?: string;
+}
+
+/** The most entries of appos.heritage that are read: the newest ones. */
+export const MAX_HERITAGE = 32;
+
+/** appos.heritage as written: its well-formed entries, the last MAX_HERITAGE. Undefined when there are none. */
+export function parseHeritage(v: unknown): Heritage[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const text = (x: unknown, max: number) => (typeof x === "string" && x.length > 0 && x.length <= max ? x : undefined);
+  const out: Heritage[] = [];
+  for (const raw of v) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const e = raw as Record<string, unknown>;
+    const did = text(e.did, 2048);
+    if (!did) continue;
+    const name = text(e.name, 200);
+    const version = text(e.version, 100);
+    const forked = typeof e.forked === "string" && /^\d{4}-\d{2}-\d{2}$/.test(e.forked) ? e.forked : undefined;
+    const build = typeof e.build === "number" && Number.isInteger(e.build) && e.build >= 1 ? e.build : undefined;
+    out.push({ did, ...(name ? { name } : {}), ...(version ? { version } : {}), ...(build ? { build } : {}), ...(forked ? { forked } : {}) });
+  }
+  return out.length ? out.slice(-MAX_HERITAGE) : undefined;
+}
+
+/** "Forked from Mail by example.com": a fork's credit line, from the newest heritage entry. Never a check mark. */
+export function heritageLine(heritage: Heritage[] | undefined): string | undefined {
+  const last = heritage?.at(-1);
+  if (!last) return undefined;
+  const web = /^did:web:([^:]+)/.exec(last.did)?.[1];
+  let by: string | undefined;
+  try {
+    by = web ? decodeURIComponent(web) : last.did.startsWith("did:plc:") ? last.did : undefined;
+  } catch {
+    by = undefined;
+  }
+  return `Forked from ${last.name ?? "another app"}${by ? ` by ${by}` : ""}`;
+}
+
 /** What appOS reads from an app's manifest (findManifest): the boot fields and the rest. */
 export function manifestInfo(m: ManifestJson | undefined): ManifestInfo {
   const out: ManifestInfo = bootManifestInfo(m);
   if (!m) return out;
   const appos = m.appos && typeof m.appos === "object" ? (m.appos as Record<string, unknown>) : undefined;
   if (typeof appos?.update === "string") out.update = appos.update;
+  const heritage = parseHeritage(appos?.heritage);
+  if (heritage) out.heritage = heritage;
   if (appos?.home === true) out.home = true;
   if (appos?.multiple === true) out.multiple = true;
   if (typeof appos?.extension === "string" && EXTENSION_RE.test(appos.extension)) out.extension = appos.extension;

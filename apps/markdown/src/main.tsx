@@ -354,9 +354,9 @@ async function start() {
   id = here.id;
   // A live file: the cloud's copy wins; this device's copy shows meanwhile.
   const file = await appos.liveText().catch(() => undefined);
-  // Any other file is on a host, or moves to the person's host as soon as one takes it (signed in): this origin's
-  // storage is only a cache. Signed out, it stays here.
-  const actor = file ? undefined : (here.actor ?? (here.kind === "local" ? (await appos.moveLiveFile().catch(() => null))?.actor : undefined));
+  // Any other file is on a host: appOS moves one on this device to the person's host as soon as one takes it (signed
+  // in), since this origin's storage is only a cache. Signed out, it stays here.
+  const actor = file ? undefined : here.actor;
   if (actor) {
     await startOnHost(actor);
     nameFile();

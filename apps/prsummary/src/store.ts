@@ -1,7 +1,7 @@
 // Where PR Summaries keeps the person's summaries and the GitHub token they pasted (the fallback while appOS has no
 // GitHub): their file's LiveWorker on their host (backend/index.ts), the token sealed there. This origin's storage is
-// only a cache (Safari wipes it at every quit), so a file on this device moves to the person's host as soon as one takes
-// it (appos.moveLiveFile), and what this browser kept from before moves into it, then leaves here. Signed out, the
+// only a cache (Safari wipes it at every quit), so appOS moves a file on this device to the person's host as soon as one
+// takes it, and what this browser kept from before moves into it, then leaves here. Signed out, the
 // summaries stay in this browser's localStorage, and a token pasted then is kept in memory only: a secret is never
 // kept in plain storage.
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
@@ -112,7 +112,7 @@ export async function openStore(): Promise<Store> {
     if (e instanceof CloudError && e.code === "no-shell") return browserStore();
     throw e;
   }
-  const actor = file?.actor ?? (file?.kind === "local" ? (await appos.moveLiveFile().catch(() => null))?.actor : undefined);
+  const actor = file?.actor;
   if (!actor) return browserStore();
   const worker = await appos.liveWorkers.open(actor);
   const store = fileStore(worker);

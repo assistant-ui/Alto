@@ -27,7 +27,7 @@ import { upgradeSheet } from "./update-text.ts";
 import { cliInstallLine } from "./cli-line.ts";
 import { LanguageModel } from "./language-model.ts";
 import { parentOrigin } from "./parent-origin.ts";
-import { askBroker, DbatError, directFetch, directHost, onShellHost, type BrokerInfo, type DbatToken } from "./dbat.ts";
+import { askBroker, controlCall, DbatError, directFetch, directHost, directSocket, onShellHost, withConnect, type BrokerInfo, type DirectBackend } from "./dbat.ts";
 import { oauthSnapshot, type OAuthClient, type OAuthState } from "./oauth.ts";
 
 export type { OAuthClient, OAuthState } from "./oauth.ts";
@@ -295,7 +295,7 @@ export interface LiveFile {
  * gives, when it has one.
  *
  * appos.files.open(address): opens one of this app's own files (an `address` from appos.files.list() or recent())
- * in its own tab, as Recent files does, once the shell finds it among this app's files the person can reach. Rejects
+ * in its own tab, as App info does, once the shell finds it among this app's files the person can reach. Rejects
  * with CloudError "no-file" for any other address: another app's file, one they can't reach, or nothing.
  */
 function openFiles(address: string): Promise<void>;
@@ -320,6 +320,38 @@ let hello: Promise<Hello> | undefined;
 let dbatKept: { token: string; until: number } | undefined;
 /** The build the cloud runs for this app's own calls (appos.dbat.fetch()), as the shell said once it held it. */
 let dbatBuild: Promise<string> | undefined;
+
+/**
+ * Where this frame's own calls go (appos.dbat.fetch, .connect): the host its file names, never the page's word for it,
+ * with the app's token and the build the host runs. Throws "no-broker" (with the Sign in sheet on the shell's own host)
+ * or "wrong-host".
+ */
+async function directBackend(h: Hello, path: string): Promise<DirectBackend> {
+  const to = directHost({ ...h, dbat: await brokerOf(h) }, parentOrigin());
+  if (!to) {
+    // The shell's own host names no broker while nobody is signed in: the same sheet as backend.fetch's.
+    if (onShellHost(h.grain?.actor) && !h.site) explain(new CloudError("signed-out", "Sign in to appOS Cloud first.", 401), liveWorkerPathOf(path));
+    throw new CloudError("no-broker", "This appOS has no host to ask for a token, or nobody is signed in.");
+  }
+  if ("refused" in to) {
+    appos.reportError("dbat-wrong-host");
+    throw new CloudError("wrong-host", "This page's host isn't the one this file is on, so the app's calls don't go to it.");
+  }
+  return {
+    host: to.host,
+    token: async (fresh) => (await dbatToken(fresh)).token,
+    build: (again) => {
+      if (again || !dbatBuild) {
+        const asked = ask<{ hash: string }>("appos:dbat-build", again ? { again: true } : {}, 120_000).then((r) => r.hash);
+        asked.catch(() => dbatBuild === asked && (dbatBuild = undefined));
+        dbatBuild = asked;
+      }
+      return dbatBuild;
+    },
+    version: h.version,
+    ...(h.build !== undefined ? { buildNumber: h.build } : {}),
+  };
+}
 
 let brokerAsked: Promise<BrokerInfo | undefined> | undefined;
 /**
@@ -347,17 +379,17 @@ async function dbatToken(fresh = false): Promise<{ token: string; expires_in: nu
   if (!info) throw new CloudError("no-broker", "This appOS has no host to ask for a token, or nobody is signed in.");
   const proof = await originProof();
   try {
-    let t: DbatToken;
-    try {
-      t = await askBroker(info, proof);
-    } catch (e) {
-      // A file on another host that wants the person first: the shell asks them to connect it, then the ask goes again.
-      if (!(e instanceof DbatError) || (e.code !== "login_required" && e.code !== "consent_required") || !(await connectedHost())) throw e;
-      brokerAsked = undefined;
-      const again = await brokerOf(await getHello());
-      if (!again) throw e;
-      t = await askBroker(again, proof);
-    }
+    // A file on another host that wants the person first: the shell asks them to connect it, then the ask goes again.
+    const t = await withConnect(
+      () => askBroker(info, proof),
+      connectedHost,
+      async () => {
+        brokerAsked = undefined;
+        const again = await brokerOf(await getHello());
+        if (!again) throw new DbatError("no_broker");
+        return askBroker(again, proof);
+      },
+    );
     dbatKept = { token: t.token, until: Date.now() + Math.max(0, t.expires_in - 60) * 1000 };
     return t;
   } catch (e) {
@@ -816,8 +848,52 @@ async function bodyBytes(
  *   /actors                    GET: the user's LiveWorkers; POST /actors/<Class>: a new one
  *   /actor/<id>/<path>         one LiveWorker
  */
+/** The platform's headers on a direct answer, which the shell hears and the app's code doesn't (app-direct.ts exposes them). */
+const PLATFORM_HEADERS = ["x-appos-role", "x-appos-ai-refused", "x-appos-ai-since"];
+
+/**
+ * One of the app's own calls (backend.fetch's data, appos.dbat.fetch): straight to the file's host with the app's token.
+ * The shell hears only what it shows the person (the access the answer says, an AI call it refused), and the same
+ * sheets show for what the person can act on. Rejects with a CloudError when there is no host to ask ("no-broker"),
+ * the host wants the person first, or the page's host isn't the file's ("wrong-host").
+ */
+async function ownCall(path: string, init: { method: string; headers: Headers; body?: ArrayBuffer; signal?: AbortSignal | null }): Promise<Response> {
+  const h = await getHello();
+  const res = await directFetch(await directBackend(h, path), path, init).catch((e: unknown) => {
+    // Signed out of the host: the same sheet as the shell's, with its Sign in.
+    if (e instanceof CloudError && e.code === "login_required" && onShellHost(h.grain?.actor) && !h.site) explain(new CloudError("signed-out", e.message, 401), liveWorkerPathOf(path));
+    throw e;
+  });
+  const err = res.ok ? undefined : await errorOf(res.clone());
+  if (!h.site) {
+    void bridge()
+      .then((pt) =>
+        pt.postMessage({
+          op: "seen",
+          path,
+          status: res.status,
+          ...(err ? { error: err.code } : {}),
+          ...Object.fromEntries(PLATFORM_HEADERS.flatMap((k) => (res.headers.has(k) ? [[k, res.headers.get(k)]] : []))),
+        }),
+      )
+      .catch(() => {});
+  }
+  if (err) explain(err, liveWorkerPathOf(path));
+  if (!PLATFORM_HEADERS.some((k) => res.headers.has(k))) return res;
+  const headers = new Headers(res.headers);
+  for (const k of PLATFORM_HEADERS) headers.delete(k);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
+
 export const backend = {
-  /** Sends a request to the backend; resolves to its streamed response. */
+  /**
+   * Sends a request to the backend; resolves to its streamed response, whatever its status. The app's data (a file's
+   * own routes, /server/…, /whoami) goes straight from this app's origin to the host the file is on, with this app's
+   * own token (backend.token()), so appOS's shell never carries it; appOS's controls (/actors, /trash, a file's _info,
+   * people, room and upgrade, and what only the shell does) go through the shell. Rejects with a CloudError when there
+   * is no host to ask ("no-broker": nobody is signed in, with appOS's Sign in sheet), the host wants the person first
+   * ("login_required", "consent_required"), or the page's host isn't the file's ("wrong-host").
+   */
   async fetch(input: string | Request, init: RequestInit = {}): Promise<Response> {
     const path = backendPath(input);
     const req = typeof input === "string" ? undefined : input;
@@ -831,6 +907,9 @@ export const backend = {
     );
     const body = encoded.bytes;
     if (encoded.type && !headers.has("content-type")) headers.set("content-type", encoded.type);
+    // The app's data goes straight to its file's host with its own token: the shell never carries it. Only appOS's
+    // controls (its files, who is on one, its room and build) go through the shell.
+    if (!controlCall(path, method)) return ownCall(path, { method, headers, ...(body && method !== "GET" && method !== "HEAD" ? { body } : {}), signal });
     const pt = await bridge();
     // Cancelled while the body was read or the bridge opened: nothing is sent. From here to the post, no await.
     signal?.throwIfAborted();
@@ -859,16 +938,19 @@ export const backend = {
     });
   },
 
-  /** A WebSocket to the backend, relayed by the shell. */
-  async connect(path: string, protocols: string | string[] = []): Promise<BackendSocket> {
+  /**
+   * A WebSocket to the backend, straight from the app's origin with its own token (appos.dbat.connect): the shell never
+   * carries it. Live connections reach files in the appOS cloud; another host answers whether it takes them.
+   */
+  async connect(path: string, protocols: string | string[] = []): Promise<WebSocket> {
     const p = backendPath(path);
-    const pt = await bridge();
-    const id = ++nextId;
-    const socket = new BackendSocket(pt, id);
-    pending.set(id, { socket });
-    pt.postMessage({ op: "ws", id, path: p, protocols: typeof protocols === "string" ? [protocols] : protocols });
-    return socket;
+    const h = await getHello();
+    return directSocket(await directBackend(h, p), p, typeof protocols === "string" ? [protocols] : protocols);
   },
+
+  /** This app's own token from its file's host (appos.dbat.token): `{ token, expires_in }`. */
+  token: (): Promise<{ token: string; expires_in: number }> => dbatToken(),
+
 };
 
 /** A WebSocket-like socket over the handle: send, close, open/message/close/error events. */
@@ -1699,7 +1781,14 @@ export const appos = {
   liveText,
   /** Moves this frame's file to the cloud as a live file; resolves to its link. */
   shareFile,
-  /** The live file this frame runs; undefined when this frame was opened without a file. */
+  /**
+   * The live file this frame runs; undefined when this frame was opened without a file. In an app with LiveWorkers
+   * (appos.actors) a file is a LiveWorker on the person's host: open `actor` with appos.liveWorkers.open(). appOS
+   * picks the host, and moves a file made on this device (signed out) to it the next time it opens with a host that
+   * takes it, under the same `id`. So `actor` is missing only while no host can (signed out, offline). A frame's own
+   * storage is only a cache (Safari wipes it at every quit): what the app kept there for `id` meanwhile, it moves
+   * into the LiveWorker when it finds both, then deletes it there.
+   */
   async liveFile(): Promise<LiveFile | undefined> {
     return (await getHello()).grain;
   },
@@ -1842,24 +1931,6 @@ export const appos = {
       if (e instanceof CloudError && e.code === "cancelled") return null;
       throw e;
     }
-  },
-  /**
-   * Moves the file this frame runs from this device to the person's host: the host where appOS puts their new files
-   * (the app has no say). appOS makes a LiveWorker of the app's first class in appos.actors there, and this file is
-   * that LiveWorker from then on, under the same liveFile().id. Answers its LiveWorker id: move what this frame
-   * kept for the file into it, then delete it here. A frame's own storage is only a cache (Safari wipes it at every
-   * quit), so an app with LiveWorkers moves a file on this device as soon as it can. Null while no host can take it
-   * (signed out, offline): the file stays on this device. A file already on a host answers its LiveWorker.
-   */
-  async moveLiveFile(): Promise<{ actor: string } | null> {
-    const { actor } = await ask<{ actor?: string }>("appos:move-file", {}, 30_000);
-    if (!actor) return null;
-    const grain = (await getHello()).grain;
-    if (grain) {
-      grain.kind = "cloud";
-      grain.actor = actor;
-    }
-    return { actor };
   },
   /**
    * Opens another of this app's files (its id from liveFile()) in its own tab, as App info does: an app that
@@ -2086,6 +2157,9 @@ export const appos = {
     },
   },
   /**
+   * @deprecated backend.fetch, backend.connect and backend.token() do this now: backend.fetch's data goes straight to the
+   * file's host with the app's own token. These stay one more release.
+   *
    * Experimental. DBAT (DID-Bound App Tokens): a short token from the person's host for this app alone, which the app
    * presents to its own backend (one outside appOS too). The host's broker, a frame the shell shows beside the app,
    * hands it straight to this app's origin after checking it against the app's DID, so the shell never holds it.
@@ -2097,66 +2171,20 @@ export const appos = {
    *     "timeout".
    */
   dbat: {
+    /** @deprecated backend.token(). */
     token: (): Promise<{ token: string; expires_in: number }> => dbatToken(),
-    /**
-     * Experimental. A call to this app's backend on the host (a path as `backend.fetch` takes it: "/actors",
-     * "/actor/<id>/…", "/server/…", "/whoami"), sent straight from this app's origin with its own token, so the shell
-     * never sees it, nor what it carries. The host checks the token is for
-     * this app and was handed to this origin. Only the build goes through the shell: it makes sure the cloud holds the
-     * one this page runs. Unlike `backend.fetch`, live files on other hosts and live connections aren't reached this
-     * way, appOS doesn't see the answer (your role in a file, an AI call it refused), and Trash, deleting, sharing,
-     * opening to the web and agents are refused (403 "shell-only"). The calls go to the host the file this frame runs
-     * names (an appOS cloud file, or none: the shell's own origin as the browser says it), never to one the page names:
-     * a page whose broker is elsewhere rejects with "wrong-host". On a site (appos-host), which opens no file, they go to
-     * the site's host.
-     * Rejects as `token()` does; else resolves to the host's answer, whatever its status.
-     */
+    /** @deprecated backend.fetch: the same call, straight to the file's host (appOS's controls still go through the shell). */
     async fetch(path: string, init: RequestInit = {}): Promise<Response> {
       const method = (init.method ?? "GET").toUpperCase();
       const headers = new Headers(init.headers);
       const encoded = await bodyBytes(init.body, init.signal);
       if (encoded.type && !headers.has("content-type")) headers.set("content-type", encoded.type);
+      return ownCall(path, { method, headers, ...(encoded.bytes && method !== "GET" && method !== "HEAD" ? { body: encoded.bytes } : {}), signal: init.signal });
+    },
+    /** @deprecated backend.connect: the same socket. */
+    async connect(path: string, protocols: string | string[] = []): Promise<WebSocket> {
       const h = await getHello();
-      // The host the file names, never the page's word for it.
-      const to = directHost({ ...h, dbat: await brokerOf(h) }, parentOrigin());
-      if (!to) {
-        // The shell's own host names no broker while nobody is signed in: the same sheet as backend.fetch's.
-        if (onShellHost(h.grain?.actor) && !h.site) explain(new CloudError("signed-out", "Sign in to appOS Cloud first.", 401), liveWorkerPathOf(path));
-        throw new CloudError("no-broker", "This appOS has no host to ask for a token, or nobody is signed in.");
-      }
-      if ("refused" in to) {
-        appos.reportError("dbat-wrong-host");
-        throw new CloudError("wrong-host", "This page's host isn't the one this file is on, so the app's calls don't go to it.");
-      }
-      const { host } = to;
-      const res = await directFetch(
-        {
-          host,
-          token: async (fresh) => (await dbatToken(fresh)).token,
-          build: (again) => {
-            if (again || !dbatBuild) {
-              const asked = ask<{ hash: string }>("appos:dbat-build", again ? { again: true } : {}, 120_000).then((r) => r.hash);
-              asked.catch(() => dbatBuild === asked && (dbatBuild = undefined));
-              dbatBuild = asked;
-            }
-            return dbatBuild;
-          },
-          version: h.version,
-          ...(h.build !== undefined ? { buildNumber: h.build } : {}),
-        },
-        path,
-        { method, headers, ...(encoded.bytes && method !== "GET" && method !== "HEAD" ? { body: encoded.bytes } : {}), signal: init.signal },
-      ).catch((e: unknown) => {
-        // Signed out of the host: the same sheet as backend.fetch's, with its Sign in.
-        if (e instanceof CloudError && e.code === "login_required" && onShellHost(h.grain?.actor) && !h.site) explain(new CloudError("signed-out", e.message, 401), liveWorkerPathOf(path));
-        throw e;
-      });
-      // What the person can act on (signed out, a pending or denied upgrade) gets the same sheets as backend.fetch's.
-      if (!res.ok) {
-        const err = await errorOf(res.clone());
-        if (err) explain(err, liveWorkerPathOf(path));
-      }
-      return res;
+      return directSocket(await directBackend(h, path), path, typeof protocols === "string" ? [protocols] : protocols);
     },
   },
   /**

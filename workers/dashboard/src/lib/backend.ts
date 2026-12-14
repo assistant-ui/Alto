@@ -70,7 +70,9 @@ type Message =
   | { op: "abort"; id: number }
   | { op: "ws"; id: number; path: string; protocols: string[] }
   | { op: "ws-send"; id: number; data: string | ArrayBuffer }
-  | { op: "ws-close"; id: number; code?: number; reason?: string };
+  | { op: "ws-close"; id: number; code?: number; reason?: string }
+  /** One of the app's own calls, made straight to its host (appos-client ownCall): what its answer said. */
+  | { op: "seen"; id?: undefined; path: string; status: number; error?: string; "x-appos-role"?: string; "x-appos-ai-refused"?: string; "x-appos-ai-since"?: string };
 
 async function checkSignedIn() {
   const acct = await loadAccount();
@@ -696,8 +698,31 @@ export function serveBackend(
     }
   }
 
+  /**
+   * What one of the app's own calls found (it went straight to the host, so the shell only hears of it): the access
+   * it says, for the shell's notices, and an AI call the host refused, which the shell checks with the cloud itself
+   * (aiRefusedSince) rather than take the app's word.
+   */
+  async function seen(m: Extract<Message, { op: "seen" }>) {
+    if (typeof m.path !== "string" || typeof m.status !== "number") return;
+    const path = m.path.slice(0, 4096);
+    const headers = new Headers();
+    const role = m["x-appos-role"];
+    if (typeof role === "string") headers.set(ROLE_HEADER, role.slice(0, 32));
+    const error = typeof m.error === "string" ? m.error.slice(0, 64) : undefined;
+    const status = m.status >= 200 && m.status <= 599 ? m.status : 500;
+    const access = await accessOf(new Response(error ? JSON.stringify({ error }) : null, { status, headers }), path);
+    if (access) onAccess?.(access);
+    const since = m["x-appos-ai-since"] ?? (m["x-appos-ai-refused"] !== undefined ? String(Date.now() - 60_000) : undefined);
+    if (onAiRefused && typeof since === "string" && /^\d{1,16}$/.test(since)) {
+      const app = await current();
+      void aiRefusedSince(app.did, since).then((r) => r && onAiRefused(r));
+    }
+  }
+
   port.onmessage = (e: MessageEvent<Message>) => {
     const m = e.data;
+    if (m && typeof m === "object" && m.op === "seen") return void seen(m);
     if (!m || typeof m !== "object" || typeof m.id !== "number") return;
     switch (m.op) {
       case "fetch":

@@ -5,8 +5,7 @@
 //   git     a repository on this device (v1): its files, [repo, path] → bytes.
 //           A repository on the server keeps nothing here (server.ts).
 //   drafts  changes not yet committed, so closing the tab loses nothing
-//   moves   "Move to server": a repository here waiting for the new server
-//           file that takes it in
+//   moves   unused since a file moves to the server in place (main.tsx adopt())
 import { RepoFs } from "./fs";
 
 const DB = "codestorage";
@@ -16,7 +15,7 @@ export interface RepoMeta {
   name: string;
   /** Moved to the server: the file that holds it now. Nothing of it is left here. */
   movedTo?: string;
-  /** v1: when opening it first asked appOS for the server file it moves to. Opening asks once; Move to server again. */
+  /** v1: when an older build first offered to move it to a new file on the server. Unused now. */
   moveAsked?: number;
 }
 
@@ -110,20 +109,4 @@ export async function deleteRepo(id: string) {
   t.objectStore("git").delete(range(id));
   t.objectStore("drafts").delete(id);
   await done(t);
-}
-
-/** "Move to server": this device's repository `from` waits for the new server file that takes it in. */
-export async function putMove(from: string) {
-  await req((await db()).transaction("moves", "readwrite").objectStore("moves").put({ from, at: Date.now() }));
-}
-
-/** The move a new, empty server file takes: the newest from the last ten minutes, gone from the list once taken. */
-export async function takeMove(): Promise<string | undefined> {
-  const t = (await db()).transaction("moves", "readwrite");
-  const s = t.objectStore("moves");
-  const all = (await req(s.getAll() as IDBRequest<{ from: string; at: number }[]>)).filter((m) => Date.now() - m.at < 600_000);
-  const pick = all.sort((a, b) => b.at - a.at)[0];
-  if (pick) s.delete(pick.from);
-  await done(t);
-  return pick?.from;
 }

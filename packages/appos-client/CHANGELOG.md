@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- `backend.fetch` sends the app's data straight to its file's host with the app's own token (DBAT), never through the
+  shell; appOS's controls (`/actors`, `/trash`, a file's `_info`, `_members`, `_profiles`, `_upgrade`, `_invite`,
+  `_join`, and the calls only the shell makes) still go through it. With nobody signed in, or a host without a broker,
+  it rejects with CloudError `no-broker` (and appOS shows Sign in) instead of answering a 401.
+- `backend.connect` answers a real `WebSocket`, opened straight to the host the same way, not the shell's
+  `BackendSocket`. Its `protocol` is `""` when the backend chose none.
+- `backend.token()`: the app's own token, `{ token, expires_in }`.
+- Deprecated: `appos.dbat.token`, `.fetch` and `.connect`, now `backend.token`, `.fetch` and `.connect`. They stay
+  one more release.
+- In an app with LiveWorkers, appOS moves a file made on this device (signed out) to the person's host the next time
+  it opens with a host that takes it: `appos.liveFile()` then answers it with its `actor`, under the same `id`. There
+  is nothing to call and no host to pick. An app that kept data for the file in its frame (only a cache) moves it into
+  the LiveWorker when it finds both.
+- Experimental: `appos.dbat.connect(path, protocols?)`, a WebSocket to the app's backend straight from its origin with
+  its own token (in the `appos.bearer.` subprotocol), so live connections don't pass through the shell either. The host
+  checks it as it checks `appos.dbat.fetch`.
 - Copies of a `did:web` or `did:plc` app follow the feed its DID document names (the `AppOSUpdates` entry), re-read
   with every identity check, over the manifest's `appos.update`. `appos.update` is the feed of a `did:key` app, and the
   fallback when the document names none; `appos publish` warns when the two differ.

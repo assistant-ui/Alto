@@ -1,9 +1,9 @@
 // node --test scripts/app-moves.test.mjs (Playwright's WebKit: `pnpm exec playwright install webkit` once)
 // An app's frame storage is only a cache: Safari and the iPhone app wipe a cross-site frame's IndexedDB and
 // localStorage at every quit. Each app here keeps its data in its file's LiveWorker, and what an older build kept in
-// the frame moves into the file when the file opens signed in (appos.moveLiveFile). For each: data kept the old way
+// the frame moves into the file when the file opens signed in (the shell has moved it to a host). For each: data kept the old way
 // moves in and leaves the frame, and is still there after a quit (a new browser context: the frame's storage gone).
-// The apps run on scripts/app-stub.mjs: ?local=<id> opens a file on this device, ?signedout keeps it there.
+// The apps run on scripts/app-stub.mjs: ?local=<id> opens a file made on this device, ?signedout keeps it there.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { webkit } from "playwright";
@@ -236,6 +236,68 @@ test("CodeStorage: a repository kept on this device moves into its file, in plac
     await inBrowser(async (page) => {
       await page.goto(`${url}/`);
       await page.getByText("README.md").first().waitFor({ timeout: 20000 });
+    });
+  } finally {
+    await close();
+  }
+});
+
+test("Riff: a recording saved in the first build's parts opens whole, as items", async () => {
+  const { url, storage, close } = await startStub("riff");
+  const state = { subjectsText: '{"subjects":[],"timeline":[]}', transcript: [{ id: "s1", speaker: 0, text: "Saved in parts «سلام» 🎙️", start: 0, end: 1000 }, { id: "s2", speaker: 0, text: "Second line", start: 1000, end: 2000 }], partial: null, runs: [], processed: 2, updaterModel: "claude-haiku-5-5", failing: null };
+  const text = JSON.stringify(state);
+  storage.sql.exec(`CREATE TABLE parts (version TEXT NOT NULL, i INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY (version, i))`);
+  storage.sql.exec(`INSERT INTO parts VALUES ('v1', 0, ?), ('v1', 1, ?)`, text.slice(0, 40), text.slice(40));
+  storage.kv.put("current", { version: "v1", parts: 2 });
+  storage.kv.put("rev", 3);
+  try {
+    await inBrowser(async (page) => {
+      await page.goto(`${url}/`);
+      const head = (await rpc(page, "read")).result;
+      assert.equal(head.lines, 2);
+      const { parts } = (await rpc(page, "page", head.rev, null)).result;
+      const line = (key) => JSON.parse(parts.filter(([k]) => k === key).map(([, , t]) => t).join(""));
+      assert.equal(line("line:0").text, "Saved in parts «سلام» 🎙️");
+      assert.equal(line("line:1").text, "Second line");
+      assert.equal(storage.kv.get("current"), undefined);
+    });
+  } finally {
+    await close();
+  }
+});
+
+test("Riff: a parts upgrade that fails keeps the old state and runs again", async () => {
+  const { url, storage, close } = await startStub("riff");
+  const state = { subjectsText: '{"subjects":[],"timeline":[]}', transcript: [{ id: "s1", speaker: 0, text: "Kept through a failed upgrade", start: 0, end: 1000 }], partial: null, runs: [], processed: 1, updaterModel: "claude-haiku-5-5", failing: null };
+  storage.sql.exec(`CREATE TABLE parts (version TEXT NOT NULL, i INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY (version, i))`);
+  storage.sql.exec(`INSERT INTO parts VALUES ('v1', 0, ?)`, JSON.stringify(state));
+  storage.kv.put("current", { version: "v1", parts: 1 });
+  storage.kv.put("rev", 2);
+  // The first write of an item fails, as a full disk or a reset would.
+  const exec = storage.sql.exec;
+  let fail = true;
+  storage.sql.exec = (query, ...bindings) => {
+    if (fail && query.startsWith("INSERT OR REPLACE INTO items")) {
+      fail = false;
+      throw new Error("disk full");
+    }
+    return exec.call(storage.sql, query, ...bindings);
+  };
+  try {
+    await inBrowser(async (page) => {
+      await page.goto(`${url}/?local=r1&signedout`);
+      const failed = await rpc(page, "read");
+      assert.ok(!failed.result, JSON.stringify(failed));
+      assert.deepEqual(storage.kv.get("current"), { version: "v1", parts: 1 });
+      assert.equal(exec.call(storage.sql, `SELECT COUNT(*) AS c FROM parts`).toArray()[0].c, 1);
+      // No items left half-written (the transaction that made the table rolled back with it).
+      const items = exec.call(storage.sql, `SELECT name FROM sqlite_master WHERE name = 'items'`).toArray().length ? exec.call(storage.sql, `SELECT COUNT(*) AS c FROM items`).toArray()[0].c : 0;
+      assert.equal(items, 0);
+      const head = (await rpc(page, "read")).result;
+      assert.equal(head.lines, 1);
+      const { parts } = (await rpc(page, "page", head.rev, null)).result;
+      assert.equal(JSON.parse(parts.find(([k]) => k === "line:0")[2]).text, "Kept through a failed upgrade");
+      assert.equal(storage.kv.get("current"), undefined);
     });
   } finally {
     await close();

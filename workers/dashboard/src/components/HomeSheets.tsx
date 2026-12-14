@@ -139,13 +139,13 @@ export function useLongPress() {
 }
 
 /**
- * Home's apps: every app here, the built-ins and the App
- * Store. Opening one goes into it, or to its start page for a file-based app (src/lib/files.ts, openApp).
+ * Home's apps, and its dock (`label` "Dock"). Opening an app goes into it, or to its start page for a file-based
+ * app (src/lib/files.ts, openApp).
  */
-export function AppGrid({ items, className = "" }: { items: AppsItem[]; className?: string }) {
+export function AppGrid({ items, className = "", label = "Apps" }: { items: AppsItem[]; className?: string; label?: string }) {
   const longPress = useLongPress();
   return (
-    <ul className={`app-grid ${className}`.trim()} aria-label="Apps">
+    <ul className={`app-grid ${className}`.trim()} aria-label={label}>
       {items.map((a) => {
         const lp = longPress.handlers(a.menu);
         return (

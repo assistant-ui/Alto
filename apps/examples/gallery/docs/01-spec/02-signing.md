@@ -93,7 +93,7 @@ The app's own origin checks every bundle before it runs it: one appOS hands over
 5. The label of the DID equals this origin's label.
 6. The build is not lower than the highest one this origin ran.
 
-A bundle handed over is kept under the SHA-512 of its contents. For one read by range, the origin keeps its signed head and the files it read, each checked against the signed file list. Either is checked again, from storage, every time the app opens. The DID's keys are cached on its origin, so apps open offline. They are checked again on every update, and every 10 minutes when online. If the document stops listing the key, the app is removed from its origin.
+A bundle handed over is kept under the SHA-512 of its contents. For one read by range, the origin keeps its signed head and the files it read, each checked against the signed file list. Either is checked again, from storage, every time the app opens. The DID's keys are cached on its origin, so apps open offline. They are checked again on every update, and every 10 minutes when online. If the document stops listing the key, the app is removed from its origin; the person can still [fork](#forks) the build they have.
 
 ## Changing keys
 
@@ -139,11 +139,49 @@ The key lives only in this browser's storage. Clearing site data for appOS loses
 
 `appos push` does the same from the command line. It keeps one key per folder in `~/.config/appos/keys/`.
 
+## Forks
+
+Anyone can fork an app they have, at any time: "Fork…" in the app's menu on the home screen. A fork is the build that runs on this device, signed again with a new key made here ([Apps of your own](#apps-of-your-own)). So it is a new `did:key` app on a new origin, and the person who forked it is its publisher: only their key signs its updates. The original stays installed and keeps updating.
+
+appOS also offers Fork, after one confirm, when an app won't open: its DID no longer lists the key that signed it, its build is below its publisher's floor with no newer one out, or its publisher can't be reached to check it. That includes a build its publisher blocked. The block still protects what it is for, because a fork gets nothing of the publisher's.
+
+**What a fork is made of.** The bundle's files, unchanged, and its manifest with three fields removed and one added:
+
+- `appos.did`, `appos.update` and `appos.channels` go. A fork has no publisher's DID and follows nobody's feed.
+- `appos.heritage` is added (below).
+- `appos.build` is the next one after the original's, as for any bundle signed on a device.
+
+Only a bundle packed by appOS's packer (`appos sign`, `appos push`, `@assistant-ui/appos/pack`) can be forked, and only when the whole build can be had: kept on the device, or still at the URL it loads from. An app that runs from a website has no bundle to fork.
+
+**What a fork doesn't get.** Everything an app has is kept under its DID, so a new DID starts with none of it:
+
+- **Storage.** Its origin is another one ([Origins](#origins)), so it starts empty. What the original kept on this device stays with the original.
+- **Tokens on hosts.** A host hands out a token for a DID only to the origin that proves it is that DID's.
+- **Sign-ins and the vault.** Sign-in redirects are registered per DID, and what an app seals on a host (`env.appos.sealKey()`) is sealed with a key derived from its DID. A fork starts signed out, and can't open what the original sealed.
+- **Permissions and grants.** The fork asks again.
+- **Publisher secrets and connections.** They are kept per app.
+
+### `appos.heritage` (experimental)
+
+Where a fork came from, in its signed manifest, so it travels with the `.swbn`:
+
+```json
+"appos": {
+  "heritage": [
+    { "did": "did:web:example.com:apps:mail", "name": "Mail", "version": "2.3.1", "build": 42, "forked": "2026-12-14" }
+  ]
+}
+```
+
+- An array, oldest first. A fork of a fork appends one entry. appOS reads the last 32.
+- `did` (required) is the DID of the app forked from. `name`, `version` and `build` are that app's when it was forked, and `forked` is the day, `YYYY-MM-DD`. All four are optional. An entry without a `did` string is skipped.
+- **It is credit, nothing else.** Whoever signs a bundle writes its heritage, and anyone can write any. Nothing is granted on it, no check of an app's identity reads it, and it never gets a check mark. App info shows the last entry as "Forked from Mail by example.com".
+
 ## Who an app is by
 
 - `did:web`: "by simonfarshid.com ✓" once its origin verified it.
 - `did:plc`: "by did:plc:… ✓".
-- `did:key`, made here (a dev app or `appos push`): "Made on this device".
+- `did:key`, made here (a dev app, `appos push`, or a [fork](#forks)): "Made on this device". A fork also says "Forked from Mail by example.com", with no check mark.
 - `did:key`, installed from an unsigned `.wbn`: "Unsigned". It has no publisher signature; appOS signed it on this device so it can run in its own sandbox.
 - `did:key`, a `.swbn` signed by someone else's key: "Unverified publisher".
 

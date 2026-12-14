@@ -76,9 +76,12 @@ const ws = await backend.connect(`/actor/${id}/live`);
 
 - `backend` is also `appos.backend`. `appos.liveWorkers` and `cloudTransport()` use it for you.
 - `backend.fetch(path, init?)` takes a path, or a `Request` made from one on the page's own origin, and answers the backend's `Response` as it streams. Another site's URL throws a `TypeError`. `/actors` lists the person's LiveWorkers (`POST /actors/<Class>` makes one), and `/actor/<id>/<path>` reaches one. Request bodies are 1 MB at most (CloudError `too-big`). `init.signal` cancels it.
-- `backend.connect(path, protocols?)` answers a `BackendSocket`, which works like a `WebSocket`: `send`, `close`, and `open`, `message`, `close` and `error` events. Binary messages arrive as `ArrayBuffer`s.
+- `backend.connect(path, protocols?)` answers a `WebSocket` to the backend. Binary messages arrive as `ArrayBuffer`s, and `protocol` is the one your backend chose, or `""`. Live connections reach files in the appOS cloud; another host answers whether it takes them.
+- `backend.token()` answers `{ token, expires_in }`: the app's own token from its file's host, for a backend outside appOS that checks it (DBAT).
 
-The handle is a channel to appOS, not a network request. appOS adds the app's token and its build, and sends the request on. The app never sees the token.
+Your app's data goes straight from its page to the host its file is on, never through appOS's shell. The page asks the host's broker (a frame appOS shows beside the app) for a short token of the app's own, bound to its DID and its origin, and sends it with each call. The host checks it. The shell only makes sure the host has the build the page runs.
+
+appOS's controls go through the shell, which answers or refuses them itself: `/actors` and `/trash`, and a file's `_info`, `_members`, `_profiles`, `_upgrade`, `_invite` and `_join`. So do the calls only appOS makes, like deleting, sharing and room. With nobody signed in, or a host that hands out no tokens, `backend.fetch` rejects with CloudError `no-broker`, and appOS shows its Sign in. A host that wants the person first (`login_required`, `consent_required`) gets appOS's "Connect <host>" sheet, and the call goes again after it.
 
 LiveWorkers follow the same rule. They reach appOS through `env.appos`, never through a host name. `network` can't list appOS's own hosts.
 

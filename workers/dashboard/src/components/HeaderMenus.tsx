@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router";
-import { notifications } from "../lib/cloud";
+import { notifications, signIn, signOut } from "../lib/cloud";
 import { useAccounts } from "../lib/accounts";
 import { openWhenReady } from "../lib/opening";
 import { isIosSafari, isStandalone, promptInstall, usePwa } from "../lib/pwa";
@@ -132,7 +132,7 @@ function NewMenu() {
  * The person's avatar (the first signed-in account's face, or a blank one) and
  * appOS's menu: Manage accounts (the accounts the shell is signed in to), the
  * notifications apps sent, Install appOS (Chromium's install dialog, or the
- * iOS hint) and Settings.
+ * iOS hint), Settings, and Sign in or Sign out of the appOS Cloud (where it has a sign-in).
  */
 function AccountMenu() {
   const { accounts, cloud } = useAccounts();
@@ -191,6 +191,8 @@ function AccountMenu() {
                 canInstall ? void promptInstall() : window.dispatchEvent(new Event(SHOW_IOS_HINT)),
               )}
             {menu.item("Settings", () => navigate("/settings"))}
+            {cloud.status === "signed-out" && menu.item("Sign in", () => signIn())}
+            {cloud.status === "signed-in" && menu.item("Sign out", signOut)}
             <p className="header-menu-version">
               {PRODUCT_NAME} {PRODUCT_VERSION}
             </p>

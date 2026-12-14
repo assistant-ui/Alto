@@ -54,6 +54,7 @@ import { ErrorBoundary, errorText } from "../components/ErrorBoundary";
 import { StartPane } from "../start/StartPane";
 import { StorePane } from "../store/StorePane";
 import { ConfirmDialog } from "../components/HomeSheets";
+import { ForkButton } from "../components/ForkButton";
 
 /** Reads a live file, its installed app, permissions and salt in one readonly IndexedDB transaction. */
 async function readPaneRecord(id: string): Promise<{
@@ -638,6 +639,8 @@ function AppPane({ id, active, side, behind }: PaneProps) {
               Replace and erase data
             </button>
           )}
+          {/* Its publisher can't be reached to check it: the person may make the build that is here their own. */}
+          {errorCode === "publisher-unavailable" && app && <ForkButton app={app} />}
         </div>
       ) : (
         !loaded && (
@@ -663,7 +666,8 @@ function AppPane({ id, active, side, behind }: PaneProps) {
 
 /**
  * An installed app that can no longer open (error-filing.ts noLongerOpens): this copy can't be verified anymore. The
- * person can only remove it, so that's what's offered; the check's words (a re-sign hint) show only to a developer:
+ * person can remove it, or fork it (the build that is here becomes their own app, without the publisher's sign-ins:
+ * ForkButton); the check's words (a re-sign hint) show only to a developer:
  * developer mode, or an app from `appos dev`.
  */
 function NoLongerOpens({ app, detail }: { app: InstalledApp; detail: string }) {
@@ -708,6 +712,7 @@ function NoLongerOpens({ app, detail }: { app: InstalledApp; detail: string }) {
       <button className="danger" disabled={removing} aria-busy={removing} onClick={() => void ask()}>
         {removing ? `Removing ${app.name}…` : `Remove ${app.name}`}
       </button>
+      <ForkButton app={app} />
       {asking && <ConfirmDialog title={asking.title} text={asking.text} action={asking.action} onClose={() => setAsking(undefined)} onConfirm={() => void remove()} />}
     </div>
   );
@@ -784,6 +789,7 @@ function TooOld({ app, actor, detail, floor, onUpdated }: { app: InstalledApp; a
       <button disabled={state !== "update"} aria-busy={state !== "update"} onClick={() => void update()}>
         {state === "checking" ? "Checking for updates…" : state === "updating" ? `Updating ${app.name}…` : "Update"}
       </button>
+      <ForkButton app={app} />
     </div>
   );
 }

@@ -19,7 +19,8 @@
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:mail#updates",
       "type": "AppOSUpdates",
-      "serviceEndpoint": "https://appos.assistant-ui.workers.dev/apps/mail/updates.json"
+      "serviceEndpoint": "https://appos.assistant-ui.workers.dev/apps/mail/updates.json",
+      "minimumBuild": 31
     },
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:mail#sign-in",

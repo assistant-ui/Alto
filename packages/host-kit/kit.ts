@@ -84,12 +84,14 @@ export {
   DBAT_TOKEN_S,
   DBAT_TOKEN_TYPE,
   DbatRecord,
+  checkingSessions,
   closeBroker,
   mintFor,
   openBroker,
   verifyDbatToken,
   type DbatClaims,
   type DbatSql,
+  type DbatSessionStore,
   type DbatStoreLike,
   type MintResult,
   type Requester,
@@ -97,11 +99,40 @@ export {
 export { BROKER_COOKIE, REFRESH_COOKIE, dbatRoute, endBrokerCookie, isDbatPath, syncBrokerCookie, type DbatCloud, type DbatDeps, type DbatSession } from "../../workers/dashboard/dbat";
 export { appPreflight, directAppOrigin, onSandbox, withAppCors } from "../../workers/dashboard/app-direct";
 export { shellOnlyCall } from "../../workers/dashboard/src/lib/shell-calls";
+// Host-owned sign-in (workers/cloud/oauth-signin.ts; kit 23): the provider sends the code to https://<host>/dbcr/<DID>/callback,
+// and the host hands it to the file's runtime (env.appos.oauth, the runtime's __apposOAuth), as the cloud does.
+export {
+  FLOW_COOKIE,
+  OAUTH_FLOW_MS,
+  backToShell,
+  callbackPage,
+  clientFor,
+  clientInput,
+  cookieOf,
+  dbcrRoute,
+  errorCode as oauthErrorCode,
+  fileRef as oauthFileRef,
+  flowCookie,
+  keepFlow,
+  keptClient,
+  networkRefusal,
+  newNonce as oauthNonce,
+  oauthDefinition,
+  parseFileRef as parseOauthFileRef,
+  redirectUriFor,
+  shellReturn,
+  startFlow,
+  takeFlow,
+  type Flow,
+  type FlowStore,
+  type KeptClient,
+  type OAuthDefinition,
+} from "../../workers/cloud/oauth-signin";
 /** The web shim apps run on (APPOS_SANDBOXES' default): `{key}` is an app's label. */
 export const APP_SANDBOXES = ["https://{key}.apps.auiusercontent.com"] as const;
 
 /** Bumped when the kit's API or wire changes; a host may check it. */
-export const KIT_VERSION = 21;
+export const KIT_VERSION = 23;
 
 /**
  * The cloud's deploy checks, plus one of a host's own: it refuses an app whose backend may reach any public host

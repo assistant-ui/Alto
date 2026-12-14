@@ -1,4 +1,4 @@
-// The History sheet: a cloud file's version history (Home's file menu, the Files app's History…). The cloud keeps
+// The History sheet: a cloud file's version history (the Files app's History…). The cloud keeps
 // every moment of a file's data for 30 days (workers/cloud/app-data.ts); this lists the moments appOS saved (before
 // each update of the app, before each restore), takes any other by date and time, restores the file to it after a
 // yes, then offers Undo. Its data alone goes back: who it's shared with, its links and its attachments stay, and

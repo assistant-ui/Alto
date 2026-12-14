@@ -6,6 +6,7 @@
 // (appos.dbat.fetch) go only to the host its file names (fileHost), never to one the shell names.
 import { loopback, webOrigin } from "../../../workers/dashboard/src/lib/web-origin.ts";
 import { CLOUD, parseLiveWorkerId } from "../../../workers/dashboard/src/lib/live-workers/model.ts";
+import { shellOnlyCall } from "../../../workers/dashboard/src/lib/shell-calls.ts";
 
 export interface BrokerInfo {
   /** The broker's frame name in the shell. */
@@ -21,7 +22,8 @@ export interface DbatToken {
 }
 
 export class DbatError extends Error {
-  constructor(readonly code: string) {
+  readonly code: string;
+  constructor(code: string) {
     super(
       code === "login_required"
         ? "Sign in to your appOS host first."
@@ -33,6 +35,7 @@ export class DbatError extends Error {
               ? "The host's broker didn't answer."
               : `The host's broker refused: ${code}.`,
     );
+    this.code = code;
     this.name = "DbatError";
   }
 }
@@ -96,6 +99,33 @@ export function askBroker(info: BrokerInfo, proof: { did: string; chain: string 
   });
 }
 
+/**
+ * A token ask that a host wanting the person first (login_required, consent_required) doesn't end: `connect` asks the
+ * shell to connect that host ("Connect <host>"), and once it says it did, `again` asks once more. Any other refusal, a
+ * connect that didn't happen, or a second refusal is the caller's.
+ */
+export async function withConnect<T>(first: () => Promise<T>, connect: () => Promise<boolean>, again: () => Promise<T>): Promise<T> {
+  try {
+    return await first();
+  } catch (e) {
+    if (!(e instanceof DbatError) || (e.code !== "login_required" && e.code !== "consent_required") || !(await connect())) throw e;
+    return again();
+  }
+}
+
+/**
+ * appOS's controls on the backend, which only go through the shell (it answers them, or refuses them, itself): the
+ * app's files (/actors, /trash), one file's info, people, room and upgrade, and every call only the shell makes
+ * (shellOnlyCall). Everything else is the app's own data.
+ */
+export function controlCall(path: string, method: string): boolean {
+  return (
+    shellOnlyCall(path, method) ||
+    /^\/actors(?:[/?]|$)/.test(path) ||
+    /^\/actor\/[^/?]+\/_(?:info|members|profiles|upgrade|invite|join)(?:[/?]|$)/.test(path)
+  );
+}
+
 // ---- The app's own calls to its backend on the host, with its token (appos.dbat.fetch())
 
 /** Where the host serves app backends to an app's own calls (workers/dashboard/app-direct.ts). */
@@ -155,6 +185,35 @@ export interface DirectBackend {
   build(again: boolean): Promise<string | undefined>;
   version: string;
   buildNumber?: number;
+}
+
+/** The subprotocol a socket's token rides in, and the one the host answers when the app named none (routing.ts). */
+const BEARER_PROTOCOL = "appos.bearer.";
+const APP_PROTOCOL = "appos";
+/** An app's own subprotocol: a token, not the platform's. */
+const OWN_PROTOCOL = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/;
+
+/**
+ * A WebSocket to the app's backend, straight from this origin with the app's token: the token in a subprotocol
+ * (appos.bearer.<token>), the build as appos_v/appos_b/appos_h, as the shell dials the cloud. Its `protocol` reads ""
+ * when the backend chose none (the host then answers "appos").
+ */
+export async function directSocket(b: DirectBackend, path: string, protocols: readonly string[]): Promise<WebSocket> {
+  const url = backendUrlAt(b.host, path);
+  if (!url) throw new TypeError(`appos.dbat.connect takes a path like "/actor/<id>/x", not ${JSON.stringify(path)}.`);
+  const own = protocols.filter((p) => typeof p === "string" && OWN_PROTOCOL.test(p) && !p.startsWith(APP_PROTOCOL));
+  if (own.length !== protocols.length) throw new TypeError("appos.dbat.connect: subprotocols are tokens, and appos… is the platform's.");
+  const [token, hash] = await Promise.all([b.token(false), b.build(false).catch(() => undefined)]);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.searchParams.set("appos_v", encodeURIComponent(b.version));
+  if (b.buildNumber !== undefined) url.searchParams.set("appos_b", String(b.buildNumber));
+  if (hash) url.searchParams.set("appos_h", hash);
+  const ws = new WebSocket(url, [APP_PROTOCOL, `${BEARER_PROTOCOL}${token}`, ...own]);
+  ws.binaryType = "arraybuffer";
+  // The platform's subprotocol isn't the app's: it reads as none.
+  const native = Object.getOwnPropertyDescriptor(WebSocket.prototype, "protocol")?.get;
+  if (native) Object.defineProperty(ws, "protocol", { get: () => (native.call(ws) === APP_PROTOCOL ? "" : native.call(ws)) });
+  return ws;
 }
 
 /**

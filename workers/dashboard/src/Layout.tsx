@@ -84,7 +84,7 @@ export function Layout() {
     // Home's or the Files app's "Share…" (with the file's title), or an app's appos.share(id).
     const share = (e: Event) => setShare((e as CustomEvent<{ appId: string; liveWorker: string; title?: string }>).detail);
     window.addEventListener(OPEN_SHARE, share);
-    // Home's or the Files app's "History…".
+    // The Files app's "History…".
     const history = (e: Event) => setHistory((e as CustomEvent<{ appId: string; liveWorker: string; title?: string }>).detail);
     window.addEventListener(OPEN_HISTORY, history);
     return () => {

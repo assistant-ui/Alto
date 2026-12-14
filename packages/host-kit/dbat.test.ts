@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { DBAT_TABLES, DBAT_TOKEN_S, DbatRecord, mintFor, openBroker, verifyDbatToken, type DbatSql, type Requester } from "../../workers/cloud/dbat-record.ts";
+import { DBAT_TABLES, DBAT_TOKEN_S, DbatRecord, checkingSessions, closeBroker, mintFor, openBroker, verifyDbatToken, type DbatSql, type Requester } from "../../workers/cloud/dbat-record.ts";
 import { generatePlatformKey, importSigningKey, importVerifyingKey } from "../../workers/cloud/token.ts";
 
 const ISS = "https://home.example";
@@ -102,4 +102,40 @@ test("signing out ends the broker cookie and its refresh families", async () => 
   rec.close(createHash("sha256").update(broker.split(".")[4]!).digest("base64url"));
   assert.deepEqual(await mint("broker", broker), { ok: false, error: "login_required" });
   assert.deepEqual(await mint("refresh", first.refresh), { ok: false, error: "login_required" });
+});
+
+test("a sign-in that ends elsewhere (revoked, expired) ends its broker cookies and refresh families at the next mint", async () => {
+  const rec = new HostRecord(sqlite());
+  const ended = new Set<string>();
+  const store = () => checkingSessions(rec, async (sid) => !ended.has(sid));
+  const key = await generatePlatformKey();
+  const signing = await importSigningKey(key.kid, key.privateJwk);
+  const mint = (via: "broker" | "refresh", cookie: string) => mintFor(store, signing, { via, cookie, requester: APP, issuer: ISS, ownShell: false });
+  const gone = await openBroker(store, "simon", "ses_gone");
+  const kept = await openBroker(store, "simon", "ses_kept");
+  const first = await mint("broker", gone);
+  assert.ok(first.ok);
+  ended.add("ses_gone");
+  assert.deepEqual(await mint("refresh", first.refresh), { ok: false, error: "login_required" });
+  assert.deepEqual(await mint("broker", gone), { ok: false, error: "login_required" });
+  // Ended for good, even were the check to pass again; another sign-in's broker is untouched.
+  ended.delete("ses_gone");
+  assert.deepEqual(await mint("broker", gone), { ok: false, error: "login_required" });
+  assert.ok((await mint("broker", kept)).ok);
+  // A check that can't run signs nobody out.
+  const flaky = () => checkingSessions(rec, async () => { throw new Error("down"); });
+  assert.ok((await mintFor(flaky, signing, { via: "broker", cookie: kept, requester: APP, issuer: ISS, ownShell: false })).ok);
+});
+
+test("sign-out (the cloud's /api/auth/logout, endBrokerCookie) ends the sign-in's broker cookies and refresh families", async () => {
+  const rec = new HostRecord(sqlite());
+  const store = () => rec;
+  const k = await generatePlatformKey();
+  const signing = await importSigningKey(k.kid, k.privateJwk);
+  const broker = await openBroker(store, "simon", "ses_out");
+  const r = await mintFor(store, signing, { via: "broker", cookie: broker, requester: APP, issuer: ISS, ownShell: false });
+  assert.ok(r.ok);
+  await closeBroker(store, broker);
+  assert.deepEqual(await mintFor(store, signing, { via: "refresh", cookie: r.refresh, requester: APP, issuer: ISS, ownShell: false }), { ok: false, error: "login_required" });
+  assert.deepEqual(await mintFor(store, signing, { via: "broker", cookie: broker, requester: APP, issuer: ISS, ownShell: false }), { ok: false, error: "login_required" });
 });

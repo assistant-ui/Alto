@@ -113,7 +113,7 @@ What has a field of its own is declared there, as before: `appos.network`
 sharing their files), `appos.server`, `appos.connections`, `appos.storage`,
 `appos.openWeb`, `appos.mcp`, and `appos.permissions` (`clipboard-read`,
 `local-network`). What every app has needs no entry: the file it runs
-(`liveFile`, `liveText`, `moveLiveFile`), `setTitle`, `reportError`, updates, `restart`,
+(`liveFile`, `liveText`), `setTitle`, `reportError`, updates, `restart`,
 `openSettings`, `openExternal` and `embed`.
 
 A manifest without `appos.apis` is from before it: appOS leaves every API open

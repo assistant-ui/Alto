@@ -185,11 +185,20 @@ export class DbatRecord {
 
   /** Sign-out, or the sign-in gone: every broker cookie and refresh family of the sign-in the cookie `hash` was for. */
   close(hash: string): void {
-    const sql = this.sql;
-    const row = sql.exec(`SELECT sid FROM brokers WHERE hash = ?`, hash).toArray()[0];
-    if (!row) return;
-    sql.exec(`UPDATE brokers SET revoked = 1 WHERE sid = ?`, row.sid);
-    sql.exec(`UPDATE families SET revoked = 1 WHERE sid = ?`, row.sid);
+    const sid = this.sidOf("broker", hash);
+    if (sid !== null) this.endSession(sid);
+  }
+
+  /** The sign-in a broker cookie (its secret's hash) or a refresh family was made from, while the record holds it. */
+  sidOf(kind: "broker" | "family", key: string): string | null {
+    const row = this.sql.exec(kind === "broker" ? `SELECT sid FROM brokers WHERE hash = ?` : `SELECT sid FROM families WHERE id = ?`, key).toArray()[0];
+    return typeof row?.sid === "string" ? row.sid : null;
+  }
+
+  /** The sign-in `sid` ended (signed out, revoked, expired): its broker cookies and refresh families end with it. */
+  endSession(sid: string): void {
+    this.sql.exec(`UPDATE brokers SET revoked = 1 WHERE sid = ?`, sid);
+    this.sql.exec(`UPDATE families SET revoked = 1 WHERE sid = ?`, sid);
   }
 
   approve(origin: string, now = Date.now()): void {
@@ -250,6 +259,35 @@ export type DbatStoreLike = {
   useRefresh(family: string, hash: string, next: string, shell: string, ownShell: boolean): { ok: true } | { ok: false; error: MintError } | Promise<{ ok: true } | { ok: false; error: MintError }>;
   useBroker(hash: string, family: string, next: string, shell: string, ownShell: boolean): { ok: true } | { ok: false; error: MintError } | Promise<{ ok: true } | { ok: false; error: MintError }>;
 };
+
+/** A store that also says which sign-in a cookie was made from, and ends one (DbatRecord's sidOf and endSession). */
+export type DbatSessionStore = DbatStoreLike & {
+  sidOf(kind: "broker" | "family", key: string): string | null | Promise<string | null>;
+  endSession(sid: string): void | Promise<void>;
+};
+
+/**
+ * `store` with each mint checking the sign-in its cookie was made from: a host that can tell whether a sign-in is still
+ * good (`live`: not revoked, not signed out, unexpired) ends one that isn't, its broker cookies and refresh families
+ * with it, at that browser's next mint (login_required), not only at its next page load there (syncBrokerCookie).
+ * `live` throwing counts as good: a check that couldn't run doesn't sign anyone out.
+ */
+export function checkingSessions(store: DbatSessionStore, live: (sid: string) => Promise<boolean>): DbatStoreLike {
+  const signedIn = async (kind: "broker" | "family", key: string): Promise<boolean> => {
+    const sid = await store.sidOf(kind, key);
+    if (sid === null || (await live(sid).catch(() => true))) return true;
+    await store.endSession(sid);
+    return false;
+  };
+  return {
+    open: (hash, sid) => store.open(hash, sid),
+    close: (hash) => store.close(hash),
+    approve: (origin) => store.approve(origin),
+    approved: (origin) => store.approved(origin),
+    useRefresh: async (family, hash, next, shell, own) => ((await signedIn("family", family)) ? store.useRefresh(family, hash, next, shell, own) : { ok: false, error: "login_required" }),
+    useBroker: async (hash, family, next, shell, own) => ((await signedIn("broker", hash)) ? store.useBroker(hash, family, next, shell, own) : { ok: false, error: "login_required" }),
+  };
+}
 
 /** A new broker cookie's value for sign-in `sid` of `sub`, written down in their store. */
 export async function openBroker(store: (sub: string) => DbatStoreLike, sub: string, sid: string, now = Date.now()): Promise<string> {

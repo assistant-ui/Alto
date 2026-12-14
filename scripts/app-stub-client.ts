@@ -12,14 +12,17 @@ export { default } from "../packages/appos-client/src/index.ts";
 
 /**
  * Whether the app has a LiveWorker (app-stub.mjs defines it): its file is then the stub's LiveWorker, else a local one.
- * ?local=<id> opens a local file of that id instead (a file kept on the device, as CodeStorage's v1 ones), and New
- * (appos.newLiveFile()) then opens the stub's LiveWorker as the new file. appos.moveLiveFile() moves it there, but with
- * ?signedout, which keeps it on the device.
+ * ?local=<id> opens the file of that id that was made on this device (as CodeStorage's v1 ones). As the shell does
+ * signed in, it has moved to the stub's LiveWorker under its own id; ?signedout keeps it on the device. New
+ * (appos.newLiveFile()) then opens the stub's LiveWorker as the new file.
  */
 declare const __APPOS_STUB_ACTOR__: boolean;
 const localId = new URLSearchParams(location.search).get("local");
+const signedOut = new URLSearchParams(location.search).has("signedout");
 const file: LiveFile = localId
-  ? { id: localId, kind: "local", primary: true }
+  ? __APPOS_STUB_ACTOR__ && !signedOut
+    ? { id: localId, kind: "cloud", primary: true, actor: "stub" }
+    : { id: localId, kind: "local", primary: true }
   : __APPOS_STUB_ACTOR__
     ? { id: "stub", kind: "cloud", primary: true, actor: "stub" }
     : { id: "stub", kind: "local", primary: true };
@@ -45,14 +48,6 @@ appos.files.open = (async () => ({ ids: [file.actor ?? file.id] })) as typeof ap
 const role = new URLSearchParams(location.search).get("role");
 appos.liveWorkers.open = async (id) => Object.assign(new LiveWorker(id), { roles: [role === "editor" || role === "viewer" ? role : ("owner" as const)] });
 appos.markSpace = async () => 0;
-// Signed in, a local file moves to the stub's LiveWorker under its own id (appos.moveLiveFile); ?signedout keeps it here.
-const signedOut = new URLSearchParams(location.search).has("signedout");
-appos.moveLiveFile = async () => {
-  if (file.actor) return { actor: file.actor };
-  if (!__APPOS_STUB_ACTOR__ || signedOut) return null;
-  Object.assign(file, { kind: "cloud", actor: "stub" });
-  return { actor: "stub" };
-};
 if (localId && __APPOS_STUB_ACTOR__)
   appos.newLiveFile = async () => {
     location.search = "";

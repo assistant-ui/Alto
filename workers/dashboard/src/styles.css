@@ -642,7 +642,98 @@ select:disabled {
   width: 100%;
   max-width: 880px;
   margin: 0 auto;
-  padding: 40px 24px;
+  padding: 40px 24px 16px;
+  /* A column as tall as the pane at least, so the dock rests at its bottom. */
+  display: flex;
+  flex-direction: column;
+}
+
+/* Home's dock (src/pages/Dashboard.tsx): the App Store, Files, Settings and Trash, at the bottom of the pane while
+   Home scrolls behind it. Each icon's name shows above it on hover or focus. */
+.dock-area {
+  position: sticky;
+  bottom: 16px;
+  z-index: 1;
+  margin-top: auto;
+  padding-top: 32px;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.app-grid.dock {
+  --icon: 48px;
+  display: flex;
+  gap: 2px;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  backdrop-filter: blur(20px) saturate(1.5);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.12);
+  pointer-events: auto;
+}
+
+.dock li {
+  position: relative;
+}
+
+/* Trash, last, past a rule. */
+.dock li:last-child:not(:first-child) {
+  margin-left: 5px;
+  padding-left: 7px;
+  border-left: 1px solid var(--border);
+}
+
+.dock button.app-icon {
+  width: auto;
+  gap: 0;
+}
+
+.dock .app-icon:hover .icon-tile,
+.dock .app-icon:focus-visible .icon-tile {
+  transform: translateY(-4px) scale(1.1);
+}
+
+.dock .app-icon:active .icon-tile {
+  transform: scale(0.96);
+}
+
+.dock .app-label {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 14px);
+  max-width: none;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.1);
+  transform: translateX(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.dock .app-icon:hover .app-label,
+.dock .app-icon:focus-visible .app-label {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .dock .app-icon:hover .app-label {
+    opacity: 0;
+  }
+  .dock .app-icon:hover .icon-tile {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock .app-icon .icon-tile {
+    transform: none;
+  }
 }
 
 .home-empty {
@@ -790,7 +881,7 @@ select:disabled {
 
 @media (max-width: 520px) {
   .home {
-    padding: 28px 16px;
+    padding: 28px 16px 16px;
   }
   .app-grid {
     --icon: 60px;
@@ -2067,20 +2158,10 @@ button.app-icon {
 }
 
 .home-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   margin: 0 0 8px;
-}
-.home-head h2 {
-  margin: 0;
   font-size: 12px;
   font-weight: 500;
   color: var(--muted);
-}
-.home-view {
-  gap: 6px;
-  font-size: 12px;
 }
 .files {
   list-style: none;
@@ -2143,31 +2224,12 @@ button.file-row-open {
   font-size: 12px;
   color: var(--muted);
 }
-.home-head-actions {
-  display: flex;
-  gap: 4px;
-}
-.home-trash {
-  font-size: 12px;
-}
-/* A long press opens the file's menu, not the phone's own. */
+/* A row's error wraps under it. */
 .file-row {
   flex-wrap: wrap;
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
-}
-.file-row-error {
-  flex-basis: 100%;
-  margin: 0 8px 6px 52px;
-  font-size: 12px;
-}
-.file-row-more {
-  flex: none;
-  width: 28px;
-  justify-content: center;
-  padding: 0;
-  margin-right: 4px;
 }
 /* Home's apps. */
 .home-grid {
