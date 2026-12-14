@@ -19,7 +19,7 @@ import { configVersion, isUnattached } from "./runtime";
 import { Schedules } from "./schedules";
 import { storageWarning } from "./storage-warning";
 import { FacetBudget } from "./facet-budget";
-import { facetClass, facetConfig, isFacetCall, type FacetSpec } from "./app-data";
+import { copierClass, facetClass, facetConfig, isFacetCall, type FacetSpec } from "./app-data";
 import {
   DATA_SINCE,
   askedMoment,
@@ -52,7 +52,7 @@ import { drop, endable, isLongLived } from "./streams";
 import { cleanImage, cleanName } from "./token";
 import { NO_STORE, fail, json } from "./answers";
 import { forkAsk, forkCaller, forkTarget } from "./fork";
-import { COPIER, COPIER_CLASS, copyDatabase, type CopierStub } from "./fork-copy";
+import { copyDatabase, type CopierStub } from "./fork-copy";
 import { AGENT_REFUSED, HASH, LIMITS, TooBig, appHeaders, didFetcher, getPublic, jsonBody, listedKey, log, readFeed, shellOrigins, signedOut, urlKey, withoutPlatformHeaders, type Call, type Env, type Invite, type Notice, type Profile, type R2BucketLike } from "./worker";
 
 /** One LiveWorker's objects in the bucket: under a prefix only its supervisor knows how to name. */
@@ -193,6 +193,17 @@ interface Meta {
 /** A file by its app, class and key. */
 type FileName = { app: string; className: string; name: string };
 const sameFile = (a: FileName, b: FileName) => a.app === b.app && a.className === b.className && a.name === b.name;
+
+/** A copier whose calls go through `call`: a fork's runner (platformForkCopy), or the file's AppData (app-data.ts copy). */
+const copierThrough = (call: (method: keyof CopierStub, args: unknown[]) => Promise<any>): CopierStub => ({
+  schema: () => call("schema", []),
+  rows: (...args) => call("rows", args),
+  entries: (...args) => call("entries", args),
+  create: (...args) => call("create", args),
+  insert: (...args) => call("insert", args),
+  put: (...args) => call("put", args),
+  finish: (...args) => call("finish", args),
+});
 
 /** The most blob parts one _fork call copies (each a read and a write of up to 1 MB): the call after goes on. */
 const FORK_PARTS = 100;
@@ -1036,21 +1047,18 @@ export class AppRunner extends DurableObject<Env> {
   /** This file's database being read for a fork (#asCopier): the app's facet doesn't start meanwhile (#facet). */
   #copying?: Promise<unknown>;
 
-  /** This file's facet as the copier: the platform's own class over the facet's storage, with no app code and no network. */
+  /**
+   * This file's facet as the copier: the platform's own class over the facet's storage, with no app code and no
+   * network. A file whose data has an AppData runs it there (app-data.ts copy).
+   */
   #copier(): CopierStub {
-    return this.ctx.facets.get("app", async () => {
-      const worker = this.env.LOADER.get(`appos-copier:${configVersion({ COPIER })}`, async () => ({
-        compatibilityDate: COMPATIBILITY_DATE,
-        mainModule: "copier.js",
-        modules: { "copier.js": { js: COPIER } },
-        globalOutbound: null,
-      }));
-      return { class: worker.getDurableObjectClass(COPIER_CLASS) };
-    }) as unknown as CopierStub;
+    if (this.#dataHome()) return copierThrough((method, args) => this.#data().copy(method, args));
+    return this.ctx.facets.get("app", () => ({ class: copierClass(this.env) })) as unknown as CopierStub;
   }
 
   /** Ends the facet, whichever class it runs. */
-  #stopCopier() {
+  async #stopCopier() {
+    if (this.#dataHome()) return this.#data().endCopy();
     try {
       this.ctx.facets.abort("app", new Error(FACET_RESTARTED));
     } catch {
@@ -1066,12 +1074,13 @@ export class AppRunner extends DurableObject<Env> {
   async #asCopier<T>(fn: (copier: CopierStub) => Promise<T>): Promise<T> {
     while (this.#copying) await this.#copying.catch(() => {});
     const run = (async () => {
-      this.#endFacet(FACET_RESTARTED);
+      // Ended before the copier starts: in the file's AppData, a later end would end the copier instead.
+      await this.#endFacet(FACET_RESTARTED);
       this.#facetBuild = undefined;
       try {
         return await fn(this.#copier());
       } finally {
-        this.#stopCopier();
+        await this.#stopCopier();
       }
     })();
     this.#copying = run;
@@ -1115,18 +1124,11 @@ export class AppRunner extends DurableObject<Env> {
       if (no) return fail(no.code, no.message, no.status);
       to = { app, className: meta.className, name: randomId(16) };
       const target = this.#runner(to);
-      const began: boolean = await target.platformForkBegin(to, meta.owner, record, from, this.#kv.get<Ran>("ran") ?? null, (await this.#blobs()).room().bytes);
+      await this.#loadRan();
+      const began: boolean = await target.platformForkBegin(to, meta.owner, record, from, this.#ran() ?? null, (await this.#blobs()).room().bytes);
       if (!began) return fail("exists", "This live file exists already.", 409);
       try {
-        const sink: CopierStub = {
-          schema: () => target.platformForkCopy(from, "schema", []),
-          rows: (...args) => target.platformForkCopy(from, "rows", args),
-          entries: (...args) => target.platformForkCopy(from, "entries", args),
-          create: (...args) => target.platformForkCopy(from, "create", args),
-          insert: (...args) => target.platformForkCopy(from, "insert", args),
-          put: (...args) => target.platformForkCopy(from, "put", args),
-          finish: (...args) => target.platformForkCopy(from, "finish", args),
-        };
+        const sink = copierThrough((method, args) => target.platformForkCopy(from, method, args));
         const copied = await this.#asCopier((mine) => copyDatabase(mine, sink));
         log("fork-copied", { app: meta.app, to: app, class: meta.className, ...copied });
       } catch (e) {
@@ -1155,8 +1157,11 @@ export class AppRunner extends DurableObject<Env> {
     if (this.#meta()) return false;
     this.#kv.put("meta", { ...to, owner, forking: { from, started: Date.now() } } satisfies Meta);
     this.#kv.put("running", record);
+    // Its data has an AppData of its own, as every new file's has (#dataHome); its history starts once it is whole
+    // (platformForkFinish).
+    this.#kv.put(DATA_SINCE, Date.now());
     // The build its data last ran on: the fork's first call runs the app's onUpgrade from there, as an update would.
-    if (ran) this.#kv.put("ran", ran);
+    if (ran) await this.#setRan(ran);
     if (room > BLOB_LIMITS.totalBytes) {
       const blobs = await this.#blobs();
       blobs.setRoom(Math.min(room, blobs.room().most));
@@ -1180,7 +1185,7 @@ export class AppRunner extends DurableObject<Env> {
   /** The fork didn't work: nothing of it stays. */
   async platformForkAbandon(from: FileName): Promise<void> {
     if (!this.#forking(from)) return;
-    this.#stopCopier();
+    await this.#stopCopier();
     await this.platformPurge();
   }
 
@@ -1234,7 +1239,7 @@ export class AppRunner extends DurableObject<Env> {
   async platformForkFinish(from: FileName, title: string, folder: string | undefined, home: boolean): Promise<{ title: string } | { error: string; message: string; status: number } | null> {
     const meta = this.#forking(from);
     if (!meta) return null;
-    this.#stopCopier();
+    await this.#stopCopier();
     const store = this.#store(meta.app);
     if (!(await store.claimLiveWorker(meta.className, meta.name, meta.owner))) {
       await this.platformPurge();
@@ -1251,6 +1256,8 @@ export class AppRunner extends DurableObject<Env> {
     }
     const { forking: _, ...file } = meta;
     this.#kv.put("meta", file);
+    // Its history starts here: before, its data was a copy half made.
+    if (this.#dataHome()) this.#kv.put(DATA_SINCE, Date.now());
     await this.ctx.storage.deleteAlarm();
     const room = (await this.#blobs()).room().bytes;
     if (room > BLOB_LIMITS.totalBytes) await store.setStorage(meta.className, meta.name, room).catch(() => {});

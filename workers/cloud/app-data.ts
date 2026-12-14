@@ -9,8 +9,9 @@ import { sha256Hex } from "../dashboard/src/lib/swbn/digest";
 import type { Ran } from "./app-runner";
 import type { Deployed } from "./deploy";
 import { FACET_BUDGET } from "./facet-budget";
+import { COPIER, COPIER_CLASS, type CopierStub } from "./fork-copy";
 import { FACET_RESTARTED } from "./runner-reset";
-import { COMPATIBILITY_DATE, COMPATIBILITY_FLAGS, backendModules, unattached, unattachedResponse } from "./runtime";
+import { COMPATIBILITY_DATE, COMPATIBILITY_FLAGS, backendModules, configVersion, unattached, unattachedResponse } from "./runtime";
 import { LIMITS, type Env } from "./worker";
 
 /** What a file's facet runs (AppRunner #facet): its build's code, checked against its hash, its secrets and its network. */
@@ -58,6 +59,17 @@ export function facetClass(env: Env, exports: any, spec: FacetSpec): unknown {
   return worker.getDurableObjectClass(spec.className);
 }
 
+/** fork-copy.ts's copier: the platform's own class over a file's data, in the app's place, with no app code and no network. */
+export function copierClass(env: Env): unknown {
+  const worker = env.LOADER.get(`appos-copier:${configVersion({ COPIER })}`, async () => ({
+    compatibilityDate: COMPATIBILITY_DATE,
+    mainModule: "copier.js",
+    modules: { "copier.js": { js: COPIER } },
+    globalOutbound: null,
+  }));
+  return worker.getDurableObjectClass(COPIER_CLASS);
+}
+
 /**
  * The facet's supervisor-only calls AppRunner makes through call(): workers/cloud/runtime.ts wrap names each one
  * __appos*, so a new one reaches the facet with no list to keep in step. Attach has its own (attach()).
@@ -74,10 +86,12 @@ export class AppData extends DurableObject<Env> {
   #spec?: FacetSpec;
   /** A restore is scheduled: nothing reaches the facet until this object starts again with the data restored. */
   #restoring = false;
+  /** The copier runs in the app's place (copy()): the app doesn't start until endCopy(). */
+  #copying = false;
 
   #facet(): FacetStub | undefined {
     const spec = this.#spec;
-    if (!spec || this.#restoring) return undefined;
+    if (!spec || this.#restoring || this.#copying) return undefined;
     return this.ctx.facets.get("app", () => ({ class: facetClass(this.env, this.ctx.exports, spec) }));
   }
 
@@ -119,9 +133,31 @@ export class AppData extends DurableObject<Env> {
     }
   }
 
+  /**
+   * One call into fork-copy.ts's copier over this file's data (AppRunner #copier: a fork reads it, or a fork's copy is
+   * written into it). The app ends first, and doesn't start again until endCopy().
+   */
+  async copy(method: keyof CopierStub, args: unknown[]): Promise<unknown> {
+    if (this.#restoring) throw new Error(FACET_RESTARTED);
+    if (!this.#copying) {
+      this.end(FACET_RESTARTED);
+      this.#copying = true;
+    }
+    const copier = this.ctx.facets.get("app", () => ({ class: copierClass(this.env) })) as unknown as CopierStub;
+    return (copier[method] as (...a: unknown[]) => Promise<unknown>)(...args);
+  }
+
+  /** The copy is done: the copier ends, and the app starts on the next start(). */
+  endCopy(): void {
+    if (!this.#copying) return;
+    this.end(FACET_RESTARTED);
+    this.#copying = false;
+  }
+
   /** Deletes the file's data for good (AppRunner platformPurge). */
   async purge(): Promise<void> {
     this.#spec = undefined;
+    this.#copying = false;
     this.end("deleted");
     try {
       this.ctx.facets.delete("app");

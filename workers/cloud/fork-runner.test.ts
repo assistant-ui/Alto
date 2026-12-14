@@ -100,7 +100,7 @@ before(async () => {
 
   const cloud = (await build({ stdin: { contents: `export * as cloud from "./worker.ts"; export { instanceName } from "./routing.ts";`, resolveDir: "workers/cloud", loader: "ts" }, bundle: true, write: false, format: "esm", platform: "neutral", mainFields: ["module", "main"], conditions: ["workerd", "worker", "browser", "import"], external: ["cloudflare:*", "node:*"], logLevel: "error" })).outputFiles[0].text;
   // The test's own way in: the cloud's objects, called as AppEntry calls them once it has checked a token.
-  const classes = ["AppRunner", "AppStore", "KeyStore", "Inbox", "LiveFile", "FileQuota", "AiAccount", "HookRelay", "SignInRenewals", "Drive", "Directory", "OAuthClients", "Workspace", "GithubAccount", "MintStore", "DbatStore"];
+  const classes = ["AppRunner", "AppData", "AppStore", "KeyStore", "Inbox", "LiveFile", "FileQuota", "AiAccount", "HookRelay", "SignInRenewals", "Drive", "Directory", "OAuthClients", "Workspace", "GithubAccount", "MintStore", "DbatStore"];
   const entrypoints = ["Gateway", "Tail", "InstanceApi", "AppEntry", "ShellEntry"];
   const main = `import { cloud, instanceName } from "./cloud.js";
 ${[...classes, ...entrypoints].map((c) => `export const ${c} = cloud.${c};`).join("\n")}
@@ -216,6 +216,7 @@ test("_fork is owner only, from appOS's page, and copies the data and nothing el
   assert.equal((await mf.dispatchFetch(`http://cloud/files?did=${encodeURIComponent(app.did)}&user=${OWNER}`).then((r) => r.json()) as unknown[]).length, 1, "a refused fork leaves no file");
 
   // A duplicate, under the same app.
+  const beforeDup = Date.now();
   const dup = await forkWhole(file, {});
   assert.equal(dup.status, 201, JSON.stringify(dup.body));
   assert.equal(dup.body.app, app.did);
@@ -223,6 +224,10 @@ test("_fork is owner only, from appOS's page, and copies the data and nothing el
   const copy = (await call(key(dup.body.id), "/read")).body;
   assert.deepEqual(copy.notes, original.notes);
   assert.deepEqual(copy.blobs, original.blobs);
+  // Its data has a version history of its own (workers/cloud/history.ts), from when the copy was whole.
+  const history = await call(key(dup.body.id), "/", { shell: true }, { call: "_history" });
+  assert.equal(history.status, 200, JSON.stringify(history.body));
+  assert.ok(history.body.history.from >= beforeDup, JSON.stringify(history.body));
   assert.equal(copy.vault, null, "the vault is never copied");
   assert.equal(copy.owner, OWNER);
   // One member, its owner: the editor of the original isn't on the copy.
