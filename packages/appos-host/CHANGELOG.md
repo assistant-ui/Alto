@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A `did:plc` app is signed by the one Ed25519 key `<did>#appos` in its document's `verificationMethod` (plc.directory
+  writes no `assertionMethod`), as the spec says; without it the app is refused because the document has no Ed25519
+  key at `#appos`. A `did:web` still lists its keys in `assertionMethod`.
 - A copy runs no build below the `minimumBuild` its app's DID document sets on its `AppOSUpdates` entry, read from the
   publisher (never from your page): opening one below it fails with code `below-floor`, and a copy running when the
   floor rises stops until it gets a newer build.

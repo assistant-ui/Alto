@@ -22,7 +22,7 @@ import { fetchCimd } from "./src/lib/cimd";
 import { CLICK_ARMING_SCRIPT } from "./src/lib/click-arming";
 import { isChain, parseDid, provesOrigin } from "./src/lib/swbn/identity";
 import { loopback, webOrigin } from "./src/lib/web-origin";
-import { BROKER_RENEW_MS, parseBrokerCookie, parseRefreshCookie, sidTag, type MintResult, type Requester } from "../cloud/dbat";
+import { BROKER_RENEW_MS, parseBrokerCookie, parseRefreshCookie, sidTag, type MintResult, type Requester } from "../cloud/dbat-record";
 
 export const BROKER_COOKIE = "__Host-dbat_session";
 export const REFRESH_COOKIE = "__Host-dbat_refresh";
@@ -61,6 +61,8 @@ export interface DbatDeps {
   members?: string;
   /** What fetches a shell's CIMD (a test's stub). */
   fetch?: typeof fetch;
+  /** Where this host signs a person in, back to `back` (a path here) after: appOS's /api/auth/login by default. */
+  loginUrl?: (back: string) => string;
 }
 
 export const isDbatPath = (p: string) =>
@@ -380,7 +382,8 @@ async function signin(request: Request, deps: DbatDeps): Promise<Response> {
   if (refusal) return refusal;
   if (!session) {
     const here = `/dbat/signin?${new URLSearchParams({ client_id: id.href, redirect_uri: back.href })}`;
-    return new Response(null, { status: 302, headers: { location: `/api/auth/login?return=${encodeURIComponent(here)}`, ...NO_STORE } });
+    const login = deps.loginUrl ? deps.loginUrl(here) : `/api/auth/login?return=${encodeURIComponent(here)}`;
+    return new Response(null, { status: 302, headers: { location: login, ...NO_STORE } });
   }
   const cookies = [...setCookies, ...(await syncBrokerCookie(request, session, deps.cloud, deps.members))];
   const go = (to: URL) => {

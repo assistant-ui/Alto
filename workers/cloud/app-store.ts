@@ -96,7 +96,7 @@ export class AppStore extends DurableObject<Env> {
     // Who else holds a role in each LiveWorker, for appos.liveWorkers.list().
     sql.exec(`CREATE TABLE IF NOT EXISTS grants (class TEXT, name TEXT, user TEXT, role TEXT, PRIMARY KEY (class, name, user))`);
     sql.exec(`CREATE INDEX IF NOT EXISTS grants_user ON grants (user)`);
-    // Each user's home file of this app (appos-examples/gallery/docs/01-spec/01-app-files.md, "Home files").
+    // Each user's home file of this app (apps/examples/gallery/docs/01-spec/01-app-files.md, "Home files").
     sql.exec(`CREATE TABLE IF NOT EXISTS homes (owner TEXT PRIMARY KEY, class TEXT, name TEXT)`);
     // Who accepted an invite from whom (acceptInvite): what makes a later share between them instant.
     sql.exec(`CREATE TABLE IF NOT EXISTS accepted (owner TEXT, user TEXT, PRIMARY KEY (owner, user))`);
@@ -491,6 +491,31 @@ export class AppStore extends DurableObject<Env> {
     const rev = (prev?.rev ?? 0) + 1;
     kv.put("secrets", { rev, iat, sealed } satisfies StoredSecrets);
     return { rev, names: Object.keys(values) };
+  }
+
+  /**
+   * The OAuth client `owner` gave this app on this host for host-owned sign-in (oauth-signin.ts), under the config name
+   * its definition gives the client id (`name`, "GOOGLE_CLIENT_ID"): { id, secret? }, sealed as the secrets are, bound to
+   * this store, the person and the name. Undefined when none was given.
+   */
+  async oauthConfig(owner: string, name: string): Promise<{ id: string; secret?: string } | undefined> {
+    const row = this.ctx.storage.kv.get<{ iv: string; ct: string }>(this.#oauthKey(owner, name));
+    if (!row) return undefined;
+    return JSON.parse(await openKey(await keysKey(this.env.APPOS_AI_KEYS_SECRET), this.#oauthKey(owner, name), row)) as { id: string; secret?: string };
+  }
+
+  /** Keeps (or, with null, forgets) the OAuth client `owner` gives this app under `name`. */
+  async setOauthConfig(owner: string, name: string, client: { id: string; secret?: string } | null): Promise<void> {
+    const key = this.#oauthKey(owner, name);
+    if (!client) {
+      this.ctx.storage.kv.delete(key);
+      return;
+    }
+    this.ctx.storage.kv.put(key, await sealKey(await keysKey(this.env.APPOS_AI_KEYS_SECRET), key, JSON.stringify(client)));
+  }
+
+  #oauthKey(owner: string, name: string): string {
+    return `oauth-client:${this.ctx.id.toString()}\n${owner}\n${name}`;
   }
 
   /** What the secrets are bound to: this store (one per DID), so they open nowhere else. */

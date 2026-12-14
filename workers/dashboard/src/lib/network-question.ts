@@ -24,58 +24,40 @@ export const onNetworkPrompts = prompts.on;
 /** The dialog's answer; dismissed is Not now. */
 export const answerNetworkPrompt = prompts.answer;
 
-/** How long the question may have its turn without its dialog showing before the open goes on without it. */
-const SHOW_MS = 5000;
+/** How long the question waits for the prompt layer to mount before the open goes on without it. */
+const MOUNT_MS = 5000;
+
+/** How many prompt layers are mounted (PermissionPrompts, while Layout shows it). */
+let mounted = 0;
 
 /**
- * Whose turn it is among all of appOS's questions (prompt-kinds.ts, which Layout loads): the dialog shows one at a
- * time, so the network question waits behind another without its timer running. Without it (no prompt layer was
- * loaded), being first in its own queue is its turn.
+ * PermissionPrompts mounted: the dialogs can show, so the question waits its turn behind any other with no timer.
+ * Returns its unmount.
  */
-let turns: { mine: () => boolean; on: (fn: () => void) => () => void } | undefined;
-export function promptTurns(t: typeof turns): void {
-  turns = t;
+export function promptLayerMounted(): () => void {
+  mounted++;
+  return () => void mounted--;
 }
-const shown = new Set<number>();
-
-/** The dialog is on screen (PermissionPrompts' NetworkUpdateDialog). */
-export const networkPromptShown = (id: number) => void shown.add(id);
 
 let tickets = 0;
 
 /**
- * Asks; true for Allow. An app's open waits for this, so it never waits on a dialog that can't show (its code didn't
- * load, no page mounts it): its turn and not on screen within SHOW_MS, it answers no, and the app opens on the build
- * it has. Behind another question, of any kind, it waits for that one with no timer running.
+ * Asks; true for Allow. An app's open waits for this, so it never waits on a layer that can't show it (its code
+ * didn't load, no page mounts it): with no prompt layer mounted MOUNT_MS after it asks, it answers no, and the app
+ * opens on the build it has, whatever else is queued. Once a layer is mounted it waits for the person, behind any
+ * other question.
  */
 export async function askNetworkUpdate(prompt: Omit<NetworkUpdatePrompt, "id" | "answer" | "ticket">): Promise<boolean> {
   const ticket = ++tickets;
-  let id: number | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const watch = () => {
-    const now = prompts.current();
-    const myTurn = now?.ticket === ticket && !shown.has(now.id) && (!turns || turns.mine());
-    if (!myTurn) {
-      // Another question came first: its time doesn't count.
-      clearTimeout(timer);
-      timer = undefined;
-      return;
-    }
-    if (timer) return;
-    const mine = (id = now.id);
-    timer = setTimeout(() => {
-      if (!shown.has(mine)) prompts.answer(mine, false);
-    }, SHOW_MS);
-  };
-  const offs = [prompts.on(watch), turns?.on(watch)];
   const asked = prompts.ask({ ...prompt, ticket });
-  watch();
+  const timer = setTimeout(() => {
+    const mine = prompts.queued().find((p) => p.ticket === ticket);
+    if (!mounted && mine) prompts.answer(mine.id, false);
+  }, MOUNT_MS);
   try {
     const [allow] = await asked;
     return allow;
   } finally {
-    offs.forEach((off) => off?.());
     clearTimeout(timer);
-    if (id !== undefined) shown.delete(id);
   }
 }

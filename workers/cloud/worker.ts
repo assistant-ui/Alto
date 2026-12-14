@@ -745,6 +745,9 @@ export class InstanceApi extends WorkerEntrypoint<Env> {
   sealKey() {
     return this.#runner().platformSealKey();
   }
+  oauthClient(name: unknown) {
+    return this.#runner().platformOauthClient(name);
+  }
   connections(ticket: unknown, op: unknown, input: unknown) {
     return this.#runner().platformConnections(ticket, op, input);
   }
@@ -789,6 +792,8 @@ export interface Call {
    * which the shell strips of x-appos-* headers: only these change who a file is shared with or join a link.
    */
   shell?: true;
+  /** The app's own call from its origin, with its DBAT token (AppEntry): it never passed through a shell. */
+  direct?: true;
   /** A request from the open web: no user, no token (AppEntry #atAddress). */
   open?: true;
   /**

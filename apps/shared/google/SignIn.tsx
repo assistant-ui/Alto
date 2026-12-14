@@ -1,11 +1,9 @@
-// Signing in to Google from an app's page, the one way for every app that reads Google (Mail, Calendar): through the
-// app's own appOS Relay (appos.relay), with the publisher's Google client or the person's own, as its LiveWorker's
-// shared Google account (account.ts: googleStatus, googleClient, googleStart, googleFinish, googleDisconnect) makes it.
-// The page never sees a token.
-import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
+// Signing in to Google from an app's page, the one way for every app that reads Google (Mail, Calendar): the host's
+// sign-in (liveWorker.oauth(client), with the app's client definition from clients.ts). The page never sees a code or a
+// token: Google sends the code to the host, which hands it to the app's file, which redeems it and keeps the tokens.
+import { CloudError, type LiveWorker, type OAuthClient, type OAuthState } from "@assistant-ui/appos";
 import { Button, Input } from "appos-ui";
-import { useEffect, useRef, useState } from "react";
-import type { GoogleStatus } from "./account";
+import { useCallback, useEffect, useState } from "react";
 
 /** How the app says what it reads. */
 export interface GoogleWords {
@@ -23,231 +21,95 @@ export interface GoogleWords {
 
 const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
 
-/**
- * Set while the tab is away at the relay: back here, the claim frame shows even if the shell dropped `dbcr=ok`. It holds
- * when the tab left, and counts for 10 minutes, the relay's own limit for a sign-in: one abandoned at Google is over.
- */
-const AWAY = "google:signin-relay";
-const AWAY_MS = 10 * 60_000;
-const awayNow = () => {
-  const at = Number(stored.get());
-  return Number.isFinite(at) && at > 0 && Date.now() - at <= AWAY_MS;
-};
-const stored = {
-  get: () => {
-    try {
-      return localStorage.getItem(AWAY);
-    } catch {
-      return null;
-    }
-  },
-  set: (v: string | null) => {
-    try {
-      if (v === null) localStorage.removeItem(AWAY);
-      else localStorage.setItem(AWAY, v);
-    } catch {
-      // Without storage the return is told only by `dbcr` in the address.
-    }
-  },
+const LAST_TRY: Record<string, (w: GoogleWords) => string> = {
+  denied: () => "Google sign-in was cancelled.",
+  scope: (w) => `Google didn't give access to ${w.service}: sign in again and leave its box ticked on Google's consent screen.`,
+  failed: () => "Google sign-in didn't finish. Try again.",
 };
 
-/** How the relay sent the tab back, by the shell (dbcr=ok or dbcr_error in this page's address), read once. */
-const returned = appos.relay.returned();
-const returnedError = returned && "error" in returned ? returned.error : undefined;
-
 /**
- * Sign in with Google through the app's DBCR relay (appos.relay), the one way, for the publisher's client and the person's own:
- *   1. The file makes the sign-in (googleStart: its PKCE secret and claim state stay there) before the tap, so the tap
- *      goes straight to appOS, which names the relay and takes the tab there. One Continue there, then Google.
- *   2. Google comes back to the relay, which keeps the code in its own cookie and sends the tab back here, by appOS,
- *      saying only whether it worked.
- *   3. This page frames the relay's claim page. Its Complete sign-in asks for storage access and hands the code to this
- *      origin only, with the file's state; the file redeems it (googleFinish) with its secret.
+ * The app's Google sign-in: where it stands (worker.oauth(client)) and the one next step. `account`: who is signed in,
+ * as the app's backend says. `onChange` after a step that changes it; `onSignedOut` forgets what the page kept.
  */
-function GoogleSignIn({ worker, relay, onChange }: { worker: LiveWorker; relay: string; onChange: () => void }) {
-  const [round, setRound] = useState(0);
-  const [claiming, setClaiming] = useState(() => (returned ? !returnedError : awayNow()));
-  const [note, setNote] = useState(() =>
-    returnedError === "access_denied" ? "Google sign-in was cancelled." : returnedError === "expired" ? "That sign-in ran out. Try again." : returnedError ? "Google sign-in didn't finish. Try again." : undefined,
-  );
-  useEffect(() => {
-    // A failed return, or a flag past its time, is over: nothing is held, so nothing to claim.
-    if (returnedError || !awayNow()) stored.set(null);
-  }, []);
-  const again = () => {
-    stored.set(null);
-    setClaiming(false);
-    setNote(undefined);
-    setRound((r) => r + 1);
-  };
-  return claiming ? (
-    <ClaimFrame key={round} worker={worker} relay={relay} onChange={onChange} onAgain={again} />
-  ) : (
-    <RelayStart key={round} worker={worker} relay={relay} note={note} />
-  );
-}
-
-type Start = { relay: string; authorize: string; claimState: string };
-
-function RelayStart({ worker, relay, note: initial }: { worker: LiveWorker; relay: string; note?: string }) {
-  const [start, setStart] = useState<Start>();
-  const [note, setNote] = useState(initial);
-  useEffect(() => {
-    let live = true;
-    worker.call<Start>("googleStart", relay).then(
-      (s) => live && setStart(s),
-      (e) => live && setNote(errorText(e)),
-    );
-    return () => {
-      live = false;
-    };
-  }, [worker, relay]);
-  return (
-    <div className="flex flex-col gap-2 pt-2">
-      <Button
-        variant="secondary"
-        className="self-start"
-        disabled={!start}
-        onClick={() => {
-          if (!start) return;
-          stored.set(String(Date.now()));
-          appos.relay.start(start.relay, { authorize: start.authorize, claimState: start.claimState }).catch((e) => {
-            stored.set(null);
-            setNote(e instanceof CloudError && e.code === "declined" ? undefined : errorText(e));
-          });
-        }}
-      >
-        Sign in with Google
-      </Button>
-      {note && <p className="text-meta text-muted-foreground">{note}</p>}
-    </div>
-  );
-}
-
-function ClaimFrame({ worker, relay, onChange, onAgain }: { worker: LiveWorker; relay: string; onChange: () => void; onAgain: () => void }) {
-  const frame = useRef<HTMLIFrameElement>(null);
-  const [note, setNote] = useState<string>();
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let live = true;
-    const fail = (text: string) => {
-      stored.set(null);
-      if (!live) return;
-      setNote(text);
-      setFailed(true);
-    };
-    appos.relay.claim(relay, frame.current!).then(
-      async ({ claim_state, authorize_hash, result }) => {
-        if (live) setNote("Signing in…");
-        try {
-          await worker.call("googleFinish", { code: result.code, state: claim_state, authorize_hash });
-          stored.set(null);
-          onChange();
-        } catch (e) {
-          fail(errorText(e));
-        }
-      },
-      (e) => fail(e instanceof CloudError && e.code === "none" ? "No sign-in was waiting: start again." : e instanceof CloudError && e.code === "wrong_origin" ? "That sign-in was for another app." : errorText(e)),
-    );
-    return () => {
-      live = false;
-    };
-  }, [worker, relay, onChange]);
-  return (
-    <div className="flex flex-col gap-2 pt-2">
-      <iframe ref={frame} title="Complete sign-in" className="block h-12 w-full border-0" />
-      {note && <p className={`text-meta ${failed ? "text-destructive" : "text-muted-foreground"}`}>{note}</p>}
-      <Button variant={failed ? "secondary" : "ghost"} size="sm" className="self-start" onClick={onAgain}>
-        Start over
-      </Button>
-    </div>
-  );
-}
-
-/**
- * The app's Google account: signed in (with Disconnect), or the way to sign in, through the publisher's client or one of
- * the person's own. `onDisconnected` forgets what the page kept of the account.
- */
-export function GoogleSetup({ worker, google, words, onChange, onDisconnected }: { worker: LiveWorker; google?: GoogleStatus; words: GoogleWords; onChange: () => void; onDisconnected?: () => unknown }) {
+export function GoogleSetup({ worker, client, account, words, onChange, onSignedOut }: { worker: LiveWorker; client: OAuthClient; account?: string; words: GoogleWords; onChange: () => void; onSignedOut?: () => unknown }) {
   const { app, service, api, scope, yours } = words;
+  const [state, setState] = useState<OAuthState>();
+  const [problem, setProblem] = useState<string>();
   const [id, setId] = useState("");
   const [secret, setSecret] = useState("");
-  const [problem, setProblem] = useState<string>();
-  const run = (work: () => Promise<unknown>) =>
+  const load = useCallback(() => {
+    worker.oauth(client).then(setState, (e) => setProblem(errorText(e)));
+  }, [worker, client]);
+  useEffect(load, [load]);
+  const step = (work: () => Promise<OAuthState | void>, after?: () => unknown) =>
     void work().then(
-      () => setProblem(undefined),
-      (e) => setProblem(errorText(e)),
+      async (next) => {
+        setProblem(undefined);
+        if (next) setState(next);
+        await after?.();
+        onChange();
+      },
+      (e) => (e instanceof CloudError && e.code === "declined" ? undefined : setProblem(errorText(e))),
     );
-  // The app's own relay, named from its DID: where the person's own client (or a publisher's that registered no other) signs in.
-  const [ownRelay, setOwnRelay] = useState<string>();
-  useEffect(() => {
-    let live = true;
-    appos.relay.url().then(
-      (u) => live && setOwnRelay(u),
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-  }, []);
-  const relay = google?.relay ?? ownRelay;
-  const redirectUri = google?.redirectUri ?? (ownRelay && `${ownRelay}/callback`);
 
-  if (google?.noVault) return <p className="py-3">This host can't seal secrets for {app} (no vault key from its publisher, and no sealing key from the host), so it can't keep a Google sign-in here.</p>;
-  const publisher = !!google?.client?.publisher;
-  if (google?.account)
+  if (!state) return <p className="py-3 text-muted-foreground">{problem ?? "Opening…"}</p>;
+  if (state.status === "signed-in")
     return (
       <div className="flex items-center gap-2 py-3">
         <p className="flex-1">
-          Reading {google.account} ({service}, read-only){publisher ? "" : ", with your own OAuth client"}.
+          Reading {account ?? "your account"} ({service}, read-only).
         </p>
-        <Button variant="ghost" size="sm" onClick={() => run(() => worker.call("googleDisconnect").then(() => onDisconnected?.()).then(onChange))}>
+        <Button variant="ghost" size="sm" onClick={() => step(() => state.signOut(), onSignedOut)}>
           Disconnect
         </Button>
+        {problem && <p className="text-meta text-destructive">{problem}</p>}
       </div>
     );
+  if (state.status === "needs-client")
+    return (
+      <section className="space-y-2 py-3">
+        <h3 className="font-medium">Your own Google OAuth client</h3>
+        <p className="text-meta text-muted-foreground">
+          {app} reads {service} with an OAuth client from your own Google Cloud project, so {yours} goes from Google to this file and nowhere else. In Google Cloud: turn on the {api}, set up the consent screen (External,
+          Testing, yourself as a test user), then Credentials → Create OAuth client ID → Web application, with this authorized redirect URI: <code className="break-all">{state.redirectUri}</code>. {app} asks only for {scope}. This
+          appOS keeps the client for {app}, sealed, and never shows it again.
+        </p>
+        <form
+          className="flex flex-col gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            step(() => state.setClient({ id: id.trim(), secret: secret.trim() }));
+          }}
+        >
+          <Input aria-label="Client ID" placeholder="Client ID" value={id} onChange={(e) => setId(e.target.value)} />
+          <Input aria-label="Client secret" placeholder="Client secret" type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />
+          <Button type="submit" variant="secondary" disabled={!id.trim() || !secret.trim()}>
+            Save client
+          </Button>
+        </form>
+        {problem && <p className="text-meta text-destructive">{problem}</p>}
+      </section>
+    );
+  const forget = state.forgetClient;
   return (
-    <div className="space-y-4 py-3">
-      {!publisher && (
-        <section>
-          <h3 className="font-medium">1. Your own Google OAuth client</h3>
-          <p className="text-meta text-muted-foreground">
-            {app} reads {service} with an OAuth client from your own Google Cloud project, so {yours} goes from Google to this file and nowhere else. In Google Cloud: turn on the {api}, set up the consent screen
-            (External, Testing, yourself as a test user), then Credentials → Create OAuth client ID → Web application, with this authorized redirect URI: <code className="break-all">{redirectUri ?? `(this copy of ${app} isn't on an origin appOS vouches for)`}</code>. {app} asks only for {scope}. The secret is kept sealed in this file.
-          </p>
-          {google?.client ? (
-            <p className="pt-2 text-meta">
-              Client {google.client.id.slice(0, 18)}… is set.{" "}
-              <button type="button" className="underline underline-offset-2" onClick={() => run(() => worker.call("googleDisconnect").then(onChange))}>
-                Use another
-              </button>
-            </p>
-          ) : (
-            <form
-              className="flex flex-col gap-2 pt-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                run(() => worker.call("googleClient", id, secret).then(onChange));
-              }}
-            >
-              <Input aria-label="Client ID" placeholder="Client ID (…apps.googleusercontent.com)" value={id} onChange={(e) => setId(e.target.value)} />
-              <Input aria-label="Client secret" placeholder="Client secret" type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />
-              <Button type="submit" variant="secondary" disabled={!id.trim() || !secret.trim()}>
-                Save client
-              </Button>
-            </form>
-          )}
-        </section>
-      )}
-      {google?.client && relay && (
-        <section>
-          <h3 className="font-medium">{publisher ? "Sign in to Google" : "2. Sign in to Google"}</h3>
-          <p className="text-meta text-muted-foreground">{app} asks only to read {yours}. This tab goes to {app}'s relay and Google, and comes back here; then one tap finishes it.</p>
-          <GoogleSignIn worker={worker} relay={relay} onChange={onChange} />
-        </section>
+    <section className="flex flex-col gap-2 py-3">
+      <h3 className="font-medium">Sign in to Google</h3>
+      <p className="text-meta text-muted-foreground">
+        {app} asks only to read {yours}. This tab goes to Google and comes back here.
+      </p>
+      <Button variant="secondary" className="self-start" onClick={() => step(() => state.signIn())}>
+        Sign in with Google
+      </Button>
+      {state.error && <p className="text-meta text-muted-foreground">{LAST_TRY[state.error]?.(words) ?? LAST_TRY.failed!(words)}</p>}
+      {forget && (
+        <p className="text-meta">
+          With your own OAuth client.{" "}
+          <button type="button" className="underline underline-offset-2" onClick={() => step(() => forget())}>
+            Use another
+          </button>
+        </p>
       )}
       {problem && <p className="text-meta text-destructive">{problem}</p>}
-    </div>
+    </section>
   );
 }
-

@@ -12,10 +12,12 @@
 //                               names; %XX in paths uppercase and only where
 //                               needed; no query or fragment.
 //   did:plc:<24 base32>         keys from https://plc.directory/<did>.
-//   The keys allowed to sign are the Ed25519 keys in the DID
+//   The keys allowed to sign a did:web are the Ed25519 keys in the DID
 //   document's assertionMethod: embedded, or a "<did>#fragment" into this
 //   same document's verificationMethod, with controller === the DID. Nothing
-//   is fetched to dereference a key.
+//   is fetched to dereference a key. plc.directory writes no assertionMethod:
+//   a did:plc's one key is the Ed25519 "<did>#appos" in verificationMethod,
+//   with controller === the DID (only rotation keys can change it).
 //
 // Origin labels (the first DNS label of the sandbox origin, AUI-856)
 //   An app runs on labelIn(id, parent): lowercase base32 (RFC 4648, no
@@ -222,11 +224,11 @@ export async function relayLabel(id: string): Promise<string> {
 export const RELAY_SUFFIX = "relay.auiusercontent.com";
 
 /** The type of the DID document's service entry that lists an app's sign-in providers (relayServiceOf). */
-export const RELAY_SERVICE_TYPE = "AppOSRelay";
+export const SIGN_IN_SERVICE_TYPE = "AppOSSignIn";
 
 /**
- * The sign-in providers an app's DID document lists in its service entry `{ "type": "AppOSRelay", "serviceEndpoint":
- * ["https://<provider origin>", …] }` (RELAY_SERVICE_TYPE): the origins its relay takes `authorize` on (workers/relay).
+ * The sign-in providers an app's DID document lists in its service entry `{ "type": "AppOSSignIn", "serviceEndpoint":
+ * ["https://<provider origin>", …] }` (SIGN_IN_SERVICE_TYPE): the origins its relay takes `authorize` on (workers/relay).
  * Bare https origins only.
  */
 export function relayProviders(serviceEndpoint: unknown): string[] {
@@ -237,16 +239,27 @@ export function relayProviders(serviceEndpoint: unknown): string[] {
   });
 }
 
-/** The RELAY_SERVICE_TYPE service entry of `did`'s own DID document, or undefined. */
+/** The SIGN_IN_SERVICE_TYPE service entry of `did`'s own DID document, or undefined. */
 export function relayServiceOf(doc: unknown, did?: string): { serviceEndpoint?: unknown } | undefined {
   const d = doc as { id?: unknown; service?: unknown } | null;
   if (!d || typeof d !== "object" || (did !== undefined && d.id !== did) || !Array.isArray(d.service)) return undefined;
   for (const e of d.service as { type?: unknown; serviceEndpoint?: unknown }[]) {
     const types = Array.isArray(e?.type) ? e.type : [e?.type];
-    if (types.includes(RELAY_SERVICE_TYPE)) return e;
+    if (types.includes(SIGN_IN_SERVICE_TYPE)) return e;
   }
   return undefined;
 }
+
+/** The sign-in providers `did`'s own document lists in its SIGN_IN_SERVICE_TYPE entry; [] for none, or another DID's document. */
+export function signInProviders(doc: unknown, did: string): string[] {
+  return relayProviders(relayServiceOf(doc, did)?.serviceEndpoint);
+}
+
+/**
+ * Whether an app's relay may send the person to `authorize`, the app's document listing `providers` (signInProviders).
+ * Fails closed: an app whose document lists none (no entry, a misnamed one, a did:key) signs in with no provider.
+ */
+export const signInAllowed = (providers: readonly string[], authorize: URL): boolean => providers.includes(authorize.origin);
 
 /** What an app on a salted origin shows to prove which app it is. */
 export interface OriginProof {
@@ -306,20 +319,28 @@ export function isPlatformHost(host: string): boolean {
 // --- DID documents
 
 /**
- * The keys a DID document lets sign bundles: Ed25519 keys in
+ * The keys a DID document lets sign bundles. A did:web's: Ed25519 keys in
  * assertionMethod, each embedded or a "<did>#fragment" reference into this
  * document's verificationMethod, with controller === the DID. Keys
  * elsewhere (authentication, other documents) don't count. Other key types (P-256,
- * the secp256k1 atproto key of most did:plc accounts) are skipped.
+ * secp256k1) are skipped. A did:plc's (plc.directory writes no assertionMethod):
+ * the one Ed25519 verificationMethod "<did>#appos" with controller === the DID;
+ * every other key, the secp256k1 atproto key among them, is skipped.
  */
 export function keysFromDidDocument(doc: unknown, did: string): string[] {
   type Method = { id?: unknown; controller?: unknown; publicKeyMultibase?: unknown; publicKeyJwk?: unknown };
   const d = doc as { id?: unknown; verificationMethod?: unknown; assertionMethod?: unknown } | null;
-  if (!d || typeof d !== "object" || d.id !== did || !Array.isArray(d.assertionMethod)) return [];
-  const local = new Map<string, Method>();
-  for (const m of Array.isArray(d.verificationMethod) ? (d.verificationMethod as Method[]) : []) {
-    if (m && typeof m === "object" && typeof m.id === "string") local.set(m.id, m);
+  if (!d || typeof d !== "object" || d.id !== did) return [];
+  const methods = Array.isArray(d.verificationMethod) ? (d.verificationMethod as Method[]).filter((m) => m && typeof m === "object") : [];
+  const keyOf = (m: Method) => parseMultikey(m.publicKeyMultibase) ?? parseJwk(m.publicKeyJwk);
+  if (PLC.test(did)) {
+    const appos = methods.filter((m) => m.id === `${did}#appos`);
+    const key = appos.length === 1 && appos[0].controller === did ? keyOf(appos[0]) : undefined;
+    return key?.type === "ed25519" ? [formatKey(key)] : [];
   }
+  if (!Array.isArray(d.assertionMethod)) return [];
+  const local = new Map<string, Method>();
+  for (const m of methods) if (typeof m.id === "string") local.set(m.id, m);
   const keys: string[] = [];
   for (const entry of d.assertionMethod as unknown[]) {
     const m =
@@ -330,7 +351,7 @@ export function keysFromDidDocument(doc: unknown, did: string): string[] {
         : (entry as Method | null);
     if (!m || typeof m !== "object" || m.controller !== did) continue;
     if (typeof m.id !== "string" || !m.id.startsWith(`${did}#`)) continue;
-    const key = parseMultikey(m.publicKeyMultibase) ?? parseJwk(m.publicKeyJwk);
+    const key = keyOf(m);
     if (key) keys.push(formatKey(key));
   }
   return [...new Set(keys)].slice(0, 16);
@@ -543,7 +564,9 @@ export async function checkIdentity(
       did.method === "key"
         ? `This bundle is not signed by the key its DID (${id}) names.`
         : keys.length === 0
-          ? `${id} lists no Ed25519 keys${did.method === "web" ? ` in ${did.url}` : ""}, so nothing may sign it.`
+          ? did.method === "plc"
+            ? `${id}'s document (${did.url}) has no Ed25519 key at #appos, so nothing may sign it.`
+            : `${id} lists no Ed25519 keys in ${did.url}, so nothing may sign it.`
           : `${id} does not list the key that signed this bundle (${signers.join(", ")}).`,
     );
   }

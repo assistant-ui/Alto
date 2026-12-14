@@ -1,52 +1,28 @@
 // node --test apps/shared/google/vault.test.ts
-// Mail and Calendar keep a person's own Google client (BYOC) on a host where the publisher set no vault key, with the
-// host's sealing key (env.appos.sealKey()); what a file sealed keeps opening when the publisher's key comes or goes.
+// Mail keeps what it read sealed, with the publisher's vault key or else the host's sealing key (env.appos.sealKey());
+// what a file sealed keeps opening when the publisher's key comes or goes.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { GoogleAccount, type GoogleApp } from "./account.ts";
 import { Vault } from "./vault.ts";
 
-const GMAIL: GoogleApp = {
-  app: "Mail",
-  service: "Gmail",
-  scope: "https://www.googleapis.com/auth/gmail.readonly",
-  api: "https://gmail.googleapis.com/gmail/v1/users/me",
-  vaultKey: "MAIL_VAULT_KEY",
-  whoami: { path: "/profile", field: "emailAddress" },
-  notFound: "No such message.",
-};
 const FILE = "Mail:home:u1";
 const SALT = "appos-mail-vault-v1";
-const CLIENT_ID = "1234567890-abcdefghijklmnop.apps.googleusercontent.com";
 const hostKey = "h".repeat(43);
 const publisherKey = "p".repeat(48);
 const host = { sealKey: async () => hostKey };
 
-const memoryStore = () => {
-  const rows = new Map<string, string>();
-  return { rows, get: (n: string) => rows.get(n), set: (n: string, v: string) => void rows.set(n, v), delete: (n: string) => void rows.delete(n) };
-};
-
-test("Mail keeps a BYO client on a host with no MAIL_VAULT_KEY", async () => {
-  const store = memoryStore();
+test("a file's vault opens only in that file, after a restart too", async () => {
   const vault = await Vault.forApp(undefined, host, FILE, SALT);
   assert.ok(vault, "the host's sealing key gives a vault");
-  await new GoogleAccount(GMAIL, store, vault).setClient(CLIENT_ID, "GOCSPX-secret-value");
-  assert.ok(!store.rows.get("client")!.includes("GOCSPX"), "the secret is sealed at rest");
-  // A restart: a new vault from the same host key opens it.
-  const again = new GoogleAccount(GMAIL, store, await Vault.forApp(undefined, host, FILE, SALT));
-  assert.deepEqual(await again.status(), { client: { id: CLIENT_ID } });
-  // Another file's vault doesn't.
-  const other = new GoogleAccount(GMAIL, store, await Vault.forApp(undefined, host, "Mail:home:u2", SALT));
-  assert.deepEqual(await other.status(), {});
+  const sealed = await vault.seal("kept:list", "the inbox");
+  assert.ok(!sealed.includes("the inbox"), "sealed at rest");
+  assert.equal(await (await Vault.forApp(undefined, host, FILE, SALT))!.open("kept:list", sealed), "the inbox");
+  assert.equal(await (await Vault.forApp(undefined, host, "Mail:home:u2", SALT))!.open("kept:list", sealed), undefined);
 });
 
-test("no publisher key and no host key: no vault, and Mail says so", async () => {
+test("no publisher key and no host key: no vault", async () => {
   assert.equal(await Vault.forApp(undefined, {}, FILE, SALT), undefined);
   assert.equal(await Vault.forApp(undefined, { sealKey: async () => undefined }, FILE, SALT), undefined);
-  const account = new GoogleAccount(GMAIL, memoryStore(), undefined);
-  assert.deepEqual(await account.status(), { noVault: true });
-  await assert.rejects(account.setClient(CLIENT_ID, "GOCSPX-secret-value"), { code: "no-vault" });
 });
 
 test("the publisher's key seals when set; what either key sealed keeps opening", async () => {

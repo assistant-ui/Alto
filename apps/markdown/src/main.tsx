@@ -1,19 +1,19 @@
-// Markdown on appOS: each file is one document. View renders it; Edit is
-// a plain text box that saves as you type. The first H1 names the file on
+// Markdown on appOS: each file is one document, kept in its LiveWorker on the person's host (backend/index.ts), or on this
+// device while signed out (store.ts). View renders it; Edit is a plain text box that saves as you type. The first H1 names the file on
 // Home and in Recent. New makes another file; Import and drop fill an empty
 // document, or open the text as a new one. Copy link moves the document to
 // the appOS cloud as a live file (no account; the link is the key) and copies
 // its short link: anyone who opens it sees the document and edits it live.
 // Drawn with appos-ui, as nomOS and the Board are.
 import "./styles.css";
-import { appos, type LiveText } from "@assistant-ui/appos";
+import { appos, type LiveText, type LiveWorker } from "@assistant-ui/appos";
 import { copyText, Button } from "appos-ui";
 import { beginAt, findAgain } from "appos-ui/find-again";
 import { useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { decodeDoc } from "./link";
 import { render, titleOf } from "./render";
-import { channel, currentFileId, loadDoc, saveDoc } from "./store";
+import { channel, currentFile, deleteDoc, loadDoc, saveDoc } from "./store";
 
 const SAVE_MS = 400;
 /** A save this device refused (no space left, say) is tried again this much later, or at once by Save. */
@@ -30,6 +30,10 @@ let statusTimer: ReturnType<typeof setTimeout> | undefined;
 let lastTitle: string | undefined;
 /** The cloud copy, once this document is a live file. */
 let live: LiveText | undefined;
+/** The file's LiveWorker, when the file is on a host: it holds the text, and this device keeps none. */
+let worker: LiveWorker | undefined;
+/** The LiveWorker's revision of the text this page last read or wrote. */
+let rev = 0;
 /** The text box, while editing. */
 let editor: HTMLTextAreaElement | null = null;
 let picker: HTMLInputElement | null = null;
@@ -136,25 +140,34 @@ function setEditing(on: boolean) {
   redraw();
 }
 
-async function flush() {
-  if (!saveTimer) return;
+/** Saves what is waiting to be saved; `now`: saves the text whether or not a save waits. */
+async function flush(now = false) {
+  if (!saveTimer && !now) return;
   clearTimeout(saveTimer);
   saveTimer = undefined;
   let stored = true;
-  await saveDoc(id, text).catch(() => (stored = false));
+  if (worker) {
+    await worker.call<{ rev: number }>("write", text).then(
+      (r) => {
+        rev = r.rev;
+        channel.postMessage({ type: "saved", id });
+      },
+      () => (stored = false),
+    );
+  } else await saveDoc(id, text).catch(() => (stored = false));
   live?.save(text);
   nameFile();
   if (stored) return say("Saved");
   // Still to be saved: it says so until a save goes through, and Save (or the next try) writes it again.
   saveTimer ??= setTimeout(() => void flush(), RETRY_MS);
-  say("Couldn't save on this device. Trying again…", 0);
+  say(worker ? "Couldn't save. Trying again…" : "Couldn't save on this device. Trying again…", 0);
 }
 
 /** Someone else changed the live file: show their text, unless we're mid-edit (ours wins then). */
 function applyRemote(incoming: string) {
   if (saveTimer || incoming === text) return;
   text = incoming;
-  void saveDoc(id, text);
+  if (!worker) void saveDoc(id, text);
   nameFile();
   if (editing && editor) showInEditor(editor, true);
   redraw();
@@ -194,7 +207,8 @@ async function place(incoming: string) {
   );
   if (read && known && !text.trim()) {
     text = incoming;
-    await saveDoc(id, text);
+    if (worker) await flush(true);
+    else await saveDoc(id, text);
     live?.save(text);
     nameFile();
     setEditing(false);
@@ -202,6 +216,7 @@ async function place(incoming: string) {
   }
   try {
     const made = await appos.newLiveFile();
+    // The new file takes it from here: on a host, it moves into the file (moveIn).
     if (made) await saveDoc(made.id, incoming);
   } catch {
     say("Open Markdown from appOS to make new documents.");
@@ -223,6 +238,8 @@ async function newDocument() {
 
 async function copyLink() {
   await flush();
+  // A file on a host is shared in appOS's Share sheet: its people, their roles and its links.
+  if (worker) return appos.share(worker.id).catch((e: unknown) => say(e instanceof Error && e.message ? e.message : "Couldn't share this document.", 4000));
   if (!text.trim()) return say("Nothing to share yet.");
   let url: string;
   try {
@@ -271,6 +288,8 @@ channel.addEventListener("message", (e: MessageEvent<{ type: string; id: string 
   if (e.data?.type !== "saved" || e.data.id !== id || saveTimer) return;
   // A live file hears changes from the cloud instead.
   if (live) return;
+  // A file on a host: its text there (another window saved it), or this device's record for it (Import made it).
+  if (worker) return void refresh().then(moveIn);
   const before = text;
   void loadDoc(id).then((rec) => {
     // Typing while it was read is newer than what it read.
@@ -292,11 +311,60 @@ async function join() {
   await adopt(file);
 }
 
+/** The text on the file's host, when it changed there since this page read it (another window, another device). */
+async function refresh() {
+  if (!worker || saveTimer) return;
+  const doc = await worker.call<{ text: string; rev: number }>("read").catch(() => undefined);
+  if (!doc || doc.rev === rev || saveTimer) return;
+  rev = doc.rev;
+  applyRemote(doc.text);
+}
+
+/**
+ * What this device kept for the file (made before it moved to a host, or by Import in another window) goes into it while
+ * the file is still empty, then leaves here. A file that has text of its own keeps it, and this device's copy stays.
+ */
+async function moveIn() {
+  if (!worker) return;
+  const rec = await loadDoc(id).catch(() => undefined);
+  if (!rec) return;
+  if (rev === 0 && !text && rec.text) {
+    const r = await worker.call<{ rev: number }>("write", rec.text);
+    rev = r.rev;
+    applyRemote(rec.text);
+    setEditing(false);
+  }
+  if (rec.text === text) await deleteDoc(id);
+}
+
+/** A file on a host: its text is the LiveWorker's. */
+async function startOnHost(actor: string) {
+  worker = await appos.liveWorkers.open(actor);
+  const doc = await worker.call<{ text: string; rev: number }>("read");
+  rev = doc.rev;
+  text = doc.text;
+  await moveIn().catch((e: unknown) => console.error("[markdown] couldn't move this device's copy into the file; it stays here:", e));
+  // Changed on another device while this one looked away.
+  addEventListener("focus", () => void refresh());
+  document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && void refresh());
+}
+
 async function start() {
-  id = await currentFileId();
-  const rec = await loadDoc(id);
+  const here = await currentFile();
+  id = here.id;
   // A live file: the cloud's copy wins; this device's copy shows meanwhile.
   const file = await appos.liveText().catch(() => undefined);
+  // Any other file is on a host, or moves to the person's host as soon as one takes it (signed in): this origin's
+  // storage is only a cache. Signed out, it stays here.
+  const actor = file ? undefined : (here.actor ?? (here.kind === "local" ? (await appos.moveLiveFile().catch(() => null))?.actor : undefined));
+  if (actor) {
+    await startOnHost(actor);
+    nameFile();
+    started = true;
+    setEditing(!text.trim());
+    return;
+  }
+  const rec = await loadDoc(id);
   if (file) {
     attach(file);
     if (rec) text = rec.text;

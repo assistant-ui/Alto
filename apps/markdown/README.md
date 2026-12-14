@@ -2,9 +2,14 @@
 
 `apps/markdown` (did:web:appos.assistant-ui.workers.dev:apps:markdown, DID
 document `workers/dashboard/public/apps/markdown/did.json`) is a Markdown viewer and editor:
-each file is one document, kept in the app origin's IndexedDB under the
-live file id, titled by its first H1. New makes a file; Import or a dropped .md
-fills an empty one, else opens as a new file; Copy link moves the document
+each file is one document, titled by its first H1, kept in its LiveWorker
+(`backend/index.ts`, appos.actors.Doc) on the person's host. Signed out, a new file
+lives on this device, in the app origin's IndexedDB under the live file id;
+that storage is only a cache (Safari wipes it at every quit), so the file
+moves to the person's host the next time it opens signed in
+(`appos.moveLiveFile()`), and its text goes into it. New makes a file; Import
+or a dropped .md fills an empty one, else opens as a new file; Copy link opens
+appOS's Share sheet for a file on a host, and for one on this device moves it
 to the cloud, shared by link, and copies its short link.
 Install: `https://appos.assistant-ui.workers.dev/?install=/apps/markdown/markdown.swbn`.
 Release: `pnpm app publish markdown` signs the next build with

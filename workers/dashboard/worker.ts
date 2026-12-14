@@ -14,12 +14,13 @@
 // itself. /api/cloud/app/* goes to the cloud's
 // AppEntry: app backend requests the shell relays from an app's handle, and
 // an app's own with its DBAT token, from its origin (app-direct.ts).
+import { DBCR_FLOW_HEADER, FLOW_COOKIE, cookieOf } from "../cloud/oauth-signin";
 import { createAuth, resolveEnvironment, tokenCookieNames, type AuiJson } from "aui-auth";
 import aui from "./aui.json";
 import { csp } from "./csp";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { isStoreMember, isStorePath, normalize, STORE_PAGE } from "./store";
-import { isProgramFile, refusal, SIGN_IN_JS, SIGN_IN_SCRIPT } from "./members-only";
+import { isLandingFile, isProgramFile, LANDING, refusal, SIGN_IN_JS, SIGN_IN_SCRIPT } from "./members-only";
 import { parseMintPath } from "../cloud/mint-core";
 import { appFileAt, feedPath, storeCatalog, uploadsFeed, type Upload } from "./store-uploads";
 import { BUNDLE_BY_HASH, BUNDLE_FILES, bundleUrl } from "./src/lib/bundle-url";
@@ -303,10 +304,12 @@ interface CachedShellHtml extends CachedAsset {
 // Settled shell index.html per isolate, skipping env.ASSETS.fetch() on warm SPA navigations (each deploy starts fresh isolates).
 let cachedShell: CachedShellHtml | undefined;
 
-function extractShellLinks(html: string): string | undefined {
+/** The page's own scripts and styles under `dir` (the shell's /assets/, the landing page's /about/assets/) as a Link header. */
+function extractShellLinks(html: string, dir = "/"): string | undefined {
   const links: string[] = [];
   const seen = new Set<string>();
-  for (const m of html.matchAll(/\b(?:href|src)="(\/assets\/[^"]+\.(?:css|js))"/g)) {
+  for (const m of html.matchAll(/\b(?:href|src)="(\/[^"]+\.(?:css|js))"/g)) {
+    if (!m[1]!.startsWith(`${dir}assets/`)) continue;
     const asset = m[1]!;
     if (seen.has(asset)) continue;
     seen.add(asset);
@@ -418,18 +421,34 @@ async function cliFile(did: string, hash: string, path: string): Promise<Respons
  * programs fetch is served to anyone, unless the path named no file and fell back to the shell's page.
  */
 async function shellFile(request: Request, env: Env, ctx: Ctx): Promise<Response> {
+  const { pathname } = new URL(request.url);
+  // The landing page at its own path, for anyone: with its own Link header, never the shell's.
+  if (pathname === LANDING && (request.method === "GET" || request.method === "HEAD")) return landingPage(request, env);
   if (!env.APPOS_MEMBERS_ONLY) return appFile(request, env);
-  if (isProgramFile(new URL(request.url).pathname)) {
+  if (isProgramFile(pathname) || isLandingFile(pathname)) {
     const res = await appFile(request, env);
     if (!(res.headers.get("Content-Type") ?? "").startsWith("text/html")) return res;
   }
   // Before the Worker has its key (a new Worker's first deploy), nobody is signed in.
   const { session, setCookies } = signInReady(env) ? await sessionOf(request, env, ctx) : { session: null, setCookies: [] };
+  // Signed out at /: the landing page, with Sign in (landing/).
+  if (!session && pathname === "/" && isPageLoad(request)) return withCookies(await landingPage(request, env), setCookies);
   const no = refusal(request, session, env.STORE_EXTRA_MEMBERS, isPageLoad(request));
   if (no && session) noteRefusedSignIn(request, session, env, ctx);
   // DBAT's broker cookie (dbat.ts), next to the sign-in on this host's own pages.
   const broker = env.CLOUD && isPageLoad(request) && signInReady(env) ? await syncBrokerCookie(request, no ? null : dbatSession(session), env.CLOUD, extraMembers(env)) : [];
   return withCookies(no ?? (await appFile(request, env)), [...setCookies, ...broker]);
+}
+
+/** The landing page's own page, from its build at /about/ (landing/vite.config.ts), with its own files to preload. */
+async function landingPage(request: Request, env: Env): Promise<Response> {
+  const res = await env.ASSETS.fetch(new Request(new URL(LANDING, request.url)));
+  if (!res.ok) return res;
+  const html = await res.text();
+  const headers = new Headers(res.headers);
+  const link = extractShellLinks(html, LANDING);
+  if (link) headers.set("Link", link);
+  return new Response(html, { status: 200, headers });
 }
 
 /**
@@ -537,7 +556,7 @@ async function appBackend(request: Request, env: Env, direct: string | undefined
 }
 
 /** /api/cloud/* to the cloud, as the signed-in person (or anonymously). */
-async function cloud(request: Request, env: Env, ctx: Ctx): Promise<Response> {
+async function cloud(request: Request, env: Env, ctx: Ctx, extra: Record<string, string> = {}): Promise<Response> {
   if (!env.CLOUD) return Response.json({ error: "no-cloud" }, { status: 404 });
   const url = new URL(request.url);
   // A build's files, as a sandbox asks for those it lacks: public, no session or cookies.
@@ -573,6 +592,7 @@ async function cloud(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     return withCookies(no, setCookies);
   }
   const headers = pickHeaders(request, ["content-type", "content-length"]);
+  for (const [k, v] of Object.entries(extra)) headers.set(k, v);
   if (session) headers.set("Authorization", `Bearer ${session.accessToken}`);
   // Built before the call: a request this Worker can't make is its own fault, not a cloud that didn't answer.
   const forward = new Request(url, { method: request.method, headers, body: write ? request.body : undefined });
@@ -858,6 +878,7 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   // An answer app code wrote (a file's address, an app backend, a file, a hook, a CLI call), or the cloud's refusal of
   // one: never the shell's page. A browser that sends no Sec-Fetch-Site passes the routes' browser checks.
   let addressed = false;
+  let signInPage = false;
   const needsSignIn =
     pathname.startsWith("/api/auth/") ||
     // Bundles by hash are public (share links open apps for anyone).
@@ -907,6 +928,13 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     res = iss
       ? Response.json({ resource: new URL(request.url).origin, authorization_servers: [new URL(iss).origin] }, { headers: { "Cache-Control": "public, max-age=300" } })
       : Response.json({ error: "sign-in-not-configured" }, { status: 503 });
+  } else if (request.method === "GET" && /^\/dbcr\/[^/]+\/(start|callback)$/.test(pathname)) {
+    // Host-owned sign-in (workers/cloud/oauth-signin.ts): the way to a provider's page for an app's file, and the way
+    // back with its code, which the cloud routes to the file's backend. With the session, as /api/cloud, and the flow
+    // cookie; its answers keep the cloud's own headers (a redirect, the flow cookie, a page's CSP, no referrer).
+    const flow = cookieOf(request.headers.get("cookie"), FLOW_COOKIE);
+    res = await cloud(new Request(new URL(`/api/cloud${pathname}${requestUrl.search}`, requestUrl), request), env, ctx, flow ? { [DBCR_FLOW_HEADER]: flow } : {});
+    signInPage = true;
   } else if (pathname === "/atproto-client.json") {
     // This shell as an atproto OAuth client: a person's server reads it when they connect their Atmosphere account.
     res = Response.json(atprotoClientMetadata(new URL(request.url).origin), { headers: { "Cache-Control": "public, max-age=300" } });
@@ -941,8 +969,9 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   const out = new Response(res.body, res);
   const h = out.headers;
   h.set("X-Content-Type-Options", "nosniff");
-  h.set("Referrer-Policy", "strict-origin-when-cross-origin");
   h.set("X-Frame-Options", "DENY");
+  if (signInPage) return out;
+  h.set("Referrer-Policy", "strict-origin-when-cross-origin");
   if (addressed) {
     // Served at appOS's own origin but written by an app: nothing in it runs, whatever its type says (the cloud sets
     // the same on an agent's answers; the shell's page CSP would let scripts from 'self' run).

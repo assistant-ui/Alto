@@ -2,14 +2,14 @@
 // sign-in is appOS's apps' one Google sign-in (apps/shared/google/account.ts, Mail's too), with Calendar's scope and API
 // (GOOGLE_CALENDAR). Below: the primary calendar's events, as Calendar shows them.
 import { GoogleError, type GoogleAccount, type GoogleApp } from "../../../shared/google/account";
+import { googleCalendar } from "../../../shared/google/clients";
 
 /** What Calendar reads of Google. The primary calendar's id is the account's address. */
 export const GOOGLE_CALENDAR: GoogleApp = {
   app: "Calendar",
   service: "Google Calendar",
-  scope: "https://www.googleapis.com/auth/calendar.readonly",
+  client: googleCalendar,
   api: "https://www.googleapis.com/calendar/v3",
-  vaultKey: "CALENDAR_VAULT_KEY",
   whoami: { path: "/calendars/primary", field: "id" },
   notFound: "Google has no such calendar or event.",
 };

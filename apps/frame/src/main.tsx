@@ -8,7 +8,7 @@ import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { App, Problem } from "./App";
 import { SharedFile } from "./SharedFile";
-import { currentFile, fileStorage, keepUnreadable } from "./storage";
+import { currentFile, fileStorage, forgetDesign, keepUnreadable } from "./storage";
 
 async function page(): Promise<ReactNode> {
   let file: Awaited<ReturnType<typeof currentFile>>;
@@ -25,13 +25,20 @@ async function page(): Promise<ReactNode> {
       </Problem>
     );
   }
-  const { id, actor } = file;
+  const { id, local } = file;
+  let { actor } = file;
   try {
     // A share link's LiveWorker is joined with the link's key first (launched()); opening it before that is refused.
-    const worker = (await appos.liveWorkers.launched()) ?? (actor ? await appos.liveWorkers.open(actor) : undefined);
+    const launched = await appos.liveWorkers.launched();
+    // A design on this device moves to the person's host once one takes it (signed in): this origin's storage is
+    // only a cache. Signed out, it stays here.
+    if (!launched && local) actor = (await appos.moveLiveFile().catch(() => null))?.actor;
+    const worker = launched ?? (actor ? await appos.liveWorkers.open(actor) : undefined);
     if (!worker) return <App storage={fileStorage(id)} backup={(json) => keepUnreadable(id, json)} />;
+    // A design this device kept for the file goes into it (move.ts), then leaves here.
+    const kept = launched ? undefined : await fileStorage(id).load().catch(() => undefined);
     // The viewport is this device's, kept beside the file's id so it goes when the file does.
-    return <SharedFile worker={worker} viewport={fileStorage(`${id}:viewport`)} />;
+    return <SharedFile worker={worker} viewport={fileStorage(`${id}:viewport`)} {...(kept !== undefined && { moveIn: { json: kept, done: () => forgetDesign(id) } })} />;
   } catch (error) {
     console.error("[frame] couldn't open the shared file:", error);
     return <Problem title="This design can't be opened" text={error instanceof CloudError || error instanceof Error ? error.message : String(error)} />;

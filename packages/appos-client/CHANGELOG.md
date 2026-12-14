@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- `appos.dbat.fetch()` shows the same sheets as `backend.fetch` for what the person can act on: Sign in when they're
+  signed out of the host, and a file's pending or denied upgrade.
+- Experimental: host-owned sign-in. `liveWorker.oauth(client)` answers where the file's sign-in to a provider stands
+  (`OAuthState`: `needs-client` with the host's `redirectUri` and `setClient`, `signed-out` with `signIn()` and the
+  last try's `error`, or `signed-in` with `signOut()`); `client` (`OAuthClient`) names the provider's endpoints, scopes
+  and the config names of its client id and secret, never the values. Google's code goes to the host's
+  `https://<host>/dbcr/<app DID>/callback` and on to the file's backend, which redeems it; the backend asks for a
+  token with `env.appos.oauth(client).token()`. The page never sees a code or a token, and no frame or third-party
+  cookie is involved, so it works in Safari.
+- Removed `appos.relay` and `appos.signInRedirect` (experimental): `liveWorker.oauth` replaces them. The manifest's
+  `"sign-in"` now covers `liveWorker.oauth`.
+
+## 0.0.34
+
 - `LanguageModelCallUsage.finishReason`: why each model call ended, as the AI SDK's `FinishReason` (`"stop"`,
   `"length"`, `"content-filter"`, `"tool-calls"`, `"error"`, `"interrupted"` or `"other"`), on the session's `"usage"`
   event. `"length"` means the answer was cut off at its output limit, which may be below `maxOutputTokens` when the
@@ -18,6 +32,8 @@
   `"shell-only"`. `backend.fetch` is unchanged. The calls go to the host the app's file names (a cloud file's, or with
   none, the shell's own origin as the browser says it), never to a host the page names: a page whose broker is on
   another host rejects with `"wrong-host"`. On a site (appos-host), which opens no file, they go to the site's host.
+- `appos.relay.claim()` also resolves with `authorize_hash`: the relay's base64url SHA-256 of the `authorize` URL it
+  sent the person to. Compare it with the one you made, since a shell could swap in another sign-in page.
 
 ## 0.0.33
 
@@ -29,9 +45,8 @@
   `appos.relay.url()` (async: `https://<label>.relay.auiusercontent.com`, from the app's DID), and there is no shared
   relay. `appos.relay.start(relay, { authorize, claimState })` takes the provider's whole sign-in URL and the app's own
   state; `appos.relay.returned()` reads how the tab came back (`{ ok: true }` or `{ error }`); `appos.relay.claim(relay,
-  iframe)` resolves with `{ did, claim_state, authorize_hash, result: { code } }`, and rejects with `"none"`,
-  `"wrong_origin"` or `"expired"`. `authorize_hash` is the relay's base64url SHA-256 of the `authorize` URL it sent the
-  person to: compare it with the one you made, since a shell could swap in another sign-in page. The relay's claim frame hands the code, on the person's tap and with storage access, to this app's
+  iframe)` resolves with `{ did, claim_state, result: { code } }`, and rejects with `"none"`, `"wrong_origin"` or
+  `"expired"`. The relay's claim frame hands the code, on the person's tap and with storage access, to this app's
   origin only.
 - `appos.signInRedirect(url)` (experimental): DBCR's Go. Takes the whole tab to a relay's `/start` once the person says
   yes to appOS's question naming its origin; appOS adds its own part (`shell`, `redirect_uri`, `state`), and reopens

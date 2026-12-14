@@ -12,6 +12,7 @@ import { Peers } from "./canvas/Peers";
 import { emptyDoc, parseViewport, type Op, type Vec, type Viewport } from "./model";
 import { Editor, useEditor, useEditorState, VIEW_ONLY } from "./state/editor";
 import type { Storage } from "./storage";
+import { moveDesign } from "./move";
 import { HEARTBEAT_MS, newest, optimistic, peers, PRESENCE_MS, STALE_MS, track, type Seen } from "./sync";
 
 /** A cloud file keeps only its viewport on this device: its nodes are the LiveWorker's. */
@@ -85,10 +86,31 @@ function Notice() {
   );
 }
 
-export function SharedFile({ worker, viewport }: { worker: LiveWorker; viewport: Storage }) {
+/** A design this device kept for the file before it moved to a host (move.ts), and how to delete it here once moved. */
+export type MoveIn = { json: string; done: () => Promise<unknown> };
+
+export function SharedFile({ worker, viewport, moveIn }: { worker: LiveWorker; viewport: Storage; moveIn?: MoveIn }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
   const { state, commands } = useStatewire<State | undefined, Commands>({ transport, optimistic });
   const saved = useSavedViewport(viewport);
+
+  // This device's design goes into the file once, when the file is empty; the copy here goes once all of it is in.
+  const moving = useRef(false);
+  const loaded = state !== undefined;
+  useEffect(() => {
+    if (!moveIn || !loaded || moving.current) return;
+    moving.current = true;
+    void moveDesign(moveIn.json, state.nodes, (ops) => commands.apply(ops)).then(
+      async (view) => {
+        if (!view) return;
+        await viewport.save(JSON.stringify({ x: view.x, y: view.y, zoom: view.zoom }));
+        await moveIn.done();
+      },
+      (error: unknown) => console.error("[frame] couldn't move this device's design into the file; it stays here:", error),
+    );
+    // Once, with the state as it first came.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [moveIn, loaded]);
   const [editor, setEditor] = useState<Editor>();
   const [me, setMe] = useState<string>();
   const [writer, setWriter] = useState<boolean>();

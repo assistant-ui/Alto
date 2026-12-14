@@ -1,5 +1,5 @@
 import { setFileAddress, tabAt } from "../lib/file-addresses";
-import { fileShellError, noLongerOpens, reportOpenRefusal } from "../lib/error-filing";
+import { fileRemoveFailed, fileShellError, noLongerOpens, reportOpenRefusal } from "../lib/error-filing";
 import { errorMessage } from "../lib/error-reports";
 import { lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
@@ -9,6 +9,7 @@ import {
   onAppsChanged,
   publisherLabel,
   sourceLabel,
+  updateApp,
   type AppSummary,
   type InstalledApp,
   type VerifiedSummary,
@@ -39,15 +40,15 @@ import {
 } from "../lib/tabs";
 import { closeSide, sideBack, sideForward, useWindows } from "../lib/windows";
 import { can } from "../lib/wm";
-import { appForHostFile, appForOpen, checkForUpdate, updateNow } from "../lib/updates";
-import { browserDidFetch } from "../lib/swbn/did-fetch";
-import { buildFloorFromDidDocument, parseDid } from "../lib/swbn/identity";
+import { appForHostFile, appForOpen, updateToFloor, type FloorUpdate } from "../lib/updates";
+import { allowedKeys, parseDid } from "../lib/swbn/identity";
 import { takeStoreBoot } from "../lib/store-boot";
 import { opened, ready, useOpenings } from "../lib/opening";
 import { getLiveFile, liveFileTitle, listLiveFiles, onLiveFilesChanged, removeAppConfirm, removeAppWithFiles, updateLiveFile, type LiveFile } from "../lib/live-files";
 import { loadRoles } from "../lib/roles-account";
 import { isBuiltinId, isStartId, isStoreId } from "../lib/tab-ids";
-import { forgetAiNotNow, frameAllowFor, grantsOf, onPermissionsChanged, requestPermission, type Grants } from "../lib/permissions";
+import { forgetAiNotNow, frameAllowFor, grantsOf, onPermissionsChanged, requestPermission, withFileNetwork, type Grants } from "../lib/permissions";
+import { fileOnLocalNetwork } from "../lib/live-workers/saved-hosts";
 import { appPathIn, appUrl, cleanAppPath } from "../lib/app-url";
 import { ErrorBoundary, errorText } from "../components/ErrorBoundary";
 import { StartPane } from "../start/StartPane";
@@ -376,6 +377,8 @@ function AppPane({ id, active, side, behind }: PaneProps) {
   // so the frame launches only with the grants of the bundle it runs: an update signed by another key reads (and asks)
   // them afresh, and its frame never gets the old signer's.
   const [held, setHeld] = useState<{ did: string; grants: Grants }>();
+  // The file is on a host on the person's own network: the frame gets the local network (withFileNetwork).
+  const [fileNetwork, setFileNetwork] = useState(false);
   const bundleDid = app?.bundleId;
   const grants = held && held.did === bundleDid ? held.grants : undefined;
   const grantsRead = grants !== undefined;
@@ -438,6 +441,9 @@ function AppPane({ id, active, side, behind }: PaneProps) {
           finalGrants = await grantsOf(readyApp.bundleId);
           if (cancelled) return;
         }
+        const onNetwork = await fileOnLocalNetwork(g.actor);
+        if (cancelled) return;
+        setFileNetwork(onNetwork);
         setLiveFile(g);
         if (base) setInstalled(base);
         if (readyApp) setHeld({ did: readyApp.bundleId, grants: finalGrants });
@@ -470,7 +476,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
 
   useEffect(() => {
     if (!app || !slot.current || !grantsRead) return;
-    const allow = frameAllowFor(app.permissions, grants, app.apis);
+    const allow = withFileNetwork(frameAllowFor(app.permissions, grants, app.apis), fileNetwork);
     const early = takeover ? undefined : takeStoreBoot(slot.current, app, allow);
     const iframe = early?.iframe ?? document.createElement("iframe");
     iframe.className = "app-frame";
@@ -560,8 +566,8 @@ function AppPane({ id, active, side, behind }: PaneProps) {
 
   // A grant change applies on the next navigation without restarting a running app.
   useEffect(() => {
-    if (app && frame.current && grants) frame.current.allow = frameAllowFor(app.permissions, grants, app.apis);
-  }, [app, grants]);
+    if (app && frame.current && grants) frame.current.allow = withFileNetwork(frameAllowFor(app.permissions, grants, app.apis), fileNetwork);
+  }, [app, grants, fileNetwork]);
 
   // The URL moved (back or forward, a tab's link): a page it names goes to the app, which moves as for its own back
   // (appos:navigate); the file's URL alone shows where the app is.
@@ -612,8 +618,8 @@ function AppPane({ id, active, side, behind }: PaneProps) {
             Close tab
           </Link>
         </div>
-      ) : error && app && errorCode === "below-floor" ? (
-        <TooOld app={app} detail={error} onUpdated={() => setGeneration((g) => g + 1)} />
+      ) : error && app && (errorCode === "below-floor" || errorCode === "verify") ? (
+        <TooOld app={app} actor={liveFile?.actor} detail={error} floor={errorCode === "below-floor"} onUpdated={() => setGeneration((g) => g + 1)} />
       ) : error && app && noLongerOpens(errorCode) ? (
         <NoLongerOpens app={app} detail={error} />
       ) : error ? (
@@ -656,9 +662,9 @@ function AppPane({ id, active, side, behind }: PaneProps) {
 }
 
 /**
- * An installed app that can no longer open (error-filing.ts noLongerOpens): its publisher retired it, or its signature
- * can't be checked. The person can only remove it, so that's what's offered; the check's words (a re-sign hint) show
- * only to a developer: developer mode, or an app from `appos dev`.
+ * An installed app that can no longer open (error-filing.ts noLongerOpens): this copy can't be verified anymore. The
+ * person can only remove it, so that's what's offered; the check's words (a re-sign hint) show only to a developer:
+ * developer mode, or an app from `appos dev`.
  */
 function NoLongerOpens({ app, detail }: { app: InstalledApp; detail: string }) {
   const [dev, setDev] = useState(app.id.startsWith("dev-"));
@@ -688,7 +694,7 @@ function NoLongerOpens({ app, detail }: { app: InstalledApp; detail: string }) {
       if (seconds() >= 5) fileShellError("remove-slow", `Removing an app that can no longer open took ${seconds()} s`);
     } catch (e) {
       setFailed(shownError(e));
-      fileShellError("remove-failed", `Removing an app that can no longer open failed (${removeFailure(e)}) after ${seconds()} s`);
+      fileRemoveFailed("an app that can no longer open", e, seconds());
     } finally {
       setRemoving(false);
     }
@@ -696,7 +702,7 @@ function NoLongerOpens({ app, detail }: { app: InstalledApp; detail: string }) {
   return (
     <div className="app-message" role="status" data-no-longer-opens>
       <h2>{app.name} can no longer open</h2>
-      <p>Its publisher retired it, or this copy can't be checked anymore. You can remove it from this device.</p>
+      <p>This copy can't be verified anymore, so appOS won't run it. You can remove it from this device.</p>
       {dev && <p>{detail}</p>}
       {failed && <p role="alert">{failed}</p>}
       <button className="danger" disabled={removing} aria-busy={removing} onClick={() => void ask()}>
@@ -708,19 +714,43 @@ function NoLongerOpens({ app, detail }: { app: InstalledApp; detail: string }) {
 }
 
 /**
- * An installed app whose build is below the floor its DID document sets now (boot.ts keepFloor, code "below-floor"). When
- * its feed or host has a build at or above that floor, the person updates it (installed, then opened); only when no
- * build reaches the floor does it read as an app that can no longer open, with Remove (NoLongerOpens).
+ * An installed app whose build is below the floor its DID document sets now (boot.ts keepFloor, code "below-floor"), or
+ * whose build can't be checked anymore (code "verify": signed before signed file lists, say), which any newer build
+ * fixes (`floor` false). When
+ * any source the shell updates from (its feed, its file's host, the cloud) has a build at or above that floor, the
+ * person updates it (installed, then opened). When every source answered and none does, a copy that can't be checked
+ * is an app that can no longer open, with Remove (NoLongerOpens); one below the floor stays here with its data, since
+ * a newer build may still come: the pane says none is out yet, and Update asks again. So does a source that couldn't
+ * be asked.
  */
-function TooOld({ app, detail, onUpdated }: { app: InstalledApp; detail: string; onUpdated: () => void }) {
+function TooOld({ app, actor, detail, floor, onUpdated }: { app: InstalledApp; actor?: string; detail: string; floor: boolean; onUpdated: () => void }) {
   const [state, setState] = useState<"checking" | "update" | "updating" | "none">("checking");
   const [failed, setFailed] = useState<string>();
+  const found = useRef<FloorUpdate>(undefined);
+  const look = async () => {
+    const r = await updateToFloor(app, floor ? await didFloor(app.bundleId) : undefined, actor);
+    found.current = r;
+    return r;
+  };
+  /** No source has a newer build: the end for a copy that can't be checked, a wait for one below the floor. */
+  const none = () => {
+    if (!floor) return setState("none");
+    setFailed(`No newer version of ${app.name} is available yet. Its data is kept. Try again later.`);
+    setState("update");
+  };
   useEffect(() => {
     let live = true;
-    void updateReaching(app).then((r) => {
+    void look().then((r) => {
       if (!live) return;
-      setState(r === "updated" ? "updating" : r ? "update" : "none");
-      if (r === "updated") onUpdated();
+      if (r.status === "none") none();
+      else setState(r.status === "updated" ? "updating" : "update");
+      if (r.status === "unknown") setFailed(`Couldn't check for an update to ${app.name}. Try again in a moment.`);
+      if (r.status === "updated") onUpdated();
+      // App info keeps what this found: an update to take, or a copy that can't be checked and can no longer open.
+      // Otherwise (a source that couldn't be asked, no build at the floor yet) it stays as the boot said ("too old to
+      // open"): the next open asks again.
+      else if (r.status === "found") void updateApp(app.id, { problem: `This version of ${app.name} is too old to open. Update it.` }).catch(() => {});
+      else if (r.status === "none" && !floor) void updateApp(app.id, { problem: `${app.name} can no longer open.` }).catch(() => {});
     });
     return () => {
       live = false;
@@ -731,9 +761,19 @@ function TooOld({ app, detail, onUpdated }: { app: InstalledApp; detail: string;
   const update = async () => {
     setState("updating");
     setFailed(undefined);
-    const r = await updateNow(app.id).catch((e: unknown): { status: "failed"; error: string } => ({ status: "failed", error: errorMessage(e) }));
-    if (r.status === "updated") return onUpdated();
-    setFailed(r.status === "failed" ? r.error : `${app.name} didn't update. Try again in a moment.`);
+    // Asked again when the first look didn't get through.
+    const source = found.current?.status === "found" ? found.current : await look().catch((): FloorUpdate => ({ status: "unknown" }));
+    if (source.status === "updated") return onUpdated();
+    if (source.status === "none") return none();
+    const r = source.status === "found" ? await source.install().catch((e: unknown): { status: "failed"; error: string } => ({ status: "failed", error: errorMessage(e) })) : undefined;
+    if (r?.status === "updated") return onUpdated();
+    found.current = undefined;
+    // That source had nothing newer after all (a host's build is named by URL only): ask the rest again.
+    if (r?.status === "none") {
+      const again = await look().catch((): FloorUpdate => ({ status: "unknown" }));
+      if (again.status === "none") return none();
+    }
+    setFailed(r?.status === "failed" ? r.error : `${app.name} didn't update. Try again in a moment.`);
     setState("update");
   };
   return (
@@ -748,41 +788,10 @@ function TooOld({ app, detail, onUpdated }: { app: InstalledApp; detail: string;
   );
 }
 
-/**
- * Whether `app`'s feed (or host) has a build at or above the floor its DID document sets: "updated" when the check
- * installed it already (an app that updates on its own), true when one is there to install. Unknown floor: any newer build.
- */
-async function updateReaching(app: InstalledApp): Promise<boolean | "updated"> {
-  const [found, floor] = await Promise.all([
-    checkForUpdate(app.id, { manual: true }).catch(() => ({ status: "failed" as const })),
-    didFloor(app.bundleId),
-  ]);
-  if (found.status === "updated") return "updated";
-  if (found.status !== "available" && found.status !== "ready" && found.status !== "held") return false;
-  return floor === undefined || (found.build ?? 0) >= floor;
-}
-
-/** The floor `did`'s document sets (buildFloorFromDidDocument), read from its publisher as the sandbox reads it. */
+/** The floor `did`'s document sets, read from its publisher as the sandbox reads it (allowedKeys). */
 async function didFloor(did: string): Promise<number | undefined> {
-  try {
-    if (parseDid(did)?.method !== "web" && parseDid(did)?.method !== "plc") return undefined;
-    const res = await browserDidFetch(`/__appos/did?id=${encodeURIComponent(did)}`);
-    return res.ok ? buildFloorFromDidDocument(await res.json(), did) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Why a remove failed, in the report's fixed words: "timeout" (the sandbox frame didn't answer in 30 s), "refused/<code>"
- * (the sandbox answered with an error; codes are its own fixed strings), "files-changed", "erase" (the erase failed
- * in the shell, before or after the frame), or "other".
- */
-function removeFailure(e: unknown): string {
-  const code = (e as { code?: unknown } | null)?.code;
-  if (code === "no-sandbox") return "timeout";
-  if (code === "files-changed" || code === "erase") return code;
-  return typeof code === "string" && /^[a-z][a-z-]{0,39}$/.test(code) ? `refused/${code}` : "other";
+  const id = parseDid(did);
+  return id && id.method !== "key" ? (await allowedKeys(id)).floor : undefined;
 }
 
 /** What a failed remove says: its error's words, or a sentence when it threw something else. */

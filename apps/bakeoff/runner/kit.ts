@@ -64,7 +64,7 @@ function kitFiles(): Record<string, string> {
   return { ...files, "scripts/appos.mjs": KIT_CLI };
 }
 /**
- * appOS's docs for app authors, as the examples site serves them (assistant-ui/appos-examples, gallery/docs/): the
+ * appOS's docs for app authors, as the examples site serves them (apps/examples/gallery/docs/): the
  * spec, the essays and the guides, at their paths under docs/ in the kit. Fetched each time a convert run's kit is
  * made, so the kit has what the site has now. When the site doesn't answer within DOCS_DEADLINE_MS, or answers
  * something wrong, the kit takes the last docs this machine fetched (docs.json in HOME); with none, the run

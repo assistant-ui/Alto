@@ -120,6 +120,8 @@ export default defineConfig({
         auth: resolve(root, "__appos/auth.html"),
         // A copy's old origin handing its data to the new one (src/move.ts, src/config.ts MOVE_PATH).
         move: resolve(root, "__appos/move.html"),
+        // Erasing a copy without its boot page (src/erase-page.ts, src/config.ts ERASE_PATH).
+        erase: resolve(root, "__appos/erase.html"),
       },
       output: {
         entryFileNames: "__appos/assets/[name]-[hash].js",

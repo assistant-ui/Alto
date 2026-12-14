@@ -28,7 +28,7 @@
 // script on the relay ever reads a code.
 import { DurableObject } from "cloudflare:workers";
 import { fetchDidDocument } from "../dashboard/src/lib/swbn/did-fetch.ts";
-import { allowedKeys, isChain, keysFromDidDocument, labelInChain, parseDid, relayLabel, relayProviders, relayServiceOf } from "../dashboard/src/lib/swbn/identity.ts";
+import { allowedKeys, isChain, keysFromDidDocument, labelInChain, parseDid, relayLabel, signInAllowed, signInProviders } from "../dashboard/src/lib/swbn/identity.ts";
 import { verifyOne } from "../dashboard/src/lib/swbn/integrity.ts";
 import { fromBase64, parseKey } from "../dashboard/src/lib/swbn/keys.ts";
 import { cleanText, shownName } from "../dashboard/src/lib/shown-name.ts";
@@ -84,13 +84,18 @@ function webUrl(raw: string | null, what: string, max = 4096): URL {
 
 /**
  * The provider's sign-in URL: https only (no http:, javascript:, data:), or http on this machine when the relay itself
- * runs here (a local test against a fake provider). When the app's DID document lists providers (AppOSRelay), one of them.
+ * runs here (a local test against a fake provider). Always one the app's DID document lists (AppOSSignIn): none listed,
+ * none taken (identity.ts signInAllowed). A relay on this machine takes any while the document lists none.
  */
 function authorizeUrl(raw: string | null, relayHost: string, doc: AppDoc): URL {
   const u = webUrl(raw, "authorize");
   if (u.protocol !== "https:" && !loopback(relayHost)) throw new Refusal("authorize must be an https address.");
-  if (doc.providers && !doc.providers.includes(u.origin)) throw new Refusal(`This app's DID document doesn't list ${u.origin} as a provider it signs in with.`);
-  return u;
+  if (signInAllowed(doc.providers, u) || (loopback(relayHost) && !doc.providers.length)) return u;
+  throw new Refusal(
+    doc.providers.length
+      ? `This app's DID document doesn't list ${u.origin} as a provider it signs in with.`
+      : "This app's DID document lists no sign-in provider (an AppOSSignIn entry), so its relay takes none.",
+  );
 }
 
 function text(q: URLSearchParams, name: string, back?: string): string {
@@ -129,12 +134,12 @@ async function mustServe(host: string, did: string, env: Env) {
 // ---- The app's DID document
 
 /**
- * What the relay takes from the app's DID document, besides that it resolves and lists a signing key: an optional
- * service entry `{ "type": "AppOSRelay", "serviceEndpoint": ["https://<provider origin>", …] }` (identity.ts
- * RELAY_SERVICE_TYPE), the providers' origins `authorize` may be on. The start page names the app from its DID (named).
+ * What the relay takes from the app's DID document, besides that it resolves and lists a signing key: its service entry
+ * `{ "type": "AppOSSignIn", "serviceEndpoint": ["https://<provider origin>", …] }` (identity.ts SIGN_IN_SERVICE_TYPE),
+ * the providers' origins `authorize` may be on, none without it. The start page names the app from its DID (named).
  */
 interface AppDoc {
-  providers?: string[];
+  providers: string[];
 }
 
 const DOC_MS = 5 * 60_000;
@@ -146,10 +151,7 @@ const shown = (v: unknown) => {
   return t && shownName(t);
 };
 
-function relayService(raw: unknown): AppDoc {
-  const providers = relayProviders(relayServiceOf(raw)?.serviceEndpoint);
-  return providers.length ? { providers } : {};
-}
+
 
 /**
  * The app's DID document, read from its publisher (did-fetch.ts, as appOS's cloud does) and kept five minutes. The relay
@@ -159,14 +161,14 @@ function relayService(raw: unknown): AppDoc {
 async function appDoc(did: string): Promise<AppDoc> {
   const id = parseDid(did);
   if (!id) throw new Refusal("This request doesn't name an app by its DID.");
-  if (id.method === "key") return {};
+  if (id.method === "key") return { providers: [] };
   const hit = docs.get(did);
   if (hit && Date.now() - hit.at < DOC_MS) return hit.doc;
   const res = await fetchDidDocument(new URL(`/?id=${encodeURIComponent(did)}`, "https://relay.invalid"));
   if (res.status >= 500) throw new Refusal("The app's DID document couldn't be read. Try again in a moment.", 502);
   const raw = res.ok ? await res.json().catch(() => null) : null;
   if (!raw || !keysFromDidDocument(raw, did).length) throw new Refusal("This app's DID has no document listing its key, so the relay can't say which app it is.", 403);
-  const doc = relayService(raw);
+  const doc = { providers: signInProviders(raw, did) };
   if (docs.size > 200) docs.clear();
   docs.set(did, { doc, at: Date.now() });
   return doc;
@@ -471,6 +473,10 @@ const CLAIM_SCRIPT = `${CLICK_ARMING_SCRIPT}
 const button = document.getElementById("claim"), status = document.getElementById("status");
 const say = (t) => (status.textContent = t);
 let origin, claim;
+// Asked now, not on the click: Safari answers it later, and a request made after that wait has lost the tap, so Safari
+// refuses it without asking. The click then asks for access straight away when it may be missing.
+let access = false;
+document.hasStorageAccess?.().then((a) => (access = a), () => {});
 // Clickjacking (the spec's Section 7, click-arming.ts): a click counts only once the claim checked out and the row has
 // been in full view, uncovered, a while.
 let checked = false;
@@ -500,7 +506,7 @@ button.addEventListener("click", async (e) => {
   if (!origin || !e.isTrusted || button.disabled) return;
   button.disabled = true;
   try {
-    if (document.hasStorageAccess && !(await document.hasStorageAccess())) await document.requestStorageAccess();
+    if (!access && document.requestStorageAccess) await document.requestStorageAccess();
   } catch {
     say("Your browser didn't allow it. Tap again and allow it.");
     arm();

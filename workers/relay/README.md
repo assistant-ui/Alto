@@ -69,14 +69,14 @@ backend refuses it.
 
 ## The app's DID document
 
-An app may list the providers it signs in with in a service entry of its DID document:
+An app's DID document must list the providers it signs in with, in a service entry:
 
 ```json
-{ "id": "<did>#relay", "type": "AppOSRelay", "serviceEndpoint": ["https://accounts.google.com"] }
+{ "id": "<did>#sign-in", "type": "AppOSSignIn", "serviceEndpoint": ["https://accounts.google.com"] }
 ```
 
-`serviceEndpoint` lists the providers' origins (https): with it, `/start` refuses an `authorize` anywhere else, and
-appOS's shell names the provider when the tab leaves for the relay. Without the entry, any https provider. The page
+`serviceEndpoint` lists the providers' origins (https). `/start` refuses an `authorize` on any other, and every one
+when the entry is missing or misnamed. appOS's shell names the provider when the tab leaves for the relay. The page
 names the app from its DID alone ("mail by example.com"), never from words in a document or a request.
 
 The spec keeps the cookies in the relay's own script so the relay could be a static page. This relay is a Worker and

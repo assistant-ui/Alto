@@ -1,4 +1,4 @@
-// The shell's hosts (appos-examples/gallery/docs/01-spec/08-live-workers.md). An app asks for an
+// The shell's hosts (apps/examples/gallery/docs/01-spec/08-live-workers.md). An app asks for an
 // LiveWorker; the shell picks the host it runs on and routes every request to it.
 //
 // Requests arrive on the backend handle (src/lib/backend.ts) as paths:
@@ -18,7 +18,7 @@ export interface LiveWorkerEntry {
   role: Role;
   /** A link that opens the app on this LiveWorker, for people who hold a role. */
   url?: string;
-  /** The app's home file on its host (appos-examples/gallery/docs/01-spec/01-app-files.md, "Home files"). */
+  /** The app's home file on its host (apps/examples/gallery/docs/01-spec/01-app-files.md, "Home files"). */
   home?: true;
   /** Its storage in bytes, when its host measures it (the appOS cloud does). */
   size?: number;
@@ -40,7 +40,7 @@ export interface LiveWorkerEntry {
 
 /**
  * The app a host's file belongs to, so a shell without it can show the file
- * and get the app (appos-examples/gallery/docs/01-spec/01-app-files.md, "Files from other devices").
+ * and get the app (apps/examples/gallery/docs/01-spec/01-app-files.md, "Files from other devices").
  */
 export interface AppRef {
   did: string;
@@ -89,6 +89,8 @@ export interface LiveWorkerHost {
   readonly id: string;
   /** It says it's always on (`appos_always_on` in its sign-in metadata): a server, not a computer that sleeps. */
   readonly alwaysOn?: boolean;
+  /** It's on the person's own network (`appos_local_network` in its sign-in metadata, or its name says so: localName). */
+  readonly localNetwork?: boolean;
   /**
    * `home`: the user's home file of this app there, made the first time (POST /actors/<Class>?home). "if-free" (New):
    * a new file always, the home file only while there is none.
@@ -98,6 +100,11 @@ export interface LiveWorkerHost {
   /** The user's LiveWorkers there of every app, each with its app (GET /files). */
   files(): Promise<HostFile[]>;
   fetch(app: HostedApp, ref: LiveWorkerRef, req: LiveWorkerHostRequest): Promise<Response>;
+  /**
+   * The build the app's own calls to this host name (appos.dbat.fetch(): x-appos-client-hash). `again`: the host said it
+   * lacks it, so it goes up first.
+   */
+  holdBuild?(app: HostedApp, again: boolean): Promise<string>;
   /** Files errors in the app's pages (POST /error-reports, src/lib/error-reports.ts), as a keepalive request within the page's budget. */
   errorReports?(app: HostedApp, reports: ErrorReport[]): Promise<void>;
   /** Readies what the next `batches` errorReports need ahead (a signed proof each), so a page that's closing can send them all at once. */
@@ -116,6 +123,9 @@ export function registerLiveWorkerHost(host: LiveWorkerHost): () => void {
   };
 }
 
+/** The registered host of that name, if any. */
+export const liveWorkerHost = (id: string): LiveWorkerHost | undefined => hosts.get(id);
+
 export function liveWorkerHosts(): LiveWorkerHost[] {
   return [...hosts.values()];
 }
@@ -127,6 +137,34 @@ export function liveWorkerHosts(): LiveWorkerHost[] {
  */
 export function isServerHost(host: string): boolean {
   return host === CLOUD || hosts.get(host)?.alwaysOn === true;
+}
+
+/**
+ * Whether a host's name alone puts it on the person's own network: an IP literal of a private, tailnet (CGNAT),
+ * link-local or loopback range, or a name only such a network answers (localhost, .local, .ts.net, .home.arpa,
+ * .internal, .lan). A public name that resolves to such an address (a tailnet host's own domain) says so itself
+ * (`appos_local_network`).
+ */
+export function localName(host: string): boolean {
+  const name = host.toLowerCase().replace(/:\d+$/, "");
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(name);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return a === 10 || a === 127 || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254);
+  }
+  if (name.startsWith("[")) return /^\[(::1|f[cd][0-9a-f]{0,2}:|fe[89ab][0-9a-f]?:)/.test(name);
+  return name === "localhost" || /\.(localhost|local|ts\.net|home\.arpa|internal|lan)$/.test(name);
+}
+
+/**
+ * Whether an app opened on a file of `host` gets the local network delegated to its frame (sandbox.ts, AppView): only a
+ * host other than the appOS cloud that is on the person's own network, so the app's own calls reach it (appos.dbat).
+ * Chrome keys the grant on the shell's origin, not the host: such an app can reach anything on the person's network
+ * that the shell may, so no other app gets it this way.
+ */
+export function onLocalNetwork(host: string | undefined): boolean {
+  if (!host || host === CLOUD) return false;
+  return localName(host) || hosts.get(host)?.localNetwork === true;
 }
 
 /** Where new LiveWorkers go now: "cloud" or a registered host's id. */

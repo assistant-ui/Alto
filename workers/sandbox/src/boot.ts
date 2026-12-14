@@ -1,4 +1,4 @@
-import { asTrust, bundleUrlId, canOpenCached, checkIdentity, PUBLISHER_REQUIRED, PublisherUnavailableError, IdentityError, KeysChangedError, chainOf, labelIn, labelInChain, takesSalt, type Trust, type VerifiedIdentity } from "../../dashboard/src/lib/swbn/identity";
+import { asTrust, bundleUrlId, canOpenCached, checkIdentity, PUBLISHER_REQUIRED, PublisherUnavailableError, IdentityError, KeysChangedError, labelIn, type Trust, type VerifiedIdentity } from "../../dashboard/src/lib/swbn/identity";
 import { readFragment, SALT_RE } from "../../dashboard/src/lib/fragment";
 import { browserDidFetch, DID_CORS_HEADER, prefetchDid } from "../../dashboard/src/lib/swbn/did-fetch";
 import { isSigned, isWebBundle } from "../../dashboard/src/lib/swbn/integrity";
@@ -6,9 +6,8 @@ import { formatKey } from "../../dashboard/src/lib/swbn/keys";
 import { normalizeAppUrl } from "../../dashboard/src/lib/remote";
 import { FRAME_TOKEN_KEY, KEEP_LABEL, OPEN_PATH, SW_PATH, originLabel } from "./config";
 import { frameParent, type FrameParent } from "./frame-policy";
-import { eraseCompanion } from "./companion";
-import { eraseOrigin } from "./erase";
-import { fromOldOrigin, moveIn } from "./move";
+import { copyOf, eraseCopy } from "./erase-copy";
+import { moveIn } from "./move";
 import { appPath } from "./app-path";
 import {
   clearBundle,
@@ -22,7 +21,6 @@ import {
   writeUrlBundle,
   writeIdentity,
   writeKeptSalt,
-  writeMoved,
   writeRange,
   writeRemote,
   type OriginBinding,
@@ -333,18 +331,10 @@ async function recheck(
   }
 }
 
-/**
- * Erases this origin whole, the sandbox's own records and the boot page's cache too, its companion origin
- * (companion.ts) and what its origin from before AUI-941 kept, which would otherwise move in later (move.ts). The service
- * worker goes with it: the next app opened here registers it again.
- */
+/** Erases this origin whole (erase-copy.ts); the service worker goes with it, so the next app opened here registers it again. */
 async function eraseAppData() {
-  const dropped = await fromOldOrigin(true).catch(() => false);
-  await eraseCompanion(location.origin);
-  await eraseOrigin();
+  await eraseCopy();
   registration = undefined;
-  // The old origin couldn't be reached: this one never takes its data, which stays there unreachable.
-  if (!dropped) await openStore().then((db) => writeMoved(db).finally(() => db.close()));
 }
 
 /**
@@ -394,15 +384,14 @@ const parentOrigin = () => (parent && !("refused" in parent) ? parent.origin : "
 async function labelFor(id: string): Promise<string | undefined> {
   if (!id) return label;
   const p = parentOrigin();
-  if (label && key && takesSalt(id)) {
-    const chain = await chainOf(p, key);
-    if (label === (await labelInChain(id, chain).catch(() => ""))) {
+  const copy = await copyOf(label, id, p, key);
+  if (copy) {
+    if (copy.chain) {
       boundId = id;
-      boundChain = chain;
-      return labelIn(id);
+      boundChain = copy.chain;
     }
+    return labelIn(id);
   }
-  if (label && label === (await labelIn(id, p).catch(() => ""))) return labelIn(id);
   throw new Error(`${id} doesn't run on this origin for ${p}: a page's copy of an app runs on the origin made for that page${key ? " and its salt" : ""}.`);
 }
 

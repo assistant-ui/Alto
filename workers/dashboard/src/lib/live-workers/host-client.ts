@@ -1,5 +1,5 @@
 // The shell's client for one host: a backend the user signed this
-// shell in to, like nomOS (appos-examples/gallery/docs/01-spec/08-live-workers.md, "Hosts"). The shell
+// shell in to, like nomOS (apps/examples/gallery/docs/01-spec/08-live-workers.md, "Hosts"). The shell
 // registers one per account the user adds on a host (Manage accounts → Add
 // account → Custom), each with its own token and DPoP key.
 //
@@ -22,10 +22,13 @@
 //            code_challenge_methods_supported: ["S256"],
 //            dpop_signing_alg_values_supported: ["ES256"],
 //            authorization_response_iss_parameter_supported?: true,
-//            appos_always_on?: true }
+//            appos_always_on?: true, appos_local_network?: true }
 //
 // appos_always_on: the host is a server that stays up (a home server, a VPS), not a computer that sleeps; the New
 // dialog's server-or-device rule reads it (hosts.ts, isServerHost).
+// appos_local_network: the host is on the person's own network (a LAN, a tailnet), which browsers guard (Chrome's
+// Local Network Access): an app opened on one of its files gets the local network delegated to its frame, so its own
+// calls reach the host (hosts.ts, onLocalNetwork).
 //
 // Then an authorization code flow with PKCE (S256) and DPoP:
 //
@@ -98,7 +101,7 @@ export const HOST_API = "/appos-host/v1";
  */
 const REPORT_PROOF_FRESH_MS = 60_000;
 /**
- * One older than this isn't sent: a new one is signed. Hosts accept a proof up to 5 minutes old (appos-examples/gallery/docs/01-spec/08-live-workers.md,
+ * One older than this isn't sent: a new one is signed. Hosts accept a proof up to 5 minutes old (apps/examples/gallery/docs/01-spec/08-live-workers.md,
  * "Requests"); the 2 minutes left are for a shell whose clock runs behind the host's.
  */
 const REPORT_PROOF_USE_MS = 180_000;
@@ -213,6 +216,8 @@ export interface HostSignIn {
   iss: boolean;
   /** It says it's always on (appos_always_on). */
   alwaysOn: boolean;
+  /** It says it's on the person's own network (appos_local_network). */
+  localNetwork: boolean;
 }
 
 const MAX_METADATA = 16 * 1024;
@@ -260,7 +265,7 @@ export async function discoverHost(origin: string, doFetch: typeof fetch = fetch
   if (!has(doc.response_types_supported, "code")) throw notHost("it doesn't do the authorization code flow.");
   if (!has(doc.code_challenge_methods_supported, "S256")) throw notHost("it doesn't do PKCE (S256).");
   if (!has(doc.dpop_signing_alg_values_supported, "ES256")) throw notHost("it doesn't do DPoP (ES256).");
-  return { origin, authorizationEndpoint: authorize, iss: doc.authorization_response_iss_parameter_supported === true, alwaysOn: doc.appos_always_on === true };
+  return { origin, authorizationEndpoint: authorize, iss: doc.authorization_response_iss_parameter_supported === true, alwaysOn: doc.appos_always_on === true, localNetwork: doc.appos_local_network === true };
 }
 
 /** `raw` when it is a URL on `origin` with no fragment or credentials, else undefined. */
@@ -419,6 +424,8 @@ export class LiveWorkerHostClient implements LiveWorkerHost {
   readonly id: string;
   /** What its sign-in metadata says, once read (saved-hosts.ts): a device until then. */
   alwaysOn = false;
+  /** Whether it's on the person's own network: its saved word, then its sign-in metadata's (saved-hosts.ts). */
+  localNetwork = false;
   readonly #origin: string;
   readonly #token: string;
   readonly #key: CryptoKeyPair;
@@ -576,6 +583,13 @@ export class LiveWorkerHostClient implements LiveWorkerHost {
       }
     }
     return res;
+  }
+
+  async holdBuild(app: HostedApp, again: boolean): Promise<string> {
+    const hash = app.hosted ? app.hosted.hash : app.bundle ? await bundleHash(app.bundle) : undefined;
+    if (!hash) throw new HostError("bundle-unknown", "This app has no build to send.", 409);
+    if (again) await this.#upload(app, hash);
+    return hash;
   }
 
   #upload(app: HostedApp, hash: string): Promise<void> {

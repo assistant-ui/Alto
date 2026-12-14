@@ -1,4 +1,4 @@
-// LiveWorkers (docs: appos-examples/gallery/docs/01-spec/08-live-workers.md): ids and roles.
+// LiveWorkers (docs: apps/examples/gallery/docs/01-spec/08-live-workers.md): ids and roles.
 // Pure; the cloud worker and the shell share it.
 //
 // A LiveWorker id names its host, its class and its key:
@@ -111,7 +111,7 @@ export function applyGrant(g: Grants, by: string, user: unknown, role: unknown, 
   return { owner: g.owner, grants };
 }
 
-// --- Trash (appos-examples/gallery/docs/01-spec/08-live-workers.md, "Delete"): a deleted cloud LiveWorker waits 30 days, then goes for good.
+// --- Trash (apps/examples/gallery/docs/01-spec/08-live-workers.md, "Delete"): a deleted cloud LiveWorker waits 30 days, then goes for good.
 
 export const TRASH_DAYS = 30;
 const DAY = 86400_000;

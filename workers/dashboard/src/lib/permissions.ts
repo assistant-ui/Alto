@@ -379,6 +379,19 @@ export function frameAllowFor(declared: readonly FramePermission[] | undefined, 
   return [...BASE_FRAME_ALLOW, ...(granted("microphone") && mayAsk(apis, "microphone") ? ["microphone"] : []), ...frameAllow(declared, granted)].join("; ");
 }
 
+/**
+ * An app frame's allow, with the local network when the file it opened is on a host on the person's own network
+ * (saved-hosts.ts fileOnLocalNetwork): its own calls to that host (appos.dbat) are local-network requests, which Chrome
+ * makes only from a frame the local network was delegated to, every frame up to the shell. Chrome asks the person once
+ * for the shell's origin, and that grant then covers every such frame: the app can reach the person's network as the
+ * shell may, its home server and whatever else is on it. So only apps the person opened on such a host's file get it,
+ * never one on an appOS cloud file or none (AUI-942: Simon chose this over a public endpoint for those calls).
+ */
+export function withFileNetwork(allow: string, onLocalNetwork: boolean): string {
+  if (!onLocalNetwork || allow.split(";").some((f) => f.trim() === "local-network-access")) return allow;
+  return allow ? `${allow}; local-network-access` : "local-network-access";
+}
+
 /** The prompt's answer; called by PermissionPrompts. */
 export const answerPrompt = prompts.answer;
 

@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 // appOS's deploy, in three steps, as the deploy runner (infra/deploy-runner) runs them from the commit it deploys, so a
 // step changed here ships with its commit.
-//   node scripts/deploy.mjs build <dir>    packs the CLI into <dir>/cli and builds the dashboard and sandbox, side by
-//                                          side, and loads the app backends' runtime modules in workerd (check-runtime.mjs).
-//                                          No secret.
+//   node scripts/deploy.mjs build <dir>    packs the CLI into <dir>/cli and builds the dashboard, sandbox and examples
+//                                          gallery (apps/examples), side by side, and loads the app backends' runtime
+//                                          modules in workerd (check-runtime.mjs). No secret.
 //   node scripts/deploy.mjs sign <dir>     signs the CLI's release: APPOS_CLI_RELEASE_KEY. Runs only site.mjs --sign,
 //                                          no installed package.
-//   node scripts/deploy.mjs deploy <dir>   CLOUDFLARE_API_TOKEN: uploads new versions of cloud, sandbox, relay (each only when
-//                                          it changed: deploy-worker.mjs) and the dashboard, none live yet; then puts
-//                                          cloud, sandbox and relay live, then the dashboard, since it calls them.
+//   node scripts/deploy.mjs deploy <dir>   CLOUDFLARE_API_TOKEN: uploads new versions of cloud, sandbox, relay, the gallery
+//                                          (each only when it changed: deploy-worker.mjs) and the dashboard, none live
+//                                          yet; then puts cloud, sandbox, relay and the gallery live, then the dashboard,
+//                                          since it calls them. The gallery embeds its examples from this commit's
+//                                          sandbox with this commit's appos-host, so they go live together.
 // APPOS_DEPLOY_SHA is the commit (each Worker version's message, which nomOS's prod watcher reads).
 //
 // Newest wins: the CLI's release build and the dashboard version's tag are the commit's time, and before deploying
@@ -21,7 +23,7 @@
 // output prints whole as it ends (grouped when GITHUB_ACTIONS is set), and the last line is a JSON summary:
 //   deploy.mjs: {"step":"deploy","ms":…,"parts":{"cloud":{"ms":…,"skipped":true},…},"superseded":false}
 import { spawn, execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readJsonc } from "./jsonc.mjs";
 
@@ -151,6 +153,7 @@ if (step === "build") {
     ["cli pack", "node", ["packages/appos-cli/scripts/site.mjs", cli]],
     ["dashboard build", "pnpm", ["dashboard:build"]],
     ["sandbox build", "pnpm", ["sandbox:build"]],
+    ["examples build", "pnpm", ["-C", "apps/examples", "deploy:build"]],
     // The app backends' modules, which live in strings no build reads, load in workerd (check-runtime.mjs).
     ["runtime check", "node", ["--no-warnings", "scripts/check-runtime.mjs"]],
   ]);
@@ -162,10 +165,19 @@ if (step === "sign") {
   finish({ parts: r.parts, errors: r.errors }, r.ok ? 0 : 1);
 }
 
+/**
+ * The examples gallery's Worker, when this checkout has its build: a deploy runner from before the gallery moved into
+ * appOS doesn't copy it over from the build (infra/deploy-runner/runner.mjs, ARTIFACTS), and then it's left as it is.
+ */
+const GALLERY = "apps/examples/wrangler.jsonc";
+const gallery = existsSync("apps/examples/dist-worker/worker.js") && existsSync("apps/examples/dist/index.html");
+if (step === "deploy" && !gallery) console.log("examples: no build of the gallery here (apps/examples/dist), so it isn't deployed.");
+
 const uploads = () => [
   ["cloud upload", "node", ["scripts/deploy-worker.mjs", "workers/cloud/wrangler.jsonc", "upload", plan("cloud")]],
   ["sandbox upload", "node", ["scripts/deploy-worker.mjs", "workers/sandbox/wrangler.jsonc", "upload", plan("sandbox")]],
   ["relay upload", "node", ["scripts/deploy-worker.mjs", "workers/relay/wrangler.jsonc", "upload", plan("relay")]],
+  ...(gallery ? [["examples upload", "node", ["scripts/deploy-worker.mjs", GALLERY, "upload", plan("examples")]]] : []),
   ["dashboard upload", "node", ["scripts/deploy-dashboard.mjs", "upload", versions, "--cli", cli]],
 ];
 
@@ -191,6 +203,7 @@ async function promoteAll(uploaded) {
     ["cloud", "node", ["scripts/deploy-worker.mjs", "workers/cloud/wrangler.jsonc", "promote", plan("cloud")]],
     ["sandbox", "node", ["scripts/deploy-worker.mjs", "workers/sandbox/wrangler.jsonc", "promote", plan("sandbox")]],
     ["relay", "node", ["scripts/deploy-worker.mjs", "workers/relay/wrangler.jsonc", "promote", plan("relay")]],
+    ...(gallery ? [["examples", "node", ["scripts/deploy-worker.mjs", GALLERY, "promote", plan("examples")]]] : []),
   ]);
   const all = { ...uploaded, ...w.parts };
   if (!w.ok) {

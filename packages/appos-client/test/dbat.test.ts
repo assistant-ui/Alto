@@ -4,7 +4,7 @@
 //   esbuild --bundle --platform=node --format=esm packages/appos-client/test/dbat.test.ts --outfile=/tmp/dbat.test.mjs && node --test /tmp/dbat.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { directFetch, directHost, fileHost } from "../src/dbat.ts";
+import { directFetch, directHost, fileHost, onShellHost } from "../src/dbat.ts";
 
 const SHELL = "https://appos.example";
 
@@ -56,4 +56,10 @@ test("a page naming another host is refused", () => {
 
 test("a site opens no file: its own copy of the app goes to the host the site names", () => {
   assert.deepEqual(directHost({ site: true, dbat: { host: SHELL } }, "https://site.example"), { host: SHELL });
+});
+
+test("onShellHost: a cloud file or none is the shell's host's (its signed-out sheet); another host's file isn't", () => {
+  assert.equal(onShellHost(undefined), true);
+  assert.equal(onShellHost("cloud-Board-abc"), true);
+  assert.equal(onShellHost("home.example.com-Mail-k1"), false);
 });

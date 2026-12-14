@@ -46,6 +46,7 @@ import { providerOf } from "./providers";
 import { type DriveFile } from "./drive";
 import { addressPath } from "../dashboard/src/lib/address";
 import { appSealKey } from "./seal-key";
+import { OAUTH_FLOW_MS, clientInput, errorCode, fileRef, keepFlow, newNonce, oauthDefinition, redirectUriFor, startFlow, takeFlow, type Flow } from "./oauth-signin";
 import { SIG_PARAM, canonicalPath, signPath, signedUrlLifetime } from "./signed-url";
 import { drop, endable, isLongLived } from "./streams";
 import { cleanImage, cleanName } from "./token";
@@ -472,6 +473,7 @@ export class AppRunner extends DurableObject<Env> {
     await this.#deliverAccess();
     const via = agent ? agent.via : call.via;
     if (request.method !== "GET" && request.method !== "HEAD") await this.#measure();
+    if (target.call === "_oauth") return this.#oauthCall(request, meta, call, isOwner);
     if (target.call === "_rpc") {
       const body = (await jsonBody(request)) as { method?: unknown; args?: unknown } | null | undefined;
       if (body === undefined) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
@@ -2259,6 +2261,99 @@ export class AppRunner extends DurableObject<Env> {
       if (e instanceof MintError) return { refused: { code: e.code, message: e.message } };
       throw e;
     }
+  }
+
+  /**
+   * Host-owned sign-in (oauth-signin.ts): POST { op, client, input? } from the app's own origin with its DBAT token,
+   * never through the shell. The state is for anyone who may call the file; the rest is the owner's, in person (not a
+   * CLI or an agent). A client the owner gives is kept by AppStore, sealed, and never handed back, its id included.
+   */
+  async #oauthCall(request: Request, meta: Meta, call: Call, isOwner: boolean): Promise<Response> {
+    if (request.method !== "POST") return fail("method", "POST.", 405);
+    if (!call.direct) return fail("direct-only", "A sign-in is the app's own call from its origin, with its own token, never through the shell.", 403);
+    const body = (await jsonBody(request)) as { op?: unknown; client?: unknown; input?: unknown } | null | undefined;
+    if (body === undefined) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
+    const def = oauthDefinition(body?.client);
+    if (typeof def === "string") return fail("bad-client", def, 400);
+    const op = body?.op;
+    if (op !== "state" && !(isOwner && !call.via && !call.agent)) return fail("owner-only", "Only the file's owner, in the app, signs it in.", 403);
+    const host = shellOrigins(this.env)[0] ?? "";
+    const redirectUri = redirectUriFor(host, meta.app);
+    const store = this.#store(meta.app);
+    const state = async () => {
+      const r = (await this.#withFacet((facet) => facet.__apposOAuth("state", def, {}))) as { status: string; own?: boolean; error?: string };
+      return json(r.status === "needs-client" ? { status: r.status, redirectUri } : r);
+    };
+    switch (op) {
+      case "state":
+        return state();
+      case "set-client": {
+        const client = clientInput(def, body?.input);
+        if (typeof client === "string") return fail("bad-request", client, 400);
+        await store.setOauthConfig(meta.owner, def.clientId, client);
+        log("oauth-client", { app: meta.app, set: true });
+        return state();
+      }
+      case "forget-client":
+        await store.setOauthConfig(meta.owner, def.clientId, null);
+        await this.#withFacet((facet) => facet.__apposOAuth("sign-out", def, {}));
+        log("oauth-client", { app: meta.app, set: false });
+        return state();
+      case "sign-out":
+        await this.#withFacet((facet) => facet.__apposOAuth("sign-out", def, {}));
+        return state();
+      case "start": {
+        const flowNonce = newNonce();
+        const stateValue = fileRef(this.#id(meta), newNonce());
+        const r = (await this.#withFacet((facet) => facet.__apposOAuth("start", def, { state: stateValue, redirectUri }))) as { url?: string; error?: string };
+        if (!r.url) return fail("needs-client", "Give this app an OAuth client on this host first.", 409, { redirectUri });
+        this.#pruneFlows();
+        keepFlow(this.#kv, flowNonce, { owner: meta.owner, state: stateValue, url: r.url, at: Date.now() }, stateValue.slice(stateValue.lastIndexOf(".") + 1));
+        return json({ startUrl: `${host}/dbcr/${meta.app}/start?${new URLSearchParams({ flow: fileRef(this.#id(meta), flowNonce) })}` });
+      }
+    }
+    return fail("bad-op", "op is state, set-client, forget-client, sign-out or start.", 400);
+  }
+
+  /** Drops flows past their time. */
+  #pruneFlows() {
+    for (const [key, r] of this.#kv.list<{ at: number }>({ prefix: "oauth-" })) {
+      if (Date.now() - r.at > OAUTH_FLOW_MS) this.#kv.delete(key);
+    }
+  }
+
+  /** ShellEntry's GET /dbcr/<app DID>/start for one of this file's flows: where to send the person, or why not. */
+  async oauthStart(input: { user: string | undefined; app: string; flow: string; back?: Flow["back"] }): Promise<{ url: string } | { refused: string }> {
+    const meta = this.#meta();
+    if (!meta || meta.deleted !== undefined || meta.app !== input.app) return { refused: "not-found" };
+    return startFlow(this.#kv, input.flow, input.user, input.back);
+  }
+
+  /**
+   * ShellEntry's GET /dbcr/<app DID>/callback for one of this file's sign-ins: when this browser started it (its flow
+   * cookie) and the person signed in to the host is the file's owner, the code (or the provider's error) goes to the
+   * file's runtime, which redeems it. Answers how it went ("done", or a reason) and the shell's way back.
+   */
+  async oauthCallback(input: { user: string | undefined; app: string; state: string; cookie?: string; code?: string; error?: string }): Promise<{ outcome: string; back?: Flow["back"] }> {
+    const meta = this.#meta();
+    if (!meta || meta.deleted !== undefined || meta.app !== input.app) return { outcome: "not-found" };
+    const taken = takeFlow(this.#kv, input.state.slice(input.state.lastIndexOf(".") + 1), input.cookie, input.user);
+    if ("refused" in taken) return { outcome: taken.refused, ...(taken.back ? { back: taken.back } : {}) };
+    if (taken.flow.state !== input.state) return { outcome: "expired", ...(taken.flow.back ? { back: taken.flow.back } : {}) };
+    const code = typeof input.code === "string" && input.code.length > 0 && input.code.length <= 4096 ? input.code : undefined;
+    const r = (await this.#withFacet((facet) =>
+      facet.__apposOAuth("finish", null, code && input.error === undefined ? { state: input.state, code } : { state: input.state, error: errorCode(input.error) }),
+    )) as { ok?: true; error?: string };
+    const outcome = r.ok ? "done" : r.error === "denied" ? "access_denied" : "failed";
+    log("oauth-callback", { app: meta.app, outcome });
+    return { outcome, ...(taken.flow.back ? { back: taken.flow.back } : {}) };
+  }
+
+  /** env.appos.oauth(): the client the file's owner gave this app on this host under the config name `name`. */
+  async platformOauthClient(name: unknown): Promise<{ id: string; secret?: string } | undefined> {
+    this.#budget.charge();
+    const meta = this.#meta()!;
+    return typeof name === "string" ? this.#store(meta.app).oauthConfig(meta.owner, name) : undefined;
   }
 
   /**

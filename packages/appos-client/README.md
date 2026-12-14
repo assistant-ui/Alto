@@ -17,6 +17,17 @@ appOS shows an app once its page has first painted. An app that paints before
 it looks ready holds it off: `const show = appos.delayShow()` as it starts,
 then `show()` once it's ready (appOS waits a few seconds at most).
 
+## Keeping data
+
+An app's frame storage (cookies, `localStorage`, IndexedDB, OPFS) is an
+ephemeral cache. Safari and the iPhone app wipe it every time they quit, and
+every browser keeps it apart for each site the app is embedded in. Real data
+goes in files or the app's backend: a LiveWorker (`appos.actors`; open the
+file's with `appos.liveWorkers.open(file.actor)`), on the host appOS picks for
+the person. Keep only what can be rebuilt from there (a view setting, a copy
+for speed) in the frame. A secret a person gives the app goes to its backend,
+sealed with `env.appos.sealKey()`.
+
 ## Making the bundle
 
 Pack a built app (an unsigned `.wbn`, which a site embeds from its own URL):
@@ -95,14 +106,14 @@ and appOS asks the person nothing.
 | `"microphone"` | `appos.voice.transcribe` | the first time it listens |
 | `"files"` | `appos.files` (the Open and New dialogs, `list`, `recent`, the Files app's calls), `newLiveFile`, `openLiveFile`, `shareFile` | never: declared is enough |
 | `"install"` | `appos.install` | appOS's install prompt, as before |
-| `"sign-in"` | `appos.signInRedirect` and `appos.relay.start` (experimental, the app's own DBCR relay) | each time: appOS names the relay's origin before the tab goes there |
+| `"sign-in"` | `liveWorker.oauth(client)` (experimental, host-owned sign-in: the provider sends its code to the file's host at `https://<host>/dbcr/<app DID>/callback`, and the file's backend redeems it) | each time `signIn()` takes the tab: appOS asks first, naming the app and the file |
 
 What has a field of its own is declared there, as before: `appos.network`
 (what its server and LiveWorkers may fetch), `appos.actors` (LiveWorkers, and
 sharing their files), `appos.server`, `appos.connections`, `appos.storage`,
 `appos.openWeb`, `appos.mcp`, and `appos.permissions` (`clipboard-read`,
 `local-network`). What every app has needs no entry: the file it runs
-(`liveFile`, `liveText`), `setTitle`, `reportError`, updates, `restart`,
+(`liveFile`, `liveText`, `moveLiveFile`), `setTitle`, `reportError`, updates, `restart`,
 `openSettings`, `openExternal` and `embed`.
 
 A manifest without `appos.apis` is from before it: appOS leaves every API open

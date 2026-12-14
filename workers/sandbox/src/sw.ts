@@ -748,10 +748,15 @@ self.addEventListener("fetch", (event) => {
   }
   if (url.pathname.startsWith(RESERVED_PREFIX)) {
     // Only the boot page and the fonts go through the boot cache; every other sandbox path (the service worker's
-    // script, the "no app here" page's scripts, the old cloud path the server refuses) goes to the network.
+    // script, the "no app here" page's scripts, the erase page, the old cloud path the server refuses) goes to the
+    // network.
     if (url.pathname !== BOOT_PATH && !url.pathname.startsWith(FONTS_PREFIX)) return;
+    // Neither the cache nor the network (offline, or the frame went away mid-load): an answer that says so, never a
+    // rejected respondWith, which the browser shows as a network error and an uncaught rejection.
     event.respondWith(
-      serveBootFile(event, url.pathname).catch(() => fetch(event.request)),
+      serveBootFile(event, url.pathname)
+        .catch(() => fetch(event.request))
+        .catch(() => text(503, "appOS couldn't load this sandbox page. Try again.")),
     );
     return;
   }

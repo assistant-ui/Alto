@@ -8,6 +8,7 @@ import { BUNDLE_PART_BYTES, MAX_PARTS_BUNDLE_BYTES, type Deployed } from "./depl
 import { normalizeAppUrl } from "../dashboard/src/lib/remote";
 import { bundleUrl } from "../dashboard/src/lib/bundle-url";
 import { API_PREFIX, cliUrlApp, isPlatformHost, instanceName, parseTarget } from "./routing";
+import { DBCR_FLOW_HEADER, backToShell, callbackPage, dbcrRoute, flowCookie, parseFileRef, shellReturn } from "./oauth-signin";
 import { parseLiveWorkerId, type Role } from "../dashboard/src/lib/live-workers/model";
 import { oauthRoute } from "./oauth-routes";
 import { accountsMembership } from "./accounts-membership";
@@ -224,7 +225,7 @@ async function rolesRoute(request: Request, path: string, user: string, exports:
 }
 
 /**
- * The person's connections (appos-examples/gallery/docs/01-spec/10-connections.md), for the shell. The credentials never leave the user's
+ * The person's connections (apps/examples/gallery/docs/01-spec/10-connections.md), for the shell. The credentials never leave the user's
  * ConnectionsAccount.
  *
  * - GET /connections: each provider (configured?, who it's connected as, each app's decision) and the custom ones.
@@ -512,6 +513,41 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       if (e instanceof MintError) return fail(e.code, e.message, e.status);
       throw e;
     }
+  }
+
+  /**
+   * GET /dbcr/<app DID>/start?flow=… and /dbcr/<app DID>/callback?code&state (oauth-signin.ts), from the person's
+   * browser: the dashboard forwards the session (as for /api/cloud) and the flow cookie (DBCR_FLOW_HEADER).
+   */
+  async #dbcr(request: Request, app: string, route: "start" | "callback"): Promise<Response> {
+    const q = new URL(request.url).searchParams;
+    const ref = parseFileRef(route === "start" ? q.get("flow") : q.get("state"));
+    const target = ref && parseTarget(`${API_PREFIX}actor/${ref.file}`);
+    if (!ref || !target || target.kind !== "actor") return callbackPage("not-found");
+    let user: string | undefined;
+    try {
+      user = await this.#user(request);
+    } catch {
+      user = undefined;
+    }
+    const runner = this.ctx.exports.AppRunner.getByName(instanceName(app, target));
+    if (route === "start") {
+      const back = shellReturn(q, shellOrigins(this.env));
+      const r: { url: string } | { refused: string } = await runner.oauthStart({ user, app, flow: ref.nonce, ...(back ? { back } : {}) });
+      if ("refused" in r) return back ? backToShell(back, r.refused) : callbackPage(r.refused);
+      return new Response(null, { status: 302, headers: { location: r.url, "set-cookie": flowCookie(ref.nonce), "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+    }
+    const r: { outcome: string; back?: { to: string; state: string } } = await runner.oauthCallback({
+      user,
+      app,
+      state: q.get("state")!,
+      ...(request.headers.get(DBCR_FLOW_HEADER) ? { cookie: request.headers.get(DBCR_FLOW_HEADER)! } : {}),
+      ...(q.get("code") !== null ? { code: q.get("code")! } : {}),
+      ...(q.get("error") !== null ? { error: q.get("error")! } : {}),
+    });
+    const res = r.back ? backToShell(r.back, r.outcome) : callbackPage(r.outcome);
+    res.headers.append("set-cookie", flowCookie(null));
+    return res;
   }
 
   async #user(request: Request): Promise<string | undefined> {
@@ -823,6 +859,10 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     // Live files have no owner: the link's key is the credential, so no sign-in.
     const file = await liveFileRoute(request, path, this.ctx.exports);
     if (file) return file;
+    // Host-owned sign-in (oauth-signin.ts): the provider sends the person's browser back here with the code for an app's
+    // file; it goes to that file's backend, which redeems it, only for the file's owner signed in here.
+    const dbcr = request.method === "GET" ? dbcrRoute(path) : undefined;
+    if (dbcr) return this.#dbcr(request, dbcr.app, dbcr.route);
     const person = await this.#person(request);
     const user = person?.sub;
     if (path === "/me" && request.method === "GET") {

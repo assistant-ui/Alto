@@ -1,4 +1,4 @@
-// The appOS host kit: what a host (appos-examples/gallery/docs/01-spec/08-live-workers.md,
+// The appOS host kit: what a host (apps/examples/gallery/docs/01-spec/08-live-workers.md,
 // "Hosts") needs from appOS, as one self-contained ES module for Node.
 // `pnpm host:kit` builds it into dist-host/; a host vendors that file (nomOS
 // keeps it in apps/web/server/appos-host/kit.js), so the checks run as the
@@ -74,8 +74,34 @@ export { RELAY_LIMITS, RelayExpired, relayClient, type RelayDelivery } from "../
 export { BLOB_KEY, BLOB_LIMITS, BlobError, Blobs, memoryBlobObjects, type BlobExec, type BlobInfo, type BlobObjects, type BlobRoom } from "../../workers/cloud/blobs";
 export { fileBlobObjects } from "./file-blobs";
 
+// DBAT (DID-Bound App Tokens; the spec's Section 4): a host's broker, its record and keys, and the checks on an app's
+// own calls to its backend, as appOS cloud runs them. The host signs tokens with a key of its own (never its app-token
+// key), keeps a record per person over its SQLite (DbatRecord on DBAT_TABLES), serves dbatRoute, puts the broker cookie
+// next to its sign-in on its own pages (syncBrokerCookie, endBrokerCookie), and checks an app's token at
+// /api/cloud/app/v1 (verifyDbatToken, the request's Origin against the token's, CORS for the web shims' origins).
+export {
+  DBAT_TABLES,
+  DBAT_TOKEN_S,
+  DBAT_TOKEN_TYPE,
+  DbatRecord,
+  closeBroker,
+  mintFor,
+  openBroker,
+  verifyDbatToken,
+  type DbatClaims,
+  type DbatSql,
+  type DbatStoreLike,
+  type MintResult,
+  type Requester,
+} from "../../workers/cloud/dbat-record";
+export { BROKER_COOKIE, REFRESH_COOKIE, dbatRoute, endBrokerCookie, isDbatPath, syncBrokerCookie, type DbatCloud, type DbatDeps, type DbatSession } from "../../workers/dashboard/dbat";
+export { appPreflight, directAppOrigin, onSandbox, withAppCors } from "../../workers/dashboard/app-direct";
+export { shellOnlyCall } from "../../workers/dashboard/src/lib/shell-calls";
+/** The web shim apps run on (APPOS_SANDBOXES' default): `{key}` is an app's label. */
+export const APP_SANDBOXES = ["https://{key}.apps.auiusercontent.com"] as const;
+
 /** Bumped when the kit's API or wire changes; a host may check it. */
-export const KIT_VERSION = 20;
+export const KIT_VERSION = 21;
 
 /**
  * The cloud's deploy checks, plus one of a host's own: it refuses an app whose backend may reach any public host

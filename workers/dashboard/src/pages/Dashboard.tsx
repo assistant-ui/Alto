@@ -1,3 +1,4 @@
+import { fileRemoveFailed } from "../lib/error-filing";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { Invited } from "../components/Invited";
 import { useNavigate } from "react-router";
@@ -312,7 +313,16 @@ export function Dashboard() {
 
   async function confirmRemoveApp(app: AppSummary) {
     const { local, ...ask } = await removeAppConfirm(app);
-    setSheet({ kind: "confirm", ...ask, run: () => removeAppWithFiles(app.id, eraseAppData, local) });
+    const run = async () => {
+      const started = performance.now();
+      try {
+        await removeAppWithFiles(app.id, eraseAppData, local);
+      } catch (e) {
+        fileRemoveFailed("an app from Home", e, Math.round((performance.now() - started) / 1000));
+        throw e;
+      }
+    };
+    setSheet({ kind: "confirm", ...ask, run });
   }
 
   function appMenuItems(app: AppSummary): MenuItem[] {

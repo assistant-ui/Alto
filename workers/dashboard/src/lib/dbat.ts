@@ -2,8 +2,15 @@
 // each app asks it for its own token, window to window, and the shell never holds one. The shell names itself to the
 // broker first (its own client_id): the broker serves apps only in a shell that did. Each app learns where the broker
 // is from its hello (sandbox.ts): its frame name and this origin, the only origin it accepts an answer from.
+//
+// A file on another host (one the shell is signed in to, host-client.ts) has its own host's broker: framed here the
+// first time an app on such a file asks for a token (brokerHelloFor), found as a site finds it (appos-host's unstable_dbatBroker:
+// the host's /.well-known/openid-configuration), so the app's calls go to that host with a token of its own too.
 import { useEffect, useRef, useState, createElement } from "react";
 import { useAccount } from "./cloud";
+import { brokerHello as hostBrokerHello, brokerNamed, unstable_dbatBroker, type DbatBroker as HostBroker } from "../../../../packages/appos-host/src/dbat";
+import { fileHost, onShellHost } from "../../../../packages/appos-client/src/dbat";
+import { clientMetadata } from "../../client-metadata";
 
 /** The broker's frame name (dbat.ts BROKER_NAME). */
 export const BROKER_NAME = "dbat";
@@ -13,6 +20,68 @@ let mounted = false;
 /** Where an app finds the broker, while it's framed here; undefined otherwise (an app then has no host tokens). */
 export function brokerHello(): { frame: string; host: string } | undefined {
   return mounted ? { frame: BROKER_NAME, host: location.origin } : undefined;
+}
+
+/** The brokers of other hosts framed here, by the host's origin. */
+const remote = new Map<string, HostBroker>();
+
+/**
+ * Where an app finds the broker of the host its file is on (`actor`, the LiveWorker it opened): this host's for a
+ * cloud file, one on this device or none; else the file's own host's, framed here the first time and waited on for
+ * at most a few seconds. Undefined when that host has none.
+ */
+export async function brokerHelloFor(actor: string | undefined): Promise<{ frame: string; host: string } | undefined> {
+  if (onShellHost(actor)) return brokerHello();
+  const host = fileHost(actor, location.origin);
+  if (!host || missedLately(host) || (retryAfter.get(host) ?? 0) > Date.now()) return undefined;
+  let broker = remote.get(host);
+  if (!broker) {
+    const me = clientMetadata(location.origin);
+    try {
+      broker = unstable_dbatBroker({ host, clientId: me.client_id, redirectUri: me.redirect_uris[0]! });
+    } catch {
+      return undefined;
+    }
+    remote.set(host, broker);
+  }
+  const hello = await hostBrokerHello(broker);
+  if (!hello) {
+    // Still loading (its metadata or its page): kept, so a late load serves the next ask. A host that said it has no
+    // broker isn't asked again for a while, in any window; one that gave no answer (offline, 5xx) after a minute.
+    const named = await Promise.race([brokerNamed(broker), new Promise<"pending">((done) => setTimeout(() => done("pending"), 0))]);
+    if (named === false || named === undefined) {
+      broker.destroy();
+      remote.delete(host);
+      if (named === false) noteMiss(host);
+      else retryAfter.set(host, Date.now() + RETRY_MS);
+    }
+  }
+  return hello;
+}
+
+/** A host that gave no answer to go by (offline, 5xx) is looked up again after RETRY_MS, in this window. */
+const retryAfter = new Map<string, number>();
+const RETRY_MS = 60_000;
+
+/** How long a host found without a broker isn't looked up again. */
+const MISS_MS = 6 * 60 * 60 * 1000;
+const missKey = (host: string) => `appos:dbat-miss:${host}`;
+
+function missedLately(host: string): boolean {
+  try {
+    const at = Number(localStorage.getItem(missKey(host)));
+    return at > 0 && Date.now() - at < MISS_MS;
+  } catch {
+    return false;
+  }
+}
+
+function noteMiss(host: string): void {
+  try {
+    localStorage.setItem(missKey(host), String(Date.now()));
+  } catch {
+    // Storage blocked: looked up again on the next app that needs it.
+  }
 }
 
 /**

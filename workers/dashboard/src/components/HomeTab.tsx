@@ -1,67 +1,28 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { notifications } from "../lib/cloud";
-import { useAccounts } from "../lib/accounts";
-import { Avatar } from "./Avatar";
 import { isIosSafari, isStandalone, promptInstall, usePwa } from "../lib/pwa";
 import { PRODUCT_NAME, PRODUCT_VERSION } from "../name";
 import { AppIcon } from "./AppIcon";
 import { SHOW_IOS_HINT } from "./PwaPrompts";
 import { OPEN_URL } from "./HomeSheets";
-
-type Notice = Awaited<ReturnType<typeof notifications>>[number];
+import { useMenu } from "./useMenu";
 
 /**
  * appOS's own tab, first in the header: Home from anywhere else; on Home, a
- * menu with Manage accounts (the accounts the shell is signed in to), the
- * notifications apps sent, Install appOS (Chromium's install dialog, or the
- * iOS hint), Settings, Dev and Open by URL.
+ * menu with Install appOS (Chromium's install dialog, or the iOS hint),
+ * Settings, Dev and Open by URL. Accounts are in the avatar's menu
+ * (src/components/AccountMenu.tsx).
  */
 export function HomeTab() {
   const navigate = useNavigate();
   const onHome = useLocation().pathname === "/";
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
+  const { open, setOpen, ref, button, close, onKeyDown } = useMenu();
 
   useEffect(() => {
     if (!onHome) setOpen(false);
   }, [onHome]);
 
-  useEffect(() => {
-    if (!open) return;
-    ref.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
-    const onDown = (e: Event) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const onBlur = () => setOpen(false);
-    document.addEventListener("pointerdown", onDown);
-    window.addEventListener("blur", onBlur);
-    return () => {
-      document.removeEventListener("pointerdown", onDown);
-      window.removeEventListener("blur", onBlur);
-    };
-  }, [open]);
-
   const toggle = () => (onHome ? setOpen((o) => !o) : navigate("/"));
-
-  const close = (refocus = true) => {
-    setOpen(false);
-    if (refocus) button.current?.focus();
-  };
-
-  // Arrow keys move between the items, Escape closes.
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (!open) return;
-    if (e.key === "Escape") return void close();
-    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
-    e.preventDefault();
-    const items = [...(ref.current?.querySelectorAll<HTMLElement>(".home-menu [role=menuitem]") ?? [])];
-    const at = items.indexOf(document.activeElement as HTMLElement);
-    const step = e.key === "ArrowDown" ? 1 : -1;
-    const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : (at + step + items.length) % items.length;
-    items[next]?.focus();
-  };
 
   return (
     // Built from the same parts as an app tab (src/Layout.tsx AppTab): the
@@ -90,8 +51,7 @@ export function HomeTab() {
 }
 
 /** appOS's menu, under `anchor`. */
-export function HomeMenu({ anchor, onDone }: { anchor: HTMLElement | null; onDone: () => void }) {
-  const { accounts, cloud } = useAccounts();
+function HomeMenu({ anchor, onDone }: { anchor: HTMLElement | null; onDone: () => void }) {
   const navigate = useNavigate();
   const { canInstall } = usePwa();
   const installable = canInstall || (isIosSafari() && !isStandalone());
@@ -115,30 +75,6 @@ export function HomeMenu({ anchor, onDone }: { anchor: HTMLElement | null; onDon
       aria-label={PRODUCT_NAME}
       style={{ left: Math.max(12, Math.min(r?.left ?? 12, window.innerWidth - 312)), top: (r?.bottom ?? 40) + 8 }}
     >
-      <button
-        role="menuitem"
-        className="home-menu-accounts"
-        aria-label="Manage accounts"
-        onClick={() => {
-          onDone();
-          navigate("/accounts");
-        }}
-      >
-        {accounts.length > 0 && (
-          <span className="avatar-stack" aria-hidden>
-            {accounts.slice(0, 3).map((a) => (
-              <Avatar key={a.host} label={a.label} image={a.image} small />
-            ))}
-          </span>
-        )}
-        <span className="home-menu-accounts-text">
-          Manage accounts
-          <small>
-            {accounts.length === 0 ? "Not signed in" : accounts.length === 1 ? accounts[0].label : `${accounts.length} accounts`}
-          </small>
-        </span>
-      </button>
-      {cloud.status === "signed-in" && <Notifications />}
       {installable &&
         item(`Install ${PRODUCT_NAME}`, () =>
           canInstall ? void promptInstall() : window.dispatchEvent(new Event(SHOW_IOS_HINT)),
@@ -149,34 +85,6 @@ export function HomeMenu({ anchor, onDone }: { anchor: HTMLElement | null; onDon
       <p className="home-menu-version">
         {PRODUCT_NAME} {PRODUCT_VERSION}
       </p>
-    </div>
-  );
-}
-
-/** The cloud's notifications to the person: what apps sent them (appos.notify()). */
-function Notifications() {
-  const [notes, setNotes] = useState<Notice[] | null>(null);
-  useEffect(() => {
-    void notifications().then(setNotes, () => setNotes([]));
-  }, []);
-  return (
-    <div className="home-account">
-      <p className="account-label">Notifications</p>
-      {notes === null ? (
-        <p className="account-empty">Loading…</p>
-      ) : notes.length === 0 ? (
-        <p className="account-empty">None yet.</p>
-      ) : (
-        <ul className="account-notes">
-          {notes.slice(0, 8).map((n) => (
-            <li key={`${n.at}-${n.title}`}>
-              <strong>{n.title}</strong>
-              {n.body && <span>{n.body}</span>}
-            </li>
-          ))}
-        </ul>
-      )}
-      <hr />
     </div>
   );
 }

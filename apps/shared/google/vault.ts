@@ -1,5 +1,5 @@
-// A Google sign-in's vault: what an app's file keeps that must not be readable at rest (the person's Google client secret,
-// the OAuth tokens, what the app cached) sealed with AES-256-GCM. The key is derived (HKDF-SHA-256) from a secret and the
+// An app's vault: what its file keeps that must not be readable at rest (what Mail cached of the person's mail) sealed
+// with AES-256-GCM. The key is derived (HKDF-SHA-256) from a secret and the
 // file's id, so a sealed value opens only in the file that sealed it. The secret is the app's publisher's when it set one
 // (`appos secrets`, never in the bundle: MAIL_VAULT_KEY, CALENDAR_VAULT_KEY), else the host's sealing key for this app
 // (env.appos.sealKey()). A value opens with either, so a file keeps what it sealed when the publisher sets or drops its

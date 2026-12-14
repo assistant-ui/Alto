@@ -524,8 +524,10 @@ async function sign(target, opts) {
   const out = opts.out ? pathArg(opts.out) : `${path.replace(/\.wbn$/i, "").replace(/\/+$/, "")}.swbn`;
   writeFileSync(out, await signBundle(bytes, key, did));
   console.log(`Signed as ${did} → ${relative(typedIn, out) || out}`);
-  if (!did.startsWith("did:key:")) {
-    console.log(`The DID document must list ${multikey(rawPublicKey(key))} (Ed25519 Multikey).`);
+  if (did.startsWith("did:plc:")) {
+    console.log(`The DID document must list ${multikey(rawPublicKey(key))} (Ed25519 Multikey) at ${did}#appos: set verificationMethods.appos to ${didKeyFor(rawPublicKey(key))} in a PLC operation.`);
+  } else if (!did.startsWith("did:key:")) {
+    console.log(`The DID document must list ${multikey(rawPublicKey(key))} (Ed25519 Multikey) in its assertionMethod.`);
   }
 }
 

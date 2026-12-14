@@ -18,6 +18,12 @@ export const SW_PATH = `${RESERVED_PREFIX}sw.js`;
 /** The boot page (boot.ts). */
 export const BOOT_PATH = `${RESERVED_PREFIX}boot.html`;
 
+/**
+ * Erasing a page's copy of an app without its boot page (src/erase-page.ts): the service worker never answers it, so a
+ * copy that can't boot can still be removed.
+ */
+export const ERASE_PATH = `${RESERVED_PREFIX}erase.html`;
+
 /** The boot page's inline script hash, for its CSP (worker.ts). */
 export const BOOT_HASH_PATH = `${RESERVED_PREFIX}boot-hash.txt`;
 

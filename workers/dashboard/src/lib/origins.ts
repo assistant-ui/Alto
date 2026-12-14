@@ -154,14 +154,14 @@ async function keepSalt(value: string): Promise<string | undefined> {
 }
 
 /**
- * Where `app` boots, the one way there: placed first (placeApp), then its origin and its boot page's address, with the
- * app's key from the salt (copyKey) in its fragment when it runs on a salted origin. Every boot of an installed app goes
+ * Where `app` boots, the one way there: placed first (placeApp), then its origin and its boot page's address (or
+ * `path`'s, the erase page's), with the app's key from the salt (copyKey) in its fragment when it runs on a salted origin. Every boot of an installed app goes
  * through here: opening it (sandbox.ts launch), staging an update (updates.ts stage) and erasing its origin (sandbox.ts
  * eraseOrigin), so an app not opened since a cut boots on its new origin whichever comes first.
  */
-export async function bootTarget<T extends Placeable>(app: T): Promise<{ app: T; origin: string; url: string }> {
+export async function bootTarget<T extends Placeable>(app: T, path = BOOT_PATH): Promise<{ app: T; origin: string; url: string }> {
   const placed = await placeApp(app);
   const origin = sandboxOrigin(runsOn(placed));
   const key = placed.runsOn && salts(placed) ? writeFragment({ k: await copyKeyFor(await getSalt(), placed.bundleId) }) : "";
-  return { app: placed, origin, url: `${origin}${BOOT_PATH}${key}` };
+  return { app: placed, origin, url: `${origin}${path}${key}` };
 }

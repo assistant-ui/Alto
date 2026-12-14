@@ -172,6 +172,15 @@
       "bundle": "calendar/calendar.swbn"
     },
     {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:braindump",
+      "name": "Brain Dump",
+      "description": "Say or type everything on your mind, then turn it into stickies, a few bullets or a write-up.",
+      "icon": "braindump/icon.svg",
+      "publisher": "appos.assistant-ui.workers.dev",
+      "feed": "braindump/updates.json",
+      "bundle": "braindump/braindump.swbn"
+    },
+    {
       "id": "did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples",
       "name": "appOS examples",
       "description": "Every appOS example, each running as an app inside this one, with its source beside it.",

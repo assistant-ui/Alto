@@ -152,6 +152,20 @@ export async function updateLiveFile(id: string, patch: Partial<Pick<LiveFile, "
   notifyLiveFilesChanged();
 }
 
+/**
+ * A file on this device moved to a host (files.ts moveToHost): from now on it is LiveWorker `actor`, under the same
+ * id, so its app finds what its frame kept for it and moves that in. Answers the file as it is now.
+ */
+export async function moveLiveFileTo(id: string, actor: string): Promise<LiveFile | undefined> {
+  const g = await getLiveFile(id);
+  if (!g || g.kind !== "local" || g.live || g.actors) return g;
+  const { link: _link, ...rest } = g;
+  const moved: LiveFile = { ...rest, kind: "cloud", actor };
+  await putLiveFile(moved);
+  notifyLiveFilesChanged();
+  return moved;
+}
+
 /** A new file on this device. New (on Home, or appos.newLiveFile()) makes a LiveWorker instead when the app has them (src/lib/files.ts). */
 export function newLiveFile(app: Pick<InstalledApp, "id" | "bundleId" | "name">) {
   return createLiveFile(app, { from: "new" });

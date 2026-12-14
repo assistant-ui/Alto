@@ -1,4 +1,4 @@
-// An app's own files (appos-examples/gallery/docs/01-spec/01-app-files.md, "List and Recent"): appos.files.list(), recent() and
+// An app's own files (apps/examples/gallery/docs/01-spec/01-app-files.md, "List and Recent"): appos.files.list(), recent() and
 // open(address). An app may list the files of its own type (its DID) that the person can reach, on every host and
 // this device, and only what they are: name, folder, host, when it changed and was opened here, whether it is
 // shared, and its address. Never their data, and never a LiveWorker's id or a live file's id: the shell opens one,

@@ -1,4 +1,4 @@
-// The user's files (appos-examples/gallery/docs/01-spec/01-app-files.md): every LiveWorker the user has on
+// The user's files (apps/examples/gallery/docs/01-spec/01-app-files.md): every LiveWorker the user has on
 // every host the shell is signed in to, and the files on this device
 // (live files). Home shows apps (app-centric); the files are in each
 // app's App info, in Recent files on Home, and in the Files app. A file opens
@@ -12,7 +12,7 @@ import { liveWorkerHosts, defaultLiveWorkerHost, type LiveWorkerEntry, type AppR
 import { getApp, listApps, type AppSummary, type InstalledApp } from "./apps";
 import { liveWorkerCall, backendApp, listLiveWorkers, listTrash, newLiveWorker, purgeByDid, type TrashEntry } from "./backend";
 import { CloudError, dropCloudTreeCache, loadAccount, ownCloudTree, type CloudFolder, type CloudTrashed } from "./cloud";
-import { createLiveFile, deleteLiveWorkerLiveFiles, deleteLiveFile, findLiveWorkerLiveFile, liveFilesOf, hiddenLiveWorkers, hideLiveWorker, listLiveFiles, newLiveFile, type Eraser, type LiveFile } from "./live-files";
+import { createLiveFile, deleteLiveWorkerLiveFiles, deleteLiveFile, findLiveWorkerLiveFile, getLiveFile, liveFilesOf, hiddenLiveWorkers, hideLiveWorker, listLiveFiles, moveLiveFileTo, newLiveFile, type Eraser, type LiveFile } from "./live-files";
 import { appManifest, installFrom, servedFrom } from "./hosted";
 import { parseUpdateManifest, pickUpdate } from "./swbn/updates";
 import { canMakeOnHosts, classesOf, createFile } from "./picker";
@@ -219,7 +219,7 @@ export async function installRef(ref: AppRef): Promise<AppSummary> {
   return installFrom(src, { did: ref.did, download: async () => bytes });
 }
 
-// --- Delete (appos-examples/gallery/docs/01-spec/01-app-files.md, "Delete")
+// --- Delete (apps/examples/gallery/docs/01-spec/01-app-files.md, "Delete")
 
 /** What Delete does to a file: "trash" (the cloud), "delete" (for good: another host, this device), or "remove" (only from Home here). */
 export function deleteKind(f: HomeFile): "trash" | "delete" | "remove" {
@@ -330,7 +330,7 @@ function firstClass(app: InstalledApp): string | undefined {
 }
 
 /**
- * Where opening a file-based app goes (appos-examples/gallery/docs/01-spec/01-app-files.md, "Apps and files"): its tab when one is open, its start
+ * Where opening a file-based app goes (apps/examples/gallery/docs/01-spec/01-app-files.md, "Apps and files"): its tab when one is open, its start
  * page's or else its file's used last; else its start page, a new tab. `tabs`: the open tabs' ids.
  */
 function fileAppTab(appId: string, liveFiles: readonly LiveFile[], tabs: readonly string[]): string {
@@ -406,6 +406,38 @@ export async function newFile(app: InstalledApp): Promise<string> {
   }
 }
 
+/** A host that can't take a new file now: signed out, no cloud here, or it doesn't answer. */
+const NO_HOST = new Set(["signed-out", "no-cloud", "unreachable", "cloud-unavailable", "unavailable", "no-host"]);
+
+/**
+ * appos.moveLiveFile(): a file on this device moves to the host new files go to (the person's default host; the app
+ * has no say). A LiveWorker of `kind` (else the app's first class) is made there, and the live file becomes it under
+ * the same id; the app then moves in what its frame kept for the file (frame storage is only a cache: Safari wipes it
+ * at every quit). Answers the LiveWorker, or undefined while no host can take it (signed out, offline). A file already
+ * on a host answers its own. One move per file at a time, in every window: a second finds the first's.
+ */
+export async function moveToHost(app: InstalledApp, id: string, kind?: string): Promise<string | undefined> {
+  const classes = app.remote ? [] : classesOf(app);
+  if (kind !== undefined && !classes.includes(kind)) throw new CloudError("bad-request", `${app.name} has no kind of file named ${kind}.`);
+  const cls = kind ?? classes[0];
+  if (!cls) throw new CloudError("not-declared", `${app.name} has no LiveWorkers (appos.actors) to keep its files in.`);
+  const move = async () => {
+    const g = await getLiveFile(id);
+    if (!g || g.app !== app.id) throw new CloudError("no-file", "That file is gone.");
+    if (g.actor) return g.actor;
+    if (g.kind !== "local" || g.live || g.actors) throw new CloudError("bad-request", "Only a file on this device moves to a host.");
+    let actor: string;
+    try {
+      actor = (await newLiveWorker(backendApp(app), cls, g.title ? { title: g.title } : {})).id;
+    } catch (e) {
+      if (e instanceof CloudError && NO_HOST.has(e.code)) return undefined;
+      throw e;
+    }
+    return (await moveLiveFileTo(id, actor))?.actor;
+  };
+  return navigator.locks ? navigator.locks.request(`appos:move-file:${id}`, move) : move();
+}
+
 /**
  * New as the shell offers it (appos.newLiveFile(), an app's start page): the New dialog (host, folder, name) when the
  * app has LiveWorkers and a host to make one on, else a file on this device. The live file id, or null when the
@@ -417,7 +449,7 @@ export async function newFromDialog(app: InstalledApp): Promise<string | null> {
   return id ? liveFileForLiveWorker(app, id, "new") : null;
 }
 
-// --- The Files app (appos-examples/gallery/docs/01-spec/01-app-files.md, "The Files app")
+// --- The Files app (apps/examples/gallery/docs/01-spec/01-app-files.md, "The Files app")
 
 /** A file's address: its host's path for it, with its app's extension (for show; the path is the same without). */
 export function fileUrl(f: Pick<HomeFile, "path" | "host" | "app">, origin: string): string | undefined {

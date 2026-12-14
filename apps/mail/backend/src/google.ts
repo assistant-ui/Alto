@@ -2,17 +2,15 @@
 // appOS's apps' one Google sign-in (apps/shared/google/account.ts, Calendar's too), with Gmail's scope and API (GMAIL).
 // Below: Gmail's messages, as Mail shows them.
 import type { GoogleAccount, GoogleApp } from "../../../shared/google/account";
+import { gmail } from "../../../shared/google/clients";
 import { COMMON_FOLDERS, MailError, type MailAccount, type MailFolder, type MailList, type MailMessage, type MailSource, type MailSummary } from "./types";
-
-export const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 
 /** What Mail reads of Google. */
 export const GMAIL: GoogleApp = {
   app: "Mail",
   service: "Gmail",
-  scope: GMAIL_SCOPE,
+  client: gmail,
   api: "https://gmail.googleapis.com/gmail/v1/users/me",
-  vaultKey: "MAIL_VAULT_KEY",
   whoami: { path: "/profile", field: "emailAddress" },
   notFound: "Gmail has no such message.",
 };
@@ -83,7 +81,7 @@ export class GoogleSource implements MailSource {
   constructor(private readonly google: GoogleAccount) {}
 
   async #account() {
-    return (await this.google.status()).account ?? "Gmail";
+    return (await this.google.account()) ?? "Gmail";
   }
 
   async accounts(): Promise<MailAccount[]> {

@@ -1,9 +1,9 @@
-// The person's connections in their appOS account (workers/cloud/connections-account.ts, appos-examples/gallery/docs/01-spec/10-connections.md), as the
+// The person's connections in their appOS account (workers/cloud/connections-account.ts, apps/examples/gallery/docs/01-spec/10-connections.md), as the
 // shell reaches them. Every credential stays in the cloud; the shell starts a sign-in, finishes it with the code the
 // service sends back, takes a key in its own dialog, and relays an app frame's calls (POST
 // /api/cloud/connections/call) with what the app's signed manifest declares.
 //
-// - A provider's (GitHub, appos-examples/gallery/docs/01-spec/09-github.md; an Atmosphere account, appos-examples/gallery/docs/01-spec/11-atproto.md): connected once in
+// - A provider's (GitHub, apps/examples/gallery/docs/01-spec/09-github.md; an Atmosphere account, apps/examples/gallery/docs/01-spec/11-atproto.md): connected once in
 //   Settings. Each app's decision is a grant like AI's (src/lib/permissions.ts), kept in the account so every device
 //   and the app's LiveWorkers follow it.
 // - Custom connections: a server the person chose, added in appOS's own dialog (ConnectionDialog) when an app asks

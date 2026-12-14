@@ -5,7 +5,7 @@
 // Once the service worker is installed it answers app paths itself.
 import { handleApi } from "./api";
 import { cachedResponse, type CachedAsset } from "../dashboard/src/lib/cached-asset";
-import { ASSETS_PREFIX, AUTH_LABEL, AUTH_PATH, BOOT_HASH_PATH, BOOT_PATH, CLOUD_PREFIX, EMBEDDER_SOURCES, FONTS_PREFIX, SW_PATH, companionApp, companionOrigin, movedFrom, originLabel } from "./src/config";
+import { ASSETS_PREFIX, AUTH_LABEL, AUTH_PATH, BOOT_HASH_PATH, BOOT_PATH, CLOUD_PREFIX, ERASE_PATH, EMBEDDER_SOURCES, FONTS_PREFIX, SW_PATH, companionApp, companionOrigin, movedFrom, originLabel } from "./src/config";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -18,9 +18,10 @@ interface Env {
  * runs only on the origin made for its parent. A companion origin's page (src/companion.ts)
  * opens only in frames of its app, so that app's origin is its one ancestor source besides the shells above it. The
  * boot page frames the app's companion origin to erase it with the app (boot.ts), and the app's origin from before
- * AUI-941 to bring its data over (src/move.ts), and nothing else.
+ * AUI-941 to bring its data over (src/move.ts), and nothing else; the erase page (src/erase-page.ts) frames both, to
+ * erase them.
  */
-function pageCsp(origin: string, scriptHash?: string, boot = false): string {
+function pageCsp(origin: string, scriptHash?: string, boot = false, erase = false): string {
   const app = companionApp(origin);
   const ancestors = app ? [...EMBEDDER_SOURCES, app] : EMBEDDER_SOURCES;
   return [
@@ -37,7 +38,7 @@ function pageCsp(origin: string, scriptHash?: string, boot = false): string {
     "base-uri 'none'",
     "form-action 'none'",
     `frame-ancestors ${ancestors.join(" ")}`,
-    `frame-src ${[companionOrigin(origin), boot ? movedFrom(origin) : undefined].filter(Boolean).join(" ") || "'none'"}`,
+    `frame-src ${[companionOrigin(origin), boot || erase ? movedFrom(origin) : undefined].filter(Boolean).join(" ") || "'none'"}`,
   ].join("; ");
 }
 
@@ -168,7 +169,7 @@ export default {
           headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Retry-After": "5" },
         });
       }
-      h.set("Content-Security-Policy", pageCsp(new URL(request.url).origin, hash, pathname === BOOT_PATH));
+      h.set("Content-Security-Policy", pageCsp(new URL(request.url).origin, hash, pathname === BOOT_PATH, pathname === ERASE_PATH));
       h.set("Cache-Control", "no-cache");
     }
     return out;

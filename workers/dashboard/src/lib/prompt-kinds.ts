@@ -7,7 +7,7 @@ import { currentInstallPrompt, onInstallPrompts } from "./app-install";
 import { currentUrlInstallPrompt, onUrlInstallPrompts } from "./install-question";
 import { currentConnectionPrompt, onConnectionPrompts } from "./connections-account";
 import { currentLeavePrompt, onLeavePrompts } from "./dbcr";
-import { currentNetworkPrompt, onNetworkPrompts, promptTurns } from "./network-question";
+import { currentNetworkPrompt, onNetworkPrompts } from "./network-question";
 
 /** In the order they show. */
 export const PROMPT_KINDS = [
@@ -43,6 +43,3 @@ export function onAnyPrompt(fn: () => void): () => void {
   const offs = [...new Set(PROMPT_KINDS.map((k) => k.on))].map((on) => on(fn));
   return () => offs.forEach((off) => off());
 }
-
-// The network question waits its turn behind the others before its "never shown" fallback counts (network-question.ts).
-promptTurns({ mine: () => shownPrompt()?.kind === "network", on: onAnyPrompt });
