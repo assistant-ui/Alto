@@ -3,7 +3,7 @@ import { useStatewire } from "statewire";
 import { appos, CloudError, type AppFile, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "appos-statewire/client";
 import { ago } from "appos-ui/ago";
-import { COLORS, MAX_POINTS, SIZES, type BoardCommands, type BoardState, type Stroke } from "./board";
+import { COLORS, EDGE, MAX_POINTS, SIZES, type BoardCommands, type BoardState, type Stroke } from "./board";
 
 const BOARD_KEY = "draw:board";
 
@@ -177,7 +177,9 @@ function Board({ board }: { board: LiveWorker }) {
 
   const point = (e: React.PointerEvent) => {
     const r = canvas.current!.getBoundingClientRect();
-    const round = (n: number) => Math.round(n * 10000) / 10000;
+    // Kept on the board (EDGE): a window zoomed out to fit tall ink in a wide window (or a drag out past the canvas)
+    // shows more than the board takes, and a stroke with a point past it isn't saved at all.
+    const round = (n: number) => Math.min(EDGE.max, Math.max(EDGE.min, Math.round(n * 10000) / 10000));
     return [round((e.clientX - r.left) / scale.current), round((e.clientY - r.top) / scale.current)];
   };
   const onDown = (e: React.PointerEvent) => {

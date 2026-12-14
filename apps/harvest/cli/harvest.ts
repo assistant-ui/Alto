@@ -18,8 +18,9 @@
 // CLI URL).
 // Each post carries what it can find: the agent's session id, --card, the git repository, commit and folder it runs
 // in. A post's text is one quoted argument (or stdin): a bare first word that reads like a command (`harvest show h_x`)
-// is refused, not posted; after `--` everything is text. --since, --changed-since and --until go to Harvest as typed
-// (30m, 2h, 3d, 1w or a date), and Harvest's own checks and words answer them.
+// is refused, not posted; after `--` everything is text. --until goes to Harvest as typed (30m, 2h, 3d, 1w or a
+// date), as do --since and --changed-since, but for 30m, 2h, 3d or 1w, which go as the one time they mean when the list
+// starts (every page has the same cutoff); Harvest's own checks and words answer them.
 //
 // Installed as one file: `pnpm exec vite build -c apps/harvest/cli/vite.config.ts` builds dist/harvest.mjs (vite.config.ts), then
 // `npm i -g "$(npm pack ./apps/harvest/cli | tail -1)"`.
@@ -155,7 +156,18 @@ async function readStdin(): Promise<string> {
 /** Characters as Harvest counts them (code points). */
 const chars = (s: string) => [...s].length;
 
-const minute = (iso: string) => iso.slice(0, 16).replace("T", " ");
+/** A time to the minute, in UTC, as Harvest keeps its own: a lastSeen posted with another offset is the same instant. */
+const minute = (iso: string) => {
+  const t = Date.parse(iso);
+  return (Number.isNaN(t) ? iso : new Date(t).toISOString()).slice(0, 16).replace("T", " ");
+};
+
+/** --since and --changed-since 30m, 2h, 3d or 1w as one time, so every page of a listing has the same cutoff. A date goes as typed. */
+const UNITS = { m: 60e3, h: 3600e3, d: 86400e3, w: 604800e3 } as const;
+const cutoff = (when: string | undefined, now: number) => {
+  const rel = when === undefined ? null : /^(\d+)([mhdw])$/.exec(when.trim());
+  return rel ? new Date(now - Number(rel[1]) * UNITS[rel[2] as keyof typeof UNITS]).toISOString() : when;
+};
 
 function print(items: Listed[]) {
   const indent = (s: string) => s.replace(/\s+$/, "").replace(/^/gm, "  ");
@@ -297,7 +309,8 @@ async function main(argv: string[]) {
   const json = flags.json === true;
   if (command === "list" && words.length === 1) {
     only("status", "source", "card", "since", "changed-since", "json");
-    const items = await listAll({ status: str("status"), source: str("source"), card: str("card"), since: str("since"), changedSince: str("changed-since") });
+    const now = Date.now();
+    const items = await listAll({ status: str("status"), source: str("source"), card: str("card"), since: cutoff(str("since"), now), changedSince: cutoff(str("changed-since"), now) });
     if (json) return void process.stdout.write(`${JSON.stringify(items, null, 2)}\n`);
     if (!items.length) return void process.stderr.write("No items.\n");
     return print(items);

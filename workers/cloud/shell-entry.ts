@@ -27,7 +27,7 @@ import { CUSTOM_ID, type ConnectionPolicy, type ConnectionResult, type Connectio
 import { providerOf } from "./providers";
 import { parseConnections } from "../dashboard/src/lib/swbn/manifest";
 import { type AppPolicy } from "../dashboard/src/lib/ai-spend";
-import { MAX_UPLOAD_BYTES, SECRETS_TOO_BIG, SecretsError, verifySecrets } from "./secrets";
+import { MAX_UPLOAD_BYTES, SECRETS_TOO_BIG } from "./secrets";
 import { fromBase64 } from "../dashboard/src/lib/swbn/keys";
 import { ROOT, type DriveFile } from "./drive";
 import { cleanHandle } from "../dashboard/src/lib/handles";
@@ -37,7 +37,7 @@ import { MAX_PERF, MAX_PERF_BYTES, readPerfReports, reportVersion } from "../das
 import { TOKEN_LIFETIME_S, mintAppToken } from "./token";
 import { fail, json } from "./answers";
 import type { AppStore } from "./app-store";
-import { Drive, type DriveOp, type Env, HASH, LIMITS, type Profile, STORE_CATALOG, aiBudget, aiGrant, bundleKey, didFetcher, getPublicWith, jsonBody, log, platformKeys, safeDecode, shellOrigins, storeOrigins } from "./worker";
+import { Drive, type DriveOp, type Env, HASH, LIMITS, type Profile, STORE_CATALOG, aiBudget, aiGrant, bundleKey, getPublicWith, jsonBody, log, platformKeys, safeDecode, shellOrigins, storeOrigins } from "./worker";
 
 class BodyTooBig extends Error {}
 
@@ -94,8 +94,10 @@ function driveOp(body: Record<string, unknown> | null): DriveOp | undefined {
   const app = str(body?.app);
   const id = str(body?.id);
   if ((op === "rename" || op === "move") && app && parseDid(app) && id) {
-    if (op === "rename") return { op, app, id, name: body!.name, ...(body!.auto === true ? { auto: true } : {}) };
-    return { op, app, id, folder: str(body!.folder) ?? ROOT };
+    // `from`: the name the person was shown; the change is refused when the file is called something else now.
+    const from = str(body!.from);
+    if (op === "rename") return { op, app, id, name: body!.name, ...(body!.auto === true ? { auto: true } : {}), ...(from !== undefined ? { from } : {}) };
+    return { op, app, id, folder: str(body!.folder) ?? ROOT, ...(from !== undefined ? { from } : {}) };
   }
   if (op === "mkdir") return { op, name: body!.name, parent: str(body!.parent) ?? ROOT };
   if (op === "folder" && id) return { op, id, ...(body!.name !== undefined ? { name: body!.name } : {}), ...(str(body!.parent) !== undefined ? { parent: str(body!.parent) } : {}) };
@@ -687,17 +689,17 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       if (!did) return fail("bad-did", "Not a supported DID.", 400);
       const raw = await readRequestCapped(request, MAX_UPLOAD_BYTES);
       if (!raw) return fail("too-big", SECRETS_TOO_BIG, 413);
+      let body: unknown;
       try {
-        const { secrets, iat } = await verifySecrets(JSON.parse(new TextDecoder().decode(raw)), did, { fetcher: didFetcher(this.env, this.ctx.exports) });
-        const rev: number | null = await this.ctx.exports.AppStore.getByName(did).setSecrets(secrets, iat);
-        if (rev === null) throw new SecretsError("A newer upload of these secrets exists.", 409);
-        log("secrets-set", { app: did, rev, count: Object.keys(secrets).length });
-        return json({ rev, names: Object.keys(secrets) });
-      } catch (e) {
-        if (e instanceof SyntaxError) return fail("bad-secrets", "Send JSON.", 400);
-        const err = e as { message?: string; status?: number };
-        return fail("bad-secrets", err.message ?? String(e), typeof err.status === "number" ? err.status : 400);
+        body = JSON.parse(new TextDecoder().decode(raw));
+      } catch {
+        return fail("bad-secrets", "Send JSON.", 400);
       }
+      // Verified in the app's store, where its DID document can be read (AppStore.setSecrets).
+      const r = await this.ctx.exports.AppStore.getByName(did).setSecrets(body, did);
+      if ("error" in r) return fail(r.error, r.message, r.status);
+      log("secrets-set", { app: did, rev: r.rev, count: r.names.length });
+      return json(r);
     }
     // The webhook relay for hosts only their owner reaches (workers/cloud/relay.ts): a sender's delivery needs no
     // sign-in (the URL's key); the host's own calls carry its owner's accounts token, like a CLI's.
@@ -820,16 +822,24 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     if (path === "/actors" && request.method === "GET") {
       // The user's LiveWorkers of every app, each with its app (its newest build here, for a device without it),
       // its name and folder (their Drive; a shared one's name is its owner's), and their folders.
+      // And their Trash in every app, so a device without an app still lists (and restores) its deleted files.
       const per = await Promise.all(
         ((await this.ctx.exports.Inbox.getByName(user).apps()) as string[]).map(async (did) => {
           const store = this.ctx.exports.AppStore.getByName(did);
-          const [liveWorkers, latest]: [ReturnType<AppStore["liveWorkersOf"]>, Deployed | null] = await Promise.all([store.liveWorkersOf(user), store.latest()]);
-          if (!latest) return [];
+          const [liveWorkers, trashed, latest]: [ReturnType<AppStore["liveWorkersOf"]>, ReturnType<AppStore["trashOf"]>, Deployed | null] = await Promise.all([
+            store.liveWorkersOf(user),
+            store.trashOf(user),
+            store.latest(),
+          ]);
+          if (!latest) return { files: [], trash: [] };
           const src = bundleUrl(did, latest.bundleHash);
-          return liveWorkers.map(({ owner, ...a }) => ({ ...a, owner: owner ?? user, app: { did, src } }));
+          return {
+            files: liveWorkers.map(({ owner, ...a }) => ({ ...a, owner: owner ?? user, app: { did, src } })),
+            trash: trashed.map((t) => ({ id: t.id, ...(t.title ? { title: t.title } : {}), deleted: t.deleted, app: { did, src } })),
+          };
         }),
       );
-      const files = per.flat();
+      const files = per.flatMap((p) => p.files);
       const directory = this.ctx.exports.Directory.getByName("all");
       // Their handle starts their files' paths (claimed here the first time, as on /me).
       const [mine, handle]: [ReturnType<Drive["list"]>, string] = await Promise.all([this.ctx.exports.Drive.getByName(user).list(), directory.claim(user, person!.handle)]);
@@ -864,6 +874,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       return json({
         handle,
         folders: mine.folders,
+        trash: per.flatMap((p) => p.trash),
         files: files.map(({ owner, ...f }) => {
           const d = named.get(`${f.app.did} ${f.id}`);
           return {

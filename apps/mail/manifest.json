@@ -1,0 +1,31 @@
+{
+  "name": "Mail",
+  "short_name": "Mail",
+  "description": "Your mail, read-only: inbox, threads, search and labels across your accounts. On nomOS it reads the mail nomOS already syncs; elsewhere it uses your own Google OAuth client.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ],
+  "appos": {
+    "apis": [
+      "files"
+    ],
+    "did": "did:web:appos.assistant-ui.workers.dev:apps:mail",
+    "update": "https://appos.assistant-ui.workers.dev/apps/mail/updates.json",
+    "home": true,
+    "actors": {
+      "Mail": {
+        "main": "backend.js"
+      }
+    },
+    "network": [
+      "oauth2.googleapis.com",
+      "gmail.googleapis.com"
+    ]
+  }
+}

@@ -33,6 +33,8 @@ export const COLORS = ["#111111", "#e5484d", "#f76b15", "#ffc53d", "#30a46c", "#
 export const SIZES = [0.004, 0.009, 0.018];
 export const MAX_POINTS = 4000;
 export const MAX_STROKES = 5000;
+/** How far a point may be from the board's top left, in board widths, either way (validStroke). */
+export const EDGE = { min: -0.5, max: 10 };
 
 /**
  * The stroke the backend keeps of what it was sent: only its own fields, each checked (validStroke), so nothing else
@@ -59,6 +61,6 @@ export function validStroke(s: unknown): s is Stroke {
     v.points.length >= 2 &&
     v.points.length <= MAX_POINTS &&
     v.points.length % 2 === 0 &&
-    v.points.every((n) => typeof n === "number" && Number.isFinite(n) && n >= -0.5 && n <= 10)
+    v.points.every((n) => typeof n === "number" && Number.isFinite(n) && n >= EDGE.min && n <= EDGE.max)
   );
 }

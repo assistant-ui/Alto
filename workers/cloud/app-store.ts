@@ -30,6 +30,7 @@ import { keysKey, openKey, sealKey } from "./ai-keys";
 import { readRequestCapped } from "./bodies";
 import { fromBase64 } from "../dashboard/src/lib/swbn/keys";
 import { fail, json } from "./answers";
+import { SecretsError, verifySecrets } from "./secrets";
 import { BUNDLE_HTTP, type Env, HASH, LIMITS, STORE_CATALOG, bundleKey, didFetcher, jsonBody, listedKey, log, readFeed } from "./worker";
 
 /** How long an upload in parts stays open with no part coming (AppStore.beginParts), and at most, from its start. */
@@ -457,16 +458,28 @@ export class AppStore extends DurableObject<Env> {
     return this.ctx.storage.kv.get<StoredSecrets>("secrets")?.rev ?? 0;
   }
 
-  /** Replaces every secret with a verified upload, sealed; null for one not newer than the last. */
-  async setSecrets(values: Record<string, string>, iat: number): Promise<number | null> {
+  /**
+   * Replaces every secret with a signed upload (POST /api/cloud/secrets/<did>, workers/cloud/secrets.ts), sealed.
+   * Verified here, as an upload or a removal is: the cloud's stateless entrypoint can't read a DID document on
+   * appos.assistant-ui.workers.dev (a Worker can't fetch a workers.dev Worker of its own account, error 1042), so
+   * every first-party app's upload was refused there as not signed by a key its DID lists.
+   */
+  async setSecrets(body: unknown, did: string): Promise<{ rev: number; names: string[] } | { error: string; message: string; status: number }> {
+    let values: Record<string, string>, iat: number;
+    try {
+      ({ secrets: values, iat } = await verifySecrets(body, did, { fetcher: didFetcher(this.env, this.ctx.exports) }));
+    } catch (e) {
+      if (!(e instanceof SecretsError)) throw e;
+      return { error: "bad-secrets", message: e.message, status: e.status };
+    }
     // Sealed before the read below, so nothing comes between the check of iat and the write.
     const sealed = await sealKey(await keysKey(this.env.APPOS_AI_KEYS_SECRET), this.#secretsBound(), JSON.stringify(values));
     const kv = this.ctx.storage.kv;
     const prev = kv.get<StoredSecrets>("secrets");
-    if (prev && iat <= prev.iat) return null;
+    if (prev && iat <= prev.iat) return { error: "bad-secrets", message: "A newer upload of these secrets exists.", status: 409 };
     const rev = (prev?.rev ?? 0) + 1;
     kv.put("secrets", { rev, iat, sealed } satisfies StoredSecrets);
-    return rev;
+    return { rev, names: Object.keys(values) };
   }
 
   /** What the secrets are bound to: this store (one per DID), so they open nowhere else. */

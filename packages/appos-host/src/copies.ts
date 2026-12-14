@@ -7,7 +7,10 @@ import { SALT_RE, writeFragment } from "../../../workers/dashboard/src/lib/fragm
 import { toBase64Url } from "../../../workers/dashboard/src/lib/swbn/keys.ts";
 import { confirmTrust, hiddenBootFrame, warmSandboxOrigin } from "../../../workers/dashboard/src/lib/sandbox-frame.ts";
 import { innerBundle } from "../../../workers/dashboard/src/lib/swbn/integrity.ts";
-import { readManifest } from "../../../workers/dashboard/src/lib/swbn/manifest.ts";
+import { sha256Hex, sha512Hex } from "../../../workers/dashboard/src/lib/swbn/digest.ts";
+import { readManifest, type ManifestInfo } from "../../../workers/dashboard/src/lib/swbn/manifest.ts";
+import { embedRecordKeys, manifestKept, readEmbedCache, writeEmbedRecord } from "./embed-cache.ts";
+import type { Release } from "../../../workers/dashboard/src/lib/swbn/release.ts";
 import { BOOT_PATH, KEEP_LABEL } from "../../../workers/sandbox/src/config.ts";
 
 /** The hosted sandbox: one origin per app and page. */
@@ -161,6 +164,24 @@ export async function keepSalt(fresh?: string, options: KeepSaltOptions = {}): P
   return typeof kept === "string" && SALT_RE.test(kept) ? kept : salt;
 }
 
+/**
+ * An applied update is the copy the sandbox holds now, whole (stored under `hash`, the SHA-256 of its bytes; `build`,
+ * the SHA-512 of its .wbn): this page's records of the app say so, so an open without the network asks for that build
+ * by it, not the one it replaced. The next open with the network reads the URL as usual (no direct open).
+ */
+function noteApplied(did: string, hash: string, build: string, manifest: ManifestInfo, release: Release) {
+  try {
+    for (const key of embedRecordKeys()) {
+      const entry = readEmbedCache(key);
+      if (entry?.did !== did) continue;
+      const { primaryPath: _old, ...rest } = entry;
+      writeEmbedRecord(key, { ...rest, hash: build, manifest: manifestKept(manifest.permissions, release), stored: hash });
+    }
+  } catch {
+    // Storage blocked or full: the next online open reads the URL again.
+  }
+}
+
 export interface StageOptions {
   sandbox?: string;
   salt?: string;
@@ -187,7 +208,8 @@ export async function stageBundle(id: string, bundle: ArrayBuffer, options: Stag
   const current = trust.highest;
   // The release is read here, from the bytes this page sends: the hidden page shares the app's origin, whose code can
   // answer in its place, so its word on the version, the build or the keys is never kept.
-  const manifest = readManifest(innerBundle(new Uint8Array(bundle)));
+  const inner = innerBundle(new Uint8Array(bundle));
+  const manifest = readManifest(inner);
   const release = { version: manifest.version ?? "0", ...(manifest.build !== undefined ? { build: manifest.build } : {}) };
   const answer = await hiddenBoot(boot, (post) => post({ type: "appos:stage", bundle: copy, apply, trust, ...(current && { current }) }, [copy]), ["appos:staged"]);
   // Only an update stored moves the record on: a build checked but not stored hasn't run. Its identity only as this
@@ -195,6 +217,8 @@ export async function stageBundle(id: string, bundle: ArrayBuffer, options: Stag
   if (apply && answer.applied === true) {
     const confirmed = await confirmTrust(id, trust, asTrust(answer.trust), false);
     await keepTrust(store, origin, { ...confirmed, highest: release });
+    // Its hashes are this page's own, of the bytes it sent: the answer's could pin the copy to a build the app chose.
+    noteApplied(id, await sha256Hex(new Uint8Array(bundle)), await sha512Hex(inner), manifest, release);
   }
   return { ...release, applied: answer.applied === true };
 }

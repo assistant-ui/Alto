@@ -14,7 +14,7 @@ import {
 } from "./cloud";
 import { parseLiveWorkerId, type Role } from "./live-workers/model";
 import { fileAppErrorReport, fileAppPerfReport, noLongerOpens, reportOpenRefusal } from "./error-filing";
-import { getLiveFile, liveFilesOf, peekRemoved, takeRemoved, updateLiveFile, type LiveFile } from "./live-files";
+import { ackRemoved, getLiveFile, liveFilesOf, peekRemoved, takeRemoved, updateLiveFile, type LiveFile } from "./live-files";
 import { newFromDialog, openHomeFile } from "./files";
 import { listOwn, loadOwnFiles, ownAt, recentOwn } from "./app-files";
 import { createFile, pickFiles } from "./picker";
@@ -148,7 +148,10 @@ async function cloudRequest(
   const readCurrent = () => (loadCurrent ? loadCurrent() : getApp(app.id).then((a) => a ?? app));
   if (msg.type === "appos:hello") {
     const preflight = msg.preflight === true;
-    const [current, removed] = await Promise.all([readCurrent(), preflight ? peekRemoved(app.id) : takeRemoved(app.id)]);
+    // An SDK that says when its app deleted their data (`acks`, then appos:removed-done) keeps them here until it does,
+    // so a launch closed before the deletes ran hands them over again. An older SDK's hello takes them.
+    const keep = preflight || msg.acks === true;
+    const [current, removed] = await Promise.all([readCurrent(), keep ? peekRemoved(app.id) : takeRemoved(app.id)]);
     // Never drain removed files on `<head>` preflight: an app on an older SDK sends its own appos:hello after startup.
     if (preflight && removed.length) return { preflightSkipped: true };
     return {
@@ -174,6 +177,10 @@ async function cloudRequest(
       ...(embed ? { embedded: { app: embed.by }, selection: embed.selection.get() } : {}),
     };
   }
+  if (msg.type === "appos:removed-done") {
+    if (Array.isArray(msg.ids)) await ackRemoved(app.id, msg.ids.filter((id): id is string => typeof id === "string"));
+    return {};
+  }
   // The newest copy: an update may have replaced the bundle since launch.
   const current = await readCurrent();
   mustDeclare(current, API_OF[String(msg.type)], (m) => new CloudError("not-declared", m));
@@ -187,10 +194,12 @@ async function cloudRequest(
     case "appos:new-grain": {
       // appos.newLiveFile(): the shell's New dialog (host, folder, name) when the app has LiveWorkers and a host to
       // make one on; else a file on this device, as Home's New makes it. Opens in its own tab.
+      const at = window.location.pathname;
       const id = await newFromDialog(current);
       if (!id) throw new CloudError("cancelled", "No file was made.");
       const made = (await getLiveFile(id))!;
-      window.dispatchEvent(new CustomEvent(OPEN_LIVE_FILE, { detail: made.id }));
+      // Not over another tab the person went to while it was made: the app gets the file either way.
+      if (window.location.pathname === at) window.dispatchEvent(new CustomEvent(OPEN_LIVE_FILE, { detail: made.id }));
       // Not `id`: that names the request its reply answers.
       return { file: made.id, kind: made.kind };
     }
@@ -1237,6 +1246,7 @@ export function launch(
         break;
       }
       case "appos:hello":
+      case "appos:removed-done":
       case "appos:new-grain":
       case "appos:open-grain":
       case "appos:files-open":

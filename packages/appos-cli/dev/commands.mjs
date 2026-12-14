@@ -234,7 +234,7 @@ const BUILT = ["node_modules/.appos/dist", "dist", "build", "out"];
 
 /**
  * The built app in `dir`, or undefined: for a Next app, only the folder its last build for appOS named
- * (node_modules/.appos/next.json); else, of BUILT's folders with an index.html, the one whose index.html is newest, the
+ * (node_modules/.appos/next.json); else, of BUILT's folders with an index.html, the one with the file written last, the
  * last build's (an app that dropped the appos() plugin, or took it up, leaves the other behind). The one place a command
  * finds a build (appRoot, secrets).
  */
@@ -243,7 +243,21 @@ function findBuilt(dir) {
   const pkg = existsSync(pkgPath) ? JSON.parse(readFileSync(pkgPath, "utf8")) : undefined;
   if (isNext(dir, pkg)) return nextBuilt(dir);
   const built = BUILT.map((d) => join(dir, d)).filter((d) => existsSync(join(d, "index.html")));
-  return built.map((d) => ({ d, at: statSync(join(d, "index.html")).mtimeMs })).sort((a, b) => b.at - a.at)[0]?.d;
+  return built.map((d) => ({ d, at: lastWrite(d) })).sort((a, b) => b.at - a.at)[0]?.d;
+}
+
+/**
+ * When any file in `dir` (its bundles aside) was last written: a build that rewrites only what changed may leave
+ * index.html as it was.
+ * ctime, not mtime: a copy that keeps its source's times (cp -p, cpSync's preserveTimestamps) is still the newest write.
+ */
+function lastWrite(dir) {
+  let at = 0;
+  for (const e of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+    // A bundle packed beside the app (dist/app.wbn) is no write of the app's build.
+    if (e.isFile() && !/\.s?wbn$/i.test(e.name)) at = Math.max(at, statSync(join(e.parentPath, e.name)).ctimeMs);
+  }
+  return at;
 }
 
 /** Whether the page in `root` is unbuilt source: its index.html loads a script Vite would compile (/src/main.tsx). */

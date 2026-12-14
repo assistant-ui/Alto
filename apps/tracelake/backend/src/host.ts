@@ -24,6 +24,8 @@ interface TracelakeFile {
 }
 
 const same = (a: Session, b: Session) => a.machine === b.machine && a.agent === b.agent && a.session === b.session;
+/** A session's last activity as a time, for ordering: rows written before times were stored in UTC may use offsets. */
+const lastTime = (s: Session) => (s.last === undefined ? -Infinity : Date.parse(s.last) || -Infinity);
 
 const TracelakeHost = resource((file: TracelakeFile) => {
   const [state] = useStatewireState<State>(() => ({ sessions: file.store.sessions(), ...file.store.usage() }));
@@ -32,7 +34,7 @@ const TracelakeHost = resource((file: TracelakeFile) => {
       file.store.listen((s) => {
         const i = state.sessions.findIndex((x) => same(x, s));
         if (i >= 0) state.sessions.splice(i, 1);
-        const at = state.sessions.findIndex((x) => (x.last ?? "") <= (s.last ?? ""));
+        const at = state.sessions.findIndex((x) => lastTime(x) <= lastTime(s));
         state.sessions.splice(at === -1 ? state.sessions.length : at, 0, s);
         const usage = file.store.usage();
         state.stored = usage.stored;

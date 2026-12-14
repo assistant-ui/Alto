@@ -176,19 +176,25 @@ function buildTask(folder: vscode.WorkspaceFolder, wasm: () => Promise<WebAssemb
     const written = new vscode.EventEmitter<string>();
     const closed = new vscode.EventEmitter<number>();
     const log = (text: string) => written.fire(`${text.replace(/\n/g, "\r\n")}\r\n`);
+    let stopped = false;
+    const run: Workspace = { ...workspace, write: (path, data) => (stopped ? Promise.reject(new Error("The build was stopped.")) : workspace.write(path, data)) };
     return {
       onDidWrite: written.event,
       onDidClose: closed.event,
       open() {
-        runBuild(workspace, log, wasm).then(
-          (ok) => closed.fire(ok ? 0 : 1),
+        runBuild(run, log, wasm).then(
+          (ok) => stopped || closed.fire(ok ? 0 : 1),
           (error: unknown) => {
+            if (stopped) return;
             log(`\x1b[31m${error instanceof Error ? error.message : String(error)}\x1b[0m`);
             closed.fire(1);
           },
         );
       },
-      close() {},
+      // Stopped (or restarted): a read still under way mustn't go on to write outputs or the stamp.
+      close() {
+        stopped = true;
+      },
     };
   });
   const task = new vscode.Task({ type: TASK_TYPE, script: "build" }, folder, "build", "npm", execution);

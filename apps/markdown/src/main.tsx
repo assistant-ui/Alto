@@ -43,10 +43,18 @@ let known = true;
 /** What the page shows. A new object on every change, which redraws it. */
 /** True when appOS didn't say which file this is: the page opens none (and writes none) until it asks again. */
 let failed = false;
-let view = { text, editing, started, message, failed };
+/**
+ * The text box's generation. A text box holds its own undo steps, which someone else's text would leave stale (Undo then
+ * Redo replayed them over it), so their text comes in a fresh one: `carry`, where the last one was.
+ */
+let box = 0;
+let carry: { range: [number, number]; scroll: number; focused: boolean } | undefined;
+/** While an input method composes in the text box: a fresh one would end the composition. */
+let composing = false;
+let view = { text, editing, started, message, failed, box };
 const redraws = new Set<() => void>();
 function redraw() {
-  view = { text, editing, started, message, failed };
+  view = { text, editing, started, message, failed, box };
   for (const r of redraws) r();
 }
 
@@ -70,9 +78,10 @@ function nameFile() {
  * Where the selection `start`–`end` in `was` is in `now`. Outside the stretch that changed, it moves with the text
  * around it; text put in right at its start goes before it, not into it (a caret stays before such text). Inside the
  * stretch (one save can change lines on both sides of it), it is found again by its text and the text around it, once
- * in both; else it closes up at the end of the new text there.
+ * in both; else a caret closes up at the end of the new text there, and a selection is undefined: put anywhere, typing
+ * over it would replace the wrong text or none.
  */
-function moved(was: string, now: string, start: number, end: number): [number, number] {
+function moved(was: string, now: string, start: number, end: number): [number, number] | undefined {
   const n = Math.min(was.length, now.length);
   let from = 0;
   while (from < n && was[from] === now[from]) from++;
@@ -86,30 +95,44 @@ function moved(was: string, now: string, start: number, end: number): [number, n
   const at = (offset: number, isStart: boolean) =>
     offset < from || (offset === from && !(isStart && start < end && to === from)) ? offset : offset >= to ? offset + now.length - was.length : undefined;
   const [a, b] = [at(start, true), at(end, false)];
-  if (a !== undefined && b !== undefined) return [a, b];
-  const found = findAgain(was, now, start, end);
+  // A change within the selection (one save putting lines on both sides of it) would stretch it over that change:
+  // the selected text found again, untouched, is where it went.
+  const found = a === undefined || b === undefined || (from < end && to > start) ? findAgain(was, now, start, end) : undefined;
   if (found !== undefined) return [found, found + end - start];
+  if (a !== undefined && b !== undefined) return [a, b];
+  if (start < end) return undefined;
   const close = (offset: number | undefined) => offset ?? now.length - same;
   return [close(a), close(b)];
 }
 
-/** Puts the document's text in the text box, the selection kept on the text it was on. */
-function showInEditor(el: HTMLTextAreaElement) {
+/**
+ * Puts the document's text in the text box, the selection kept on the text it was on. `fresh`: in a new text box (the
+ * next redraw makes it), without the old one's undo steps.
+ */
+function showInEditor(el: HTMLTextAreaElement, fresh = false) {
   const was = el.value;
   if (was === text) return;
   const { selectionStart, selectionEnd } = el;
-  el.value = text;
-  el.setSelectionRange(...moved(was, text, selectionStart, selectionEnd));
+  const range = moved(was, text, selectionStart, selectionEnd);
+  const focused = document.activeElement === el;
+  if (fresh && !composing) {
+    box++;
+    // The selected text changed under it: typing goes nowhere until the person picks again.
+    carry = { range: range ?? [selectionStart, selectionStart], scroll: el.scrollTop, focused: focused && !!range };
+  } else {
+    el.value = text;
+    el.setSelectionRange(...(range ?? [selectionStart, selectionStart]));
+    if (!range && focused) el.blur();
+  }
+  if (!range) say("Someone else changed the text you had selected. Select it again.", 6000);
 }
 
 function setEditing(on: boolean) {
   if (editing && !on) void flush();
   editing = on;
-  // A text box already showing takes the text (one that opens starts with it, focused: editorRef).
-  if (on && editor) {
-    showInEditor(editor);
-    editor.focus();
-  }
+  // A text box already showing takes the text, the focus left where it is (a save from another window doesn't take it
+  // from Done). One that opens starts with it, focused: editorRef.
+  if (on && editor) showInEditor(editor);
   redraw();
 }
 
@@ -133,7 +156,7 @@ function applyRemote(incoming: string) {
   text = incoming;
   void saveDoc(id, text);
   nameFile();
-  if (editing && editor) showInEditor(editor);
+  if (editing && editor) showInEditor(editor, true);
   redraw();
 }
 
@@ -144,6 +167,16 @@ function attach(file: LiveText) {
     if (s.state === "offline" || s.state === "error") say(s.message, 0);
     else if (s.state === "live" && message.startsWith("Can't reach")) say("Back online");
   });
+}
+
+/**
+ * Takes the live file just made from this document. Its text is this device's when it was shared, so text here that
+ * differs is newer (saved in another window, or typed while the link was made) and goes to the live file.
+ */
+async function adopt(file: LiveText) {
+  attach(file);
+  const shared = await file.loaded();
+  if (started && !saveTimer && text !== shared) file.save(text);
 }
 
 function typed(value: string) {
@@ -197,10 +230,7 @@ async function copyLink() {
     else {
       url = (await appos.shareFile(text)).url;
       const file = await appos.liveText();
-      if (file) {
-        attach(file);
-        await file.loaded();
-      }
+      if (file) await adopt(file);
       // This document open in another window joins the live file too, or what it saves stays on this device only.
       channel.postMessage({ type: "shared", id });
     }
@@ -241,8 +271,10 @@ channel.addEventListener("message", (e: MessageEvent<{ type: string; id: string 
   if (e.data?.type !== "saved" || e.data.id !== id || saveTimer) return;
   // A live file hears changes from the cloud instead.
   if (live) return;
+  const before = text;
   void loadDoc(id).then((rec) => {
-    if (!rec || rec.text === text) return;
+    // Typing while it was read is newer than what it read.
+    if (!rec || rec.text === text || text !== before || saveTimer) return;
     // An empty editor (a file Import just made) switches to the document.
     const keepEditing = editing && editor?.value.trim() !== "";
     text = rec.text;
@@ -256,9 +288,8 @@ async function join() {
   const file = await appos.liveText().catch(() => undefined);
   if (!file) return;
   if (live) return file.close();
-  attach(file);
-  // Typing not yet saved goes to the live file with its save; else the live file's text shows.
-  applyRemote(await file.loaded());
+  // Typing not yet saved goes to the live file with its save.
+  await adopt(file);
 }
 
 async function start() {
@@ -303,7 +334,13 @@ const subscribe = (r: () => void) => (redraws.add(r), () => void redraws.delete(
 // The same functions every time, so React calls them only as the element comes and goes.
 const editorRef = (el: HTMLTextAreaElement | null) => {
   editor = el;
-  el?.focus();
+  if (!el) return;
+  const was = carry;
+  carry = undefined;
+  if (!was) return el.focus();
+  el.setSelectionRange(...was.range);
+  el.scrollTop = was.scroll;
+  if (was.focused) el.focus({ preventScroll: true });
 };
 const pickerRef = (el: HTMLInputElement | null) => void (picker = el);
 
@@ -351,7 +388,10 @@ function Markdown() {
         {v.started &&
           (v.editing ? (
             <textarea
+              key={v.box}
               ref={editorRef}
+              onCompositionStart={() => (composing = true)}
+              onCompositionEnd={() => (composing = false)}
               className="editor"
               defaultValue={v.text}
               spellCheck

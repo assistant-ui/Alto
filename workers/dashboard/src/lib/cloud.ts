@@ -12,7 +12,7 @@ import { startWork } from "./work";
 import { HttpRangeSource } from "./swbn/range";
 import { BUNDLE_MAX_BYTES } from "./swbn/updates";
 import { bundleUrl } from "./bundle-url";
-import type { HostFile } from "./live-workers/hosts";
+import type { AppRef, HostFile } from "./live-workers/hosts";
 import { CLOUD } from "./live-workers/model";
 import { FILE_KEY_HEADER } from "../livefile/protocol";
 import { forgetKeys } from "./kept";
@@ -417,8 +417,17 @@ export interface CloudFolder {
 }
 
 const CLOUD_TREE_TTL_MS = 5_000;
-let cachedCloudTree: { user: string; at: number; files: HostFile[]; folders: CloudFolder[] } | undefined;
-let pendingCloudTree: { user: string; promise: Promise<{ files: HostFile[]; folders: CloudFolder[] }> } | undefined;
+/** A file in the person's cloud Trash, of any app (GET /actors' `trash`): `app`, where to get it on a device without it. */
+export interface CloudTrashed {
+  id: string;
+  title?: string;
+  deleted: number;
+  app: AppRef;
+}
+
+type CloudTree = { files: HostFile[]; folders: CloudFolder[]; trash: CloudTrashed[] };
+let cachedCloudTree: ({ user: string; at: number } & CloudTree) | undefined;
+let pendingCloudTree: { user: string; promise: Promise<CloudTree> } | undefined;
 
 /** Drops the short-lived `/api/cloud/actors` tree memo after a file, folder, handle, or sign-in change. */
 export function dropCloudTreeCache(): void {
@@ -430,21 +439,15 @@ export function dropCloudTreeCache(): void {
  * The signed-in person's cloud LiveWorkers of every app, each with its app (src: its newest build here), its name
  * and folder, and their folders.
  */
-async function cloudTree(user: string): Promise<{ files: HostFile[]; folders: CloudFolder[] }> {
-  if (cachedCloudTree?.user === user && Date.now() - cachedCloudTree.at < CLOUD_TREE_TTL_MS) {
-    return { files: cachedCloudTree.files.slice(), folders: cachedCloudTree.folders.slice() };
-  }
-  if (pendingCloudTree?.user === user) {
-    const res = await pendingCloudTree.promise;
-    return { files: res.files.slice(), folders: res.folders.slice() };
-  }
-  let entry: { user: string; promise: Promise<{ files: HostFile[]; folders: CloudFolder[] }> } | undefined;
+async function cloudTree(user: string): Promise<CloudTree> {
+  const copy = (t: CloudTree): CloudTree => ({ files: t.files.slice(), folders: t.folders.slice(), trash: t.trash.slice() });
+  if (cachedCloudTree?.user === user && Date.now() - cachedCloudTree.at < CLOUD_TREE_TTL_MS) return copy(cachedCloudTree);
+  if (pendingCloudTree?.user === user) return copy(await pendingCloudTree.promise);
+  let entry: { user: string; promise: Promise<CloudTree> } | undefined;
   const promise = (async () => {
-    const { files, folders } = await cloudJson<{ files: HostFile[]; folders?: CloudFolder[] }>("/actors");
-    const out = {
-      files: files.map((f) => ({ ...f, app: { ...f.app, src: new URL(f.app.src, location.origin).href } })),
-      folders: folders ?? [],
-    };
+    const { files, folders, trash } = await cloudJson<{ files: HostFile[]; folders?: CloudFolder[]; trash?: CloudTrashed[] }>("/actors");
+    const abs = <T extends { app: AppRef }>(f: T): T => ({ ...f, app: { ...f.app, src: new URL(f.app.src, location.origin).href } });
+    const out = { files: files.map(abs), folders: folders ?? [], trash: (trash ?? []).map(abs) };
     if (pendingCloudTree === entry) cachedCloudTree = { user, at: Date.now(), ...out };
     return out;
   })().finally(() => {
@@ -452,8 +455,7 @@ async function cloudTree(user: string): Promise<{ files: HostFile[]; folders: Cl
   });
   entry = { user, promise };
   pendingCloudTree = entry;
-  const res = await promise;
-  return { files: res.files.slice(), folders: res.folders.slice() };
+  return copy(await promise);
 }
 
 /**
@@ -466,16 +468,17 @@ export async function ownCloudTree(): Promise<{
   folders: CloudFolder[];
   named: Map<string, Pick<HostFile, "title" | "folder" | "path">>;
   hostFolders: (CloudFolder & { host: typeof CLOUD })[];
+  trash: CloudTrashed[];
 }> {
   const acct = await loadAccount().catch(() => ({ status: "unavailable" as const }));
   const signedIn = acct.status === "signed-in";
-  const { files, folders } = signedIn
-    ? await cloudTree(acct.user.id).catch(() => ({ files: [] as HostFile[], folders: [] as CloudFolder[] }))
-    : { files: [], folders: [] };
+  const none: CloudTree = { files: [], folders: [], trash: [] };
+  const { files, folders, trash } = signedIn ? await cloudTree(acct.user.id).catch(() => none) : none;
   return {
     signedIn,
     files,
     folders,
+    trash,
     named: new Map(files.map((f) => [f.id, { title: f.title, folder: f.folder, path: f.path }])),
     hostFolders: folders.map((f) => ({ ...f, host: CLOUD })),
   };

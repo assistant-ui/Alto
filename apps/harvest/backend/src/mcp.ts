@@ -77,7 +77,16 @@ function sinceOf(when: string): number | undefined {
   const rel = SINCE.exec(when.trim());
   if (rel) return now - Number(rel[1]) * UNIT[rel[2] as keyof typeof UNIT];
   const at = Date.parse(when);
-  return Number.isNaN(at) ? undefined : at;
+  return Number.isNaN(at) || !realDate(when) ? undefined : at;
+}
+
+/** A date as written is a real one: Date.parse moves 2027-02-29 to March 1 and 2027-04-31 to May 1, which is refused. */
+function realDate(when: string): boolean {
+  const d = /^\s*(\d{4})-(\d{2})-(\d{2})/.exec(when);
+  if (!d) return true;
+  const [y, m, day] = [Number(d[1]), Number(d[2]), Number(d[3])];
+  const t = new Date(Date.UTC(y, m - 1, day));
+  return t.getUTCMonth() === m - 1 && t.getUTCDate() === day;
 }
 
 /** An until as mark and post's mark take it: text through untilOf, a number as is; one it can't read is refused, never dropped. */

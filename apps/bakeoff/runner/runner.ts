@@ -145,6 +145,9 @@ export class Bakeoff {
         const at = (params as { cursor?: unknown } | undefined)?.cursor;
         if (typeof at === "string") next = at;
         if (method === "notifications/events/event" || method === "notifications/events/error") resolve();
+        // A first stream (no cursor) starts at the file's head: a run queued between the claim and now is behind it, so
+        // the runner claims once more from here.
+        if (method === "notifications/events/active" && cursor === undefined && typeof at === "string") resolve();
       };
     });
     const timer = setTimeout(() => stop.abort(), ms);

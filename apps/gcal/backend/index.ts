@@ -249,12 +249,15 @@ export class Connector extends DurableObject {
     return { events: items.filter((e) => e && e.status !== "cancelled").map(toEvent), more: typeof page.nextPageToken === "string" && !!page.nextPageToken };
   }
 
-  /** getEvent { calendarId?, eventId }: one event. */
+  /** getEvent { calendarId?, eventId }: one event; a cancelled one is not-found, as listEvents leaves it out. */
   async #getEvent(args: Record<string, unknown>): Promise<{ event: CalendarEvent }> {
     const calendar = args.calendarId === undefined ? "primary" : str(args.calendarId);
     const id = str(args.eventId);
     if (!calendar || !ID.test(calendar) || !id || !ID.test(id)) throw new ActionError("bad-request", "Name the event by its eventId (and calendarId, or the primary calendar).");
-    return { event: toEvent(await this.#call(`/calendars/${encodeURIComponent(calendar)}/events/${encodeURIComponent(id)}`)) };
+    const event = await this.#call(`/calendars/${encodeURIComponent(calendar)}/events/${encodeURIComponent(id)}`);
+    if (event.status === "cancelled") throw new ActionError("not-found", "That event was cancelled.", 404);
+    if (typeof event.id !== "string") throw new ActionError("google-error", "Google's answer had no event in it.", 502);
+    return { event: toEvent(event) };
   }
 
   // --- Google
@@ -272,11 +275,13 @@ export class Connector extends DurableObject {
 
   async #get(config: Config, access: string, path: string): Promise<Record<string, any>> {
     const res = await fetch(`${config.GOOGLE_API_URL}${path}`, { headers: { authorization: `Bearer ${access}`, accept: "application/json" } });
-    const body = (await res.json().catch(() => ({}))) as Record<string, any>;
+    // A body cut off mid-read is no answer: an empty one would read as no events.
+    const body = (await res.json().catch(() => undefined)) as Record<string, any> | undefined;
+    if (res.ok && (!body || typeof body !== "object")) throw new ActionError("google-error", "Google's answer didn't arrive whole. Try again.", 502);
     if (res.status === 401) throw new ActionError("not-connected", "Google no longer accepts this sign-in. Connect Google again.", 409);
     if (res.status === 404) throw new ActionError("not-found", "Google has no such calendar or event.", 404);
-    if (!res.ok) throw new ActionError("google-error", `Google answered ${res.status}: ${String(body.error?.message ?? "no reason given").slice(0, 300)}`, 502);
-    return body;
+    if (!res.ok) throw new ActionError("google-error", `Google answered ${res.status}: ${String(body?.error?.message ?? "no reason given").slice(0, 300)}`, 502);
+    return body!;
   }
 
   async #refresh(config: Config, account: Account): Promise<string> {

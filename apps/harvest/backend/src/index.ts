@@ -56,6 +56,8 @@ export class Harvest extends DurableObject<Env> {
   /** Who hears each change: the Statewire host, which moves the page's head. */
   #changed = new Set<() => void>();
   #host: ((request: Request) => Promise<Response>) | undefined;
+  /** The last schedule() failed: it is tried again on the next request, so a file that stays awake still returns items. */
+  #unarmed = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -124,7 +126,19 @@ export class Harvest extends DurableObject<Env> {
   /** The next return to New, on the platform's schedule: one pending, at the soonest item's time. */
   async #arm() {
     const at = this.#items.nextBack();
-    if (at !== undefined) await this.env.appos.schedule(new Date(at), null, { key: "back" });
+    if (at === undefined) return;
+    try {
+      await this.env.appos.schedule(new Date(at), null, { key: "back" });
+      this.#unarmed = false;
+    } catch (e) {
+      this.#unarmed = true;
+      throw e;
+    }
+  }
+
+  /** On each request: a schedule() that failed is tried again (one that was kept but answered nothing is replaced, by its key). */
+  #rearm() {
+    if (this.#unarmed) void this.#arm().catch((e) => console.error("harvest: scheduling the next return to New failed", e));
   }
 
   /** Every item due goes back to New, and the MCP server hears each; then the next one is scheduled. Twice is harmless. */
@@ -154,6 +168,7 @@ export class Harvest extends DurableObject<Env> {
 
   /** The file's MCP server: the platform's /mcp, with who calls. */
   onMcp(request: Request): Promise<Response> {
+    this.#rearm();
     return this.#serve(request);
   }
 
@@ -162,6 +177,7 @@ export class Harvest extends DurableObject<Env> {
     const path = url.pathname;
     // The platform names the caller; nothing else reaches fetch() (agents' MCP comes through onMcp).
     const caller = this.env.appos.caller();
+    this.#rearm();
     if (!caller?.user) return error(401, "signed-out", "Sign in through appOS.");
     if (path.startsWith("/sw/")) return this.#serve(request);
     const roles = caller.roles;

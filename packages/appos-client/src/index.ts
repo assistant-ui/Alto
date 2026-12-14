@@ -285,10 +285,10 @@ async function readBootHello(): Promise<Hello | undefined> {
 }
 
 const getHello = () =>
-  (hello ??= (async () => (await readBootHello()) ?? (await ask<Hello>("appos:hello")))().then(
+  (hello ??= (async () => (await readBootHello()) ?? (await ask<Hello>("appos:hello", removedListeners.length ? { acks: true } : {})))().then(
     (h) => {
       if (h.name && !named) appName = h.name;
-      if (h.removed?.length) for (const fn of removedListeners) void fn(h.removed);
+      if (h.removed?.length) void deliverRemoved(removedListeners, h.removed);
       removedSeen = h.removed ?? [];
       if (h.embedded) shownBy(h.selection ?? null);
       return h;
@@ -298,6 +298,15 @@ const getHello = () =>
 
 const removedListeners: ((ids: string[]) => void | Promise<void>)[] = [];
 let removedSeen: string[] | undefined;
+
+/**
+ * Hands removed files to the app's listeners, and once each has finished (its deletes done), tells the shell to forget
+ * them (appos:removed-done). Until then the shell keeps them, and hands them over again at the next launch.
+ */
+async function deliverRemoved(fns: readonly ((ids: string[]) => void | Promise<void>)[], ids: string[]) {
+  const done = await Promise.allSettled(fns.map(async (fn) => fn(ids)));
+  if (fns.length && done.every((r) => r.status === "fulfilled")) tell("appos:removed-done", { ids });
+}
 
 /** "0.0.1 (12)" for apps with builds, else the version. */
 const labelOf = (h: Pick<Hello, "version" | "build">) => (h.build === undefined ? h.version : `${h.version} (${h.build})`);
@@ -1611,24 +1620,26 @@ export const appos = {
     },
     /**
      * The Files app only: renames a file. Names are unique in a folder by name alone; a taken one rejects with
-     * CloudError "name-taken". Resolves to the name it has now.
+     * CloudError "name-taken". Resolves to the name it has now. `from`: the name the caller showed the person; when the
+     * file is called something else now, nothing changes and it rejects with CloudError "changed".
      */
-    async rename(key: string, name: string): Promise<string> {
-      return (await ask<{ title: string }>("appos:files-do", { op: "rename", key, name }, 60_000)).title;
+    async rename(key: string, name: string, { from }: { from?: string } = {}): Promise<string> {
+      return (await ask<{ title: string }>("appos:files-do", { op: "rename", key, name, ...(from !== undefined ? { from } : {}) }, 60_000)).title;
     },
-    /** The Files app only: moves a file into a folder on its host ("" for the top). */
-    async move(key: string, folder: string): Promise<void> {
-      await ask("appos:files-do", { op: "move", key, folder }, 60_000);
+    /** The Files app only: moves a file into a folder on its host ("" for the top). `from`: as for rename(). */
+    async move(key: string, folder: string, { from }: { from?: string } = {}): Promise<void> {
+      await ask("appos:files-do", { op: "move", key, folder, ...(from !== undefined ? { from } : {}) }, 60_000);
     },
     /**
      * The Files app only: deletes a file. Its owner's goes to Trash where its host has one ("trash") and for good
      * elsewhere ("delete"); anyone else's leaves their view on this device ("remove") and stays for its owner.
      * `expect`: what the caller showed the person. When the shell would now do something else (the file's app was
      * installed meanwhile, say), it does nothing and rejects with CloudError "changed", whose `details.kind` is what
-     * it would do now.
+     * it would do now. `at`: the file's `at` as listed; a file on this device made since under the same key (another
+     * one) stays, and it rejects with CloudError "no-file". `from`: as for rename().
      */
-    async delete(key: string, { expect }: { expect?: "trash" | "delete" | "remove" } = {}): Promise<"trash" | "delete" | "remove"> {
-      return (await ask<{ kind: "trash" | "delete" | "remove" }>("appos:files-do", { op: "delete", key, ...(expect ? { expect } : {}) }, 60_000)).kind;
+    async delete(key: string, { expect, at, from }: { expect?: "trash" | "delete" | "remove"; at?: number; from?: string } = {}): Promise<"trash" | "delete" | "remove"> {
+      return (await ask<{ kind: "trash" | "delete" | "remove" }>("appos:files-do", { op: "delete", key, ...(expect ? { expect } : {}), ...(at !== undefined ? { at } : {}), ...(from !== undefined ? { from } : {}) }, 60_000)).kind;
     },
     /** The Files app only: opens the shell's Share sheet on a file (its people, roles and links). */
     async share(key: string): Promise<void> {
@@ -1663,9 +1674,12 @@ export const appos = {
         throw e;
       }
     },
-    /** The Files app only: deletes every file in Trash for good. */
-    async emptyTrash(): Promise<void> {
-      await ask("appos:files-do", { op: "empty" }, 300_000);
+    /**
+     * The Files app only: deletes every file in Trash for good. `files`: the ones the caller showed (trash() entries);
+     * only those go, and none when one of them changed since (CloudError "changed").
+     */
+    async emptyTrash(files?: Pick<TrashedFile, "key" | "deleted">[]): Promise<void> {
+      await ask("appos:files-do", { op: "empty", ...(files ? { files: files.map(({ key, deleted }) => ({ key, deleted })) } : {}) }, 300_000);
     },
     /** The Files app only: a host's folders. Folders only organize; sharing is per file. */
     folders: {
@@ -1731,11 +1745,13 @@ export const appos = {
   },
   /**
    * Local live files the user deleted since the app last ran: delete their data
-   * (it shares this origin). Called once per launch with the ids.
+   * (it shares this origin). Called once per launch with the ids; return a promise that settles once they're deleted.
+   * Until it resolves (a launch closed first, or it rejects), the next launch hands the same ids again. That holds
+   * for a callback set before the app's first appOS call (at its module's top, say); the ids go to a later one once.
    */
   onLiveFileRemoved(fn: (ids: string[]) => void | Promise<void>) {
     removedListeners.push(fn);
-    if (removedSeen?.length) void fn(removedSeen);
+    if (removedSeen?.length) void deliverRemoved([fn], removedSeen);
     else void getHello().catch(() => {});
   },
   /**

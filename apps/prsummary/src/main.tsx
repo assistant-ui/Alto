@@ -185,10 +185,10 @@ function App() {
       signal.throwIfAborted();
       // When the read this summary rests on began: a read started over (the PR changed under it) is newer than the first.
       const entry: Saved = { key: `${name}@${pr.meta.headSha}`, ref: name, ...pr.meta, markdown, at: Date.now(), read: pr.read };
-      // A summary of this PR from a read that started later (another window's) is newer than this one: it stays.
-      const list = updateSummaries((list) =>
-        list.some((p) => sameRef(p.ref, name) && (p.read ?? p.at) > pr.read) ? list : [entry, ...list.filter((p) => !sameRef(p.ref, name))],
-      );
+      // A summary of this PR from a read that started later (another window's) is newer than this one: it stays. The
+      // one there before this run began never is, whatever the clock said then.
+      const newer = (p: Saved) => sameRef(p.ref, name) && (p.read ?? p.at) > pr.read && !(existing && p.key === existing.key && p.at === existing.at);
+      const list = updateSummaries((list) => (list.some(newer) ? list : [entry, ...list.filter((p) => !sameRef(p.ref, name))]));
       setSaved(list);
       setShown(list.find((p) => sameRef(p.ref, name))?.key);
     } catch (e) {

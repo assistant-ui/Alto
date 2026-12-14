@@ -1,5 +1,11 @@
 # @assistant-ui/appos-host
 
+## Unreleased
+
+- Offline reopening keeps working for a copy the page sent whole from a URL that can change (one the sandbox can't
+  read), and after `stageApp({ apply: true })`: the page remembers the stored copy's hash for both, so an open without
+  the network asks the sandbox for the build it holds instead of reading the URL by range.
+
 ## 0.0.47
 
 - A salted copy's label is now two hashes, a chain from the page's origin and the app's key, then the app's id on that

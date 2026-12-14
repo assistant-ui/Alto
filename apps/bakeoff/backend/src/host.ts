@@ -221,7 +221,8 @@ const BakeoffHost = resource((file: BakeoffFile) => {
     const added: TraceChunk[] = [];
     const replaced: string[] = [];
     let total = file.runs.traceChars(id);
-    for (const [i, c] of chunks.entries()) {
+    for (const [i, part] of chunks.entries()) {
+      let c = part;
       const at = whole((parts as TracePart[])[i]!.at, "A trace part's at");
       const has = held.get(c.path) ?? file.runs.traceChars(id, c.path);
       if (at === 0) {
@@ -229,6 +230,8 @@ const BakeoffHost = resource((file: BakeoffFile) => {
         total -= has;
         added.splice(0, added.length, ...added.filter((a) => a.path !== c.path));
       } else if (at + c.text.length <= has) continue;
+      // Partly held already (a send whose answer was lost, then read again with more): only the rest is new.
+      else if (at < has) c = { ...c, text: c.text.slice(has - at) };
       else if (at !== has) reject(`${c.path} holds ${has} characters, so a part goes at ${has}, not ${at}.`, "bad-offset");
       traceRoom(total, c.text.length);
       total += c.text.length;
@@ -380,9 +383,17 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       if (run.from !== undefined) reject(`Run ${run.id} makes an app already; play it from its page.`, "convert");
       if (run.craft !== undefined) reject(`Run ${run.id} made a signed app already; open it from its page.`, "craft");
       if (run.status !== "done") reject(`Run ${run.id} is ${run.status}; only a finished run can be played.`, "not-done");
+      // The build's agent converts it, unless the runners run others but not it now: then one they run, so the
+      // convert run doesn't wait for good. A queued convert run its agent no runner runs moves to that one too.
+      const offered = file.runs.agents();
+      const agent = offered.length && !offered.includes(run.agent) ? offered[0]! : run.agent;
       const made = file.runs.conversion(run.id);
-      if (made) return { id: made.id };
-      const queued = file.runs.add(convertPrompt(run), run.agent, defaultModel(run.agent), EFFORTS[run.agent].default, run.id);
+      if (made) {
+        const moved = made.status === "queued" && made.agent !== agent && !offered.includes(made.agent) && file.runs.setAgent(made.id, agent, defaultModel(agent), EFFORTS[agent].default);
+        if (moved) show(moved);
+        return { id: made.id };
+      }
+      const queued = file.runs.add(convertPrompt(run), agent, defaultModel(agent), EFFORTS[agent].default, run.id);
       show(queued);
       file.events.emit("queued", { ...queued }, this.caller);
       return { id: queued.id };
@@ -425,12 +436,13 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       if (mounted.has(run.id)) remount(run.id, file.runs.detail(run.id));
       return {};
     },
-    progress(id: number, report: Report) {
+    progress(id: number, report: Report, delivered?: unknown) {
       writer(this, "report on runs");
       const run = running(id);
       if (!run.craft) reject(`Run ${run.id} isn't a craft run.`, "not-craft");
+      if (delivered !== undefined && !(Array.isArray(delivered) && delivered.length <= CRAFT_LIMITS.cards && delivered.every((d) => typeof d === "string"))) reject(`delivered is a list of at most ${CRAFT_LIMITS.cards} card ids.`, "bad-report");
       const before = file.runs.progress(run.id);
-      const { progress, answers } = merge(before, cleanReport(report));
+      const { progress, answers } = merge(before, cleanReport(report), delivered === undefined ? undefined : new Set(delivered as string[]));
       if (JSON.stringify(progress) !== JSON.stringify(before)) {
         file.runs.setProgress(run.id, progress);
         if (mounted.has(run.id)) remount(run.id, file.runs.detail(run.id));
@@ -639,6 +651,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
                   required: ["id", "kind", "title", "choices", "text"],
                 },
               },
+              delivered: { type: "array", items: { type: "string" }, description: "The cards whose answers this runner handed Craft Anything. With it, an answer not among them comes back at every look until it is." },
               checks: {
                 type: "array",
                 items: {
@@ -658,7 +671,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
             },
             required: ["id", "status", "label", "questions", "checks"],
           },
-          execute: ({ id, ...report }, { commands }) => commands.progress(id, report as Report),
+          execute: ({ id, delivered, ...report }, { commands }) => commands.progress(id, report as Report, delivered),
         }),
         add_image: tool({
           description: `For a runner: a picture a running craft run's check took (.png, .jpg or .webp, up to ${CRAFT_LIMITS.image} bytes), base64 in parts of at most ${LIMITS.appPart} characters from part 0 (which replaces any before it).`,

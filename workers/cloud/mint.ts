@@ -150,6 +150,10 @@ export class MintStore extends DurableObject<MintEnv> {
       `CREATE TABLE IF NOT EXISTS deployments (id TEXT PRIMARY KEY, app TEXT NOT NULL, build INTEGER NOT NULL, version TEXT NOT NULL, hash TEXT NOT NULL, created INTEGER NOT NULL, by TEXT NOT NULL, note TEXT, rollback_of TEXT)`,
     );
     sql.exec(`CREATE INDEX IF NOT EXISTS deployments_app ON deployments (app, build)`);
+    // Each build's own name and description, for the catalog to list production's; deployments from before have none.
+    const columns = new Set(sql.exec(`SELECT name FROM pragma_table_info('deployments')`).toArray().map((r) => r.name));
+    if (!columns.has("name")) sql.exec(`ALTER TABLE deployments ADD COLUMN name TEXT`);
+    if (!columns.has("description")) sql.exec(`ALTER TABLE deployments ADD COLUMN description TEXT`);
     sql.exec(`CREATE TABLE IF NOT EXISTS promotions (app TEXT NOT NULL, deployment TEXT NOT NULL, build INTEGER NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL)`);
     sql.exec(`CREATE INDEX IF NOT EXISTS promotions_app ON promotions (app, at)`);
   }
@@ -261,7 +265,7 @@ export class MintStore extends DurableObject<MintEnv> {
     // The name and description are the build's only once the build is kept.
     if (known) sql.exec(`UPDATE apps SET name = ?, description = ? WHERE slug = ?`, stamped.name, stamped.description ?? null, slug);
     const d: Deployment = { id: newDeploymentId(), app: slug, build, version: stamped.version, hash, created: now, by: user, ...(text ? { note: text } : {}) };
-    this.#insert(d);
+    this.#insert(d, stamped);
     console.log(JSON.stringify({ src: "appos-cloud", event: "mint-deployed", store: store.slug, app: slug, build }));
     return { deployment: { ...d, links: this.#links(slug, d.hash) }, did: urls.did, ...(stamped.replacedDid ? { replacedDid: stamped.replacedDid } : {}) };
   }
@@ -275,10 +279,11 @@ export class MintStore extends DurableObject<MintEnv> {
       const apps = this.#apps().filter((a) => a.production);
       return {
         name: s.slug,
-        apps: apps.map((a) => ({
+        // Production's own name and description, as the bundle it links says: a newer deploy not yet promoted isn't listed.
+        apps: apps.map((a) => ({ a, own: this.#listing(a.production!.id) })).map(({ a, own }) => ({
           id: a.did,
-          name: a.name,
-          description: a.description ?? "",
+          name: own?.name ?? a.name,
+          description: (own ? own.description : a.description) ?? "",
           publisher: s.slug,
           feed: a.feed,
           bundle: a.production!.links.bundle,
@@ -309,7 +314,14 @@ export class MintStore extends DurableObject<MintEnv> {
     const history = this.#promotions(slug);
     const kind = promotionKind(target, history);
     let promoted = target;
-    if (kind === "restamp") promoted = await this.#restampAs(user, target);
+    if (kind === "restamp") {
+      promoted = await this.#restampAs(user, target);
+      // Another promotion went live while this rollback was signed: putting it under that one would take production
+      // backwards. The rolled-back build stays a deployment, to promote on purpose.
+      if (this.#promotions(slug)[0]?.deployment !== history[0]?.deployment) {
+        throw new MintError("production-moved", `Production of ${slug} changed while this rollback was prepared; nothing was promoted. Look at production again, then promote deployment ${promoted.id} if it should still go live.`, 409);
+      }
+    }
     if (kind !== "current") {
       this.ctx.storage.sql.exec(`INSERT INTO promotions (app, deployment, build, at, by) VALUES (?, ?, ?, ?, ?)`, slug, promoted.id, promoted.build, Date.now(), user);
       console.log(JSON.stringify({ src: "appos-cloud", event: "mint-promoted", app: slug, build: promoted.build, rollback: kind === "restamp" }));
@@ -333,7 +345,7 @@ export class MintStore extends DurableObject<MintEnv> {
     const record = await this.#keep(urls.did, signed);
     const d: Deployment = { id: newDeploymentId(), app: target.app, build, version: target.version, hash: record.bundleHash, created: Date.now(), by: user, rollbackOf: target.rollbackOf ?? target.id };
     if (target.note) d.note = target.note;
-    this.#insert(d);
+    this.#insert(d, stamped);
     return d;
   }
 
@@ -367,9 +379,10 @@ export class MintStore extends DurableObject<MintEnv> {
     return webCryptoSigner(privateKey, new Uint8Array(row.public_raw as ArrayBuffer));
   }
 
-  #insert(d: Deployment) {
+  /** `listing`: the build's own name and description, from its manifest. */
+  #insert(d: Deployment, listing: { name: string; description?: string }) {
     this.ctx.storage.sql.exec(
-      `INSERT INTO deployments (id, app, build, version, hash, created, by, note, rollback_of) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO deployments (id, app, build, version, hash, created, by, note, rollback_of, name, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       d.id,
       d.app,
       d.build,
@@ -379,7 +392,15 @@ export class MintStore extends DurableObject<MintEnv> {
       d.by,
       d.note ?? null,
       d.rollbackOf ?? null,
+      listing.name,
+      listing.description ?? null,
     );
+  }
+
+  /** The name and description production's build carries; undefined for a deployment from before Mint kept them. */
+  #listing(id: string): { name: string; description?: string } | undefined {
+    const r = this.ctx.storage.sql.exec(`SELECT name, description FROM deployments WHERE id = ?`, id).toArray()[0];
+    return typeof r?.name === "string" ? { name: r.name, ...(typeof r.description === "string" ? { description: r.description } : {}) } : undefined;
   }
 
   #links(app: string, hash: string): Links {

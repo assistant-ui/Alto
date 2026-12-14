@@ -17,7 +17,7 @@ import {
 import { openRemoteApp } from "../lib/remote-apps";
 import { downloadApp, getApp, listApps, onAppsChanged, type AppSummary } from "../lib/apps";
 import { useStoreAccess } from "../lib/catalog";
-import { useAccount } from "../lib/cloud";
+import { useAccount, type CloudTrashed } from "../lib/cloud";
 import { onHostsChanged } from "../lib/live-workers/saved-hosts";
 import type { LiveWorkerEntry, HostFile } from "../lib/live-workers/hosts";
 import type { TrashEntry } from "../lib/backend";
@@ -76,6 +76,7 @@ export function Dashboard() {
   const [liveFiles, setLiveFiles] = useState<LiveFile[]>([]);
   const [liveWorkers, setLiveWorkers] = useState<Map<string, LiveWorkerEntry[]>>(new Map());
   const [trash, setTrash] = useState<Map<string, TrashEntry[]>>(new Map());
+  const [trashElsewhere, setTrashElsewhere] = useState<CloudTrashed[]>([]);
   const [others, setOthers] = useState<HostFile[]>([]);
   const [named, setNamed] = useState<Map<string, HostName>>(new Map());
   const [hidden, setHidden] = useState<Set<string>>(new Set());
@@ -178,6 +179,7 @@ export function Dashboard() {
         if (mine !== run) return;
         setLiveWorkers(m.actors);
         setTrash(m.trash);
+        setTrashElsewhere(m.trashElsewhere);
         setOthers(m.others);
         setNamed(m.named);
       }, () => {});
@@ -192,7 +194,7 @@ export function Dashboard() {
     };
   }, [account, relist, liveWorkersActive]);
 
-  const trashed = useMemo(() => trashFiles([...(apps?.values() ?? [])], trash), [apps, trash]);
+  const trashed = useMemo(() => trashFiles([...(apps?.values() ?? [])], trash, trashElsewhere), [apps, trash, trashElsewhere]);
   const files = useMemo(
     () => homeFiles([...(apps?.values() ?? [])], liveFiles, liveWorkers, new Set([...hidden, ...trashed.map((t) => t.key)]), others, named),
     [apps, liveFiles, liveWorkers, hidden, trashed, others, named],
@@ -200,9 +202,14 @@ export function Dashboard() {
 
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
   const go = (liveFileId: string) => openWhenReady(liveFileId, () => navigate(`/apps/${liveFileId}`));
+  /** `go`, unless the person went elsewhere (another tab) while the file was looked up: then it doesn't open over them. */
+  const goFromHere = () => {
+    const at = window.location.href;
+    return (liveFileId: string) => void (window.location.href === at && go(liveFileId));
+  };
 
   /** An app opened without a file: a file-based app's open tab or start page; any other's home file, else its last-used file, or a new one. */
-  const launch = (appId: string) => openApp(appId).then(go, fail);
+  const launch = (appId: string) => openApp(appId).then(goFromHere(), fail);
 
   // appOS's menu: Open by URL.
   useEffect(() => {
@@ -212,8 +219,10 @@ export function Dashboard() {
   }, []);
 
   async function makeNew(appId: string) {
+    // Made either way; opened only when the person is still where they asked.
+    const open = goFromHere();
     const app = await getApp(appId);
-    if (app) go(await newFile(app));
+    if (app) open(await newFile(app));
   }
 
   /** Deletes a file (after the confirm); a refusal shows under its row. */
@@ -302,7 +311,8 @@ export function Dashboard() {
   }
 
   async function confirmRemoveApp(app: AppSummary) {
-    setSheet({ kind: "confirm", ...(await removeAppConfirm(app)), run: () => removeAppWithFiles(app.id, eraseAppData) });
+    const { local, ...ask } = await removeAppConfirm(app);
+    setSheet({ kind: "confirm", ...ask, run: () => removeAppWithFiles(app.id, eraseAppData, local) });
   }
 
   function appMenuItems(app: AppSummary): MenuItem[] {
@@ -400,7 +410,7 @@ export function Dashboard() {
                 className="file-row-open"
                 onClick={(e) => {
                   if (longPress.swallowClick()) return e.preventDefault();
-                  void openHomeFile(f).then(go, fail);
+                  void openHomeFile(f).then(goFromHere(), fail);
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault();

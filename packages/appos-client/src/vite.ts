@@ -97,7 +97,9 @@ export function appos({ out, manifest: writeManifest = true, server }: AppOSPlug
     const pub = config.publicDir;
     const own = pub ? ["manifest.webmanifest", "manifest.json"].find((f) => existsSync(join(pub, f))) : undefined;
     if (own) return { href: `${config.base}${own}` };
-    return { href: `${config.base}manifest.webmanifest`, source: `${JSON.stringify(defaultManifest(config.root, html, "App"), null, 2)}\n` };
+    // Named for the <title> the page will have: Vite replaces %ENV_NAME% after this hook reads it.
+    const expanded = html.replace(/%(\S+?)%/g, (text, name: string) => (Object.hasOwn(config.env, name) ? String(config.env[name]) : text));
+    return { href: `${config.base}manifest.webmanifest`, source: `${JSON.stringify(defaultManifest(config.root, expanded, "App"), null, 2)}\n` };
   };
   return {
     name: "appos",
@@ -111,6 +113,10 @@ export function appos({ out, manifest: writeManifest = true, server }: AppOSPlug
     },
     configResolved(resolved) {
       config = resolved;
+      // A bundle is its app's whole origin: its files sit at the root, so a page built for a subfolder loads nothing.
+      if (resolved.command === "build" && !["/", "./", ""].includes(resolved.base)) {
+        throw new Error(`appos(): base is ${JSON.stringify(resolved.base)}, but an appOS bundle serves the app from its root. Set base to "/" or "./" (or leave it out).`);
+      }
     },
     resolveId(id) {
       return server && id === PAGE_ID ? `\0${PAGE_ID}` : undefined;

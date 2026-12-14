@@ -137,6 +137,8 @@ export interface UpdateState {
   mode?: UpdateMode;
   /** When the update manifest was last fetched, successful or not. */
   lastCheck?: number;
+  /** The feed check that started last, in any window (updates.ts checkForUpdate): only its answer is kept. */
+  check?: string;
   /** Why the last check or update failed; the installed version stays. */
   lastError?: string;
   /**

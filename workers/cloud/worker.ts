@@ -454,9 +454,9 @@ export class Drive extends DurableObject<Env> {
       const t = this.#tree;
       switch (op.op) {
         case "rename":
-          return { file: t.rename(op.app, op.id, op.name, { auto: op.auto === true }) };
+          return { file: t.rename(op.app, op.id, op.name, { auto: op.auto === true, from: op.from }) };
         case "move":
-          return { file: t.move(op.app, op.id, op.folder) };
+          return { file: t.move(op.app, op.id, op.folder, op.from) };
         case "mkdir":
           return { folder: t.mkdir(op.name, op.parent, Date.now()) };
         case "folder":
@@ -473,8 +473,8 @@ export class Drive extends DurableObject<Env> {
 }
 
 export type DriveOp =
-  | { op: "rename"; app: string; id: string; name: unknown; auto?: boolean }
-  | { op: "move"; app: string; id: string; folder: string }
+  | { op: "rename"; app: string; id: string; name: unknown; auto?: boolean; from?: string }
+  | { op: "move"; app: string; id: string; folder: string; from?: string }
   | { op: "mkdir"; name: unknown; parent: string }
   | { op: "folder"; id: string; name?: unknown; parent?: string }
   | { op: "rmdir"; id: string };

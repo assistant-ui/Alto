@@ -653,12 +653,13 @@ function NoLongerOpens({ app, detail }: { app: InstalledApp; detail: string }) {
       live = false;
     };
   }, []);
-  const [asking, setAsking] = useState<{ title: string; text: string; action: string }>();
+  const [asking, setAsking] = useState<{ title: string; text: string; action: string; local: string[] }>();
   const ask = () => removeAppConfirm(app).then(setAsking, (e: Error) => setFailed(e.message));
   const remove = async () => {
+    const local = asking?.local;
     setAsking(undefined);
     setFailed(undefined);
-    await removeAppWithFiles(app.id, eraseAppData).catch((e: Error) => setFailed(e.message));
+    await removeAppWithFiles(app.id, eraseAppData, local).catch((e: Error) => setFailed(e.message));
   };
   return (
     <div className="app-message" role="status" data-no-longer-opens>
@@ -669,7 +670,7 @@ function NoLongerOpens({ app, detail }: { app: InstalledApp; detail: string }) {
       <button className="danger" onClick={() => void ask()}>
         Remove {app.name}
       </button>
-      {asking && <ConfirmDialog {...asking} onClose={() => setAsking(undefined)} onConfirm={() => void remove()} />}
+      {asking && <ConfirmDialog title={asking.title} text={asking.text} action={asking.action} onClose={() => setAsking(undefined)} onConfirm={() => void remove()} />}
     </div>
   );
 }
