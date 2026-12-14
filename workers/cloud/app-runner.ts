@@ -682,10 +682,13 @@ export class AppRunner extends DurableObject<Env> {
     return this.#kv.get<number>(DATA_SINCE) !== undefined;
   }
 
-  /** The file's AppData, named by this runner's id. */
-  #dataStub?: any;
+  /**
+   * The file's AppData, named by this runner's id: a new stub on every call, since one whose object shut down (a
+   * restore ends it, so do deploys and evictions) stays broken, and the next stub reaches the new instance
+   * (runner-reset.ts OBJECT_GONE).
+   */
   #data(): any {
-    return (this.#dataStub ??= this.ctx.exports.AppData.getByName(this.ctx.id.toString()));
+    return this.ctx.exports.AppData.getByName(this.ctx.id.toString());
   }
 
   /**
@@ -1085,16 +1088,15 @@ export class AppRunner extends DurableObject<Env> {
   #dataFacetMemo?: FacetStub;
   #dataFacet(): FacetStub {
     if (this.#dataFacetMemo) return this.#dataFacetMemo;
-    const data = this.#data();
     const facet: FacetStub = {
-      fetch: (request: Request) => data.fetch(request),
+      fetch: (request: Request) => this.#data().fetch(request),
       // AppData makes the InstanceApi for this runner's name itself: the one #attach makes isn't sent across.
       __apposAttach: async (_platform: unknown, info: unknown) => {
-        if (isUnattached(await data.attach(this.#name(), info))) throw new Error(FACET_RESTARTED);
+        if (isUnattached(await this.#data().attach(this.#name(), info))) throw new Error(FACET_RESTARTED);
         return true;
       },
     };
-    for (const method of FACET_CALLS) facet[method] = (...args: unknown[]) => data.call(method, args);
+    for (const method of FACET_CALLS) facet[method] = (...args: unknown[]) => this.#data().call(method, args);
     return (this.#dataFacetMemo = facet);
   }
 
@@ -1933,13 +1935,12 @@ export class AppRunner extends DurableObject<Env> {
    */
   #restoreTo(meta: Meta, to: { bookmark: string; at: number }): Promise<Response> {
     return this.ctx.blockConcurrencyWhile(async () => {
-      const data = this.#data();
       await this.#endFacet(FACET_RESTARTED);
-      const before: string = await data.bookmark();
-      // AppData answers only a refusal; a restore ends it, and the call with it.
-      const refused: { refused: string } | undefined = await data.restore(to.bookmark).catch(() => undefined);
+      const before: string = await this.#data().bookmark();
+      // AppData answers only a refusal; a restore ends it, and the call with it (so a new stub reads it after).
+      const refused: { refused: string } | undefined = await this.#data().restore(to.bookmark).catch(() => undefined);
       if (refused) return fail("no-moment", `That moment can't be restored: ${refused.refused}`, 400);
-      const after: string = await data.bookmark();
+      const after: string = await this.#data().bookmark();
       if (!(timeline(after) > timeline(before))) throw new Error("The file's data wasn't restored; nothing changed.");
       // What this runner knew of the data went with it: which build's hook ran, how many rows the facet wrote, its size.
       this.#ranMemo = undefined;
