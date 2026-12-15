@@ -12,6 +12,7 @@ export * from "./dropdown-menu";
 export * from "./hover-preview";
 export * from "./input";
 export * from "./popover";
+export * from "./select";
 export * from "./switch";
 export * from "./textarea";
 export * from "./tooltip";

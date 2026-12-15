@@ -96,8 +96,9 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  // Sign-in and the cloud always go to the network.
+  // Sign-in, the cloud and the token broker always go to the network (offline, the broker's frame must not become the shell).
   if (url.pathname.startsWith("/__appos/") || url.pathname.startsWith("/api/") || url.pathname === "/sw.js") return;
+  if (url.pathname.startsWith("/dbat/") || url.pathname.startsWith("/.well-known/")) return;
 
   if (request.mode === "navigate") {
     event.respondWith(

@@ -16,9 +16,9 @@
 // The cloud checks that lbl is the label of the app the token names (aud),
 // and that a browser's request comes from a shell origin, a CLI's from no
 // browser at all (routing.ts checkShell).
-import { cleanText } from "../dashboard/src/lib/shown-name";
-import { toBase64Url, fromBase64 } from "../dashboard/src/lib/swbn/keys";
-import { OAUTH } from "./oauth";
+import { cleanText } from "../dashboard/src/lib/shown-name.ts";
+import { toBase64Url, fromBase64 } from "../dashboard/src/lib/swbn/keys.ts";
+import { OAUTH } from "./oauth.ts";
 
 export const TOKEN_ISSUER = "appos-cloud";
 const TOKEN_TYPE = "appos-app+jwt";

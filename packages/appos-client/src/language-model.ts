@@ -16,7 +16,8 @@
 // appOS's additions, which change none of the standard fields: `model` on create(), a hint the shell's provider maps
 // or ignores; `maxOutputTokens` on create() and prompt(), how much one model call may write (4,096 unless set, up to
 // the model's most); `stopWhen` on a prompt, which can end a tool loop after any step; `usage` on a session, what it
-// has used so far (tokens, cache reads and writes, and cost), and its "usage" event after each model call; its
+// has used so far (tokens, cache reads and writes, and cost), and its "usage" event after each model call (with the
+// model and why the call ended, finishReason: "length" when the output limit, or the app's spend limit, cut it); its
 // "reasoning" event with the model's thinking as it comes. The shell caches the prompt (Anthropic's automatic prompt
 // caching), so each prompt of a session reads the conversation before it from the cache. A failed call rejects with the shell's
 // CloudError and its `code` ("not-configured", "denied", "over-limit", …); an aborted or destroyed one with an
@@ -121,9 +122,25 @@ export interface Usage {
 
 const NO_USAGE: Usage = { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0, costUsd: 0 };
 
-/** appOS: one model call's usage, and the model that answered (when the shell says). */
+/** appOS: one model call's usage, the model that answered (when the shell says), and why the call ended. */
 export interface CallUsage extends Usage {
   model?: string;
+  /**
+   * Why the model stopped, as the AI SDK's FinishReason ("ai" 7): "length" when it ran out of output tokens, which may
+   * be fewer than maxOutputTokens when the shell cut the call to fit the app's AI spend limit; "tool-calls" when it
+   * called tools; "stop" when it finished; "interrupted" when the stream ended before it finished.
+   */
+  finishReason: "stop" | "length" | "content-filter" | "tool-calls" | "error" | "interrupted" | "other";
+}
+
+const FINISH_REASONS: readonly string[] = ["stop", "length", "content-filter", "tool-calls", "error", "interrupted", "other"];
+
+/** A model call's finish reason from its finish part: the AI SDK's unified one (or a plain string), "interrupted" with none. */
+function finishReasonOf(finish: StreamPart | undefined): CallUsage["finishReason"] {
+  if (!finish) return "interrupted";
+  const r = finish.finishReason as { unified?: unknown } | string | undefined;
+  const reason = typeof r === "string" ? r : r?.unified;
+  return typeof reason === "string" && FINISH_REASONS.includes(reason) ? (reason as CallUsage["finishReason"]) : "other";
 }
 
 export interface Params {
@@ -150,8 +167,7 @@ function refused(finish: StreamPart | undefined): boolean {
 
 /** Whether a model call's stream ended before the model finished: the AI SDK's "interrupted", or no finish part. */
 function interrupted(finish: StreamPart | undefined): boolean {
-  const r = finish?.finishReason as { unified?: unknown } | string | undefined;
-  return !finish || (typeof r === "string" ? r : r?.unified) === "interrupted";
+  return finishReasonOf(finish) === "interrupted";
 }
 
 const abortError = (reason?: unknown) =>
@@ -230,6 +246,7 @@ function usageOf(finish: StreamPart | undefined, model: string | undefined): Cal
     reasoningTokens: typeof u.outputTokens === "object" && u.outputTokens ? n(u.outputTokens.reasoning) : 0,
     costUsd: n(appos.costUsd),
     model: typeof appos.model === "string" ? appos.model : model,
+    finishReason: finishReasonOf(finish),
   };
 }
 

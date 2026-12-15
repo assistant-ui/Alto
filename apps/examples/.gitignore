@@ -1,0 +1,10 @@
+node_modules/
+dist/
+public/apps/
+test-results/
+playwright-report/
+.wrangler/
+.next/
+next-env.d.ts
+dist-worker/
+dist-app/

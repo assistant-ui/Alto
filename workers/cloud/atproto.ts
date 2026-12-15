@@ -1,5 +1,5 @@
 // The person's Atmosphere account (an AT Protocol account, such as Bluesky's), a provider of appOS's connections
-// (workers/cloud/connections.ts, appos-examples/gallery/docs/01-spec/11-atproto.md). An app publishes through it: it adds, changes and deletes records
+// (workers/cloud/connections.ts, apps/examples/gallery/docs/01-spec/11-atproto.md). An app publishes through it: it adds, changes and deletes records
 // of the collections it declares, in the person's own repo. Nothing else on their server is in reach of an app: no
 // reads, no DMs, no account or identity changes, no calls passed on to other services.
 //

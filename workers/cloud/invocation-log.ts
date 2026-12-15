@@ -3,6 +3,8 @@
 // readerGone), or used half its CPU limit or more, so a CPU problem is one query by app and route.
 // This file alone decides which invocations get that line: the Tail logs whatever invocationLine returns.
 
+import { OBJECT_GONE } from "./runner-reset";
+
 /** The parts of a Workers trace item this reads. */
 export interface TracedInvocation {
   outcome?: string;
@@ -26,15 +28,16 @@ const LOGGED_OUTCOMES = new Set(["exceededCpu", "exceededMemory", "exception"]);
 export const READER_GONE = "Network connection lost.";
 
 /**
- * Whether `e` is an event stream (the request asked for text/event-stream) that ended only with READER_GONE: most often
- * its client left, so the Tail logs it as an `app-stream-closed` line (info in error reports, counted per app) instead
- * of an app-exception, which keeps an upstream that keeps dropping in sight. Any other exception, or this one on any
- * other request, stays an error.
+ * Whether `e` is an event stream (the request asked for text/event-stream) that ended only with READER_GONE, or because
+ * the Durable Object it ran in shut down (OBJECT_GONE: a deploy or an eviction; its client reconnects to the new
+ * instance, ER-3449): most often its client left, so the Tail logs it as an `app-stream-closed` line (info in error
+ * reports, counted per app) instead of an app-exception, which keeps an upstream that keeps dropping in sight. Any
+ * other exception, or these on any other request, stays an error.
  */
 export function readerGone(e: TracedInvocation & { exceptions?: { message?: string }[] }): boolean {
   const headers = (e.event as { request?: { headers?: Record<string, unknown> } } | null | undefined)?.request?.headers;
   const accept = headers?.accept;
-  return typeof accept === "string" && accept.includes("text/event-stream") && !!e.exceptions?.length && e.exceptions.every((x) => x.message === READER_GONE);
+  return typeof accept === "string" && accept.includes("text/event-stream") && !!e.exceptions?.length && e.exceptions.every((x) => x.message === READER_GONE || !!x.message?.includes(OBJECT_GONE));
 }
 
 /** The path a traced invocation answered (no query: it may carry tokens), or the RPC method it ran. */

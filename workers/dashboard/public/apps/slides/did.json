@@ -10,10 +10,17 @@
       "type": "Multikey",
       "controller": "did:web:appos.assistant-ui.workers.dev:apps:slides",
       "publicKeyMultibase": "z6MkjFFTUi8ouL3a6JHGQoLPGcpKuCAtB3qr1tNpTegVXZGL"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:slides#release",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:apps:slides",
+      "publicKeyMultibase": "z6MkkNLbasyvC79RnasvTrH7qMTdzyBeB64iZdVvwZMJD8E8"
     }
   ],
   "assertionMethod": [
-    "did:web:appos.assistant-ui.workers.dev:apps:slides#appos"
+    "did:web:appos.assistant-ui.workers.dev:apps:slides#appos",
+    "did:web:appos.assistant-ui.workers.dev:apps:slides#release"
   ],
   "service": [
     {

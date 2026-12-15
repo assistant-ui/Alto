@@ -12,7 +12,7 @@
 //   POST /api/cloud/oauth/request { query }            checks the authorization request; what the page shows
 //   POST /api/cloud/oauth/device { user_code }         the same for a device authorization's code
 //   POST /api/cloud/oauth/decide { request, allow }     where the page sends the person back (a device: nowhere)
-// and the Accounts page (appOS's menu, Manage accounts), as the signed-in person: their agents in files, and ending one.
+// and the Accounts page (the avatar's menu, Manage accounts), as the signed-in person: their agents in files, and ending one.
 //   GET    /api/cloud/oauth/agents                     { agents: [{ …AgentView, app, lw, file }] }
 //   DELETE /api/cloud/oauth/agents { app, lw, id }      ends one of their own
 //

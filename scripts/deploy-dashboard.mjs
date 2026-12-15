@@ -16,9 +16,11 @@
 // An upload carries the last day's builds' hashed files over (keepAssets): a version serves only its own static assets, and a page
 // loaded before a deploy still asks for its lazy chunks by their old names.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { promote, uploadedVersion } from "./promote.mjs";
+import { newestBuild } from "./app-store.mjs";
+import { buildFloorFromDidDocument } from "../workers/dashboard/src/lib/swbn/identity.ts";
 
 const [mode = "deploy", dirArg, cliFlag, cliDir] = process.argv.slice(2);
 if (!["deploy", "upload", "promote"].includes(mode) || (mode !== "deploy" && !dirArg) || (cliFlag && (mode !== "upload" || cliFlag !== "--cli" || !cliDir))) {
@@ -45,6 +47,7 @@ if (mode === "promote") {
   if (token) await promote("workers/dashboard/wrangler.jsonc", uploadedVersion(versionFile), { token });
   else wrangler(["versions", "deploy", `${uploadedVersion(versionFile)}@100`, "-y", ...message]);
 } else {
+  await checkDidFloors();
   if (cliDir) for (const f of ["appos-cli.tgz", "appos-cli.json"]) copyFileSync(join(cliDir, f), join("workers/dashboard/dist", f));
   else {
     run("pnpm", ["dashboard:build"]);
@@ -100,4 +103,22 @@ function keepAssets(kept) {
     utimesSync(join(kept, name), now, now);
   }
   console.log(`deploy-dashboard: ${carried} older hashed file(s) carried into this version (kept 26 h after their last build).`);
+}
+
+/**
+ * The DID documents this site serves (workers/dashboard/public/apps/<app>/did.json) go out only with a build floor (an
+ * AppOSUpdates entry's minimumBuild, identity.ts buildFloorFromDidDocument) the App Store has a build at or above:
+ * a higher one would stop the app on every device, with no build left to update to.
+ */
+async function checkDidFloors() {
+  const apps = "workers/dashboard/public/apps";
+  for (const app of readdirSync(apps)) {
+    const file = join(apps, app, "did.json");
+    if (!existsSync(file)) continue;
+    const doc = JSON.parse(readFileSync(file, "utf8"));
+    const floor = buildFloorFromDidDocument(doc, doc.id);
+    if (floor === undefined) continue;
+    const newest = (await newestBuild(doc.id))?.build ?? 0;
+    if (floor > newest) throw new Error(`deploy-dashboard: ${file} sets minimumBuild ${floor}, above ${app}'s newest published build (${newest}). Publish build ${floor} first.`);
+  }
 }

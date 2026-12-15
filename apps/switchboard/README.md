@@ -10,6 +10,10 @@ agent that signs in at the file's address plus `/mcp` (appOS's OAuth) sees every
   no key: each connection is an appOS connection added for the file, and the file keeps its id. The owner adds,
   changes and removes connections; owner and editors call tools; viewers read. `switchboard.connect { name, url }`
   lets the owner's agent add a connection, which waits until the owner connects it on the page.
+- **Which tools agents get** is the owner's choice on the page. Each tool has a switch, and a connection can be
+  limited to the tools its server marks read-only (MCP's `readOnlyHint`; a tool with no hint counts as one that
+  writes). A tool that's off leaves `tools/list`, and a call to it is refused. The hint only ever takes tools away,
+  and viewers still call nothing: `RFC-read-only-hints.md`.
 - **Connections** (`upstream.ts`): every kind answers `tools()` and `call()`. v1 has remote MCP servers, reached with
   `env.appos.connections.fetch` (`appos.connections: { custom: true }`, no `appos.network`): appOS adds the key or
   sign-in, sends it to that server alone, and follows no redirect. A runner, for tools the cloud can't reach, is the

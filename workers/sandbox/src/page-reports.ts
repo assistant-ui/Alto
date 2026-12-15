@@ -46,8 +46,11 @@ export function watchPageReports(report: (code: string, message: string) => void
     },
     true,
   );
+  // A promise the browser rejected because the page is going away (Safari: "Promise was rejected because the browsing
+  // context is going away", ER-3482): whatever was still awaited as the tab or frame left. Nothing is lost then.
+  const goingAway = (r: unknown) => r instanceof DOMException && r.name === "AbortError" && /browsing context is going away/i.test(r.message);
   window.addEventListener("unhandledrejection", (e) => {
-    if (!skip(e.reason) && !foreign(firstFrame(e.reason))) report("rejection", text(e.reason));
+    if (!skip(e.reason) && !goingAway(e.reason) && !foreign(firstFrame(e.reason))) report("rejection", text(e.reason));
   });
   window.addEventListener("securitypolicyviolation", (e) => {
     const blocked = e.blockedURI || "inline";
