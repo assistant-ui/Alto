@@ -19,8 +19,8 @@ import { isPlatformHost, isPublicHost } from "../dashboard/src/lib/swbn/identity
 
 export type Network = "public" | readonly string[];
 
-
-type EgressVerdict = { ok: true; addresses: string[] } | { ok: false; status: number; reason: "not-listed" | "not-https" | "platform" | "private-address" | "unresolved"; message: string };
+/** checkEgress's answer: the addresses to connect to, or the refusal the app gets (its status and message). */
+export type EgressVerdict = { ok: true; addresses: string[] } | { ok: false; status: number; reason: "not-listed" | "not-https" | "platform" | "private-address" | "unresolved"; message: string };
 
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 

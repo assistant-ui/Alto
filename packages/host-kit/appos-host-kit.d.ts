@@ -178,6 +178,22 @@ export type BoxPlatform = { [call: string]: ((...args: never[]) => unknown) | un
  */
 export declare function boxPlatform(platform: BoxPlatform): (request: Request) => Promise<Response>;
 
+// --- Egress (workers/cloud/egress.ts): the cloud Gateway's rule for what a LiveWorker may fetch
+/** appos.network: the hosts listed, or "public" (any public host). */
+export type Network = "public" | readonly string[];
+/** checkEgress's answer: the addresses to connect to, or the refusal the app gets (its status and message). */
+export type EgressVerdict =
+  | { ok: true; addresses: string[] }
+  | { ok: false; status: number; reason: "not-listed" | "not-https" | "platform" | "private-address" | "unresolved"; message: string };
+/**
+ * Whether app code may send this request, as the cloud's Gateway asks before each one: https on 443 only, to a host
+ * `network` lists (or any for "public"), never an IP literal, a private or special-use name, or appOS's own hosts, and
+ * every address the name resolves to public. `lookup` defaults to DNS over HTTPS; a host on Node passes its own and
+ * connects only to the addresses an ok verdict names, so a name that changes its answer (DNS rebinding) can't reach
+ * another address.
+ */
+export declare function checkEgress(url: URL, network: Network, lookup?: (host: string) => Promise<string[]>): Promise<EgressVerdict>;
+
 // --- Actors (workers/dashboard/src/lib/live-workers/model.ts, hosts.ts)
 export declare const ROLES: readonly ["owner", "editor", "viewer"];
 export type Role = "owner" | "editor" | "viewer";

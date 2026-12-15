@@ -77,6 +77,9 @@ export { OriginError, bearerOf, checkShell, cliUrlApp } from "../../workers/clou
 export { RELAY_LIMITS, RelayExpired, relayClient, type RelayDelivery } from "../../workers/cloud/relay-client";
 export { BLOB_KEY, BLOB_LIMITS, BlobError, Blobs, memoryBlobObjects, type BlobExec, type BlobInfo, type BlobObjects, type BlobRoom } from "../../workers/cloud/blobs";
 export { fileBlobObjects } from "./file-blobs";
+// The cloud Gateway's egress rule (workers/cloud/egress.ts), for a host that sends a box's fetches itself: pass a
+// `lookup` of your own and connect only to the addresses the verdict names, so no second DNS answer is ever used.
+export { checkEgress, type EgressVerdict, type Network } from "../../workers/cloud/egress";
 
 // DBAT (DID-Bound App Tokens; the spec's Section 4): a host's broker, its record and keys, and the checks on an app's
 // own calls to its backend, as appOS cloud runs them. The host signs tokens with a key of its own (never its app-token
