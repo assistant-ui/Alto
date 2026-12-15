@@ -261,7 +261,7 @@ export class Host extends DurableObject<Env> {
     const raw = new Uint8Array(await request.arrayBuffer());
     // The CLI gzips what it sends an app host, which takes 1 MB a request.
     const text = (request.headers.get("content-type") ?? "").startsWith("application/gzip") ? await gunzip(raw, MAX_TRACE_BYTES) : new TextDecoder().decode(raw);
-    if (text === undefined || text.length > MAX_TRACE_BYTES) return error(413, "A trace can be at most 8 MB.");
+    if (text === undefined || text.length > MAX_TRACE_BYTES) return error(413, `A trace can be at most ${MAX_TRACE_BYTES / 1024 / 1024} MB.`);
     const upload = parseTraceUpload(JSON.parse(text));
     if (!upload || upload.agent !== ref.agent) return error(400, "body must be a trace: agent, committedAt, turns, sourcemap, title? and model?");
     try {

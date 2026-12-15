@@ -68,7 +68,7 @@ function CreateStore({ worker, onMade }: { worker: LiveWorker; onMade: () => voi
     <section className="py-6">
       <h2 className="text-title">Make your store</h2>
       <p className="pt-1 text-muted-foreground">
-        Your store holds your apps. Its name is part of each app's identity, so it can't change later. Up to 32 lowercase letters, digits and hyphens, starting with a letter and not ending in one.
+        Your store holds your apps. Its name is part of each app's identity, so it can't change later. Up to 32 lowercase letters, digits and hyphens, starting with a letter and not ending with a hyphen.
       </p>
       <form aria-label="Make your store" className="flex items-center gap-1 pt-3" onSubmit={make}>
         <Input aria-label="Store name" placeholder="acme" value={name} className="h-control flex-1" onChange={(e) => setName(e.target.value)} />

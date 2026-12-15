@@ -498,7 +498,8 @@ async function loginToFile(address: string, say: (line: string) => void) {
   say(`Signed in to this file only: tracelake imports into ${address}. Run: tracelake import`);
 }
 
-const plural = (n: number, noun: string) => `${n} ${n === 1 ? noun : `${noun}s`}`;
+/** `n` and its noun, singular for one (src/words.ts count, which the CLI can't import: it takes the backend's types along). */
+const count = (n: number, noun: string) => `${n} ${n === 1 ? noun : `${noun}s`}`;
 
 const machineName = () => hostname().split(".")[0]!.replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 64) || "machine";
 
@@ -533,8 +534,8 @@ async function run(flags: Record<string, string>) {
   keepWholes(place, wholes);
   const { stored, blobs } = await remote.held(machine);
   say(
-    `${plural(report.sessions, "session")}, ${plural(report.files, "file")} on ${machine}: ${report.changed} had new bytes, ${mb(report.raw)} raw sent as ${mb(report.sent)} in ${plural(report.frames, "frame")}, ${Math.round((Date.now() - started) / 1000)} s.` +
-      `${report.skipped ? ` ${report.skipped} files of active Antigravity conversations wait for the next run.` : ""} The Tracelake file holds ${mb(stored)} in ${blobs} files.`,
+    `${count(report.sessions, "session")}, ${count(report.files, "file")} on ${machine}: ${report.changed} had new bytes, ${mb(report.raw)} raw sent as ${mb(report.sent)} in ${count(report.frames, "frame")}, ${Math.round((Date.now() - started) / 1000)} s.` +
+      `${report.skipped ? ` ${count(report.skipped, "file")} of active Antigravity conversations wait for the next run.` : ""} The Tracelake file holds ${mb(stored)} in ${count(blobs, "file")}.`,
   );
   if (report.full) {
     const left = report.left ? ` About ${mb(report.left)} raw (roughly ${mb(report.left / 5)} stored) is still to send.` : "";

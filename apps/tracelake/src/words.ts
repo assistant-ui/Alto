@@ -1,4 +1,4 @@
-// Words for times, sizes, token counts and sessions, as the page writes them.
+// Words for times, sizes, counts, token counts and sessions, as the page writes them.
 import type { Session } from "../backend/src/store";
 
 export const size = (bytes: number) =>

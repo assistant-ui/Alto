@@ -70,7 +70,7 @@ function TokenForm({ store, onSaved, onCancel, why }: { store: Store; onSaved: (
       </h2>
       {why && <p className="mt-1.5 text-[13.5px] leading-relaxed">{why}</p>}
       <p className="mt-1.5 text-[13.5px] leading-relaxed text-muted-foreground">
-        Until then, use your own GitHub token: a{" "}
+        Until you connect GitHub in appOS, use your own GitHub token: a{" "}
         <a href={TOKEN_URL} className="text-brand underline underline-offset-2">
           fine-grained token
         </a>{" "}
