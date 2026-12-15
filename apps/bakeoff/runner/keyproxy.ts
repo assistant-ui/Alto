@@ -47,6 +47,8 @@ const IMAGE_TOKENS = 1_600;
 /** A Haiku prompt past LONG_PROMPT tokens is billed at LONG_RATE times the price. */
 const LONG_PROMPT = 100_000;
 const LONG_RATE = 5;
+/** An output token is billed at OUTPUT_RATE times an input token's price. */
+const OUTPUT_RATE = 5;
 /**
  * What a request nothing bills costs the run, a token per PARSE_BYTES of its body: a count_tokens request, and one
  * upstream refuses for itself. Anthropic bills neither, but the proxy parses each on the loop every run shares.
@@ -153,14 +155,14 @@ type Answered = { status?: number; requestId?: string; usage?: Usage; final?: bo
 
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
 const count = (n: unknown) => (typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0);
-/** What `usage` counts against a budget: tokens as they're priced against an input token. */
+/** What `usage` counts against a budget, in input tokens' worth: an output token counts OUTPUT_RATE of them. */
 const charge = (usage: Usage, model: string): number => {
   const one = (u: Usage) => {
     const input = count(u.input_tokens);
     const written = count(u.cache_creation_input_tokens);
     const hour = count(u.cache_creation?.ephemeral_1h_input_tokens);
     const read = count(u.cache_read_input_tokens);
-    return rateOf(model, input + written + read) * (input + Math.ceil(Math.max(0, written - hour) * 1.25) + 2 * hour + count(u.output_tokens) + Math.ceil(read / 10));
+    return rateOf(model, input + written + read) * (input + Math.ceil(Math.max(0, written - hour) * 1.25) + 2 * hour + OUTPUT_RATE * count(u.output_tokens) + Math.ceil(read / 10));
   };
   return Array.isArray(usage.iterations) ? Math.max(one(usage), usage.iterations.reduce((n, it) => n + one(it ?? {}), 0)) : one(usage);
 };
@@ -476,7 +478,7 @@ export async function startKeyProxy({ upstream, apiKey, hosts, models, say }: { 
       if ("refused" in shape) return void (refuse(res, 400, "invalid_request_error", shape.refused), (answered = { status: 400 }), (malformed = true));
       const rate = rateOf(shape.model, shape.prompt);
       // What the largest answer read from cache is likely read again, at a tenth.
-      const want = path === COUNT ? parse : rate * (Math.max(0, shape.prompt - run.cacheRead) + Math.ceil(run.cacheRead / 10) + shape.maxTokens);
+      const want = path === COUNT ? parse : rate * (Math.max(0, shape.prompt - run.cacheRead) + Math.ceil(run.cacheRead / 10) + OUTPUT_RATE * shape.maxTokens);
       // Past the budget only for what's in flight now: it waits for that to settle. Past it with nothing in flight: spent.
       while (run.used + run.reserved + want > run.budget) {
         if (run.spent || run.used + want > run.budget) {
@@ -490,7 +492,7 @@ export async function startKeyProxy({ upstream, apiKey, hosts, models, say }: { 
       const { body, maxTokens } = shape;
       whole = async () => {
         const prompt = await counted(req.headers, query, body);
-        return prompt === undefined ? rate * (shape.prompt + maxTokens) : rateOf(model, prompt) * (prompt + maxTokens);
+        return prompt === undefined ? rate * (shape.prompt + OUTPUT_RATE * maxTokens) : rateOf(model, prompt) * (prompt + OUTPUT_RATE * maxTokens);
       };
       model = shape.model;
       run.reserved += reservation;
