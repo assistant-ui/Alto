@@ -27,8 +27,8 @@
 // The boundary is this container: no network, no token, user node, and only /work (and the trace, read-only), which
 // the agent already controls. git runs no hook from the hooks folder (core.hooksPath) and no fsmonitor, but the
 // repository's config can still run commands in here: a filter's clean command on `git add`, or a hook the config
-// names (git 2.54 and later). Those run under this container's limits, and the runner removes it with an error after 5
-// minutes (runner.ts's script). The runner's commit is never signed, so a signing setting can't stop the final collect.
+// names (git 2.54 and later). Those run under this container's limits, and root's timer in it kills them after 5 minutes
+// (runner.ts's script). The runner's commit is never signed, so a signing setting can't stop the final collect.
 //
 // What a .gitignore would leave out is never read, staged or committed: the run's own .gitignore files, and under them
 // IGNORED, the dependencies, build output and caches an agent makes without always ignoring them. IGNORED is git's
@@ -49,8 +49,10 @@ writeFileSync(excludes, `${IGNORED.join("\n")}\n`);
 const { final, start, ...limits } = JSON.parse(process.argv[1]);
 const input = JSON.parse(readFileSync(0, "utf8") || "{}");
 const known = new Map(Object.entries(input.tree ?? {}));
+// git's stderr is collect's own: a process a filter leaves running holds the runner's pipe, which the runner cuts once
+// collect exits, not a pipe of collect's that it would wait on.
 const git = (args, options = {}) =>
-  execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", `core.excludesFile=${excludes}`, ...args], { maxBuffer: 1 << 30, ...options });
+  execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", `core.excludesFile=${excludes}`, ...args], { maxBuffer: 1 << 30, stdio: ["pipe", "pipe", "inherit"], ...options });
 
 /** How many bytes of blobs one `git cat-file --batch` reads at most (one larger blob is read alone). */
 const BATCH = 32 << 20;

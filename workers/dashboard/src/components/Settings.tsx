@@ -34,16 +34,16 @@ import { stopVoice } from "../lib/capabilities/voice";
 import { ROLES, mayHoldRole, type RoleName, type RolesState } from "../lib/roles";
 import { loadRoles, onRolesChanged, setRoleHolder } from "../lib/roles-account";
 import type { SettingsPane } from "../lib/sandbox";
-import { Icon } from "./Icon";
+import { Icon, type IconName } from "./Icon";
 import { DEVICE_PUSH_TEXT, PUSH_READY, turnOffPush, turnOnPush, useDevicePush } from "../lib/push";
 
-const PANES: { id: SettingsPane; title: string }[] = [
-  { id: "ai", title: "AI & voice" },
-  { id: "roles", title: "Roles" },
-  { id: "connections", title: "Connections" },
-  ...(PUSH_READY ? [{ id: "notifications" as const, title: "Notifications" }] : []),
-  { id: "permissions", title: "App permissions" },
-  { id: "accounts", title: "Accounts" },
+const PANES: { id: SettingsPane; title: string; icon: IconName }[] = [
+  { id: "ai", title: "AI & voice", icon: "ai-magic" },
+  { id: "roles", title: "Roles", icon: "briefcase-01" },
+  { id: "connections", title: "Connections", icon: "link-01" },
+  ...(PUSH_READY ? [{ id: "notifications" as const, title: "Notifications", icon: "notification-03" as const }] : []),
+  { id: "permissions", title: "App permissions", icon: "square-lock-02" },
+  { id: "accounts", title: "Accounts", icon: "user" },
 ];
 
 /**
@@ -69,6 +69,7 @@ export function SettingsDialog({ pane, onPane, onClose }: { pane: SettingsPane; 
         <div ref={tabs} className="settings-tabs">
           {PANES.map((p) => (
             <button key={p.id} type="button" aria-current={p.id === pane ? "page" : undefined} onClick={() => onPane(p.id)}>
+              <Icon name={p.icon} size={16} />
               {p.title}
             </button>
           ))}
@@ -81,20 +82,20 @@ export function SettingsDialog({ pane, onPane, onClose }: { pane: SettingsPane; 
         {pane === "ai" && <AiSection />}
         {pane === "roles" && <RolesSection />}
         {pane === "connections" && (
-          <>
-            <ProviderSection
-              id="github"
-              title="GitHub"
-              hint="Connect GitHub once; apps that use it ask you first, and appOS makes their GitHub calls as you. Apps never see your GitHub sign-in. Read-only unless you allow an app more."
-            />
+          <section aria-labelledby="connections-pane">
+            <header className="settings-head">
+              <h2 id="connections-pane">Connections</h2>
+              <p className="settings-hint">Connect once. Apps ask before using it, and appOS acts for them as you; they never see your sign-in.</p>
+            </header>
+            <ProviderSection id="github" title="GitHub" hint="Read-only unless you allow an app more." />
             <ProviderSection
               id="atproto"
               title="Atmosphere"
-              hint="Connect your Atmosphere account (Bluesky and other AT Protocol apps use it) once; apps that publish to it ask you first, naming the kinds of records, and appOS publishes for them as you. Apps can't read anything in the account and never see your sign-in. The account's server ends the sign-in after two weeks; connect again then."
+              hint="For Bluesky and other AT Protocol apps. Apps publish only the records you allow and can't read the account. Reconnect every two weeks."
               handle
             />
             <ConnectionsSection />
-          </>
+          </section>
         )}
         {pane === "notifications" && PUSH_READY && <NotificationsSection />}
         {pane === "permissions" && <AppPermissions />}
@@ -125,12 +126,12 @@ function NotificationsSection() {
   };
   return (
     <section aria-labelledby="notifications">
-      <h2 id="notifications">Notifications</h2>
-      <p className="settings-hint">
-        Apps you allow send their notices to each device where notifications are on, even with appOS closed, under the app's name. They show on your lock screen. Every notice also stays in appOS, in the avatar's menu.
-      </p>
+      <header className="settings-head">
+        <h2 id="notifications">Notifications</h2>
+        <p className="settings-hint">Apps you allow notify each device where this is on, even with appOS closed. Notices show on the lock screen and stay in the avatar menu.</p>
+      </header>
       {account.status !== "signed-in" ? (
-        <p className="settings-hint">Sign in to appOS to get notifications.</p>
+        <p className="settings-hint">Sign in to get notifications.</p>
       ) : (
         <div className="settings-row">
           <span>
@@ -161,12 +162,10 @@ function AiSection() {
   }, []);
   return (
     <section aria-labelledby="ai-voice">
-      <h2 id="ai-voice">AI &amp; voice</h2>
-      <p className="settings-hint">
-        Apps that use AI or transcription call them through appOS; apps never see your keys. Signed in, your AI key is kept
-        in your appOS account, encrypted, and serves every app's AI calls, in appOS and in the cloud. Each app spends up to
-        the daily limit you set for it.
-      </p>
+      <header className="settings-head">
+        <h2 id="ai-voice">AI &amp; voice</h2>
+        <p className="settings-hint">Apps call AI and transcription through appOS and never see your keys. Each app spends up to the daily limit you set.</p>
+      </header>
       {ai && (
         <>
           <AiKeyField local={ai.anthropicKey} />
@@ -189,7 +188,7 @@ function AiSection() {
             placeholder="Optional"
             value={ai.elevenlabsKey}
             onSave={(v) => saveAiSettings({ elevenlabsKey: v })}
-            help="For ElevenLabs transcription. On this device needs no key."
+            help="Only needed for ElevenLabs transcription."
           />
         </>
       )}
@@ -226,10 +225,12 @@ function RolesSection() {
   const done = (p: Promise<void>) => void p.then(() => setError(undefined), (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   return (
     <section aria-labelledby="roles">
-      <h2 id="roles">Roles</h2>
-      <p className="settings-hint">An app can do a job for every other app, like serving their AI calls. You pick which one here; no app can change it.</p>
+      <header className="settings-head">
+        <h2 id="roles">Roles</h2>
+        <p className="settings-hint">Pick the app that does a job for all your apps, like serving AI calls. Only you can change it.</p>
+      </header>
       {!signedIn ? (
-        <p className="settings-hint">Sign in to pick an app for a role. Until then appOS does each job itself.</p>
+        <p className="settings-hint">Sign in to pick one. Until then, appOS does each job.</p>
       ) : (
         state &&
         (Object.keys(ROLES) as RoleName[]).map((role) => {
@@ -253,7 +254,7 @@ function RolesSection() {
               </label>
               <p className="settings-hint">
                 {ROLES[role].hint}
-                {role === "ai-gateway" && holder ? " It keeps its own keys: your AI key and each app's daily limit here serve only while you're signed out. Each app still needs your OK to use AI." : ""}
+                {role === "ai-gateway" && holder ? " It uses its own keys, so your key and limits here apply only when signed out. Apps still ask before using AI." : ""}
                 {role === "ai-gateway" && offered.length === 0 && (
                   <>
                     {" "}
@@ -318,10 +319,10 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
   };
   return (
     <section aria-labelledby={id}>
-      <h2 id={id}>{title}</h2>
+      <h3 id={id}>{title}</h3>
       <p className="settings-hint">{hint}</p>
       {!signedIn ? (
-        <p className="settings-hint">Sign in to appOS to connect {name}.</p>
+        <p className="settings-hint">Sign in to connect {name}.</p>
       ) : !p ? null : !p.configured ? (
         <p className="settings-hint">{title} isn't set up on this appOS yet.</p>
       ) : p.connected ? (
@@ -357,7 +358,7 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
       )}
       {p?.connected && p.install && (
         <p className="settings-hint">
-          For private repositories, <a href={p.install} target="_blank" rel="noreferrer">install appOS's GitHub App</a> on the account or organization that owns them.
+          For private repos, <a href={p.install} target="_blank" rel="noreferrer">install appOS's GitHub App</a> on their owner.
         </p>
       )}
       {error && (
@@ -405,8 +406,8 @@ function ConnectionsSection() {
   const how = { key: "a key", oauth: "a sign-in", none: "no key" } as const;
   return (
     <section aria-labelledby="connections">
-      <h2 id="connections">Connections</h2>
-      <p className="settings-hint">Servers you connected for an app. appOS keeps each key or sign-in and sends it only to its own server; apps never see one.</p>
+      <h3 id="connections">Servers</h3>
+      <p className="settings-hint">Servers you connected for an app. Each key goes only to its own server; apps never see it.</p>
       {custom.map((c) => (
         <div key={c.id} className="settings-row">
           <span>
@@ -418,7 +419,7 @@ function ConnectionsSection() {
           </button>
         </div>
       ))}
-      {shared.length > 0 && <p className="settings-hint">Added by people you share a file with, for that file. The key or sign-in is theirs. Remove takes it off your file.</p>}
+      {shared.length > 0 && <p className="settings-hint">Added with their own key by people you share a file with. Remove takes it off your file.</p>}
       {shared.map((c) => (
         <div key={c.id} className="settings-row">
           <span>
@@ -483,12 +484,12 @@ function AiKeyField({ local }: { local: string | undefined }) {
       action={deviceOnly ? { label: "Save to account", run: () => saveCloudKey(local!) } : undefined}
       help={
         !signedIn
-          ? "On this device: it serves your apps' AI calls while you're signed out. Signed in, they use your appOS account's key."
+          ? "On this device. Used while you're signed out."
           : saved
-            ? "In your appOS account, encrypted. Serves your apps' AI calls on every device and in the cloud."
+            ? "Encrypted in your appOS account. Used on every device and in the cloud."
             : deviceOnly
-              ? "Only on this device, and not in use: signed in, your apps' AI calls use your appOS account's key, and it has none. Save this one to your account to use it."
-              : "Saved in your appOS account, encrypted. Serves your apps' AI calls on every device and in the cloud."
+              ? "Only on this device, so it isn't used while you're signed in. Save it to your account to use it."
+              : "Saved encrypted to your appOS account, for every device and the cloud."
       }
     />
   );
@@ -649,7 +650,9 @@ function AppPermissions() {
   const asked = apps.filter((a) => grants[a.bundleId]);
   return (
     <section aria-labelledby="app-permissions">
-      <h2 id="app-permissions">App permissions</h2>
+      <header className="settings-head">
+        <h2 id="app-permissions">App permissions</h2>
+      </header>
       {asked.length === 0 ? (
         <p className="settings-hint">No app has asked for a permission yet.</p>
       ) : (

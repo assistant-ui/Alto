@@ -3,7 +3,8 @@
     {
       "id": "did:web:simonfarshid.com:apps:draw",
       "name": "Draw",
-      "description": "Shared whiteboards. Needs sign-in.",
+      "description": "Shared whiteboards.",
+      "needs": "sign-in",
       "icon": "draw/icon.svg",
       "publisher": "simonfarshid.com",
       "feed": "draw/updates.json",
@@ -12,7 +13,8 @@
     {
       "id": "did:key:z6MkvtRyWNF8kyho8pikh4n4vaAnPxyFMHjymGKNYgdYjXFx",
       "name": "Riff",
-      "description": "Maps your conversation as you talk. Add your Anthropic key in Settings \u2192 AI & voice.",
+      "description": "Maps your conversation as you talk.",
+      "needs": "your Anthropic key, in Settings \u2192 AI & voice",
       "icon": "riff/icon.svg",
       "publisher": "assistant-ui",
       "feed": "riff/updates.json",
@@ -84,7 +86,8 @@
     {
       "id": "did:key:z6MkphCSiNbuFPvgykkCGAQa2tnw7MqWx3P9y7Y2h7dWER6E",
       "name": "PR Summaries",
-      "description": "One-page summaries of GitHub pull requests, written by Claude. Needs a GitHub token and your Anthropic key in Settings \u2192 AI & voice.",
+      "description": "One-page summaries of GitHub pull requests, written by Claude.",
+      "needs": "a GitHub token and your Anthropic key in Settings \u2192 AI & voice",
       "icon": "prsummary/icon.svg",
       "publisher": "assistant-ui",
       "feed": "prsummary/updates.json",
@@ -191,7 +194,8 @@
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:shiplog",
       "name": "Shiplog",
-      "description": "A repository's commits, newest or oldest first, everyone's or one person's. Needs GitHub connected.",
+      "description": "A repository's commits, newest or oldest first, everyone's or one person's.",
+      "needs": "GitHub connected",
       "icon": "shiplog/icon.svg",
       "publisher": "appos.assistant-ui.workers.dev",
       "feed": "shiplog/updates.json",

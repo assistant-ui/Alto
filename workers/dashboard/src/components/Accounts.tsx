@@ -49,10 +49,15 @@ export function Accounts({ onClose }: { /** Closes Settings. */ onClose: () => v
   const ready = saved !== null && cloud.status !== "loading";
   return (
     <section aria-labelledby="accounts">
-      <h2 id="accounts">Accounts</h2>
-      <p className="settings-hint">
-        The services appOS is signed in to. Apps keep their files on them, and each file opens with the account on its own host.
-      </p>
+      <header className="settings-head">
+        <h2 id="accounts">Accounts</h2>
+        <p className="settings-hint">Where your files are kept. Each file opens with its host's account; new files go to the default.</p>
+        {ready && !adding && (
+          <button className="accounts-add" onClick={() => (setError(undefined), setAdding(true))}>
+            Add account
+          </button>
+        )}
+      </header>
       {error && (
         <p className="accounts-error" role="alert">
           {error}
@@ -62,7 +67,7 @@ export function Accounts({ onClose }: { /** Closes Settings. */ onClose: () => v
         (accounts.length === 0 ? (
           <div className="accounts-empty">
             <p className="accounts-empty-title">No accounts yet</p>
-            <p className="settings-hint">Add one to keep your files on a server and open them on every device.</p>
+            <p className="settings-hint">Add one to keep files on a server and open them anywhere.</p>
           </div>
         ) : (
           <ul className="account-list" aria-label="Accounts">
@@ -71,14 +76,7 @@ export function Accounts({ onClose }: { /** Closes Settings. */ onClose: () => v
             ))}
           </ul>
         ))}
-      {ready &&
-        (adding ? (
-          <AddAccount cloudState={cloud.status} onCancel={() => setAdding(false)} onError={setError} />
-        ) : (
-          <button className="accounts-add" onClick={() => (setError(undefined), setAdding(true))}>
-            Add account
-          </button>
-        ))}
+      {ready && adding && <AddAccount cloudState={cloud.status} onCancel={() => setAdding(false)} onError={setError} />}
     </section>
   );
 }
@@ -87,39 +85,49 @@ function AccountRow({ account: a, isDefault }: { account: ShellAccount; isDefaul
   const [copied, setCopied] = useState(false);
   return (
     <li className="account-row" aria-label={`${a.label} on ${a.hostLabel}`}>
-      <Avatar label={a.label} image={a.image} />
-      <div className="account-row-who">
-        <p className="account-name">
-          {a.label}
-        </p>
-        <p className="account-row-host">
-          {a.host === CLOUD ? a.hostLabel : <code>{a.hostLabel}</code>}
-          {a.email && <span> · {a.email}</span>}
-        </p>
-        {isDefault && <p className="account-default">New files go here</p>}
-        {a.host === CLOUD && a.id && <HandleRow />}
-        {a.host === CLOUD && a.id && <CloudAgents />}
-        {a.host !== CLOUD && <AgentSignIns host={a.host} />}
-        {a.id && (
-          <p className="account-id">
-            <span className="account-label">appOS ID</span>
-            <code>{a.id}</code>
-            <button className="ghost" onClick={() => void navigator.clipboard.writeText(a.id!).then(() => setCopied(true))}>
-              {copied ? "Copied" : "Copy"}
-            </button>
+      <div className="account-row-head">
+        <Avatar label={a.label} image={a.image} />
+        <div className="account-row-who">
+          <p className="account-name">
+            <span>{a.label}</span>
+            {isDefault && (
+              <span className="account-badge" title="New files go here">
+                Default
+              </span>
+            )}
           </p>
-        )}
-      </div>
-      <span className="account-row-actions">
-        {!isDefault && (
-          <button type="button" className="ghost" onClick={() => void setDefaultHost(a.host)}>
-            Make default
+          <p className="account-row-host">
+            {a.host === CLOUD ? a.hostLabel : <code>{a.hostLabel}</code>}
+            {a.email && <span> · {a.email}</span>}
+          </p>
+        </div>
+        <span className="account-row-actions">
+          {!isDefault && (
+            <button type="button" className="ghost" onClick={() => void setDefaultHost(a.host)}>
+              Make default
+            </button>
+          )}
+          <button type="button" className="ghost" onClick={() => (a.host === CLOUD ? signOut() : void removeHost(a.host))}>
+            Sign out
           </button>
-        )}
-        <button type="button" className="ghost" onClick={() => (a.host === CLOUD ? signOut() : void removeHost(a.host))}>
-          Sign out
-        </button>
-      </span>
+        </span>
+      </div>
+      {a.id && (
+        <dl className="account-details">
+          {a.host === CLOUD && <HandleRow />}
+          <div className="account-detail">
+            <dt>appOS ID</dt>
+            <dd>
+              <code>{a.id}</code>
+              <button type="button" className="ghost" onClick={() => void navigator.clipboard.writeText(a.id!).then(() => setCopied(true))}>
+                {copied ? "Copied" : "Copy"}
+              </button>
+            </dd>
+          </div>
+        </dl>
+      )}
+      {a.host === CLOUD && a.id && <CloudAgents />}
+      {a.host !== CLOUD && <AgentSignIns host={a.host} />}
     </li>
   );
 }
@@ -230,31 +238,33 @@ function HandleRow() {
     }
   };
   return (
-    <div className="account-id account-handle">
-      <span className="account-label">Handle</span>
-      {editing ? (
-        <form onSubmit={(e) => void save(e)}>
-          <input name="handle" defaultValue={handle} aria-label="Handle" autoFocus maxLength={32} autoComplete="off" spellCheck={false} />
-          <button type="submit" className="ghost">
-            Save
-          </button>
-          <button type="button" className="ghost" onClick={() => (setEditing(false), setError(""))}>
-            Cancel
-          </button>
-        </form>
-      ) : (
-        <>
-          <code>@{handle}</code>
-          <button type="button" className="ghost" onClick={() => setEditing(true)}>
-            Change
-          </button>
-        </>
-      )}
-      {error && (
-        <span className="accounts-error" role="alert">
-          {error}
-        </span>
-      )}
+    <div className="account-detail account-handle">
+      <dt>Handle</dt>
+      <dd>
+        {editing ? (
+          <form onSubmit={(e) => void save(e)}>
+            <input name="handle" defaultValue={handle} aria-label="Handle" autoFocus maxLength={32} autoComplete="off" spellCheck={false} />
+            <button type="submit" className="ghost">
+              Save
+            </button>
+            <button type="button" className="ghost" onClick={() => (setEditing(false), setError(""))}>
+              Cancel
+            </button>
+          </form>
+        ) : (
+          <>
+            <code>@{handle}</code>
+            <button type="button" className="ghost" onClick={() => setEditing(true)}>
+              Change
+            </button>
+          </>
+        )}
+        {error && (
+          <span className="accounts-error" role="alert">
+            {error}
+          </span>
+        )}
+      </dd>
     </div>
   );
 }
@@ -338,7 +348,7 @@ function AddAccount({
               spellCheck={false}
             />
           </label>
-          <p className="settings-hint">Its address, or yours there (you@home.example.com). You sign in on the host and approve appOS there.</p>
+          <p className="settings-hint">Its address, or yours there (you@home.example.com). You'll sign in and approve appOS on the host.</p>
           <span className="add-account-actions">
             <button type="button" className="ghost" onClick={() => (onError(undefined), setCustom(false))}>
               Back

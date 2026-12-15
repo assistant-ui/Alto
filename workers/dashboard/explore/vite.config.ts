@@ -4,12 +4,13 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { join } from "node:path";
+import { storeApps } from "./store-apps.ts";
 
 const root = join(import.meta.dirname, "..");
 
 export default defineConfig({
   root,
   publicDir: false,
-  plugins: [react()],
+  plugins: [react(), storeApps()],
   build: { outDir: "dist", emptyOutDir: false, assetsDir: "explore/assets", rollupOptions: { input: join(root, "explore/index.html") } },
 });

@@ -11,8 +11,7 @@ import { resource } from "@assistant-ui/tap";
 import { statewireFile, type Sql as FileSql } from "appos-statewire/server";
 import { useStatewireCommands, useStatewireState } from "statewire/host";
 import { useEffect } from "react";
-import { useMcpServer } from "statewire/mcp";
-import { tool } from "toolport";
+import { tool, useMcpServer } from "statewire/mcp";
 import type { Session, Store } from "./store";
 
 export type State = { sessions: Session[]; stored: number; blobs: number };
@@ -44,22 +43,19 @@ const TracelakeHost = resource((file: TracelakeFile) => {
   );
   const commands = useStatewireCommands({});
 
-  const mcp = useMcpServer(
-    { state, commands },
-    {
-      name: "tracelake",
-      instructions:
-        "Coding agents' sessions (Claude Code, Antigravity CLI), imported raw by the tracelake CLI. sessions lists them, newest activity first: machine, agent, session id, the folder it ran in, title, model, first and last activity, tokens and size.",
-      tools: {
-        sessions: tool({
-          description: "The sessions, newest activity first.",
-          parameters: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: 1000, description: "At most this many (100 unless given)." } } },
-          annotations: { readOnlyHint: true },
-          execute: ({ limit }) => ({ sessions: state.sessions.slice(0, typeof limit === "number" ? limit : 100), stored: state.stored, blobs: state.blobs }),
-        }),
-      },
+  const mcp = useMcpServer({
+    name: "tracelake",
+    instructions:
+      "Coding agents' sessions (Claude Code, Antigravity CLI), imported raw by the tracelake CLI. sessions lists them, newest activity first: machine, agent, session id, the folder it ran in, title, model, first and last activity, tokens and size.",
+    tools: {
+      sessions: tool({
+        description: "The sessions, newest activity first.",
+        parameters: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: 1000, description: "At most this many (100 unless given)." } } },
+        annotations: { readOnlyHint: true },
+        execute: ({ limit }) => ({ sessions: state.sessions.slice(0, typeof limit === "number" ? limit : 100), stored: state.stored, blobs: state.blobs }),
+      }),
     },
-  );
+  });
   return { state, commands, mcp };
 });
 

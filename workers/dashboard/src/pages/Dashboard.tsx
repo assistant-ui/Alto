@@ -411,7 +411,7 @@ export function Dashboard() {
       icon: c.icon,
       status: opening.includes(c.id) ? "Opening…" : undefined,
       added: Boolean(here),
-      description: snippet(c.description),
+      description: snippet(c.needs ? `${c.description} Needs ${c.needs}.` : c.description),
       open: () => (here ? void launch(here.id) : openFromStore(c)),
     };
   });

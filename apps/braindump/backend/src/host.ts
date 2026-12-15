@@ -21,8 +21,7 @@ import { resource } from "@assistant-ui/tap";
 import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "appos-statewire/server";
 import { StatewireReject, useStatewireCommands, useStatewireState } from "statewire/host";
 import { useEffect } from "react";
-import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
-import { tool } from "toolport";
+import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 
 export const KINDS = ["stickies", "bullets", "writeup", "evaluate"] as const;
 export type Kind = (typeof KINDS)[number];
@@ -125,47 +124,43 @@ const BrainDumpHost = resource((file: BrainDumpFile) => {
     },
   });
 
-  const mcp = useMcpServer(
-    { state, commands },
-    {
-      name: "braindump",
-      instructions:
-        "A brain dump: raw text someone said or typed, and formatted versions made of it (stickies, bullets, a write-up or an evaluation). read reads both, write replaces the dump's text, add keeps a formatted version, remove removes one by its id. The page shows the newest version. wait_for_events waits for changed.",
-      tools: {
-        read: tool({
-          description: "The dump's text and its formatted versions, newest first.",
-          parameters: { type: "object", properties: {} },
-          annotations: { readOnlyHint: true },
-          execute: () => ({ text: state.text, outputs: state.outputs }),
-        }),
-        write: tool({
-          description: `Replaces the dump's text, up to ${MAX_CHARS} characters.`,
-          parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
-          annotations: { destructiveHint: true },
-          execute: ({ text }, { commands }) => commands.write(text),
-        }),
-        add: tool({
-          description:
-            'Keeps a formatted version of the dump: stickies (items are short notes, each with its type in front: "[want] …", "[concern] …", "[question] …", "[todo] …" or "[idea] …"), bullets (items are bullets), writeup (a title, and items are its paragraphs) or evaluate (a title, and items are its parts in order, each with what it is in front: "[summary] …", "[thought] …" then its "[take] …", "[option] …", "[question] …" then its "[guess] …"). Answers its id.',
-          parameters: {
-            type: "object",
-            properties: { kind: { type: "string", enum: [...KINDS] }, title: { type: "string" }, items: { type: "array", items: { type: "string" } } },
-            required: ["kind", "items"],
-          },
-          execute: ({ kind, title, items }, { commands }) => commands.add(kind as Kind, title ?? "", items),
-        }),
-        remove: tool({
-          description: "Removes a formatted version by its id.",
-          parameters: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
-          annotations: { destructiveHint: true, idempotentHint: true },
-          execute: ({ id }, { commands }) => commands.remove(id),
-        }),
-        wait_for_events: waitForEvents(),
-      },
-      events: { changed },
-      eventStore: file.events.store,
+  const mcp = useMcpServer({
+    name: "braindump",
+    instructions:
+      "A brain dump: raw text someone said or typed, and formatted versions made of it (stickies, bullets, a write-up or an evaluation). read reads both, write replaces the dump's text, add keeps a formatted version, remove removes one by its id. The page shows the newest version. wait_for_events waits for changed.",
+    tools: {
+      read: tool({
+        description: "The dump's text and its formatted versions, newest first.",
+        parameters: { type: "object", properties: {} },
+        annotations: { readOnlyHint: true },
+        execute: () => ({ text: state.text, outputs: state.outputs }),
+      }),
+      write: tool({
+        description: `Replaces the dump's text, up to ${MAX_CHARS} characters.`,
+        parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+        annotations: { destructiveHint: true },
+        execute: ({ text }, { caller }) => commands.as(caller).write(text),
+      }),
+      add: tool({
+        description:
+          'Keeps a formatted version of the dump: stickies (items are short notes, each with its type in front: "[want] …", "[concern] …", "[question] …", "[todo] …" or "[idea] …"), bullets (items are bullets), writeup (a title, and items are its paragraphs) or evaluate (a title, and items are its parts in order, each with what it is in front: "[summary] …", "[thought] …" then its "[take] …", "[option] …", "[question] …" then its "[guess] …"). Answers its id.',
+        parameters: {
+          type: "object",
+          properties: { kind: { type: "string", enum: [...KINDS] }, title: { type: "string" }, items: { type: "array", items: { type: "string" } } },
+          required: ["kind", "items"],
+        },
+        execute: ({ kind, title, items }, { caller }) => commands.as(caller).add(kind as Kind, title ?? "", items),
+      }),
+      remove: tool({
+        description: "Removes a formatted version by its id.",
+        parameters: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
+        annotations: { destructiveHint: true, idempotentHint: true },
+        execute: ({ id }, { caller }) => commands.as(caller).remove(id),
+      }),
     },
-  );
+    events: { changed },
+    eventStore: file.events.store,
+  });
   return { state, commands, mcp };
 });
 

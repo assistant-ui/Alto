@@ -15,10 +15,8 @@ import { format } from "./format";
 import { evaluationOf, type NoteType, untagged } from "./prompt";
 
 /**
- * A command that failed because the page's stream to the file stopped: the one in flight then ("command lost
- * (stream-gone)") and every later one, which statewire fails unsent ("command aborted (stream-gone)") until the stream
- * attaches again. A refused frame ran nothing; a lost answer might have, and the commands here are safe to send again
- * (write and remove are idempotent; an add that went through twice keeps one more version, behind the newest).
+ * A command that failed because the page's stream to the file stopped: statewire held it through a refusal for a
+ * moment (cloudTransport's refusalGraceMs), so the file stayed out of reach past that. The next command attaches again.
  */
 const streamGone = (e: unknown) =>
   e instanceof StatewireSendError && (e.failure.fate === "aborted" || e.failure.fate === "lost") && e.failure.cause === "stream-gone";
@@ -29,9 +27,6 @@ const errorText = (e: unknown) =>
     : e instanceof CloudError || e instanceof Error
       ? e.message
       : String(e);
-
-/** How long a command waits for the file's stream to come back before it fails. */
-const RECONNECT_MS = 15_000;
 
 /** How long after the last change the dump is saved. */
 const SAVE_AFTER_MS = 500;
@@ -298,48 +293,7 @@ type Source = {
 /** The file's own dump, live for everyone on it. `moveIn`: dumps this browser kept (moveKept), to move into it. */
 function LiveDump({ worker, moveIn = [] }: { worker: LiveWorker; moveIn?: string[] }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
-  const live = useStatewire<State | undefined, Commands>({ transport });
-  const { state, connection } = live;
-  const latest = useRef(live);
-  latest.current = live;
-  /** Commands waiting for the stream to attach again. */
-  const waiting = useRef(new Set<() => void>());
-  useEffect(() => {
-    if (connection.status === "connected") for (const go of waiting.current) go();
-  }, [connection]);
-  // Until statewire does it itself: a stream it stopped (cloudTransport gives a 403 or 410 15 s first) stays stopped,
-  // and every command fails "stream-gone" until something reconnects. Each command here, failed that way, reconnects
-  // the stream, waits for it and goes once more, so the person's save or Format isn't lost to it. This wraps
-  // useStatewire's commands, not the transport's, so statewire still sees each one.
-  const [commands] = useState<Source["commands"]>(() => {
-    const attached = () =>
-      new Promise<void>((resolve, reject) => {
-        const go = () => {
-          clearTimeout(timer);
-          waiting.current.delete(go);
-          resolve();
-        };
-        const timer = setTimeout(() => {
-          waiting.current.delete(go);
-          reject(new StatewireSendError({ fate: "aborted", cause: "stream-gone" }));
-        }, RECONNECT_MS);
-        waiting.current.add(go);
-        latest.current.connection.reconnect();
-      });
-    const again =
-      <K extends keyof Commands>(name: K) =>
-      async (...args: Parameters<Commands[K]>): Promise<unknown> => {
-        const send = () => (latest.current.commands[name] as (...a: Parameters<Commands[K]>) => Promise<unknown>)(...args);
-        try {
-          return await send();
-        } catch (e) {
-          if (!streamGone(e)) throw e;
-          await attached();
-          return await send();
-        }
-      };
-    return { write: again("write"), add: again("add"), remove: again("remove") };
-  });
+  const { state, commands } = useStatewire<State | undefined, Commands>({ transport });
   const moving = useRef(false);
   // Dumps that didn't fit in the file: they stay in this browser, and the person can copy them out.
   const [left, setLeft] = useState<string[]>([]);

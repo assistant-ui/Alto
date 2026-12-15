@@ -1,14 +1,34 @@
 import { useEffect, useState } from "react";
+import apps from "virtual:store-apps";
 import { Button, Footer, IconSwap, NavBar } from "./ds";
+import { AppDetails, type App } from "./AppDetails";
+import { AppIcon } from "./AppIcon";
+import { Apps } from "./Apps";
 import { LANGUAGES, choose, chosen, detected, setTheme, theme } from "./strings";
 
 /** Signed in and let into Home (worker.ts landingPage sets <html data-signed-in>); never set by the dev server. */
 const member = document.documentElement.hasAttribute("data-signed-in");
 
+/** Home for a member, else sign-in, which comes back to Home. */
+const open = () => location.assign(member ? "/" : `/api/auth/login?return=${encodeURIComponent("/")}`);
+
 export function Explore() {
   const [lang, setLang] = useState(() => chosen() ?? detected);
+  const [detail, setDetail] = useState<App>();
   const [dark, setDark] = useState(() => theme() === "dark");
   const t = LANGUAGES.find((l) => l.code === lang)!.strings;
+  const label = member ? t.open : t.logIn;
+  // Log in (Home, for a member) and Create, which goes to the developer page, through sign-in first when signed out.
+  const logIn = (
+    <Button key="in" variant="outline" size="lg" onClick={open}>
+      {label}
+    </Button>
+  );
+  const create = (
+    <Button key="create" variant="primary" size="lg" onClick={() => location.assign(member ? "/dev" : `/api/auth/login?return=${encodeURIComponent("/dev")}`)}>
+      {t.create}
+    </Button>
+  );
   useEffect(() => {
     document.documentElement.lang = lang;
   }, [lang]);
@@ -17,13 +37,22 @@ export function Explore() {
       <NavBar
         brand="appOS"
         brandHref="/explore"
-        actions={
-          <Button variant="outline" size="lg" onClick={() => location.assign(member ? "/" : `/api/auth/login?return=${encodeURIComponent("/")}`)}>
-            {member ? t.open : t.logIn}
-          </Button>
-        }
+        links={[{ label: t.apps, href: "#ex-apps", current: true }]}
+        search={{
+          label: t.searchApps,
+          placeholder: t.searchApps,
+          emptyLabel: t.noMatch,
+          groups: [{ label: t.apps, items: apps.map((app) => ({ label: app.name, keywords: [app.description], media: <AppIcon name={app.name} size={20} /> })) }],
+          onSelect: (item) => setDetail(apps.find((app) => app.name === item.label)),
+        }}
+        actions={[logIn, create]}
+        sheetActions={[create, logIn]}
+        pill={{ title: t.explore, action: <Button variant="outline" onClick={open}>{label}</Button> }}
       />
-      <main />
+      <main>
+        <Apps t={t} open={open} onDetails={setDetail} />
+        <AppDetails app={detail} t={t} add={open} onClose={() => setDetail(undefined)} />
+      </main>
       <Footer
         note={<a href="https://www.agentbase.dev/">© {new Date().getFullYear()} AgentbaseAI Inc.</a>}
         cookies={{

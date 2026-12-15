@@ -93,7 +93,8 @@ const AT = "/file/this";
  */
 export function statewireFile(host: () => ReturnType<StatewireHost.Config["hosts"][string]>, env: unknown, sql: Sql): (request: Request) => Promise<Response> {
   const clients = fileClients(sql);
-  const handler = statewire({ hosts: { "/file": () => host() }, clients: () => clients, clientIdleMs: CLIENT_IDLE_MS, ...appOSStatewireOptions(env) });
+  // waitForEvents: every app's MCP server with events lists statewire's wait_for_events.
+  const handler = statewire({ hosts: { "/file": () => host() }, clients: () => clients, clientIdleMs: CLIENT_IDLE_MS, mcp: { waitForEvents: true }, ...appOSStatewireOptions(env) });
   return async (request) => {
     const url = new URL(request.url);
     const sub = url.pathname === "/mcp" ? "/mcp" : url.pathname.startsWith("/sw/") ? url.pathname.slice("/sw".length) : undefined;

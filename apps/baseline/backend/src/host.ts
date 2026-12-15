@@ -18,8 +18,7 @@ import { resource } from "@assistant-ui/tap";
 import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "appos-statewire/server";
 import { StatewireReject, useStatewireCommands, useStatewireState } from "statewire/host";
 import { useEffect } from "react";
-import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
-import { tool } from "toolport";
+import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 
 type Note = { id: number; text: string; at: number };
 export type State = { notes: Note[] };
@@ -96,35 +95,31 @@ const BaselineHost = resource((file: BaselineFile) => {
     },
   });
 
-  const mcp = useMcpServer(
-    { state, commands },
-    {
-      name: "baseline",
-      instructions: "A file of notes. list reads them, add adds one, remove removes one by its id. wait_for_events waits for added, a new note from the page or another agent.",
-      tools: {
-        list: tool({
-          description: "The file's notes, oldest first.",
-          parameters: { type: "object", properties: {} },
-          annotations: { readOnlyHint: true },
-          execute: () => ({ notes: state.notes }),
-        }),
-        add: tool({
-          description: `Adds a note, up to ${MAX_CHARS} characters. Answers its id.`,
-          parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
-          execute: ({ text }, { commands }) => commands.add(text),
-        }),
-        remove: tool({
-          description: "Removes a note by its id.",
-          parameters: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
-          annotations: { destructiveHint: true, idempotentHint: true },
-          execute: ({ id }, { commands }) => commands.remove(id),
-        }),
-        wait_for_events: waitForEvents(),
-      },
-      events: { added },
-      eventStore: file.events.store,
+  const mcp = useMcpServer({
+    name: "baseline",
+    instructions: "A file of notes. list reads them, add adds one, remove removes one by its id. wait_for_events waits for added, a new note from the page or another agent.",
+    tools: {
+      list: tool({
+        description: "The file's notes, oldest first.",
+        parameters: { type: "object", properties: {} },
+        annotations: { readOnlyHint: true },
+        execute: () => ({ notes: state.notes }),
+      }),
+      add: tool({
+        description: `Adds a note, up to ${MAX_CHARS} characters. Answers its id.`,
+        parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+        execute: ({ text }, { caller }) => commands.as(caller).add(text),
+      }),
+      remove: tool({
+        description: "Removes a note by its id.",
+        parameters: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
+        annotations: { destructiveHint: true, idempotentHint: true },
+        execute: ({ id }, { caller }) => commands.as(caller).remove(id),
+      }),
     },
-  );
+    events: { added },
+    eventStore: file.events.store,
+  });
   return { state, commands, mcp };
 });
 

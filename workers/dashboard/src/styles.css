@@ -421,6 +421,8 @@ body {
   /* Home and Dev scroll here, never the document. */
   overflow-x: hidden;
   overflow-y: auto;
+  /* Room for a scrollbar always, so a page that starts or stops overflowing (Home's Store tab) doesn't shift sideways. */
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   padding-bottom: var(--safe-bottom);
@@ -428,6 +430,7 @@ body {
 
 .main.in-app {
   overflow: hidden;
+  scrollbar-gutter: auto;
 }
 
 .page {
@@ -2390,22 +2393,8 @@ button.ghost.danger:hover {
   font-weight: 600;
 }
 .account-label {
-  margin-top: 10px !important;
+  margin: 0;
   color: var(--muted);
-  font-size: 12px;
-}
-.account-id {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.account-id code {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 12px;
 }
 .account-notes {
@@ -2503,6 +2492,17 @@ button.app-icon {
 .tabs [role="tab"][aria-selected="true"] {
   background: var(--selected);
   font-weight: 500;
+}
+.tab-label {
+  display: inline-grid;
+  justify-items: center;
+}
+.tab-label > * {
+  grid-area: 1 / 1;
+}
+.tab-label-sizer {
+  font-weight: 500;
+  visibility: hidden;
 }
 .tabs [role="tab"]:focus-visible,
 .home-developer:focus-visible {
@@ -3231,29 +3231,31 @@ button.app-row-more[aria-expanded="true"] {
 /* Settings: one dialog (src/components/Settings.tsx), its panes named down the side, or across the top on a phone. */
 
 .settings-dialog {
-  --dialog-width: 760px;
-  height: min(600px, calc(100dvh - 32px));
+  --dialog-width: 920px;
+  height: min(720px, var(--vv-height, 100dvh) - 32px - var(--safe-top) - var(--safe-bottom));
   padding: 0;
   overflow: hidden;
 }
 
 .settings-dialog[open] {
   display: grid;
-  grid-template-columns: 184px minmax(0, 1fr);
+  grid-template-columns: 216px minmax(0, 1fr);
 }
 
 .settings-dialog nav {
   position: relative;
   min-height: 0;
-  padding: 16px 8px;
-  border-right: 1px solid var(--border);
+  padding: 20px 12px;
+  border-right: 1px solid var(--dialog-line);
   background: var(--subtle);
   overflow-y: auto;
 }
 
 .settings-dialog nav h2 {
-  margin: 0 8px 12px;
-  font-size: 16px;
+  margin: 0 10px 16px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 .settings-tabs {
@@ -3262,7 +3264,11 @@ button.app-row-more[aria-expanded="true"] {
 }
 
 .settings-tabs button {
-  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding: 0 10px;
   border: none;
   border-radius: 8px;
   background: transparent;
@@ -3270,12 +3276,21 @@ button.app-row-more[aria-expanded="true"] {
   font-weight: 400;
   text-align: left;
   white-space: nowrap;
+  transition:
+    background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.settings-tabs button svg {
+  flex: none;
+  opacity: 0.85;
 }
 
 .settings-tabs button:hover,
 .settings-tabs button:focus-visible {
   outline: none;
   background: var(--fill-hover);
+  color: var(--fg);
 }
 
 /* Quick open (src/components/QuickOpen.tsx, ⌘K): a name, then the files with it and where each is, near the top so
@@ -3344,10 +3359,14 @@ button.app-row-more[aria-expanded="true"] {
   font-weight: 500;
 }
 
+.settings-tabs button[aria-current] svg {
+  opacity: 1;
+}
+
 button.settings-close {
   position: absolute;
-  top: 14px;
-  right: 8px;
+  top: 16px;
+  right: 12px;
   width: 28px;
   padding: 0;
   justify-content: center;
@@ -3355,7 +3374,7 @@ button.settings-close {
 
 .settings-pane {
   min-height: 0;
-  padding: 20px 24px;
+  padding: 28px 32px 32px;
   overflow-y: auto;
 }
 
@@ -3368,19 +3387,121 @@ button.settings-close {
   margin-bottom: 0;
 }
 
+/* A pane's head, after assistant-cloud's PageHeader: its title, what it's for, and its one action on the right. */
+.settings-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 16px;
+  align-items: center;
+  margin: 0 0 20px;
+}
+
+.settings-head > h2 {
+  grid-column: 1;
+}
+
+.settings-head > .settings-hint {
+  grid-column: 1 / -1;
+}
+
+.settings-head > :not(h2, .settings-hint) {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.settings .settings-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 28px;
+  letter-spacing: -0.01em;
+}
+
+.settings .settings-head .settings-hint {
+  max-width: 64ch;
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 20px;
+  text-wrap: pretty;
+}
+
+/* A pane's parts (Connections' providers), spaced apart under its head. Add account keeps its own card. */
+.settings-pane section section:not(.add-account) {
+  margin: 28px 0 0;
+  padding: 0;
+  border-top: none;
+}
+
+.settings-pane section section > h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.settings-pane p.settings-hint {
+  max-width: 64ch;
+  text-wrap: pretty;
+}
+
+/* Rows as a ledger (assistant-cloud's Ledger): hairlines between them, the setting's name left, its control right. */
+.settings-pane .settings-row,
+.settings-pane .grant-list li {
+  min-height: 48px;
+  margin: 0;
+  padding: 8px 0;
+  border-top: 1px solid var(--dialog-line);
+}
+
+.settings-pane .settings-row + .settings-hint,
+.settings-pane .settings-key .settings-hint {
+  margin: -4px 0 10px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+/* A row's name with its detail line under it, not run on after it. */
+.settings-pane .settings-row > span > .settings-hint {
+  display: block;
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+/* A part's line under its name (Connections' providers), as small as a row's. */
+.settings-pane section section > h3 + .settings-hint {
+  margin: 2px 0 10px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.settings-pane .grant-list li + li {
+  margin-top: 0;
+}
+
+.settings-pane .settings-app + .settings-app {
+  margin-top: 24px;
+}
+
+.settings-pane .settings-app h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
 @media (max-width: 600px) {
   .settings-dialog[open] {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
   }
   .settings-dialog nav {
-    padding: 12px 8px 8px;
+    padding: 14px 8px 8px;
     border-right: none;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--dialog-line);
     overflow: visible;
   }
   .settings-dialog nav h2 {
-    margin-bottom: 8px;
+    margin: 0 8px 10px;
+    line-height: 24px;
   }
   .settings-tabs {
     display: flex;
@@ -3389,12 +3510,17 @@ button.settings-close {
   }
   .settings-tabs button {
     flex: none;
+    gap: 8px;
   }
   button.settings-close {
-    top: 10px;
+    top: 12px;
+    right: 8px;
   }
   .settings-pane {
-    padding: 16px;
+    padding: 20px 16px 24px;
+  }
+  .settings .settings-head h2 {
+    font-size: 17px;
   }
 }
 
@@ -3965,7 +4091,7 @@ input.picker-folder-name:focus-visible {
 }
 
 .accounts-empty {
-  margin: 8px 0 20px;
+  margin: 0 0 20px;
   padding: 28px 16px;
   border: 1px dashed var(--border);
   border-radius: 12px;
@@ -3982,7 +4108,7 @@ input.picker-folder-name:focus-visible {
 }
 
 .account-list {
-  margin: 8px 0 20px;
+  margin: 0 0 20px;
   padding: 0;
   list-style: none;
   border: 1px solid var(--border);
@@ -3990,15 +4116,18 @@ input.picker-folder-name:focus-visible {
 }
 
 .account-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  padding: 12px 14px;
+  padding: 16px;
 }
 
 .account-row + .account-row {
   border-top: 1px solid var(--border);
+}
+
+.account-row-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
 }
 
 .account-row .avatar {
@@ -4018,6 +4147,29 @@ input.picker-folder-name:focus-visible {
   white-space: nowrap;
 }
 
+.account-row-who .account-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.account-name > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.account-badge {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--dialog-line);
+  border-radius: 5px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
 .account-row-host {
   color: var(--muted);
   font-size: 13px;
@@ -4027,23 +4179,83 @@ input.picker-folder-name:focus-visible {
   font-size: 12px;
 }
 
-.account-row-who .account-default {
-  margin-top: 2px;
-  font-size: 12px;
+/* The account's details, as a ledger under it: its name for each on the left, the value and its action on the right. */
+.account-details {
+  margin: 14px 0 0;
 }
 
-.account-row .account-id {
-  margin-top: 2px;
-  font-size: 12px;
+.account-detail {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 44px;
+  padding: 6px 0;
+  border-top: 1px solid var(--dialog-line);
+  font-size: 13px;
+}
+
+.account-detail:last-child {
+  padding-bottom: 0;
+}
+
+.account-detail dt {
+  flex: none;
   color: var(--muted);
 }
 
-.account-row .account-id code {
-  flex: 0 1 auto;
+.account-detail dd {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 8px;
+  min-width: 0;
+  margin: 0;
+}
+
+.account-detail dd code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.account-detail dd form {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.account-detail dd input {
+  width: 180px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--input);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+
+/* Copy and Copied, Change and Save, keep one width. */
+.account-detail button.ghost {
+  min-width: 64px;
+  justify-content: center;
+}
+
+.account-detail dd:has(.accounts-error) {
+  flex-wrap: wrap;
+}
+
+.account-detail .accounts-error {
+  flex-basis: 100%;
+  margin: 0;
+  text-align: right;
 }
 
 .account-agents {
-  margin-top: 8px;
+  margin-top: 14px;
   font-size: 12px;
 }
 
@@ -4067,9 +4279,8 @@ input.picker-folder-name:focus-visible {
   overflow-wrap: anywhere;
 }
 
-/* An agent's lines wrap on a narrow screen instead of being cut, unlike the account's own. */
-.account-row-who .account-agent p {
-  white-space: normal;
+.account-agent p {
+  margin: 0;
 }
 
 .account-agent button {
@@ -4078,16 +4289,6 @@ input.picker-folder-name:focus-visible {
 
 .account-agent-name {
   font-weight: 600;
-}
-
-.account-row .account-id .account-label {
-  flex: none;
-  margin: 0 !important;
-}
-
-.account-row .account-id button {
-  height: 22px;
-  flex: none;
 }
 
 .account-row-actions {
@@ -4099,7 +4300,7 @@ input.picker-folder-name:focus-visible {
 /* On a phone, the actions go under the account, lined up with its name. */
 @media (max-width: 480px) {
   .account-row-actions {
-    margin-left: 44px;
+    margin-left: 52px;
   }
 }
 

@@ -8,5 +8,5 @@ import "./bundle.css";
 
 type DS = typeof import("./types");
 const ds = (window as unknown as { appOS: DS }).appOS;
-export const { NavBar, Footer, Button, Checkbox, Icon, IconSwap } = ds;
+export const { NavBar, Footer, Button, Checkbox, Icon, IconSwap, IconButton, SearchField } = ds;
 export default ds;

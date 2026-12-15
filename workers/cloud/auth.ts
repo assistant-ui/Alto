@@ -155,7 +155,10 @@ export function sharedVerify(make: () => RequestAdapter, onRetry?: (error: strin
 
 // --- A host with one account
 
-/** Where the provider keeps its key, device codes and logins: small JSON values by name. */
+/**
+ * Where the provider keeps its key, device codes and logins: small JSON values by name. singleUserAuth changes them one
+ * at a time within itself, so a host makes one for its store and keeps it (one process, as the host kit runs).
+ */
 export interface AuthStore {
   get<T>(key: string): T | undefined | Promise<T | undefined>;
   put(key: string, value: unknown): void | Promise<void>;
@@ -285,6 +288,14 @@ export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
   const live = <T extends { expiresAt: number }>(all: Record<string, T>) => Object.fromEntries(Object.entries(all).filter(([, v]) => v.expiresAt > now()));
   const devices = async () => live((await store.get<Record<string, Device>>("auth:devices")) ?? {});
   const kept = async () => live((await store.get<Record<string, Kept>>("auth:logins")) ?? {});
+  // A change to the logins or device codes reads the whole map and writes it back, so changes take turns: else a
+  // refresh that read the logins before a revoke wrote them writes the revoked login back.
+  let turns: Promise<unknown> = Promise.resolve();
+  const serial = <T>(change: () => Promise<T>): Promise<T> => {
+    const done = turns.then(change);
+    turns = done.catch(() => {});
+    return done;
+  };
 
   async function accessToken(login: string, scopes: AgentScope[] = [], jkt?: string): Promise<string> {
     const u = options.user;
@@ -303,12 +314,22 @@ export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
     return (await signPlatformJwt(await key(), "at+jwt", payload, ACCESS_S, now())).token;
   }
 
-  /** A new refresh token for a login (a new one, or the one a spent refresh token belonged to), and an access token. */
-  async function issue(login: Omit<Kept, "expiresAt" | "refresh">) {
+  /**
+   * A new refresh token for a login (a new one, or the one a spent refresh token belonged to), and an access token.
+   * `take` gives the login, or the answer that refuses it, in the same turn as the write: from the logins as they are.
+   */
+  async function issue(take: (all: Record<string, Kept>) => Promise<Omit<Kept, "expiresAt" | "refresh"> | Response>) {
     const refresh = randomId(32);
-    const all = await kept();
-    all[login.id] = { ...login, refresh: await sha256B64(refresh), expiresAt: now() + REFRESH_S * 1000 };
-    await store.put("auth:logins", all);
+    const hash = await sha256B64(refresh);
+    const login = await serial(async () => {
+      const all = await kept();
+      const login = await take(all);
+      if (login instanceof Response) return login;
+      all[login.id] = { ...login, refresh: hash, expiresAt: now() + REFRESH_S * 1000 };
+      await store.put("auth:logins", all);
+      return login;
+    });
+    if (login instanceof Response) return login;
     return json({ access_token: await accessToken(login.id, login.scopes, login.jkt), refresh_token: refresh, token_type: login.jkt ? "DPoP" : "Bearer", expires_in: ACCESS_S });
   }
 
@@ -356,6 +377,15 @@ export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
     return (await proofKey(proof, request.method, [at], now(), { accessToken: auth[2]!, jkt: found.jkt })) ? found.person : null;
   }
 
+  const revoke = (id: string) =>
+    serial(async () => {
+      const all = await kept();
+      if (!all[id]) return false;
+      delete all[id];
+      await store.put("auth:logins", all);
+      return true;
+    });
+
   return {
     verify,
     verifyRequest,
@@ -365,38 +395,36 @@ export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
     },
     async approve(code, grant) {
       if (!AGENT_NAME.test(grant.agent)) return false;
-      const all = await devices();
-      const hit = Object.entries(all).find(([, d]) => d.userCode === code.trim().toUpperCase());
-      if (!hit) return false;
-      const asked = hit[1];
-      let approved: Grant;
-      if (asked.scopes) {
-        // Exactly the actions the CLI asked for, the same ones in the same order: nothing added, nothing dropped.
-        if (!("scopes" in grant) || grant.scopes.join(" ") !== asked.scopes.join(" ")) return false;
-        approved = { agent: grant.agent, scopes: [...asked.scopes] };
-      } else {
-        if (!("app" in grant) || !grant.app || grant.app.length > 512 || (asked.app && asked.app !== grant.app)) return false;
-        approved = { agent: grant.agent, app: grant.app };
-      }
-      all[hit[0]] = { ...asked, approved };
-      await store.put("auth:devices", all);
-      return true;
+      return serial(async () => {
+        const all = await devices();
+        const hit = Object.entries(all).find(([, d]) => d.userCode === code.trim().toUpperCase());
+        if (!hit) return false;
+        const asked = hit[1];
+        let approved: Grant;
+        if (asked.scopes) {
+          // Exactly the actions the CLI asked for, the same ones in the same order: nothing added, nothing dropped.
+          if (!("scopes" in grant) || grant.scopes.join(" ") !== asked.scopes.join(" ")) return false;
+          approved = { agent: grant.agent, scopes: [...asked.scopes] };
+        } else {
+          if (!("app" in grant) || !grant.app || grant.app.length > 512 || (asked.app && asked.app !== grant.app)) return false;
+          approved = { agent: grant.agent, app: grant.app };
+        }
+        all[hit[0]] = { ...asked, approved };
+        await store.put("auth:devices", all);
+        return true;
+      });
     },
     async logins() {
       return Object.values(await kept())
         .sort((a, b) => a.at - b.at)
         .map(view);
     },
-    async revoke(id) {
-      const all = await kept();
-      if (!all[id]) return false;
-      delete all[id];
-      await store.put("auth:logins", all);
-      return true;
-    },
+    revoke,
     async revokeAll() {
-      await store.put("auth:logins", {});
-      await store.put("auth:devices", {});
+      await serial(async () => {
+        await store.put("auth:logins", {});
+        await store.put("auth:devices", {});
+      });
     },
     async handle(request) {
       const url = new URL(request.url);
@@ -419,8 +447,6 @@ export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
       if (!body) return oauthError(413, "invalid_request");
       const form = new URLSearchParams(new TextDecoder().decode(body));
       if (path === "/device/code") {
-        const all = await devices();
-        if (Object.keys(all).length >= 20) return oauthError(429, "slow_down");
         const deviceCode = randomId(32);
         const code = newUserCode();
         const deviceName = cleanText(form.get("device_name"), 64);
@@ -430,8 +456,15 @@ export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
         // Host actions instead of an app (AGENT_SCOPES): one this host doesn't know, or both at once, is refused.
         const scopes = agentScopes(form.get("scope"));
         if (!scopes || (scopes.length && app)) return oauthError(400, "invalid_scope");
-        all[await sha256B64(deviceCode)] = { userCode: code, ...(deviceName ? { deviceName } : {}), ...(app ? { app } : {}), ...(scopes.length ? { scopes } : {}), expiresAt: now() + DEVICE_S * 1000 };
-        await store.put("auth:devices", all);
+        const id = await sha256B64(deviceCode);
+        const full = await serial(async () => {
+          const all = await devices();
+          if (Object.keys(all).length >= 20) return true;
+          all[id] = { userCode: code, ...(deviceName ? { deviceName } : {}), ...(app ? { app } : {}), ...(scopes.length ? { scopes } : {}), expiresAt: now() + DEVICE_S * 1000 };
+          await store.put("auth:devices", all);
+          return false;
+        });
+        if (full) return oauthError(429, "slow_down");
         const page = options.verificationUri ?? `${origin}/device`;
         return json({ device_code: deviceCode, user_code: code, verification_uri: page, verification_uri_complete: `${page}?user_code=${code}`, expires_in: DEVICE_S, interval: 2 });
       }
@@ -442,33 +475,33 @@ export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
         if (jkt === null) return oauthError(400, "invalid_dpop_proof");
         const grant = form.get("grant_type");
         if (grant === DEVICE_GRANT) {
-          const all = await devices();
           const id = await sha256B64(form.get("device_code") ?? "");
-          const d = all[id];
-          if (!d) return oauthError(400, "expired_token");
-          if (!d.approved) return oauthError(400, "authorization_pending");
-          delete all[id];
-          await store.put("auth:devices", all);
-          return issue({ id: randomId(12), ...d.approved, ...(d.deviceName ? { device: d.deviceName } : {}), at: now(), ...(jkt ? { jkt } : {}) });
+          // The code is spent in the turn its login is kept, so a revokeAll ends both or neither.
+          return issue(async () => {
+            const all = await devices();
+            const d = all[id];
+            if (!d) return oauthError(400, "expired_token");
+            if (!d.approved) return oauthError(400, "authorization_pending");
+            delete all[id];
+            await store.put("auth:devices", all);
+            return { id: randomId(12), ...d.approved, ...(d.deviceName ? { device: d.deviceName } : {}), at: now(), ...(jkt ? { jkt } : {}) };
+          });
         }
         if (grant === "refresh_token") {
           const login = await byRefresh(form.get("refresh_token") ?? "");
           if (!login) return oauthError(400, "invalid_grant");
           // A bound login's refresh token is spent only with a proof from its key; an unbound one is bound by its first.
           if (login.jkt && login.jkt !== jkt) return oauthError(400, "invalid_dpop_proof");
-          // Rotation: the one presented is spent; the login goes on with the new one.
-          const { refresh: _, expiresAt: __, ...rest } = login;
-          return issue({ ...rest, used: now(), ...(jkt ? { jkt } : {}) });
+          // Rotation: the one presented is spent, once; the login goes on with the new one. A login revoked or refreshed
+          // since it was found is refused, not kept again.
+          const { refresh: spent, expiresAt: __, ...rest } = login;
+          return issue(async (all) => (all[login.id]?.refresh === spent ? { ...rest, used: now(), ...(jkt ? { jkt } : {}) } : oauthError(400, "invalid_grant")));
         }
         return oauthError(400, "unsupported_grant_type");
       }
       if (path === "/device/revoke") {
         const login = await byRefresh(form.get("token") ?? "");
-        if (login) {
-          const all = await kept();
-          delete all[login.id];
-          await store.put("auth:logins", all);
-        }
+        if (login) await revoke(login.id);
         return new Response(null, { status: 200 });
       }
       return null;

@@ -11,8 +11,7 @@
     "atif": "workspace:*",
     "fzstd": "0.1.1",
     "react": "19.3.1",
-    "statewire": "0.34.2",
-    "toolport": "0.3.2"
+    "statewire": "0.37.0"
   },
   "peerDependencies": {
     "@cloudflare/workers-types": ">=4"

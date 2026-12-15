@@ -34,7 +34,6 @@ import { batchFiles, HttpRangeSource, RangeBundle, readHead } from "./src/lib/sw
 import { hex } from "./src/lib/swbn/digest";
 import { renewOnce, withoutBody, type RenewalStore, type TokenNames } from "./renewal";
 import { signInUnsure } from "./sign-in-state";
-import { afterSignInError, isSpentSignInError, withSignInReturn } from "./sign-in-return";
 import { parseGitAddress } from "./src/lib/address";
 import { parseResourcePath } from "../cloud/oauth";
 import { OAUTH_FRONT, ipKey } from "../cloud/oauth-routes";
@@ -181,10 +180,8 @@ function renewals(env: Env): RenewalStore {
 async function authRoute(request: Request, env: Env, ctx: Ctx): Promise<Response | null> {
   const handling = renewOnce(request, renewals(env), names(request, env), verifyFor(env), (r) => authFor(env).handle(r), (res) => res?.headers.getSetCookie() ?? []);
   ctx.waitUntil(handling.catch(() => {}));
-  const { result: handled, setCookies } = await handling;
-  if (!handled) return null;
-  // A callback that came again: its error page asks once more whether the person is signed in (sign-in-return.ts).
-  const res = withSignInReturn(request, handled, names(request, env).accessToken);
+  const { result: res, setCookies } = await handling;
+  if (!res) return null;
   // Signed out (aui-auth answered its redirect): the broker cookie's sign-in ends too, its refresh cookies with it.
   if (env.CLOUD && request.method === "POST" && new URL(request.url).pathname === "/api/auth/logout" && res.status === 303) {
     setCookies.push(...(await endBrokerCookie(request, env.CLOUD)));
@@ -435,11 +432,6 @@ async function shellFile(request: Request, env: Env, ctx: Ctx): Promise<Response
   // /explore is the next landing page, for everyone too (/explore/ is where its files are).
   const atExplore = (pathname === "/explore" || pathname === EXPLORE) && read;
   const atLanding = (pathname === "/home" || atExplore) && read && isPageLoad(request);
-  // A sign-in's error (aui-auth's errorPath, /?error=…), and what a callback coming again leaves behind (sign-in-return.ts).
-  if (atHome && isSpentSignInError(search) && signInReady(env)) {
-    const { session, setCookies } = await sessionOf(request, env, ctx);
-    return withCookies(new Response(null, { status: 302, headers: { Location: afterSignInError(search, Boolean(session)), "Cache-Control": "no-store" } }), setCookies);
-  }
   if (!env.APPOS_MEMBERS_ONLY && !atLanding) return appFile(request, env);
   if (isProgramFile(pathname) || isLandingFile(pathname)) {
     const res = await appFile(request, env);
