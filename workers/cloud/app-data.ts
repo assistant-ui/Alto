@@ -76,6 +76,12 @@ export function copierClass(env: Env): unknown {
  */
 export const isFacetCall = (method: string) => method.startsWith("__appos") && method !== "__apposAttach";
 
+/**
+ * kv: the copier runs as the facet, in the app's place (copy()). Kept in storage, not memory: the facet outlives this
+ * object's restarts (workerd, an idle eviction mid-fork), and only this says which class it runs.
+ */
+const COPYING = "copying";
+
 /** What the restore ends this object with: AppRunner reads the outcome from the bookmarks, never from this message. */
 const RESTORED = "appos: this file's data was restored.";
 
@@ -86,18 +92,18 @@ export class AppData extends DurableObject<Env> {
   #spec?: FacetSpec;
   /** A restore is scheduled: nothing reaches the facet until this object starts again with the data restored. */
   #restoring = false;
-  /** The copier runs in the app's place (copy()): the app doesn't start until endCopy(). */
-  #copying = false;
-
   #facet(): FacetStub | undefined {
     const spec = this.#spec;
-    if (!spec || this.#restoring || this.#copying) return undefined;
+    if (!spec || this.#restoring || this.#copying()) return undefined;
     return this.ctx.facets.get("app", () => ({ class: facetClass(this.env, this.ctx.exports, spec) }));
   }
 
   /** AppRunner starts its facet on `spec`; one running on another spec (another build, other secrets) ends first. */
   start(spec: FacetSpec): void {
     if (this.#restoring) throw new Error(FACET_RESTARTED);
+    // AppRunner starts the app only when no copy of its is under way: a copier still here (its fork's call ended
+    // without endCopy) ends.
+    this.endCopy();
     if (this.#spec && this.#spec.id !== spec.id) this.end(FACET_RESTARTED);
     this.#spec = spec;
     this.#facet();
@@ -139,9 +145,9 @@ export class AppData extends DurableObject<Env> {
    */
   async copy(method: keyof CopierStub, args: unknown[]): Promise<unknown> {
     if (this.#restoring) throw new Error(FACET_RESTARTED);
-    if (!this.#copying) {
+    if (!this.#copying()) {
       this.end(FACET_RESTARTED);
-      this.#copying = true;
+      this.ctx.storage.kv.put(COPYING, true);
     }
     const copier = this.ctx.facets.get("app", () => ({ class: copierClass(this.env) })) as unknown as CopierStub;
     return (copier[method] as (...a: unknown[]) => Promise<unknown>)(...args);
@@ -149,15 +155,18 @@ export class AppData extends DurableObject<Env> {
 
   /** The copy is done: the copier ends, and the app starts on the next start(). */
   endCopy(): void {
-    if (!this.#copying) return;
+    if (!this.#copying()) return;
     this.end(FACET_RESTARTED);
-    this.#copying = false;
+    this.ctx.storage.kv.delete(COPYING);
+  }
+
+  #copying(): boolean {
+    return this.ctx.storage.kv.get<boolean>(COPYING) === true;
   }
 
   /** Deletes the file's data for good (AppRunner platformPurge). */
   async purge(): Promise<void> {
     this.#spec = undefined;
-    this.#copying = false;
     this.end("deleted");
     try {
       this.ctx.facets.delete("app");
