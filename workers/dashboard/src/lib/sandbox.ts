@@ -44,7 +44,7 @@ import { bootTarget, runsOn } from "./origins";
 import { ERASE_PATH, KEEP_LABEL } from "../../../sandbox/src/config";
 import { SDK_REQUESTS } from "./sdk-requests";
 import { serveEmbeds, type EmbedOf, type EmbedShell } from "./embeds";
-import { addShellPart, askToLeave, signInWith } from "./dbcr";
+import { addShellPart, askToLeave } from "./dbcr";
 import { brokerHello, brokerHelloFor, connectHost, hostOffline } from "./dbat";
 import { onShellHost } from "../../../../packages/appos-client/src/dbat";
 import { hostSignIn } from "./sign-in-start";
@@ -64,8 +64,12 @@ export const launchLinks = new Map<string, string>();
 
 /** Asks the shell's router to open a live file (Layout listens). */
 export const OPEN_LIVE_FILE = "appos:open-live-file";
-/** Asks the shell's router to open Settings (Layout listens). */
+/** Asks the shell to open Settings: detail is the pane to show (Layout listens). */
 export const OPEN_SETTINGS = "appos:open-settings";
+/** Settings' panes (src/components/Settings.tsx). */
+export type SettingsPane = "ai" | "roles" | "connections" | "permissions" | "accounts";
+/** Opens Settings, a dialog over the page that is open, at a pane. */
+export const openSettings = (pane: SettingsPane = "ai") => void window.dispatchEvent(new CustomEvent(OPEN_SETTINGS, { detail: pane }));
 /** Asks the shell to show a file's Share sheet: detail { appId, LiveWorker } (Layout listens). */
 export const OPEN_SHARE = "appos:open-share";
 /** Asks the shell to show a cloud file's History sheet: detail { appId, liveWorker, title } (Layout listens). */
@@ -103,21 +107,10 @@ function mayAct(appId: string, now = Date.now()): boolean {
 }
 
 const NEEDS_GESTURE = "Settings opens only from the person's click or key press in the app, within a few seconds of it.";
-const NEEDS_REDIRECT_GESTURE = "A sign-in takes the tab only from the person's click or key press in the app, within a few seconds of it.";
+const NEEDS_REDIRECT_GESTURE = "A sign-in takes the tab only from the person's click or key press in the app.";
+/** How long after the person's click in the app its sign-in may still take the tab (sandbox's tappedAt). */
+const TAP_MS = 2 * 60_000;
 
-/** A relay's page appos.signInRedirect may take the tab to (deprecated, DBCR): https (http on a loopback host), with no credentials or fragment, off appOS's own origin. */
-function signInPage(raw: unknown): URL | undefined {
-  if (typeof raw !== "string" || raw.length > 8192) return undefined;
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    return undefined;
-  }
-  if (url.username || url.password || url.hash || url.origin === location.origin) return undefined;
-  const loopback = url.hostname === "localhost" || url.hostname === "127.0.0.1";
-  return url.protocol === "https:" || (url.protocol === "http:" && loopback) ? url : undefined;
-}
 const NEEDS_SHARE_GESTURE = "The Share sheet opens only from the person's click or key press in the app, within a few seconds of it.";
 
 /**
@@ -974,6 +967,13 @@ export function launch(
     reveal();
   };
 
+  /**
+   * When the person last clicked or typed in this app, as the shell sees it, a few times a second, for an app that may
+   * sign in. A sign-in's redirect may come later than the click's few seconds: the host's start is a round trip, and its
+   * token may wait for the Allow sheet, whose tap moves the focus away. It counts within TAP_MS, once.
+   */
+  let tappedAt = 0;
+  const tapWatch = declares(app.apis, "sign-in") ? setInterval(() => clickedIn(iframe) && (tappedAt = Date.now()), 250) : undefined;
   const onMessage = async (type: string, data: Record<string, unknown>, event: MessageEvent, post: (msg: unknown, transfer?: Transferable[]) => void): Promise<void> => {
     if (SDK_REQUESTS.has(type)) {
       // The appos-client SDK in the frame (packages/appos-client). Answers go
@@ -1322,8 +1322,8 @@ export function launch(
         break;
       }
       case "appos:sign-in-redirect": {
-        // liveWorker.oauth's signIn (host-owned sign-in, workers/cloud/oauth-signin.ts): the whole tab goes to this host's
-        // /dbcr/<the app's DID>/start; or, deprecated, appos.signInRedirect to a DBCR relay's /start (workers/relay). From
+        // liveWorker.oauth's signIn (host-owned sign-in, workers/cloud/oauth-signin.ts): the whole tab goes to the file's
+        // host's /dbcr/<the app's DID>/start, and nowhere else (no relay). From
         // the person's tap in the app only, with the shell's part (src/lib/dbcr.ts): its client metadata, its
         // /dbcr/callback, and a state naming this window, which opens again there.
         const msg = event.data as { id?: unknown; url?: unknown };
@@ -1332,39 +1332,34 @@ export function launch(
           post({ type: "appos:sign-in-redirect:reply", id, error: "not-declared", message: notDeclared("sign-in") });
           break;
         }
-        if (!clickedIn(iframe)) {
+        if (!clickedIn(iframe) && Date.now() - tappedAt > TAP_MS) {
           post({ type: "appos:sign-in-redirect:reply", id, error: "needs-user-gesture", message: NEEDS_REDIRECT_GESTURE });
           break;
         }
+        tappedAt = 0;
         if (!mayAct(app.id)) {
           post({ type: "appos:sign-in-redirect:reply", id, error: "rate-limited", message: RATE_LIMITED });
           break;
         }
-        // This host's start of a sign-in for this app, which goes on to the provider without the shell seeing where, or a
-        // relay's page (deprecated).
-        const url = hostSignIn(msg.url, app.bundleId, liveFile?.actor, location.origin) ?? signInPage(msg.url);
+        // The file's host's start of a sign-in for this app, which goes on to the provider without the shell seeing where.
+        const url = hostSignIn(msg.url, app.bundleId, liveFile?.actor, location.origin);
         if (!url) {
-          post({ type: "appos:sign-in-redirect:reply", id, error: "bad-request", message: "A sign-in starts at this host's /dbcr/<the app's DID>/start, or a relay's https page." });
+          post({ type: "appos:sign-in-redirect:reply", id, error: "bad-request", message: "A sign-in starts only at the file's own host, at /dbcr/<the app's DID>/start." });
           break;
         }
         // appOS's own question, in the shell's own dialog (PermissionPrompts), naming the app and the file the sign-in is
-        // for, on its host, as the connection dialog names it, and for a relay where the tab goes and who the sign-in is
-        // with when the shell checked it (signInWith). Continue's own click takes the tab there.
+        // for, on its host, as the connection dialog names it. Continue's own click takes the tab there.
         const forFile = async () => {
           if (!liveFile) return undefined;
           const name = (await getLiveFile(liveFile.id))?.title || liveFile.title || app.name;
           const host = liveFile.actor ? parseLiveWorkerId(liveFile.actor)?.host : DEVICE;
           return host ? { name, host: host === DEVICE ? "this device" : hostLabel(host) } : undefined;
         };
-        const viaHost = !!hostSignIn(url.href, app.bundleId, liveFile?.actor, location.origin);
-        void Promise.all([viaHost ? undefined : signInWith(url, app.bundleId), forFile().catch(() => undefined)]).then(([provider, file]) => askToLeave({
+        void forFile().catch(() => undefined).then((file) => askToLeave({
           appName: app.name,
           icon: app.icon,
           appKey: app.key,
-          ...(provider ? { provider } : {}),
           ...(file ? { file } : {}),
-          host: url.host,
-          ...(viaHost ? { viaHost: true as const } : {}),
           go: () => {
             // Back to this very address: the app's window on the same file.
             addShellPart(url, location.href);
@@ -1388,7 +1383,7 @@ export function launch(
           post({ type: "appos:open-settings:reply", id, error: "rate-limited", message: RATE_LIMITED });
           break;
         }
-        window.dispatchEvent(new CustomEvent(OPEN_SETTINGS));
+        openSettings();
         post({ type: "appos:open-settings:reply", id });
         break;
       }
@@ -1490,6 +1485,7 @@ export function launch(
     offApps();
     offSelection?.();
     embeds?.dispose();
+    clearInterval(tapWatch);
     stopCapPorts();
     clearTimeout(timer);
     clearTimeout(wait);

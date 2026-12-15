@@ -31,9 +31,7 @@ function DbcrCallback() {
 const PathOpen = lazy(() => import("./pages/PathOpen").then((m) => ({ default: m.PathOpen })));
 const FileOpen = lazy(() => import("./pages/FileOpen").then((m) => ({ default: m.FileOpen })));
 const Dev = lazy(() => import("./pages/Dev").then((m) => ({ default: m.Dev })));
-const Settings = lazy(() => import("./pages/Settings").then((m) => ({ default: m.Settings })));
-const ConnectionSignIn = lazy(() => import("./pages/Settings").then((m) => ({ default: m.ConnectionSignIn })));
-const Accounts = lazy(() => import("./pages/Accounts").then((m) => ({ default: m.Accounts })));
+const ConnectionSignIn = lazy(() => import("./pages/ConnectionSignIn").then((m) => ({ default: m.ConnectionSignIn })));
 const ShareOpen = lazy(() => import("./pages/ShareOpen").then((m) => ({ default: m.ShareOpen })));
 const Authorize = lazy(() => import("./pages/Authorize").then((m) => ({ default: m.Authorize })));
 
@@ -98,10 +96,11 @@ function start() {
                 <Route path="f/:id" element={<FileOpen />} />
                 <Route path="dev" element={<Dev />} />
                 <Route path="dev/:id" element={<Dev />} />
-                <Route path="settings" element={<Settings />} />
-                <Route path="settings/github" element={<Settings />} />
-                <Route path="settings/atproto" element={<Settings />} />
-                <Route path="accounts" element={<Accounts />} />
+                {/* Settings' addresses: Home, with the dialog open over it (Layout's paneAt). Sign-ins come back to them. */}
+                <Route path="settings" element={<Dashboard />} />
+                <Route path="settings/github" element={<Dashboard />} />
+                <Route path="settings/atproto" element={<Dashboard />} />
+                <Route path="accounts" element={<Dashboard />} />
                 {/* A file's address: /<owner's handle>/<folders>/<name> (src/pages/PathOpen.tsx). Handles never name a route above. */}
                 <Route path=":handle/*" element={<PathOpen />} />
                 {/* Only a path that :handle/* doesn't take (one starting //) lands here; PathOpen sends any other non-address home. */}

@@ -1,4 +1,4 @@
-// The Google sign-in Mail and Calendar kept themselves before the host's (appos.relay, the `sealed` table): nothing reads
+// The Google sign-in Mail and Calendar kept themselves before the host's (through a DBCR relay, now removed; the `sealed` table): nothing reads
 // it now, so on its first use after the move the file revokes its refresh token at Google and deletes it, with the
 // person's own client and any sign-in in progress. A revoke Google can't take now (offline, Google down) is tried again
 // next time; one Google refuses as already gone (400) counts as done.

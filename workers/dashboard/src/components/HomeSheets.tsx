@@ -2,6 +2,7 @@
 // and the header's Open by URL. Native <dialog>s, styled like App info.
 import { useEffect, useRef, useState } from "react";
 import { AppIcon } from "./AppIcon";
+import { Icon } from "./Icon";
 import { Skeleton } from "./SkeletonReveal";
 import { type TrashFile } from "../lib/files";
 import { daysLeft, TRASH_DAYS } from "../lib/live-workers/model";
@@ -297,44 +298,66 @@ export function OpenUrlSheet({ onClose, onOpen }: { onClose: () => void; onOpen:
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The design system's TextField: a failed try shakes the field once, turns its edge red and slides the message in
+  // under it. The next keystroke clears it.
+  const field = useRef<HTMLLabelElement>(null);
+  const fail = (message: string) => {
+    setError(message);
+    setBusy(false);
+    const el = field.current;
+    if (!el) return;
+    el.classList.remove("shaking");
+    void el.offsetWidth;
+    el.classList.add("shaking");
+    el.querySelector("input")?.focus();
+  };
   return (
     <dialog {...sheet} className="app-info sheet open-url" aria-labelledby="open-url-title">
       <h2 id="open-url-title">Open by URL</h2>
       <p className="sheet-text">An app its server hosts, with a web app manifest. It runs in its own sandbox, like any app.</p>
       <form
-        className="picker-new"
         onSubmit={(e) => {
           e.preventDefault();
           setBusy(true);
           setError(null);
           onOpen(url).then(
             () => sheet.ref.current?.close(),
-            (err: unknown) => {
-              setError(err instanceof Error ? err.message : String(err));
-              setBusy(false);
-            },
+            (err: unknown) => fail(err instanceof Error ? err.message : String(err)),
           );
         }}
       >
-        <input
-          type="text"
-          inputMode="url"
-          autoFocus
-          aria-label="App URL"
-          placeholder="https://example.com/app/"
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          spellCheck={false}
-          autoCapitalize="off"
-          autoComplete="url"
-        />
-        <button disabled={busy || !url.trim()}>{busy ? "Opening…" : "Open"}</button>
+        <label ref={field} className="url-field" data-invalid={error ? "" : undefined}>
+          <Icon name="link-01" />
+          <input
+            type="text"
+            inputMode="url"
+            autoFocus
+            aria-label="App URL"
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? "open-url-error" : undefined}
+            placeholder="https://example.com/app/"
+            value={url}
+            onChange={(e) => {
+              setUrl(e.target.value);
+              setError(null);
+            }}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoComplete="url"
+          />
+        </label>
+        {error && (
+          <p id="open-url-error" className="url-field-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="open-url-actions">
+          <button type="button" className="ghost" onClick={() => sheet.ref.current?.close()}>
+            Cancel
+          </button>
+          <button disabled={busy || !url.trim()}>{busy ? "Opening…" : "Open"}</button>
+        </div>
       </form>
-      {error && (
-        <p className="error sheet-error" role="alert">
-          {error}
-        </p>
-      )}
     </dialog>
   );
 }

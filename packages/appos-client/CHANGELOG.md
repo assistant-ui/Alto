@@ -43,8 +43,8 @@
   `https://<host>/dbcr/<app DID>/callback` and on to the file's backend, which redeems it; the backend asks for a
   token with `env.appos.oauth(client).token()`. The page never sees a code or a token, and no frame or third-party
   cookie is involved, so it works in Safari.
-- Deprecated `appos.relay` and `appos.signInRedirect` (experimental): `liveWorker.oauth` replaces them, and they go in
-  the next release after this one. The manifest's `"sign-in"` covers `liveWorker.oauth` too.
+- Removed `appos.relay` and `appos.signInRedirect` (experimental, deprecated): sign-in is host-only, and appOS's shell
+  takes the tab only to the open file's own host (`/dbcr/<DID>/start`). Use `liveWorker.oauth`. The manifest's `"sign-in"` covers `liveWorker.oauth` too.
 
 ## 0.0.34
 

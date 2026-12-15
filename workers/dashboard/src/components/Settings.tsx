@@ -1,7 +1,9 @@
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { AiSpendRow } from "../components/SpendLimit";
-import { useArmed } from "../components/useArmed";
+import { Accounts } from "./Accounts";
+import { useSheet } from "./HomeSheets";
+import { AiSpendRow } from "./SpendLimit";
+import { useArmed } from "./useArmed";
 import { loadCloudAi, onCloudAiChanged, removeCloudKey, saveCloudKey, type CloudAi } from "../lib/ai-account";
 import { useAccount } from "../lib/cloud";
 import { listApps, onAppsChanged, type AppSummary } from "../lib/apps";
@@ -19,7 +21,6 @@ import { CAPABILITIES, PROVIDERS, allGrants, isProvider, onPermissionsChanged, s
 import {
   disconnect,
   finishConnect,
-  finishSignIn,
   loadCloudConnections,
   loadCloudProvider,
   onCloudConnectionsChanged,
@@ -32,35 +33,70 @@ import {
 import { stopVoice } from "../lib/capabilities/voice";
 import { ROLES, mayHoldRole, type RoleName, type RolesState } from "../lib/roles";
 import { loadRoles, onRolesChanged, setRoleHolder, setRolesDevMode } from "../lib/roles-account";
+import type { SettingsPane } from "../lib/sandbox";
+
+const PANES: { id: SettingsPane; title: string }[] = [
+  { id: "ai", title: "AI & voice" },
+  { id: "roles", title: "Roles" },
+  { id: "connections", title: "Connections" },
+  { id: "permissions", title: "App permissions" },
+  { id: "accounts", title: "Accounts" },
+];
 
 /**
- * /settings/connections: where a custom connection's own server sends the sign-in window back (appOS's Add connection
- * dialog opened it). It adds the connection, tells the dialog's window, and closes.
+ * Settings, one dialog over whatever page is open: AI & voice (the user's own keys), roles, connections, what each app
+ * may use, and the accounts appOS is signed in to. Layout opens it at a pane (openSettings, src/lib/sandbox.ts).
  */
-export function ConnectionSignIn() {
-  const location = useLocation();
-  const [done, setDone] = useState<{ ok: boolean; message: string }>();
-  const started = useRef(false);
-  useEffect(() => {
-    if (started.current) return;
-    started.current = true;
-    void finishSignIn(new URLSearchParams(location.search)).then((r) => {
-      setDone(r);
-      if (r.ok) window.close();
-    });
-  }, [location.search]);
+export function SettingsDialog({ pane, onPane, onClose }: { pane: SettingsPane; onPane: (pane: SettingsPane) => void; onClose: () => void }) {
+  const sheet = useSheet(onClose);
+  const close = () => sheet.ref.current?.close();
+  // On a phone the panes' names scroll sideways: the one showing stays in view.
+  const tabs = useRef<HTMLDivElement>(null);
+  useEffect(() => void tabs.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" }), [pane]);
   return (
-    <div className="page settings">
-      <h1>Connections</h1>
-      <p className="settings-hint" role="status">
-        {done ? done.message : "Finishing the sign-in…"}
-      </p>
-    </div>
+    <dialog {...sheet} className="settings-dialog" aria-labelledby="settings-title">
+      <nav aria-labelledby="settings-title">
+        <h2 id="settings-title">Settings</h2>
+        <div ref={tabs} className="settings-tabs">
+          {PANES.map((p) => (
+            <button key={p.id} type="button" aria-current={p.id === pane ? "page" : undefined} onClick={() => onPane(p.id)}>
+              {p.title}
+            </button>
+          ))}
+        </div>
+        <button type="button" className="ghost settings-close" aria-label="Close" onClick={close}>
+          <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden>
+            <path d="M2.5 2.5l5 5M7.5 2.5l-5 5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+          </svg>
+        </button>
+      </nav>
+      <div key={pane} className="settings settings-pane">
+        {pane === "ai" && <AiSection />}
+        {pane === "roles" && <RolesSection />}
+        {pane === "connections" && (
+          <>
+            <ProviderSection
+              id="github"
+              title="GitHub"
+              hint="Connect GitHub once; apps that use it ask you first, and appOS makes their GitHub calls as you. Apps never see your GitHub sign-in. Read-only unless you allow an app more."
+            />
+            <ProviderSection
+              id="atproto"
+              title="Atmosphere"
+              hint="Connect your Atmosphere account (Bluesky and other AT Protocol apps use it) once; apps that publish to it ask you first, naming the kinds of records, and appOS publishes for them as you. Apps can't read anything in the account and never see your sign-in. The account's server ends the sign-in after two weeks; connect again then."
+              handle
+            />
+            <ConnectionsSection />
+          </>
+        )}
+        {pane === "permissions" && <AppPermissions />}
+        {pane === "accounts" && <Accounts onClose={close} />}
+      </div>
+    </dialog>
   );
 }
 
-/** Settings: AI & voice (the user's own keys), and what each app may use. */
-export function Settings() {
+function AiSection() {
   const [ai, setAi] = useState<AiSettings | null>(null);
   useEffect(() => {
     const load = () => void loadAiSettings().then(setAi);
@@ -68,57 +104,40 @@ export function Settings() {
     return onAiSettingsChanged(load);
   }, []);
   return (
-    <div className="page settings">
-      <h1>Settings</h1>
-      <section aria-labelledby="ai-voice">
-        <h2 id="ai-voice">AI &amp; voice</h2>
-        <p className="settings-hint">
-          Apps that use AI or transcription call them through appOS; apps never see your keys. Signed in, your AI key is kept
-          in your appOS account, encrypted, and serves every app's AI calls, in appOS and in the cloud. Each app spends up to
-          the daily limit you set for it.
-        </p>
-        {ai && (
-          <>
-            <AiKeyField local={ai.anthropicKey} />
-            <label className="settings-row">
-              <span>Transcription</span>
-              <select
-                value={ai.voice ?? "device"}
-                onChange={(e) => void saveAiSettings({ voice: e.target.value as VoiceChoice })}
-                aria-label="Transcription provider"
-              >
-                {VOICE_PROVIDERS.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <KeyField
-              label="ElevenLabs API key"
-              placeholder="Optional"
-              value={ai.elevenlabsKey}
-              onSave={(v) => saveAiSettings({ elevenlabsKey: v })}
-              help="For ElevenLabs transcription. On this device needs no key."
-            />
-          </>
-        )}
-      </section>
-      <RolesSection />
-      <ProviderSection
-        id="github"
-        title="GitHub"
-        hint="Connect GitHub once; apps that use it ask you first, and appOS makes their GitHub calls as you. Apps never see your GitHub sign-in. Read-only unless you allow an app more."
-      />
-      <ProviderSection
-        id="atproto"
-        title="Atmosphere"
-        hint="Connect your Atmosphere account (Bluesky and other AT Protocol apps use it) once; apps that publish to it ask you first, naming the kinds of records, and appOS publishes for them as you. Apps can't read anything in the account and never see your sign-in. The account's server ends the sign-in after two weeks; connect again then."
-        handle
-      />
-      <ConnectionsSection />
-      <AppPermissions />
-    </div>
+    <section aria-labelledby="ai-voice">
+      <h2 id="ai-voice">AI &amp; voice</h2>
+      <p className="settings-hint">
+        Apps that use AI or transcription call them through appOS; apps never see your keys. Signed in, your AI key is kept
+        in your appOS account, encrypted, and serves every app's AI calls, in appOS and in the cloud. Each app spends up to
+        the daily limit you set for it.
+      </p>
+      {ai && (
+        <>
+          <AiKeyField local={ai.anthropicKey} />
+          <label className="settings-row">
+            <span>Transcription</span>
+            <select
+              value={ai.voice ?? "device"}
+              onChange={(e) => void saveAiSettings({ voice: e.target.value as VoiceChoice })}
+              aria-label="Transcription provider"
+            >
+              {VOICE_PROVIDERS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <KeyField
+            label="ElevenLabs API key"
+            placeholder="Optional"
+            value={ai.elevenlabsKey}
+            onSave={(v) => saveAiSettings({ elevenlabsKey: v })}
+            help="For ElevenLabs transcription. On this device needs no key."
+          />
+        </>
+      )}
+    </section>
   );
 }
 
@@ -214,7 +233,7 @@ function RolesSection() {
 /**
  * A provider's connection (apps/examples/gallery/docs/01-spec/10-connections.md): connected once, in the appOS account. Apps that declare it then
  * ask to use it; appOS makes their calls and they never see the sign-in. The provider sends the browser back to
- * /settings/<id>, where this finishes the sign-in.
+ * /settings/<id>, where Layout opens Settings at Connections and this finishes the sign-in.
  */
 function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; title: string; hint: string; /** Connect takes the account's handle. */ handle?: boolean }) {
   const { name } = PROVIDERS[id];
@@ -243,7 +262,7 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
     void (async () => {
       if (q.get("error")) setError(q.get("error_description") ?? `${name} didn't connect.`);
       else if (code && state) await finishConnect(id, code, state, q.get("iss") ?? undefined).then(() => setError(undefined), (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
-      navigate("/settings", { replace: true });
+      navigate("/", { replace: true });
     })();
   }, [location.pathname, location.search, signedIn, navigate, id, name]);
   const act = (fn: () => Promise<void>) => {
