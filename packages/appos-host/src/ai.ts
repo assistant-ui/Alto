@@ -165,7 +165,8 @@ export function pageSpendLimit(v: unknown): SpendLimit {
 }
 
 /** What an embedded app sees over its limit. */
-const embedOverLimitMessage = (limit: SpendLimit) => `This app reached its AI spend limit for today on this site (${formatLimit(limit)}).`;
+const embedOverLimitMessage = (limit: SpendLimit) =>
+  limit === 0 ? "This site doesn't let this app spend on AI." : `This app reached its AI spend limit for today on this site (${formatLimit(limit)}).`;
 
 export function aiBudget(app: string, limit: () => SpendLimit, store: SpendStore): AiBudget {
   const read = (): { day: string; apps: Record<string, number> } => {

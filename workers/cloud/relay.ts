@@ -199,7 +199,7 @@ export async function relayRoute(request: Request, path: string, user: string | 
     const body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
     const r: { status: number; error?: string } = await stub(hook[1]!).deliver(hook[2]!, [...request.headers], body);
     if (r.status === 202) return json({ ok: true, relayed: true }, 202);
-    return fail(r.error ?? "error", r.status === 404 ? "No such webhook." : r.status === 413 ? "Webhook bodies are capped at 1 MB." : "Too many deliveries are waiting; try again later.", r.status);
+    return fail(r.error ?? "error", r.status === 404 ? "No such webhook." : r.status === 413 ? "Webhook bodies are capped at 1 MB." : r.error === "rate-limited" ? "Too many webhook deliveries; try again in a minute." : "Too many deliveries are waiting; try again later.", r.status);
   }
   if (path !== "/cli/relay" && !path.startsWith("/cli/relay/")) return undefined;
   if (!user) return fail("signed-out", "Sign in with assistant-ui.", 401);

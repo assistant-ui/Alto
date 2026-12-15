@@ -33,7 +33,7 @@ export function frameParent(origin: string, parentIsTop: boolean): FrameParent {
     url = undefined;
   }
   // An origin as the browser writes it: scheme, host and port, nothing else ("null" for an opaque one isn't).
-  if (!url || url.origin !== origin) return { refused: "This frame's parent has no origin appOS can name.", origin };
+  if (!url || url.origin !== origin) return { refused: "appOS apps can't run in a page with no origin (a file, a data: URL or a sandboxed frame).", origin };
   const host = url.hostname.toLowerCase();
   // An app's page is on an app's label; any other name under an app suffix (a developer's foo.localhost) is a site.
   const isApp = isAppLabel(originLabel(host));

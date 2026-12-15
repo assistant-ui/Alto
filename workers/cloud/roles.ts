@@ -83,7 +83,7 @@ export async function toHolder(
   const { role, caller, ...rest } = opts;
   return (
     (await toHome(exports, { ...rest, serving: { role, app: caller } })) ??
-    NO_FILE("Open your AI gateway app once to set it up: it's your AI gateway. Or pick appOS's own in Settings, under Roles.")
+    NO_FILE("Your AI gateway app isn't set up yet. Open it once, or pick appOS's own in Settings, under Roles.")
   );
 }
 

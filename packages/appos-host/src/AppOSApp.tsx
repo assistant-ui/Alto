@@ -65,6 +65,8 @@ export function AppOSApp({ src, did, sandbox, salt, className, style, title, ...
       live.onLoad?.(a);
     },
     onError: (e: EmbedError) => {
+      // The site's visitors get plain words; the detail is the developer's (onError, and here the console).
+      console.error(e);
       setError(e);
       live.onError?.(e);
     },
@@ -129,7 +131,7 @@ export function AppOSApp({ src, did, sandbox, salt, className, style, title, ...
       )}
       {error && (
         <div role="alert" style={overlay}>
-          <p style={{ maxWidth: 420, margin: 0 }}>{error.message}</p>
+          <p style={{ maxWidth: 420, margin: 0 }}>This app couldn't load.</p>
         </div>
       )}
       {prompt && (

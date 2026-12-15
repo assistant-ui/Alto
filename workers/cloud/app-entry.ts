@@ -182,7 +182,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     if (!target) return fail("not-found", "No such cloud path.", 404);
     // What only appOS's shell does (Trash, deleting, sharing, opening to the web, agents, room): never an app's own call.
     if (direct && shellOnlyCall(url.pathname.slice(API_PREFIX.length - 1), request.method)) {
-      return fail("shell-only", "Only appOS itself deletes, restores, joins and shares files, opens them to the web and manages their agents.", 403);
+      return fail("shell-only", "Only appOS itself makes this call. An app can't delete, restore, fork, join or share a file, or change its web access, storage, agents or network.", 403);
     }
     if (target.kind === "whoami") return json({ user: claims.sub, app: claims.aud });
     if (target.kind === "actors") {

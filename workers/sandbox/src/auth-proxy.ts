@@ -56,7 +56,7 @@ addEventListener("message", async (e) => {
   if (d?.type !== "appos-auth:connect" || !port) return;
   const provider = providerUrl(d.provider);
   if (!provider) {
-    port.postMessage({ type: "refused", reason: "The sign-in page must be https (or http on localhost)." });
+    port.postMessage({ type: "refused", reason: "The sign-in page must be https (or http on localhost or 127.0.0.1), with no credentials or fragment." });
     return;
   }
   if (!(await provesOrigin(e.origin, { did: d.did, chain: d.chain }, SANDBOXES))) {
@@ -94,7 +94,7 @@ button.addEventListener("click", () => {
     } else if (d?.type === "appos-auth:result" && d.did === did) {
       removeEventListener("message", onMessage);
       if (d.error) {
-        say("The developer's page said no.");
+        say("Sign-in didn't finish. Try again.");
         port.postMessage({ type: "rejected" });
       } else {
         say("Signed in.");

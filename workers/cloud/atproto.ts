@@ -48,7 +48,7 @@ function checkRequest(req: unknown, scopes: readonly string[], who: Who): Checke
   if (url.protocol !== "https:" || url.port !== "" || url.username || url.password || url.hostname !== pds.hostname) throw refusal("host", `${REFUSALS.host} It is ${pds.hostname}.`);
   if (!WRITES.test(url.pathname) || url.search) throw refusal("scope", `${REFUSALS.scope} It doesn't send ${`${url.pathname}${url.search}`.slice(0, 120)}.`);
   if ((typeof r.method === "string" ? r.method : "GET").toUpperCase() !== "POST") throw refusal("bad-request", "Publishing is a POST.");
-  if (typeof r.body !== "string" || new TextEncoder().encode(r.body).length > MAX_REQUEST_BODY) throw refusal("bad-request", "body is a JSON object, under 1 MB.");
+  if (typeof r.body !== "string" || new TextEncoder().encode(r.body).length > MAX_REQUEST_BODY) throw refusal("bad-request", "body is a JSON string, 1 MB at most.");
   let input: Record<string, unknown> | undefined;
   try {
     const v = JSON.parse(r.body) as unknown;

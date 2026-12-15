@@ -102,7 +102,7 @@ export async function eraseCompanion(appOrigin: string): Promise<void> {
       clearTimeout(timer);
       window.removeEventListener("message", onMessage);
       frame.remove();
-      if (typeof error === "string") reject(new Error(`The app's companion origin: ${error}`));
+      if (typeof error === "string") reject(new Error(error));
       else resolve();
     }
     function onMessage(e: MessageEvent) {

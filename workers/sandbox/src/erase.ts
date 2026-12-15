@@ -59,7 +59,8 @@ export async function eraseOrigin(): Promise<void> {
     ...(storageLength() ? ["local storage"] : []),
   ];
   if (left.length) {
-    throw new Error(`Some of the app's data couldn't be erased (${left.join(", ")}). Close the app wherever it's open, then try again.`);
+    console.warn("Not erased:", left.join(", "));
+    throw new Error("Some of the app's data couldn't be erased. Close the app wherever it's open, then try again.");
   }
 }
 

@@ -246,7 +246,7 @@ async function clientOf(id: unknown, deps: OAuthDeps, person = false): Promise<C
     const info: ClientInfo | null = await deps.exports.OAuthClients.getByName("dcr").registered(id, person);
     if (info) return info;
   }
-  throw new OAuthError("invalid_client", "appOS doesn't know this client: its client_id is neither appOS's own, an https URL of its metadata document, nor one appOS registered.");
+  throw new OAuthError("invalid_client", "appOS doesn't recognize the program that sent you here. Try connecting from it again.");
 }
 
 /**

@@ -15,6 +15,6 @@ export async function keepFloor(raise: (floor: number) => Promise<unknown>, iden
   if (identity.floor === undefined) return;
   await raise(identity.floor);
   if (release && (parseBuild(release.build) ?? 0) < identity.floor) {
-    throw new VerifyError(`This is ${releaseLabel(release)}: its publisher runs no build below ${identity.floor} now. It opens again once it updates.`, "below-floor");
+    throw new VerifyError(`This version (${releaseLabel(release)}) is too old: its publisher now requires build ${identity.floor} or later. It opens again once it updates.`, "below-floor");
   }
 }

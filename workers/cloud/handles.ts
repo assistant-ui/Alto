@@ -113,7 +113,7 @@ export class Directory {
     if (holder === user) return h;
     if (holder) throw new HandleError(`@${h} is taken.`, "handle-taken", 409);
     const held = this.#heldFor(h, now);
-    if (held && held !== user) throw new HandleError(`@${h} was someone's until lately, and stays theirs for a while.`, "handle-taken", 409);
+    if (held && held !== user) throw new HandleError(`@${h} was someone else's until recently, and is held for them for up to ${RELEASED_MS / (24 * 3600_000)} days.`, "handle-taken", 409);
     this.sql.exec(`DELETE FROM renames WHERE at <= ?`, now - RELEASED_MS);
     const recent = this.sql.exec(`SELECT at FROM renames WHERE user = ? ORDER BY at`, user).toArray().map((r) => r.at as number);
     if (recent.length >= RENAMES) {

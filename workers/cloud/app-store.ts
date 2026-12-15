@@ -715,7 +715,7 @@ export class AppStore extends DurableObject<Env> {
       const open = this.#uploads().filter(mine);
       return open.length < UPLOADS_OPEN && open.reduce((n, u) => n + u.size, size) <= MAX_PARTS_BUNDLE_BYTES && !open.some((u) => u.hash === checked.hash);
     };
-    const busy = () => new DeployError("Other uploads of this app are open. Try again in a few minutes.", "busy", 409);
+    const busy = () => new DeployError(`Other uploads of this app are still open. Try again when they finish, or in ${UPLOAD_IDLE_MS / 60_000} minutes.`, "busy", 409);
     if (!room()) throw busy();
     const upload = await bucket.createMultipartUpload(bundleKey(did, checked.hash));
     if (!room()) {
@@ -877,7 +877,7 @@ export class AppStore extends DurableObject<Env> {
     if (build === undefined) throw new DeployError("An App Store build needs appos.build in its manifest.", "no-build");
     const head = this.published()[0];
     const live = Math.max(head?.build ?? 0, this.ctx.storage.kv.get<number>("store-floor") ?? 0);
-    if (head?.hash !== hash && build <= live) throw new DeployError(`Build ${build} isn't newer than build ${live}, the live one.`, "not-newer", 409);
+    if (head?.hash !== hash && build <= live) throw new DeployError(`Build ${build} isn't newer than build ${live}, the newest the App Store has listed.`, "not-newer", 409);
     return build;
   }
 
@@ -909,7 +909,7 @@ export class AppStore extends DurableObject<Env> {
     // was published anew) is spent.
     const spent = this.ctx.storage.kv.get<number>("store-removed-at") ?? 0;
     if (at <= spent) return { error: "no-proof", message: "This removal's proof was used already: sign a new one.", status: 403 };
-    if ((sql.exec(`SELECT count(*) AS n FROM rooms`).one().n as number) > 0) return { error: "in-use", message: "This app has files in the cloud, whose LiveWorkers run its builds.", status: 409 };
+    if ((sql.exec(`SELECT count(*) AS n FROM rooms`).one().n as number) > 0) return { error: "in-use", message: "Can't remove this app while any of its files are in the cloud, Trash included.", status: 409 };
     const head = this.published()[0];
     if (head?.build !== undefined) this.ctx.storage.kv.put("store-floor", Math.max(head.build, this.ctx.storage.kv.get<number>("store-floor") ?? 0));
     // The builds go, their server floor stays (serverCode): rows stored before it was kept, too.

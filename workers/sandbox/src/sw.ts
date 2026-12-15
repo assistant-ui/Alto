@@ -461,7 +461,7 @@ async function serveRange(
     if (navigate && error instanceof BundleRangeError && error.code === "missing") return fetch(request);
     // A file this device hasn't read yet, with the bundle's host out of reach: offline, say that plainly.
     if (!(error instanceof BundleRangeError) && !self.navigator.onLine) {
-      return text(503, `You're offline. This app reads its files from where it is published, and this part of ${entry.path} hasn't been read on this device yet.`);
+      return text(503, `You're offline, and ${entry.path} isn't on this device yet. Reconnect and try again.`);
     }
     return text(502, `appOS: ${error instanceof Error ? error.message : String(error)}`);
   }

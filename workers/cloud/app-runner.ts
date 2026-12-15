@@ -993,7 +993,7 @@ export class AppRunner extends DurableObject<Env> {
         if (e instanceof IdentityOffline) return fail("identity-offline", "The app's identity couldn't be checked just now; try again.", 503);
         throw e;
       }
-      if (!ok) return fail("upgrade-refused", "That version can't run here: its keys or version don't follow from the running one.", 409);
+      if (!ok) return fail("upgrade-refused", "That version can't run here: it isn't newer than this one, or its publisher's keys don't match.", 409);
       return json({ upgraded: true, version: pending.version });
     }
     this.#kv.put("pending", { ...pending, denied: true });
@@ -1719,7 +1719,7 @@ export class AppRunner extends DurableObject<Env> {
   async #sendInvite(meta: Meta, who: string, role: GrantRole): Promise<Response | undefined> {
     const all = this.#invites();
     const had = all[who];
-    if (!had && Object.keys(this.#grants().grants).length + Object.keys(all).length >= LIMITS.membersPerLiveWorker) return fail("quota", "This live file is full.", 429);
+    if (!had && Object.keys(this.#grants().grants).length + Object.keys(all).length >= LIMITS.membersPerLiveWorker) return fail("quota", `This file has reached its limit of ${LIMITS.membersPerLiveWorker} people.`, 429);
     if (!(await this.ctx.exports.Inbox.getByName(meta.owner).sendInvite())) return fail("rate-limited", `At most ${LIMITS.invitesPerHour} invites an hour.`, 429);
     const id = this.#id(meta);
     const directory = this.ctx.exports.Directory.getByName("all");
@@ -1795,7 +1795,7 @@ export class AppRunner extends DurableObject<Env> {
     }
     await this.#endInvite(meta, user);
     if (!accept) return { ok: true };
-    if (Object.keys(this.#grants().grants).length >= LIMITS.membersPerLiveWorker) return { error: "quota", message: "This live file is full.", status: 429 };
+    if (Object.keys(this.#grants().grants).length >= LIMITS.membersPerLiveWorker) return { error: "quota", message: `This file has reached its limit of ${LIMITS.membersPerLiveWorker} people.`, status: 429 };
     // As the owner's grant does (#membersCall): an editor role lifts a cap they had from before.
     const caps = this.#joinCaps();
     if (invite.role === "editor") delete caps[user];
@@ -1990,7 +1990,7 @@ export class AppRunner extends DurableObject<Env> {
     const role = cap ?? link.role;
     const meta = this.#meta()!;
     const g = this.#grants();
-    if (Object.keys(g.grants).length >= LIMITS.membersPerLiveWorker) return fail("quota", "This live file is full.", 429);
+    if (Object.keys(g.grants).length >= LIMITS.membersPerLiveWorker) return fail("quota", `This file has reached its limit of ${LIMITS.membersPerLiveWorker} people.`, 429);
     await this.#setRole(meta, user, role, { via: link.id });
     log("joined", { app: meta.app, role });
     return json({ joined: true, role });
@@ -2596,7 +2596,7 @@ export class AppRunner extends DurableObject<Env> {
   async platformSignUrl(path: unknown, options: unknown): Promise<string | undefined> {
     this.#budget.charge();
     const clean = canonicalPath(path);
-    if (!clean) throw new Error("signUrl: the path is one or more URL segments under the file, like /pkg.tgz (none empty, dotted or starting with _).");
+    if (!clean) throw new Error("signUrl: the path is like /pkg.tgz: at most 512 characters, no query or fragment, no empty, \".\" or \"..\" segment, and a first segment that doesn't start with _.");
     const lifetime = signedUrlLifetime(options);
     if (lifetime === undefined) throw new Error("signUrl: ttlSeconds is a whole number of seconds from 1 to 3600.");
     const grant = await this.#openWebGrant();

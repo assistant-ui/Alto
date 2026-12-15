@@ -370,7 +370,8 @@ export function clientFrom(meta: unknown, kind: "cimd" | "dcr", id: string): Cli
   const native = app === "native" || (app === undefined && redirect_uris.every((u) => isLoopback(new URL(u))));
   return {
     client_id: id,
-    client_name: cleanText(m.client_name, 80) ?? host ?? "An unnamed client",
+    // A client with no name: the consent page asks "Allow this agent?" for it, as for a device's (Authorize.tsx).
+    client_name: cleanText(m.client_name, 80) ?? host ?? "An agent",
     ...(httpsUrl(m.client_uri) ? { client_uri: httpsUrl(m.client_uri) } : {}),
     ...(httpsUrl(m.logo_uri) ? { logo_uri: httpsUrl(m.logo_uri) } : {}),
     redirect_uris,
