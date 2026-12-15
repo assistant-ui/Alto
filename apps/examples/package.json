@@ -1,0 +1,40 @@
+{
+  "name": "appos-examples",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "apps": "node scripts/build-apps.ts",
+    "dev": "node scripts/build-apps.ts && vite --host 127.0.0.1",
+    "build": "node scripts/build-apps.ts && vite build",
+    "build:app": "node scripts/build-apps.ts && vite build --mode app",
+    "preview": "vite preview --host 127.0.0.1",
+    "typecheck": "tsc --noEmit && pnpm --filter \"./examples/**\" --workspace-concurrency=4 typecheck",
+    "coverage": "node scripts/coverage.ts",
+    "test": "node --test scripts/*.test.ts",
+    "test:e2e": "playwright test",
+    "shots": "node scripts/shots.ts",
+    "build:worker": "vite build -c vite.worker.config.ts",
+    "deploy:build": "pnpm build && pnpm build:worker"
+  },
+  "dependencies": {
+    "@assistant-ui/appos-host": "workspace:*",
+    "@pierre/diffs": "1.7.2",
+    "@pierre/trees": "1.0.0",
+    "marked": "18.4.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@assistant-ui/appos": "workspace:*",
+    "@playwright/test": "1.65.2",
+    "@shikijs/langs": "4.6.0",
+    "@shikijs/types": "4.6.0",
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.2"
+  }
+}

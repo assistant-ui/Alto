@@ -39,9 +39,10 @@ export function beginAt(was: string, now: string, d: Stretch, at: number): Stret
 
 /**
  * Where `start`–`end` of `was` begins in `now`: the stretch with up to CONTEXT characters on each side, once in both
- * texts. Undefined when it isn't (it changed, or the text around it did). A short context can be the same text in
- * another place ("€200/" moving from one line to the next as two currencies swap), so of the stretch's copies in `now`
- * one whose text around it agrees more with `was` wins; two that agree as much are undefined.
+ * texts, else the stretch alone, once in both (someone else changed the characters right next to it on both sides).
+ * Undefined when it isn't (it changed, or is there twice). A short context can be the same text in another place
+ * ("€200/" moving from one line to the next as two currencies swap), so of the stretch's copies in `now` one whose text
+ * around it agrees more with `was` wins; two that agree as much are undefined.
  */
 export function findAgain(was: string, now: string, start: number, end: number): number | undefined {
   for (const k of CONTEXT) {
@@ -50,7 +51,9 @@ export function findAgain(was: string, now: string, start: number, end: number):
     const at = once(now, around);
     if (at >= 0 && once(was, around) >= 0) return best(was, now, start, end, at + before.length);
   }
-  return undefined;
+  const part = was.slice(start, end);
+  const at = part ? once(now, part) : -1;
+  return at >= 0 && once(was, part) >= 0 ? at : undefined;
 }
 
 /**
@@ -74,12 +77,13 @@ function best(was: string, now: string, start: number, end: number, found: numbe
     return back + ahead;
   };
   let top = score(found);
-  let pick: number | undefined = found;
+  let pick = found;
+  let tied = false;
   for (let at = now.indexOf(part); at >= 0; at = at < now.length ? now.indexOf(part, at + 1) : -1) {
     if (at === found) continue;
     const s = score(at);
-    if (s > top) [top, pick] = [s, at];
-    else if (s === top && pick !== found) pick = undefined;
+    if (s > top) [top, pick, tied] = [s, at, false];
+    else if (s === top) tied = true;
   }
-  return pick;
+  return tied ? undefined : pick;
 }

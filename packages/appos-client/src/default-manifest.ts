@@ -5,6 +5,7 @@
 // Node only.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { liveHtml } from "../../../workers/dashboard/src/lib/swbn/boot-manifest.ts";
 
 interface DefaultManifest {
   name: string;
@@ -23,7 +24,8 @@ export const unescapeHtml = (text: string) =>
  * else `fallback`; it starts at "/".
  */
 export function defaultManifest(projectDir: string, html: string, fallback: string): DefaultManifest {
-  const raw = /<title[^>]*>([^<]*)<\/title>/i.exec(html)?.[1];
+  // The title the page shows: not one in a comment, a <template> or a script's text.
+  const raw = /<title[^>]*>([^<]*)<\/title>/i.exec(liveHtml(html))?.[1];
   const title = raw === undefined ? undefined : unescapeHtml(raw).replace(/\s+/g, " ").trim();
   return { name: title || packageName(projectDir) || fallback, start_url: "/" };
 }

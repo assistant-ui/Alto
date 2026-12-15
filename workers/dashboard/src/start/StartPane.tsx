@@ -29,7 +29,7 @@ async function newPlace(app: InstalledApp): Promise<string> {
 }
 
 /**
- * A file-based app's start page (appos-examples/gallery/docs/01-spec/01-app-files.md, "Apps and files"): what the app opens on from Home or Apps
+ * A file-based app's start page (apps/examples/gallery/docs/01-spec/01-app-files.md, "Apps and files"): what the app opens on from Home or Apps
  * when none of its files is open. The shell draws it, so apps need nothing: the app, New file and
  * Open… (the shell's dialogs), the files opened on this device, and every file of the app on every host and here,
  * its home file first. Picking or making one turns this tab into the file, in its place.

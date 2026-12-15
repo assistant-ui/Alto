@@ -1,7 +1,7 @@
 {
   "name": "Slides",
   "short_name": "Slides",
-  "description": "Slide decks in Markdown, one per file, live for everyone on it and for their agents. Present from any device.",
+  "description": "Slide decks in Markdown, one per file. Live for everyone on it and for their agents. Present from any device.",
   "start_url": "/",
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],

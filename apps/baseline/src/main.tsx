@@ -27,23 +27,28 @@ function Notes({ worker }: { worker: LiveWorker }) {
     }
   }
 
-  /** The note on its way: pressing Add again meanwhile doesn't add it twice. */
+  /** The note on its way: Add waits until it's in (disabled), so neither it nor a note typed meanwhile is lost or added twice. */
   const adding = useRef(false);
+  const [sending, setSending] = useState(false);
 
   function add(e: FormEvent) {
     e.preventDefault();
     const sent = text;
     if (!sent.trim() || adding.current) return;
     adding.current = true;
+    setSending(true);
     // Once added, the box empties, unless something new was typed in it meanwhile.
-    void run(() => commands.add(sent).then(() => setText((now) => (now === sent ? "" : now)))).finally(() => (adding.current = false));
+    void run(() => commands.add(sent).then(() => setText((now) => (now === sent ? "" : now)))).finally(() => {
+      adding.current = false;
+      setSending(false);
+    });
   }
 
   return (
     <>
       <form aria-label="Add a note" className="flex items-center gap-1 py-3" onSubmit={add}>
         <Input aria-label="Note" placeholder="A note" value={text} className="h-control flex-1" onChange={(e) => setText(e.target.value)} />
-        <Button type="submit" variant="secondary" disabled={!text.trim()}>
+        <Button type="submit" variant="secondary" disabled={!text.trim() || sending}>
           Add
         </Button>
       </form>

@@ -1,0 +1,24 @@
+{
+  "name": "braindump-backend",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Brain Dump's LiveWorker (src/), which apps/static-app.vite.ts bundles into the app's backend.js.",
+  "type": "module",
+  "dependencies": {
+    "@assistant-ui/tap": "0.9.27",
+    "@modelcontextprotocol/server": "2.5.0",
+    "appos-statewire": "workspace:*",
+    "react": "19.3.1",
+    "statewire": "0.34.2",
+    "toolport": "0.3.2"
+  },
+  "peerDependencies": {
+    "@cloudflare/workers-types": ">=4"
+  },
+  "peerDependenciesMeta": {
+    "@cloudflare/workers-types": { "optional": true }
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3"
+  }
+}

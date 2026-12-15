@@ -10,7 +10,7 @@
 //
 // "ai-gateway": the app that serves other apps' AI calls with the person's provider keys. The host sends it each call
 // in the AI SDK gateway's wire protocol (workers/cloud/ai.ts), with the calling app's identity, which the host proves
-// and the shell never sets (workers/cloud/roles.ts). docs: appos-examples/gallery/docs/01-spec/12-roles.md.
+// and the shell never sets (workers/cloud/roles.ts). docs: apps/examples/gallery/docs/01-spec/12-roles.md.
 
 export const ROLES = {
   "ai-gateway": {

@@ -33,6 +33,34 @@ export async function POST(request: Request) {
 }
 ```
 
+
+## Host tokens (experimental)
+
+An app can get a token of its own from the visitor's appOS host, for its own backend: `backend.token()` (DBAT,
+DID-bound app tokens). The host hands it to the app through one frame of the host's on your page, the broker, so your
+page never holds it. Give your page the broker and each embed its place:
+
+```ts
+import { embedApp, unstable_dbatBroker } from "@assistant-ui/appos-host";
+
+const broker = unstable_dbatBroker({
+  host: "https://appos.assistant-ui.workers.dev",
+  clientId: "https://example.com/appos-client.json", // your client metadata, on your origin
+  redirectUri: "https://example.com/apps", // listed in its redirect_uris
+  onSignInRequired: () => showButton(() => broker.signIn()),
+});
+embedApp(iframe, { src, unstable_dbat: broker });
+```
+
+The client metadata document is JSON at `clientId`: `{ "client_id": <that URL>, "client_name": "Example",
+"redirect_uris": [<redirectUri>] }`. The host fetches it to know your site, and asks the visitor, on its own page, whether
+your site may open their apps. The broker stays hidden until it needs a tap (Safari, or a first visit with third-party
+cookies off): then it shows as a bar at the foot of the page, and the tap lands on its own button.
+
+`host` is yours to name here only because your page opens no file: the app's own calls (`backend.fetch()`) go to
+it, from your page's own copy of the app. In appOS an app takes its host from the file it runs, whose address names
+it, never from the page, and refuses a page whose broker is elsewhere.
+
 ## Signed or unsigned
 
 `src` takes either:
@@ -157,7 +185,6 @@ into `dist/`.
 | `src` | a `.swbn` (URL or bytes), a `.wbn` URL on this site, or `{ remote: url, start? }`: an app served from a URL |
 | `did` | the signed bundle's DID, if you know it: only a bundle signed as it runs (another fails with `wrong-app`), and a cold embed starts the app's boot page at once, beside the bundle read |
 | `salt` | a secret of this page (`keepSalt()` makes one): the app's origin then names neither the app nor this page; see [Who may embed](#who-may-embed) |
-| `onKeysChanged` | `(app) => boolean \| Promise<boolean>`: the app's DID now lists keys that never signed this page's copy; yes erases the copy and runs the new one |
 | `services` | `{ ai?: AiService }` |
 | `permissions` | `{ ai?, clipboard?: "granted" \| "denied" \| "prompt" }` |
 | `spendLimit` | the app's AI spend limit, US dollars per UTC day; default `5`, `null` for none; see [Spend limit](#spend-limit) |
@@ -201,7 +228,7 @@ confirms it, and the DID read again while the app runs), and the frame shown at 
 site's frames, the sandbox's among them, from hosts on a private address) is read whole by this page from then on. Everything
 the loader doesn't take itself (the boot, `appos:painted`, `appos:hold`, `appos:release`, `appos:location`,
 `appos:restart`) goes to `onMessage`; answer what waits on an answer. Also: `onReady(app)` once the bundle checks out,
-`onKeysChanged`, `onLocation(path)`, `onUnload()` when the frame is pointed elsewhere (end what you held for the page),
+`onLocation(path)`, `onUnload()` when the frame is pointed elsewhere (end what you held for the page),
 `openExternal(url)`, `allow`, `bootTimeoutMs` and `bootTries`. It returns `{ origin, app, post, navigate(path),
 reboot(path?), setColorScheme, erase(), destroy() }`.
 
@@ -353,13 +380,16 @@ A report carries what failed, never what people wrote. Without
   the origin's label, and that the copy may run that build. The service worker checks again before serving a byte. A
   host can only run what the app's key or publisher signed, on that app's origin.
 - **The copy keeps its builds.** Each copy's origin keeps a floor that only goes up: the highest `appos.minimumBuild`
-  of the builds stored there, or their own build when they declare none. It runs no build below it, and no other
+  of the builds stored there, or their own build when they declare none, and the `minimumBuild` on the `AppOSUpdates`
+  entry of the app's DID document, read from its publisher (a copy already running below it stops, and `embedApp`
+  fails with code `below-floor`, until it gets a newer build). It runs no build below it, and no other
   bundle under a build number that already ran there. Your page can't move it, with or without its records. Erasing the
   copy resets it, with the copy's data.
-- **Your page keeps the identity.** What the boot page checks your copy's keys against (the keys it pinned, when it
-  last read the app's DID) is kept by your page, in `localStorage` or your `trustStore`, keyed by the copy's origin,
-  and sent with every open and update: the app's own origin can't hold them, since the app could pin its own keys
-  there. Lose them and the next open checks the app's keys as on a first install.
+- **Your page keeps the identity.** What the boot page checks your copy's keys against (the app's keys as its DID
+  listed them, and when it last read the DID) is kept by your page, in `localStorage` or your `trustStore`, keyed by the
+  copy's origin, and sent with every open and update: the app's own origin can't hold them, since the app could put off
+  the next read of its DID there. No key is pinned: a key the DID lists now signs for the app, so a publisher's new key
+  is accepted, with the copy's data kept. Lose them and the next open checks the app's keys as on a first install.
 - **Unsigned bundles.** The sandbox takes a `.wbn` only with a URL on the
   sending page's own origin (https, or http on localhost or 127.0.0.1) and
   only on the
@@ -386,15 +416,14 @@ A report carries what failed, never what people wrote. Without
 
 Any https page, or http on `localhost` or `127.0.0.1` while you build, in any browser, and any appOS app's page. There
 is no list to join, and no page is trusted more than another, appOS included ([frame-policy.ts](https://github.com/assistant-ui/appOS/blob/main/workers/sandbox/src/frame-policy.ts)): every page
-may open, load, update (`stageApp`), erase and take over (`onKeysChanged`) an app, and run one from a URL, for its own
+may open, load, update (`stageApp`) and erase an app, and run one from a URL, for its own
 copy only.
 
 **Its own copy.** An app runs on an origin made for the page right around its frame:
-`labelIn(id, the page's origin)`, 26 base32 characters of SHA-256 of `[id, origin]`. The sandbox checks it against the
+`labelIn(id, the page's origin)`, 52 base32 characters, all of SHA-256 of `[id, origin]`. The sandbox checks it against the
 origin the browser names for the page's messages (`event.origin`), never against anything the page says. So two pages
 never share a copy, same-site ones included (two `localhost` ports, `a.example.com` and `b.example.com`), and a page
-can't open, erase or take over another's. Takeover only goes through when the app's DID really lists new keys, and it
-erases the copy first.
+can't open or erase another's.
 
 **With a salt.** `salt` (a secret of your page: 32 random bytes, `keepSalt()`) runs the app on
 `labelInSalted(id, your origin, salt)` instead: still your page's alone, since the origin is checked too, but the label

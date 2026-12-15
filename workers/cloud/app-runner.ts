@@ -2,12 +2,13 @@
 // no-sign-in paths, connections, agents, blobs and storage. Moved out of worker.ts as it was.
 import { randomId, timingSafeEqual } from "./b64";
 import { DurableObject, type DurableObjectState, type FacetStub } from "cloudflare:workers";
-import { checkIdentity, IdentityError, KeysChangedError, parseDid, PublisherUnavailableError, updateFeedsFromDidDocument } from "../dashboard/src/lib/swbn/identity";
+import { checkIdentity, IdentityError, parseDid, PublisherUnavailableError, updateFeedsFromDidDocument } from "../dashboard/src/lib/swbn/identity";
 import { BUNDLE_MAX_BYTES, type UpdateEntry } from "../dashboard/src/lib/swbn/updates";
 import { releaseLess, releaseOf, type Deployed, storedDeployed } from "./deploy";
 import { sha256Hex } from "../dashboard/src/lib/swbn/digest";
 import { ROLE_HEADER } from "../dashboard/src/lib/cloud-headers";
 import { compareReleases, releaseLabel, sameRelease, type Release } from "../dashboard/src/lib/swbn/release";
+import { addedHosts, hostsText } from "../dashboard/src/lib/swbn/network";
 import { instanceName } from "./routing";
 import { GrantError, liveWorkerId, parseLiveWorkerId, applyGrant, grantsFrom, isGrantRole, rolesOf, type GrantRole, type Grants, type Role } from "../dashboard/src/lib/live-workers/model";
 import { AgentGrants, isRefusal, type AgentGrant, type AgentView, type Refusal as AgentRefusal } from "./agents";
@@ -16,23 +17,27 @@ import { LIMITS_ACL, keyHash, linkForKey, linkKey, linkState, liveLinks, makeLin
 import { loggedAlarm } from "./alarm-error";
 import { COMPATIBILITY_DATE, COMPATIBILITY_FLAGS, backendModules, configVersion, isUnattached } from "./runtime";
 import { Schedules } from "./schedules";
-import { storageWarning } from "./storage-warning";
+import { storageNotice, storageNoticeKey, storageWarning } from "./storage-warning";
 import { FACET_BUDGET, FacetBudget } from "./facet-budget";
 import { FACET_RESTARTED, FACET_UPGRADED, RUNNER_RESET, isRestart, resetAnswer } from "./runner-reset";
 import { cappedStream, leaving, readRequestCapped } from "./bodies";
 import { MAX_AI_REQUEST } from "../dashboard/src/lib/ai-call";
-import { BLOB_LIMITS, BlobError, Blobs, type BlobObjects, type BlobRoom } from "./blobs";
+import { BLOB_LIMITS, BlobError, Blobs, type BlobInfo, type BlobObjects, type BlobRoom } from "./blobs";
 import { mintCall } from "./mint";
 import { MintError } from "./mint-core";
 import { CUSTOM_REFUSALS, MAX_CUSTOM_PER_FILE, type ConnectionInfo, type ConnectionResult, type RefusalCode } from "./connections";
 import { providerOf } from "./providers";
-import { type DriveFile } from "./drive";
+import { ROOT, type DriveFile } from "./drive";
 import { addressPath } from "../dashboard/src/lib/address";
+import { appSealKey } from "./seal-key";
+import { OAUTH_FLOW_MS, clientInput, errorCode, fileRef, keepFlow, keptClient, networkRefusal, newNonce, oauthDefinition, redirectUriFor, startFlow, takeFlow, type Flow, type KeptClient } from "./oauth-signin";
 import { SIG_PARAM, canonicalPath, signPath, signedUrlLifetime } from "./signed-url";
 import { drop, endable, isLongLived } from "./streams";
 import { cleanImage, cleanName } from "./token";
 import { NO_STORE, fail, json } from "./answers";
-import { AGENT_REFUSED, LIMITS, TooBig, appHeaders, didFetcher, getPublic, jsonBody, listedKey, log, readFeed, shellOrigins, signedOut, urlKey, withoutPlatformHeaders, type Call, type Env, type Invite, type Notice, type Profile, type R2BucketLike } from "./worker";
+import { forkAsk, forkCaller, forkTarget } from "./fork";
+import { COPIER, COPIER_CLASS, copyDatabase, type CopierStub } from "./fork-copy";
+import { AGENT_REFUSED, HASH, LIMITS, TooBig, appHeaders, didFetcher, getPublic, jsonBody, listedKey, log, readFeed, shellOrigins, signedOut, urlKey, withoutPlatformHeaders, type Call, type Env, type Invite, type Notice, type Profile, type R2BucketLike } from "./worker";
 
 /** One LiveWorker's objects in the bucket: under a prefix only its supervisor knows how to name. */
 function r2Objects(bucket: R2BucketLike, prefix: string): BlobObjects {
@@ -71,7 +76,7 @@ function agentRefused(): Response {
  */
 async function bodyBytes(request: Request): Promise<BodyInit | null | undefined> {
   if (request.body === null) return null;
-  return (await readRequestCapped(request, LIMITS.requestBytes)) as BodyInit | undefined;
+  return await readRequestCapped(request, LIMITS.requestBytes);
 }
 
 /** A LiveWorker reads its feeds on a request at most this often (in memory; the store's poll is the rest). */
@@ -83,19 +88,20 @@ const SECRETS_RECHECK_MS = 60_000;
 const SECRETS_RETRY_MAX_MS = 60 * 60_000;
 
 /**
- * The feeds a build trusts: its own appos.update and its DID document's
- * AppOSUpdates entries. `strict`: a DID document that can't be read throws
- * (the caller tries again later) instead of counting as no feed.
+ * The feeds a build follows: its DID document's AppOSUpdates entries, the publisher's say now (identity.ts
+ * followedFeed), else its own appos.update (a did:key app, or a document that names none). `strict`: a DID document
+ * that can't be read throws (the caller tries again later) instead of counting as no feed.
  */
 async function trustedFeeds(env: Env, exports: any, record: Deployed, strict = false): Promise<string[]> {
-  const feeds = record.update ? [record.update] : [];
   const did = parseDid(record.did);
   if (did && did.method !== "key") {
     const res = await didFetcher(env, exports)(`/__appos/did?id=${encodeURIComponent(did.id)}`);
-    if (res.ok) feeds.push(...updateFeedsFromDidDocument(await res.json(), did.id));
-    else if (strict) throw new Error(`the DID document of ${did.id} answered ${res.status}`);
+    if (res.ok) {
+      const feeds = updateFeedsFromDidDocument(await res.json(), did.id);
+      if (feeds.length) return feeds;
+    } else if (strict) throw new Error(`the DID document of ${did.id} answered ${res.status}`);
   }
-  return [...new Set(feeds)];
+  return record.update ? [record.update] : [];
 }
 
 /** A feed's bundle that isn't what the feed says (unsigned, another build, another hash): not tried again. */
@@ -161,7 +167,21 @@ interface Meta {
   owner: string;
   /** In Trash since then (the owner deleted it). */
   deleted?: number;
+  /**
+   * A fork still being copied from that file (#forkCall): not a file yet. Nothing reaches it but the copy, no list
+   * names it, and one left unfinished a day is deleted (alarm). `blobs`: how far the blobs' copy is.
+   */
+  forking?: { from: FileName; started: number; blobs?: { after?: { at: number; key: string }; part?: number } };
 }
+
+/** A file by its app, class and key. */
+type FileName = { app: string; className: string; name: string };
+const sameFile = (a: FileName, b: FileName) => a.app === b.app && a.className === b.className && a.name === b.name;
+
+/** The most blob parts one _fork call copies (each a read and a write of up to 1 MB): the call after goes on. */
+const FORK_PARTS = 100;
+/** A fork left unfinished this long is deleted. */
+const FORK_ABANDONED_MS = 86400_000;
 
 interface Pending {
   hash: string;
@@ -169,6 +189,8 @@ interface Pending {
   build?: number;
   by: string;
   denied?: boolean;
+  /** The hosts it may reach that the running build may not (appos.network): the owner's approval names them. */
+  reaches?: string[];
 }
 
 /** kv: when the file's live links that never expire were rotated (AppRunner #links), once. */
@@ -288,10 +310,13 @@ export class AppRunner extends DurableObject<Env> {
       return fail("bad-call", "Missing call.", 400);
     }
     const res = await this.#handle(request, call).catch((e) => {
+      // A deploy reset this object, Cloudflare dropped its connection, or its facet was replaced for a new build,
+      // mid-request: the edge tries a read again (workers/cloud/runner-reset.ts). Not an error of the code's.
+      if (isRestart(e)) {
+        log("runner-cut", { app: call.app, message: (e as Error).message.slice(0, 200) });
+        return resetAnswer();
+      }
       log("runner-error", { app: call.app, message: e instanceof Error ? e.stack : String(e) });
-      // A deploy reset this object, or its facet was replaced for a new build, mid-request: the edge tries a read again
-      // (workers/cloud/runner-reset.ts).
-      if (isRestart(e)) return resetAnswer();
       return fail(e instanceof UpgradeFailed ? "upgrade-failed" : "backend-error", e instanceof Error ? e.message : String(e), 500);
     });
     // A person's call hears their role now (none: not on it), whatever the app's answer says: the shell tells the app's
@@ -313,6 +338,8 @@ export class AppRunner extends DurableObject<Env> {
     if (call.signed) return this.#signedRequest(request, call);
     const { target, user } = call;
     let meta = this.#meta();
+    // A fork still being copied is no file yet.
+    if (meta?.forking) return fail("no-actor", "This live file does not exist.", 404);
     // An agent's file token reaches a LiveWorker that exists, and only its fetch(): anything else is the edge's 401.
     if (call.agent && (!meta || meta.app !== call.app || meta.className !== target.className || target.call !== undefined)) return agentRefused();
     if (target.call === "_create" && meta) return fail("exists", "This live file exists already.", 409);
@@ -418,6 +445,8 @@ export class AppRunner extends DurableObject<Env> {
         return this.#agentsCall(request, call, user, isOwner);
       case "_upgrade":
         return this.#upgradeCall(request, meta, isOwner);
+      case "_fork":
+        return this.#forkCall(request, meta, call, isOwner);
     }
 
     // Any request (a CLI's too) that finds the LiveWorker behind its feed moves it first.
@@ -445,6 +474,7 @@ export class AppRunner extends DurableObject<Env> {
     await this.#deliverAccess();
     const via = agent ? agent.via : call.via;
     if (request.method !== "GET" && request.method !== "HEAD") await this.#measure();
+    if (target.call === "_oauth") return this.#oauthCall(request, meta, call, isOwner);
     if (target.call === "_rpc") {
       const body = (await jsonBody(request)) as { method?: unknown; args?: unknown } | null | undefined;
       if (body === undefined) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
@@ -498,8 +528,8 @@ export class AppRunner extends DurableObject<Env> {
       body = await this.#streamIn(request, pushLimit);
       if (body === "over") return tooBig(pushLimit);
     } else if (call.serving) {
-      // An AI call or a service call (roles.ts aiByRole, services.ts serviceCall read it, capped, already).
-      body = (await readRequestCapped(request, MAX_AI_REQUEST)) as BodyInit | undefined;
+      // An OS role's call (roles.ts aiByRole read it, capped, already).
+      body = await readRequestCapped(request, MAX_AI_REQUEST);
       if (body === undefined) return tooBig(MAX_AI_REQUEST);
     } else {
       body = await bodyBytes(request);
@@ -725,7 +755,7 @@ export class AppRunner extends DurableObject<Env> {
           return false;
         })) ||
         // The owner's own newer client is the owner's approval (a DID document that can't be read: asked again next time).
-        (isOwner && (await this.#upgradeTo(hash, "owner").catch((e) => {
+        (isOwner && (await this.#upgradeTo(hash, "owner", true).catch((e) => {
           if (e instanceof IdentityOffline) return false;
           throw e;
         })));
@@ -734,19 +764,29 @@ export class AppRunner extends DurableObject<Env> {
       const pending = this.#pending();
       if (!upgraded && hash !== running.bundleHash && releaseLess(releaseOf(running), client)) {
         if (!pending || pending.hash !== hash) {
-          if (!(await store.get(hash))) {
+          const record: Deployed | null = await store.get(hash);
+          if (!record) {
             return fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash });
           }
-          this.#kv.put("pending", { hash, version, build, by: call.user } satisfies Pending);
+          const reaches = addedHosts(running.network, storedDeployed(record).network);
+          this.#kv.put("pending", { hash, version, build, by: call.user, ...(reaches.length ? { reaches } : {}) } satisfies Pending);
         }
         const now = this.#kv.get<Pending>("pending")!;
         const runs = releaseLabel(releaseOf(running));
         const wants = releaseLabel(client);
+        const reaching = now.reaches?.length ? `, which wants to reach ${hostsText(now.reaches)}` : "";
         return fail(
           now.denied ? "upgrade-denied" : "upgrade-pending",
-          now.denied ? `This live file runs ${runs}; its owner declined ${wants}.` : `This live file runs ${runs}; its owner must approve ${wants}.`,
+          now.denied ? `This live file runs ${runs}; its owner declined ${wants}.` : `This live file runs ${runs}; its owner must approve ${wants}${reaching}.`,
           409,
-          { running: running.version, runningBuild: running.build, requested: version, requestedBuild: build, canApprove: isOwner },
+          {
+            running: running.version,
+            runningBuild: running.build,
+            requested: version,
+            requestedBuild: build,
+            canApprove: isOwner,
+            ...(now.reaches?.length ? { reaches: now.reaches } : {}),
+          },
         );
       }
     }
@@ -877,24 +917,27 @@ export class AppRunner extends DurableObject<Env> {
 
   /**
    * Switches the instance to a stored bundle: the DID's current keys must
-   * include a signer the instance already trusts (pinned, or endorsed by a
-   * pinned key), and the version must be higher. Its onUpgrade runs before
-   * the next call into the facet (#upgraded), whichever call that is. False when refused; throws IdentityOffline when
-   * the DID document can't be read, so no caller counts that as a refusal.
+   * include a signer, and the version must be higher. A build whose appos.network lists a host the running one doesn't
+   * moves it only when the owner said so (`ownerSaid`: their own newer client, which their device installed only once
+   * they allowed those hosts, or their approval): a feed alone never widens what the file's backend may reach. Its
+   * onUpgrade runs before the next call into the facet (#upgraded), whichever call that is. False when refused; throws
+   * IdentityOffline when the DID document can't be read, so no caller counts that as a refusal.
    */
-  async #upgradeTo(hash: string, reason: string): Promise<boolean> {
+  async #upgradeTo(hash: string, reason: string, ownerSaid = false): Promise<boolean> {
     const running = this.#running()!;
-    const record: Deployed | null = await this.#store(running.did).get(hash);
+    const stored: Deployed | null = await this.#store(running.did).get(hash);
+    const record = stored && storedDeployed(stored);
     if (!record || !releaseLess(running.highest, releaseOf(record))) return false;
+    if (!ownerSaid && addedHosts(running.network, record.network).length) {
+      log("upgrade-held", { app: record.did, version: record.version, build: record.build, reason, hosts: addedHosts(running.network, record.network).length });
+      return false;
+    }
     let identity;
     try {
-      identity = await checkIdentity(record.did, record.identity.signers, {
-        previous: running.identity,
-        fetcher: didFetcher(this.env, this.ctx.exports),
-      });
+      identity = await checkIdentity(record.did, record.identity.signers, { fetcher: didFetcher(this.env, this.ctx.exports) });
     } catch (e) {
       if (e instanceof PublisherUnavailableError) throw new IdentityOffline(e.message);
-      if (e instanceof KeysChangedError || e instanceof IdentityError) {
+      if (e instanceof IdentityError) {
         log("upgrade-refused", { app: record.did, version: record.version, message: e.message });
         return false;
       }
@@ -930,7 +973,7 @@ export class AppRunner extends DurableObject<Env> {
     if (body?.approve === true) {
       let ok: boolean;
       try {
-        ok = await this.#upgradeTo(pending.hash, "approved");
+        ok = await this.#upgradeTo(pending.hash, "approved", true);
       } catch (e) {
         if (e instanceof IdentityOffline) return fail("identity-offline", "The app's identity couldn't be checked just now; try again.", 503);
         throw e;
@@ -943,9 +986,239 @@ export class AppRunner extends DurableObject<Env> {
     return json({ upgraded: false });
   }
 
+  // --- Fork: a copy of this file as a new one (fork.ts, fork-copy.ts)
+
+  /** This file's database being read for a fork (#asCopier): the app's facet doesn't start meanwhile (#facet). */
+  #copying?: Promise<unknown>;
+
+  /** This file's facet as the copier: the platform's own class over the facet's storage, with no app code and no network. */
+  #copier(): CopierStub {
+    return this.ctx.facets.get("app", async () => {
+      const worker = this.env.LOADER.get(`appos-copier:${configVersion({ COPIER })}`, async () => ({
+        compatibilityDate: COMPATIBILITY_DATE,
+        mainModule: "copier.js",
+        modules: { "copier.js": { js: COPIER } },
+        globalOutbound: null,
+      }));
+      return { class: worker.getDurableObjectClass(COPIER_CLASS) };
+    }) as unknown as CopierStub;
+  }
+
+  /** Ends the facet, whichever class it runs. */
+  #stopCopier() {
+    try {
+      this.ctx.facets.abort("app", new Error(FACET_RESTARTED));
+    } catch {
+      // Not running.
+    }
+  }
+
+  /**
+   * Runs `fn` over this file's database with the app stopped, so what is read is one moment of it: the app's facet
+   * ends (its calls in flight fail as a restart does, and are tried again), the copier runs in its place, and the app
+   * starts again on the next call once `fn` is done.
+   */
+  async #asCopier<T>(fn: (copier: CopierStub) => Promise<T>): Promise<T> {
+    while (this.#copying) await this.#copying.catch(() => {});
+    const run = (async () => {
+      this.#endFacet(FACET_RESTARTED);
+      this.#facetBuild = undefined;
+      try {
+        return await fn(this.#copier());
+      } finally {
+        this.#stopCopier();
+      }
+    })();
+    this.#copying = run;
+    try {
+      return await run;
+    } finally {
+      if (this.#copying === run) this.#copying = undefined;
+    }
+  }
+
+  #runner(file: FileName) {
+    return this.ctx.exports.AppRunner.getByName(instanceName(file.app, file));
+  }
+
+  /**
+   * POST _fork (fork.ts): a copy of this file as a new one its owner owns, under this app or a fork of it. The first
+   * call makes the new file's runner, copies the database in one go and starts on the blobs; while blobs are left it
+   * answers 202 { fork }, and the same call with that `fork` goes on. 201 with the new file once it is whole: only
+   * then is it in the owner's files. This file is only read.
+   */
+  async #forkCall(request: Request, meta: Meta, call: Call, isOwner: boolean): Promise<Response> {
+    const refused = forkCaller(request.method, { isOwner, shell: call.shell, via: call.via, agent: call.agent });
+    if (refused) return fail(refused.code, refused.message, refused.status);
+    const body = await jsonBody(request);
+    if (body === undefined) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
+    const ask = forkAsk(body);
+    if (!ask) return fail("bad-request", "Send { app?, hash? }, or { app?, fork } to go on with one.", 400);
+    const from: FileName = { app: meta.app, className: meta.className, name: meta.name };
+    const app = ask.app ?? meta.app;
+    if (!parseDid(app)) return fail("bad-request", "app is the DID of the app the copy belongs to.", 400);
+    let to: FileName;
+    if (ask.fork) {
+      const ref = parseLiveWorkerId(ask.fork);
+      if (!ref || ref.host !== "cloud" || ref.name !== meta.className) return fail("no-fork", "No such fork is under way.", 404);
+      to = { app, className: meta.className, name: ref.key };
+    } else {
+      const hash = app === meta.app ? (this.#running()?.bundleHash ?? call.client.hash) : ask.hash;
+      const record: Deployed | null = hash && HASH.test(hash) ? await this.#store(app).get(hash) : null;
+      if (!record) return fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash: hash ?? "" });
+      const no = forkTarget(meta.app, meta.className, record);
+      if (no) return fail(no.code, no.message, no.status);
+      to = { app, className: meta.className, name: randomId(16) };
+      const target = this.#runner(to);
+      const began: boolean = await target.platformForkBegin(to, meta.owner, record, from, this.#kv.get<Ran>("ran") ?? null, (await this.#blobs()).room().bytes);
+      if (!began) return fail("exists", "This live file exists already.", 409);
+      try {
+        const sink: CopierStub = {
+          schema: () => target.platformForkCopy(from, "schema", []),
+          rows: (...args) => target.platformForkCopy(from, "rows", args),
+          entries: (...args) => target.platformForkCopy(from, "entries", args),
+          create: (...args) => target.platformForkCopy(from, "create", args),
+          insert: (...args) => target.platformForkCopy(from, "insert", args),
+          put: (...args) => target.platformForkCopy(from, "put", args),
+          finish: (...args) => target.platformForkCopy(from, "finish", args),
+        };
+        const copied = await this.#asCopier((mine) => copyDatabase(mine, sink));
+        log("fork-copied", { app: meta.app, to: app, class: meta.className, ...copied });
+      } catch (e) {
+        log("fork-failed", { app: meta.app, to: app, message: e instanceof Error ? e.message : String(e) });
+        await target.platformForkAbandon(from).catch(() => {});
+        return fail("fork-failed", "Couldn't copy this file. Nothing was made. Try again.", 500);
+      }
+    }
+    const target = this.#runner(to);
+    const id = liveWorkerId({ host: "cloud", name: to.className, key: to.name });
+    const blobs: { done: boolean } | null = await target.platformForkBlobs(from, FORK_PARTS);
+    if (!blobs) return fail("no-fork", "No such fork is under way.", 404);
+    if (!blobs.done) return json({ fork: id }, 202);
+    const named = await this.#named(meta);
+    // A fork of the app takes over where the person was: their home file's copy is the fork's home file.
+    const home = app !== meta.app && (await this.#store(meta.app).homeOf(meta.owner).catch(() => null))?.name === meta.name;
+    const made: { title: string } | { error: string; message: string; status: number } | null = await target.platformForkFinish(from, named?.name ?? meta.className, named?.folder, home);
+    if (!made) return fail("no-fork", "No such fork is under way.", 404);
+    if ("error" in made) return fail(made.error, made.message, made.status);
+    log("forked", { app: meta.app, to: app, class: meta.className });
+    return json({ id, name: to.className, app, role: "owner", title: made.title }, 201);
+  }
+
+  /** A fork's first step, on the new file's runner: it is `to`, `owner`'s, on the build `record`, with the room and the "ran" build of the file it is copied from. False if a file is here already. */
+  async platformForkBegin(to: FileName, owner: string, record: Deployed, from: FileName, ran: Ran | null, room: number): Promise<boolean> {
+    if (this.#meta()) return false;
+    this.#kv.put("meta", { ...to, owner, forking: { from, started: Date.now() } } satisfies Meta);
+    this.#kv.put("running", record);
+    // The build its data last ran on: the fork's first call runs the app's onUpgrade from there, as an update would.
+    if (ran) this.#kv.put("ran", ran);
+    if (room > BLOB_LIMITS.totalBytes) {
+      const blobs = await this.#blobs();
+      blobs.setRoom(Math.min(room, blobs.room().most));
+    }
+    await this.ctx.storage.setAlarm(Date.now() + FORK_ABANDONED_MS);
+    return true;
+  }
+
+  /** The fork under way here from `from`, or nothing: every later step names the file it copies. */
+  #forking(from: FileName): Meta | undefined {
+    const meta = this.#meta();
+    return meta?.forking && sameFile(meta.forking.from, from) ? meta : undefined;
+  }
+
+  /** One call into this fork's copier (fork-copy.ts copyDatabase). */
+  async platformForkCopy(from: FileName, method: keyof CopierStub, args: unknown[]): Promise<unknown> {
+    if (!this.#forking(from)) throw new Error("No such fork is under way.");
+    return (this.#copier()[method] as (...a: unknown[]) => Promise<unknown>)(...args);
+  }
+
+  /** The fork didn't work: nothing of it stays. */
+  async platformForkAbandon(from: FileName): Promise<void> {
+    if (!this.#forking(from)) return;
+    this.#stopCopier();
+    await this.platformPurge();
+  }
+
+  /** A page of this file's blobs for a fork of it, oldest first (Blobs.list). */
+  async platformForkBlobIndex(after: { at: number; key: string } | undefined, limit: number): Promise<BlobInfo[]> {
+    return (await this.#blobs()).list({ after, limit });
+  }
+
+  /**
+   * Copies up to `budget` parts of the blobs of the file this fork is of, from where the last call stopped: each
+   * blob's parts, then its row. A blob that went from that file meanwhile is left out. `done` once none is left.
+   */
+  async platformForkBlobs(from: FileName, budget: number): Promise<{ done: boolean } | null> {
+    const meta = this.#forking(from);
+    if (!meta) return null;
+    const source = this.#runner(from);
+    const theirs = r2Objects(this.env.BLOBS, await sha256Hex(new TextEncoder().encode(instanceName(from.app, from))));
+    const mine = await this.#blobs();
+    let { after, part = 0 } = meta.forking!.blobs ?? {};
+    const keep = () => this.#kv.put("meta", { ...this.#meta()!, forking: { ...meta.forking!, blobs: { ...(after ? { after } : {}), ...(part ? { part } : {}) } } });
+    for (;;) {
+      const page: BlobInfo[] = await source.platformForkBlobIndex(after, 50);
+      if (!page.length) return { done: true };
+      for (const info of page) {
+        let gone = false;
+        for (; part < info.parts; part++) {
+          if (budget-- <= 0) {
+            keep();
+            return { done: false };
+          }
+          const bytes = await theirs.get(`${info.key}/${part}`);
+          if (!bytes) {
+            gone = true;
+            break;
+          }
+          await mine.adoptPart(info.key, part, bytes);
+        }
+        if (gone) await mine.dropParts(info.key, part);
+        else mine.adopt(info);
+        after = { at: info.at, key: info.key };
+        part = 0;
+        keep();
+      }
+    }
+  }
+
+  /**
+   * The fork is whole: it becomes its owner's file, named after the one it is a copy of ("Plan (2)"), with one member.
+   * Over the owner's quota of files, nothing of it stays.
+   */
+  async platformForkFinish(from: FileName, title: string, folder: string | undefined, home: boolean): Promise<{ title: string } | { error: string; message: string; status: number } | null> {
+    const meta = this.#forking(from);
+    if (!meta) return null;
+    this.#stopCopier();
+    const store = this.#store(meta.app);
+    if (!(await store.claimLiveWorker(meta.className, meta.name, meta.owner))) {
+      await this.platformPurge();
+      return { error: "quota", message: `You can own at most ${LIMITS.liveWorkersPerUser} live files in this app.`, status: 429 };
+    }
+    const id = this.#id(meta);
+    let named: DriveFile;
+    try {
+      named = await this.#drive(meta).add(meta.app, id, title, folder ?? ROOT);
+    } catch {
+      await store.forget(meta.className, meta.name);
+      await this.platformPurge();
+      return { error: "drive-unavailable", message: "Couldn't make the file. Try again.", status: 503 };
+    }
+    const { forking: _, ...file } = meta;
+    this.#kv.put("meta", file);
+    await this.ctx.storage.deleteAlarm();
+    const room = (await this.#blobs()).room().bytes;
+    if (room > BLOB_LIMITS.totalBytes) await store.setStorage(meta.className, meta.name, room).catch(() => {});
+    if (home) await store.setHome(meta.owner, meta.className, meta.name).catch(() => {});
+    await this.ctx.exports.Inbox.getByName(meta.owner).noteApp(meta.app).catch(() => {});
+    return { title: named.name };
+  }
+
   // --- The facet
 
   async #facet(): Promise<FacetStub> {
+    // A fork is reading this file's database (#asCopier): the app starts again once it is done.
+    while (this.#copying) await this.#copying.catch(() => {});
     const running = this.#running()!;
     const meta = this.#meta()!;
     const config = (code: string) => ({
@@ -1225,23 +1498,23 @@ export class AppRunner extends DurableObject<Env> {
 
   /**
    * A file filling up is told before it refuses writes (workers/cloud/storage-warning.ts): at STORAGE_WARN of
-   * LIMITS.storageBytes its owner gets one notice in their appOS Inbox and the log has a `storage-warning` line; again
-   * only after it dropped back under STORAGE_WARN_CLEAR.
+   * LIMITS.storageBytes its owner gets one notice in their appOS Inbox, naming the file and opening it when tapped, and
+   * the log has a `storage-warning` line; the notice goes once the file is back under STORAGE_WARN_CLEAR, and only then
+   * can it come again. (kv "usage-warned" marked the notices before they named the file: those are no longer listed.)
    */
   async #storageWarning(meta: Meta, size: number) {
-    const next = storageWarning(size, LIMITS.storageBytes, this.#kv.get<boolean>("usage-warned") === true);
-    if (next === "clear") this.#kv.delete("usage-warned");
+    const next = storageWarning(size, LIMITS.storageBytes, this.#kv.get<boolean>("storage-warned") === true);
+    const inbox = this.ctx.exports.Inbox.getByName(meta.owner);
+    if (next === "clear") {
+      this.#kv.delete("storage-warned");
+      await inbox.remove(storageNoticeKey(meta.app, this.#id(meta)));
+    }
     if (next !== "warn") return;
-    this.#kv.put("usage-warned", true);
-    const share = size / LIMITS.storageBytes;
-    const mb = (n: number) => Math.round(n / (1 << 20));
+    this.#kv.put("storage-warned", true);
+    this.#kv.delete("usage-warned");
     log("storage-warning", { app: meta.app, className: meta.className, name: meta.name, size, limit: LIMITS.storageBytes });
-    await this.ctx.exports.Inbox.getByName(meta.owner).add({
-      app: meta.app,
-      title: `A live file is ${Math.round(share * 100)}% full`,
-      body: `It holds ${mb(size)} MB of its ${mb(LIMITS.storageBytes)} MB. When it's full, it refuses whatever would add to it until something in it is removed.`,
-      at: Date.now(),
-    } satisfies Notice);
+    const [named, path] = await Promise.all([this.#named(meta), this.#addressPath(meta)]);
+    await inbox.add(storageNotice({ app: meta.app, id: this.#id(meta), name: named?.name, path }, size, LIMITS.storageBytes, Date.now()));
   }
 
   // --- Sharing (workers/cloud/acl.ts): grants, the link each came by, share links, and what the app hears
@@ -2093,6 +2366,117 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /**
+   * Host-owned sign-in (oauth-signin.ts): POST { op, client, input? } from the app's own origin with its DBAT token,
+   * never through the shell. The state is for anyone who may call the file; the rest is the owner's, in person (not a
+   * CLI or an agent). A client the owner gives is kept by AppStore, sealed, and never handed back, its id included.
+   */
+  async #oauthCall(request: Request, meta: Meta, call: Call, isOwner: boolean): Promise<Response> {
+    if (request.method !== "POST") return fail("method", "POST.", 405);
+    if (!call.direct) return fail("direct-only", "A sign-in is the app's own call from its origin, with its own token, never through the shell.", 403);
+    const body = (await jsonBody(request)) as { op?: unknown; client?: unknown; input?: unknown } | null | undefined;
+    if (body === undefined) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
+    const def = oauthDefinition(body?.client);
+    if (typeof def === "string") return fail("bad-client", def, 400);
+    const refused = networkRefusal(def, this.#running()?.network);
+    if (refused) return fail("bad-client", refused, 400);
+    const op = body?.op;
+    if (op !== "state" && !(isOwner && !call.via && !call.agent)) return fail("owner-only", "Only the file's owner, in the app, signs it in.", 403);
+    const host = shellOrigins(this.env)[0] ?? "";
+    const redirectUri = redirectUriFor(host, meta.app);
+    const store = this.#store(meta.app);
+    const state = async () => {
+      const r = (await this.#withFacet((facet) => facet.__apposOAuth("state", def, {}))) as { status: string; own?: boolean; error?: string };
+      return json(r.status === "needs-client" ? { status: r.status, redirectUri } : r);
+    };
+    switch (op) {
+      case "state":
+        return state();
+      case "set-client": {
+        const client = clientInput(def, body?.input);
+        if (typeof client === "string") return fail("bad-request", client, 400);
+        // Bound to this token URL and authorize origin: the runtime gives it to no other.
+        await store.setOauthConfig(meta.owner, def.clientId, keptClient(def, client));
+        log("oauth-client", { app: meta.app, set: true });
+        return state();
+      }
+      case "forget-client":
+        await store.setOauthConfig(meta.owner, def.clientId, null);
+        await this.#withFacet((facet) => facet.__apposOAuth("sign-out", def, {}));
+        log("oauth-client", { app: meta.app, set: false });
+        return state();
+      case "sign-out":
+        await this.#withFacet((facet) => facet.__apposOAuth("sign-out", def, {}));
+        return state();
+      case "start": {
+        const flowNonce = newNonce();
+        const stateValue = fileRef(this.#id(meta), newNonce());
+        const r = (await this.#withFacet((facet) => facet.__apposOAuth("start", def, { state: stateValue, redirectUri }))) as { url?: string; error?: string };
+        if (!r.url) return fail("needs-client", "Give this app an OAuth client on this host first.", 409, { redirectUri });
+        this.#pruneFlows();
+        keepFlow(this.#kv, flowNonce, { owner: meta.owner, state: stateValue, url: r.url, at: Date.now() }, stateValue.slice(stateValue.lastIndexOf(".") + 1));
+        return json({ startUrl: `${host}/dbcr/${meta.app}/start?${new URLSearchParams({ flow: fileRef(this.#id(meta), flowNonce) })}` });
+      }
+    }
+    return fail("bad-op", "op is state, set-client, forget-client, sign-out or start.", 400);
+  }
+
+  /** Drops flows past their time. */
+  #pruneFlows() {
+    for (const [key, r] of this.#kv.list<{ at: number }>({ prefix: "oauth-" })) {
+      if (Date.now() - r.at > OAUTH_FLOW_MS) this.#kv.delete(key);
+    }
+  }
+
+  /** ShellEntry's GET /dbcr/<app DID>/start for one of this file's flows: where to send the person, or why not. */
+  async oauthStart(input: { user: string | undefined; app: string; flow: string; back?: Flow["back"] }): Promise<{ url: string } | { refused: string }> {
+    const meta = this.#meta();
+    if (!meta || meta.deleted !== undefined || meta.app !== input.app) return { refused: "not-found" };
+    return startFlow(this.#kv, input.flow, input.user, input.back);
+  }
+
+  /**
+   * ShellEntry's GET /dbcr/<app DID>/callback for one of this file's sign-ins: when this browser started it (its flow
+   * cookie) and the person signed in to the host is the file's owner, the code (or the provider's error) goes to the
+   * file's runtime, which redeems it. Answers how it went ("done", or a reason) and the shell's way back.
+   */
+  async oauthCallback(input: { user: string | undefined; app: string; state: string; cookie?: string; code?: string; error?: string }): Promise<{ outcome: string; back?: Flow["back"] }> {
+    const meta = this.#meta();
+    if (!meta || meta.deleted !== undefined || meta.app !== input.app) return { outcome: "not-found" };
+    const taken = takeFlow(this.#kv, input.state.slice(input.state.lastIndexOf(".") + 1), input.cookie, input.user);
+    if ("refused" in taken) return { outcome: taken.refused, ...(taken.back ? { back: taken.back } : {}) };
+    if (taken.flow.state !== input.state) return { outcome: "expired", ...(taken.flow.back ? { back: taken.flow.back } : {}) };
+    const code = typeof input.code === "string" && input.code.length > 0 && input.code.length <= 4096 ? input.code : undefined;
+    const r = (await this.#withFacet((facet) =>
+      facet.__apposOAuth("finish", null, code && input.error === undefined ? { state: input.state, code } : { state: input.state, error: errorCode(input.error) }),
+    )) as { ok?: true; error?: string };
+    const outcome = r.ok ? "done" : r.error === "denied" ? "access_denied" : "failed";
+    log("oauth-callback", { app: meta.app, outcome });
+    return { outcome, ...(taken.flow.back ? { back: taken.flow.back } : {}) };
+  }
+
+  /**
+   * env.appos.oauth(): the client the file's owner gave this app on this host under the config name `name`, with the
+   * token URL and authorize origin it was given for (the runtime uses it for those only).
+   */
+  async platformOauthClient(name: unknown): Promise<KeptClient | undefined> {
+    this.#budget.charge();
+    const meta = this.#meta()!;
+    return typeof name === "string" ? this.#store(meta.app).oauthConfig(meta.owner, name) : undefined;
+  }
+
+  /**
+   * env.appos.sealKey(): this app's sealing key for its owner's files here (seal-key.ts), from the cloud's
+   * APPOS_AI_KEYS_SECRET; undefined while that isn't set.
+   */
+  async platformSealKey(): Promise<string | undefined> {
+    this.#budget.charge();
+    const meta = this.#meta()!;
+    const secret = this.env.APPOS_AI_KEYS_SECRET;
+    if (!secret) return undefined;
+    return appSealKey(Uint8Array.from(atob(secret), (c) => c.charCodeAt(0)), meta.app, meta.owner);
+  }
+
+  /**
    * env.appos.webhookUrl(): <shell origin>/api/cloud/hook/<app DID>/<LiveWorker id>/<key>, only while the file's owner
    * has it open to the web (#openWebGrant); otherwise it throws NOT_OPEN. The key is made on first use and lasts until
    * the owner closes the file; it is in the path because a webhook sender can't carry a fragment or a header of ours,
@@ -2117,12 +2501,17 @@ export class AppRunner extends DurableObject<Env> {
    * moves and the owner's handle). Undefined while it has none: its owner has no handle yet, or it isn't in their files.
    */
   async #addressOf(meta: Meta): Promise<string | undefined> {
+    const path = await this.#addressPath(meta);
+    return path && `${shellOrigins(this.env)[0] ?? ""}${path}`;
+  }
+  /** The file's address in the shell, without its origin: /<owner's handle>/<folders>/<name>. */
+  async #addressPath(meta: Meta): Promise<string | undefined> {
     const [handle, named]: [string | null, (DriveFile & { path?: string[] }) | null] = await Promise.all([
       this.ctx.exports.Directory.getByName("all").handleOf(meta.owner),
       this.#named(meta),
     ]);
     const path = named?.path;
-    return handle && path ? `${shellOrigins(this.env)[0] ?? ""}${addressPath(handle, path)}` : undefined;
+    return handle && path ? addressPath(handle, path) : undefined;
   }
 
   /**
@@ -2200,12 +2589,13 @@ export class AppRunner extends DurableObject<Env> {
     let res: Response;
     try {
       res = await this.#withFacet((facet) =>
-        facet.fetch(new Request("https://actor.invalid/_webhook", { method: "POST", headers, body: body as BodyInit })),
+        facet.fetch(new Request("https://actor.invalid/_webhook", { method: "POST", headers, body })),
       );
     } catch (e) {
-      log("webhook-error", { app: meta.app, message: e instanceof Error ? e.message : String(e) });
-      // A deploy's reset: the sender retries a 503 (workers/cloud/runner-reset.ts).
-      res = isRestart(e) ? resetAnswer() : fail("backend-error", "The LiveWorker's webhook handler failed.", 500);
+      // A deploy's reset or a dropped connection: the sender retries a 503 (workers/cloud/runner-reset.ts).
+      const cut = isRestart(e);
+      log(cut ? "webhook-cut" : "webhook-error", { app: meta.app, message: e instanceof Error ? e.message.slice(0, cut ? 200 : undefined) : String(e) });
+      res = cut ? resetAnswer() : fail("backend-error", "The LiveWorker's webhook handler failed.", 500);
     }
     log("request", { app: meta.app, kind: "webhook", class: meta.className, status: res.status, ms: Date.now() - started });
     // The sender learns the status and a short body; nothing the app set in headers goes out.
@@ -2518,6 +2908,13 @@ export class AppRunner extends DurableObject<Env> {
    * without a wake until it is restored (#trashCall) or purged.
    */
   async alarm() {
+    // A fork that was never finished (#forkCall): deleted after a day, nothing else runs for it.
+    const forking = this.#meta()?.forking;
+    if (forking) {
+      if (Date.now() - forking.started >= FORK_ABANDONED_MS) await this.platformForkAbandon(forking.from);
+      else await this.ctx.storage.setAlarm(forking.started + FORK_ABANDONED_MS);
+      return;
+    }
     const live = () => this.#meta()?.deleted === undefined;
     await loggedAlarm("AppRunner", () =>
       this.#schedules.run(
