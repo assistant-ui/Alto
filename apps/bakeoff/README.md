@@ -45,10 +45,10 @@ one, its log as a conversation drawn with assistant-ui.
   Anthropic's free count_tokens counts it. With four requests of a run in flight at once, a hostile run can still end up
   to about four uncached prompts past its budget, so the Console workspace's limit is the hard cap. A run that uses its
   budget up is stopped and fails, and the proxy refuses its builder from then on. It also takes only Opus 5.5 and Haiku
-  5.5, which a craft run's Claude Code is pinned to (a subagent it asks for as Sonnet or Fable runs on Opus), and the
-  betas that Claude Code sends, no other (one may bill past what the body shows, as message threads do); it paces a
-  run's requests (a burst of 20, then one a second), and ends a run whose builder sends three requests Claude Code never
-  would. Build and convert runs, and Antigravity's sign-in, still hold the agent's own subscription credential in a
+  5.5, which a craft run's Claude Code is pinned to (a subagent it asks for as Sonnet or Fable runs on Opus). It passes
+  on only the betas Claude Code sends on a craft run and drops any other (one may bill past what the body shows, as
+  message threads do); it paces a run's requests (a burst of 20, then one a second), and ends a run whose builder sends
+  three requests Claude Code never would. Build and convert runs, and Antigravity's sign-in, still hold the agent's own subscription credential in a
   container with the internet open.
 
 In the App Store. Release: `pnpm app publish bakeoff` (key `~/.config/appos/keys/appos-bakeoff.pem`) uploads it.

@@ -1,8 +1,8 @@
 // A convert or craft run's app, packed and signed inside a container of its own (runner.ts starts it as `node`, with no
 // network and no token, the run's folder at /work and appOS's kit at /appos, both read-only). A convert run's agent
-// left the built app in /work/dist. A craft run's is Craft Anything's app/ folder, mounted at /work, whose site is
-// where Craft Anything looks for it (dist/, build/ or out/, or app/ itself); argv[1] is JSON then, { craft: <the
-// app's name> }, and a site without a web app manifest gets one by that name. A copy of it gets the manifest's
+// left the built app in /work/dist. A craft run's is Craft Anything's app/ folder, whose site is where Craft Anything
+// looks for it (dist/, build/ or out/, or app/ itself); argv[1] is JSON then, { craft: <the app's name>, work: <the
+// app/ folder> }, and a site without a web app manifest gets one by that name. A copy of it gets the manifest's
 // identity cleared (no appos.did, update or channels: the app is signed as the did:key of a key made here, for this run
 // alone) and must list no appos.network. Then appOS's own CLI makes the key and signs the bundle, and the key goes
 // with the container. It prints one JSON line, { name, did, bundle } (the bundle base64), or exits 1 with why on
@@ -15,9 +15,9 @@ const fail = (why) => {
   process.stderr.write(`${why}\n`);
   process.exit(1);
 };
-const { craft, max } = JSON.parse(process.argv[1] ?? "{}");
-const dist = craft === undefined ? "/work/dist" : ["/work/dist", "/work/build", "/work/out", "/work"].find((d) => existsSync(join(d, "index.html")));
-if (!dist || !existsSync(join(dist, "index.html"))) fail(`There's no built app: ${craft === undefined ? "/work/dist/index.html is missing" : "app/ has no index.html, in dist/, build/, out/ or itself"}.`);
+const { craft, work = "/work", max } = JSON.parse(process.argv[1] ?? "{}");
+const dist = craft === undefined ? join(work, "dist") : ["dist", "build", "out", "."].map((d) => join(work, d)).find((d) => existsSync(join(d, "index.html")));
+if (!dist || !existsSync(join(dist, "index.html"))) fail(`There's no built app: ${craft === undefined ? "dist/index.html is missing" : "app/ has no index.html, in dist/, build/, out/ or itself"}.`);
 const app = "/tmp/app";
 // Links are followed: what they point at in this container is copied, nothing outside it.
 cpSync(dist, app, { recursive: true, dereference: true });
