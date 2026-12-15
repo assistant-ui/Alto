@@ -23,8 +23,8 @@
  * nothing of its CLI but config.ts's folder, its JSON files and a board's entry (`configDir`, `readJson`, `writeJson`,
  * `BoardEntry`).
  */
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { cli, defaultCredentialsFile } from "aui-auth/cli";
 import { cli as unboundCli } from "aui-auth-unbound/cli";
 import { configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
@@ -205,6 +205,32 @@ export async function signIn(url: string, say: (line: string) => void): Promise<
 export function signInAt(url: string): string {
   const host = hostOf(url);
   return (hostIssuer(host) ?? host) !== host || appIn(url) === BOARD_APP ? host : url;
+}
+
+/**
+ * Every sign-in kept on this machine, as `signInAt` names it: each host this CLI has looked up (hosts.json) whose login
+ * is on disk, and on a personal host each app's (`auth`). A host sign-in for host actions (host.ts) is none of these.
+ */
+export function signIns(): string[] {
+  const found = new Set<string>();
+  for (const [host, { issuer }] of Object.entries(readJson<Record<string, { issuer: string }>>(hostsFile(), {}))) {
+    const file = defaultCredentialsFile(issuer, host);
+    if (existsSync(file)) found.add(host);
+    if (issuer !== host || !existsSync(dirname(file))) continue;
+    const own = `${host} ${host} `;
+    for (const name of readdirSync(dirname(file))) {
+      let key = "";
+      try {
+        key = decodeURIComponent(name);
+      } catch {
+        // Not a name aui-auth gives a login.
+      }
+      if (!key.startsWith(`${own}did:`) || !key.endsWith(".json")) continue;
+      const app = key.slice(own.length, -".json".length);
+      found.add(app === BOARD_APP ? host : `${host}${CLI_PATH}app/${encodeURIComponent(app)}`);
+    }
+  }
+  return [...found];
 }
 
 /**

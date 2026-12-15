@@ -72,7 +72,7 @@ interface OAuthDeps {
   keys(): Promise<{ signing: SigningKey; verifying: VerifyingKey }>;
   /** GETs a public https URL (no redirects, capped at `max` bytes), as anyone on the internet would: never an internal path. */
   fetchDoc(url: string, max: number): Promise<{ bytes: Uint8Array; cacheControl: string | null }>;
-  /** Whether a host is appOS's own (the shell's, the store's, apps'): never a client's metadata document. */
+  /** Whether a host is appOS's own (the shell's, the store's, apps'): never a client's metadata document or redirect URI. */
   ownHost(host: string): boolean;
   /** The signed-in person, from the request's accounts token. */
   person(): Promise<{ sub: string; name?: string; handle?: string } | undefined>;
@@ -273,6 +273,9 @@ async function authorizeRequest(body: Record<string, unknown> | null, person: { 
   if (!redirect || !redirectMatches(client.redirect_uris, redirect, client.native)) {
     return pageError("invalid_request", `${client.client_name} asked to send you back to an address it didn't register. appOS won't send you there.`);
   }
+  // Only appOS's own clients return to appOS's own origins: another's "Returns to" would read as appOS itself, and its
+  // code would land where anyone who can put a file there could read it.
+  if (client.kind !== "appos" && deps.ownHost(new URL(redirect).hostname)) return pageError("invalid_request", "A client's redirect URI can't be on appOS's own hosts.");
   const state = q.get("state") ?? undefined;
   // A client that registered itself is nobody appOS can vouch for: its redirect URI gets a code once the person allows
   // it, never an error the page would send them to without asking (RFC 9700 §4.11.2).
