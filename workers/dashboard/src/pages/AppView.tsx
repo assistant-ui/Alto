@@ -14,7 +14,7 @@ import {
   type InstalledApp,
   type VerifiedSummary,
 } from "../lib/apps";
-import { eraseAppData, launch, launchLinks, sandboxOrigin, type AccessProblem, type OpenTiming } from "../lib/sandbox";
+import { eraseAppData, launch, launchLinks, openSettings, sandboxOrigin, type AccessProblem, type OpenTiming } from "../lib/sandbox";
 import { primeSalt, runsOn } from "../lib/origins";
 import { APPS, db, LIVE_FILES, META } from "../lib/db";
 import { loadAccount, ownCloudTree, signIn, useAccount, type Account } from "../lib/cloud";
@@ -382,9 +382,8 @@ function AppPane({ id, active, side, behind }: PaneProps) {
   const grants = held && held.did === bundleDid ? held.grants : undefined;
   const grantsRead = grants !== undefined;
   const heldDid = held?.did;
-  // The person opened the app, or brought its pane back into view (a recent app's pane stays mounted, hidden; Settings
-  // is a page of its own): an AI notice they closed may show again. An app's own restart keeps this pane, and its
-  // visibility.
+  // The person opened the app, or brought its pane back into view (a recent app's pane stays mounted, hidden): an AI
+  // notice they closed may show again. An app's own restart keeps this pane, and its visibility.
   const inSight = active;
   useEffect(() => {
     if (inSight && bundleDid) forgetAiNotNow(bundleDid);
@@ -639,7 +638,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
           account={account}
           file={liveFile ? liveFileTitle(liveFile, app) : app.name}
           onSignIn={() => signIn(launchLinks.get(id) ?? `/apps/${id}`)}
-          onSwitch={() => navigate("/accounts")}
+          onSwitch={() => openSettings("accounts")}
           onRetry={() => void loadAccount(true).then(() => setGeneration((g) => g + 1))}
         />
       )}
