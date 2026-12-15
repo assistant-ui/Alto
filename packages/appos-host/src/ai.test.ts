@@ -23,7 +23,7 @@ test("0 allows no AI spend: the call is refused as over the limit", () => {
   const budget = aiBudget("app-zero", () => pageSpendLimit(0), memory());
   assert.throws(
     () => budget.start(call, () => {}),
-    (e: { code?: string; message?: string }) => e.code === "over-limit" && /\(\$0\/day\)/.test(e.message ?? ""),
+    (e: { code?: string; message?: string }) => e.code === "over-limit" && e.message === "This site doesn't let this app spend on AI.",
   );
 });
 
