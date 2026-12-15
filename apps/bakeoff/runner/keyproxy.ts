@@ -59,6 +59,23 @@ const HOP = new Set(["connection", "keep-alive", "te", "trailer", "transfer-enco
  * credential, cookie or a gateway's own control headers (x-portkey-*, cf-aig-*, x-forwarded-for) get through.
  */
 const FORWARDED = /^(content-type|accept|user-agent|anthropic-.+|x-claude-code-.+|x-app|x-stainless-.+)$/;
+/**
+ * The betas a request may name: those Claude Code 2.1.337 sends on a craft run, and token-counting, which its
+ * count_tokens always adds. Another may bill past what the body shows (message threads bill a stored conversation), so
+ * it's refused. Recheck with the Claude Code pin (Dockerfile).
+ */
+const BETAS = new Set([
+  "advanced-tool-use-2025-11-20",
+  "claude-code-20250219",
+  "context-management-2025-06-27",
+  "effort-2025-11-24",
+  "interleaved-thinking-2025-05-14",
+  "mid-conversation-tool-changes-2026-07-01",
+  "per-turn-control-2026-07-01",
+  "thinking-display-updates-2026-08-18",
+  "thinking-token-count-2026-05-13",
+  "token-counting-2024-11-01",
+]);
 const SPENT = "This run has used its budget of tokens.";
 
 /** What an answer says it used (Messages' usage): only numbers count. */
@@ -187,6 +204,7 @@ const blocksOf = (messages: unknown): Block[] =>
  */
 function shapeOf(path: string, headers: IncomingHttpHeaders, raw: Buffer, models: RegExp): { refused: string } | { body: Buffer; model: string; prompt: number; maxTokens: number } {
   if (headers["content-encoding"] !== undefined) return { refused: "A request body is sent unencoded here." };
+  if (String(headers["anthropic-beta"] ?? "").split(",").some((b) => b.trim() !== "" && !BETAS.has(b.trim()))) return { refused: "Only Claude Code's own betas are allowed here." };
   let request: Record<string, unknown>;
   try {
     request = JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
@@ -198,8 +216,9 @@ function shapeOf(path: string, headers: IncomingHttpHeaders, raw: Buffer, models
   if (request.inference_geo !== undefined) return { refused: "inference_geo isn't allowed here." };
   if (typeof request.model !== "string" || !models.test(request.model)) return { refused: "Only Claude Code's own models are allowed here." };
   // What Anthropic would fetch or run on its side, billed past what the body shows.
-  // (fallbacks: other models' attempts, billed beyond the usage the answer gives; Claude Code doesn't send it.)
-  if (request.mcp_servers !== undefined || request.container !== undefined || request.fallbacks !== undefined) return { refused: "mcp_servers, container and fallbacks aren't allowed here." };
+  // (fallbacks: other models' attempts, billed beyond the usage the answer gives; thread: a stored conversation, billed
+  // whole but not in the body. Claude Code sends neither.)
+  if (request.mcp_servers !== undefined || request.container !== undefined || request.fallbacks !== undefined || request.thread !== undefined) return { refused: "mcp_servers, container, fallbacks and thread aren't allowed here." };
   const blocks = blocksOf(request.messages);
   if (blocks.some((b) => b?.source?.type === "url" || b?.source?.type === "file")) return { refused: "Content is sent in the request here, not by URL or file." };
   const tools = Array.isArray(request.tools) ? (request.tools as { type?: unknown }[]) : [];
