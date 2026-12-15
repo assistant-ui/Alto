@@ -152,7 +152,7 @@ async function installPlugin(): Promise<{ ok: boolean; note: string }> {
     const why = (installed.err || installed.out).split("\n").find((l) => l.trim())?.trim() ?? `exit ${installed.code}`;
     return { ok: false, note: `Installing the appos plugin in Claude Code failed: ${why.slice(0, 200)}. Try: claude plugin install ${PLUGIN_ID}` };
   }
-  return { ok: true, note: "The appos plugin is in Claude Code for every session: sessions you start from now on follow your attached files. In a session already running, /reload-plugins loads its hooks." };
+  return { ok: true, note: "The appos plugin is in Claude Code for every session: sessions you start from now on follow your attached boards. In a session already running, /reload-plugins loads its hooks." };
 }
 
 /**

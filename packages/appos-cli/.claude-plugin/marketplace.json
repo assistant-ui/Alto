@@ -5,7 +5,7 @@
     {
       "name": "appos",
       "source": "./plugin",
-      "description": "Attaches every session to the appOS files you attached (appos attach): registers it, tracks its sub-agents, and brings it their events"
+      "description": "Every session follows the boards you attached with appos attach: it registers on them, reports its sub-agents and gets their events."
     }
   ]
 }

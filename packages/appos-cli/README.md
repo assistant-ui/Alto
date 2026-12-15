@@ -37,7 +37,7 @@ attached, app tokens, sessions) and leaves the old folder as it was (`src/setup.
 ## Every session
 
 The plugin (`plugin/`) is hooks plus one monitor, `command -v appos >/dev/null && exec appos stream || exit 0`, on for
-every session: a session follows the attached files from its start, with no join step. A session the Board CLI runs
+every session: a session follows the attached boards from its start, with no join step. A session the Board CLI runs
 is left alone, so none registers twice or runs two streams: a named agent's (`BOARD_AGENT`, or a folder a standing
 agent registered in) and one the Board CLI's `board agent` started (`src/join.ts` boardCliSession). Named agents stay
 on the Board CLI until they come to appos (the spec's section 4).
@@ -92,7 +92,7 @@ The Board module is a copy of the Board CLI's code: its `src` (but the tests, an
 how this CLI updates), its `docs` (`docs/contract.md`, what it needs from a board, is the one contract) and its README
 (`docs/board-cli.md`, which says what the module does: where it says `board`, read `appos board`). That manual is the
 Board CLI's, so in the appOS edition read it with these changes: the config folder is `~/.config/appos`
-(`APPOS_CONFIG_DIR`), updates come from the appOS site (above, Install; not npm), a session follows the attached files
+(`APPOS_CONFIG_DIR`), updates come from the appOS site (above, Install; not npm), a session follows the attached boards
 from its start (no dormant sessions, no `board:connect` skill), and its install lines are this README's. Each file names the
 Board commit it was copied at, and `board.json` has the commit and each file's SHA-256. Where the two CLIs differ (the
 config folder, updates, every session following the boards, the agent inbox's Stop hold, the replay), the code asks

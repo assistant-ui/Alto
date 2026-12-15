@@ -2,6 +2,6 @@
   {
     "name": "appos-events",
     "command": "command -v appos >/dev/null && exec appos stream || exit 0",
-    "description": "Events from the appOS files this session follows, one JSON array per line."
+    "description": "Events from the boards this session follows, one JSON array per line."
   }
 ]

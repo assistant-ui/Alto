@@ -75,7 +75,7 @@ export const HELP = `appos: the appOS CLI. One install attaches a coding agent (
                                   sign-in for host actions.
 ${HOST_HELP}
 ${DRIVE_HELP}
-  appos stream                    The attached files' events, as the plugin's monitor runs it.
+  appos stream                    The attached boards' events, as the plugin's monitor runs it.
   appos events | ping | hook <Event> | skill | connect | rename '<name>' | leave
   appos pair <code> | devices     The devices whose signed words this machine trusts (harness-launcher's list,
                                   /etc/harness-launcher/paired-keys.json).
