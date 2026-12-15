@@ -34,12 +34,14 @@
 //   about 2^65 hashes (workers/sandbox/src/move.ts moves those copies' data).
 //
 // Keys over time
-//   The first keys that sign an app are pinned on its origin. An update must
-//   be signed by a key the DID document lists now, and that key must be
-//   pinned already or the update must also carry a signature from a pinned
-//   key (a rotation: the old key co-signs the first bundle under the new
-//   one). Otherwise it is refused as "keys changed" unless the user chooses
-//   a takeover, which erases the origin's data and pins the new keys.
+//   Every bundle must be signed by a key the DID lists now, and nothing
+//   else is remembered about keys (AUI-942; Simon, Dec 14 2026: "if you want
+//   key pinning, do did:key, otherwise do did:web"). A did:key is its one
+//   key. A did:web is its domain, as a website is, and a did:plc is its PLC
+//   log: a key their document lists now signs for them, so a publisher who
+//   changes the key changes it on every device, with the app's data kept.
+//   Identities stored before carry pinnedKeys and keysChanged; asTrust drops
+//   them.
 import {
   base32,
   formatKey,
@@ -435,10 +437,6 @@ export interface VerifiedIdentity {
   signers: string[];
   /** Keys the DID allows now. */
   keys: string[];
-  /** The key list seen at first install. */
-  pinnedKeys: string[];
-  /** The current key list differs from the pinned one. */
-  keysChanged: boolean;
   verifiedAt: number;
   /**
    * The DID document's build floor as read at verifiedAt (buildFloorFromDidDocument), when it sets one. Only a read of
@@ -487,8 +485,7 @@ function publisherUnreachable(id: string): string {
 
 /**
  * What a parent keeps for its copy of an app, and hands the boot page with every open, load and update
- * (workers/sandbox/src/boot.ts): the identity it last verified there (the keys it pinned, and when the DID was last
- * read). The boot page answers with the next one, to keep. Which builds may run in the copy, the copy's own origin
+ * (workers/sandbox/src/boot.ts): the identity it last verified there (the DID's keys, and when it was last read). The boot page answers with the next one, to keep. Which builds may run in the copy, the copy's own origin
  * keeps (boot.ts checkRan): the page around it can't roll it back.
  */
 export interface Trust {
@@ -509,14 +506,12 @@ export function asTrust(raw: unknown): Trust | undefined {
   const { identity: i, highest } = raw as { identity?: Partial<VerifiedIdentity> | null; highest?: unknown };
   const did = typeof i?.id === "string" ? parseDid(i.id) : undefined;
   const identity: VerifiedIdentity | undefined =
-    i && did && did.method === i.method && strings(i.signers) && strings(i.keys) && strings(i.pinnedKeys) && typeof i.verifiedAt === "number"
+    i && did && did.method === i.method && strings(i.signers) && strings(i.keys) && typeof i.verifiedAt === "number"
       ? {
           id: did.id,
           method: did.method,
           signers: i.signers,
           keys: i.keys,
-          pinnedKeys: i.pinnedKeys,
-          keysChanged: i.keysChanged === true,
           verifiedAt: i.verifiedAt >= 0 && i.verifiedAt <= Date.now() ? i.verifiedAt : 0,
         }
       : undefined;
@@ -538,40 +533,18 @@ export class PublisherUnavailableError extends Error {
   }
 }
 
-/** The signer is listed by the DID but not trusted from before: needs a takeover. */
-export class KeysChangedError extends IdentityError {
-  override code = "keys-changed";
-}
-
-function sameSet(a: string[], b: string[]) {
-  return a.length === b.length && a.every((k) => b.includes(k));
-}
-
 /**
- * Decides whether `signers` may run as the DID `id`. The caller has checked that `id` runs on its origin.
- * `previous` is what the origin stored last time, for pinning. A publisher that can't be reached throws
- * PublisherUnavailableError: only an already verified copy reopens without it (canOpenCached).
+ * Decides whether `signers` may run as the DID `id`: a signer must be among the keys the DID lists now. The caller has
+ * checked that `id` runs on its origin. A publisher that can't be reached throws PublisherUnavailableError: only an
+ * already verified copy reopens without it (canOpenCached).
  */
 export async function checkIdentity(
   id: string,
   signers: string[],
-  {
-    previous,
-    fetcher,
-    takeover = false,
-    now = Date.now(),
-  }: {
-    previous?: VerifiedIdentity;
-    /** The user chose to replace the app (its data is erased): accept new keys. */
-    takeover?: boolean;
-    fetcher?: (url: string) => Promise<Response>;
-    now?: number;
-  } = {},
+  { fetcher, now = Date.now() }: { fetcher?: (url: string) => Promise<Response>; now?: number } = {},
 ): Promise<VerifiedIdentity> {
   const did = parseDid(id);
   if (!did) throw new IdentityError(`"${id}" is not a supported DID (did:key, did:web or did:plc).`);
-  const prev = previous?.id === id ? previous : undefined;
-
   const found = await allowedKeys(did, fetcher);
   // An outage, not a removed key: nothing is decided without the publisher.
   if (!found.reached) throw new PublisherUnavailableError(id);
@@ -588,32 +561,11 @@ export async function checkIdentity(
           : `${id} does not list the key that signed this bundle (${signers.join(", ")}).`,
     );
   }
-  const inDoc = signers.filter((s) => keys.includes(s));
-  let pinnedKeys = inDoc;
-  let keysChanged = false;
-  if (prev) {
-    const pinnedSigner = inDoc.some((s) => prev.pinnedKeys.includes(s));
-    const endorsed = signers.some((s) => prev.pinnedKeys.includes(s));
-    if (!pinnedSigner && !endorsed && !takeover) {
-      throw new KeysChangedError(
-        `${id} is now signed by a key this device hasn't seen (${inDoc.join(", ")}), and no key it trusted endorsed it. ` +
-          "If you trust the publisher, replace the app: its data on this device will be erased.",
-      );
-    }
-    // Keep pinned keys the document still lists; add the new signer.
-    pinnedKeys = [...new Set([...prev.pinnedKeys.filter((k) => keys.includes(k)), ...inDoc])];
-    // A takeover starts over with only the new keys.
-    if (!pinnedSigner && !endorsed) pinnedKeys = inDoc;
-    // Signed by a key that wasn't pinned (endorsed rotation or takeover).
-    keysChanged = !pinnedSigner || (prev.keysChanged && sameSet(prev.pinnedKeys, pinnedKeys));
-  }
   return {
     id,
     method: did.method,
     signers,
     keys,
-    pinnedKeys,
-    keysChanged,
     verifiedAt: now,
     ...(floor !== undefined ? { floor } : {}),
     ...(feeds ? { feeds } : {}),

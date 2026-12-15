@@ -57,6 +57,7 @@ import { HandleError } from "../dashboard/src/lib/handles";
 import { importUrlKey } from "./signed-url";
 import { generatePlatformKey, importSigningKey, importVerifyingKey, type SigningKey, type VerifyingKey } from "./token";
 import { fail } from "./answers";
+import { unnamedStorageNotice } from "./storage-warning";
 
 export interface Env {
   LOADER: WorkerLoader;
@@ -332,6 +333,10 @@ export interface Notice {
   title: string;
   body?: string;
   at: number;
+  /** One notice per key: a newer one takes its place (a file's storage notice, storage-warning.ts). */
+  key?: string;
+  /** The file's address in the shell (/<handle>/<folders>/<name>), opened when the notice is tapped. */
+  path?: string;
 }
 
 /**
@@ -385,11 +390,17 @@ export class Inbox extends DurableObject<Env> {
     return (this.ctx.storage.kv.get<Invite[]>("invites") ?? []).filter((x) => x.expiresAt > now);
   }
   add(n: Notice) {
-    const list = [n, ...(this.ctx.storage.kv.get<Notice[]>("list") ?? [])].slice(0, 100);
-    this.ctx.storage.kv.put("list", list);
+    const rest = (this.ctx.storage.kv.get<Notice[]>("list") ?? []).filter((x) => n.key === undefined || x.key !== n.key);
+    this.ctx.storage.kv.put("list", [n, ...rest].slice(0, 100));
+  }
+  /** Takes out the notice with this key, once what it told of is over. */
+  remove(key: string) {
+    const all = this.ctx.storage.kv.get<Notice[]>("list") ?? [];
+    const rest = all.filter((x) => x.key !== key);
+    if (rest.length !== all.length) this.ctx.storage.kv.put("list", rest);
   }
   list(): Notice[] {
-    return this.ctx.storage.kv.get<Notice[]>("list") ?? [];
+    return (this.ctx.storage.kv.get<Notice[]>("list") ?? []).filter((n) => !unnamedStorageNotice(n));
   }
   /** The apps the user has LiveWorkers of here (ShellEntry GET /actors reads them): noted when they list or make one. */
   noteApp(did: string) {
