@@ -423,7 +423,7 @@ async function signin(request: Request, deps: DbatDeps): Promise<Response> {
     // neither sends (SameSite=Strict) nor reads.
     const site = request.headers.get("sec-fetch-site");
     const token = cookieOf(request, CONSENT_COOKIE);
-    if ((site !== null && site !== "same-origin") || !token || token !== form.get("go")) return refused(`Allow from ${hn}'s own page.`, 403);
+    if ((site !== null && site !== "same-origin") || !token || token !== form.get("go")) return refused(`This page expired. Start again from ${name}.`, 403);
     if (!(await deps.cloud.dbatApprove(session.accessToken, id.origin, deps.members).catch(() => false))) return refused(`${hn} couldn't save that. Try again.`, 503);
     cookies.push(`${CONSENT_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0`);
     return go(back);

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Dialog } from "./Dialog";
 import { AppIcon } from "./AppIcon";
 import {
+  AI_GATEWAY_DETAIL,
   CAPABILITIES,
   GITHUB_WRITE_DETAIL,
   atprotoDetail,
@@ -20,6 +21,7 @@ import { onAnyPrompt, shownPrompt, shownValue, type PromptKind } from "../lib/pr
 import { addWithKey, addWithSignIn, answerConnectionPrompt, type ConnectionPrompt } from "../lib/connections-account";
 import { gb } from "../../../cloud/blobs";
 import { DEFAULT_LIMIT, type SpendLimit } from "../lib/ai-spend";
+import { loadRoles } from "../lib/roles-account";
 import { LimitNoticeBar, LimitPicker } from "./SpendLimit";
 import { useArmed } from "./useArmed";
 import { answerLeavePrompt, type LeavePrompt } from "../lib/dbcr";
@@ -219,6 +221,12 @@ function PromptDialog({ prompt }: { prompt: Prompt }) {
   // AI: the app's daily spend limit, $5/day unless the user picks another.
   const [limit, setLimit] = useState<SpendLimit | undefined>(DEFAULT_LIMIT);
   const ai = prompt.cap === "ai";
+  // AI while an AI gateway app holds the role: the cloud sends its calls there, under the gateway's own keys and limits,
+  // so this limit doesn't apply and isn't asked (it's kept, at the default, for when appOS serves AI again).
+  const [gateway, setGateway] = useState(false);
+  useEffect(() => {
+    if (ai) void loadRoles().then((r) => setGateway(!!r?.holders["ai-gateway"]));
+  }, [ai]);
   // Notifications: this device's part (src/lib/push.ts). Allow turns it on too where it's off, in the click itself, so
   // the browser asks next; why it couldn't shows in Settings.
   const notifications = prompt.cap === "notifications";
@@ -238,9 +246,15 @@ function PromptDialog({ prompt }: { prompt: Prompt }) {
       description={<p>{prompt.publisher}</p>}
     >
       <p className="notice">
-        {prompt.cap === "github" && prompt.scopes?.includes("write") ? GITHUB_WRITE_DETAIL : prompt.cap === "atproto" && prompt.scopes ? atprotoDetail(prompt.scopes) : cap.detail}
+        {gateway
+          ? AI_GATEWAY_DETAIL
+          : prompt.cap === "github" && prompt.scopes?.includes("write")
+            ? GITHUB_WRITE_DETAIL
+            : prompt.cap === "atproto" && prompt.scopes
+              ? atprotoDetail(prompt.scopes)
+              : cap.detail}
       </p>
-      {ai && <LimitPicker value={DEFAULT_LIMIT} onChange={setLimit} />}
+      {ai && !gateway && <LimitPicker value={DEFAULT_LIMIT} onChange={setLimit} />}
       {notifications && device && device !== "on" && (
         <p className="notice">{device === "off" ? "Allow also turns notifications on for this device; your browser asks next." : DEVICE_PUSH_TEXT[device]}</p>
       )}

@@ -728,6 +728,7 @@ export class AppRunner extends DurableObject<Env> {
         hash: pending.hash,
         by: pending.by,
         denied: pending.denied === true,
+        ...(pending.reaches?.length ? { reaches: pending.reaches } : {}),
       },
     };
   }

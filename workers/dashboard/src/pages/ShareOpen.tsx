@@ -220,7 +220,7 @@ export function ShareOpen() {
     return (
       <div className="share-open" role="dialog" aria-labelledby="share-open-ask">
         <h2 id="share-open-ask">Join this shared file?</h2>
-        <p>It opens in {asking.app}, and you get the role its link gives. Only join links from people you know.</p>
+        <p>It opens in {asking.app}, and you get the role its link gives. People on the file will see your name, handle and picture. Only join links from people you know.</p>
         <button type="button" disabled={!armed} onClick={() => asking.answer(true)}>
           Join
         </button>{" "}

@@ -127,7 +127,7 @@ function NotificationsSection() {
     <section aria-labelledby="notifications">
       <h2 id="notifications">Notifications</h2>
       <p className="settings-hint">
-        Apps you allow send their notices to each device where notifications are on, even with appOS closed, under the app's name. They show on your lock screen. Every notice also stays in appOS, in the avatar's menu.
+        Apps you allow send their notices to each device where notifications are on, even with appOS closed, under the app's name. They can show on your lock screen. Recent notices also show in appOS, in the avatar's menu.
       </p>
       {account.status !== "signed-in" ? (
         <p className="settings-hint">Sign in to appOS to get notifications.</p>
@@ -189,7 +189,7 @@ function AiSection() {
             placeholder="Optional"
             value={ai.elevenlabsKey}
             onSave={(v) => saveAiSettings({ elevenlabsKey: v })}
-            help="For ElevenLabs transcription. On this device needs no key."
+            help="Only for ElevenLabs transcription."
           />
         </>
       )}

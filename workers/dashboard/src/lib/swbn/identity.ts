@@ -424,10 +424,12 @@ export function canOpenCached(id: string, identity: Pick<VerifiedIdentity, "id" 
 
 /** What a device says when an app can't open without a live publisher (code "publisher-unavailable"). */
 export const PUBLISHER_REQUIRED = "Connect to the internet to verify this app with its publisher. Your app data is still here.";
+/** The same, online: the publisher is down or refuses browsers, and the person can only wait. */
+export const PUBLISHER_UNREACHED = "Couldn't reach this app's publisher to verify it. Try again later. Your app data is still here.";
 
 /**
  * Why a bundle signed as `id` couldn't be checked (code "publisher-unavailable"), said to whoever checks it: the cloud,
- * a developer, an install. A device opening an app shows PUBLISHER_REQUIRED for the code instead.
+ * a developer, an install. A device opening an app shows PUBLISHER_REQUIRED or PUBLISHER_UNREACHED for the code instead.
  */
 function publisherUnreachable(id: string): string {
   const url = (parseDid(id) as { url?: string } | undefined)?.url;
@@ -506,9 +508,9 @@ export async function checkIdentity(
         ? `This bundle is not signed by the key its DID (${id}) names.`
         : keys.length === 0
           ? did.method === "plc"
-            ? `${id}'s document (${did.url}) has no Ed25519 key at #appos, so nothing may sign it. ` +
+            ? `No signing key for ${id} at ${did.url}: the document is missing, names another id, or has no Ed25519 key at #appos. ` +
               "Its publisher adds one with a PLC operation that sets verificationMethods.appos to the signing key's did:key."
-            : `${id} lists no Ed25519 keys in ${did.url}, so nothing may sign it.`
+            : `No signing key for ${id} at ${did.url}: the document is missing, names another id, or lists no Ed25519 key under assertionMethod.`
           : `${id} does not list the key that signed this bundle (${signers.join(", ")}).`,
     );
   }

@@ -1059,8 +1059,8 @@ export interface LiveWorkerInfo {
   /** The owner sees every grant: user → role. */
   grants?: Record<string, "editor" | "viewer">;
   running?: { version: string; build?: number; hash: string };
-  /** A newer build a member asked for, waiting for the owner. */
-  pending?: { version: string; build?: number; hash: string; by: string; denied: boolean };
+  /** A newer build a member asked for, waiting for the owner, and the hosts it may reach that the running one may not. */
+  pending?: { version: string; build?: number; hash: string; by: string; denied: boolean; reaches?: string[] };
   /**
    * Open to the web (appos.requestOpenWeb()): since when, and `url`, the file's address plus ".git", where git's smart
    * HTTP reaches it from anywhere (no url while the file has no address yet); else null.
@@ -1103,7 +1103,7 @@ async function liveWorkerJson<T>(path: string, init: Init = {}): Promise<T> {
   return (await res.json()) as T;
 }
 
-/** A connection to one LiveWorker: RPC, fetch and a live socket, each with the user's claims. */
+/** A connection to one LiveWorker: RPC and fetch, each with the user's claims. A socket is backend.connect(`${path}/…`). */
 export class LiveWorker {
   readonly path: string;
   /** The signed-in user's roles, as of open(). */
@@ -1169,6 +1169,7 @@ export class LiveWorker {
         runningBuild: info.running?.build,
         requested: p.version,
         requestedBuild: p.build,
+        reaches: p.reaches,
       });
       showSheet({
         title,

@@ -54,7 +54,7 @@ interface VoiceProvider {
 /** Where the user picks and sets up transcription; every message that needs them there names it. */
 const VOICE_SETTINGS = "appOS Settings → AI & voice";
 
-// --- On this device: Web Speech
+// --- This browser: Web Speech
 
 type SpeechRecognitionCtor = {
   new (): SpeechRecognitionLike;
@@ -112,7 +112,7 @@ async function onDevice(SR: SpeechRecognitionCtor, lang: string): Promise<{ loca
 
 const device: VoiceProvider = {
   id: "device",
-  label: "On this device",
+  label: "This browser",
   async unavailable() {
     const SR = speechCtor();
     if (!SR) return `This browser has no speech recognition. Pick ElevenLabs in ${VOICE_SETTINGS}.`;
@@ -425,7 +425,7 @@ export function stopVoice(did: string) {
   for (const stop of live.get(did) ?? []) stop();
 }
 
-// --- The shell's notice: "ElevenLabs refused the key … Dictating on this device for now." with Open Settings.
+// --- The shell's notice: "ElevenLabs refused the key … Dictating with this browser for now." with Open Settings.
 // One at a time; the newest replaces it. One the user dismissed stays away until the page reloads.
 
 let notice: string | undefined;
@@ -503,7 +503,7 @@ async function openMic(): Promise<Mic> {
   };
 }
 
-const FALLBACK = "Dictating on this device for now.";
+const FALLBACK = "Dictating with this browser for now.";
 
 /**
  * The provider the user picked, or on this device when the pick can't run (no ElevenLabs key): dictation keeps

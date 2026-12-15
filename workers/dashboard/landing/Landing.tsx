@@ -85,7 +85,7 @@ const IDEAS: { icon: IconName; title: string; text: string; href: string }[] = [
   {
     icon: "shield-01",
     title: "Capabilities belong to the OS",
-    text: "Apps ask for a language model, voice or the microphone by type, never by provider. You approve each app once and set its daily spend limit. Keys stay in the shell.",
+    text: "Apps ask for a language model, voice or the microphone by type, never by provider. You approve each app once and set its daily spend limit. Apps that call AI never see your keys.",
     href: `${GALLERY}#/what-is-appos/capabilities-belong-to-the-os`,
   },
   {
@@ -97,10 +97,10 @@ const IDEAS: { icon: IconName; title: string; text: string; href: string }[] = [
 ];
 
 const CHANGES: { title: string; text: string }[] = [
-  { title: "Apps outlive their developers", text: "The file keeps working after the company behind it stops." },
+  { title: "Apps can outlive their developers", text: "If the company behind an app stops, you can fork it and keep using it." },
   { title: "You share an app like a document", text: "Send the file or a link, and it runs." },
   { title: "You can change it", text: "A bundle is the web's own HTML, CSS and JavaScript. You or your agent can edit it and run your own copy." },
-  { title: "Your data stays yours", text: "It sits on a host you picked. Move it or delete it without asking anyone." },
+  { title: "Your data stays yours", text: "It sits on a host you picked. Delete it without asking anyone." },
 ];
 
 const PACKAGES = [

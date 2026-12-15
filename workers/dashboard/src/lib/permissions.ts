@@ -39,12 +39,12 @@ export const CAPABILITIES: Record<Capability, { label: string; ask: string; deta
   ai: {
     label: "AI",
     ask: "wants to use AI",
-    detail: "It can send text to the AI model set up in Settings. Calls use your key and count toward its bill, up to the limit you set.",
+    detail: "It can send text and files to the AI model set up in Settings. Calls use your key, up to the daily limit you set.",
   },
   microphone: {
     label: "Microphone",
     ask: "wants to use your microphone",
-    detail: "It can hear you while it records. appOS shows when it is listening.",
+    detail: "It can use your microphone while it's open. Your browser shows when the microphone is on.",
   },
   github: {
     label: "GitHub",
@@ -62,7 +62,7 @@ export const CAPABILITIES: Record<Capability, { label: string; ask: string; deta
   clipboard: {
     label: "Clipboard",
     ask: "wants to read your clipboard",
-    detail: "It can read what you copied when you paste in it. It restarts to apply this.",
+    detail: "It can read what you've copied whenever you're using it. This applies the next time it starts.",
   },
   // For an app that declares local-network (appos.permissions), asked as it opens; see frameAllowFor.
   "local-network": {
@@ -75,7 +75,7 @@ export const CAPABILITIES: Record<Capability, { label: string; ask: string; deta
     label: "Notifications",
     ask: "wants to send you notifications",
     detail:
-      "Its notices reach the devices where you turned notifications on, even with appOS closed, under its name. They show on your lock screen. Every notice also stays in appOS, in the avatar's menu.",
+      "Its notices reach the devices where you turned notifications on, even with appOS closed, under its name. They can show on your lock screen. Recent notices also show in appOS, in the avatar's menu.",
   },
 };
 
@@ -104,6 +104,9 @@ export const atprotoDetail = (scopes: string[]) => CAPABILITIES.atproto.detail.r
 /** The prompt's words for an app that may also change things on GitHub (appos.connections.github scopes include "write"). */
 export const GITHUB_WRITE_DETAIL =
   "appOS makes GitHub calls for it as you: it can read and change the repositories, pull requests and issues your GitHub account can, as far as appOS's GitHub App allows. It never sees your GitHub sign-in.";
+
+/** The AI prompt's words while an AI gateway app holds the role (Settings, Roles): its keys and limits apply, not appOS's. */
+export const AI_GATEWAY_DETAIL = "It can send text and files to your AI gateway app, which uses its own keys and limits.";
 
 // Own keys only: `in` is also true for what every object inherits ("toString", "constructor").
 export const isCapability = (v: unknown): v is Capability => typeof v === "string" && Object.hasOwn(CAPABILITIES, v);

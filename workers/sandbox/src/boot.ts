@@ -1,4 +1,4 @@
-import { asTrust, bundleUrlId, canOpenCached, checkIdentity, PUBLISHER_REQUIRED, PublisherUnavailableError, IdentityError, labelIn, type Trust, type VerifiedIdentity } from "../../dashboard/src/lib/swbn/identity";
+import { asTrust, bundleUrlId, canOpenCached, checkIdentity, PUBLISHER_REQUIRED, PUBLISHER_UNREACHED, PublisherUnavailableError, IdentityError, labelIn, type Trust, type VerifiedIdentity } from "../../dashboard/src/lib/swbn/identity";
 import { readFragment, SALT_RE } from "../../dashboard/src/lib/fragment";
 import { browserDidFetch, DID_CORS_HEADER, prefetchDid } from "../../dashboard/src/lib/swbn/did-fetch";
 import { isSigned, isWebBundle } from "../../dashboard/src/lib/swbn/integrity";
@@ -287,7 +287,9 @@ function fail(origin: string, error: unknown) {
   // An app opening on a device: the device's words, not the checker's (verify.ts names the DID document it missed).
   let message = code === "publisher-unavailable" ? PUBLISHER_REQUIRED : error instanceof Error ? error.message : String(error);
   if (error instanceof PublisherUnavailableError && navigator.onLine) {
-    message = `${error.message} The publisher must allow browser access with ${DID_CORS_HEADER}.`;
+    // Online, the publisher is down or refuses browsers: the person can only wait, so the why goes to the console.
+    console.warn(`${error.message} If the publisher is up, it must send ${DID_CORS_HEADER}.`);
+    message = PUBLISHER_UNREACHED;
   }
   say(`Could not load app: ${message}`);
   reply(origin, { type: "appos:error", message, code: typeof code === "string" ? code : undefined });
