@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { isBuiltinId } from "./tab-ids";
+import { isStartId } from "./tab-ids";
 import { markOpenStart } from "./sandbox";
 import { isAwake } from "./tabs";
 
@@ -45,7 +45,7 @@ export function useOpenings(): string[] {
 
 /** Whether opening `id` waits for its app: an app's file whose frame isn't awake yet. */
 function waits(id: string): boolean {
-  return !isBuiltinId(id) && !isAwake(id);
+  return !isStartId(id) && !isAwake(id);
 }
 
 function drop(id: string) {
@@ -72,7 +72,7 @@ export function cancelPreload(id: string) {
 
 /**
  * Opens file `id`: `go` (the navigation to its tab) runs once its app is ready, or SLOW_MS from now. A file that
- * doesn't wait (its frame is already awake, a built-in) goes at once. One open at a time: an earlier one
+ * doesn't wait (its frame is already awake, a start page) goes at once. One open at a time: an earlier one
  * still waiting is dropped.
  */
 export function openWhenReady(id: string, go: () => void) {

@@ -3,7 +3,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useAppFilePicker } from "../components/DropToInstall";
 import { openRemoteApp } from "../lib/remote-apps";
 import { Invited } from "../components/Invited";
-import { Link, useNavigate } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import {
   AddAppSheet,
   AppGrid,
@@ -20,7 +20,7 @@ import { SkeletonReveal } from "../components/SkeletonReveal";
 import { Tabs } from "../components/Tabs";
 import { downloadApp, getApp, listApps, madeHere, onAppsChanged, publisherLabel, type AppSummary } from "../lib/apps";
 import { filesForkConfirm, forkApp, forkConfirm, forkFiles, forkRefusal, ownedFiles } from "../lib/fork";
-import { loadCatalog, storeApp, useStoreAccess, type CatalogApp } from "../lib/catalog";
+import { loadCatalog, openStoreApp, useStoreAccess, type CatalogApp } from "../lib/catalog";
 import { FILES_APP_DID } from "../lib/files-app";
 import { listDevApps, onDevAppsChanged, promotedApp, type DevAppSummary } from "../lib/dev-store";
 import { AGENTS_DOCS } from "../name";
@@ -42,10 +42,10 @@ import {
   type TrashFile,
 } from "../lib/files";
 import { hiddenLiveWorkers, listLiveFiles, onLiveFilesChanged, removeAppConfirm, removeAppWithFiles, type LiveFile } from "../lib/live-files";
-import { eraseAppData, openSettings } from "../lib/sandbox";
+import { eraseAppData, markOpenStart, openSettings } from "../lib/sandbox";
+import { getSalt } from "../lib/origins";
 import { hover, openWhenReady, press, unhover, unpress } from "../lib/opening";
 import { releaseLabel } from "../lib/swbn/release";
-import { BUILTIN_APPS, STORE_ID } from "../lib/tab-ids";
 
 type HomeMenu =
   | { kind: "add" | "filter"; anchor: HTMLElement }
@@ -75,9 +75,11 @@ const passes = (on: ReadonlySet<Filter>, made: boolean, hasUpdate: boolean) =>
 
 /** Home's apps as list rows or as the icon grid: kept on this device. */
 type View = "list" | "grid";
+/** Home's tabs. The address names any but All (/home?tab=store), so a link or a reload shows it. */
 const APP_TABS = [
   { value: "all", label: "All" },
   { value: "drafts", label: "Drafts" },
+  { value: "store", label: "Store" },
 ] as const;
 const VIEW_KEY = "appos:home-view";
 const savedView = (): View => {
@@ -91,14 +93,18 @@ const savedView = (): View => {
 const AppInfo = lazy(() => import("../components/AppInfo").then((m) => ({ default: m.AppInfo })));
 
 /**
- * Home: the user's apps. Their files are in each app's App info and in the
- * Files app (src/lib/files.ts). At the bottom, the dock: the App Store (its
- * members only), the Files app, Settings and Trash.
+ * Home: the user's apps, their drafts and, for its members (workers/dashboard/store.ts), the App Store, each under its
+ * tab. Their files are in each app's App info and in the Files app (src/lib/files.ts). At the bottom, the dock: the
+ * Files app, Settings and Trash.
  */
 export function Dashboard() {
   const [apps, setApps] = useState<Map<string, AppSummary> | null>(null);
   const [drafts, setDrafts] = useState<DevAppSummary[] | null>(null);
   const [adding, setAdding] = useState<string[]>([]);
+  /** The store's catalog, or why it didn't load; the store apps being added now; a count that reads the catalog again. */
+  const [catalog, setCatalog] = useState<CatalogApp[] | Error>();
+  const [opening, setOpening] = useState<string[]>([]);
+  const [reread, setReread] = useState(0);
   const [liveFiles, setLiveFiles] = useState<LiveFile[]>([]);
   const [liveWorkers, setLiveWorkers] = useState<Map<string, LiveWorkerEntry[]>>(new Map());
   const [trash, setTrash] = useState<Map<string, TrashEntry[]>>(new Map());
@@ -111,7 +117,6 @@ export function Dashboard() {
   const [menu, setMenu] = useState<HomeMenu | null>(null);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [query, setQuery] = useState("");
-  const [tab, setTab] = useState<(typeof APP_TABS)[number]["value"]>("all");
   const [filters, setFilters] = useState<ReadonlySet<Filter>>(new Set());
   const [view, setView] = useState<View>(savedView);
   const showAs = (v: View) => {
@@ -126,6 +131,12 @@ export function Dashboard() {
   const closeMenu = useCallback(() => setMenu(null), []);
   // The App Store: only for its members (workers/dashboard/store.ts).
   const store = useStoreAccess();
+  const tabs = APP_TABS.filter((t) => store || t.value !== "store");
+  const [params, setParams] = useSearchParams();
+  const tab = tabs.find((t) => t.value === params.get("tab"))?.value ?? "all";
+  const setTab = (value: typeof tab) =>
+    setParams((p) => (value === "all" ? p.delete("tab") : p.set("tab", value), p), { replace: true });
+  const inStore = tab === "store";
   const account = useAccount().status;
 
   // This device's apps and files.
@@ -239,6 +250,21 @@ export function Dashboard() {
   /** An app opened without a file: a file-based app's open tab or start page; any other's home file, else its last-used file, or a new one. */
   const launch = (appId: string) => openApp(appId).then(goFromHere(), fail);
 
+  /** A store app that isn't here yet: added, then opened, timed from the click; not over a person who left Home meanwhile. */
+  function openFromStore(c: CatalogApp) {
+    if (opening.includes(c.id)) return;
+    const started = performance.now();
+    const at = window.location.pathname;
+    setOpening((ids) => [...ids, c.id]);
+    void openStoreApp(c)
+      .then((id) => {
+        if (window.location.pathname !== at) return;
+        markOpenStart(started);
+        navigate(`/apps/${id}`);
+      }, fail)
+      .finally(() => setOpening((ids) => ids.filter((other) => other !== c.id)));
+  }
+
   async function makeNew(appId: string) {
     // Made either way; opened only when the person is still where they asked.
     const open = goFromHere();
@@ -342,15 +368,22 @@ export function Dashboard() {
   // first click adds.
   const filesApp = [...(apps?.values() ?? [])].find((a) => a.bundleId === FILES_APP_DID);
   const noFiles = Boolean(apps) && !filesApp;
-  const [storeFiles, setStoreFiles] = useState<CatalogApp>();
+  // The store's catalog: read each time the Store tab shows, and for the dock's Files while none is here.
   useEffect(() => {
-    if (!store || !noFiles) return;
+    if (!store || !(inStore || noFiles)) return;
     let stale = false;
-    void loadCatalog().then((list) => !stale && setStoreFiles(list.find((c) => c.id === FILES_APP_DID)), () => {});
+    void loadCatalog().then(
+      (list) => !stale && setCatalog(list),
+      (e: Error) => !stale && setCatalog(e),
+    );
+    // Recover this install's salt while the person browses. Only an open contacts an app's origin.
+    if (inStore && navigator.onLine) void getSalt().catch(() => {});
     return () => {
       stale = true;
     };
-  }, [store, noFiles]);
+  }, [store, inStore, noFiles, reread]);
+  const listed = Array.isArray(catalog) ? catalog : [];
+  const storeFiles = listed.find((c) => c.id === FILES_APP_DID);
 
   const installed = tab === "all" ? [...(apps?.values() ?? [])].filter((a) => a !== filesApp) : [];
   const needle = query.trim().toLowerCase();
@@ -358,17 +391,34 @@ export function Dashboard() {
   const showDrafts = passes(filters, true, false);
   const installedItems = installed.filter((a) => matches(a) && passes(filters, madeHere(a.source), !!a.updates?.available)).map(appItem);
   const unpromoted = drafts?.filter((draft) => !promotedApp(draft, apps ?? new Map()));
-  const draftItems: AppsItem[] = (showDrafts ? unpromoted ?? [] : []).filter(matches).map((draft) => ({
+  const draftItems: AppsItem[] = (showDrafts && !inStore ? unpromoted ?? [] : []).filter(matches).map((draft) => ({
     key: draft.id,
     appKey: draft.id,
     name: draft.name,
-    draftLabel: adding.includes(draft.id) ? "Adding…" : "Draft",
+    status: adding.includes(draft.id) ? "Adding…" : "Draft",
     open: () => editDraft(draft.id),
     ...(!adding.includes(draft.id) && itemMenu(draft.id)),
   }));
-  const emptyMessage = tab === "drafts"
-    ? (unpromoted?.length ? "No drafts match." : "No drafts yet. Choose Add → Create to start one.")
-    : (installed.length || unpromoted?.length ? "No apps match." : "No apps yet. Drag an app file here.");
+  // The store's apps, less Files (the dock's): one here opens as on All; any other is added by its first open.
+  const inCatalog = (inStore ? listed : []).filter((c) => c.id !== FILES_APP_DID);
+  const storeItems: AppsItem[] = inCatalog.filter(matches).map((c) => {
+    const here = [...(apps?.values() ?? [])].find((a) => a.bundleId === c.id);
+    return {
+      key: c.id,
+      appKey: c.id,
+      name: c.name,
+      icon: c.icon,
+      status: opening.includes(c.id) ? "Opening…" : undefined,
+      added: Boolean(here),
+      description: snippet(c.description),
+      open: () => (here ? void launch(here.id) : openFromStore(c)),
+    };
+  });
+  const emptyMessage = inStore
+    ? (inCatalog.length ? "No apps match." : "No apps in the store yet.")
+    : tab === "drafts"
+      ? (unpromoted?.length ? "No drafts match." : "No drafts yet. Choose Add → Create to start one.")
+      : (installed.length || unpromoted?.length ? "No apps match." : "No apps yet. Drag an app file here.");
 
   async function createDraft(name: string) {
     const { createDevApp } = await import("../lib/dev-apps");
@@ -387,19 +437,10 @@ export function Dashboard() {
     setMenu((current) => (current?.kind === kind ? null : { kind, anchor }));
 
   const dockItems: AppsItem[] = [
-    ...(store ? [{ key: "store", ...BUILTIN_APPS.store, open: () => navigate(`/apps/${STORE_ID}`) }] : []),
     ...(filesApp
       ? [appItem(filesApp)]
       : store && storeFiles
-        ? [
-            {
-              key: "files",
-              name: storeFiles.name,
-              icon: storeFiles.icon,
-              appKey: storeFiles.id,
-              open: () => void storeApp(storeFiles).then((app) => openApp(app.id)).then(goFromHere(), fail),
-            },
-          ]
+        ? [{ key: "files", name: storeFiles.name, icon: storeFiles.icon, appKey: storeFiles.id, open: () => openFromStore(storeFiles) }]
         : []),
     { key: "settings", name: "Settings", icon: "/icons/settings.svg", appKey: "settings", open: () => openSettings() },
     { key: "trash", name: "Trash", icon: "/icons/trash.svg", appKey: "trash", open: () => setSheet({ kind: "trash" }) },
@@ -448,6 +489,8 @@ export function Dashboard() {
           <IconButton
             icon="filter-horizontal"
             data-badge={filters.size > 0 ? "on" : "off"}
+            // The filters are about apps here: where each came from, and its updates.
+            disabled={inStore}
             label={filters.size === 0 ? "Filter apps" : `Filter apps: ${[...filters].map((f) => FILTERS[f]).join(", ")}`}
             data-tip="Filter"
             aria-haspopup="menu"
@@ -463,7 +506,7 @@ export function Dashboard() {
       <Tabs
         className="home-tabs"
         label="Apps"
-        items={APP_TABS}
+        items={tabs}
         value={tab}
         onChange={setTab}
         actions={
@@ -484,11 +527,18 @@ export function Dashboard() {
         }
       >
         {tab === "all" && <Invited account={account} onAccepted={() => setRelist((n) => n + 1)} />}
-        <SkeletonReveal loading={(!apps || !drafts) && !error} skeleton={<AppsSkeleton view={view} />}>
+        <SkeletonReveal loading={(!apps || !drafts || (inStore && !catalog)) && !error} skeleton={<AppsSkeleton view={view} />}>
           {installedItems.length > 0 && <AppSection label="Installed" items={installedItems} view={view} />}
           {draftItems.length > 0 && <AppSection label="Drafts" heading={tab === "all"} items={draftItems} view={view} />}
-          {apps && drafts && !installedItems.length && !draftItems.length && (
-            <p className="home-empty">{emptyMessage}</p>
+          {storeItems.length > 0 && <AppSection label="Store" heading={false} items={storeItems} view={view} />}
+          {inStore && catalog instanceof Error ? (
+            <p className="home-empty" role="alert">
+              {catalog.message} <button className="ghost" onClick={() => (setCatalog(undefined), setReread((n) => n + 1))}>Try again</button>
+            </p>
+          ) : (
+            apps && drafts && (!inStore || catalog) && !installedItems.length && !draftItems.length && !storeItems.length && (
+              <p className="home-empty">{emptyMessage}</p>
+            )
           )}
         </SkeletonReveal>
       </Tabs>

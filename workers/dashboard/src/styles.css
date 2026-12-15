@@ -585,7 +585,7 @@ select:disabled {
   flex-direction: column;
 }
 
-/* Home's dock (src/pages/Dashboard.tsx): the App Store, Files, Settings and Trash, at the bottom of the pane while
+/* Home's dock (src/pages/Dashboard.tsx): Files, Settings and Trash, at the bottom of the pane while
    Home scrolls behind it. Each icon's name shows above it on hover or focus. */
 .dock-area {
   position: sticky;
@@ -1831,13 +1831,11 @@ p.info-row {
   visibility: hidden;
 }
 
-/* The built-in pages in a pane: the App Store (store/) and an app's start page (start/). */
-.store-pane,
+/* The built-in page in a pane: an app's start page (start/). */
 .start-pane {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.store,
 .start {
   width: 100%;
   max-width: 640px;
@@ -2945,7 +2943,7 @@ button.file-row-open {
   position: relative;
   padding: 0;
 }
-.draft-badge {
+.status-badge {
   position: absolute;
   top: calc(var(--icon) - 13px);
   padding: 1px 6px;
@@ -3072,6 +3070,29 @@ button.app-row-more {
 button.app-row-more:hover,
 button.app-row-more[aria-expanded="true"] {
   background: var(--fill);
+  color: var(--fg);
+}
+
+/* A store app's mark (HomeSheets.tsx AddedMark): a check once it is in your apps, a plus until then. At the end of
+   its list row, where More is for an app; on its icon's corner in the grid. */
+.added-mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  color: var(--muted);
+}
+.home-grid .added-mark {
+  position: absolute;
+  top: -4px;
+  left: calc(50% + var(--icon) / 2 - 12px);
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--bg);
+  box-shadow: 0 0 0 1px var(--tile-edge);
   color: var(--fg);
 }
 
