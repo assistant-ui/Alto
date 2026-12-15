@@ -7,7 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 /** The script's commands, as its usage() lists them; git runs git-credential, so help leaves it out. */
-const LISTED = ["push", "dev", "sign", "resign", "pack", "publish", "promote", "prune", "keygen", "origin", "secrets", "relay", "git-setup"];
+const LISTED = ["push", "dev", "sign", "resign", "pack", "publish", "promote", "prune", "keygen", "origin", "secrets", "git-setup"];
 export const DEV_COMMANDS = new Set([...LISTED, "git-credential"]);
 /** What appos help says of them, beside devCommandsFile(), which it describes. */
 export const DEV_HELP = `appos ${LISTED.join(" | ")} …

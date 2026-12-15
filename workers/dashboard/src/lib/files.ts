@@ -7,6 +7,7 @@
 // Any other app follows the home rule: an app with appos.home opens its home
 // file on the default host, made on first open; others open their last-used
 // file (or workspace), or a new one.
+import { forksOf, mayFork } from "./file-fork";
 import { CLOUD, parseLiveWorkerId, type Role } from "./live-workers/model";
 import { liveWorkerHosts, defaultLiveWorkerHost, type LiveWorkerEntry, type AppRef, type HostFile } from "./live-workers/hosts";
 import { getApp, listApps, type AppSummary, type InstalledApp } from "./apps";
@@ -461,7 +462,7 @@ export function fileUrl(f: Pick<HomeFile, "path" | "host" | "app">, origin: stri
 }
 
 /** What appos.files.all() answers: every file, read-only, and every host, this device first. */
-export function fileIndex(files: HomeFile[], savedHosts: string[], folders: HostFolder[]): FileIndex {
+export function fileIndex(files: HomeFile[], savedHosts: string[], folders: HostFolder[], apps: Pick<AppSummary, "bundleId" | "name" | "source" | "signedHere" | "heritage">[] = []): FileIndex {
   const ids = [DEVICE, CLOUD, ...savedHosts];
   for (const f of files) if (!ids.includes(f.host)) ids.push(f.host);
   return {
@@ -483,6 +484,8 @@ export function fileIndex(files: HomeFile[], savedHosts: string[], folders: Host
       ...(f.role ? { role: f.role } : {}),
       ...(f.folder ? { folder: f.folder } : {}),
       ...(fileUrl(f, location.origin) ? { url: fileUrl(f, location.origin) } : {}),
+      // The installed forks of its app, for a file that can be forked (appos.files.fork).
+      ...(mayFork(f) && forksOf(f.app, apps).length ? { forks: forksOf(f.app, apps).map((a) => ({ did: a.bundleId, name: a.name })) } : {}),
     })),
   };
 }

@@ -191,6 +191,18 @@ async function copyLink(listed: IndexedFile) {
   }
 }
 
+/** Duplicate, or Fork into a fork of the file's app: a copy; the file stays as it is. */
+async function forkFile(f: IndexedFile, into?: string) {
+  try {
+    const title = await appos.files.fork(f.key, { from: f.title, ...(into ? { into } : {}) });
+    await load();
+    say(into ? `${title} is in your fork of ${f.forks?.find((x) => x.did === into)?.name ?? f.app.name}.` : `Made ${title}.`);
+  } catch (e) {
+    await load();
+    say(e instanceof CloudError && e.code === "cancelled" ? "" : `Couldn't ${into ? "fork" : "duplicate"} ${f.title}: ${why(e)}`);
+  }
+}
+
 function fileItems(f: IndexedFile): Item[] {
   if (!index) return [];
   const owner = ownsFile(index, f);
@@ -200,6 +212,9 @@ function fileItems(f: IndexedFile): Item[] {
     ...(owner && index.folders.some((x) => x.host === f.host) ? [{ label: "Move to…", run: () => void moveFile(f) }] : []),
     ...(f.host === "cloud" && !f.install && !f.workspace ? [{ label: "Share…", run: () => void appos.files.share(f.key).catch((e: Error) => say(e.message)) }] : []),
     ...(f.url ? [{ label: "Copy link", run: () => void copyLink(f) }] : []),
+    // A copy on its host: a duplicate, or into a fork of its app on this device (appOS asks before that one).
+    ...(owner && f.host === "cloud" && !f.install && !f.workspace ? [{ label: "Duplicate", run: () => void forkFile(f) }] : []),
+    ...(f.forks ?? []).map((fork) => ({ label: `Fork into ${fork.name}…`, run: () => void forkFile(f, fork.did) })),
     ...(f.openWeb ? [{ label: "Close to the web", run: () => void run(() => appos.files.closeOpenWeb(f.key), `Couldn't close ${f.title}`) }] : []),
     {
       label: { remove: "Remove from Files", trash: "Move to Trash", delete: "Delete…" }[deleteKind(f)],

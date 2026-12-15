@@ -278,6 +278,8 @@ function PromptDialog({ prompt }: { prompt: Prompt }) {
  * - "Allow connections from the open web to <file>?": anyone may then send requests to the file, at its address, its
  *   webhook URL or a URL it signed; the app decides who gets in.
  * - "Let <app> keep up to <amount> of files in <file>?": more room for its blobs, within what its host gives.
+ * - "Fork <file> into your fork of <app>?": a copy of the file's data becomes a file of that app, a fork of the
+ *   file's app that the person made on this device (file-fork.ts; never an app that only says it is a fork).
  */
 function OwnerDialog({ prompt }: { prompt: OwnerPrompt }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -302,10 +304,19 @@ function OwnerDialog({ prompt }: { prompt: OwnerPrompt }) {
       <div className="app-info-head">
         <AppIcon name={prompt.appName} icon={prompt.icon} appKey={prompt.appKey} />
         <h2 id="owner-prompt-title">
-          {room ? `Let ${prompt.appName} keep up to ${gb(room.bytes)} of files in ${prompt.fileName}?` : `Allow connections from the open web to ${prompt.fileName}?`}
+          {prompt.fork
+            ? `Fork ${prompt.fileName} into your fork of ${prompt.appName}?`
+            : room
+              ? `Let ${prompt.appName} keep up to ${gb(room.bytes)} of files in ${prompt.fileName}?`
+              : `Allow connections from the open web to ${prompt.fileName}?`}
         </h2>
       </div>
-      {room ? (
+      {prompt.fork ? (
+        <>
+          <p className="notice">You made this fork on this device. It will read everything in {prompt.fileName}.</p>
+          <p className="notice">It gets a copy. {prompt.fileName} stays as it is, and its sign-ins and the people it is shared with aren't copied.</p>
+        </>
+      ) : room ? (
         <>
           <p className="notice">It has room for {gb(room.has)} now.</p>
           <p className="notice">You can take it back in App info. Nothing is deleted then: {prompt.appName} can't add more until it is back under the limit.</p>
@@ -321,10 +332,10 @@ function OwnerDialog({ prompt }: { prompt: OwnerPrompt }) {
       )}
       <div className="app-info-actions permission-actions">
         <button type="button" className="ghost" autoFocus onClick={() => answer(false)}>
-          Don't allow
+          {prompt.fork ? "Cancel" : "Don't allow"}
         </button>
-        <button type="button" disabled={!armed} onClick={() => answer(true)}>
-          Allow
+        <button type="button" disabled={!armed} data-owner-allow onClick={() => answer(true)}>
+          {prompt.fork ? "Fork" : "Allow"}
         </button>
       </div>
     </dialog>
@@ -449,9 +460,8 @@ function InstallDialog({ prompt }: { prompt: InstallPrompt }) {
 }
 
 /**
- * "Mail wants to sign you in with Google": an app sends the tab to its relay to sign in (appos.signInRedirect). The host
- * the tab goes to shows under it, and the file the sign-in is for, on its host. A provider the shell couldn't check (signInWith) isn't named: "Mail wants to open a
- * sign-in page", with the host in a box of its own. Continue's click takes the tab there; Escape or Cancel: it stays.
+ * "Mail wants to sign you in": an app sends the tab to its file's host's sign-in start (liveWorker.oauth), with the file
+ * the sign-in is for, on its host. Continue's click takes the tab there; Escape or Cancel: it stays.
  */
 function LeaveDialog({ prompt }: { prompt: LeavePrompt }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -471,7 +481,7 @@ function LeaveDialog({ prompt }: { prompt: LeavePrompt }) {
       <div className="app-info-head">
         <AppIcon name={prompt.appName} icon={prompt.icon} appKey={prompt.appKey} />
         <h2 id="leave-title">
-          {prompt.provider ? `${prompt.appName} wants to sign you in with ${prompt.provider}` : prompt.viaHost ? `${prompt.appName} wants to sign you in` : `${prompt.appName} wants to open a sign-in page`}
+          {prompt.appName} wants to sign you in
         </h2>
       </div>
       {prompt.file && (
@@ -479,16 +489,7 @@ function LeaveDialog({ prompt }: { prompt: LeavePrompt }) {
           It is for {prompt.file.name} on {prompt.file.host}.
         </p>
       )}
-      {prompt.viaHost ? (
-        <p className="notice">This tab goes to the sign-in page {prompt.appName} uses, and comes back to appOS after.</p>
-      ) : prompt.provider ? (
-        <p className="notice">This tab goes to {prompt.host} and comes back to appOS after.</p>
-      ) : (
-        <>
-          <p className="notice">This tab goes to this site, and comes back to appOS after:</p>
-          <code className="install-address">{prompt.host}</code>
-        </>
-      )}
+      <p className="notice">This tab goes to the sign-in page {prompt.appName} uses, and comes back to appOS after.</p>
       <div className="app-info-actions permission-actions">
         <button type="button" className="ghost" autoFocus onClick={() => answer(false)}>
           Cancel
@@ -503,8 +504,8 @@ function LeaveDialog({ prompt }: { prompt: LeavePrompt }) {
 
 /**
  * "Connect home.example.com": an app opened a file on that host, and the host wants the person to sign in there, or to
- * let this appOS use their account there, before the app's own calls get a token. Continue's click opens the host's
- * sign-in in a window of its own; the app tries again once it's done. Escape or Cancel: the app's call fails as it was.
+ * let this appOS use their account there, before the app's own calls get a token. Continue takes the tab to the host's
+ * sign-in and back here; the app tries again then. Escape or Cancel: the app's call fails as it was.
  */
 function ConnectHostDialog({ prompt }: { prompt: ConnectPrompt }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -533,7 +534,7 @@ function ConnectHostDialog({ prompt }: { prompt: ConnectPrompt }) {
             ? `An app here opened a file on ${prompt.host}. Sign in there so it can reach the file.`
             : `An app here opened a file on ${prompt.host}. Let this appOS use your account there so it can reach the file.`}
       </p>
-      {prompt.reason !== "unreachable" && <p className="notice">A window opens on {prompt.host}, and closes when you're done.</p>}
+      {prompt.reason !== "unreachable" && <p className="notice">You go to {prompt.host} to sign in, then come back here.</p>}
       <div className="app-info-actions permission-actions">
         <button type="button" className="ghost" autoFocus onClick={() => answer(false)}>
           Cancel

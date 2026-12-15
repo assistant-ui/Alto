@@ -108,11 +108,6 @@ export function AppInfo({ app, onClose, files }: { app: AppSummary; onClose: () 
           {app.problem}
         </p>
       )}
-      {identity?.keysChanged && (
-        <p className="notice" role="status">
-          Keys changed: {app.bundleId} now lists different signing keys than when you installed it.
-        </p>
-      )}
       <dl>
         <dt>Source</dt>
         <dd>

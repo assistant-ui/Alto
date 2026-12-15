@@ -5,13 +5,17 @@
 - Fixed: when the host refused the owner's Approve or Deny of a newer build (its identity couldn't be checked just
   then, the version can't run here, no update is waiting), the sheet closed and nothing said so. A sheet now shows the
   host's message, with Try again when the identity check was offline.
-- Experimental: forks. "Fork…" in an app's menu makes the build on this device your own app: signed with a new key
+- Forks. "Fork…" in an app's menu makes the build on this device your own app: signed with a new key
   made here, so a new `did:key` on a new origin, with none of the original's storage, tokens, sign-ins or grants. The
   fork's signed manifest gets `appos.heritage` (`[{ did, name?, version?, build?, forked? }]`, oldest first): credit
   only, shown as "Forked from Mail by example.com" with no check mark, and never trusted for anything.
-- Experimental: `POST /actor/<id>/_fork` on the appOS cloud copies a file's database and blobs into a new file, of the
-  same app or of a fork of it. Owner only, from appOS's own page; the vault, sharing, links, web access and schedules
-  are never copied.
+- `POST /actor/<id>/_fork` on the appOS cloud copies a file's database and blobs into a new file, of the same app or of
+  a fork of it. Owner only, from appOS's own page; the vault, sharing, links, web access and schedules are never
+  copied.
+- `appos.files.fork(key, { into? })` (the Files app only): "Duplicate" and "Fork into <fork>…" on a file's menu. With
+  `into` (a DID from the file's new `forks` field in `appos.files.all()`: the forks the user made on this device),
+  appOS asks the owner first; it rejects with
+  `cancelled` on a no. Resolves to the copy's name.
 - `backend.fetch` sends the app's data straight to its file's host with the app's own token (DBAT), never through the
   shell; appOS's controls (`/actors`, `/trash`, a file's `_info`, `_members`, `_profiles`, `_upgrade`, `_invite`,
   `_join`, and the calls only the shell makes) still go through it. With nobody signed in, or a host without a broker,
@@ -42,8 +46,8 @@
   `https://<host>/dbcr/<app DID>/callback` and on to the file's backend, which redeems it; the backend asks for a
   token with `env.appos.oauth(client).token()`. The page never sees a code or a token, and no frame or third-party
   cookie is involved, so it works in Safari.
-- Deprecated `appos.relay` and `appos.signInRedirect` (experimental): `liveWorker.oauth` replaces them, and they go in
-  the next release after this one. The manifest's `"sign-in"` covers `liveWorker.oauth` too.
+- Removed `appos.relay` and `appos.signInRedirect` (experimental, deprecated): sign-in is host-only, and appOS's shell
+  takes the tab only to the open file's own host (`/dbcr/<DID>/start`). Use `liveWorker.oauth`. The manifest's `"sign-in"` covers `liveWorker.oauth` too.
 
 ## 0.0.34
 

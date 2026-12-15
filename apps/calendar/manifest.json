@@ -1,7 +1,7 @@
 {
   "name": "Calendar",
   "short_name": "Calendar",
-  "description": "Today's and upcoming events from your Google Calendar, read-only. You sign in to Google once in Calendar; your events go from Google to your file and nowhere else.",
+  "description": "Your Google Calendar, read-only. Today's and upcoming events. You sign in to Google once in Calendar; your events go from Google to your file and nowhere else.",
   "start_url": "/",
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],

@@ -8,13 +8,15 @@ import { useNavigate } from "react-router";
 import {
   AppGrid,
   AppList,
+  AppsSkeleton,
   ConfirmDialog,
-  Menu,
   OpenUrlSheet,
   TrashSheet,
   type AppsItem,
-  type MenuItem,
 } from "../components/HomeSheets";
+import { Icon, IconSwap } from "../components/Icon";
+import { Menu, type MenuItem, type MenuProps } from "../components/Menu";
+import { SkeletonReveal } from "../components/SkeletonReveal";
 import { downloadApp, getApp, listApps, onAppsChanged, publisherLabel, type AppSummary } from "../lib/apps";
 import { filesForkConfirm, forkApp, forkConfirm, forkFiles, forkRefusal, ownedFiles } from "../lib/fork";
 import { loadCatalog, storeApp, useStoreAccess, type CatalogApp } from "../lib/catalog";
@@ -52,14 +54,18 @@ const sheetKeys = new WeakMap<object, number>();
 let sheetCount = 0;
 const sheetKey = (s: object) => sheetKeys.get(s) ?? (sheetKeys.set(s, ++sheetCount), sheetCount);
 
-/** Home's filter: every app, the ones made here (pushes, dev apps, forks), the ones added from elsewhere, or those with an update. */
-type Filter = "all" | "made" | "added" | "updates";
-const FILTERS: Record<Filter, { label: string; test: (a: AppSummary) => boolean }> = {
-  all: { label: "All apps", test: () => true },
-  made: { label: "Made here", test: (a) => a.source?.kind === "push" || a.source?.kind === "dev" || a.source?.kind === "fork" },
-  added: { label: "Added", test: (a) => !FILTERS.made.test(a) },
-  updates: { label: "Updates", test: (a) => Boolean(a.updates?.available) },
-};
+/**
+ * Home's filters, any number at once: where an app came from (made here: pushes, dev apps, forks; or added from
+ * elsewhere) and whether it has an update. An app shows if it is from one of the chosen places (any place, with none
+ * chosen) and has an update where Updates is chosen.
+ */
+type Filter = "made" | "added" | "updates";
+const FILTERS: Record<Filter, string> = { made: "Made here", added: "Added", updates: "Updates" };
+/** A list row's line about an app: its description's first sentence, which says what the app is. The rest is on its start page. One line fits about 42 characters. */
+const snippet = (description?: string) => description?.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? description;
+const madeHere = (a: AppSummary) => a.source?.kind === "push" || a.source?.kind === "dev" || a.source?.kind === "fork";
+const passes = (a: AppSummary, on: ReadonlySet<Filter>) =>
+  (on.has("made") === on.has("added") || on.has("made") === madeHere(a)) && (!on.has("updates") || Boolean(a.updates?.available));
 
 /** Home's apps as list rows or as the icon grid: kept on this device. */
 type View = "list" | "grid";
@@ -90,10 +96,12 @@ export function Dashboard() {
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [relist, setRelist] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [menu, setMenu] = useState<{ items: MenuItem[]; label: string; x: number; y: number; alignRight?: boolean } | null>(null);
+  const [menu, setMenu] = useState<Omit<MenuProps, "onClose"> | null>(null);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<Filter>("all");
+  const [filters, setFilters] = useState<ReadonlySet<Filter>>(new Set());
+  /** The Filter button, while its menu is open. */
+  const [filterAnchor, setFilterAnchor] = useState<HTMLElement | null>(null);
   const [view, setView] = useState<View>(savedView);
   const showAs = (v: View) => {
     setView(v);
@@ -102,6 +110,7 @@ export function Dashboard() {
     } catch {}
   };
   const fileInput = useRef<HTMLInputElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const closeMenu = useCallback(() => setMenu(null), []);
   // The App Store: only for its members (workers/dashboard/store.ts).
@@ -256,13 +265,13 @@ export function Dashboard() {
 
   function appMenuItems(app: AppSummary): MenuItem[] {
     return [
-      { label: "New", run: () => void makeNew(app.id).catch(fail) },
-      { label: "App info", run: () => setSheet({ kind: "info", appId: app.id }) },
+      { label: "New", icon: "add-01", run: () => void makeNew(app.id).catch(fail) },
+      { label: "App info", icon: "information-circle", run: () => setSheet({ kind: "info", appId: app.id }) },
       ...(app.remote
         ? []
-        : [{ label: "Download", run: () => void downloadApp(app.id).catch((e: Error) => setError(`Could not save ${app.name}: ${e.message}`)) }]),
-      ...(forkRefusal(app) ? [] : [{ label: "Fork…", run: () => setSheet({ kind: "confirm", ...forkConfirm(app), run: () => runFork(app) }) }]),
-      { separator: true, label: "Remove", danger: true, run: () => void confirmRemoveApp(app).catch(fail) },
+        : [{ label: "Download", icon: "download-01" as const, run: () => void downloadApp(app.id).catch((e: Error) => setError(`Could not save ${app.name}: ${e.message}`)) }]),
+      ...(forkRefusal(app) ? [] : [{ label: "Fork…", icon: "copy-01" as const, run: () => setSheet({ kind: "confirm", ...forkConfirm(app), run: () => runFork(app) }) }]),
+      { separator: true, label: "Remove", icon: "delete-02", danger: true, run: () => void confirmRemoveApp(app).catch(fail) },
     ];
   }
 
@@ -272,13 +281,13 @@ export function Dashboard() {
     icon: a.icon,
     appKey: a.key,
     update: a.updates?.available && releaseLabel(a.updates.available),
-    description: publisherLabel(a).text,
+    description: snippet(a.description) ?? publisherLabel(a).text,
     open: () => void launch(a.id),
     press: () => press(a.id, () => findOpen(a.id)),
     unpress: () => unpress(a.id),
     hover: () => hover(a.id, () => findOpen(a.id)),
     unhover: () => unhover(a.id),
-    menu: (x, y, alignRight) => setMenu({ label: a.name, x, y, alignRight, items: appMenuItems(a) }),
+    menu: (x, y, anchor) => setMenu({ label: a.name, x, y, anchor, align: anchor ? "end" : "start", items: appMenuItems(a) }),
   });
 
   // The Files app is in the dock, not the grid: the one here, or for the App Store's members the store's, which the
@@ -297,21 +306,28 @@ export function Dashboard() {
 
   const allApps = [...(apps?.values() ?? [])].filter((a) => a !== filesApp);
   const needle = query.trim().toLowerCase();
-  const appItems = allApps.filter((a) => FILTERS[filter].test(a) && a.name.toLowerCase().includes(needle)).map(appItem);
+  const appItems = allApps.filter((a) => passes(a, filters) && a.name.toLowerCase().includes(needle)).map(appItem);
 
-  const addMenu = (e: MouseEvent<HTMLButtonElement>) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    setMenu({
-      label: "Add",
-      x: r.right,
-      y: r.bottom + 4,
-      alignRight: true,
-      items: [
-        { label: "App file…", run: () => fileInput.current?.click() },
-        { label: "Open by URL…", run: () => setSheet({ kind: "url" }) },
-      ],
-    });
-  };
+  /** A button's menu, under it; a second press closes it. */
+  const buttonMenu = (anchor: HTMLElement, label: string, items: MenuItem[]) =>
+    setMenu((m) => (m?.anchor === anchor ? null : { label, anchor, align: "end", items }));
+
+  const addMenu = (e: MouseEvent<HTMLButtonElement>) =>
+    buttonMenu(e.currentTarget, "Add", [
+      { label: "App file…", run: () => fileInput.current?.click() },
+      { label: "Open by URL…", run: () => setSheet({ kind: "url" }) },
+    ]);
+
+  /** Filter's menu: each filter ticks on and off and the menu stays open; Reset shows every app again. */
+  const filterItems: MenuItem[] = [
+    ...(Object.keys(FILTERS) as Filter[]).map((f) => ({
+      label: FILTERS[f],
+      checked: filters.has(f),
+      keepOpen: true,
+      run: () => setFilters((on) => new Set(on.has(f) ? [...on].filter((o) => o !== f) : [...on, f])),
+    })),
+    { label: "Reset", separator: true, disabled: filters.size === 0, keepOpen: true, run: () => setFilters(new Set()) },
+  ];
 
   const dockItems: AppsItem[] = [
     ...(store ? [{ key: "store", ...BUILTIN_APPS.store, open: () => navigate(`/apps/${STORE_ID}`) }] : []),
@@ -346,40 +362,56 @@ export function Dashboard() {
           Apps
         </h2>
         <div className="home-tools">
-          <input
-            type="search"
-            className="home-search"
-            placeholder="Search apps"
-            aria-label="Search apps"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <select aria-label="Filter apps" value={filter} onChange={(e) => setFilter(e.target.value as Filter)}>
-            {(Object.keys(FILTERS) as Filter[]).map((f) => (
-              <option key={f} value={f}>
-                {FILTERS[f].label}
-              </option>
-            ))}
-          </select>
-          <div className="home-view" role="group" aria-label="Show apps as">
-            <button type="button" aria-label="List" aria-pressed={view === "list"} onClick={() => showAs("list")}>
-              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden>
-                <path d="M2.5 4h11M2.5 8h11M2.5 12h11" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
+          <label className="home-search">
+            <Icon name="search-01" size={18} />
+            <input
+              ref={searchInput}
+              type="text"
+              placeholder="Search apps"
+              aria-label="Search apps"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <button
+              type="button"
+              className="icon-button small home-search-clear"
+              aria-label="Clear search"
+              data-tip="Clear"
+              // Always there, so it can fade in and out; out of reach while the field is empty.
+              data-shown={query ? "" : undefined}
+              tabIndex={query ? 0 : -1}
+              aria-hidden={!query}
+              onClick={() => {
+                setQuery("");
+                searchInput.current?.focus();
+              }}
+            >
+              <Icon name="cancel-01" />
             </button>
-            <button type="button" aria-label="Grid" aria-pressed={view === "grid"} onClick={() => showAs("grid")}>
-              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden>
-                <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.5" />
-                <rect x="9" y="2.5" width="4.5" height="4.5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.5" />
-                <rect x="2.5" y="9" width="4.5" height="4.5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.5" />
-                <rect x="9" y="9" width="4.5" height="4.5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.5" />
-              </svg>
-            </button>
-          </div>
-          <button type="button" className="home-add" aria-haspopup="menu" onClick={addMenu}>
-            <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden>
-              <path d="M6 1.5v9M1.5 6h9" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
+          </label>
+          <button
+            type="button"
+            className="icon-button"
+            data-badge={filters.size > 0 ? "on" : "off"}
+            aria-label={filters.size === 0 ? "Filter apps" : `Filter apps: ${[...filters].map((f) => FILTERS[f]).join(", ")}`}
+            data-tip="Filter"
+            aria-haspopup="menu"
+            aria-expanded={filterAnchor !== null}
+            onClick={(e) => setFilterAnchor(filterAnchor ? null : e.currentTarget)}
+          >
+            <Icon name="filter-horizontal" size={18} />
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={view === "list" ? "Show apps as a grid" : "Show apps as a list"}
+            data-tip={view === "list" ? "Grid view" : "List view"}
+            onClick={() => showAs(view === "list" ? "grid" : "list")}
+          >
+            <IconSwap name={view === "list" ? "grid-view" : "left-to-right-list-bullet"} size={18} />
+          </button>
+          <button type="button" className="home-add" aria-haspopup="menu" aria-expanded={menu?.label === "Add"} onClick={addMenu}>
+            <Icon name="add-01" size={18} />
             Add
           </button>
           <input
@@ -398,15 +430,23 @@ export function Dashboard() {
         </div>
       </div>
       <Invited account={account} onAccepted={() => setRelist((n) => n + 1)} />
-      {appItems.length > 0 && (view === "grid" ? <AppGrid items={appItems} className="home-grid" /> : <AppList items={appItems} />)}
-      {apps && allApps.length === 0 && <p className="home-empty">No apps yet. Drag an app file here.</p>}
-      {apps && allApps.length > 0 && appItems.length === 0 && <p className="home-empty">No apps match.</p>}
+      <SkeletonReveal loading={!apps} skeleton={<AppsSkeleton view={view} />}>
+        {appItems.length > 0 && (
+          // Keyed by the view, so a switch fades in as a load does (styles.css .view-in).
+          <div key={view} className="view-in">
+            {view === "grid" ? <AppGrid items={appItems} className="home-grid" /> : <AppList items={appItems} />}
+          </div>
+        )}
+        {apps && allApps.length === 0 && <p className="home-empty">No apps yet. Drag an app file here.</p>}
+        {apps && allApps.length > 0 && appItems.length === 0 && <p className="home-empty">No apps match.</p>}
+      </SkeletonReveal>
 
       <div className="dock-area">
         <AppGrid items={dockItems} className="dock" label="Dock" />
       </div>
 
       {menu && <Menu {...menu} onClose={closeMenu} />}
+      {filterAnchor && <Menu label="Filter apps" anchor={filterAnchor} align="end" items={filterItems} onClose={() => setFilterAnchor(null)} />}
       {infoApp && (
         <Suspense fallback={null}>
           <AppInfo

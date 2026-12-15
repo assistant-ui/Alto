@@ -38,18 +38,22 @@ export interface DbatBrokerOptions {
   onSignInRequired?: (reason: "login_required" | "consent_required") => void;
   /** The broker hands out tokens now: the host knows the person and lets this site in. */
   onReady?: () => void;
+  /**
+   * The broker waits for a tap on its own Allow button (the browser wants one for storage access: Safari), or no longer.
+   * Given, this page shows `frame` itself while it waits (where it explains why, the button in full view); else the
+   * broker shows it as a bar at the foot of the page.
+   */
+  onAllowNeeded?: (needed: boolean) => void;
 }
 
 export interface DbatBroker {
-  /** The broker's frame: hidden, or a bar at the foot of the page while it waits for a tap. Restyle it if you like. */
+  /** The broker's frame: hidden, or a bar at the foot of the page while it waits for a tap (see onAllowNeeded). */
   readonly frame: HTMLIFrameElement;
   /**
-   * Sends the person to the host's sign-in (top-level), which brings them back to `redirectUri`. With `{ popup: true }`
-   * it opens in a window of its own instead (call it from a click), so this page and its apps stay as they are; it
-   * resolves once that window is back on `redirectUri` (and closes it) or was closed: true if it came back. The broker
-   * asks the host again then, and says onReady or onSignInRequired.
+   * Sends the whole tab to the host's sign-in (top-level, never a popup or a frame), which brings the person back to
+   * `redirectUri`; the broker framed again there asks the host again. Call it from a click.
    */
-  signIn(options?: { popup?: boolean }): Promise<boolean>;
+  signIn(): void;
   /** Removes the broker: apps' token asks fail from then on. */
   destroy(): void;
 }
@@ -75,28 +79,6 @@ function freeName(): string {
     const name = i === 1 ? "dbat" : `dbat-${i}`;
     if (!taken.has(name)) return name;
   }
-}
-
-/**
- * Resolves once `popup` is on `back` (this page's origin and that path: the host sent it back), closing it, with true;
- * or once it was closed, with false.
- */
-export function popupBack(popup: Window, back: URL, everyMs = 300): Promise<boolean> {
-  return new Promise((done) => {
-    const timer = setInterval(() => {
-      let home = false;
-      try {
-        home = popup.location.origin === back.origin && popup.location.pathname === back.pathname;
-      } catch {
-        // Still on the host.
-      }
-      if (home || popup.closed) {
-        clearInterval(timer);
-        if (!popup.closed) popup.close();
-        done(home);
-      }
-    }, everyMs);
-  });
 }
 
 /** A URL on `origin` from the host's metadata, or undefined. */
@@ -132,7 +114,8 @@ export function unstable_dbatBroker(options: DbatBrokerOptions): DbatBroker {
   frame.setAttribute("aria-hidden", "true");
   frame.style.cssText = HIDDEN;
   const show = (on: boolean) => {
-    frame.style.cssText = on ? SHOWN : HIDDEN;
+    if (options.onAllowNeeded) options.onAllowNeeded(on);
+    else frame.style.cssText = on ? SHOWN : HIDDEN;
     frame.tabIndex = on ? 0 : -1;
     if (on) frame.removeAttribute("aria-hidden");
     else frame.setAttribute("aria-hidden", "true");
@@ -181,28 +164,16 @@ export function unstable_dbatBroker(options: DbatBrokerOptions): DbatBroker {
 
   const broker: DbatBroker = {
     frame,
-    async signIn(options) {
-      const popup = options?.popup ? window.open("about:blank", "appos-dbat-signin", "popup,width=480,height=680") : null;
-      await found;
-      if (!signinUrl || destroyed) {
-        popup?.close();
-        return false;
-      }
-      const to = new URL(signinUrl);
-      to.searchParams.set("client_id", clientId.href);
-      to.searchParams.set("redirect_uri", redirectUri.href);
-      if (options?.popup) {
-        if (!popup) return false;
-        popup.location.href = to.href;
-        const back = await popupBack(popup, redirectUri);
-        // The broker asks again: its page is reloaded, so it reads the host's new answer.
-        if (back && !destroyed && frame.src) frame.src = frame.src;
-        return back;
-      }
-      // Top-level: the host's sign-in and its question never show in a frame.
-      if (window.top === window) location.assign(to.href);
-      else window.open(to.href, "_blank", "noopener");
-      return false;
+    signIn() {
+      void found.then(() => {
+        if (!signinUrl || destroyed) return;
+        const to = new URL(signinUrl);
+        to.searchParams.set("client_id", clientId.href);
+        to.searchParams.set("redirect_uri", redirectUri.href);
+        // Top-level: the host's sign-in and its question never show in a frame.
+        if (window.top === window) location.assign(to.href);
+        else window.open(to.href, "_blank", "noopener");
+      });
     },
     destroy() {
       destroyed = true;

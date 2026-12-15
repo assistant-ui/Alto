@@ -15,7 +15,7 @@ A signature only counts if its key is one the DID lists. A key that merely sits 
 
 ## DIDs
 
-- **`did:key:z6Mk…`**: an Ed25519 key. Only that key can sign the app. Needs no network. Apps you make here, push from a folder or install unsigned are `did:key` apps.
+- **`did:key:z6Mk…`**: an Ed25519 key. Only that key can sign the app, ever: the key is the identity. Needs no network. Apps you make here, push from a folder or install unsigned are `did:key` apps. Choose it when you want the key fixed for good.
 - **`did:web:<host>[:path…]`**: keys come from `https://<host>/.well-known/did.json`, or `https://<host>/<path…>/did.json` with a path. HTTPS on port 443 only, no redirects, served as JSON, 64 KB at most, 5 seconds. **It must send `Access-Control-Allow-Origin: *`**: the app's sandbox reads it in the browser, straight from your host, so no server of appOS's learns which app runs. Without the header the app doesn't install; `appos publish` and `appos dev` refuse until it is there.
 - **`did:plc:…`**: keys come from `https://plc.directory/<did>`, read in the browser too (it sends the header). The usual atproto key is secp256k1, which bundles can't be signed with, so add an Ed25519 key for appOS named `appos` ([below](#a-plc-key)).
 
@@ -47,7 +47,7 @@ When your PDS holds the rotation key, as it does for most Bluesky accounts, ask 
 }
 ```
 
-Without it, nothing may sign the app: appOS refuses it and says the document has no Ed25519 key at `#appos`. To change the key, set `appos` to the new one and sign the first release under it with the old key too ([Changing keys](#changing-keys)).
+Without it, nothing may sign the app: appOS refuses it and says the document has no Ed25519 key at `#appos`. To change the key, set `appos` to the new one and sign the next release with it ([Changing keys](#changing-keys)).
 
 ## Origins
 
@@ -64,7 +64,7 @@ A page that brings a secret salt (32 random bytes; appOS keeps one per install, 
 label  = base32(SHA-256(UTF-8 JSON ["appos:salted", id, parent origin, salt]))   26 characters
 ```
 
-The sandbox checks the label against the page's origin either way, so every page has its own copy of every app, with its own data, and can open, update, erase or take over only that one. The salt only keeps the label from naming the app, or the page, to anyone without it. It reaches the sandbox only in the boot page's fragment (`#appos=`, `workers/dashboard/src/lib/fragment.ts`), which the boot page removes before anything else runs on the origin, and is never stored there. App info shows the origin in appOS; `appos origin <did> --parent <origin>` prints an unsalted one. Labels that don't belong to an app always contain a hyphen, so they can never match one.
+The sandbox checks the label against the page's origin either way, so every page has its own copy of every app, with its own data, and can open, update or erase only that one. The salt only keeps the label from naming the app, or the page, to anyone without it. It reaches the sandbox only in the boot page's fragment (`#appos=`, `workers/dashboard/src/lib/fragment.ts`), which the boot page removes before anything else runs on the origin, and is never stored there. App info shows the origin in appOS; `appos origin <did> --parent <origin>` prints an unsalted one. Labels that don't belong to an app always contain a hyphen, so they can never match one.
 
 Before AUI-856 an app ran on its id's own label, `base32(SHA-256(UTF-8 DID))` (52 characters), or appOS's `["appos:salted", DID, salt]`. The sandbox no longer opens those (AUI-856's cut); nothing moves from them, and apps start fresh on their new origins.
 
@@ -89,7 +89,7 @@ The app's own origin checks every bundle before it runs it: one appOS hands over
 1. The file has a version 2b integrity block. Unsigned bundles are refused.
 2. Every signature matches the contents.
 3. If the manifest has `appos.did`, it equals the `webBundleId`.
-4. The DID is resolved again, and its keys include a key that signed the bundle. That key is trusted here already, or the bundle is also signed by a key that is (see below).
+4. The DID is resolved again, and its keys include a key that signed the bundle.
 5. The label of the DID equals this origin's label.
 6. The build is not lower than the highest one this origin ran.
 
@@ -97,12 +97,13 @@ A bundle handed over is kept under the SHA-512 of its contents. For one read by 
 
 ## Changing keys
 
-The keys that first sign an app are pinned on its origin. A later bundle signed by a new key is accepted only if the DID lists that key and either:
+No key is pinned. A bundle runs when a key its DID lists now signed it, whatever signed the builds before.
 
-- the key is already pinned, or
-- the bundle is also signed by a pinned key. This is the rotation statement: sign the first release under the new key with the old key too (two signatures in one `.swbn`). The old key can already be gone from the DID document.
+- **`did:key`**: the key is the app. A bundle signed by another key is another app. Choose it if you want the key fixed for good.
+- **`did:web`**: the domain is the app, as with a website. A new key in `did.json` is accepted on every device, with the app's data kept.
+- **`did:plc`**: the PLC log is the app; its rotation keys chain every change. A new `#appos` key is accepted the same way.
 
-Otherwise the app won't update, and says why. The user can choose "Replace and erase data", which deletes everything the app stored on this device and pins the new key. App info notes when an app's keys changed.
+Remove a key from the document and the builds it signed stop opening (see above), so publish a build signed with the new key before you drop the old one.
 
 ## Publish an app
 
@@ -161,7 +162,7 @@ Only a bundle packed by appOS's packer (`appos sign`, `appos push`, `@assistant-
 - **Permissions and grants.** The fork asks again.
 - **Publisher secrets and connections.** They are kept per app.
 
-### `appos.heritage` (experimental)
+### `appos.heritage`
 
 Where a fork came from, in its signed manifest, so it travels with the `.swbn`:
 
@@ -181,7 +182,7 @@ Where a fork came from, in its signed manifest, so it travels with the `.swbn`:
 
 A file belongs to its app, so a fork starts with none. The original's files stay with the original, and open in it as before.
 
-- **Files on a host.** After a fork, appOS offers the files of the original that the person owns: "Also fork your 3 files?". Each one the person agrees to is copied on its host into a new file of the fork ([`_fork`](08-live-workers.md#forking-a-file-experimental)). The copy has the file's data: its database and its blobs. It never has the vault (the file's sign-ins, and the key that opens what the app sealed), and it isn't shared with anyone.
+- **Files on a host.** After a fork, appOS offers the files of the original that the person owns: "Also fork your 3 files?". Each one the person agrees to is copied on its host into a new file of the fork ([`_fork`](08-live-workers.md#forking-a-file)). The copy has the file's data: its database and its blobs. It never has the vault (the file's sign-ins, and the key that opens what the app sealed), and it isn't shared with anyone. Later, the Files app has "Fork into Mail…" on each of the original's files you own, and appOS asks before each: "Fork Plan into your fork of Mail?" Only a fork you made on this device is offered, by appOS's own record of making it.
 - **Data on the device.** What the original kept in its origin's storage isn't copied.
 
 ## Who an app is by
