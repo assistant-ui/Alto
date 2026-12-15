@@ -118,7 +118,7 @@ export async function appForLink(did: string, hint: string | undefined, link: st
       : undefined;
     // Checked as its sandbox checks it (installBundle). Cached, not on Home: the live file below goes to Recent.
     app = cloud ?? (await fromFeed(did, link));
-    if (!app) throw new Error("This app could not be found: the link's build is not in the appOS cloud and its publisher lists none.");
+    if (!app) throw new Error("The app for this link can't be found.");
   }
   return app;
 }
@@ -155,13 +155,13 @@ export function ShareOpen() {
   useEffect(() => {
     let dead = false;
     (async () => {
-      if (!parseDid(did)) throw new Error("This link does not name an app.");
-      if (hint !== undefined && !/^[0-9a-f]{128}$/.test(hint)) throw new Error("This link's build hash is malformed.");
+      if (!parseDid(did)) throw new Error("This link is broken. Ask for it again.");
+      if (hint !== undefined && !/^[0-9a-f]{128}$/.test(hint)) throw new Error("This link is broken. Ask for it again.");
       // A file link's id is its name; any other id is a LiveWorker's (a share link, or a link for someone who holds
       // a role), on the cloud or another host.
       const fileLink = data && id ? id : undefined;
-      if (fileLink && !LINK_ID.test(fileLink)) throw new Error("This link's id is malformed.");
-      if (!fileLink && id && !parseLiveWorkerId(id)) throw new Error("This link doesn't name a shared file.");
+      if (fileLink && !LINK_ID.test(fileLink)) throw new Error("This link is broken. Ask for it again.");
+      if (!fileLink && id && !parseLiveWorkerId(id)) throw new Error("This link is broken. Ask for it again.");
       const app = await appForLink(did, hint, link);
       if (key && id && !fileLink) {
         if (dead) return;

@@ -26,7 +26,7 @@ export class HandleError extends Error {
 export function cleanHandle(raw: unknown): string {
   const h = typeof raw === "string" ? raw.trim().replace(/^@/, "").toLowerCase() : "";
   if (!HANDLE_RE.test(h) || h.includes("--")) {
-    throw new HandleError("A handle is 2 to 32 letters, digits or dashes, and starts and ends with a letter or digit.", "bad-handle");
+    throw new HandleError("A handle is 2 to 32 letters (a to z), digits or single dashes, and starts and ends with a letter or digit.", "bad-handle");
   }
   if (RESERVED.has(h)) throw new HandleError(`"${h}" is reserved.`, "reserved", 409);
   return h;

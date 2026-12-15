@@ -85,7 +85,7 @@ export function PathOpen() {
     return (
       <div className="share-open" role="alert">
         <h2>Can't open this file</h2>
-        <p>{error ?? "The appOS cloud is not available here."}</p>
+        <p>{error ?? (account.status === "unavailable" && account.unreachable ? "appOS can't reach the cloud right now. Try again in a moment." : "The appOS cloud is not available here.")}</p>
       </div>
     );
   }

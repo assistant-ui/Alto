@@ -133,7 +133,7 @@ export function ranRefuses(ran: RanBuilds | undefined, release: Release, hash: s
   const build = parseBuild(release.build);
   if (build === undefined) {
     if (ran.floor === undefined && !ran.top) return undefined;
-    return { message: `This is ${releaseLabel(release)}, which has no build: this copy has run builds, and goes back to none of those.`, code: "rollback" };
+    return { message: "This bundle has no build number, and this copy already ran numbered builds, so it can't go back to it.", code: "rollback" };
   }
   if (ran.floor !== undefined && build < ran.floor) {
     return { message: `This is ${releaseLabel(release)}: this copy runs no build below ${ran.floor} now. Downgrades are refused.`, code: "rollback" };

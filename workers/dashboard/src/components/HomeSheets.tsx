@@ -362,7 +362,7 @@ export function AddAppSheet({ kind, onClose, onSubmit }: {
       dismissOnBackdrop
       onClose={onClose}
       heading={create ? "Create app" : "Open by URL"}
-      description={create ? undefined : <p>An app its server hosts, with a web app manifest. It runs in its own sandbox, like any app.</p>}
+      description={create ? undefined : <p>A web app hosted on its own server, with a web app manifest. It runs in its own sandbox, like any app.</p>}
     >
       <form
         onSubmit={(e) => {

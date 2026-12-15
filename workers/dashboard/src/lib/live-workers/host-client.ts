@@ -649,5 +649,5 @@ function webUrl(raw: unknown, base: string): string | undefined {
 
 async function errorOf(res: Response): Promise<HostError> {
   const body = (await res.json().catch(() => null)) as { error?: string; message?: string; error_description?: string } | null;
-  return new HostError(body?.error ?? "host-error", body?.message ?? body?.error_description ?? `The host answered ${res.status}.`, res.status);
+  return new HostError(body?.error ?? "host-error", body?.message ?? body?.error_description ?? `Something went wrong (${res.status}). Try again.`, res.status);
 }

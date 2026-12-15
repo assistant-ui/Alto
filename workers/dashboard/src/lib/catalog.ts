@@ -105,9 +105,9 @@ function parseCatalog(json: unknown, base: string): CatalogApp[] {
 export async function loadCatalog(): Promise<CatalogApp[]> {
   const abs = new URL(CATALOG_URL, location.href).href;
   const res = await fetch(abs, { cache: "no-cache" });
-  if (res.status === 401) throw new Error("Sign in to appOS Cloud with your assistant-ui account to see the App Store.");
-  if (res.status === 403) throw new Error("The App Store is for verified @assistant-ui.com emails and a few listed others.");
-  if (!res.ok) throw new Error(`Could not load the App Store (${res.status}).`);
+  if (res.status === 401) throw new Error("Sign in to appOS with your assistant-ui account to see the Store.");
+  if (res.status === 403) throw new Error("The Store is for verified @assistant-ui.com emails and a few listed others.");
+  if (!res.ok) throw new Error(`Couldn't load the Store (${res.status}).`);
   return parseCatalog(await res.json(), abs);
 }
 

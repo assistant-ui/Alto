@@ -134,7 +134,7 @@ export const TOOL_DEFS: ToolDef[] = [
     name: "promote_dev_app",
     title: "Promote dev app",
     description:
-      "Bundles a dev app into a Web Bundle (.wbn) and installs it on the home screen. " +
+      "Packs a dev app into a signed bundle and installs it on the home screen. " +
       "Promoting again updates the same installed app.",
     inputSchema: {
       type: "object",
@@ -147,10 +147,10 @@ export const TOOL_DEFS: ToolDef[] = [
     name: "install_app_from_url",
     title: "Install app from URL",
     description:
-      "Downloads a Web Bundle (.wbn) and installs it, once the person says yes in appOS. The URL must be https (or http on localhost) and allow cross-origin requests; any other address is refused without asking.",
+      "Downloads an app bundle (.swbn or .wbn) and installs it, once the person says yes in appOS. The URL must be https (or http on localhost) and allow cross-origin requests; any other address is refused without asking.",
     inputSchema: {
       type: "object",
-      properties: { url: { type: "string", description: "URL of a .wbn file." } },
+      properties: { url: { type: "string", description: "URL of a .swbn or .wbn file." } },
       required: ["url"],
       additionalProperties: false,
     },

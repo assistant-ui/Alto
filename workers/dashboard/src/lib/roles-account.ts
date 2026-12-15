@@ -12,7 +12,7 @@ async function put(path: string, body: unknown): Promise<void> {
   const res = await roles.call(path, { method: "PUT", body: JSON.stringify(body) });
   if (!res.ok) {
     const b = (await res.json().catch(() => null)) as { message?: string } | null;
-    throw new Error(b?.message ?? `The cloud answered ${res.status}.`);
+    throw new Error(b?.message ?? `Something went wrong (${res.status}). Try again.`);
   }
   await roles.load(true);
 }

@@ -113,7 +113,7 @@ function ask<T>(
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
       removeEventListener("message", onMessage);
-      reject(new CloudError("timeout", `appOS did not answer ${type}.`));
+      reject(new CloudError("timeout", "appOS didn't answer. Try again.", 0, { type }));
     }, timeoutMs);
     const onMessage = (e: MessageEvent) => {
       if (!fromShell(e, origin)) return;
@@ -332,7 +332,7 @@ const targetAsk = (t: CallTarget) => ({ to: t.to });
 /** Where a call to `path` goes (callTarget), or "no-broker" when there is no host to go to. */
 async function targetOf(h: Hello, path: string): Promise<CallTarget> {
   const t = callTarget(h, path, parentOrigin());
-  if (!t) throw new CloudError("no-broker", "This appOS has no host to ask for a token, or nobody is signed in.");
+  if (!t) throw new CloudError("no-broker", "appOS can't reach this app's data. Sign in and try again.");
   return t;
 }
 
@@ -353,7 +353,7 @@ async function directBackend(h: Hello, path: string): Promise<DirectBackend> {
   if (!to) {
     // The shell's own host names no broker while nobody is signed in: the same sheet as the shell's.
     if (target.host === hostOrigin(parentOrigin()) && !h.site) explain(new CloudError("signed-out", "Sign in to appOS Cloud first.", 401), liveWorkerPathOf(path));
-    throw new CloudError("no-broker", "This appOS has no host to ask for a token, or nobody is signed in.");
+    throw new CloudError("no-broker", "appOS can't reach this app's data. Sign in and try again.");
   }
   if ("refused" in to) {
     appos.reportError("dbat-wrong-host");
@@ -675,7 +675,8 @@ function showSheet(opts: {
   root.querySelector("p")!.textContent = opts.text;
   const row = root.querySelector(".row")!;
   const actions = [...(opts.actions ?? [])];
-  if (opts.dismissable !== false) actions.unshift({ label: "Not now", run: () => {} });
+  // "Not now" beside something to do; alone, the sheet only informs.
+  if (opts.dismissable !== false) actions.unshift({ label: actions.length ? "Not now" : "OK", run: () => {} });
   for (const a of actions) {
     const b = document.createElement("button");
     b.textContent = a.label;
@@ -738,8 +739,8 @@ export function explain(error: CloudError, liveWorkerPath?: string) {
     case "signed-out":
       showSheet({
         title: "Sign in to continue",
-        text: `Sign in to appOS Cloud to use ${appName}'s shared data.`,
-        actions: [{ label: "Sign in to appOS Cloud", primary: true, run: () => void ask("appos:sign-in").catch(() => {}) }],
+        text: `Sign in to appOS to keep using ${appName}.`,
+        actions: [{ label: "Sign in", primary: true, run: () => void ask("appos:sign-in").catch(() => {}) }],
       });
       break;
     case "upgrade-pending":
@@ -1096,7 +1097,7 @@ async function liveWorkerJson<T>(path: string, init: Init = {}): Promise<T> {
   const { json: _, ...rest } = init;
   const res = await backend.fetch(path, { ...rest, headers, body });
   if (!res.ok) {
-    const err = (await errorOf(res)) ?? new CloudError("error", `${path} failed (${res.status})`, res.status);
+    const err = (await errorOf(res)) ?? new CloudError("error", `Something went wrong (${res.status}). Try again.`, res.status, { path });
     explain(err, liveWorkerPathOf(path));
     throw err;
   }

@@ -217,7 +217,7 @@ async function publishedFetch(type: "manifest" | "bundle", url: string): Promise
         return typeof j?.message === "string" ? j.message : typeof j?.error === "string" ? j.error : undefined;
       })
       .catch(() => undefined);
-    throw new UpdateError(detail ?? `The update server answered ${res.status}.`);
+    throw new UpdateError(detail ?? `Something went wrong (${res.status}). Try again.`);
   }
   if (type === "bundle") return new Uint8Array(await res.arrayBuffer());
   // A manifest is small: one whose body stalls after its headers gives up after MANIFEST_BODY_MS and lets go of the
@@ -301,7 +301,7 @@ function checkUpdate(
   via: Pick<Held, "from" | "src">,
   entry?: UpdateEntry,
 ) {
-  if (found.did !== app.bundleId) throw new UpdateError(`The update is signed as ${found.did}, not ${app.bundleId}.`);
+  if (found.did !== app.bundleId) throw new UpdateError("This update is signed by a different publisher, so appOS didn't install it.");
   // A pinned app takes only its key's builds (src/lib/app-source.ts).
   const refused = pinRefuses(app, found.signed);
   if (refused) throw new UpdateError(refused);
@@ -771,12 +771,12 @@ function applyPending(id: string, action: "prepare" | "launch" | "explicit" = "e
       if (pending.src) {
         const entry = { ...pending, src: pending.src };
         if (!bundle && action !== "launch") return await apply(fresh, entry, action === "prepare");
-        if (!Array.isArray(bundle) || !servedFrom(entry.src)) throw new UpdateError("Invalid hosted update.");
+        if (!Array.isArray(bundle) || !servedFrom(entry.src)) throw new UpdateError("The downloaded update couldn't be used. Check for updates again.");
         const moved = await moveHosted(fresh, entry, false, bundle);
-        if (!moved) throw new UpdateError("Missing update.");
+        if (!moved) throw new UpdateError("The downloaded update couldn't be used. Check for updates again.");
         return moved;
       }
-      if (!(bundle instanceof ArrayBuffer)) throw new UpdateError("Missing update.");
+      if (!(bundle instanceof ArrayBuffer)) throw new UpdateError("The downloaded update couldn't be used. Check for updates again.");
       // Queued whole before builds that add hosts were held: dropped, and the next check holds it.
       const queued = parseSignedBundle(new Uint8Array(bundle));
       // Pinned since it was queued: refused before the copy stores it.
@@ -797,7 +797,7 @@ function applyPending(id: string, action: "prepare" | "launch" | "explicit" = "e
       }
       // A temporarily unreachable publisher can be retried. Never run the candidate on cached authority.
       const retry = error instanceof PublisherUnavailableError;
-      const text = message(error);
+      const text = retry ? "Couldn't reach this app's publisher to check the update. appOS tries again later." : message(error);
       await updateApp(id, {
         ...(!retry && { pendingBundle: undefined }),
         updates: { ...(!retry && { pending: undefined }), lastError: text, lastCheck: Date.now() },

@@ -66,7 +66,7 @@ export function Dev() {
         <UploadApp />
         <form className="dev-new" onSubmit={create}>
           <input
-            aria-label="New dev app name"
+            aria-label="New draft name"
             placeholder="New app name"
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -74,7 +74,7 @@ export function Dev() {
           <button disabled={!name.trim()}>Create</button>
         </form>
         {error && <p className="error">{error}</p>}
-        <nav className="dev-apps" aria-label="Dev apps">
+        <nav className="dev-apps" aria-label="Drafts">
           {apps?.map((a) => (
             <Link key={a.id} to={`/dev/${a.id}`} className={a.id === id ? "active" : undefined}>
               {a.name}
@@ -83,7 +83,7 @@ export function Dev() {
         </nav>
         {apps && apps.length === 0 && (
           <p className="muted dev-hint">
-            No dev apps yet. Create one here, or ask an agent. How:{" "}
+            No drafts yet. Create one here, or ask an agent. How:{" "}
             <a href={AGENTS_DOCS} target="_blank" rel="noreferrer">
               Build with agents
             </a>
@@ -93,7 +93,7 @@ export function Dev() {
       {id ? (
         <DevWorkspace key={id} id={id} />
       ) : (
-        <div className="dev-empty muted">Pick a dev app, or create one.</div>
+        <div className="dev-empty muted">Pick a draft, or create one.</div>
       )}
     </div>
   );
@@ -137,7 +137,7 @@ function DevWorkspace({ id }: { id: string }) {
   async function promote() {
     setPromoting(true);
     setStatus("Promoting…");
-    // The home screen gets what's in the editor, not the last autosave.
+    // Home gets what's in the editor, not the last autosave.
     const r = await flush
       .current()
       .then(() => promoteDevApp(id))
@@ -146,7 +146,7 @@ function DevWorkspace({ id }: { id: string }) {
         return null;
       });
     setPromoting(false);
-    if (r) setStatus(r.updated ? "Updated on the home screen" : "Added to the home screen");
+    if (r) setStatus(r.updated ? "Updated on Home" : "Added to Home");
   }
 
   async function addFile(e: FormEvent) {
@@ -164,7 +164,7 @@ function DevWorkspace({ id }: { id: string }) {
     }
   }
 
-  if (app === null) return <div className="dev-empty muted">Dev app not found.</div>;
+  if (app === null) return <div className="dev-empty muted">Draft not found.</div>;
   if (!app) return <div className="dev-empty" />;
   const promoted = promotedApp(app, installed);
 
@@ -181,12 +181,12 @@ function DevWorkspace({ id }: { id: string }) {
           </Link>
         )}
         <button className="ghost" disabled={promoting} onClick={() => void promote()}>
-          {promoted ? "Update home screen app" : "Add to home screen"}
+          {promoted ? "Update on Home" : "Add to Home"}
         </button>
         <button
           className="ghost danger"
           onClick={async () => {
-            if (!confirm(`Delete the dev app ${app.name}? Its files are lost.`)) return;
+            if (!confirm(`Delete the draft ${app.name}? Its files are lost.`)) return;
             await removeDevApp(id);
             navigate("/dev");
           }}

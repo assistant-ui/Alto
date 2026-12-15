@@ -899,7 +899,7 @@ export function launch(
     frame.clear("about:blank");
     stopCapPorts();
     for (const close of dataPorts.splice(0)) close();
-    const problem = `${app.name}'s sandbox opened another build than the one installed. Open it again to reinstall it.`;
+    const problem = `${app.name} opened a different build from the one installed. Open it again to reinstall it.`;
     pushLog(app.id, { level: "error", text: problem, time: Date.now() });
     if (persist) void updateApp(app.id, { problem, sandbox: undefined });
     onError(problem, "mismatch");

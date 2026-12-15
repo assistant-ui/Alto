@@ -17,8 +17,8 @@ function CommandLine({ line, className }: { line: string; className?: string }) 
   return (
     <div data-slot="command-line" className={cn("flex items-start gap-2 rounded-control border bg-foreground/[0.03] p-2", className)}>
       <code className="min-w-0 flex-1 font-mono text-meta break-all select-all">{line}</code>
-      <Button type="button" size="sm" variant="ghost" onClick={() => void copy()} aria-label="Copy the command">
-        {copied === "yes" ? "Copied" : copied === "no" ? "Select it and copy" : "Copy"}
+      <Button type="button" size="sm" variant="ghost" onClick={() => void copy()}>
+        {copied === "yes" ? "Copied" : copied === "no" ? "Couldn't copy. Select the text." : "Copy"}
       </Button>
     </div>
   );

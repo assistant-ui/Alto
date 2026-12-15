@@ -476,7 +476,7 @@ async function openMic(): Promise<Mic> {
     throw new CapabilityError(
       name === "NotAllowedError" ? "denied" : "unavailable",
       name === "NotAllowedError"
-        ? "The browser blocked the microphone for appOS. Allow it in the site settings (or System Settings → Privacy → Microphone)."
+        ? "The browser blocked the microphone for appOS. Allow it in the site settings, or in your system's privacy settings."
         : name === "NotFoundError"
           ? "No microphone found."
           : `The microphone couldn't start (${name}).`,

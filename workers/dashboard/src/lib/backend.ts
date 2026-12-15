@@ -83,7 +83,7 @@ async function checkSignedIn() {
   if (acct.status === "unavailable" && acct.unreachable) throw new CloudError("unreachable", "appOS can't reach your account right now.");
   // This appOS has no cloud at all (no sign-in configured): an app's server runs in its page, as outside appOS.
   if (acct.status === "unavailable") throw new CloudError("no-cloud", "The appOS cloud is not available here.");
-  if (acct.status !== "signed-in") throw new CloudError("signed-out", "Sign in to appOS Cloud first.");
+  if (acct.status !== "signed-in") throw new CloudError("signed-out", "Sign in to appOS first.");
 }
 
 async function token(did: string, fresh = false) {
@@ -419,7 +419,7 @@ async function actorCall(app: BackendApp, id: string, call: string, method: stri
 
 /** A host's refusal, as a CloudError: its JSON error, else its status. */
 function refusal(res: Response, out: { error?: string; message?: string } | null): CloudError {
-  return new CloudError(out?.error ?? "error", out?.message ?? `The host answered ${res.status}.`);
+  return new CloudError(out?.error ?? "error", out?.message ?? `Something went wrong (${res.status}). Try again.`);
 }
 
 /** A shell call on one LiveWorker, on the host its id names. Throws the host's refusal, as a CloudError. */
@@ -599,8 +599,8 @@ export function serveBackend(
         const sharing = shareCallOf(path);
         if (sharing) {
           onShareCall?.(decodeURIComponent(sharing));
-          res = jsonError(403, "shell-only", "Only appOS's Share sheet changes who a file is shared with: it opened for the person.");
-        } else res = jsonError(403, "shell-only", "Only appOS itself deletes, restores, joins and shares files, opens them to the web and manages their agents.");
+          res = jsonError(403, "shell-only", "Only appOS's Share sheet changes who a file is shared with. It opens for the person right after a click in the app.");
+        } else res = jsonError(403, "shell-only", "Only appOS itself makes this call. An app can't delete, restore, fork, join or share a file, or change its web access, storage, agents or network.");
       }
       else if (m.body !== undefined && (!(m.body instanceof ArrayBuffer) || m.body.byteLength > MAX_BODY)) {
         res = jsonError(413, "too-big", "Request bodies are capped at 1 MB.");

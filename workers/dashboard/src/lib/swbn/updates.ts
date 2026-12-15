@@ -91,7 +91,7 @@ export async function fetchPublished(url: URL, type: "manifest" | "bundle"): Pro
       headers: { accept: type === "manifest" ? "application/json" : "application/webbundle, */*" },
     });
   } catch {
-    throw new Error(`Could not read ${url.href}. It must answer without a redirect and send ${UPDATE_CORS_HEADER}, since the browser reads it directly; or you're offline.`);
+    throw new Error(`Couldn't read ${url.href}. You may be offline or the server is down. If not, it must answer without a redirect and send ${UPDATE_CORS_HEADER}.`);
   }
   try {
     if (res.status === 404 || res.status === 410) throw new Error(`Nothing at ${url.href}.`);

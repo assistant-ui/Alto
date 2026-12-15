@@ -15,7 +15,7 @@ import { innerBundle } from "./swbn/integrity";
 export function forkConfirm(app: Pick<InstalledApp, "name">): { title: string; text: string; action: string } {
   return {
     title: `Fork ${app.name}?`,
-    text: "It becomes your own app. Nobody checks it or updates it, and it starts signed out of your accounts.",
+    text: "It becomes your own app. Nobody checks or updates it, and it starts empty, without the original's sign-ins or permissions.",
     action: "Fork",
   };
 }
@@ -100,5 +100,5 @@ export async function forkFiles(fromId: string, files: { id: string }[], intoId:
       last = e;
     }
   }
-  if (failed) throw new Error(`${failed === files.length ? "No file" : `${files.length - failed} of ${files.length} files`} could be forked: ${last instanceof Error ? last.message : String(last)}`);
+  if (failed) throw new Error(`${failed === files.length ? "No file could be forked" : `${failed} of ${files.length} files couldn't be forked`}: ${last instanceof Error ? last.message : String(last)}`);
 }

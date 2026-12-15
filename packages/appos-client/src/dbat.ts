@@ -28,12 +28,12 @@ export class DbatError extends Error {
       code === "login_required"
         ? "Sign in to your appOS host first."
         : code === "consent_required"
-          ? "Let this appOS use your host's account first."
+          ? "Allow appOS to use your account on that host first."
           : code === "wrong_origin"
-            ? "The host's broker didn't take this app's origin."
+            ? "That host doesn't recognize this app."
             : code === "timeout"
-              ? "The host's broker didn't answer."
-              : `The host's broker refused: ${code}.`,
+              ? "That host didn't answer. Try again."
+              : `That host refused the request (${code}).`,
     );
     this.code = code;
     this.name = "DbatError";

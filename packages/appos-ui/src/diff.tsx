@@ -262,7 +262,7 @@ export function DiffRows({ lines }: { lines: readonly DiffLine[] }) {
       ))}
       {shown < lines.length && (
         <button type="button" className="w-full border-t px-3 py-2 text-left font-sans text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground" onClick={() => setChunks((n) => n + 1)}>
-          {`Show ${Math.min(DIFF_ROWS, left).toLocaleString("en")} more rows, of ${left.toLocaleString("en")} left`}
+          {left > DIFF_ROWS ? `Show ${DIFF_ROWS.toLocaleString("en")} more (${left.toLocaleString("en")} left)` : `Show the last ${left.toLocaleString("en")}`}
         </button>
       )}
     </div>

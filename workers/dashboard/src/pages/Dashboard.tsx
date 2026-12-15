@@ -575,7 +575,7 @@ export function Dashboard() {
       {menuDraft && (
         <Menu {...position} label={menuDraft.name} onClose={closeMenu}>
           <MenuItem icon="pencil-edit-02" onClick={() => editDraft(menuDraft.id)}>Edit</MenuItem>
-          <MenuItem icon="add-01" onClick={() => void addDraft(menuDraft.id)}>Add to home screen</MenuItem>
+          <MenuItem icon="add-01" onClick={() => void addDraft(menuDraft.id)}>Add to Home</MenuItem>
           <MenuSeparator />
           <MenuItem icon="delete-02" danger onClick={() => confirmDeleteDraft(menuDraft)}>Delete</MenuItem>
         </Menu>

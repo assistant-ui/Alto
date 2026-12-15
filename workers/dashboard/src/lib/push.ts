@@ -26,7 +26,7 @@ const call = push.call;
 
 async function failure(res: Response): Promise<Error & { code: string }> {
   const body = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
-  return Object.assign(new Error(body?.message ?? `The cloud answered ${res.status}.`), { code: body?.error ?? "unavailable" });
+  return Object.assign(new Error(body?.message ?? `Something went wrong (${res.status}). Try again.`), { code: body?.error ?? "unavailable" });
 }
 
 /** The account's push: the key devices subscribe with (null: not set up here), and each app's grant. Null signed out. */

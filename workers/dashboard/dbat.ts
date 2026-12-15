@@ -345,7 +345,7 @@ button.addEventListener("click", async (e) => {
   if (!e.isTrusted || button.disabled) return;
   button.disabled = true;
   try { await document.requestStorageAccess(); access = true; } catch {
-    say("Your browser didn't allow it. Tap again and allow it.");
+    say("Your browser blocked it. Tap Allow, then allow it in the browser's prompt.");
     arm();
     return;
   }
@@ -365,7 +365,7 @@ const hostNameOf = (deps: DbatDeps) => (deps.hostName?.replace(/[\u0000-\u001f]/
 function brokerPage(host: URL, setCookies: string[], name: string): Response {
   return page(
     name,
-    `<div id="ui" class="row" hidden><button id="go" disabled>Allow</button><span class="muted wide">${esc(name)} at ${esc(host.host)}</span><span class="muted" id="status" role="status"></span></div>`,
+    `<div id="ui" class="row" hidden><button id="go" disabled>Allow</button><span class="muted wide">Use your ${esc(name)} sign-in here (${esc(host.host)})</span><span class="muted" id="status" role="status"></span></div>`,
     { frame: true, script: BROKER_SCRIPT, setCookies },
   );
 }

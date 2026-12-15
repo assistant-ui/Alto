@@ -65,10 +65,10 @@ export interface Counted {
  * Why a changed file's box starts closed; undefined when it may start open. A file not counted starts closed too: what
  * it costs to read and draw isn't known.
  */
-export function collapsedBecause(f: Counted): "lockfile" | "generated" | "uncounted" | "too large" | "large" | undefined {
+export function collapsedBecause(f: Counted): "lockfile" | "generated" | "lines not counted" | "too large" | "large" | undefined {
   if (LOCKFILES.has(f.path.slice(f.path.lastIndexOf("/") + 1))) return "lockfile";
   if (f.generated) return "generated";
-  if (f.add === undefined || f.del === undefined) return "uncounted";
+  if (f.add === undefined || f.del === undefined) return "lines not counted";
   if (f.tooLarge) return "too large";
   if (f.add + f.del > LONG_LINES) return "large";
   return undefined;

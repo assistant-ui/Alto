@@ -418,7 +418,7 @@ export async function replaceBundle(
   const input = new Uint8Array(bytes);
   if (!isSigned(input) && !existing.signedHere) {
     throw new Error(
-      `${existing.name} is signed as ${existing.bundleId}; updates must be signed by its publisher.`,
+      `${existing.name}'s updates must be signed by its publisher, and this bundle isn't signed.`,
     );
   }
   // A pinned app takes only its key's builds (src/lib/app-source.ts), asked before its copy sees this one.

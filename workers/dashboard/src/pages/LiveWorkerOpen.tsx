@@ -65,7 +65,7 @@ export function LiveWorkerOpen({ id, page }: { id: string; page?: string }) {
         }
       }
       const file = files.find((f) => f.id === id);
-      if (!file) return { kind: "error", message: `Nothing at this link on ${ref.host === CLOUD ? "appOS cloud" : ref.host}, or it isn't yours.` };
+      if (!file) return { kind: "error", message: `Nothing at this link on ${ref.host === CLOUD ? "the appOS cloud" : ref.host}, or it isn't yours.` };
       const app = (await listApps()).find((a) => a.bundleId === file.app.did) ?? (await installRef(file.app));
       if (dead) return;
       return go(await liveFileForLiveWorker(app, id, "link", file.title));
@@ -98,7 +98,7 @@ export function LiveWorkerOpen({ id, page }: { id: string; page?: string }) {
     return (
       <div className="share-open" role="alert">
         <h2>Sign in to open this file</h2>
-        <p>It's on appOS cloud.</p>
+        <p>It's in the appOS cloud.</p>
         <button type="button" onClick={() => signIn(here)}>
           Sign in
         </button>
@@ -108,7 +108,7 @@ export function LiveWorkerOpen({ id, page }: { id: string; page?: string }) {
   if (state.kind === "unreachable") {
     return (
       <div className="share-open" role="alert">
-        <h2>Couldn't reach {state.host === CLOUD ? "appOS cloud" : state.host}</h2>
+        <h2>Couldn't reach {state.host === CLOUD ? "the appOS cloud" : state.host}</h2>
         <p>The file may well be there. Try again in a moment.</p>
         <button type="button" onClick={() => (setState({ kind: "opening" }), setAttempt((n) => n + 1))}>
           Try again

@@ -255,7 +255,7 @@ async function cloudAnswer<T>(res: Response): Promise<T> {
   const type = res.headers.get("content-type") ?? "";
   if (!type.includes("json")) throw new CloudError("unavailable", `The appOS cloud didn't answer as expected (${res.status}). Try again.`);
   const body = (await res.json()) as T & { error?: string; message?: string };
-  if (!res.ok) throw new CloudError(body.error ?? "error", body.message ?? `The cloud answered ${res.status}.`);
+  if (!res.ok) throw new CloudError(body.error ?? "error", body.message ?? `Something went wrong (${res.status}). Try again.`);
   return body;
 }
 

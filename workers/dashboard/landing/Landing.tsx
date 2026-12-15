@@ -73,13 +73,13 @@ const IDEAS: { icon: IconName; title: string; text: string; href: string }[] = [
   {
     icon: "file-01",
     title: "An app is a file",
-    text: "A signed web bundle holds the app's pages and, if it has one, its backend. Put it on any website: the sandbox checks its signature against the app's DID before it serves a single byte.",
+    text: "A web bundle holds the app's pages and, if it has one, its backend. Sign it and put it on any website: the sandbox checks the signature against the app's DID before it serves anything.",
     href: `${GALLERY}#/what-is-appos/an-app-is-a-file-not-a-server`,
   },
   {
     icon: "globe-02",
     title: "Files live where you choose",
-    text: "Each file runs as a LiveWorker, the app's backend for that one file with its own SQLite, on appOS Cloud, a computer you own or your device.",
+    text: "Each file runs as a LiveWorker, the app's backend for that one file with its own SQLite, on the appOS cloud, a computer you own or your device.",
     href: `${GALLERY}#/what-is-appos/files-live-on-hosts-you-choose`,
   },
   {
@@ -91,7 +91,7 @@ const IDEAS: { icon: IconName; title: string; text: string; href: string }[] = [
   {
     icon: "bot",
     title: "Built for people and their agents",
-    text: "A file in appOS Cloud has an address. Agents reach it there, through the MCP server its LiveWorker serves or the appos CLI, after you approve the sign-in.",
+    text: "A file in the appOS cloud has an address. Agents reach it there, through the MCP server its LiveWorker serves or the appos CLI, after you approve the sign-in.",
     href: `${GALLERY}#/what-is-appos/built-for-people-and-their-agents`,
   },
 ];

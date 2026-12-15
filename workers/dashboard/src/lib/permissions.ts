@@ -68,7 +68,7 @@ export const CAPABILITIES: Record<Capability, { label: string; ask: string; deta
   "local-network": {
     label: "Local network",
     ask: "wants to reach devices on your local network",
-    detail: "It can connect to devices and servers on your network or tailnet, like a camera, a printer or a nomOS host. Your browser asks too, the first time.",
+    detail: "It can connect to devices and servers on your network or tailnet, like a camera, a printer or a home server. Your browser asks too, the first time.",
   },
   // For an app that lists "notifications" in appos.apis, asked as it opens or from its notice in the avatar's menu.
   notifications: {

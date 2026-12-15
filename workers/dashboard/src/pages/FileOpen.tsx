@@ -31,10 +31,10 @@ export function FileOpen() {
         info = await liveFileInfo(id, key);
       } catch (e) {
         const code = (e as { code?: string }).code;
-        if (code === "not-found") throw new Error(`This file doesn't exist, or the link is incomplete. Files nobody opens for ${GC_DAYS} days are deleted.`);
+        if (code === "not-found") throw new Error(`This file doesn't exist, or the link is incomplete. Files from links like this are deleted after ${GC_DAYS} days unopened.`);
         throw e;
       }
-      if (!parseDid(info.app)) throw new Error("This file names no app.");
+      if (!parseDid(info.app)) throw new Error("This link is broken. Ask for it again.");
       // The link without its key: what the app record remembers as its source.
       const where = `${window.location.origin}/f/${id}`;
       const app = await appForLink(info.app, info.hash ?? undefined, where);

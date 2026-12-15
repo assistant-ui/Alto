@@ -20,8 +20,8 @@ const call = ai.call;
 async function failure(res: Response): Promise<{ code: string; message: string }> {
   const body = (await res.json().catch(() => null)) as { error?: string | { code?: string; type?: string; message?: string }; message?: string } | null;
   // The gateway's errors name a code where appOS refuses the call, else only the gateway's type (workers/cloud/ai.ts).
-  if (typeof body?.error === "object") return { code: body.error.code ?? body.error.type ?? "provider", message: body.error.message ?? `The cloud answered ${res.status}.` };
-  return { code: body?.error ?? "unavailable", message: body?.message ?? `The cloud answered ${res.status}.` };
+  if (typeof body?.error === "object") return { code: body.error.code ?? body.error.type ?? "provider", message: body.error.message ?? `Something went wrong (${res.status}). Try again.` };
+  return { code: body?.error ?? "unavailable", message: body?.message ?? `Something went wrong (${res.status}). Try again.` };
 }
 
 export const onCloudAiChanged = ai.onChanged;

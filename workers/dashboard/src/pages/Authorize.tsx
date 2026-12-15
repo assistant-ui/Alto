@@ -49,7 +49,7 @@ async function post<T>(path: string, body: unknown): Promise<T> {
     body: JSON.stringify(body),
   });
   const out = (await res.json().catch(() => ({ message: "The appOS cloud didn't answer. Try again." }))) as T & { error?: string; message?: string; redirect?: string; client?: { name: string } };
-  if (!res.ok) throw Object.assign(new Error(out.message ?? `The cloud answered ${res.status}.`), { body: out });
+  if (!res.ok) throw Object.assign(new Error(out.message ?? `Something went wrong (${res.status}). Try again.`), { body: out });
   return out;
 }
 
@@ -97,7 +97,7 @@ export function Authorize({ device = false }: { device?: boolean }) {
     body = (
       <>
         <h1>Sign in to continue</h1>
-        <p className="consent-note">{device ? "A program wants to act as you in one of your appOS files. Sign in to see what it asks." : "An app wants to act as you in one of your appOS files. Sign in to see what it asks."}</p>
+        <p className="consent-note">An agent wants to act as you in one of your appOS files. Sign in to see what it asks.</p>
         <div className="consent-actions">
           <button type="button" onClick={() => signIn()}>
             Sign in
@@ -109,7 +109,7 @@ export function Authorize({ device = false }: { device?: boolean }) {
     body = (
       <>
         <h1>Can't continue</h1>
-        <p className="consent-note">The appOS cloud is not available here.</p>
+        <p className="consent-note">{account.unreachable ? "appOS can't reach the cloud right now. Try again in a moment." : "The appOS cloud is not available here."}</p>
       </>
     );
   } else if (state.step === "code") {
@@ -124,7 +124,7 @@ export function Authorize({ device = false }: { device?: boolean }) {
         }}
       >
         <h1>Enter the code</h1>
-        <p className="consent-note">The code the program showed you, like BCDF-GHJK.</p>
+        <p className="consent-note">The code the agent showed you, like BCDF-GHJK.</p>
         <input className="consent-code" name="code" aria-label="Code" autoFocus autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={16} />
         <div className="consent-actions">
           <button type="submit">Continue</button>
@@ -135,7 +135,7 @@ export function Authorize({ device = false }: { device?: boolean }) {
     body = (
       <>
         <h1>Allowed</h1>
-        <p className="consent-note">The program goes on by itself. You can close this page. Accounts (the avatar's menu, Manage accounts) lists it, where you can sign it out.</p>
+        <p className="consent-note">The agent can continue now. You can close this page. To revoke it later, open Manage accounts from the avatar's menu.</p>
       </>
     );
   } else if (state.step === "checking" || state.step === "sending") {
@@ -168,9 +168,9 @@ export function Authorize({ device = false }: { device?: boolean }) {
     const me = req.user.handle ? `@${req.user.handle}` : (req.user.name ?? "you");
     body = (
       <>
-        <h1>Allow {req.device ? "this program" : req.client.name}?</h1>
+        <h1>Allow {req.device ? "this agent" : req.client.name === "An agent" ? "this agent" : req.client.name}?</h1>
         <p className="consent-lede">
-          {req.device ? "A program" : req.client.name} wants to act as you in <strong>{req.file.name}</strong>
+          {req.device ? "An agent" : req.client.name} wants to act as you in <strong>{req.file.name}</strong>
           {appName ? ` (${appName})` : ""}: {WHAT[req.via]}.
         </p>
         <ul className="consent-facts">
@@ -181,7 +181,7 @@ export function Authorize({ device = false }: { device?: boolean }) {
             </span>
           </li>
           <li>
-            <span>Client</span>
+            <span>Agent</span>
             <span>
               {req.client.kind === "appos" ? (
                 <>appOS's own.</>
@@ -229,7 +229,7 @@ export function Authorize({ device = false }: { device?: boolean }) {
         )}
         {req.client.localhost && (
           <p className="consent-warning" role="note">
-            This client runs on your computer ({req.client.redirectHost}). Allow it only if you just started it yourself.
+            This agent runs on your computer ({req.client.redirectHost}). Allow it only if you just started it yourself.
           </p>
         )}
         <div className="consent-actions">
@@ -238,7 +238,7 @@ export function Authorize({ device = false }: { device?: boolean }) {
           </button>
           <AllowButton onClick={() => answer(req, true)} />
         </div>
-        <p className="consent-note">You can see and end it any time in the file's Share sheet, or in Accounts (the avatar's menu, Manage accounts).</p>
+        <p className="consent-note">You can revoke it any time in the file's Share sheet or in Manage accounts.</p>
       </>
     );
   }

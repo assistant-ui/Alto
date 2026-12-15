@@ -127,10 +127,10 @@ function AccountRow({ account: a, isDefault }: { account: ShellAccount; isDefaul
 /** What a host login may do, in words: its actions (AGENT_SCOPES), or the one app an app login is for. */
 function loginReach(l: Pick<HostLogin, "app" | "scopes">): string {
   if (l.scopes?.length) return l.scopes.map((s) => (AGENT_SCOPES as Record<string, string>)[s] ?? s).join("; ");
-  return l.app ? `Its app ${l.app.split(":").pop()}` : "Nothing";
+  return l.app ? `Can use: ${l.app.split(":").pop()} only` : "Can use: nothing on this host";
 }
 
-/** A host's agent sign-ins (device logins): who, what each may do, what it did last, and Sign out. */
+/** A host's agent sign-ins (device logins): who, what each may do, what it did last, and Revoke. */
 function AgentSignIns({ host }: { host: string }) {
   const [logins, setLogins] = useState<HostLogin[]>([]);
   const [error, setError] = useState<string>();
@@ -159,8 +159,8 @@ function AgentSignIns({ host }: { host: string }) {
                   </p>
                 )}
               </div>
-              <button type="button" className="ghost" onClick={() => void endHostLogin(host, l.id).then(load, (e: unknown) => setError(e instanceof Error ? e.message : String(e)))}>
-                Sign out
+              <button type="button" className="ghost" aria-label={`Revoke ${l.agent}`} onClick={() => void endHostLogin(host, l.id).then(load, (e: unknown) => setError(e instanceof Error ? e.message : String(e)))}>
+                Revoke
               </button>
             </li>
           );
@@ -173,7 +173,7 @@ function AgentSignIns({ host }: { host: string }) {
 
 /**
  * The person's agents in their files on the appOS cloud: each one a program or agent they let into one
- * file (a code they approved, or the consent page), what it says it is, the file, and Sign out, which ends it as the
+ * file (a code they approved, or the consent page), what it says it is, the file, and Revoke, which ends it as the
  * file's Share sheet does.
  */
 function CloudAgents() {
@@ -199,8 +199,8 @@ function CloudAgents() {
                 {g.used && <> · last used {new Date(g.used).toLocaleString()}</>}
               </p>
             </div>
-            <button type="button" className="ghost" onClick={() => void endFileAgent(g).then(load, (e: unknown) => setError(e instanceof Error ? e.message : String(e)))}>
-              Sign out
+            <button type="button" className="ghost" aria-label={`Revoke ${g.device ?? g.name}`} onClick={() => void endFileAgent(g).then(load, (e: unknown) => setError(e instanceof Error ? e.message : String(e)))}>
+              Revoke
             </button>
           </li>
         ))}
@@ -338,7 +338,7 @@ function AddAccount({
               spellCheck={false}
             />
           </label>
-          <p className="settings-hint">Its address, or yours there (you@home.example.com). You sign in on the host and approve appOS there.</p>
+          <p className="settings-hint">The host's address, or your account on it (you@home.example.com). You'll sign in there and approve appOS.</p>
           <span className="add-account-actions">
             <button type="button" className="ghost" onClick={() => (onError(undefined), setCustom(false))}>
               Back

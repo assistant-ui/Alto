@@ -117,5 +117,5 @@ test("a refusal explain() has a sheet for (signed out) keeps that sheet", async 
   answer([401, { error: "signed-out", message: "Sign in to appOS Cloud first." }]);
   pending();
   await click("Approve");
-  assert.deepEqual(sheet(), { title: "Sign in to continue", text: "Sign in to appOS Cloud to use this app's shared data.", buttons: ["Not now", "Sign in to appOS Cloud"] });
+  assert.deepEqual(sheet(), { title: "Sign in to continue", text: "Sign in to appOS to keep using this app.", buttons: ["Not now", "Sign in"] });
 });

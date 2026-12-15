@@ -71,7 +71,7 @@ export function appBytes(app: Pick<InstalledApp, "bundleId" | "bundleUrl" | "bun
       if (!res.ok) throw new Error(`Couldn't get the app from ${new URL(app.bundleUrl!).host} (${res.status}).`);
       const bytes = await res.arrayBuffer();
       const signed = isSigned(new Uint8Array(bytes)) ? parseSignedBundle(new Uint8Array(bytes)) : undefined;
-      if (!signed || signed.webBundleId !== app.bundleId) throw new Error(`${app.bundleUrl} isn't ${app.bundleId}.`);
+      if (!signed || signed.webBundleId !== app.bundleId) throw new Error(`${app.bundleUrl} doesn't hold the expected app.`);
       await verifySignatures(signed);
       if (app.bundleHash && (await sha512Hex(signed.bundle)) !== app.bundleHash) throw new Error(`${app.bundleUrl} isn't the build this app runs.`);
       return bytes;
@@ -102,7 +102,7 @@ export async function readHosted(
   } = {},
 ): Promise<HostedRead> {
   const fetcher = prefetchDid(didHint);
-  if (stored && !fitsSeed(stored)) throw new Error("Invalid update ranges.");
+  if (stored && !fitsSeed(stored)) throw new Error("The downloaded update couldn't be used. Check for updates again.");
   const parts = stored && await Promise.all(stored.map(async ({ start, bytes }) => ({
     start, bytes: bytes instanceof Blob ? new Uint8Array(await bytes.arrayBuffer()) : bytes,
   })));
@@ -315,7 +315,7 @@ export async function saveHosted(
 
 /** A build got from `url` is the app `did` names and the build `hash` names, when they are given: else the one error. */
 function mustBe(url: string, want: { did?: string; hash?: string }, got: { did: string; hash: string | undefined }): void {
-  if (want.did && got.did !== want.did) throw new Error(`${url} isn't ${want.did}.`);
+  if (want.did && got.did !== want.did) throw new Error(`${url} doesn't hold the expected app.`);
   if (want.hash && want.hash !== got.hash) throw new Error("The bundle does not match the published hash.");
 }
 

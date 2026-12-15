@@ -189,7 +189,7 @@ function AiSection() {
             placeholder="Optional"
             value={ai.elevenlabsKey}
             onSave={(v) => saveAiSettings({ elevenlabsKey: v })}
-            help="Only for ElevenLabs transcription."
+            help="Only needed for ElevenLabs transcription."
           />
         </>
       )}
@@ -487,7 +487,7 @@ function AiKeyField({ local }: { local: string | undefined }) {
           : saved
             ? "In your appOS account, encrypted. Serves your apps' AI calls on every device and in the cloud."
             : deviceOnly
-              ? "Only on this device, and not in use: signed in, your apps' AI calls use your appOS account's key, and it has none. Save this one to your account to use it."
+              ? "Only on this device, and not in use while you're signed in. Save it to your account to use it."
               : "Saved in your appOS account, encrypted. Serves your apps' AI calls on every device and in the cloud."
       }
     />
@@ -593,7 +593,7 @@ export function GrantList({ did, appName, grants }: { did: string; appName: stri
           <span>{CAPABILITIES[cap].label}</span>
           <span className="settings-saved">
             <span className="settings-hint">{GRANT_LABEL[grants[cap]!]}</span>
-            {/* A yes whose prompt has a choice (a provider's scopes, AI's daily limit) only that prompt gives: Turn off and Reset here, then the app asks. */}
+            {/* A yes whose prompt has a choice (a provider's scopes, AI's daily limit) only that prompt gives: Turn off and Ask again here, then the app asks. */}
             {!((isProvider(cap) || cap === "ai") && grants[cap] !== "granted") && (
               <button
                 type="button"
@@ -607,8 +607,8 @@ export function GrantList({ did, appName, grants }: { did: string; appName: stri
                 {grants[cap] === "granted" ? "Turn off" : "Allow"}
               </button>
             )}
-            <button type="button" className="ghost" title="Ask next time" onClick={() => change(cap, undefined)}>
-              Reset
+            <button type="button" className="ghost" onClick={() => change(cap, undefined)}>
+              Ask again
             </button>
           </span>
         </li>

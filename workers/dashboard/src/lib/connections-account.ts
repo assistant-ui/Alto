@@ -43,7 +43,7 @@ const call = connections.call;
 
 async function failure(res: Response): Promise<ConnectionError> {
   const body = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
-  return new ConnectionError(body?.error ?? "unavailable", body?.message ?? `The cloud answered ${res.status}.`);
+  return new ConnectionError(body?.error ?? "unavailable", body?.message ?? `Something went wrong (${res.status}). Try again.`);
 }
 
 async function post<T>(path: string, body: unknown): Promise<T> {

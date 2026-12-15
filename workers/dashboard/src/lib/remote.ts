@@ -66,7 +66,7 @@ export function onAppServer(base: string, target: URL): boolean {
  */
 export async function fetchOnAppServer(base: string, url: URL, accept?: string): Promise<Response> {
   const res = await fetch(url.href, { mode: "cors", credentials: "omit", referrerPolicy: "no-referrer", ...(accept ? { headers: { accept } } : {}) }).catch(() => {
-    throw new Error(`Could not read ${url.href}. The app's server must send ${REMOTE_CORS_HEADER}, since the browser reads it directly; or you're offline.`);
+    throw new Error(`Couldn't read ${url.href}. You may be offline or the server is down. If not, the app's server must send ${REMOTE_CORS_HEADER}.`);
   });
   if (!onAppServer(base, new URL(res.url || url.href))) {
     await res.body?.cancel().catch(() => {});

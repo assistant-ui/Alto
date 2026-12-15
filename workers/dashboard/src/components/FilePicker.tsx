@@ -7,7 +7,7 @@ import type { InstalledApp } from "../lib/apps";
 import type { CloudFolder } from "../lib/cloud";
 import { isServerHost, type LiveWorkerEntry } from "../lib/live-workers/hosts";
 import { CLOUD, parseLiveWorkerId } from "../lib/live-workers/model";
-import { hostLabel } from "../lib/files";
+import { hostInSentence, hostLabel } from "../lib/files";
 import {
   answerPick,
   currentPick,
@@ -250,7 +250,7 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
   // waits), or a quick click would make the file on another server.
   const pending = warn && tree === null && hosts.includes(CLOUD);
   const server = warn && !pending ? servers[0] : undefined;
-  const device = place && /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(place.host) ? "this device" : hostLabel(place?.host ?? "");
+  const device = place && /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(place.host) ? "this device" : hostInSentence(place?.host ?? "");
   /** Create on server: the location switches to the server (where this app's last file there went, else its top), and the file is made there. */
   const createOnServer = () => {
     if (!app || !server || busy) return;
@@ -384,7 +384,7 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
 
   const appName = app?.name ?? "";
   const empty =
-    place === null ? "" : keepsFolders(place.host) ? `No folders or ${appName} files here.` : `No ${appName} files on ${hostLabel(place.host)} yet.`;
+    place === null ? "" : keepsFolders(place.host) ? `No folders or ${appName} files here.` : `No ${appName} files on ${hostInSentence(place.host)} yet.`;
   const heading = mode === "open" ? `Open in ${appName}` : app && pick.app ? `New ${app.name} file` : "New file";
   const trail: { key: string; label: string; to: Place | null; here: boolean }[] = [
     ...(hosts.length > 1 ? [{ key: "hosts", label: "Hosts", to: null, here: place === null }] : []),
