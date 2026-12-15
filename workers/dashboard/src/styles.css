@@ -2910,8 +2910,126 @@ button.app-row-more[aria-expanded="true"] {
     animation: none;
   }
 }
-/* Settings */
+/* Settings: one dialog (src/components/Settings.tsx), its panes named down the side, or across the top on a phone. */
 
+.settings-dialog {
+  width: min(760px, calc(100vw - 32px));
+  height: min(600px, calc(100dvh - 32px));
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 0.18);
+  overflow: hidden;
+}
+
+.settings-dialog[open] {
+  display: grid;
+  grid-template-columns: 184px minmax(0, 1fr);
+}
+
+.settings-dialog::backdrop {
+  background: rgb(0 0 0 / 0.32);
+}
+
+.settings-dialog nav {
+  position: relative;
+  min-height: 0;
+  padding: 16px 8px;
+  border-right: 1px solid var(--border);
+  background: var(--subtle);
+  overflow-y: auto;
+}
+
+.settings-dialog nav h2 {
+  margin: 0 8px 12px;
+  font-size: 16px;
+}
+
+.settings-tabs {
+  display: grid;
+  gap: 2px;
+}
+
+.settings-tabs button {
+  padding: 0 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.settings-tabs button:hover,
+.settings-tabs button:focus-visible {
+  outline: none;
+  background: var(--fill-hover);
+}
+
+.settings-tabs button[aria-current] {
+  background: var(--fill-hover);
+  color: var(--fg);
+  font-weight: 500;
+}
+
+button.settings-close {
+  position: absolute;
+  top: 14px;
+  right: 8px;
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+}
+
+.settings-pane {
+  min-height: 0;
+  padding: 20px 24px;
+  overflow-y: auto;
+}
+
+.settings-pane > section:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.settings-pane > section:last-child {
+  margin-bottom: 0;
+}
+
+@media (max-width: 600px) {
+  .settings-dialog[open] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .settings-dialog nav {
+    padding: 12px 8px 8px;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+    overflow: visible;
+  }
+  .settings-dialog nav h2 {
+    margin-bottom: 8px;
+  }
+  .settings-tabs {
+    display: flex;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .settings-tabs button {
+    flex: none;
+  }
+  button.settings-close {
+    top: 10px;
+  }
+  .settings-pane {
+    padding: 16px;
+  }
+}
+
+/* The sign-in window's page (src/pages/ConnectionSignIn.tsx). */
 .settings h1 {
   margin: 0 0 24px;
   font-size: 22px;
@@ -3535,7 +3653,7 @@ input.picker-folder-name:focus-visible {
   min-width: 0;
 }
 
-/* Manage accounts (/accounts) */
+/* Settings' Accounts (src/components/Accounts.tsx) */
 
 .accounts-error {
   margin: 0 0 16px;

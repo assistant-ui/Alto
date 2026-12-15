@@ -11,7 +11,7 @@ import { gb } from "../../../cloud/blobs";
 import { sandboxOrigin } from "../lib/sandbox";
 import { runsOn } from "../lib/origins";
 import { releaseLabel } from "../lib/swbn/release";
-import { GrantList, useGrants } from "../pages/Settings";
+import { GrantList, useGrants } from "./Settings";
 import type { UpdateMode } from "../lib/swbn/updates";
 import { heritageLine, type FramePermission } from "../lib/swbn/manifest";
 import {
