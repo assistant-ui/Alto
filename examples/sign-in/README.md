@@ -9,7 +9,7 @@ node examples/sign-in/serve.mjs     # builds the pages, signs the app, serves th
 ```
 
 Then open http://localhost:4100. The same app signs in from appOS itself too: run the dashboard
-(`vite -c workers/dashboard/vite.config.ts`, on :10031) and open
+(`pnpm dev`, on :10031) and open
 http://localhost:10031/?install=http://localhost:4100/demo.swbn.
 
 | Origin | What it is |

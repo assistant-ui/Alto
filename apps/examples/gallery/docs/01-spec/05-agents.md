@@ -79,8 +79,8 @@ To install or update an app from a folder:
 
 Pushing the same folder again updates the app in place: push signs it with
 a key kept for that folder in ~/.config/appos/keys/, so it keeps its
-did:key, origin and data. On the appOS machine itself,
-`pnpm --dir ~/code/appos appos push ./my-app` works too. To publish an
+did:key, origin and data. On the machine with the appOS repo,
+`pnpm --dir <appOS repo> appos push ./my-app` works too. To publish an
 app under a domain, see the Signing and identity page of the appOS docs.
 
 To iterate live instead, use the appOS MCP server ($APPOS_URL/__appos/mcp,

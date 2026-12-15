@@ -54,7 +54,7 @@ test("permissions asks in the host's own UI", async ({ page }) => {
   await page.goto("/#/permissions");
   await ask(page);
   const dialog = page.getByRole("alertdialog", { name: "Permission" });
-  await expect(dialog).toContainText("wants to use ai");
+  await expect(dialog).toContainText("wants to use AI");
   await dialog.getByRole("button", { name: "Don't allow" }).click();
   await expect(app(page).getByText(/^denied: /)).toBeVisible();
   await page.reload();

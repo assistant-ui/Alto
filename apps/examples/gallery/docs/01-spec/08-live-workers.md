@@ -57,7 +57,7 @@ A host is a backend the shell is signed in to. The shell holds one account per h
 - **cloud**: the appOS Cloud, signed in to with an assistant-ui account (Add account → appOS Cloud). Each LiveWorker is a Durable Object with its own SQLite ([Cloud backends](04-cloud.md)). The default until the user picks another.
 - **Any other host**, like nomOS on a Mac at `home.example.com`. Its name in ids is its URL's host. Its LiveWorkers are the user's alone there and never touch the cloud.
 - The shell can be signed in to many hosts at once, each with its own token. Each file names its host, so it opens with that host's account; an app never picks or sees an account.
-- Not yet: live sockets to LiveWorkers on other hosts, sharing them.
+- Live sockets reach files in the appOS cloud; another host answers whether it takes them. Not yet: sharing files on other hosts.
 - Later: Trash on other hosts. Their deletes are for good for now.
 - No separate places per host: the Files app and `list()` span them all.
 - Hosts on this device are optional, and not built yet. They'd come with a warning: no sharing, and the data goes with the device.
@@ -259,12 +259,11 @@ const board = await appos.liveWorkers.launched(); // opened from a link: joined,
 const stop = appos.onAccess(({ actor, role }) => (role === null ? closeFile(actor) : setReadOnly(actor, role === "viewer")));
 ```
 
-- `appos.share(id)` opens appOS's Share sheet for the file (`appos.openShare(id)` is the same call). The sheet makes the links: each gives a role, `editor` or `viewer`.
+- `appos.share(id)` opens appOS's Share sheet for the file (`appos.openShare(id)` is its deprecated name): who is on it and their roles, and for the owner, inviting people, changing roles and the file's links. Each link gives a role, `editor` or `viewer`. It resolves once the sheet shows. Only files in the appOS cloud; any other id is CloudError `bad-request`.
 - Only the owner gives roles (in the Share sheet) and revokes them.
 - A share link doesn't undo the owner. Someone the owner removed can't join again by a link until the owner gives them a role again in the Share sheet. Someone the owner lowered to viewer joins again by any link as a viewer, until the owner makes them an editor.
-- `appos.openShare(id)` opens appOS's Share sheet for the LiveWorker, the one Home and the Files app open: who is on it and their roles, and for the owner, inviting people, changing roles and the file's links. It resolves once the sheet shows. Only files in the appOS cloud; any other id is CloudError `bad-request`.
 - `appos.onAccess(fn)` calls `fn({ actor, role })` when the person's role in a LiveWorker changed: `owner`, `editor` or `viewer` when they were granted one or the owner changed theirs, `null` once they lost access (their role was taken away, or they left on another device). It returns the unsubscribe.
-- appOS learns it from the cloud's answers to this frame's requests, each of which says the caller's role now. A role change ends the person's open streams and WebSockets to the file. A page holding an event stream (Statewire's) hears the new role when it redials. A page holding only a WebSocket, or nothing open, hears it on its next fetch or RPC call. The first role a frame sees is no change, so `fn` doesn't run for it. A personal host that doesn't say the role (`workers/dashboard/src/lib/live-workers/host-client.ts`) gives only `null`.
+- appOS learns it from the cloud's answers to this frame's requests, each of which says the caller's role now. A role change ends the person's open streams and WebSockets to the file. A page holding an event stream (Statewire's) hears the new role when it redials. A page holding only a WebSocket, or nothing open, hears it on its next fetch or RPC call. The first role a frame sees is no change, so `fn` doesn't run for it. A personal host that doesn't say the role gives only `null`.
 - No ownership transfer, no link rotation yet.
 
 ## Limits

@@ -17,8 +17,8 @@ packages/   the libraries: appos-client (@assistant-ui/appos), appos-host (@assi
             host kit nomOS vendors)
 workers/    the Cloudflare Workers: dashboard (appos, the page and its API), cloud (appos-cloud),
             sandbox (appos-sandbox, the apps' origins) and app-os (a redirect to appos)
-scripts/    the repo's tooling: the appos signing CLI, app tooling, deploys
+scripts/    the repo's tooling: `appos` run from source (scripts/appos.mjs), app tooling, deploys
 ```
 
-Most apps and packages say more in their own README; the rest in the comments at the top of their code. Example apps and the docs for app authors are
+Some apps and packages have their own README; the rest explain themselves in comments at the top of their code. Example apps and the docs for app authors are
 apps/examples, the gallery app in appOS's App Store (https://appos.assistant-ui.workers.dev/a/did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples).

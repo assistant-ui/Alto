@@ -160,7 +160,8 @@ Until 0.0.5, `@assistant-ui/appos` was the host side, now
 
 In the appOS repo, apps import this package's source (`exports`); npm gets
 `dist/` (`publishConfig.exports`, which `pnpm pack` puts in their place).
-`pnpm client:build` writes it, and nothing in git holds it. A version bump of
-its package.json on main publishes it (`.github/workflows/npm-publish.yml`).
+`pnpm client:build` writes it, and nothing in git holds it. A 0.0.x patch bump
+of its package.json on main publishes it; any other version needs a manual run
+of `.github/workflows/npm-publish.yml` with dry_run unticked.
 `pnpm appos pack ./assistant --out public/apps/assistant.wbn` packs an app
 there, after running the folder's `build` script (`--no-build` skips it).

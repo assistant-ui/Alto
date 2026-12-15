@@ -16,7 +16,7 @@ A signature only counts if its key is one the DID lists. A key that merely sits 
 ## DIDs
 
 - **`did:key:z6Mk…`**: an Ed25519 key. Only that key can sign the app, ever: the key is the identity. Needs no network. Apps you make here, push from a folder or install unsigned are `did:key` apps. Choose it when you want the key fixed for good.
-- **`did:web:<host>[:path…]`**: keys come from `https://<host>/.well-known/did.json`, or `https://<host>/<path…>/did.json` with a path. HTTPS on port 443 only, no redirects, served as JSON, 64 KB at most, 5 seconds. **It must send `Access-Control-Allow-Origin: *`**: the app's sandbox reads it in the browser, straight from your host, so no server of appOS's learns which app runs. Without the header the app doesn't install; `appos publish` and `appos dev` refuse until it is there.
+- **`did:web:<host>[:path…]`**: keys come from `https://<host>/.well-known/did.json`, or `https://<host>/<path…>/did.json` with a path. HTTPS on port 443 only, no redirects, served as JSON, 64 KB at most, 5 seconds. **It must send `Access-Control-Allow-Origin: *`**: the app's sandbox reads it in the browser, straight from your host, so no server of appOS's learns which app runs. Without the header the app doesn't install. `appos publish` refuses a document served without it, and so do `appos push` and `appos dev` when they sign; all three only warn when nothing is served there yet.
 - **`did:plc:…`**: keys come from `https://plc.directory/<did>`, read in the browser too (it sends the header). The usual atproto key is secp256k1, which bundles can't be signed with, so add an Ed25519 key for appOS named `appos` ([below](#a-plc-key)).
 
 Only canonical DIDs are accepted, checked before anything is hashed: a lowercase public host, no port, no `localhost`, `.local` or other special-use names, no IP addresses, `%XX` escapes in uppercase and only where needed, no query or fragment.
@@ -58,7 +58,7 @@ label  = base32(SHA-256(UTF-8 JSON [id, parent origin]))   lowercase, no padding
 origin = https://<label>.apps.auiusercontent.com
 ```
 
-A page that brings a secret salt (32 random bytes; appOS keeps one per install, `workers/dashboard/src/lib/origins.ts`, and any site may) runs a signed app on:
+A page that brings a secret salt (32 random bytes; appOS keeps one per install, and any site may) runs a signed app on:
 
 ```
 key    = base64url(HMAC-SHA-256(key: UTF-8 salt, UTF-8 "appos:copy-key\n" + id))
@@ -69,8 +69,6 @@ label  = base32(SHA-256(UTF-8 JSON ["appos:chained", chain, id]))   all 52 chara
 An app from a URL or an unsigned bundle runs on the unsalted label even then.
 
 The sandbox checks the label against the page's origin either way, so every page has its own copy of every app, with its own data, and can open, update or erase only that one. The salt only keeps the label from naming the app, or the page, to anyone without it. The salt never reaches an app's origin: the boot page's fragment (`#appos=`) carries only the app's own key, derived from the salt, which is enough to check the label and tells the app nothing about other apps. The sandbox's keep origin holds a copy of the salt (appOS always, a site when it calls `keepSalt()`), so a page that loses its own storage can still find its apps' data. App info shows the origin in appOS; `appos origin <did> --parent <origin>` prints an unsalted one. Labels that don't belong to an app always contain a hyphen, so they can never match one.
-
-Before AUI-856 an app ran on its id's own label, `base32(SHA-256(UTF-8 DID))` (52 characters), or appOS's `["appos:salted", DID, salt]`. The sandbox no longer opens those (AUI-856's cut); nothing moves from them, and apps start fresh on their new origins.
 
 ## The manifest
 
@@ -83,7 +81,7 @@ Before AUI-856 an app ran on its id's own label, `base32(SHA-256(UTF-8 DID))` (5
 ```
 
 - `appos.did` is optional. When it is there, it must equal the bundle's `webBundleId`. `appos sign` signs as this DID unless `--did` says otherwise, and refuses if they differ. Leave the standard `id` alone; it must stay a same-origin URL.
-- `appos.build` (a whole number that goes up with every build) stops rollbacks. Each origin remembers the highest build it ran and refuses older ones. `version` is only shown to people. See [Updates](03-updates.md#version-and-build).
+- `appos.build` (a whole number that goes up with every build) stops rollbacks. Each origin keeps a floor that only rises: every build it runs raises it to that build, or to the build's `appos.minimumBuild` when the publisher set one to allow a rollback. It refuses any build below the floor. `version` is only shown to people. See [Updates](03-updates.md#version-and-build).
 - Apps without a build are ordered by `version`, which must then be one to four dot-separated numbers. No version counts as 0, so such an app can always be replaced and gets no rollback protection.
 
 ## What the sandbox checks
@@ -95,7 +93,7 @@ The app's own origin checks every bundle before it runs it: one appOS hands over
 3. If the manifest has `appos.did`, it equals the `webBundleId`.
 4. The DID is resolved again, and its keys include a key that signed the bundle.
 5. The label of the DID equals this origin's label.
-6. The build is not lower than the highest one this origin ran.
+6. The build is not below this origin's floor.
 
 A bundle handed over is kept under the SHA-512 of its contents. For one read by range, the origin keeps its signed head and the files it read, each checked against the signed file list. Either is checked again, from storage, every time the app opens. The DID's keys are cached on its origin, so apps open offline: a `did:key` app always, a `did:web` or `did:plc` app for 7 days after its last successful check. They are checked again on every update, and every 10 minutes when online. If the document stops listing the key, the app is removed from its origin; the person can still [fork](#forks) the build they have.
 
@@ -136,7 +134,7 @@ The did.json lists the public key:
 }
 ```
 
-Keys are written with mode 600. `appos sign` takes a folder (built first if it has a build script) or a `.wbn`, and signs it with appOS's own signer (`workers/dashboard/src/lib/swbn/integrity.ts`), which also signs the bundle's file list so it loads from any static host that answers Range requests. To ship new versions to installed copies, see [Updates](03-updates.md).
+Keys are written with mode 600. `appos sign` takes a folder (built first if it has a build script) or a `.wbn`, and signs it with appOS's own signer, which also signs the bundle's file list so it loads from any static host that answers Range requests. To ship new versions to installed copies, see [Updates](03-updates.md).
 
 ## Apps of your own
 

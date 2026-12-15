@@ -68,6 +68,8 @@ App info has "Pin to this key" for a `did:web` or `did:plc` app, once its origin
 
 That entry can also carry `"minimumBuild": 42`. Every copy of the app then refuses any build below 42.
 
+The manifest's `appos.minimumBuild` is a different thing: `{ "build": 50, "minimumBuild": 45 }` lets a copy that ran build 50 go back to any build from 45 up.
+
 - **What it is for.** A build with a security bug stays signed forever. Sign-ins and host tokens are bound to the app's DID, not to a build, so without a floor any page could run the old build in a fresh copy and collect them. Set the floor once the fixed build is published.
 - **Who enforces it.** The copy's own origin. It reads the document from the publisher, never from the page around it, and keeps the floor in its own record, which only goes up. A fresh copy refuses an older build, and a running copy stops at its next read of the document.
 - **No "open anyway".** A choice would reach the sandbox through the page around it, and that page is who the floor guards against.

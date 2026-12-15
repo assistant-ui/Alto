@@ -12,7 +12,7 @@ from elsewhere while the Mac is down: `node scripts/deploy.mjs build|sign|deploy
 - Two users, so build code can't reach a secret: `builder` (uid 1001) installs and builds, with no secret, in a tree,
   pnpm store and home of its own; `node` signs and deploys from its own checkout of the same commit, with its own
   install, and only the build's output (the dashboard's and sandbox's `dist`, the packed CLI) copied in by root, plain
-  files only (`ARTIFACTS` in `runner.mjs`). Neither can read or write the other's, and every process of builder's is ended before the copy, so
+  files only (`copyArtifacts` in `runner.mjs`). Neither can read or write the other's, and every process of builder's is ended before the copy, so
   nothing the build starts outlives it: the build can't change what runs with a secret, nor read it.
 - The pre-push path, for a push from this Mac: appOS's pre-push hook (`scripts/pre-push.sh`, shared by every
   worktree of the clone) POSTs the commit to `/prepush` as the push starts. Nothing of it is fetched until GitHub's main is
@@ -24,8 +24,8 @@ from elsewhere while the Mac is down: `node scripts/deploy.mjs build|sign|deploy
   the WebSocket the runner keeps open to it, so the runner needs no public address. It refuses a delivery that isn't
   signed with the webhook's secret, which the runner hands it on each connect; the runner checks it again. Deployed by hand (`relay/wrangler.jsonc` says how).
 - `Dockerfile`, `compose.yaml`: the container. Its volumes: `appos-deploy-runner-data` (the checkout, node_modules,
-  pnpm's store) and `appos-deploy-runner-secrets`; the Mac's appOS clone's `.git` (`~/code/appos/.git`, or
-  `APPOS_GIT`), read-only at `/host/appos.git`. Its logs are a folder on the host.
+  pnpm's store), `appos-deploy-runner-secrets` and `appos-deploy-runner-logs`; the Mac's appOS clone's `.git` (`~/code/appos/.git`, or
+  `APPOS_GIT`), read-only at `/host/appos.git`. A second container, `appos-deploy-logs`, copies the logs to a folder on the host.
 - `install.sh`: on Simon's Mac mini, builds and (re)starts it with its secrets from nomOS's store, and installs the
   launchd job `com.yonom.appos-deploy-runner`, which starts OrbStack and the container at login.
 

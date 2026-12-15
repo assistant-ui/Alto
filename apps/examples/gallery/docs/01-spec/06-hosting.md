@@ -14,7 +14,12 @@ Build the dashboard with the sandbox origin template:
 VITE_APPOS_SANDBOX_ORIGIN="https://{key}.apps.auiusercontent.com" pnpm build
 ```
 
-Any page may frame an app, and every page gets the same protocol (`workers/sandbox/src/frame-policy.ts`): appOS, any https site or http on `localhost` or `127.0.0.1` (with [`@assistant-ui/appos-host`](https://www.npmjs.com/package/@assistant-ui/appos-host), "Who may embed"), and any app's page, at any depth. There are no trusted shells: each page opens, loads, updates, erases and takes over only its own copy of an app, on an origin made for that page (a hash of the app's id and the page's origin, and the page's salt if it brings one; [Signing](02-signing.md#origins)), with its own storage. A hosting app's permission and AI asks for the app it hosts go up to appOS as its own (`workers/sandbox/src/frame-policy.md` has the threat model). An app may also frame its own pages with a plain `<iframe>` on its own origin: the inner page runs as the same app on the same storage, with no entry in appOS and no connection to it. Only the app's top page talks to appOS, so `appos.*` calls belong there, and the app passes what an inner frame needs down itself. The worker's CSP `frame-ancestors` is `https:` and local http. A new dashboard origin needs nothing in the sandbox.
+Any page may frame an app, and every page gets the same protocol: appOS, any https site or http on `localhost` or `127.0.0.1` (with [`@assistant-ui/appos-host`](https://www.npmjs.com/package/@assistant-ui/appos-host), "Who may embed"), and any app's page, at any depth.
+
+- **No trusted shells.** Each page opens, loads, updates, erases and takes over only its own copy of an app, on an origin made for that page (a hash of the app's id and the page's origin, and the page's salt if it brings one; [Signing](02-signing.md#origins)), with its own storage.
+- **Apps hosting apps.** A hosting app's permission and AI asks for the app it hosts go up to appOS as its own.
+- **An app's own frames.** An app may frame its own pages with a plain `<iframe>` on its own origin: the inner page runs as the same app on the same storage, with no entry in appOS and no connection to it. Only the app's top page talks to appOS, so `appos.*` calls belong there, and the app passes what an inner frame needs down itself.
+- **Who may frame.** The worker's CSP `frame-ancestors` is `https:` and local http. A new dashboard origin needs nothing in the sandbox.
 
 ## Light and dark
 

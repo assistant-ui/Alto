@@ -98,23 +98,23 @@ build needs a live publisher check. The page checks again in the background
 when the record is ten minutes old and on reconnect. A confirmed key removal
 stops the app and keeps its data. A `did:key` has no remote key list or expiry.
 
-- **HTTP** — A full GET may use ordinary HTTP compression, including
+- **HTTP.** A full GET may use ordinary HTTP compression, including
   Brotli. Serve `Range: bytes=start-end` with `206 Partial Content` and
   the requested bytes of the original bundle. If your host returns the
   whole file instead, each reader may have to download the whole bundle.
-- **CORS** — Allow both origins to read the file with
+- **CORS.** Allow both origins to read the file with
   `Access-Control-Allow-Origin: *`. The readers are
   your page and the app's sandbox origin
   (`{key}.apps.auiusercontent.com`), so allowing only your own site isn't
   enough. A single `Range` header with a start offset is CORS-safelisted.
   No custom headers or preflight are needed.
-- **HTTPS** — The sandbox reads only from public hosts on port 443.
+- **HTTPS.** The sandbox reads only from public hosts on port 443.
 
-Falls back to the whole bundle, downloaded by your page and stored in the
-sandbox as before (fine for small apps; browsers may refuse to store a
-very big one): a bundle given as bytes, an unsigned `.wbn`, a URL on
-`localhost` or another non-public host, and a host whose CORS lets only
-your page read it.
+Four cases download the whole bundle instead: a bundle given as bytes, an
+unsigned `.wbn`, a URL on `localhost` or another non-public host, and a
+host whose CORS lets only your page read it. Your page downloads it and the
+sandbox stores it. That is fine for small apps; browsers may refuse to
+store a very big one.
 
 A bundle signed without a file list doesn't load, by URL or as bytes:
 sign it again with `appos resign`, which adds one.
@@ -168,9 +168,9 @@ into `dist/`.
   clipboard loads again without it, where it was, once `clipboard` stops
   being granted.
 - Asks are per capability and can overlap: an app may ask for `clipboard`
-  while its `ai` question still shows. The built-in dialog shows one at a
-  time; a newer question answers the one it replaces no and waits its own
-  600 ms before Allow works. Your `onPermissionRequest` may be called again
+  while its `ai` question still shows. The built-in dialog shows one question
+  at a time. A newer one replaces it, the replaced question is answered no,
+  and Allow works after 600 ms. Your `onPermissionRequest` may be called again
   before an earlier call settles, once per capability.
 - A service is a function from one call to a stream of parts, so it can be
   your backend (`aiGateway`), a model in the page, or a fake in tests.
@@ -185,7 +185,7 @@ into `dist/`.
 | prop | |
 | --- | --- |
 | `src` | a `.swbn` (URL or bytes), a `.wbn` URL on this site, or `{ remote: url, start? }`: an app served from a URL |
-| `did` | the signed bundle's DID, if you know it: only a bundle signed as it runs (another fails with `wrong-app`), and a cold embed starts the app's boot page at once, beside the bundle read |
+| `did` | the signed bundle's DID, if you know it. Only a bundle signed as that DID runs (any other fails with `wrong-app`), and a cold embed starts the app's boot page while the bundle loads. |
 | `salt` | a secret of this page (`keepSalt()` makes one): the app's origin then names neither the app nor this page; see [Who may embed](#who-may-embed) |
 | `services` | `{ ai?: AiService }` |
 | `permissions` | `{ ai?, clipboard?: "granted" \| "denied" \| "prompt" }` |
@@ -227,7 +227,7 @@ known, the build pin, the trust record (`trustStore`, kept from an answer only a
 confirms it, and the DID read again while the app runs), and the frame shown at the page's first paint. `bundle` is
 `{ url, did?, hash? }`, `{ bytes, did? }` or `{ remote, start? }`. `hash` (the build, SHA-512 of the inner
 `.wbn`) is for a URL that serves one build: only it runs. A host the sandbox couldn't read (Chrome keeps a public
-site's frames, the sandbox's among them, from hosts on a private address) is read whole by this page from then on. Everything
+site's frames, the sandbox's among them, from hosts on a private address) is read whole by this page for the next week. Everything
 the loader doesn't take itself (the boot, `appos:painted`, `appos:hold`, `appos:release`, `appos:location`,
 `appos:restart`) goes to `onMessage`; answer what waits on an answer. Also: `onReady(app)` once the bundle checks out,
 `onLocation(path)`, `onUnload()` when the frame is pointed elsewhere (end what you held for the page),
@@ -243,6 +243,7 @@ Also exported:
 - `keepSalt(fresh?, { sandbox? })`: the salt the sandbox keeps for this page's origin, or `fresh` (else a new one), kept
   now. Keep your own copy too; call this when you have none, and a visitor who cleared your site's storage but not the
   sandbox's gets their apps back.
+
 `<AppOSApp>` is its own entry, `@assistant-ui/appos-host/react`, so nothing a site
 imports from `@assistant-ui/appos-host` loads React: a site without it installs
 none.
@@ -326,7 +327,7 @@ falls back to `5`.
 
 ### Error reports
 
-Inside appOS, the shell files an app's errors where someone can see them.
+Inside appOS, the shell sends an app's errors to the host of the file it has open, or to the appOS cloud's log.
 Embedded, they go to your site when you say where:
 
 ```tsx
@@ -424,7 +425,7 @@ A report carries what failed, never what people wrote. Without
 
 ## Who may embed
 
-Any https page, or http on `localhost` or `127.0.0.1` while you build, in any browser, and any appOS app's page. There
+Any https page, or http on `localhost` or `127.0.0.1` (not `*.localhost`) while you build, in any browser, and any appOS app's page. There
 is no list to join, and no page is trusted more than another, appOS included (the sandbox's frame policy): every page
 may open, load, update (`stageApp`) and erase an app, and run one from a URL, for its own
 copy only.

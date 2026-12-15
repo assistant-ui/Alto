@@ -3,10 +3,10 @@
 Small appOS apps, each showing one idea of the API, in a gallery that runs every one embedded beside its full source.
 Its Docs pages say what appOS is, why apps are files, how to embed one in a site and how a bundle is laid out, and
 hold the spec for app authors and the essays.
-appOS has two packages: [`@assistant-ui/appos`](https://www.npmjs.com/package/@assistant-ui/appos), what an app
-imports (its SDK, and `appos()`, the Next.js adapter and `pack()`, which build it into a bundle), and
-[`@assistant-ui/appos-host`](https://www.npmjs.com/package/@assistant-ui/appos-host), what a site that embeds apps
-imports (`<AppOSApp>`, `embedApp`, `./server`). Apps depend on the first, hosts and this gallery on the second.
+The examples use two packages. An app imports [`@assistant-ui/appos`](https://www.npmjs.com/package/@assistant-ui/appos):
+its SDK and the build tools (`appos()` for Vite, the Next.js adapter, `pack()`). A site that embeds apps imports
+[`@assistant-ui/appos-host`](https://www.npmjs.com/package/@assistant-ui/appos-host): `<AppOSApp>`, `embedApp` and
+`./server`.
 The gallery lives in appOS's repo (`apps/examples`), and every example, the gallery and its tests take both packages
 from the workspace (`"workspace:*"`), so they always run main's, and go live with it.
 
@@ -65,6 +65,7 @@ examples/
       app/             the appOS app, a package of its own
         package.json   its dependencies (appOS's packages from the workspace, "workspace:*"; its Source tab
                        shows them at main's published versions), and its scripts: dev, build, typecheck
+                       (Without a bundler has only build)
         vite.config.ts appos() packs what vite build writes into dist/app.wbn, so dist/ holds the bundle
                        alone, and gives the page a manifest named for its <title> (a Next.js app instead
                        has a next.config.ts that sets appOS's adapter, which packs dist/app.wbn on next build)
@@ -114,8 +115,8 @@ and the code [`@pierre/diffs`](https://diffs.com)'s `File`, Pierre's Shiki-based
 
 Each example's folder holds everything it uses, so it runs alone. An example that shows a host feature with another
 example's app has a copy of that app (Asking for permission, The built-in dialog, Spend limit and Failing an AI call
-have AI in an app's; Your own frame has Look before running's), and the AI examples' hosts each have the stand-in
-model; `pnpm test` checks the copies match.
+have AI in an app's; Your own frame has Look before running's), and every host that answers AI in the page has its own copy of
+the stand-in model (`echo-model.ts`); `pnpm test` checks the copies match.
 
 ## Run one on its own
 
@@ -129,7 +130,7 @@ pnpm build        # typechecks, builds the app, then the page into dist/
 ```
 
 An app alone: `pnpm build` in `app/` writes its bundle, `dist/app.wbn`, for any site to serve and embed with
-`<AppOSApp src>`; `pnpm dev` serves it as a plain site, outside appOS.
+`<AppOSApp src>`. `pnpm dev`, where the app has one, serves it as a plain site, outside appOS.
 
 
 ## Add an example
@@ -140,8 +141,8 @@ An app alone: `pnpm build` in `app/` writes its bundle, `dist/app.wbn`, for any 
 3. Copy the example nearest to it into its feature area, `examples/<nn>-<area>/<nn>-<slug>/` (a new area is a folder
    with a README.md), and rename its packages (`appos-example-<slug>-app`, and `appos-example-<slug>-host` with the
    bundle's name, `/apps/<slug>.wbn`, in `host/package.json`'s `build:app` and `host/src/host.tsx`). Change its `README.md`, `app/` and `host/`. Copy what it needs from other examples, such as an
-   app or `echo-model.ts`, rather than importing across folders; a copied app goes in `COPIES` in
-   `scripts/examples.test.ts`.
+   app or `echo-model.ts`, rather than importing across folders; in `scripts/examples.test.ts`, a copied app goes in `COPIES` and a host
+   with `echo-model.ts` goes in the stand-in model test's list.
 4. Write it as you'd want people to copy it: no workarounds, no comments that restate the code. If the API makes
    that hard, keep the example honest and write the problem down for vetting.
 5. Name its essential lines in `gallery/essentials.ts`: only the lines that teach the idea.
@@ -165,11 +166,16 @@ An app alone: `pnpm build` in `app/` writes its bundle, `dist/app.wbn`, for any 
 
 ## Deploy
 
-The gallery ships as an appOS app: the App Store's "appOS examples" (Mint store `assistant-ui`, app `examples`), opened
-at https://appos.assistant-ui.workers.dev/a/did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples (a page
-at `#/<slug>`, such as `#/agents`). It is deployed by hand, and goes out with every deploy that changes what the page
-runs, such as a change to `@assistant-ui/appos-host`: `pnpm build:app`, then with appOS's Mint CLI
-(`apps/mint/cli/mint.ts`) `mint deploy apps/examples/dist-app/gallery.wbn --app examples` and `mint promote examples
-<deploy id>`. Installed copies keep running the build before until then: after appOS moved app origins to 52-character
-labels, a gallery app built before appos-host 0.0.49 couldn't open its examples. Bakeoff's runner copies the Docs
-pages' Markdown (`gallery/docs/`) into its agents' kit from its own build.
+The gallery ships as an appOS app: "appOS examples" in the App Store (Mint store `assistant-ui`, app `examples`), at
+https://appos.assistant-ui.workers.dev/a/did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples (a page at
+`#/<slug>`, such as `#/agents`). Deploy it by hand whenever what the page runs changes, such as
+`@assistant-ui/appos-host`. From the repo's root:
+
+```sh
+pnpm --dir apps/examples build:app
+node apps/mint/cli/mint.ts deploy apps/examples/dist-app/gallery.wbn --app examples
+node apps/mint/cli/mint.ts promote examples <deploy id>
+```
+
+Installed copies run the old build until you promote. Bakeoff's runner copies `gallery/docs/` into its agents' kit in
+its own build.

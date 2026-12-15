@@ -1,11 +1,12 @@
 # appos (CLI)
 
-The appOS CLI: one install attaches a coding agent to appOS apps, the Board first, with its Claude Code plugin. Package `appos-cli`, command `appos`. It runs Claude Code, Codex and Antigravity's CLI
-(`appos agent [--claude | --codex | --antigravity]`, `appos board codex`, `appos board antigravity`); the plugin, and
-so permission prompts on the Board and the agent inbox's Stop hold, are Claude Code's alone.
+The appOS CLI (`appos`, package `appos-cli`) attaches a coding agent to appOS apps, starting with the Board. It runs
+Claude Code, Codex and Antigravity's CLI (`appos agent [--claude | --codex | --antigravity]`, `appos board codex`,
+`appos board antigravity`). Only Claude Code gets the plugin, so only it gets permission prompts on the Board and the
+inbox check before a session stops.
 
-Its Board module is the Board CLI (assistant-ui/board `packages/cli`): its commands are `appos board <command>`, and
-the `board` shim runs the same. That code is the Board's, copied here (below, "The Board module"). The commands every app shares (sign-in, attach, the
+Its Board module's commands are `appos board <command>`, and the `board` shim runs the same (below, "The Board
+module"). The commands every app shares (sign-in, attach, the
 stream, the hooks, pairing, presence, names, updates) are `appos <command>`, and each runs in the Board module, since
 the Board is the one app with events and hooks here (`src/edition.ts` says which CLI the code runs in).
 
@@ -38,9 +39,9 @@ attached, app tokens, sessions) and leaves the old folder as it was (`src/setup.
 
 The plugin (`plugin/`) is hooks plus one monitor, `command -v appos >/dev/null && exec appos stream || exit 0`, on for
 every session: a session follows the attached boards from its start, with no join step. A session the Board CLI runs
-is left alone, so none registers twice or runs two streams: a named agent's (`BOARD_AGENT`, or a folder a standing
-agent registered in) and one the Board CLI's `board agent` started (`src/join.ts` boardCliSession). Named agents stay
-on the Board CLI until they come to appos (the spec's section 4).
+is left alone, so none registers twice or runs two streams: a named agent's (`BOARD_AGENT` or `BOARD_JOIN=on`, or a folder a
+standing agent registered in) and one the Board CLI's `board agent` started (`src/join.ts` boardCliSession). Named agents stay
+on the Board CLI until they come to appos.
 
 ## Other apps
 
@@ -68,10 +69,11 @@ in a row with nothing handled; then it lets go, and the board notes that the age
 
 ## Restarts
 
-A session's own stream (the plugin's monitor) keeps the lines it prints, timed, in `replay/<session>.json`. One that
-starts again in the session prints the old one's last lines of its last 30 s (at most 10) marked `[replay]`, then what
-came while it was down marked `"missed": true` (past 20: one line and a recap file in `~/.cache/appos/recaps/`, the
-position at the newest), then what waits, at every start (`src/replay.ts`). `APPOS_REPLAY=0` turns it off.
+A session's own stream (the plugin's monitor) keeps the lines it prints, timed, in `replay/<session>.json`. When a
+stream restarts in a session it prints, in order: up to 10 lines the old stream printed in its last 30 s, marked
+`[replay]`; the events it missed, marked `"missed": true`; then what still waits. Past 20 missed events it prints one
+line and writes a recap file to `~/.cache/appos/recaps/` instead, and moves on to the newest event (`src/replay.ts`).
+`APPOS_REPLAY=0` turns it off.
 
 ## Updates
 
@@ -87,9 +89,10 @@ again with the line above.
 
 ## The Board module
 
-The Board module is a copy of the Board CLI's code: its `src` (but the tests, and the files this CLI has its own of:
+The Board module is a copy of the Board CLI's code (assistant-ui/board `packages/cli`): its `src` (but the tests, and the files this CLI has its own of:
 `edition.ts`, which says this is the appOS CLI; `auth.ts`, the sign-in, which the Board copies from here with its `pnpm sync:appos`; `self-update.ts` and `release.ts`,
-how this CLI updates), its `docs` (`docs/contract.md`, what it needs from a board, is the one contract) and its README
+how this CLI updates), three of its docs (`docs/contract.md`, what it needs from a board, plus the Codex and Antigravity
+integration notes) and its README
 (`docs/board-cli.md`, which says what the module does: where it says `board`, read `appos board`). That manual is the
 Board CLI's, so in the appOS edition read it with these changes: the config folder is `~/.config/appos`
 (`APPOS_CONFIG_DIR`), updates come from the appOS site (above, Install; not npm), a session follows the attached boards
