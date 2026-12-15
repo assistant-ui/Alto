@@ -30,8 +30,9 @@ const KIT_FILES = import.meta.glob(
     // appOS's CLI's developer commands, the kit's CLI (KIT_CLI runs them).
     "./packages/appos-cli/dev/commands.mjs",
     "./workers/dashboard/src/lib/pack.ts",
-    // The signing code the commands and pack.ts import from source.
+    // The signing code the commands and pack.ts import from source, and the OS roles its manifest.ts reads.
     "./workers/dashboard/src/lib/swbn/*.ts",
+    "./workers/dashboard/src/lib/roles.ts",
     "./apps/bakeoff/runner/kit/README.md",
     // appOS's docs for app authors (the examples gallery's Docs): the spec, the essays and the guides, under docs/.
     "./apps/examples/gallery/docs/**/*.{md,svg}",

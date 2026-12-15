@@ -3,10 +3,10 @@
 // left the built app in /work/dist. A craft run's is Craft Anything's app/ folder, mounted at /work, whose site is
 // where Craft Anything looks for it (dist/, build/ or out/, or app/ itself); argv[1] is JSON then, { craft: <the
 // app's name> }, and a site without a web app manifest gets one by that name. A copy of it gets the manifest's
-// identity cleared (no appos.did, update or channels: the app is signed as the did:key of a key made here, for this run
-// alone) and must list no appos.network. Then appOS's own CLI makes the key and signs the bundle, and the key goes
-// with the container. It prints one JSON line, { name, did, bundle } (the bundle base64), or exits 1 with why on
-// stderr.
+// identity cleared (no appos.did, update, channels, build or minimumBuild: the app is signed as build 1 of the did:key
+// of a key made here, for this run alone) and must list no appos.network. Then appOS's own CLI makes the key and signs
+// the bundle, and the key goes with the container. It prints one JSON line, { name, did, bundle } (the bundle base64),
+// or exits 1 with why on stderr.
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -46,6 +46,8 @@ if (appos.network !== undefined && appos.network !== "none") fail(`The manifest 
 delete appos.did;
 delete appos.update;
 delete appos.channels;
+delete appos.build;
+delete appos.minimumBuild;
 delete appos.network;
 manifest.appos = appos;
 writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
@@ -56,7 +58,7 @@ let did;
 try {
   did = /did:key:z[1-9A-HJ-NP-Za-km-z]+/.exec(cli(["keygen", key]))?.[0];
   if (!did) fail("appos keygen made no did:key.");
-  cli(["sign", app, "--key", key, "--out", "/tmp/app.swbn", "--no-build"]);
+  cli(["sign", app, "--key", key, "--out", "/tmp/app.swbn", "--no-build", "--build", "1"]);
 } catch (e) {
   fail(`appos couldn't sign the app: ${(e.stderr || e.message || String(e)).toString().trim().split("\n").slice(-5).join(" ")}`);
 } finally {
