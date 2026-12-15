@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `spendLimit: 0` allows the app no AI spend: its calls fail with `over-limit`. It used to get the `5` default. A
+  `spendLimit` that isn't a limit (negative, `NaN`, over `10000`) throws a `RangeError` from `embedApp` and `update`
+  instead of quietly becoming `5`.
 - `unstable_dbatBroker`'s `signIn({ popup: true })` opens the host's sign-in in a window of its own (call it from a
   click), closes it once the host sends it back to `redirectUri`, and has the broker ask again; it resolves true if it
   came back. `signIn()` now returns a promise (false for the top-level sign-in).
