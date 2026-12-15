@@ -8,6 +8,9 @@
 //     with the cloud's own deploy checks (workers/cloud/deploy.ts)
 //   - the LiveWorker wrapper: the platform module that gives a class env.appos
 //     (workers/cloud/runtime.ts), the same one the cloud loads
+//   - a LiveWorker in a box (box.ts): the modules that run the wrapped class in a
+//     process the host walls in, with `cloudflare:workers` and its storage on
+//     SQLite, and the host's calls into it over the box's fetch
 //
 // It also carries the shell's side (the host client with its PKCE and
 // DPoP, and the LiveWorker router) and test helpers (signing bundles), so a host
@@ -18,6 +21,7 @@ export { DeployError, releaseLess, releaseOf, type Deployed } from "../../worker
 /** The cap on a signed bundle sent whole, in one request (workers/dashboard/src/lib/swbn/updates.ts BUNDLE_MAX_BYTES). */
 export { BUNDLE_MAX_BYTES as MAX_BUNDLE_BYTES } from "../../workers/dashboard/src/lib/swbn/updates";
 export { RESERVED_METHODS, backendModules } from "../../workers/cloud/runtime";
+export { boxModules, boxedLiveWorker, type BoxAttach, type BoxCaller, type BoxedLiveWorker } from "./box";
 export { CLOUD, ROLES, liveWorkerId, hostLiveWorkerId, isRole, parseLiveWorkerId, parseHostLiveWorkerId, type LiveWorkerRef, type Role } from "../../workers/dashboard/src/lib/live-workers/model";
 export { createLiveWorker, registerLiveWorkerHost, routeLiveWorker, setDefaultLiveWorkerHost, type LiveWorkerEntry, type LiveWorkerHost, type CloudSide } from "../../workers/dashboard/src/lib/live-workers/hosts";
 export {
@@ -131,7 +135,7 @@ export {
 export const APP_SANDBOXES = ["https://{key}.apps.auiusercontent.com"] as const;
 
 /** Bumped when the kit's API or wire changes; a host may check it. */
-export const KIT_VERSION = 28;
+export const KIT_VERSION = 29;
 
 /**
  * The cloud's deploy checks, plus one of a host's own: it refuses an app whose backend may reach any public host
@@ -178,4 +182,7 @@ export type _KitTypesMatch = [
   Holds<AllSame<import("./appos-host-kit").Deployed, import("../../workers/cloud/deploy").Deployed>>,
   Holds<AllSame<Awaited<ReturnType<Declared["verifyDeploy"]>>, import("../../workers/cloud/deploy").DeployResult>>,
   Holds<AllSame<import("./appos-host-kit").HostSignIn, import("../../workers/dashboard/src/lib/live-workers/host-client").HostSignIn>>,
+  Holds<AllSame<import("./appos-host-kit").BoxAttach, import("./box").BoxAttach>>,
+  Holds<AllSame<import("./appos-host-kit").BoxCaller, import("./box").BoxCaller>>,
+  Holds<AllSame<import("./appos-host-kit").BoxedLiveWorker, import("./box").BoxedLiveWorker>>,
 ];

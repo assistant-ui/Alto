@@ -111,6 +111,43 @@ export declare function backendModules(
   },
 ): Record<string, { js: string }>;
 
+// --- A LiveWorker in a box (packages/host-kit/box.ts)
+/** What a boxed LiveWorker is, as the cloud attaches a facet: env.appos's identity, instance, version and origins. */
+export interface BoxAttach {
+  app: string;
+  owner: string;
+  version: string;
+  instance: { className: string; name: string; owner: string };
+  origins: readonly string[];
+}
+/** Who an RPC is for, as the host verified them: what a fetch's x-appos-user and x-appos-roles say. */
+export interface BoxCaller {
+  user: string;
+  roles: readonly string[];
+  via?: string;
+  agent?: string;
+}
+/** A boxed LiveWorker as its host calls it. Every answer comes from the box, so it's the app's word. */
+export interface BoxedLiveWorker {
+  /** A request for the LiveWorker's fetch(), with the host's x-appos-* headers on it. An x-appos-call on it is dropped. */
+  fetch(request: Request): Promise<Response>;
+  /** The class's method, for the caller: liveWorker.call(method, ...args). Throws what the method threw. */
+  rpc(method: string, args: readonly unknown[], caller: BoxCaller): Promise<unknown>;
+  /** The class's onUpgrade(from, to), once the host runs a new version of the backend. */
+  upgrade(from: string, to: string): Promise<unknown>;
+}
+/**
+ * The modules, for a box, that run `className` out of `code` (a verified bundle's backend module), with `mainModule`
+ * the one to start. The box runs Node 22.18 or later, which loads TypeScript, and starts in its own folder, where the
+ * LiveWorker's storage is kept (liveworker.sqlite).
+ */
+export declare function boxModules(code: string, className: string): { modules: Record<string, string>; mainModule: string };
+/**
+ * The host's calls into a box that runs boxModules, through `fetch`, the box's own (a sandbox's box.fetch). The box is
+ * attached with `attach` before the first call, and again after an attach that failed.
+ */
+export declare function boxedLiveWorker(fetch: (request: Request) => Promise<Response>, attach: BoxAttach): BoxedLiveWorker;
+
 // --- Actors (workers/dashboard/src/lib/live-workers/model.ts, hosts.ts)
 export declare const ROLES: readonly ["owner", "editor", "viewer"];
 export type Role = "owner" | "editor" | "viewer";

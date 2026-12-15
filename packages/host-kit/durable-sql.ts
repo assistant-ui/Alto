@@ -1,9 +1,11 @@
-// node:sqlite as a Durable Object's SQLite (ctx.storage.sql), for the app stub (scripts/app-stub.mjs) and the bench that
-// run Durable Object code off workerd. Where a Durable Object differs, so must this: it refuses a statement of more than
+// node:sqlite as a Durable Object's SQLite (ctx.storage.sql), for the code that runs Durable Object code off workerd: a
+// host's box (box-entry.ts, which loads this file as it is, so it stays TypeScript Node can strip), the app stub
+// (scripts/app-stub.mjs) and the bench. Where a Durable Object differs, so must this: it refuses a statement of more than
 // 100 bound parameters ("too many SQL variables"; a query of 200 passed on plain node:sqlite and was a 500 on clone in
 // workerd, AUI-449), it hands back BLOBs as ArrayBuffer where node:sqlite hands back Uint8Array, and its cursor says
 // how many rows a statement read and wrote. durableStorage is a whole ctx.storage: that sql, a kv and transactionSync.
 import type { DatabaseSync, StatementSync } from "node:sqlite";
+import { deserialize, serialize } from "node:v8";
 
 /** The most bound parameters a Durable Object's SQLite takes in one statement. */
 const DO_MAX_BINDINGS = 100;
@@ -40,12 +42,26 @@ export function durableSql(db: DatabaseSync, opts: { cache?: boolean } = {}): Du
   };
 }
 
-/** `db` as a Durable Object's `ctx.storage`: its sql, its synchronous kv (here in memory), and transactionSync. */
+/**
+ * `db` as a Durable Object's `ctx.storage`: its sql, its synchronous kv and transactionSync. The kv is kept in `db`, in
+ * workerd's own table for it (_cf_KV), made here rather than at its first use, which a rolled-back transaction would
+ * undo; a value is structured-cloned (node:v8), so a Date or a Uint8Array comes back as one.
+ */
 export function durableStorage(db: DatabaseSync) {
-  const kv = new Map<string, unknown>();
+  db.exec("CREATE TABLE IF NOT EXISTS _cf_KV (key TEXT PRIMARY KEY, value BLOB) WITHOUT ROWID");
+  const get = db.prepare("SELECT value FROM _cf_KV WHERE key = ?");
+  const put = db.prepare("INSERT INTO _cf_KV VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value");
+  const remove = db.prepare("DELETE FROM _cf_KV WHERE key = ?");
   return {
     sql: durableSql(db),
-    kv: { get: <T>(k: string) => kv.get(k) as T | undefined, put: (k: string, v: unknown) => void kv.set(k, v), delete: (k: string) => kv.delete(k) },
+    kv: {
+      get: <T>(k: string) => {
+        const row = get.get(k) as { value: Uint8Array } | undefined;
+        return row ? (deserialize(row.value) as T) : undefined;
+      },
+      put: (k: string, v: unknown) => void put.run(k, serialize(v)),
+      delete: (k: string) => Number(remove.run(k).changes) > 0,
+    },
     transactionSync<T>(fn: () => T): T {
       db.exec("BEGIN");
       try {

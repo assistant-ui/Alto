@@ -4,7 +4,7 @@
 //   - The page is served with the app's own Vite config. Its "@assistant-ui/appos" is scripts/app-stub-client.ts: the real
 //     client with the shell's side stood in for (appos.embed and appos.setSelection are kept on window.apposStub).
 //   - The LiveWorker is the class the manifest's appos.actors names, from the app's backend, wrapped as the platform
-//     wraps it (workers/cloud/runtime.ts), over an in-memory SQLite as a Durable Object's storage (scripts/durable-sql.ts).
+//     wraps it (workers/cloud/runtime.ts), over an in-memory SQLite as a Durable Object's storage (packages/host-kit/durable-sql.ts).
 //     "react" in its src/ is tap's react-shim, as in its build.
 //   - <url>/__appos/actor/stub/<path> reaches it. A request comes in as the owner, as from the page, unless it carries
 //     x-appos-* headers of its own (an agent through its host: x-appos-user simon, x-appos-roles owner,host). Answers
@@ -55,8 +55,7 @@ export async function startStub(app, { env = {} } = {}) {
   const cloudflareWorkers = {
     name: "app-stub-cloudflare",
     enforce: "pre",
-    resolveId: (id) => (id === "cloudflare:workers" ? "\0cloudflare:workers" : null),
-    load: (id) => (id === "\0cloudflare:workers" ? "export class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }" : null),
+    resolveId: (id) => (id === "cloudflare:workers" ? join(repo, "packages/host-kit/cloudflare-workers.ts") : null),
   };
 
   let worker;
@@ -207,7 +206,7 @@ export async function startStub(app, { env = {} } = {}) {
     return { url: `http://127.0.0.1:${server.httpServer.address().port}`, close: () => server.close() };
   }
   const { backendModules } = await server.ssrLoadModule(join(repo, "workers/cloud/runtime.ts"));
-  const { durableStorage } = await server.ssrLoadModule(join(repo, "scripts/durable-sql.ts"));
+  const { durableStorage } = await server.ssrLoadModule(join(repo, "packages/host-kit/durable-sql.ts"));
   const { Blobs, BlobError, memoryBlobObjects } = await server.ssrLoadModule(join(repo, "workers/cloud/blobs.ts"));
   oauth = await server.ssrLoadModule(join(repo, "workers/cloud/oauth-signin.ts"));
   modules = backendModules(`export * from ${JSON.stringify(entry)};`, [className]);
