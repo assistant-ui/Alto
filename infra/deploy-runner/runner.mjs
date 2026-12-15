@@ -24,7 +24,7 @@
 //   deploy_key             read-only SSH deploy key of assistant-ui/appOS
 //   webhook_secret         the GitHub webhook's secret (checked here, and handed to the relay on each connect, which
 //                          keeps it in its storage and checks it too)
-//   cloudflare_api_token   deploys appos, appos-cloud, appos-sandbox and appos-examples
+//   cloudflare_api_token   deploys appos, appos-cloud and appos-sandbox
 //   appos_cli_release_key  signs the CLI's release (only the sign step has it)
 //   github_app_id, github_app_key  the assistant-ui-harvest GitHub App, which posts each deploy's check
 //
@@ -61,7 +61,7 @@ const TREES = {
   deployer: { tree: join(DATA, "deploy"), store: join(DATA, "deploy-store"), work: join(DATA, "deploy-work") },
 };
 // What the build makes that the deploy takes: copied, never run (deploy.mjs's own scripts are the deployer's checkout's).
-const ARTIFACTS = ["workers/dashboard/dist", "workers/sandbox/dist", "apps/examples/dist", "apps/examples/dist-worker"];
+const ARTIFACTS = ["workers/dashboard/dist", "workers/sandbox/dist"];
 // Left by the runner before it had two users: the one tree both shared, removed at start.
 const OLD = ["appos", "pnpm-store", "work", "cache"].map((d) => join(DATA, d));
 const STATE_FILE = join(DATA, "state.json");

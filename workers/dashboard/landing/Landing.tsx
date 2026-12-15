@@ -1,11 +1,12 @@
 // appOS's landing page, for everyone at / (workers/dashboard/worker.ts shellFile); Home is at /home. Ported from
 // assistant-ui/appOS.docs (app/page.tsx, by Ellie); its docs are the appOS examples gallery's, which this links to.
+import { EXAMPLES_APP } from "../src/name";
 import diagram from "./hosted-vs-appos.svg?raw";
 import { ButtonLink, Footer, Hero, Icon, LearnMore, NavBar, type IconName } from "./parts";
 import { CounterPreview, Showcase, type ShowcaseItem } from "./Showcase";
 
-/** The appOS examples gallery, whose Docs section is appOS's docs: a page is #/<slug>, a heading #/<slug>/<its id>. */
-const GALLERY = "https://appos-examples.assistant-ui.workers.dev/";
+/** The appOS examples gallery app, whose Docs section is appOS's docs: a page is #/<slug>, a heading #/<slug>/<its id>. */
+const GALLERY = EXAMPLES_APP;
 const DOCS = `${GALLERY}#/what-is-appos`;
 
 const HOME = "/home";

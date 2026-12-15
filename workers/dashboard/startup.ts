@@ -1,8 +1,5 @@
-import { STORE_PAGE } from "./store";
-
 declare global {
   interface Window {
-    apposCatalog?: Promise<Response>;
     apposHome?: { session: Promise<Response>; store: Promise<boolean>; changes?: BroadcastChannel };
     apposStarted?: boolean;
   }
@@ -12,16 +9,12 @@ declare global {
 export const SESSION_ANSWER_MS = 3_000;
 
 // The build inlines this before the modules. csp.ts permits its exact hash.
-// A native preload can fetch a private, no-store response twice. Hand loadCatalog one promise instead.
 // On Home start the session, then the Store access check once its cookies are renewed. Until cloud.ts takes
 // the account channel, a change of sign-in in another tab discards both answers.
 // Check React only on reload or if the entry never ran. This also reaches installations still controlled by an
 // older service worker. The browser can also reload from memory without asking the worker for React.
 // Evict only damaged copies. The worker caches the integrity-checked replacement, even from the HTTP cache offline.
-export const STARTUP = `if (${STORE_PAGE}.test(location.pathname)) {
-  window.apposCatalog = fetch("/apps/catalog.json", { cache: "no-cache" });
-  window.apposCatalog.catch(() => {});
-} else if (location.pathname === "/home" && !("apposDesktop" in window)) {
+export const STARTUP = `if (location.pathname === "/home" && !("apposDesktop" in window)) {
   const changes = typeof BroadcastChannel === "function" ? new BroadcastChannel("appos-account") : undefined;
   if (changes) changes.onmessage = () => {
     changes.close();

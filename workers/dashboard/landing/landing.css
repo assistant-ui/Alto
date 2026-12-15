@@ -1,8 +1,9 @@
 /* The landing page's look: the appOS design system's tokens (assistant-ui/appOS.docs styles/tokens.css), the components it uses
-   from the system's stylesheet (styles/appos-components.css), and the site's own layout (styles/site.css). Light only, as the site was. */
+   from the system's stylesheet (styles/appos-components.css), and the site's own layout (styles/site.css). The system has
+   no dark set yet: the one under prefers-color-scheme below is the dashboard's dark (src/styles.css) in the system's names. */
 
 :root {
-  color-scheme: light;
+  color-scheme: light dark;
   --ground: #fcfcfc;
   --surface: #ffffff;
   --surface-sunken: #f7f7f7;
@@ -77,6 +78,46 @@
   --blur-small: 2px;
   --blur-medium: 3px;
   --blur-large: 8px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #111111;
+    --surface: #0a0a0a;
+    --surface-sunken: #141414;
+    --surface-tray: #141414;
+    --fill: #1a1a1a;
+    --fill-selected: #222222;
+    --hover: #ffffff14;
+    --overlay: #ffffff1a;
+    --scrim: #00000088;
+    --line: #262626;
+    --line-strong: #2e2e2e;
+    --line-overlay: #ffffff1a;
+    --ink: #ededed;
+    --ink-secondary: #c7c7c7;
+    --ink-muted: #a3a3a3;
+    --ink-subtle: #8f8f8f;
+    --ink-placeholder: #525252;
+    --ink-disabled: #404040;
+    --solid: #dedede;
+    --on-solid: #0a0a0a;
+    --on-ink: #0a0a0a;
+    --on-ink-fill: #0a0a0a40;
+    --accent: #3b8eff;
+    --accent-pale: #1d4f8f;
+    --accent-soft: #15284d;
+    --accent-soft-hover: #1b3260;
+    --accent-ink: #a7d7fb;
+    --highlight: #b56cff;
+    --success: #6cc36c;
+    --danger-ink: #ffb3b5;
+    --shadow-composer: 0 0 0 1px #ffffff0a, 0 4px 12px #00000066, 0 16px 56px #00000080;
+    --shadow-menu: 0 0 0 1px #ffffff1a, 0 1px 2px #0000004d, 0 6px 16px #00000066;
+    --shadow-palette: 0 0 0 1px #ffffff1a, 0 4px 16px #00000066, 0 24px 64px #00000099;
+    --shadow-thumb: 0 0 0 1px #ffffff1a, 0 2px 4px #00000066;
+    --shadow-pin: 0 0 0 1px #ffffff1a, 0 1px 4px #00000099;
+  }
 }
 
 /* Components */

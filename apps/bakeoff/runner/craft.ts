@@ -282,7 +282,8 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, token: str
       if (fresh > 0) pending.push(...parse(activity.lines.slice(-fresh).map(redact)));
       seen = activity.total_lines_read;
 
-      const unsent = shown.checks.flatMap((c) => c.artifacts ?? []).filter((a) => !images.has(a) && imageName(a));
+      // A picture whose path holds a secret isn't sent: its name would too, and a redacted name isn't one the file takes.
+      const unsent = shown.checks.flatMap((c) => c.artifacts ?? []).filter((a) => !images.has(a) && imageName(a) && redact(a) === a);
       if (unsent.length) {
         const read = JSON.parse(await box.run(imagesScript, { project, paths: unsent, max: CRAFT_LIMITS.image })) as { images: { path: string; data?: string; skipped?: string }[] };
         for (const image of read.images) {

@@ -6,5 +6,4 @@ playwright-report/
 .wrangler/
 .next/
 next-env.d.ts
-dist-worker/
 dist-app/

@@ -37,8 +37,11 @@ in 1 MB parts (`backend/sqlfs.ts`), written through isomorphic-git
   access tokens), per repository, stored hashed and shown once, given as the
   HTTP password (any user name). Owners and editors push; viewers fetch (a
   viewer's push gets git's "remote error: You can fetch from this repository,
-  not push to it."). A token stops when revoked or when its person loses
-  access to the file. No token, a wrong one, or no access: the same 401 with
+  not push to it."). A token belongs to the one repository that made it: a
+  duplicate of the file starts with none of its tokens, and one made before
+  tokens were tied to their repository works nowhere (make a new one). A
+  token stops when revoked or when its person loses access to the file. No
+  token, a wrong one, or no access: the same 401 with
   a Basic challenge as an address that names nothing. A CLI signed in by
   device login uses git at the file's CLI URL with its app token
   (`http.extraHeader`). The app's own calls (`/api/…`) are on the signed-in

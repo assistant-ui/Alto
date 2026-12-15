@@ -26,6 +26,8 @@
 // apps/<app>/.env, if it has one (git ignores it): the secrets `appos secrets` gives it in the cloud, Calendar's
 // GOOGLE_* for a fake Google, say. A check script can import startStub(app, { env }) instead, which
 // answers { url, close }, and `storage`, the LiveWorker's ctx.storage, for an app that has one (`kept()`: the second one's).
+// Its `platform` adds to or replaces what the stub's platform gives the LiveWorker: `connections(ticket, op, input)`, say,
+// for an env.appos.github that answers as the request's x-appos-ticket names its caller.
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseEnv } from "node:util";
@@ -38,7 +40,7 @@ import { backendReactShim } from "../apps/static-app.vite.ts";
 const repo = resolve(import.meta.dirname, "..");
 const OWNER = "simon";
 
-export async function startStub(app, { env = {} } = {}) {
+export async function startStub(app, { env = {}, platform: more = {} } = {}) {
   const root = join(repo, "apps", app);
   const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"));
   // An app with no LiveWorker (appos.actors) is its page alone, on a local file of its own.
@@ -231,6 +233,7 @@ export async function startStub(app, { env = {} } = {}) {
   };
   const platform = {
     profiles: async () => [{ id: OWNER, role: "owner", name: "Simon" }],
+    members: async () => ({ owner: OWNER, members: [], roles: {} }),
     webhookUrl: async () => `${url}/__appos/h`,
     oauthClient: async (name) => oauthClients.get(name),
     sealKey: async () => STUB_SEAL_KEY,
@@ -240,6 +243,7 @@ export async function startStub(app, { env = {} } = {}) {
     blobPart: async (key, n) => (await blobs.part(key, n))?.slice().buffer ?? null,
     blobDelete: asCloud((key) => blobs.delete(key)),
     blobList: async (options) => blobs.list(options ?? {}),
+    ...more,
   };
   const attach = (w, name) => w.__apposAttach(platform, { app: manifest.appos.did, owner: OWNER, version: "0", instance: { className, name, owner: OWNER }, origins: [url] });
   attach(worker, "stub");

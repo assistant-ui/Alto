@@ -2,7 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 
 // The examples run against appOS's hosted sandbox (https://{key}.apps.auiusercontent.com), as a real site's would, so
 // these tests need the network. By default the server is a production build of the gallery, without an AI key;
-// BASE_URL tests a gallery that is already running (a deploy, or `wrangler dev`) instead. The build is served on its
+// BASE_URL tests a gallery that is already running instead. The build is served on its
 // own port, never `pnpm dev`'s 10195, and never reused: a test always sees this checkout's build, not a gallery
 // someone left running.
 const PORT = 10295;

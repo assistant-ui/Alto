@@ -11,7 +11,7 @@ const model = await appos.LanguageModel.create();
 console.log(await model.prompt("Hello"));
 ```
 
-`appos.LanguageModel` is how an app calls a model. The spec says what each capability does (https://appos-examples.assistant-ui.workers.dev/#/ai-and-voice).
+`appos.LanguageModel` is how an app calls a model. The spec says what each capability does (https://appos.assistant-ui.workers.dev/a/did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples#/ai-and-voice).
 
 appOS shows an app once its page has first painted. An app that paints before
 it looks ready holds it off: `const show = appos.delayShow()` as it starts,

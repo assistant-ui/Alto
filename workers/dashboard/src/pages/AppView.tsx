@@ -45,14 +45,12 @@ import { allowedKeys, parseDid } from "../lib/swbn/identity";
 import { takeStoreBoot } from "../lib/store-boot";
 import { opened, ready, useOpenings } from "../lib/opening";
 import { getLiveFile, liveFileTitle, listLiveFiles, onLiveFilesChanged, removeAppConfirm, removeAppWithFiles, updateLiveFile, type LiveFile } from "../lib/live-files";
-import { loadRoles } from "../lib/roles-account";
-import { isBuiltinId, isStartId, isStoreId } from "../lib/tab-ids";
+import { isStartId } from "../lib/tab-ids";
 import { forgetAiNotNow, frameAllowFor, grantsOf, onPermissionsChanged, requestPermission, withFileNetwork, type Grants } from "../lib/permissions";
 import { fileOnLocalNetwork } from "../lib/live-workers/saved-hosts";
 import { appUrl, cleanAppPath, moveFor, pageAt, pageStep } from "../lib/app-url";
 import { ErrorBoundary, errorText } from "../components/ErrorBoundary";
 import { StartPane } from "../start/StartPane";
-import { StorePane } from "../store/StorePane";
 import { ConfirmDialog } from "../components/HomeSheets";
 import { ForkButton } from "../components/ForkButton";
 
@@ -131,8 +129,8 @@ function TabRoute({ id }: { id?: string }) {
 
 /** File `id` showed (its tab selected, or beside in the side window): Home's recent files and opening its app come back to it. */
 export function markOpened(id: string) {
-  // Built-in tabs (the App Store, start pages) are not live files.
-  if (isBuiltinId(id)) return;
+  // Start pages are not live files.
+  if (isStartId(id)) return;
   void getLiveFile(id).then((g) => {
     if (g) void updateLiveFile(g.id, { openedAt: Date.now() });
   });
@@ -175,7 +173,7 @@ function tabInfoOf(
 const LINGER_MS = 1200;
 
 /**
- * Open tabs' panes. Only active, side-window, built-in, and recently used
+ * Open tabs' panes. Only active, side-window, start-page, and recently used
  * ("awake", src/lib/tabs.ts) app tabs keep an iframe mounted; older or idle
  * background app tabs hibernate with zero renderer processes and wake behind
  * what shows when selected. Rendered by Layout so route changes never unmount
@@ -203,7 +201,7 @@ export function AppHost({ side }: { side?: string }) {
         const byFile = new Map(liveFiles.map((g) => [g.id, g]));
         const byApp = new Map(apps.map((a) => [a.id, a]));
         for (const t of tabs) {
-          if (isBuiltinId(t)) continue;
+          if (isStartId(t)) continue;
           const g = byFile.get(t);
           if (!g) {
             closeTab(t);
@@ -234,7 +232,7 @@ export function AppHost({ side }: { side?: string }) {
   // until AppRoute's layout effect moves an opening file into `tabs` and clears `opened(id)`.
   const wanted = new Set<string>();
   for (const id of tabs) {
-    if (isBuiltinId(id) || id === active || id === side || awakeSet.has(id) || openingSet.has(id)) wanted.add(id);
+    if (isStartId(id) || id === active || id === side || awakeSet.has(id) || openingSet.has(id)) wanted.add(id);
   }
   for (const id of rawOpenings) wanted.add(id);
   const orderRef = useRef<string[]>([]);
@@ -306,7 +304,7 @@ function SideWindow({ id }: { id: string }) {
   );
 }
 
-/** One open tab's content: an app's frame, the App Store or an app's start page.
+/** One open tab's content: an app's frame or an app's start page.
  * `active`: shown. `side`: shown in the side window (src/lib/windows.ts), beside the active tab. `behind`: a file opening (src/lib/opening.ts), its
  * pane laid out and painting under what shows. */
 type PaneProps = { id: string; active: boolean; side?: boolean; behind?: boolean };
@@ -335,13 +333,7 @@ export function TabPane(props: PaneProps) {
 }
 
 function Pane({ id, active, side, behind }: PaneProps) {
-  return isStoreId(id) ? (
-    <StorePane id={id} active={active} side={side} />
-  ) : isStartId(id) ? (
-    <StartPane id={id} active={active} side={side} />
-  ) : (
-    <AppPane id={id} active={active} side={side} behind={behind} />
-  );
+  return isStartId(id) ? <StartPane id={id} active={active} side={side} /> : <AppPane id={id} active={active} side={side} behind={behind} />;
 }
 
 function AppPane({ id, active, side, behind }: PaneProps) {
@@ -677,19 +669,11 @@ function AppPane({ id, active, side, behind }: PaneProps) {
 /**
  * An installed app that can no longer open (error-filing.ts noLongerOpens): this copy can't be verified anymore. The
  * person can remove it, or fork it (the build that is here becomes their own app, without the publisher's sign-ins:
- * ForkButton); the check's words (a re-sign hint) show only to a developer:
- * developer mode, or an app from `appos dev`.
+ * ForkButton); the check's words (a re-sign hint) show only for an app from `appos dev`.
  */
 function NoLongerOpens({ app, detail }: { app: InstalledApp; detail: string }) {
-  const [dev, setDev] = useState(app.id.startsWith("dev-"));
+  const dev = app.id.startsWith("dev-");
   const [failed, setFailed] = useState<string>();
-  useEffect(() => {
-    let live = true;
-    loadRoles().then((r) => live && r?.devMode && setDev(true), () => {});
-    return () => {
-      live = false;
-    };
-  }, []);
   const [asking, setAsking] = useState<{ title: string; text: string; action: string; local: string[] }>();
   // Removing erases the app's origin in a hidden sandbox frame first, which can take many seconds (its companion
   // origin alone may take 10): the button says so meanwhile, or a closed dialog over an unchanged page reads as a

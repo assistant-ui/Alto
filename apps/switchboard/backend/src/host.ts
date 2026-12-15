@@ -1,10 +1,11 @@
 // Switchboard's Statewire host: the file's state for the page, its commands, and its MCP server for agents, one
 // instance, served by appos-statewire's statewireFile as the baseline app serves its own.
 //
-//   State     { connections: [{ slug, name, url, connection?, status, error?, limit?, tools: [{ name, title?,
+//   State     { connections: [{ slug, name, url?, host, connection?, status, error?, limit?, tools: [{ name, title?,
 //               description?, on, off?, readOnly?, destructive? }], addedAt }], log: [{ id, kind, connection, name,
 //               by, at, ok, ms, detail }] }
-//               newest log first; `connection` is the id of the appOS connection, never a key; `on` is whether
+//               newest log first; `url` goes to the owner alone (an address can carry its server's key), and everyone
+//               gets its `host`; `connection` is the id of the appOS connection, never a key; `on` is whether
 //               agents get the tool now, `off` that the owner turned it off, and readOnly and destructive are what
 //               its server says of it (MCP's annotations), which nothing checks
 //   Commands  add { name, url, connection? }      owner: a new connection; with its appOS connection, its tools are
@@ -34,7 +35,7 @@
 // (store.ts): its connections wait to be connected again.
 import { resource } from "@assistant-ui/tap";
 import { canWrite, statewireFile, type AppOSClaims, type FileEvents, type Sql as FileSql } from "appos-statewire/server";
-import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
+import { ANY, readFilter, StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useEffect, useState } from "react";
 import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
 import { tool, toolResult } from "toolport";
@@ -46,8 +47,8 @@ import { connectionFetch, mcpUpstream, NOT_CONNECTED, UpstreamError, type CallTo
  * off, and what its server says of it.
  */
 export type ShownTool = { name: string; title?: string; description?: string; on: boolean; off?: true; readOnly?: true; destructive?: true };
-/** A connection on the page. */
-export type ShownConnection = Omit<Connection, "tools"> & { tools: ShownTool[] };
+/** A connection on the page: its address (`url`) on the owner's page alone, its host on everyone's. */
+export type ShownConnection = Omit<Connection, "tools" | "url"> & { url?: string; host: string; tools: ShownTool[] };
 export type State = { connections: ShownConnection[]; log: LogEntry[] };
 export type Commands = {
   add(input: { name: string; url: string; connection?: string }): Promise<{ slug: string; tools: number; error?: string }>;
@@ -82,6 +83,13 @@ export interface SwitchboardFile {
 
 const isOwner = (claims: unknown) => ((claims as AppOSClaims | undefined)?.roles ?? []).includes("owner");
 
+/**
+ * The state as anyone but the owner gets it: no connection's address. An address can carry its server's key (a token in
+ * its path or query), which would let an editor or viewer call that server as the owner, past the owner's switches and
+ * limits, and keep doing so after they lose access to the file.
+ */
+const WITHOUT_ADDRESS = readFilter([{ path: ["connections", ANY], rule: () => ({ omit: ["url"] }) }]);
+
 /** Why a connection can't be reached yet, when it has no appOS connection. */
 const waiting = (c: Connection) => (c.connection ? undefined : NOT_CONNECTED);
 
@@ -95,6 +103,7 @@ const usable = <T extends { name: string }>(slug: string, tools: T[]) =>
 /** A connection without an appOS connection reads as an error, whatever was last read from it. `off`: the tools turned off. */
 const shown = (c: Connection, off: ReadonlySet<string> | undefined): ShownConnection => ({
   ...c,
+  host: new URL(c.url).host,
   ...(waiting(c) && { status: "error" as const, error: waiting(c) }),
   tools: usable(c.slug, c.tools).map((t) => ({
     name: t.name,
@@ -378,7 +387,8 @@ const SwitchboardHost = resource((file: SwitchboardFile) => {
       eventStore: file.events.store,
     },
   );
-  return { state, commands, mcp };
+  const filter: StatewireHost.FilterDecider = (_protocol, _key, attach) => (isOwner(attach.caller.claims) ? null : WITHOUT_ADDRESS);
+  return { state, commands, mcp, filter };
 });
 
 /** The connection's result as it answered, through toolport's toolResult (which checks its shape). */

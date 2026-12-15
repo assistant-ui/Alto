@@ -13,7 +13,10 @@ export interface AppsItem {
   name: string;
   icon?: string;
   appKey: string;
-  draftLabel?: string;
+  /** Its state in a word, as a badge on its icon and before its line in the list: "Draft", "Opening…". */
+  status?: string;
+  /** A store app: in your apps already (a check) or not yet (a plus). */
+  added?: boolean;
   /** "Update available", with a badge. */
   update?: string;
   /** One line under the name, in Home's list (AppList). */
@@ -31,6 +34,19 @@ export interface AppsItem {
   menu?: (x: number, y: number, anchor?: HTMLElement) => void;
   /** Its menu is open (More's aria-expanded). */
   menuOpen?: boolean;
+}
+
+/** What a screen reader hears after an app's name: its waiting update, or whether a store app is in your apps. */
+const note = (a: AppsItem) => (a.update ? "Update available" : a.added === undefined ? undefined : a.added ? "Added" : "Not added");
+
+/** A store app's mark: a check once it is in your apps, a plus until then. */
+function AddedMark({ added, size }: { added?: boolean; size: number }) {
+  if (added === undefined) return null;
+  return (
+    <span className="added-mark" aria-hidden>
+      <Icon name={added ? "tick-02" : "add-01"} size={size} />
+    </span>
+  );
 }
 
 /**
@@ -79,11 +95,12 @@ export function AppGrid({ items, className = "", label = "Apps" }: { items: Apps
     <ul className={`app-grid ${className}`.trim()} aria-label={label}>
       {items.map((a) => (
         <li key={a.key}>
-          <button type="button" className="app-icon" aria-description={a.update ? "Update available" : undefined} {...openHandlers(a, longPress)}>
+          <button type="button" className="app-icon" aria-description={note(a)} {...openHandlers(a, longPress)}>
             <AppIcon name={a.name} icon={a.icon} appKey={a.appKey} />
+            <AddedMark added={a.added} size={12} />
             {a.update && <span className="update-badge" aria-hidden="true" title={`Update available: ${a.update}`} />}
             <span className="app-label">{a.name}</span>
-            {a.draftLabel && <span className="draft-badge">{a.draftLabel}</span>}
+            {a.status && <span className="status-badge">{a.status}</span>}
           </button>
         </li>
       ))}
@@ -101,18 +118,19 @@ export function AppList({ items, label = "Apps" }: { items: AppsItem[]; label?: 
     <ul className="app-list" aria-label={label}>
       {items.map((a) => (
         <li key={a.key} className="app-row">
-          <button type="button" className="app-row-open" aria-description={a.update ? "Update available" : undefined} {...openHandlers(a, longPress)}>
+          <button type="button" className="app-row-open" aria-description={note(a)} {...openHandlers(a, longPress)}>
             <span className="app-row-media">
               <AppIcon name={a.name} icon={a.icon} appKey={a.appKey} />
             </span>
             <span className="app-row-text">
               <span className="app-row-title">{a.name}</span>
-              {(a.update || a.draftLabel || a.description) && (
+              {(a.update || a.status || a.description) && (
                 <span className={a.update ? "app-row-desc update" : "app-row-desc"}>
-                  {a.update ? `Update available: ${a.update}` : a.draftLabel ?? a.description}
+                  {a.update ? `Update available: ${a.update}` : [a.status, a.description].filter(Boolean).join(" · ")}
                 </span>
               )}
             </span>
+            <AddedMark added={a.added} size={18} />
           </button>
           {a.menu && (
             <button

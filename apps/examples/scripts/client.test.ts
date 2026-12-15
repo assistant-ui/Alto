@@ -19,7 +19,7 @@ function reached(entry: string, seen = new Set<string>()): Set<string> {
 }
 
 test("the page's modules import nothing of Node's", () => {
-  for (const entry of ["gallery/main.tsx", "gallery/worker.ts"]) {
+  for (const entry of ["gallery/main.tsx"]) {
     for (const file of reached(resolve(root, entry))) {
       if (!/\.(ts|tsx)$/.test(file)) continue;
       const text = readFileSync(file, "utf8");

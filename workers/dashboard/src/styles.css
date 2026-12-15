@@ -15,6 +15,18 @@
   --fill-hover: color-mix(in srgb, var(--fg) 6%, transparent);
   --ring: color-mix(in srgb, var(--fg) 55%, transparent);
   --popover: #ffffff;
+  /* Home's ink and surfaces, after the appOS design system (Menu, Dialog, Tabs, Button, the search field). */
+  --ink: #171717;
+  --ink-secondary: #444444;
+  --ink-subtle: #8f8f8f;
+  --placeholder: #a3a3a3;
+  --selected: #f3f3f3;
+  --hover: #0000000d;
+  --line: #eeeeee;
+  --solid: #303030;
+  --on-danger: #ffffff;
+  --scrim: #00000021;
+  --dialog-shadow: 0 0 0 1px #0000000a, 0 4px 16px #0000000f, 0 24px 64px #00000029;
   --menu-shadow: 0 0 0 1px rgb(0 0 0 / 0.07), 0 1px 2px rgb(0 0 0 / 0.04), 0 6px 16px rgb(0 0 0 / 0.06);
   --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b6b6b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
@@ -46,6 +58,17 @@
     --fill-hover: color-mix(in srgb, var(--fg) 8%, transparent);
     --ring: color-mix(in srgb, var(--fg) 60%, transparent);
     --popover: #171717;
+    --ink: var(--fg);
+    --ink-secondary: #cccccc;
+    --ink-subtle: #a3a3a3;
+    --placeholder: #737373;
+    --selected: var(--fill-hover);
+    --hover: var(--fill-hover);
+    --line: var(--border);
+    --solid: var(--fg);
+    --on-danger: #0a0a0a;
+    --scrim: #00000088;
+    --dialog-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 4px 16px rgb(0 0 0 / 0.4), 0 24px 64px rgb(0 0 0 / 0.6);
     --menu-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 16px rgb(0 0 0 / 0.4);
     --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238f8f8f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   }
@@ -112,11 +135,14 @@ body {
   overflow: hidden;
 }
 
-/* appOS's own tab (src/components/HomeTab.tsx): the link to Home, shaped like an app tab. */
+/* appOS's own tab (src/components/HomeTab.tsx): the link to Home, shaped like an app tab.
+   It can't be closed, but keeps the space an app tab's close button takes
+   (.app-tab-link's 4px, the button's 20px and its 4px) so the names and icons
+   along the header are evenly spaced whether or not a tab is highlighted. */
 .home-tab {
   margin-left: -8px;
   gap: 8px;
-  padding: 0 8px;
+  padding: 0 28px 0 8px;
   text-decoration: none;
   outline: none;
   -webkit-touch-callout: none;
@@ -233,8 +259,9 @@ body {
 
 .app-tabs {
   list-style: none;
-  margin-top: 0;
-  margin-bottom: 0;
+  margin: 0;
+  /* A list's default 40px indent read as a gap after appOS's own tab. */
+  padding: 0;
 }
 
 .app-tabs[hidden] {
@@ -370,13 +397,8 @@ body {
 
 @media (max-width: 560px) {
   .header {
-    gap: 16px;
     padding-left: max(12px, var(--safe-left));
     padding-right: max(12px, var(--safe-right));
-  }
-  .app-tabs {
-    margin-left: -8px;
-    padding-left: 8px;
   }
   .app-tab-name {
     max-width: 96px;
@@ -585,7 +607,7 @@ select:disabled {
   flex-direction: column;
 }
 
-/* Home's dock (src/pages/Dashboard.tsx): the App Store, Files, Settings and Trash, at the bottom of the pane while
+/* Home's dock (src/pages/Dashboard.tsx): Files, Settings and Trash, at the bottom of the pane while
    Home scrolls behind it. Each icon's name shows above it on hover or focus. */
 .dock-area {
   position: sticky;
@@ -829,14 +851,14 @@ select:disabled {
 
 /* Menu.tsx */
 .menu {
-  --menu-subtle: light-dark(#8f8f8f, #a3a3a3);
+  --menu-subtle: var(--ink-subtle);
   display: flex;
   flex-direction: column;
   flex: none;
   padding: 6px;
   border-radius: 16px;
   background: var(--popover);
-  color: light-dark(#171717, var(--fg));
+  color: var(--ink);
   box-shadow: 0 0 0 1px #00000008, 0 2px 4px #00000008, 0 8px 24px #00000014;
   position: fixed;
   left: 0;
@@ -895,7 +917,7 @@ select:disabled {
 
 .menu-item:is(:hover, :focus-visible):not(:disabled) {
   outline: none;
-  background: light-dark(#0000000d, var(--fill-hover));
+  background: var(--hover);
 }
 
 .menu-item > svg,
@@ -907,7 +929,7 @@ select:disabled {
 
 .menu-item > svg:first-child,
 .menu-media {
-  color: light-dark(#444, #ccc);
+  color: var(--ink-secondary);
 }
 
 .menu-item.danger {
@@ -947,7 +969,7 @@ select:disabled {
   flex: none;
   height: 1px;
   margin: 6px 8px;
-  background: light-dark(#eee, var(--border));
+  background: var(--line);
 }
 
 .menu-label {
@@ -997,7 +1019,7 @@ select:disabled {
 .dialog {
   --bg: var(--popover);
   --dialog-gutter: 24px;
-  --dialog-line: light-dark(#eee, var(--border));
+  --dialog-line: var(--line);
   width: min(var(--dialog-width, 520px), calc(100vw - 32px));
   max-width: none;
   max-height: min(720px, var(--vv-height, 100dvh) - 32px - var(--safe-top) - var(--safe-bottom));
@@ -1005,8 +1027,8 @@ select:disabled {
   border: 0;
   border-radius: 20px;
   background: var(--bg);
-  box-shadow: 0 0 0 1px #0000000a, 0 4px 16px #0000000f, 0 24px 64px #00000029;
-  color: light-dark(#171717, var(--fg));
+  box-shadow: var(--dialog-shadow);
+  color: var(--ink);
   font: 14px/20px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   overflow-wrap: anywhere;
@@ -1014,7 +1036,7 @@ select:disabled {
 }
 
 .dialog::backdrop {
-  background: light-dark(#00000021, #0008);
+  background: var(--scrim);
 }
 
 @media (max-width: 480px) {
@@ -1105,7 +1127,7 @@ select:disabled {
   font-size: 13px;
   line-height: 18px;
   font-weight: 500;
-  background: light-dark(#303030, var(--fg));
+  background: var(--solid);
   color: var(--bg);
 }
 
@@ -1132,7 +1154,7 @@ select:disabled {
 
 .dialog-actions > button.danger {
   background: var(--danger);
-  color: white;
+  color: var(--on-danger);
 }
 
 .dialog-actions > button.danger:hover:not(:disabled) {
@@ -1831,13 +1853,11 @@ p.info-row {
   visibility: hidden;
 }
 
-/* The built-in pages in a pane: the App Store (store/) and an app's start page (start/). */
-.store-pane,
+/* The built-in page in a pane: an app's start page (start/). */
 .start-pane {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.store,
 .start {
   width: 100%;
   max-width: 640px;
@@ -2024,7 +2044,7 @@ p.info-row {
 .app-message button.danger {
   border-color: var(--danger);
   background: var(--danger);
-  color: #fff;
+  color: var(--on-danger);
 }
 
 .spacer {
@@ -2473,7 +2493,7 @@ button.app-icon {
   border: none;
   border-radius: 9999px;
   background: transparent;
-  color: light-dark(#8f8f8f, #a3a3a3);
+  color: var(--ink-subtle);
   font-size: 13px;
   line-height: 18px;
   font-weight: 400;
@@ -2481,10 +2501,10 @@ button.app-icon {
 }
 .tabs [role="tab"]:hover,
 .tabs [role="tab"][aria-selected="true"] {
-  color: light-dark(#171717, var(--fg));
+  color: var(--ink);
 }
 .tabs [role="tab"][aria-selected="true"] {
-  background: light-dark(#f3f3f3, var(--fill-hover));
+  background: var(--selected);
   font-weight: 500;
 }
 .tabs [role="tab"]:focus-visible,
@@ -2509,13 +2529,13 @@ button.app-icon {
   height: 32px;
   padding: 0 10px;
   border-radius: 9999px;
-  color: light-dark(#8f8f8f, #a3a3a3);
+  color: var(--ink-subtle);
   font-size: 13px;
   line-height: 18px;
   text-decoration: none;
 }
 .home-developer:is(:hover, :focus-visible) {
-  background: light-dark(#f3f3f3, var(--fill-hover));
+  background: var(--selected);
 }
 .home-tab-divider {
   width: 1px;
@@ -2562,7 +2582,7 @@ button.app-icon {
   padding: 0 14px;
   border: 1px solid var(--border);
   border-radius: 9999px;
-  color: #8f8f8f;
+  color: var(--ink-subtle);
   cursor: text;
   transition: border-color 150ms ease-in-out;
 }
@@ -2604,7 +2624,7 @@ button.home-search-clear[data-shown] {
   font-weight: 400;
 }
 .home-search input::placeholder {
-  color: #a3a3a3;
+  color: var(--placeholder);
   font-weight: 300;
   opacity: 1;
 }
@@ -2917,7 +2937,7 @@ button.file-row-open {
   padding: 0;
   border: none;
   background: transparent;
-  color: light-dark(#171717, var(--fg));
+  color: var(--ink);
   font-size: 16px;
   font-weight: 500;
   line-height: 22px;
@@ -2945,7 +2965,7 @@ button.file-row-open {
   position: relative;
   padding: 0;
 }
-.draft-badge {
+.status-badge {
   position: absolute;
   top: calc(var(--icon) - 13px);
   padding: 1px 6px;
@@ -3075,6 +3095,29 @@ button.app-row-more[aria-expanded="true"] {
   color: var(--fg);
 }
 
+/* A store app's mark (HomeSheets.tsx AddedMark): a check once it is in your apps, a plus until then. At the end of
+   its list row, where More is for an app; on its icon's corner in the grid. */
+.added-mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  color: var(--muted);
+}
+.home-grid .added-mark {
+  position: absolute;
+  top: -4px;
+  left: calc(50% + var(--icon) / 2 - 12px);
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--bg);
+  box-shadow: 0 0 0 1px var(--tile-edge);
+  color: var(--fg);
+}
+
 /* Sheets: Trash, confirm, Create app and Open by URL (HomeSheets.tsx). */
 .sheet {
   --dialog-width: 420px;
@@ -3166,7 +3209,7 @@ button.app-row-more[aria-expanded="true"] {
   font-weight: 400;
 }
 .app-field input::placeholder {
-  color: #a3a3a3;
+  color: var(--placeholder);
   font-weight: 300;
 }
 .app-field-error {

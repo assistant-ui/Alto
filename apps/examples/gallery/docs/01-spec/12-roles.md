@@ -7,7 +7,7 @@ The first role is `ai-gateway`.
 ## Who picks
 
 - The person picks, in appOS Settings, under Roles, and nowhere else. No app can ask for a role, prompt for one, or change who holds it.
-- appOS as shipped offers only the apps it lists for each role, by exact DID: for `ai-gateway`, AI Gateway (`did:web:appos.assistant-ui.workers.dev:apps:aigateway`). Not a host: Mint's apps get DIDs on appOS's host too. Developer mode, a switch in the same section, offers any app that declares the role. Turning it off gives each role such an app held back to appOS.
+- appOS as shipped offers only the apps it lists for each role, by exact DID: for `ai-gateway`, AI Gateway (`did:web:appos.assistant-ui.workers.dev:apps:aigateway`). Not a host: Mint's apps get DIDs on appOS's host too. No other app can hold a role: a stored holder it doesn't list reads as none, and appOS serves the role.
 - Signed out, appOS does every job itself. The choice lives in the person's appOS account.
 
 ## Declare it

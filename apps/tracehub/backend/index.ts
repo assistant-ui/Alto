@@ -7,14 +7,18 @@
 // as the caller, on top of a role in this file. A viewer of the file reads; only its owner and editors upload, retract
 // and link. Only who uploaded a session replaces or retracts it, as on the web. There is no GitHub App here: no
 // pull requests, checks or translations.
+//
+// The file holds what its host gives one file's storage (the platform's storage-full past it). Its owner makes room:
+// they see every repository with what its traces take, those they can't read on GitHub too, and delete any trace,
+// whoever uploaded it (#remove).
 import { DurableObject } from "cloudflare:workers";
 import type { Agent } from "../upstream/src/protocol/sessionRef";
 import { AGENTS, parseSessionName } from "../upstream/src/protocol/sessionRef";
 import { parseTraceUpload } from "../upstream/src/protocol/trace";
 import { isTraceId } from "../upstream/src/protocol/trailers";
 import type { CommitTraces, TraceDocument, Uploader } from "../upstream/src/protocol/pages";
-import type { Bucket } from "../upstream/tracehub/src/storage/bucket";
-import { repoScope, type RepoScope } from "../upstream/tracehub/src/storage/keys";
+import { listKeys, type Bucket } from "../upstream/tracehub/src/storage/bucket";
+import { repoScope, tracePrefix, type RepoScope } from "../upstream/tracehub/src/storage/keys";
 import {
   OwnershipError,
   readTrace,
@@ -24,7 +28,7 @@ import {
   putTrace,
 } from "../upstream/tracehub/src/storage/traces";
 import { gunzip, gzip } from "../src/gzip";
-import type { RepoSummary, TraceSummary } from "../src/api";
+import type { HiddenTrace, HostSummary, RepoSummary, TraceSummary } from "../src/api";
 
 import { type Github, mayAccess, NoGithub, refusal } from "./access";
 
@@ -54,6 +58,8 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 /** The hosted API's refusals are `{ error }`, which the CLI prints. */
 const error = (status: number, message: string) => json({ error: message }, status);
+/** What a write the file has no room for answers, the CLI's upload on a push above all. */
+const FULL = "This TraceHub host is full. Its owner can delete old traces in TraceHub to make room: open this host, pick a repository and delete its traces there.";
 
 type Row = Record<string, string | number | ArrayBuffer | null>;
 
@@ -95,6 +101,9 @@ export class Host extends DurableObject<Env> {
     },
     delete: async (key) => {
       this.#sql(`DELETE FROM objects WHERE key = ?`, key);
+      // And from the page's list, as put adds it there (#index).
+      const m = TRACE_KEY.exec(key);
+      if (m) this.#sql(`DELETE FROM sessions WHERE owner = ? AND repo = ? AND trace = ? AND name = ?`, m[1], m[2], m[3], m[4]);
     },
     list: async ({ prefix }) => ({
       objects: this.#sql<{ key: string }>(`SELECT DISTINCT key FROM objects WHERE substr(key, 1, ?) = ? ORDER BY key`, prefix.length, prefix).map(({ key }) => ({ key })),
@@ -154,6 +163,8 @@ export class Host extends DurableObject<Env> {
     } catch (e) {
       if (e instanceof SyntaxError) return error(400, "body must be JSON");
       if (e instanceof NoGithub) return error(403, e.message);
+      // A write that would grow the file past its storage quota: the platform refused it, and rolled it back.
+      if ((e instanceof Error ? e.message : String(e)).startsWith("storage-full: ")) return error(507, FULL);
       throw e;
     }
   }
@@ -186,9 +197,36 @@ export class Host extends DurableObject<Env> {
       if (!SHA.test(id)) return error(400, "a commit is its 40-hex sha");
       return json({ version: 1, owner: scope.owner, repo: scope.repo, sha: id, traces: await this.#commitTraces(scope, id) } satisfies CommitTraces);
     }
-    // The page's own reads.
+    // The page's own reads, and its owner's deletes.
     if (seg[0] === "api" && method === "GET") return this.#api(seg.slice(1), caller);
+    if (seg[0] === "api" && method === "DELETE") return this.#remove(seg.slice(1), caller);
     return undefined;
+  }
+
+  /**
+   * The owner's delete, from the page: DELETE /api/repos/<owner>/<repo>/traces/<trace id>, or …/traces for each of
+   * the repository's. Every session of it goes, whoever uploaded it, with its commit links, and nothing is left in its
+   * place (a retraction leaves a tombstone): its room is the file's again. Its uploader may upload it again. No GitHub
+   * access is asked: the owner deletes in a repository they can't read on GitHub too.
+   */
+  async #remove(seg: string[], caller: Caller): Promise<Response | undefined> {
+    if (seg[0] !== "repos" || seg[3] !== "traces" || (seg.length !== 4 && seg.length !== 5)) return undefined;
+    if (!caller.roles.includes("owner")) return error(403, "Only this TraceHub host's owner deletes traces. Who uploaded a trace retracts it with the tracehub CLI.");
+    const scope = repoScope({ owner: seg[1]!, repo: seg[2]! });
+    if (!scope) return error(400, "owner and repository must be GitHub names");
+    const one = seg[4];
+    if (one !== undefined && !isTraceId(one)) return error(400, "id must be a 16-hex trace id");
+    const ids = one !== undefined ? [one] : this.#sql<{ trace: string }>(`SELECT DISTINCT trace FROM sessions WHERE owner = ? AND repo = ?`, scope.owner, scope.repo).map((r) => r.trace);
+    let deleted = 0;
+    for (const id of ids) {
+      for (const key of await listKeys(this.#bucket, tracePrefix(scope, id))) {
+        await this.#bucket.delete(key);
+        deleted++;
+      }
+      this.#sql(`DELETE FROM commits WHERE owner = ? AND repo = ? AND trace = ?`, scope.owner, scope.repo, id);
+    }
+    if (!deleted) return error(404, one ? `No trace ${one} of ${scope.owner}/${scope.repo} is kept here.` : `No traces of ${scope.owner}/${scope.repo} are kept here.`);
+    return json({ deleted });
   }
 
   async #uploader(user: string): Promise<Uploader> {
@@ -277,12 +315,27 @@ export class Host extends DurableObject<Env> {
       );
       const may = await Promise.all(repos.map((r) => this.#may(r, caller)));
       const people = (await this.env.appos.profiles().catch(() => [])).map(({ id, name, image }) => ({ id, name, image }));
-      return json({ repos: repos.filter((_, i) => may[i]) satisfies RepoSummary[], people });
+      // What each repository's sessions take of the file, gzipped, tombstones too.
+      const bytes = new Map(
+        this.#sql<{ owner: string; repo: string; bytes: number }>(
+          `SELECT s.owner, s.repo, SUM(length(o.data)) AS bytes FROM sessions s
+            JOIN objects o ON o.key = s.owner || '/' || s.repo || '/traces/' || s.trace || '/' || s.name GROUP BY s.owner, s.repo`,
+        ).map((r) => [`${r.owner}/${r.repo}`, r.bytes]),
+      );
+      // The owner sees every repository, those they can't read too, to make room in the file (#remove).
+      const isOwner = caller.roles.includes("owner");
+      const shown = repos.flatMap((r, i): RepoSummary[] => (may[i] || isOwner ? [{ ...r, bytes: bytes.get(`${r.owner}/${r.repo}`) ?? 0, readable: may[i] }] : []));
+      return json({ repos: shown, people, isOwner } satisfies HostSummary);
     }
     const scope = seg.length >= 3 && seg[0] === "repos" ? repoScope({ owner: seg[1]!, repo: seg[2]! }) : undefined;
     if (!scope) return undefined;
-    if (!(await this.#may(scope, caller))) return error(403, refusal(scope));
-    if (seg.length === 4 && seg[3] === "traces") return json(this.#traceList(scope));
+    const may = await this.#may(scope, caller);
+    // The owner lists a repository they can't read, to delete its traces: only each one's id, uploaders and date.
+    if (seg.length === 4 && seg[3] === "traces" && (may || caller.roles.includes("owner"))) {
+      const list = this.#traceList(scope);
+      return json(may ? list : list.map(({ traceId, uploaders, committedAt }): HiddenTrace => ({ traceId, uploaders, committedAt })));
+    }
+    if (!may) return error(403, refusal(scope));
     if (seg.length === 5 && seg[3] === "traces" && isTraceId(seg[4]!)) {
       const names = this.#sql<{ name: string }>(`SELECT name FROM sessions WHERE owner = ? AND repo = ? AND trace = ? ORDER BY name`, scope.owner, scope.repo, seg[4]).map((r) => r.name);
       return json({ names });

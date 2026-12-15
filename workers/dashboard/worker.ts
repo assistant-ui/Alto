@@ -19,7 +19,7 @@ import { createAuth, resolveEnvironment, tokenCookieNames, type AuiJson } from "
 import aui from "./aui.json";
 import { csp } from "./csp";
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { isStoreMember, isStorePath, normalize, STORE_PAGE } from "./store";
+import { isStoreMember, isStorePath, normalize } from "./store";
 import { isLandingFile, isProgramFile, LANDING, refusal, SIGN_IN_JS, SIGN_IN_SCRIPT } from "./members-only";
 import { parseMintPath } from "../cloud/mint-core";
 import { appFileAt, feedPath, storeCatalog, uploadsFeed, type Upload } from "./store-uploads";
@@ -361,7 +361,6 @@ async function appFile(request: Request, env: Env): Promise<Response> {
     (request.method === "GET" || request.method === "HEAD") &&
     (clean === "/" ||
       KNOWN_SPA_ROUTE.test(clean) ||
-      STORE_PAGE.test(clean) ||
       APP_TAB_SPA_ROUTE.test(clean) ||
       (isPageLoad(request) && Boolean(parseResourcePath(clean, ""))))
   ) {

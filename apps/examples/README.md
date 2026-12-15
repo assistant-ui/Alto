@@ -165,16 +165,11 @@ An app alone: `pnpm build` in `app/` writes its bundle, `dist/app.wbn`, for any 
 
 ## Deploy
 
-The gallery is a Cloudflare Worker with static assets (`wrangler.jsonc`, `appos-examples`), deployed with appOS on
-every push to main: appOS's deploy (`scripts/deploy.mjs`, which its deploy runner runs) builds it with
-`pnpm deploy:build` and puts it live with the sandbox and the cloud, since its examples embed on main's sandbox. By
-hand: `pnpm deploy:build`, then `node scripts/deploy-worker.mjs apps/examples/wrangler.jsonc` from the repo's root.
-The Worker answers each example's `/api/` routes (`gallery/worker.ts`); everything else is
-`dist/`, which also serves the Docs pages' Markdown as it is at `/docs/<path>`, listed in `/docs/index.json` (Bakeoff's
-runner copies them into its agents' kit). Optionally `wrangler secret put ANTHROPIC_API_KEY` for real AI answers.
-
-The gallery as an appOS app (the App Store's "appOS examples", Mint store `assistant-ui`, app `examples`) is a deploy
-of its own, by hand, and goes out with every deploy that changes what the page runs, such as a change to
-`@assistant-ui/appos-host`: `pnpm build:app`, then with appOS's Mint CLI (`apps/mint/cli/mint.ts`) `mint deploy
-apps/examples/dist-app/gallery.wbn --app examples` and `mint promote examples <deploy id>`. Installed copies keep running the build before until then: after
-appOS moved app origins to 52-character labels, a gallery app built before appos-host 0.0.49 couldn't open its examples.
+The gallery ships as an appOS app: the App Store's "appOS examples" (Mint store `assistant-ui`, app `examples`), opened
+at https://appos.assistant-ui.workers.dev/a/did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples (a page
+at `#/<slug>`, such as `#/agents`). It is deployed by hand, and goes out with every deploy that changes what the page
+runs, such as a change to `@assistant-ui/appos-host`: `pnpm build:app`, then with appOS's Mint CLI
+(`apps/mint/cli/mint.ts`) `mint deploy apps/examples/dist-app/gallery.wbn --app examples` and `mint promote examples
+<deploy id>`. Installed copies keep running the build before until then: after appOS moved app origins to 52-character
+labels, a gallery app built before appos-host 0.0.49 couldn't open its examples. Bakeoff's runner copies the Docs
+pages' Markdown (`gallery/docs/`) into its agents' kit from its own build.
