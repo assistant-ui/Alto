@@ -1,5 +1,6 @@
 // The values env.appos's platform calls carry between a boxed LiveWorker and its host (box.ts boxPlatform, box-entry.ts),
-// as JSON: bytes, dates, undefined and numbers JSON has no word for as tagged objects. Each side reads the other's as
+// as JSON: bytes, dates, undefined and numbers JSON has no word for as tagged objects. Any view of bytes but a
+// Uint8Array (a DataView, a Float64Array) comes back as a Uint8Array of its bytes. Each side reads the other's as
 // JSON and nothing more, so a box can send its host no value the host didn't expect. Run in the box as it is too.
 
 const TAG = "$appos";
@@ -13,7 +14,7 @@ export function toWire(value: unknown, depth = 0): unknown {
   if (typeof value === "number") return Number.isFinite(value) ? value : { [TAG]: "number", value: String(value) };
   if (value instanceof ArrayBuffer) return { [TAG]: "ArrayBuffer", base64: base64Of(new Uint8Array(value)) };
   if (ArrayBuffer.isView(value)) return { [TAG]: "Uint8Array", base64: base64Of(new Uint8Array(value.buffer, value.byteOffset, value.byteLength)) };
-  if (value instanceof Date) return { [TAG]: "Date", time: value.getTime() };
+  if (value instanceof Date) return { [TAG]: "Date", time: Number.isNaN(value.getTime()) ? null : value.getTime() };
   if (Array.isArray(value)) return value.map((v) => toWire(v, depth + 1));
   const proto: unknown = typeof value === "object" ? Object.getPrototypeOf(value) : undefined;
   if (proto === Object.prototype || proto === null) {
@@ -36,7 +37,7 @@ export function fromWire(value: unknown, depth = 0): unknown {
   if (tag === "number" && (o.value === "NaN" || o.value === "Infinity" || o.value === "-Infinity")) return Number(o.value);
   if (tag === "ArrayBuffer" && typeof o.base64 === "string") return bytesOf(o.base64).buffer;
   if (tag === "Uint8Array" && typeof o.base64 === "string") return bytesOf(o.base64);
-  if (tag === "Date" && typeof o.time === "number") return new Date(o.time);
+  if (tag === "Date" && (typeof o.time === "number" || o.time === null)) return new Date(o.time ?? NaN);
   if (tag === "object" && Array.isArray(o.entries)) {
     return Object.fromEntries(
       o.entries.map((entry: unknown) => {

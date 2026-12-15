@@ -75,9 +75,8 @@ async function platformOf(binding: Binding | undefined): Promise<object> {
   for (const name of PLATFORM) {
     if (offered.has(name)) platform[name] = (...args) => ask(binding!, name, args);
     else if (!OPTIONAL.has(name))
-      platform[name] = () => {
-        throw new Error(`unsupported: this host doesn't give a LiveWorker the platform's ${name} yet.`);
-      };
+      // A rejection, not a throw, as the call it stands for would fail: an app's .catch() sees it.
+      platform[name] = () => Promise.reject(new Error(`unsupported: this host doesn't give a LiveWorker the platform's ${name} yet.`));
   }
   return Object.freeze(platform);
 }

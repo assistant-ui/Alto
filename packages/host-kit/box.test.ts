@@ -31,6 +31,8 @@ registerHooks({
   },
 });
 const { BOX_PLATFORM, boxModules, boxPlatform, boxedLiveWorker } = await import("./box.ts");
+type BoxAttach = import("./box.ts").BoxAttach;
+type BoxCaller = import("./box.ts").BoxCaller;
 const { fromWire, toWire } = await import("./box-wire.ts");
 const { build } = await import("esbuild-wasm");
 
@@ -217,6 +219,12 @@ export class Files extends DurableObject {
   members() {
     return this.env.appos.members();
   }
+  caught() {
+    return this.env.appos.members().catch((e) => "caught: " + e.message);
+  }
+  hostCall() {
+    return this.env.appos.host?.call("records", { a: 1 }) ?? "no host";
+  }
   absent() {
     return { blobs: this.env.appos.blobs === undefined, host: this.env.appos.host === undefined };
   }
@@ -252,6 +260,8 @@ test("env.appos's calls reach the host's platform for this LiveWorker, and the c
     assert.deepEqual(await files.rpc("keep", ["eggs, milk"], OWNER), { size: 10, type: "text/plain", text: "eggs, milk" });
     assert.deepEqual(asked, ["profiles", "blobPut note ArrayBuffer"]);
     await assert.rejects(files.rpc("members", [], OWNER), { message: "unsupported: this host doesn't give a LiveWorker the platform's members yet." });
+    // A rejection, as a call that failed: the app's .catch() sees it.
+    assert.equal(await files.rpc("caught", [], OWNER), "caught: unsupported: this host doesn't give a LiveWorker the platform's members yet.");
     assert.deepEqual(await files.rpc("absent", [], OWNER), { blobs: false, host: true });
   } finally {
     await box.stop();
@@ -271,6 +281,27 @@ test("a host that offers no platform, or leaves calls out, leaves those features
   }
 });
 
+test("env.appos.host is there once the host attaches with hostCalls, and its calls carry the caller's ticket", async () => {
+  const TICKET = "ticket_for-simon-0001";
+  const offers = {
+    plain: boxPlatform({ hostCall: (name: string, payload: unknown, ticket: string | null) => ({ name, payload, ticket }) }),
+    answers: boxPlatform({ hostCall: (name: string) => (name === "records" ? { refused: { code: "denied", message: "Not your records." } } : { ok: 1 }) }),
+  };
+  const run = async (platform: Binding, attach: Partial<BoxAttach>, caller: BoxCaller) => {
+    const box = start(await backend(PLATFORM_APP), "Files", { bindings: { [BOX_PLATFORM]: platform } });
+    try {
+      return await boxedLiveWorker(box.fetch, { ...FILES, ...attach }).rpc("hostCall", [], caller);
+    } finally {
+      await box.stop();
+    }
+  };
+  assert.equal(await run(offers.plain, {}, { ...OWNER, ticket: TICKET }), "no host");
+  assert.deepEqual(await run(offers.plain, { hostCalls: true }, { ...OWNER, ticket: TICKET }), { name: "records", payload: { a: 1 }, ticket: TICKET });
+  // A ticket that isn't one (too short) never reaches the host.
+  assert.deepEqual(await run(offers.plain, { hostCalls: true }, { ...OWNER, ticket: "short" }), { name: "records", payload: { a: 1 }, ticket: null });
+  await assert.rejects(run(offers.answers, { hostCalls: "answers" }, OWNER), { message: "Not your records." });
+});
+
 test("what the host's platform throws reaches the app with its message", async () => {
   const platform = boxPlatform({
     blobPut: () => {
@@ -287,9 +318,9 @@ test("what the host's platform throws reaches the app with its message", async (
 
 test("boxPlatform takes the box's calls as untrusted: only the calls it has, with JSON, bytes and dates", async () => {
   let reached = 0;
-  const platform = boxPlatform({ profiles: () => (reached++, []), notACall: () => reached++ } as never);
+  const platform = boxPlatform({ profiles: () => (reached++, []), blobPut: (_key: string, bytes: ArrayBuffer) => bytes.byteLength, notACall: () => reached++ } as never);
   const post = async (path: string, body: string, method = "POST") => (await platform(new Request(`http://appos.invalid/${path}`, { method, body: method === "GET" ? null : body }))).json();
-  assert.deepEqual(await post("", "", "GET"), { methods: ["profiles"] });
+  assert.deepEqual(await post("", "", "GET"), { methods: ["profiles", "blobPut"] });
   for (const path of ["notACall", "constructor", "__proto__", "toString", "profiles/x"]) {
     assert.match((await post(path, "[]")).error, /^unsupported: /, path);
   }
@@ -299,6 +330,12 @@ test("boxPlatform takes the box's calls as untrusted: only the calls it has, wit
     assert.ok("error" in (await post("profiles", body)), body);
   }
   assert.equal(reached, 1);
+  // A blob's part (1 MB) goes; arguments past 4 MiB aren't read, let alone parsed.
+  assert.deepEqual(await post("blobPut", JSON.stringify(toWire(["note", new Uint8Array(1024 * 1024).buffer, {}]))), { result: 1024 * 1024 });
+  const big = await platform(new Request("http://appos.invalid/profiles", { method: "POST", body: `["${"x".repeat(4 * 1024 * 1024)}"]` }));
+  assert.equal(big.status, 413);
+  assert.deepEqual(await big.json(), { error: "A platform call's arguments are at most 4 MiB; put a blob in parts." });
+  assert.equal(reached, 1);
 });
 
 test("the wire between a box and its host keeps bytes, dates, undefined and odd numbers, and refuses what it can't carry", () => {
@@ -306,6 +343,11 @@ test("the wire between a box and its host keeps bytes, dates, undefined and odd 
   const back = fromWire(JSON.parse(JSON.stringify(toWire(value)))) as typeof value;
   assert.deepEqual(back, value);
   assert.ok(back.buffer instanceof ArrayBuffer);
+  // A date that isn't one stays one; a view of bytes that isn't a Uint8Array comes back as one, with its bytes.
+  const odd = fromWire(JSON.parse(JSON.stringify(toWire([new Date(NaN), new DataView(new Uint8Array([1, 2, 3]).buffer, 1)])))) as [Date, Uint8Array];
+  assert.ok(odd[0] instanceof Date && Number.isNaN(odd[0].getTime()));
+  assert.deepEqual(toWire(new Date(NaN)), { $appos: "Date", time: null });
+  assert.deepEqual(odd[1], new Uint8Array([2, 3]));
   for (const bad of [new Map(), () => {}, Symbol("x"), 1n, new (class Key {})()]) assert.throws(() => toWire([bad]), TypeError);
   const cycle: unknown[] = [];
   cycle.push(cycle);

@@ -14,6 +14,8 @@ import durableSql from "./durable-sql.ts?raw";
 /** The header on the host's own calls into the box (box-entry.ts's CALL_HEADER). */
 const CALL_HEADER = "x-appos-call";
 const CLASS_NAME = /^[A-Za-z_$][\w$]*$/;
+/** The most a platform call's arguments take, as JSON: a blob's part (1 MB) and then some. */
+const MAX_CALL_BYTES = 4 * 1024 * 1024;
 
 /** The name of the binding (a box's `env.<name>.fetch`, answered by the host) that boxPlatform answers. */
 export const BOX_PLATFORM = "APPOS_PLATFORM" as const;
@@ -45,7 +47,10 @@ const PLATFORM_CALLS = new Set([
  * the cloud's InstanceApi answers a facet's. Each takes what env.appos passes and answers JSON, bytes or dates; what it
  * throws reaches the app with its message. A call left out is one the app can't make on this host: blobs, people,
  * sealKey, signUrl, oauthClient, removeNotification, connections and hostCall are then absent, as env.appos documents,
- * and the others say "unsupported".
+ * and the others say "unsupported". Bytes come as an ArrayBuffer or a Uint8Array (any other view as a Uint8Array).
+ *
+ * The box makes these calls itself. env.appos's own checks run in the box beside the app's code, which can skip them,
+ * so check every argument as the cloud's InstanceApi does: a blob's key and size, a schedule's time, a notification.
  */
 export type BoxPlatform = { [call: string]: ((...args: never[]) => unknown) | undefined };
 
@@ -56,10 +61,20 @@ export type BoxAttach = {
   version: string;
   instance: { className: string; name: string; owner: string };
   origins: readonly string[];
+  /**
+   * Whether env.appos.host is there: true if the platform's hostCall(name, payload, ticket) answers the host's JSON,
+   * "answers" if it answers { ok } or { refused: { code, message } }, as the cloud's does.
+   */
+  hostCalls?: true | "answers";
 };
 
-/** Who an RPC is for, as the host verified them: what a fetch's x-appos-user and x-appos-roles say. */
-export type BoxCaller = { user: string; roles: readonly string[]; via?: string; agent?: string };
+/**
+ * Who an RPC is for, as the host verified them: what a fetch's x-appos-user, x-appos-roles and x-appos-ticket say.
+ * `ticket` (16 to 64 of A-Z, a-z, 0-9, _ and -) is the host's handle on the caller, which env.appos hands back with
+ * their connections and hostCall calls. The app's code can read it, as it can read all the host sends the box, so make
+ * one good only for this LiveWorker's platform calls while the caller's call runs.
+ */
+export type BoxCaller = { user: string; roles: readonly string[]; via?: string; agent?: string; ticket?: string };
 
 /** A boxed LiveWorker as its host calls it. Every answer comes from the box, so it's the app's word. */
 export type BoxedLiveWorker = {
@@ -130,7 +145,7 @@ export function boxedLiveWorker(fetch: (request: Request) => Promise<Response>, 
 /**
  * The binding a host gives a box as BOX_PLATFORM: it answers the box's env.appos calls with `platform`'s. The box is
  * the app's code, so every call is taken as untrusted: only env.appos's calls that `platform` has, with arguments
- * that are JSON, bytes or dates.
+ * that are JSON, bytes or dates, at most 4 MiB of them.
  */
 export function boxPlatform(platform: BoxPlatform): (request: Request) => Promise<Response> {
   const offered = [...PLATFORM_CALLS].filter((name) => Object.hasOwn(platform, name) && typeof platform[name] === "function");
@@ -139,7 +154,9 @@ export function boxPlatform(platform: BoxPlatform): (request: Request) => Promis
     if (request.method === "GET" && name === "") return Response.json({ methods: offered });
     if (request.method !== "POST" || !offered.includes(name)) return Response.json({ error: `unsupported: this host doesn't give a LiveWorker the platform's ${name} yet.` }, { status: 404 });
     try {
-      const args = fromWire(await request.json());
+      const text = await textOf(request, MAX_CALL_BYTES);
+      if (text === undefined) return Response.json({ error: `A platform call's arguments are at most ${MAX_CALL_BYTES / 1024 / 1024} MiB; put a blob in parts.` }, { status: 413 });
+      const args = fromWire(JSON.parse(text));
       if (!Array.isArray(args)) throw new TypeError("A platform call's arguments are a list.");
       const call = platform[name] as (...args: unknown[]) => unknown;
       return Response.json({ result: toWire(await call(...args)) });
@@ -147,4 +164,17 @@ export function boxPlatform(platform: BoxPlatform): (request: Request) => Promis
       return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });
     }
   };
+}
+
+/** The body's text, or undefined once it's past maxBytes, read no further. */
+async function textOf(request: Request, maxBytes: number): Promise<string | undefined> {
+  if (request.body === null) return "";
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for await (const part of request.body as unknown as AsyncIterable<Uint8Array>) {
+    size += part.byteLength;
+    if (size > maxBytes) return undefined;
+    parts.push(part);
+  }
+  return new Blob(parts as BlobPart[]).text();
 }
