@@ -3,12 +3,15 @@
 import type { ReviewSummary } from "../backend/src/reviews";
 import type { Blueprint, Constraint, Note, Proposal, VersionMeta } from "../backend/src/store";
 import { call } from "./page";
+
+/** A blueprint's id in a path, as the backend's store.ts ID has it. */
+const ID = "[a-z0-9][a-z0-9-]{0,39}";
 import { loadReview, loadReviews, type ReviewData, type ReviewsData } from "./reviews";
 
 export type Listed = Omit<Blueprint, "text"> & { waiting: number; back: number; reads: number; summary: string };
 export type Summary = Omit<Proposal, "text"> & { title: string; removal?: true; rule?: string };
-export type View = { proposal: Proposal; notes: Note[]; conflict: boolean; diff: string; seen: number; since?: string };
-export type Page = {
+export type View = { proposal: Proposal; notes: Note[]; conflict: boolean; diff: string; seen: number; since?: string; landing?: { current: number; currentText: string } };
+type Page = {
   blueprint: (Omit<Blueprint, "text" | "garden"> & { text?: undefined }) | null;
   id: string;
   version?: number;
@@ -23,7 +26,7 @@ export type Page = {
 
 // Routing.
 
-export type Route =
+type Route =
   | { name: "list" }
   | { name: "blueprint"; id: string; focus?: number }
   | { name: "history"; id: string }
@@ -35,11 +38,11 @@ export function routeOf(loc: Location): Route {
   if (p === "/r") return { name: "reviews" };
   let m = /^\/r\/(\d{1,12})$/.exec(p);
   if (m) return { name: "review", id: Number(m[1]) };
-  m = /^\/b\/([a-z0-9][a-z0-9-]{0,39})\/history$/.exec(p);
+  m = new RegExp(`^/b/(${ID})/history$`).exec(p);
   if (m) return { name: "history", id: m[1]! };
-  m = /^\/b\/([a-z0-9][a-z0-9-]{0,39})\/v\/(\d{1,9})$/.exec(p);
+  m = new RegExp(`^/b/(${ID})/v/(\\d{1,9})$`).exec(p);
   if (m) return { name: "version", id: m[1]!, version: Number(m[2]) };
-  m = /^\/b\/([a-z0-9][a-z0-9-]{0,39})$/.exec(p);
+  m = new RegExp(`^/b/(${ID})$`).exec(p);
   if (m) {
     const f = new URLSearchParams(loc.search).get("p");
     return { name: "blueprint", id: m[1]!, ...(f && /^\d+$/.test(f) && { focus: Number(f) }) };
@@ -50,7 +53,8 @@ export function routeOf(loc: Location): Route {
 /** The review bar's open field: a comment, or a rejection's reason. */
 export type Asking = { kind: "comment" | "reject"; text: string };
 /** A constraint you're writing: a new one, or one you change (its id). */
-export type Rule = { id?: number; text: string };
+/** A constraint being written: `was`, the rule as it read when opened (a change's), so a newer one isn't overwritten. */
+type Rule = { id?: number; text: string; was?: string };
 /**
  * A blueprint, the change in front, what waits for you (everywhere, in order), and what's open on screen: the review
  * bar's field, a constraint you're writing, an action on its way (its button shows it, nothing spins), what that
@@ -122,8 +126,10 @@ export async function liveRead(s: Shown, route: Route): Promise<Shown> {
 function mergedIn(old: BlueprintShown, fresh: BlueprintShown): BlueprintShown {
   if (old.front) {
     const f = fresh.front;
-    const same = f && f.proposal.revision === old.front.proposal.revision && f.proposal.status === old.front.proposal.status;
-    return { ...old, page: { ...old.page, open: fresh.page.open, constraints: fresh.page.constraints }, waiting: fresh.waiting, revised: same ? undefined : f };
+    // The proposal as it was, landing on the blueprint (or rule) as it was: a newer one under it is a change too.
+    const same = f && f.proposal.revision === old.front.proposal.revision && f.proposal.status === old.front.proposal.status && f.landing?.current === old.front.landing?.current && f.landing?.currentText === old.front.landing?.currentText;
+    // The same revision, said more about (a reply, a comment from elsewhere): its words show in place.
+    return { ...old, page: { ...old.page, open: fresh.page.open, constraints: fresh.page.constraints }, waiting: fresh.waiting, ...(same && { front: { ...old.front, notes: f.notes } }), revised: same ? undefined : f };
   }
   const newer = fresh.page.blueprint?.version;
   if (newer === old.page.version) return { ...fresh, whole: old.whole };

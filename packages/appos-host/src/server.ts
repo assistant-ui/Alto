@@ -1,23 +1,23 @@
-// appos-host/server: the host backend's end of aiGateway(), and readErrorReports for the end of the embed's
+// @assistant-ui/appos-host/server: the host backend's end of aiGateway(), and readErrorReports for the end of the embed's
 // forwardErrors. aiResponse takes the JSON
 // body the embed posts ({ model?, options }), calls the host's model and
 // streams NDJSON back. Web Request/Response types, so it runs in Node,
 // Workers, Deno or Bun; rate limiting and auth stay the host's.
 //
-//   import { aiResponse, aiErrorResponse } from "appos-host/server";
+//   import { aiResponse, aiErrorResponse } from "@assistant-ui/appos-host/server";
 //   import { createAnthropic } from "@ai-sdk/anthropic";
 //   const anthropic = createAnthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 //   return aiResponse(await request.json(), { model: () => anthropic("claude-haiku-5-5"), signal: request.signal });
 //
 // Imports carry .ts so Node can run this file with type stripping.
-import { AiError, plainAiError, plainPart, sanitizeAiOptions, type AiErrorData, type AiStreamPart } from "./ai-call.ts";
+import { AiError, plainAiError, plainPart, sanitizeAiOptions, type AiErrorData, type AiStreamPart } from "../../../workers/dashboard/src/lib/ai-call.ts";
 
 export { AiError, type AiErrorData };
 /**
  * The `reports` of a body `forwardErrors` sent (embed.ts), checked: undefined unless it holds at most 20; of those,
  * only the well-formed ones. The body's `app` is the app's id (its DID, or an unsigned bundle's URL).
  */
-export { readErrorReports, type ErrorReport } from "../../../src/lib/error-reports.ts";
+export { readErrorReports, type ErrorReport } from "../../../workers/dashboard/src/lib/error-reports.ts";
 
 /** An AI SDK LanguageModelV4 (e.g. anthropic("claude-haiku-5-5")), loosely typed. */
 export interface StreamingModel {
@@ -58,7 +58,8 @@ export async function aiResponse(body: unknown, { model, signal, headers }: AiRe
   const encoder = new TextEncoder();
   const line = (m: unknown) => encoder.encode(`${JSON.stringify(m)}\n`);
   const abort = new AbortController();
-  signal?.addEventListener("abort", () => abort.abort(), { once: true });
+  if (signal?.aborted) abort.abort();
+  else signal?.addEventListener("abort", () => abort.abort(), { once: true });
   let reader: ReadableStreamDefaultReader<unknown> | undefined;
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {

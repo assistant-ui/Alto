@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/signing.ts at 78fa00dd358778dc316576500eb86c4738432211: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/signing.ts at 35f75cbadf40104921cd634b677c10c83e3beeff: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * Signed owner words (AUI-465, AUI-738): what a device signs and how a signature is read. Pure WebCrypto, no Node: the
  * board's page signs with it (apps/board/src/ui/device-key.ts) and this CLI checks with it (trust.ts), so both read the
@@ -7,8 +7,8 @@
  *
  * A device is a browser the owner writes from: an ECDSA P-384 key pair it made itself, its private key not extractable.
  * Its pairing code is the first 60 bits of the SHA-256 of its public key (raw, uncompressed) in Crockford base32,
- * `XXXX-XXXX-XXXX`, what its owner pairs on the agent's machine (`sudo harnessd pair <code>`). Sixty bits so a board
- * that wanted its own key paired in place of the device's can't make one with the same code.
+ * `XXXX-XXXX-XXXX`, what its owner pairs on the agent's machine (harness-launcher's `run pair <code>`, with sudo).
+ * Sixty bits so a board that wanted its own key paired in place of the device's can't make one with the same code.
  *
  * A signature is statewire's signed event (@statewire/signature): `{ data, signature }`, `data` the words as signed and
  * `signature` the device's over the JCS bytes of `{ alg, kid, aud, event, to, iat, nonce, data }`, ES384:
@@ -41,17 +41,18 @@ export type Place = { board: string; task?: string; step?: string; session?: str
 /** A signature as the board keeps it and hands it back. */
 export type SignedWords = { data: Words; signature: StatewireSignature.Signature };
 /** A signature of the first format (AUI-465), which this CLI no longer checks. */
-export type LegacySignature = { p: string; s: string };
+type LegacySignature = { p: string; s: string };
 export type Signature = SignedWords | LegacySignature;
 
 /**
  * What a step asks, as the page and the CLI both read it, for an answer's `asked`: an ask's question, a review's look, an
- * approval's summary, a choice's prompt with each option (`<id>: <label>`, a line each).
+ * approval's summary and, when it has one, its detail on the lines after (a tool approval's input), a choice's prompt
+ * with each option (`<id>: <label>`, a line each).
  */
 export function askedOf(step: { type: string; data: Record<string, unknown> }): string {
   const d = step.data;
   const s = (v: unknown) => (typeof v === "string" ? v : "");
-  if (step.type === "user.approve") return s(d.summary);
+  if (step.type === "user.approve") return s(d.detail) ? `${s(d.summary)}\n${s(d.detail)}` : s(d.summary);
   if (step.type === "user.review") return s(d.look);
   if (step.type === "user.choose") return [s(d.prompt), ...((Array.isArray(d.options) ? d.options : []) as { id?: unknown; label?: unknown }[]).map((o) => `${s(o.id)}: ${s(o.label)}`)].join("\n");
   return s(d.question);
@@ -59,8 +60,6 @@ export function askedOf(step: { type: string; data: Record<string, unknown> }): 
 
 /** The key's algorithm, for generateKey and importKey: ES384, the one @statewire/signature accepts. */
 export const KEY_ALGORITHM = { name: "ECDSA", namedCurve: "P-384" } as const;
-/** The longest signature, as JSON, the board keeps (the words are in it: up to 20 000 characters, and what a step asked). */
-export const MAX_SIGNED = 64_000;
 
 const subtle = () => globalThis.crypto.subtle;
 const utf8 = (text: string) => new TextEncoder().encode(text);

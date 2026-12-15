@@ -1,0 +1,13 @@
+{
+  "name": "Draw",
+  "short_name": "Draw",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "appos": {
+    "apis": ["files"],
+    "did": "did:web:simonfarshid.com:apps:draw",
+    "update": "https://appos.assistant-ui.workers.dev/apps/draw/updates.json",
+    "actors": { "Board": { "main": "backend.js" } }
+  }
+}

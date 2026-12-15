@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/address.ts at 78fa00dd358778dc316576500eb86c4738432211: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/address.ts at 35f75cbadf40104921cd634b677c10c83e3beeff: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * A board by its file's address (AUI-432). appOS gives every file one: its owner's handle, its folders and its name on
  * the host's origin, `https://appos.assistant-ui.workers.dev/simon/Work/Team.board` (the extension is optional; appOS
@@ -11,7 +11,7 @@
  * the address, and the CLI prints a board by its prefix and name.
  */
 import { Usage } from "./args.ts";
-import { BOARD_APP, SignedOut, deviceToken } from "./auth.ts";
+import { BOARD_APP, SignedOut, deviceHeaders } from "./auth.ts";
 import { boards, saveBoards } from "./config.ts";
 
 // An address must name one of the Board's files.
@@ -20,11 +20,12 @@ export { BOARD_APP };
 export const NO_BOARD_THERE = "No board at that address you can open.";
 
 /**
- * The address in a board URL: a path of a handle and a name at least, outside the host's /api/ (a CLI URL is under it)
- * and the page's own /a/ (pageCliUrl; "a" is never a handle, which has 2 to 32 characters).
+ * The address in a board URL: a path of a handle and a name at least, outside the host's /api/ (a CLI URL is under it,
+ * or under a base path: `/base/api/cloud/cli/…`) and the page's own /a/ (pageCliUrl; "a" is never a handle, which has
+ * 2 to 32 characters). A folder named api further in is the file's own: `/simon/Work/api/Plan`.
  */
 export function addressOf(url: URL): string | undefined {
-  if (url.pathname.includes("/api/") || pageOf(url)) return undefined;
+  if (url.pathname.startsWith("/api/") || /\/api\/(cloud\/cli|board)(\/|$)/.test(url.pathname) || pageOf(url)) return undefined;
   return url.pathname.split("/").filter(Boolean).length >= 2 ? url.pathname : undefined;
 }
 
@@ -55,12 +56,14 @@ export function pageCliUrl(url: URL): string | undefined {
  * The board's CLI URL from its address. Not a board, or not one shared with the person: NO_BOARD_THERE, as appOS
  * answers the same for a path that names nothing. A host that refuses the sign-in: SignedOut, which signs in again.
  */
-export async function resolveAddress(url: URL, fetcher: typeof fetch = fetch): Promise<string> {
+export async function resolveAddress(url: URL): Promise<string> {
   const path = addressOf(url);
   if (!path) throw new Usage(NO_BOARD_THERE);
   const host = url.origin;
-  const response = await fetcher(`${host}/api/cloud/cli/path?p=${encodeURIComponent(path)}`, {
-    headers: { authorization: `Bearer ${await deviceToken(host, fetcher)}`, accept: "application/json" },
+  // The sign-in's headers for this one request: a DPoP proof with them where the login is bound to a key.
+  const to = `${host}/api/cloud/cli/path?p=${encodeURIComponent(path)}`;
+  const response = await fetch(to, {
+    headers: { ...(await deviceHeaders(host, "GET", to)), accept: "application/json" },
   });
   if (response.status === 401) throw new SignedOut(host, `${host} refused your sign-in. Run: board login ${host}`);
   if (response.status === 404) throw new Usage(NO_BOARD_THERE);
@@ -85,10 +88,10 @@ const keptByAddress = (url: string) => {
  * URL from the next command on, once, saying nothing. One the host can't look up now (signed out, offline, no such
  * board) stays as it is, for a later command to try again; it never asks for a sign-in.
  */
-export async function keepByCliUrl(fetcher: typeof fetch = fetch): Promise<void> {
+export async function keepByCliUrl(): Promise<void> {
   const stale = Object.entries(boards()).filter(([, entry]) => entry.dev === undefined && keptByAddress(entry.url));
   if (!stale.length) return;
-  const found = await Promise.all(stale.map(async ([prefix, entry]) => ({ prefix, was: entry.url, url: await resolveAddress(new URL(entry.url), fetcher).catch(() => undefined) })));
+  const found = await Promise.all(stale.map(async ([prefix, entry]) => ({ prefix, was: entry.url, url: await resolveAddress(new URL(entry.url)).catch(() => undefined) })));
   const all = boards();
   let changed = false;
   for (const { prefix, was, url } of found) {

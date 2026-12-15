@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/update.ts at 78fa00dd358778dc316576500eb86c4738432211: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/update.ts at 35f75cbadf40104921cd634b677c10c83e3beeff: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * Whether this CLI is current enough for a board. It says the CLI contract it speaks on every request
  * (x-board-cli-contract, protocol.ts CLI_CONTRACT); a board refuses one below its own with 426 update-required, which
@@ -54,7 +54,7 @@ export function contractOnDisk(file = PROTOCOL_FILE): number | undefined {
 }
 
 /** A checkout's CLI (scripts/install.sh beside it; the appOS CLI's: scripts/stamp.mjs) or a package's (it ships no scripts). */
-export const fromCheckout = (cliDir = CLI_DIR) => existsSync(join(cliDir, appos() ? "scripts/stamp.mjs" : "scripts/install.sh"));
+const fromCheckout = (cliDir = CLI_DIR) => existsSync(join(cliDir, appos() ? "scripts/stamp.mjs" : "scripts/install.sh"));
 
 /**
  * How this CLI was installed, so how it updates: from a checkout (git pull, then scripts/install.sh); into npm's global
@@ -76,7 +76,7 @@ export function installOf(cliDir = CLI_DIR, platform: NodeJS.Platform = process.
 export const autoUpdateOff = (env: NodeJS.ProcessEnv = process.env) => /^(0|off|false|no)$/i.test((appos() ? env.APPOS_AUTO_UPDATE : env.BOARD_AUTO_UPDATE)?.trim() ?? "");
 
 /** Whether this CLI keeps itself current (self-update.ts): installed in npm's global folder, and not turned off. */
-export const updatesItself = (cliDir = CLI_DIR, env: NodeJS.ProcessEnv = process.env) => installOf(cliDir).kind === "npm" && !autoUpdateOff(env);
+const updatesItself = (cliDir = CLI_DIR, env: NodeJS.ProcessEnv = process.env) => installOf(cliDir).kind === "npm" && !autoUpdateOff(env);
 
 // ── The appOS CLI ──
 

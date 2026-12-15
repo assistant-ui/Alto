@@ -12,9 +12,10 @@
 //                                                 decompresses and converts to ATIF (packages/atif)
 //   Agents: the file's address + /mcp, the host's MCP server (appos.mcp), which the platform hands to onMcp().
 //
-// Who calls is the person the platform verified (x-appos-user), with their role on the file (x-appos-roles); the
-// platform strips those headers from what a client sends. Anyone on the file reads; only its owner and editors append.
+// Who calls is the person the platform verified, with their role on the file (env.appos.caller()). Anyone on the file
+// reads; only its owner and editors append (canWrite).
 import { DurableObject } from "cloudflare:workers";
+import { canWrite } from "appos-statewire/server";
 import { tracelakeHost } from "./host";
 import { Refusal, Store, type Blobs } from "./store";
 
@@ -24,17 +25,19 @@ const MAX_BODY = 1024 * 1024;
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const refuse = (e: Refusal) => json({ error: e.code, message: e.message, ...e.extra }, e.status);
 
-export class Tracelake extends DurableObject {
+type Env = { appos?: { blobs?: Blobs; caller(): { roles: string[] } | undefined } };
+
+export class Tracelake extends DurableObject<Env> {
   #store = new Store((query, ...bindings) => this.ctx.storage.sql.exec(query, ...bindings).toArray());
   #host: ((request: Request) => Promise<Response>) | undefined;
 
   #serve(request: Request): Promise<Response> {
-    this.#host ??= tracelakeHost({ store: this.#store }, this.env);
+    this.#host ??= tracelakeHost({ store: this.#store }, this.env, this.ctx.storage.sql);
     return this.#host(request);
   }
 
   get #blobs(): Blobs {
-    const blobs = (this.env as { appos?: { blobs?: Blobs } }).appos?.blobs;
+    const blobs = this.env.appos?.blobs;
     if (!blobs) throw new Refusal("no-blobs", "This host keeps no blobs, and Tracelake keeps its files in them.", 501);
     return blobs;
   }
@@ -46,8 +49,8 @@ export class Tracelake extends DurableObject {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (!url.pathname.startsWith("/api/")) return this.#serve(request);
-    const roles = (request.headers.get("x-appos-roles") ?? "").split(",");
-    if (!request.headers.get("x-appos-user") || !roles.some((r) => r === "owner" || r === "editor" || r === "viewer")) return json({ error: "forbidden", message: "Only people on this file read it." }, 403);
+    const roles = this.env.appos?.caller()?.roles ?? [];
+    if (!roles.length) return json({ error: "forbidden", message: "Only people on this file read it." }, 403);
     const q = (k: string) => url.searchParams.get(k) ?? "";
     try {
       if (url.pathname === "/api/files" && request.method === "GET") return json({ files: this.#store.held(q("machine")), ...this.#store.usage() });
@@ -60,7 +63,7 @@ export class Tracelake extends DurableObject {
         return new Response(blob.body, { headers: { "content-type": "application/zstd", "cache-control": "no-store" } });
       }
       if (url.pathname === "/api/append" && request.method === "POST") {
-        if (!roles.some((r) => r === "owner" || r === "editor")) return json({ error: "forbidden", message: "Only the file's owner and editors import into it." }, 403);
+        if (!canWrite(roles)) return json({ error: "forbidden", message: "Only the file's owner and editors import into it." }, 403);
         const body = new Uint8Array(await request.arrayBuffer());
         if (body.length > MAX_BODY) return json({ error: "too-big", message: "A frame is at most 1 MB." }, 413);
         return json(await this.#store.append(this.#blobs, { machine: q("machine"), agent: q("agent"), path: q("path"), offset: q("offset") }, body));

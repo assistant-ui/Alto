@@ -13,7 +13,7 @@ import { useMemo } from "react";
 import { TRACE_CONVERTER, type Run, type TraceChunk } from "../backend/src/store";
 
 /** The trace as ATIF, as atif-ui reads it, or why it can't be read. */
-export function traceDocument(agent: Run["agent"], trace: TraceChunk[]) {
+function traceDocument(agent: Run["agent"], trace: TraceChunk[]) {
   const files = new Map<string, string>();
   for (const c of trace) files.set(c.path, (files.get(c.path) ?? "") + c.text);
   try {

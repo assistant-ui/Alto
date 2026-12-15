@@ -4,7 +4,7 @@
 // changesIn) without carrying either.
 
 /** Past this many characters of the two texts together, lineDiff doesn't try: its cheap check before its time limit. */
-export const DIFF_MAX = 1024 * 1024;
+const DIFF_MAX = 1024 * 1024;
 
 /**
  * Whether two texts are too large to diff, by size alone (past DIFF_MAX together): lineDiff's own check, so a page that
@@ -48,7 +48,7 @@ export const LONG_LINES = 400;
  * files of 3,000 lines with 200 changed in each: with 5 open, the page was whole 0.45 s after the click, no task after
  * it showed over 80 ms; with 10, 0.65 s and a 145 ms frame; with 20, 1 s.
  */
-export const OPEN_FILES = 5;
+const OPEN_FILES = 5;
 
 /** A changed file as the open rule sees it: lines added and removed, none when they weren't counted (a binary file has 0 and 0). */
 export interface Counted {

@@ -1,11 +1,13 @@
 // One recording = one appOS live file. Its whole state (transcript, map,
 // agent runs) is one record in this origin's IndexedDB, keyed by the
-// live file's id. The Session (session.ts, ported from Riff's Durable Object)
-// runs here in the page: it mutates the state in place, so the state sits
+// live file's id. The Session (session.ts) runs here in the page: it mutates the state in place, so the state sits
 // behind a proxy that marks it dirty; the page re-renders from snapshots,
 // and the record is saved a moment after each change.
+//
+// One tab runs a recording: it holds the recording's Web Lock, runs the updater and saves. Another tab of the same
+// recording shows it read-only, follows the running tab's saves, and takes over once that tab closes.
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { appos } from "appos-client";
+import { appos, CloudError } from "@assistant-ui/appos";
 import type { SessionState } from "@shared/protocol";
 import { restoreSessionState, Session } from "./session.ts";
 
@@ -16,24 +18,36 @@ const RENDER_MS = 50;
 
 type RecordingRecord = { id: string; createdAt: number; state: SessionState };
 
+/** The running tab says "saved" here after each save, so a read-only tab of the same recording can follow it. */
+const saves = new BroadcastChannel("riff-saves");
+
 let dbPromise: Promise<IDBDatabase> | undefined;
+/** The database once open, so a write can start in the same task (a closing frame runs no later one). */
+let opened: IDBDatabase | undefined;
 function db() {
   dbPromise ??= new Promise((resolve, reject) => {
     const open = indexedDB.open(DB, 1);
     open.onupgradeneeded = () => open.result.createObjectStore(STORE, { keyPath: "id" });
-    open.onsuccess = () => resolve(open.result);
+    open.onsuccess = () => resolve((opened = open.result));
     open.onerror = () => reject(open.error);
   });
   return dbPromise;
 }
 
-async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  const s = (await db()).transaction(STORE, mode).objectStore(STORE);
+/** Settles once the transaction has committed (or failed): a write that succeeded but didn't commit isn't saved. */
+function run<T>(d: IDBDatabase, mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
-    const r = fn(s);
-    r.onsuccess = () => resolve(r.result);
-    r.onerror = () => reject(r.error);
+    const t = d.transaction(STORE, mode);
+    const r = fn(t.objectStore(STORE));
+    t.oncomplete = () => resolve(r.result);
+    t.onabort = () => reject(t.error ?? new DOMException("The save was aborted.", "AbortError"));
+    // Commit now, not when the task ends: the frame may be gone by then (a tab closed right after an edit).
+    t.commit?.();
   });
+}
+
+function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  return opened ? run(opened, mode, fn) : db().then((d) => run(d, mode, fn));
 }
 
 /** Deletes the data of recordings the user deleted in appOS (they share this origin). */
@@ -80,23 +94,34 @@ export class Recording {
   private alarm: ReturnType<typeof setTimeout> | undefined;
   private readonly state: SessionState;
 
+  /**
+   * `readOnly`: another tab runs this recording. This one never runs the updater or saves, and shows what the running
+   * tab saves (follow).
+   */
   constructor(
     readonly id: string,
     readonly createdAt: number,
     restored: SessionState | undefined,
+    readonly readOnly = false,
   ) {
-    const raw = restoreSessionState(restored);
+    const raw = restoreSessionState(restored, readOnly);
     this.snapshot = plain(raw);
     this.state = watch(raw, () => this.changed());
     this.session = new Session(this.state, {
-      // The Durable Object's alarm, as a timer: it lives as long as the page.
       setAlarm: (at) => {
+        if (this.readOnly) return;
         clearTimeout(this.alarm);
-        this.alarm = setTimeout(() => void this.session.alarm(), Math.max(0, at - Date.now()));
+        this.alarm = setTimeout(() => void this.session.tick(), Math.max(0, at - Date.now()));
       },
     });
     // Segments may have arrived just before the page closed.
     this.session.schedule();
+  }
+
+  /** A read-only tab: shows the state the running tab saved. */
+  follow(state: SessionState) {
+    this.snapshot = restoreSessionState(state, true);
+    this.listeners.forEach((fn) => fn());
   }
 
   private changed() {
@@ -109,9 +134,11 @@ export class Recording {
     this.saveTimer = setTimeout(() => void this.save(), SAVE_MS);
   }
 
-  save() {
+  async save() {
     clearTimeout(this.saveTimer);
-    return tx("readwrite", (s) => s.put({ id: this.id, createdAt: this.createdAt, state: plain(this.state) } satisfies RecordingRecord));
+    if (this.readOnly) return;
+    await tx("readwrite", (s) => s.put({ id: this.id, createdAt: this.createdAt, state: plain(this.state) } satisfies RecordingRecord));
+    saves.postMessage(this.id);
   }
 
   subscribe = (fn: () => void) => {
@@ -127,39 +154,76 @@ export class Recording {
   }
 }
 
-async function openRecording(id: string): Promise<Recording> {
-  const rec = (await tx("readonly", (s) => s.get(id))) as RecordingRecord | undefined;
-  return new Recording(id, rec?.createdAt ?? Date.now(), rec?.state);
+async function readRecord(id: string) {
+  return (await tx("readonly", (s) => s.get(id))) as RecordingRecord | undefined;
+}
+
+async function openRecording(id: string, readOnly: boolean): Promise<Recording> {
+  const rec = await readRecord(id);
+  return new Recording(id, rec?.createdAt ?? Date.now(), rec?.state, readOnly);
 }
 
 /** This frame's file: its live file id in appOS, or "dev" when Riff runs on its own (pnpm dev). */
-export async function currentFileId(): Promise<string> {
+async function currentFileId(): Promise<string> {
   try {
     return (await appos.liveFile())?.id ?? "primary";
-  } catch {
-    return "dev";
+  } catch (e) {
+    if (e instanceof CloudError && e.code === "no-shell") return "dev";
+    // A lookup that failed inside appOS is asked again; another failure shows, never another file's recording.
+    return (await appos.liveFile())?.id ?? "primary";
   }
 }
 
-/** The recording this frame runs, once loaded. */
-export function useRecording(): Recording | undefined {
-  const [rec, setRec] = useState<Recording>();
+/**
+ * The recording this frame shows, once loaded. The tab holding the recording's Web Lock runs it; any other tab gets
+ * it read-only, follows the running tab's saves, and runs it itself once the lock comes free (that tab closed).
+ */
+export function useRecording(): Recording | "failed" | undefined {
+  const [rec, setRec] = useState<Recording | "failed">();
   useEffect(() => {
     let live = true;
     let opened: Recording | undefined;
-    void currentFileId()
-      .then(openRecording)
-      .then((r) => {
-        opened = r;
-        if (live) setRec(r);
-        else r.dispose();
-      });
+    let release = () => {};
+    const show = (r: Recording) => {
+      opened?.dispose();
+      opened = r;
+      if (live) setRec(r);
+      else r.dispose();
+    };
+    const follow = async ({ data }: MessageEvent) => {
+      if (!opened?.readOnly || data !== opened.id) return;
+      const saved = await readRecord(opened.id);
+      if (saved && opened.readOnly) opened.follow(saved.state);
+    };
+    saves.addEventListener("message", follow);
+    // Holds the lock until this frame lets the recording go (or is already gone when the lock comes).
+    const run = async (id: string) => {
+      const held = new Promise<void>((resolve) => (release = resolve));
+      if (!live) return;
+      show(await openRecording(id, false));
+      return held;
+    };
+    void currentFileId().then(async (id) => {
+      // Without Web Locks (an old browser), every tab runs the recording, as before.
+      if (!navigator.locks) return void run(id);
+      const name = `riff:${id}`;
+      const first = await navigator.locks.request(name, { ifAvailable: true }, (lock) => (lock ? run(id).then(() => true) : false));
+      if (first || !live) return;
+      show(await openRecording(id, true));
+      await navigator.locks.request(name, () => (live ? run(id) : undefined));
+    }).catch((e: unknown) => {
+      // Not knowing which file this is (or unable to read it), the page opens none, and writes none, until it asks again.
+      console.error("[riff] couldn't open the recording:", e);
+      if (live && !opened) setRec("failed");
+    });
     const flush = () => void opened?.save();
     window.addEventListener("pagehide", flush);
     return () => {
       live = false;
+      saves.removeEventListener("message", follow);
       window.removeEventListener("pagehide", flush);
       opened?.dispose();
+      release();
     };
   }, []);
   return rec;

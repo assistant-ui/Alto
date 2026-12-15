@@ -1,3 +1,0 @@
-- appOS is an OS on top of web app bundles. It rethinks what software looks like when developers don't host it.
-- Without hosting, apps no longer have to be data islands or walled gardens. They can be simple screens over data people own.
-- Every app still runs on its own; working with other apps is optional.

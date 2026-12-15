@@ -12,12 +12,8 @@ export function isOriginClient(client) {
   }
 }
 
-export function keyId(
-  client,
-  now = new Date(),
-  nonce = crypto.randomUUID().slice(0, 8),
-) {
-  const tail = `-${now.toISOString().slice(0, 10)}-${nonce}`;
+export function keyId(client) {
+  const tail = `-${new Date().toISOString().slice(0, 10)}-${crypto.randomUUID().slice(0, 8)}`;
   const name = (isOriginClient(client) ? new URL(client).host : client)
     .replace(/[^A-Za-z0-9._-]/g, "-")
     .slice(0, 64 - tail.length);

@@ -1,0 +1,35 @@
+diff --git a/src/vs/workbench/services/extensions/common/rpcProtocol.ts b/src/vs/workbench/services/extensions/common/rpcProtocol.ts
+index ebb1a9cb..d85f4c0b 100644
+--- a/src/vs/workbench/services/extensions/common/rpcProtocol.ts
++++ b/src/vs/workbench/services/extensions/common/rpcProtocol.ts
+@@ -431,6 +431,11 @@ export class RPCProtocol extends Disposable implements IRPCProtocol {
+ 				err.name = value.name;
+ 				err.message = value.message;
+ 				err.stack = value.stack;
++				// The code says which error it is (a LanguageModelError's NoPermissions, a FileSystemError's), and the side
++				// that awaits the reply rebuilds that error from it (LanguageModelError.tryDeserialize).
++				if (value.code) {
++					err.code = value.code;
++				}
+ 			} else {
+ 				err = value;
+ 			}
+diff --git a/src/vs/workbench/services/extensions/test/common/rpcProtocol.test.ts b/src/vs/workbench/services/extensions/test/common/rpcProtocol.test.ts
+index f6d56107..3c2559e5 100644
+--- a/src/vs/workbench/services/extensions/test/common/rpcProtocol.test.ts
++++ b/src/vs/workbench/services/extensions/test/common/rpcProtocol.test.ts
+@@ -198,6 +198,14 @@ suite('RPCProtocol', () => {
+ 		}).finally(done);
+ 	});
+ 
++	test('an error keeps its name and code', async function () {
++		delegate = (a1: number, a2: number) => {
++			throw Object.assign(new Error('nope'), { name: 'LanguageModelError', code: 'NoPermissions' });
++		};
++		const err = await bProxy.$m(4, 1).then(() => assert.fail('unexpected'), (e) => e);
++		assert.deepStrictEqual([err.name, err.message, err.code], ['LanguageModelError', 'nope', 'NoPermissions']);
++	});
++
+ 	test('error promise', function (done) {
+ 		delegate = (a1: number, a2: number) => {
+ 			return Promise.reject(undefined);

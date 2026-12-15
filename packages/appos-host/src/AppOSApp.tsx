@@ -8,7 +8,7 @@ import {
   type EmbeddedApp,
   type PermissionRequest,
 } from "./embed.ts";
-import { BASE_FRAME_ALLOW } from "../../../src/lib/swbn/manifest.ts";
+import { shownName } from "../../../workers/dashboard/src/lib/shown-name.ts";
 
 export interface AppOSAppProps extends Omit<EmbedOptions, "src"> {
   /** The bundle: a signed .swbn (URL or bytes) or an unsigned .wbn URL on this site. A new value reloads the app. */
@@ -19,7 +19,13 @@ export interface AppOSAppProps extends Omit<EmbedOptions, "src"> {
   title?: string;
 }
 
-const LABELS: Record<Capability, string> = { ai: "use AI" };
+const LABELS: Record<Capability, string> = { ai: "use AI", clipboard: "read your clipboard" };
+/** How long Allow waits after the question shows, so a click meant for the app can't land on it. */
+const ALLOW_DELAY_MS = 600;
+
+/** What `src` names, for the frame's effect: a URL by its href, an app from a URL by its URL and start path. */
+const srcKey = (src: EmbedOptions["src"]) =>
+  src instanceof URL ? src.href : typeof src === "object" && src !== null && "remote" in src ? `remote:${String(src.remote)} ${src.start ?? ""}` : src;
 
 /**
  * An appOS app in a sandboxed frame, with this page as its shell. `services`
@@ -28,15 +34,23 @@ const LABELS: Record<Capability, string> = { ai: "use AI" };
  * question over the frame. `colorScheme` ("light", "dark", default
  * "system") is the app's light or dark; pass the site's theme to have the
  * app follow it. Changing services, permissions, colorScheme or callbacks
- * doesn't reload the app; changing `src` or `sandbox` does.
+ * doesn't reload the app. Changing `src`, `did`, `sandbox` or `salt` does.
  */
-export function AppOSApp({ src, sandbox, className, style, title, ...live }: AppOSAppProps) {
+export function AppOSApp({ src, did, sandbox, salt, className, style, title, ...live }: AppOSAppProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const embed = useRef<Embed | null>(null);
   const [app, setApp] = useState<EmbeddedApp>();
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<EmbedError>();
   const [prompt, setPrompt] = useState<{ request: PermissionRequest; answer: (yes: boolean) => void }>();
+  // Armed for one prompt: a prompt that replaces another starts its own delay, from its first render.
+  const [armedFor, setArmedFor] = useState<typeof prompt>();
+  const armed = !!prompt && armedFor === prompt;
+  useEffect(() => {
+    if (!prompt) return;
+    const t = setTimeout(() => setArmedFor(prompt), ALLOW_DELAY_MS);
+    return () => clearTimeout(t);
+  }, [prompt]);
 
   const liveOptions = {
     ...live,
@@ -46,6 +60,8 @@ export function AppOSApp({ src, sandbox, className, style, title, ...live }: App
     },
     onLoad: (a: EmbeddedApp) => {
       setLoaded(true);
+      // A slow boot can load after the no-sandbox timer said it failed: the app runs, so its error goes.
+      setError(undefined);
       live.onLoad?.(a);
     },
     onError: (e: EmbedError) => {
@@ -54,7 +70,14 @@ export function AppOSApp({ src, sandbox, className, style, title, ...live }: App
     },
     onPermissionRequest:
       live.onPermissionRequest ??
-      ((request: PermissionRequest) => new Promise<boolean>((answer) => setPrompt({ request, answer }))),
+      // One question shows at a time: one it replaces is answered no, so the app's earlier ask settles.
+      ((request: PermissionRequest) =>
+        new Promise<boolean>((answer) =>
+          setPrompt((prev) => {
+            prev?.answer(false);
+            return { request, answer };
+          }),
+        )),
   };
   const latest = useRef(liveOptions);
   latest.current = liveOptions;
@@ -69,7 +92,7 @@ export function AppOSApp({ src, sandbox, className, style, title, ...live }: App
     setApp(undefined);
     setLoaded(false);
     setError(undefined);
-    const e = embedApp(iframe, { ...latest.current, src, sandbox });
+    const e = embedApp(iframe, { ...latest.current, src, did, sandbox, salt });
     embed.current = e;
     return () => {
       e.destroy();
@@ -79,7 +102,8 @@ export function AppOSApp({ src, sandbox, className, style, title, ...live }: App
         return undefined;
       });
     };
-  }, [src, sandbox]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a URL or an app from a URL by what it names, not the object
+  }, [srcKey(src), did, sandbox, salt]);
 
   const answer = (yes: boolean) => {
     prompt?.answer(yes);
@@ -96,7 +120,6 @@ export function AppOSApp({ src, sandbox, className, style, title, ...live }: App
       <iframe
         ref={frame}
         title={title ?? app?.name ?? "appOS app"}
-        allow={BASE_FRAME_ALLOW.join("; ")}
         style={{ border: 0, width: "100%", height: "100%", display: "block", visibility: loaded ? "visible" : "hidden" }}
       />
       {!loaded && !error && (
@@ -113,13 +136,13 @@ export function AppOSApp({ src, sandbox, className, style, title, ...live }: App
         <div role="dialog" aria-label="Permission" style={{ ...overlay, background: "rgba(0,0,0,0.35)" }}>
           <div style={card}>
             <p style={{ margin: "0 0 12px" }}>
-              <strong>{prompt.request.app.name}</strong> wants to {LABELS[prompt.request.capability]}.
+              <strong>{shownName(prompt.request.app.name)}</strong> wants to {LABELS[prompt.request.capability]}.
             </p>
             <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
               <button type="button" onClick={() => answer(false)}>
                 Don't allow
               </button>
-              <button type="button" onClick={() => answer(true)}>
+              <button type="button" disabled={!armed} onClick={() => armed && answer(true)}>
                 Allow
               </button>
             </div>

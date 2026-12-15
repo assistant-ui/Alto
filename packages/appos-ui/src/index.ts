@@ -4,6 +4,7 @@
 export * from "./alert-dialog";
 export * from "./button";
 export * from "./classes";
+export * from "./clipboard";
 export * from "./cn";
 export * from "./command-line";
 export * from "./dialog";

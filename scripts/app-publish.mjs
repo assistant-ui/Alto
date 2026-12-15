@@ -1,31 +1,31 @@
 #!/usr/bin/env node
-// Publishes a build of an app built with apps/static-app.vite.ts (every app made from the baseline with
-// `pnpm app:new`, and Blueprints, CodeStorage, Files, Harvest, Lightbox and Markdown) to its public feed,
-// public/apps/<app>/, which the dashboard Worker serves at
-// https://appos.assistant-ui.workers.dev/apps/<app>/updates.json.
-// The DID document next to it (did.json) makes the app
-// did:web:appos.assistant-ui.workers.dev:apps:<app> and lists that feed,
-// so /a/<DID>/… links find the app on devices that don't have it.
+// Publishes a build of an app built with apps/static-app.vite.ts (every app whose vite.config.ts calls staticApp()) to
+// the App Store: it builds the app, signs it on this machine and uploads it (scripts/app-store.mjs). It is live once the upload answers: the
+// dashboard Worker lists it in https://appos.assistant-ui.workers.dev/apps/<app>/updates.json, the feed every
+// installed copy checks, and serves it at /apps/<app>/<app>.swbn. Nothing to commit.
+// The DID document in workers/dashboard/public/apps/<app>/did.json makes the app did:web:appos.assistant-ui.workers.dev:apps:<app> and
+// lists that feed, so /a/<DID>/… links find the app on devices that don't have it. Riff keeps the did:key in its manifest.json.
 //
-//   pnpm <app>:publish            the next build, version 0.0.<build>:
-//   pnpm blueprints:publish
-//   pnpm codestorage:publish
-//   pnpm files:publish
-//   pnpm harvest:publish
-//   pnpm lightbox:publish
-//   pnpm markdown:publish
+//   pnpm app publish <app>          the next build, version 0.0.<build>, one above the newest the cloud holds
+//                                   (scripts/app.mjs runs this)
+//   pnpm app publish <app> --first  the app's first release, build 1: refused without it when the cloud has none
+//   pnpm app publish <app> --if-changed
+//                                   only when the build differs from the App Store's newest: it builds the app as that
+//                                   build (its version and build number) and asks the cloud whether it holds a build
+//                                   with the packed .wbn's SHA-512, so a commit that changes nothing in the app releases nothing.
+//                                   An app the cloud has no build of isn't released (its first release is --first).
+//   pnpm app publish <app> --check  only says whether it differs (exit 0 either way), releasing nothing
 //
-// An app with a command-line tool names it in its manifest (`appos.cli`: ["<command>"], docs/appos-cli.md "An app's
-// own CLI"): its apps/<app>/cli/vite.config.ts builds it to cli/dist/<command>.mjs, one file that runs on Node, and it
-// is published beside the DID document, <feed>/<command>.mjs, where appos.cliLine's one line fetches it.
+// An app with a command-line tool names it in its manifest (`appos.cli`: ["<command>"]): its apps/<app>/cli/vite.config.ts builds it to cli/dist/<command>.mjs, one file that runs on Node, which
+// goes into the build at /<command>.mjs; the dashboard serves the newest build's at <feed>/<command>.mjs, where
+// appos.cliLine's one line fetches it.
 //
-// Signed with ~/.config/appos/keys/appos-<app>.pem (also the nomOS secret
-// APPOS_<APP>_KEY), or --key <file>. Commit and push; CI deploys it. Refuses
-// when origin/main already has this build number or a higher one: rebase first.
+// Signed with ~/.config/appos/keys/<owner>-<app>.pem, named for the DID (below), or --key <file>.
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { changedSinceNewest, releasedBuild, upload } from "./app-store.mjs";
 
 const repo = resolve(import.meta.dirname, "..");
 /** The apps it publishes: each folder in apps/ whose Vite config is staticApp's. */
@@ -49,69 +49,61 @@ const manifest = JSON.parse(readFileSync(join(app, "manifest.json"), "utf8"));
 const title = manifest.name;
 const clis = manifest.appos?.cli ?? [];
 if (!Array.isArray(clis) || clis.some((c) => typeof c !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(c))) {
-  console.error(`${name}:publish: appos.cli lists commands by name (["${name}"]).`);
+  console.error(`app publish ${name}: appos.cli lists commands by name (["${name}"]).`);
   process.exit(1);
 }
-const FEED_DIR = join(repo, "public/apps", name);
+const did = manifest.appos?.did;
 
 const flag = (flagName) => {
   const i = args.indexOf(flagName);
   return i >= 0 ? args[i + 1] : undefined;
 };
-const key = resolve(flag("--key") ?? join(homedir(), `.config/appos/keys/appos-${name}.pem`));
-const out = resolve(flag("--out") ?? FEED_DIR);
+// A key is named for whose DID it signs as: appos-<app> for did:web:appos.assistant-ui.workers.dev:apps:<app> (and a
+// did:key), simonfarshid-<app> for did:web:simonfarshid.com:apps:<app>; its nomOS secret is APPOS_<APP>_KEY or
+// APPOS_SIMONFARSHID_<APP>_KEY.
+const owner = /^did:web:([a-z0-9-]+)\./.exec(did ?? "")?.[1] ?? "appos";
+const key = resolve(flag("--key") ?? join(homedir(), `.config/appos/keys/${owner}-${name}.pem`));
+const keySecret = owner === "appos" ? `${ENV}_KEY` : `APPOS_${owner.toUpperCase()}_${name.toUpperCase()}_KEY`;
+const noKey = `app publish ${name}: no key at ${key} (the nomOS secret ${keySecret} holds it).`;
 
-const highestIn = (json) => (JSON.parse(json).versions ?? []).reduce((m, v) => (Number.isInteger(v?.build) && v.build > m ? v.build : m), 0);
-const file = join(out, "updates.json");
-const build = (existsSync(file) ? highestIn(readFileSync(file, "utf8")) : 0) + 1;
-
-// Builds are numbered from this tree's feed, so a branch made before another one published the app would sign a
-// second build with the same number. Into the repo's own feed, the newest main's feed has to agree first.
-if (out === FEED_DIR) {
-  const feed = `public/apps/${name}/updates.json`;
-  const git = (...a) => execFileSync("git", a, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 60_000 });
-  let main;
-  try {
-    git("fetch", "--quiet", "origin", "main");
-    try {
-      main = highestIn(git("show", `origin/main:${feed}`));
-    } catch {
-      main = 0; // The app's first build: main has no feed for it yet.
+/** Builds the app into its dist/ as `version` and `build`; returns a runner of node with the env it built with. */
+function buildAs(version, build) {
+  const env = { ...process.env, INIT_CWD: repo, [`${ENV}_VERSION`]: version, [`${ENV}_BUILD`]: String(build) };
+  const node = (a) => execFileSync(process.execPath, a, { cwd: repo, env, stdio: ["ignore", "inherit", "inherit"] });
+  node([join(repo, "node_modules/vite/bin/vite.js"), "build", "--config", join(app, "vite.config.ts"), "--logLevel", "warn"]);
+  // The app's CLI, in the build: the dashboard serves the newest build's beside the DID document.
+  if (clis.length) {
+    node([join(repo, "node_modules/vite/bin/vite.js"), "build", "--config", join(app, "cli/vite.config.ts"), "--logLevel", "warn"]);
+    for (const command of clis) {
+      const built = join(app, "cli/dist", `${command}.mjs`);
+      if (!existsSync(built)) throw new Error(`${built} isn't there: apps/${name}/cli/vite.config.ts builds appos.cli's ${command}.`);
+      copyFileSync(built, join(app, "dist", `${command}.mjs`));
     }
-  } catch {
-    console.warn(`${name}:publish: couldn't fetch origin/main, so build ${build} is numbered from this tree alone.`);
   }
-  if (main !== undefined && main >= build) {
-    console.error(`${name}:publish: origin/main already has ${title} build ${main}, and this tree would publish build ${build}. Rebase on origin/main first; then this publishes build ${main + 1}.`);
-    process.exit(1);
-  }
+  return node;
+}
+
+if (args.includes("--check") && !existsSync(key)) console.error(noKey);
+if (args.includes("--if-changed") || args.includes("--check")) {
+  if (!(await changedSinceNewest(did, app, title, buildAs)) || args.includes("--check")) process.exit(0);
 }
 
 if (!existsSync(key)) {
-  console.error(`${name}:publish: no key at ${key} (the nomOS secret ${ENV}_KEY holds it).`);
+  console.error(noKey);
   process.exit(1);
 }
 
+const build = (await releasedBuild(did, args.includes("--first"))).build + 1;
 const version = `0.0.${build}`;
-const env = { ...process.env, INIT_CWD: repo, [`${ENV}_VERSION`]: version, [`${ENV}_BUILD`]: String(build) };
-const node = (a) => execFileSync(process.execPath, a, { cwd: repo, env, stdio: ["ignore", "inherit", "inherit"] });
-node([join(repo, "node_modules/vite/bin/vite.js"), "build", "--config", join(app, "vite.config.ts"), "--logLevel", "warn"]);
-node([join(repo, "scripts/appos.mjs"), "publish", app, "--key", key, "--out", out, "--feed", "updates.json", "--no-build"]);
-// The app's CLI, beside its DID document: the build's own, published with it.
-if (clis.length) {
-  node([join(repo, "node_modules/vite/bin/vite.js"), "build", "--config", join(app, "cli/vite.config.ts"), "--logLevel", "warn"]);
-  for (const command of clis) {
-    const built = join(app, "cli/dist", `${command}.mjs`);
-    if (!existsSync(built)) {
-      console.error(`${name}:publish: ${built} isn't there: apps/${name}/cli/vite.config.ts builds appos.cli's ${command}.`);
-      process.exit(1);
-    }
-    copyFileSync(built, join(out, `${command}.mjs`));
-  }
+const out = mkdtempSync(join(tmpdir(), `app-publish-${name}-`));
+try {
+  const node = buildAs(version, build);
+  node([join(repo, "scripts/appos.mjs"), "publish", app, "--key", key, "--out", out, "--feed", "updates.json", "--no-build"]);
+  // The signed file is named for the manifest's name ("PR Summaries" → pr-summaries-…): the feed says which.
+  const written = JSON.parse(readFileSync(join(out, "updates.json"), "utf8")).versions.find((v) => v.build === build).src;
+  await upload(did, join(out, written), key);
+} finally {
+  rmSync(out, { recursive: true, force: true });
 }
-// A stable name for install links. The signed file is named for the manifest's name ("PR Summaries" →
-// pr-summaries-…), which isn't always the folder's: the feed says which file it wrote.
-const written = JSON.parse(readFileSync(file, "utf8")).versions.find((v) => v.build === build).src;
-copyFileSync(join(out, written), join(out, `${name}.swbn`));
-console.log(`\n${title} ${version} → ${out}\nInstall: https://app-os.assistant-ui.workers.dev/?install=/apps/${name}/${name}.swbn`);
+console.log(`\n${title} ${version} is live in the App Store.\nInstall: https://appos.assistant-ui.workers.dev/?install=/apps/${name}/${name}.swbn`);
 for (const command of clis) console.log(`CLI: https://appos.assistant-ui.workers.dev/apps/${name}/${command}.mjs`);

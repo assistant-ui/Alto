@@ -1,5 +1,5 @@
 import * as React from "react"
-import { Popover as PopoverPrimitive } from "radix-ui"
+import { Popover as PopoverPrimitive, Slot } from "radix-ui"
 import { cn } from "./cn"
 import { Popover, PopoverContent } from "./popover"
 
@@ -10,7 +10,9 @@ import { Popover, PopoverContent } from "./popover"
  * second follows the chip; with `tapOpens` (a task's pill: Simon, Nov 25, a tap opens its thread at once) a tap follows
  * it and a long press previews. Escape or a click elsewhere closes it. Focus stays on the chip, which names the preview
  * as its description while it's open. `content` is drawn only while it's open, so whatever it fetches is asked on the
- * first hover. It moves as the popover does, and not at all for reduced motion.
+ * first hover. It moves as the popover does, and not at all for reduced motion. The popover itself mounts the first
+ * time it opens, and stays after: a page of chips, or a pointer sweeping across them, draws none until one is used
+ * (AUI-903, PF-105: a popover on every chip drew each chip twice).
  */
 
 const OPEN_MS = 350
@@ -33,31 +35,30 @@ function HoverPreview({
   children: React.ReactElement
 }) {
   const [open, setOpen] = React.useState(false)
+  const [armed, setArmed] = React.useState(false)
+  const arm = () => setArmed(true)
+  const chip = React.useRef<HTMLElement>(null)
   const timer = React.useRef<ReturnType<typeof setTimeout>>(undefined)
   const press = React.useRef<ReturnType<typeof setTimeout>>(undefined)
   // The last press: a touch's, whether the preview was open then, and whether it was held long enough to preview.
   const pointer = React.useRef({ touch: false, wasOpen: false, held: false })
   const id = React.useId()
   React.useEffect(() => () => (clearTimeout(timer.current), clearTimeout(press.current)), [])
+  // Opening mounts the popover (arm): a pointer that crosses the chip before the wait is up mounts nothing.
   const later = (next: boolean, ms: number) => {
     clearTimeout(timer.current)
-    timer.current = setTimeout(() => setOpen(next), ms)
+    timer.current = setTimeout(() => (next && arm(), setOpen(next)), ms)
   }
   const show = () => {
     clearTimeout(timer.current)
+    arm()
     setOpen(true)
   }
   const mouse = (e: React.PointerEvent) => e.pointerType === "mouse"
   return (
-    <Popover
-      open={open}
-      onOpenChange={(o) => {
-        clearTimeout(timer.current)
-        setOpen(o)
-      }}
-    >
-      <PopoverPrimitive.Anchor
-        asChild
+    <>
+      <Slot.Root
+        ref={chip}
         aria-describedby={open ? id : undefined}
         // A long press is the preview's, not the browser's link menu.
         style={tapOpens ? { WebkitTouchCallout: "none" } : undefined}
@@ -91,23 +92,34 @@ function HoverPreview({
         }}
       >
         {children}
-      </PopoverPrimitive.Anchor>
-      <PopoverContent
-        id={id}
-        role="tooltip"
-        aria-label={label}
-        side="bottom"
-        onOpenAutoFocus={(e) => e.preventDefault()}
-        onCloseAutoFocus={(e) => e.preventDefault()}
-        onPointerEnter={(e) => mouse(e) && clearTimeout(timer.current)}
-        onPointerLeave={(e) => mouse(e) && later(false, CLOSE_MS)}
-        // React carries a click through the portal to the chip's parents; it stays in the preview.
-        onClick={(e) => e.stopPropagation()}
-        className="w-80 p-3 text-13/5"
-      >
-        {content}
-      </PopoverContent>
-    </Popover>
+      </Slot.Root>
+      {armed && (
+        <Popover
+          open={open}
+          onOpenChange={(o) => {
+            clearTimeout(timer.current)
+            setOpen(o)
+          }}
+        >
+          <PopoverPrimitive.Anchor virtualRef={chip} />
+          <PopoverContent
+            id={id}
+            role="tooltip"
+            aria-label={label}
+            side="bottom"
+            onOpenAutoFocus={(e) => e.preventDefault()}
+            onCloseAutoFocus={(e) => e.preventDefault()}
+            onPointerEnter={(e) => mouse(e) && clearTimeout(timer.current)}
+            onPointerLeave={(e) => mouse(e) && later(false, CLOSE_MS)}
+            // React carries a click through the portal to the chip's parents; it stays in the preview.
+            onClick={(e) => e.stopPropagation()}
+            className="w-80 p-3 text-13/5"
+          >
+            {content}
+          </PopoverContent>
+        </Popover>
+      )}
+    </>
   )
 }
 

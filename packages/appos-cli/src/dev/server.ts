@@ -1,9 +1,9 @@
-// A copy of assistant-ui/board packages/cli/src/dev/server.ts at 78fa00dd358778dc316576500eb86c4738432211: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/dev/server.ts at 35f75cbadf40104921cd634b677c10c83e3beeff: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * `board dev-server`: a board on this machine. It is the board app's own engine and HTTP handler (apps/board, loaded
  * as `board-app/node`), served on loopback, in memory or in a SQLite file. Only the caller differs from the cloud:
  * `Authorization: Bearer dev:<member id>` names the person, where the cloud verifies a sign-in. The first caller is
- * the board's owner; later ones join as members and wait for the owner's approval, as in the app.
+ * the board's owner; every later one is an editor at once (who is on a board is appOS's, and a dev board has no appOS).
  *
  * Beside the board, its owner's workspace with their Inbox (apps/board/src/actor/workspace.ts, inbox.ts) at
  * `<url>/inbox`: in the cloud each person's workspace is an actor of its own; here the board's owner has one, and anyone

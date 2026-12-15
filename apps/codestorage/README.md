@@ -1,0 +1,69 @@
+# CodeStorage
+
+`apps/codestorage` (did:web:appos.assistant-ui.workers.dev:apps:codestorage,
+DID document `workers/dashboard/public/apps/codestorage/did.json`) is git in appOS: each file
+is one repository, and the file's LiveWorker (`appos.actors.Repo`,
+`apps/codestorage/backend/`) is its git server. The repository is a bare git
+repo whose files (refs, objects, packs) live in the LiveWorker's own SQLite
+in 1 MB parts (`backend/sqlfs.ts`), written through isomorphic-git
+(`src/git.ts`).
+
+- **Git from anywhere:** once the file's owner opens it to the web
+  (`appos.openWeb`, appOS's own prompt),
+  stock git reaches `fetch()` at the file's address plus `.git`:
+  `git clone https://appos.assistant-ui.workers.dev/simon/new-repository.git`
+  (folders and spaces percent-encoded: `…/simon/My%20Work/Engine%20room.git`;
+  the Clone page adds a folder name to `git clone` when the name has spaces).
+  Rename or move the file and the URL changes: `git remote set-url origin <new>`.
+  Files on other hosts have no address, so no clone URL yet: Download bundle.
+  Fetch and clone speak protocol v2 (git 2.26+, or `-c protocol.version=2`);
+  push is receive-pack, its pack stored as it came, refs moved by
+  compare-and-swap in one transaction (`backend/smart-http.ts`). Bodies
+  are read with a cap, gunzipped as they stream (`backend/body.ts`): a push
+  up to 99 MB, its pack streamed into storage as it comes (past it, refused
+  in git's words), a fetch's
+  negotiation and the app's own calls up to 8 MB, an upload part 1 MB; past
+  it, 413, so a small gzip bomb stops at the cap. A pushed file may be up to
+  100 MB: past 16 MB it's hashed as it inflates, never held whole, and clones
+  get it as it's stored; the app doesn't show it.
+- **Members, signed in:** a repository nobody opened to the web clones for
+  its members through appOS's own sign-in. Once per machine,
+  `node scripts/appos.mjs git-setup` (or `appos git-setup`) points git at
+  `appos git-credential`; the first clone of each file opens appOS to allow
+  git there, and the helper keeps and refreshes that file's token.
+  The token is the file's: the person's role, capped
+  on every request, listed and revoked in the Share sheet.
+- **Auth:** git access tokens each member makes in the app (Clone → Git
+  access tokens), per repository, stored hashed and shown once, given as the
+  HTTP password (any user name). Owners and editors push; viewers fetch (a
+  viewer's push gets git's "remote error: You can fetch from this repository,
+  not push to it."). A token stops when revoked or when its person loses
+  access to the file. No token, a wrong one, or no access: the same 401 with
+  a Basic challenge as an address that names nothing. A CLI signed in by
+  device login uses git at the file's CLI URL with its app token
+  (`http.extraHeader`). The app's own calls (`/api/…`) are on the signed-in
+  path only.
+- **The app** reads and writes the server's repository (`src/server.ts`), laid
+  out like a code host's repository pages. Code: the home page with the
+  branch picker, the latest commit, each file and folder with the commit that
+  last changed it, the README rendered under them (`src/markdown.ts`, HTML
+  through an allowlist), and About (description, languages by bytes,
+  contributors); folders with breadcrumbs; files with line numbers,
+  highlighting, Raw, Copy and their history; edits, uploads and deletes
+  collected as changes, one commit. Commits by day, with diffs. Branches.
+  Insights: commits over time, contributors, languages (`src/insights.tsx`).
+  Clone (the URL with Copy, Make clonable, tokens), Repositories. The read
+  queries behind these (each row's last commit, a path's history, activity,
+  languages) are in `src/git.ts` and run on the server. Uploads past the 1 MB a request
+  through appOS carries go up in parts. A file from v1 keeps its repository
+  on this device (IndexedDB, `src/store.ts`) and moves to the server the first
+  time it is opened (after that, Move to server): a new file on the server takes
+  in its history (a bundle, uploaded in parts), name and draft, reads it back
+  (`src/move.ts`), and only then the old file empties; a move that fails keeps
+  it here and reports `move-to-server-failed` with only the step that failed
+  (`send`, `read-back`, `mismatch-branch-count`, `mismatch-commit`,
+  `mismatch-default-branch`, `finish`). The v1 path goes Jan 12, 2027.
+- Install: `https://appos.assistant-ui.workers.dev/?install=/apps/codestorage/codestorage.swbn`.
+  Release: `pnpm app publish codestorage` signs the next build with
+  `~/.config/appos/keys/appos-codestorage.pem` (nomOS secret `APPOS_CODESTORAGE_KEY`)
+  and uploads it to the App Store.

@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/presence.ts at 78fa00dd358778dc316576500eb86c4738432211: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/presence.ts at 35f75cbadf40104921cd634b677c10c83e3beeff: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * An agent's presence (AUI-447; the owner, Nov 27: "the agents when disconnecting should disappear", "how to allow
  * graceful disconnect"). Connected is its `board stream` open (the plugin's monitor, for the session's whole life);
@@ -18,11 +18,11 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { attached, type Attached } from "./boards.ts";
 import { Refused, type Identity } from "./client.ts";
-import { configDir, dropSessionState, readJson, saveSessionState, sessionState, writeJson, type SessionState } from "./config.ts";
+import { configDir, dropSessionState, sessionState, updateSessionState, type SessionState } from "./config.ts";
 import { inboxClient, type InboxClient } from "./inbox.ts";
-import { dropJoined } from "./join.ts";
+import { dropJoined, renameNamed } from "./join.ts";
 
-export type GoodbyeReason = "exit" | "leave";
+type GoodbyeReason = "exit" | "leave";
 
 /** How long a goodbye waits for a board that doesn't answer: a harness's end never hangs on one. */
 const GOODBYE_MS = 2_000;
@@ -64,7 +64,7 @@ export async function leave(session: string | undefined, identity: Identity): Pr
   // Quiet first, so no beat of a hook or the stream after the goodbye brings it back; one already on its way lands first.
   const state = session ? sessionState(session) : undefined;
   if (session && state) {
-    saveSessionState(session, { ...state, leftAt: Date.now() });
+    updateSessionState(session, (now) => ({ ...(now ?? state), leftAt: Date.now() }));
     await new Promise((r) => setTimeout(r, SETTLE_MS));
   }
   // It leaves the board (AUI-489): dormant again, its resumes too, until it joins again (board connect).
@@ -80,7 +80,7 @@ export async function leave(session: string | undefined, identity: Identity): Pr
  * harness-launcher runs still answers in its session there.
  */
 export async function lapse(session: string, state: SessionState): Promise<void> {
-  saveSessionState(session, { ...state, leftAt: Date.now() });
+  updateSessionState(session, (now) => ({ ...(now ?? state), leftAt: Date.now() }));
   dropJoined(session);
   await goodbye({ agent: state.agent, session }, "leave", undefined, null);
 }
@@ -112,9 +112,6 @@ export async function goodbyeLaunch(launch: string): Promise<string[]> {
   return said;
 }
 
-/** Named agents' names given with `board rename` (named.json, hooks.ts namedByEnv), so their next sessions keep them. */
-type NamedFile = Record<string, { id: string; name: string; bosun?: true }>;
-
 /**
  * `board rename '<name>'`: the identity's agent is called `name` on every attached board (`agent.update`), and its
  * sessions from now on: a session agent's state, a named agent's entry in named.json (every one of its id, or one of
@@ -136,14 +133,8 @@ export async function rename(session: string | undefined, identity: Identity, na
     }
   }
   const state = session ? sessionState(session) : undefined;
-  if (session && state) saveSessionState(session, { ...state, name });
-  if (state?.kind === "named" || (!state && process.env.BOARD_AGENT === agent)) {
-    const file = join(configDir(), "named.json");
-    const all = readJson<NamedFile>(file, {});
-    const mine = Object.keys(all).filter((k) => all[k]!.id === agent);
-    for (const k of mine) all[k] = { ...all[k]!, name };
-    if (!mine.length) all[`agent:${agent}`] = { id: agent, name };
-    writeJson(file, all);
-  }
+  if (session && state) updateSessionState(session, (now) => ({ ...(now ?? state), name }));
+  // A named agent's name is kept in named.json (join.ts), so its next sessions keep it.
+  if (state?.kind === "named" || (!state && process.env.BOARD_AGENT === agent)) renameNamed(agent, name);
   return { agent, boards: took, refused };
 }

@@ -1,6 +1,6 @@
 /**
- * How the CLI reaches a file of any app (docs/appos-cli.md, "What moves, what stays the app's"): `GET <file>/agent`.
- *   - `mcp`: the platform answers for a build that declares `appos.mcp` (docs/backend.md, "MCP"): the file's MCP
+ * How the CLI reaches a file of any app: `GET <file>/agent`.
+ *   - `mcp`: the platform answers for a build that declares `appos.mcp` (workers/cloud/runtime.ts): the file's MCP
  *     server, which this CLI calls at `<file>/mcp` with its sign-in (the file's CLI URL, which its app token covers).
  *   - `cli`: the app answers itself: its commands at `cli` (a URL relative to the file's, or one on its origin), run as
  *     `command`. The Board's (its Board module, cli.ts).
@@ -8,13 +8,13 @@
  */
 import { BOARD_APP, addressOf } from "./address.ts";
 import { Usage } from "./args.ts";
-import { SignedOut, bearer, deviceToken, forgetToken } from "./auth.ts";
+import { SignedOut, bearer, deviceHeaders, forgetToken } from "./auth.ts";
 import { configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
 import { join } from "node:path";
 
 export type Surface =
   | { surface: "mcp"; mcp: string }
-  | { surface: "cli"; cli: string; command?: string; hooks: string[]; contract?: number };
+  | { surface: "cli"; cli: string; command?: string };
 
 /** A file attached here that isn't a board: its CLI URL, its app, the command it runs as and how. */
 export type FileEntry = {
@@ -24,8 +24,6 @@ export type FileEntry = {
   surface: Surface["surface"];
   /** Where its MCP server or its commands are. */
   endpoint: string;
-  /** Every session follows it, or only after `appos connect <command>` (docs/appos-cli.md, "Always or on demand"). */
-  follow: "always" | "on-demand";
   attachedAt: number;
 };
 
@@ -33,10 +31,10 @@ const filesFile = () => join(configDir(), "files.json");
 export const files = (): Record<string, FileEntry> => readJson<{ files?: Record<string, FileEntry> }>(filesFile(), {}).files ?? {};
 export const saveFiles = (all: Record<string, FileEntry>) => writeJson(filesFile(), { files: all });
 
-export const NOTHING_THERE = "No file at that address you can open.";
+const NOTHING_THERE = "No file at that address you can open.";
 
 /** A file's app and CLI URL, from its CLI URL, the page's URL appOS opened it at, or its address (looked up as you). */
-export async function lookupFile(raw: string, fetcher: typeof fetch = fetch): Promise<{ url: string; app: string; id: string }> {
+export async function lookupFile(raw: string): Promise<{ url: string; app: string; id: string }> {
   let url: URL;
   try {
     url = new URL(raw);
@@ -61,8 +59,9 @@ export async function lookupFile(raw: string, fetcher: typeof fetch = fetch): Pr
   }
   const path = addressOf(url);
   if (!path) throw new Usage(NOTHING_THERE);
-  const response = await fetcher(`${host}/api/cloud/cli/path?p=${encodeURIComponent(path)}`, {
-    headers: { authorization: `Bearer ${await deviceToken(host, fetcher)}`, accept: "application/json" },
+  const to = `${host}/api/cloud/cli/path?p=${encodeURIComponent(path)}`;
+  const response = await fetch(to, {
+    headers: { ...(await deviceHeaders(host, "GET", to)), accept: "application/json" },
   });
   if (response.status === 401) throw new SignedOut(host, `${host} refused your sign-in. Run: appos login ${host}`);
   if (response.status === 404) throw new Usage(NOTHING_THERE);
@@ -91,30 +90,56 @@ function endpointOf(raw: unknown, file: string, fallback: string): string | unde
  * The MCP server is called at the file's CLI URL (`<file>/mcp`), whatever address the answer names it by: that is the
  * path this CLI's sign-in covers.
  */
-export async function surfaceOf(file: string, fetcher: typeof fetch = fetch, retried = false): Promise<Surface | undefined> {
+export async function surfaceOf(file: string, retried = false): Promise<Surface | undefined> {
   const entry: BoardEntry = { url: file, name: "" };
-  const response = await fetcher(`${file.replace(/\/+$/, "")}/agent`, { headers: { authorization: `Bearer ${await bearer(entry, fetcher)}`, accept: "application/json" } });
+  const response = await fetch(`${file.replace(/\/+$/, "")}/agent`, { headers: { authorization: `Bearer ${await bearer(entry)}`, accept: "application/json" } });
   if (response.status === 401 && !retried) {
     forgetToken(entry);
-    return surfaceOf(file, fetcher, true);
+    return surfaceOf(file, true);
   }
   if (response.status === 404) return undefined;
   if (!response.ok) throw new Error(`${new URL(file).origin} didn't say how to reach this file (${response.status}).`);
-  const body = (await response.json().catch(() => null)) as { surface?: unknown; mcp?: unknown; cli?: unknown; command?: unknown; hooks?: unknown; contract?: unknown } | null;
+  const body = (await response.json().catch(() => null)) as { surface?: unknown; mcp?: unknown; cli?: unknown; command?: unknown } | null;
   if (body?.surface === "mcp") return { surface: "mcp", mcp: `${file.replace(/\/+$/, "")}/mcp` };
   if (body?.surface === "cli") {
     const cli = endpointOf(body.cli, file, "cli");
     if (!cli) throw new Error(`This file names its commands somewhere other than its own origin: not taken.`);
     const command = typeof body.command === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(body.command) ? body.command : undefined;
-    const hooks = Array.isArray(body.hooks) ? body.hooks.filter((h): h is string => typeof h === "string").slice(0, 20) : [];
-    return { surface: "cli", cli, ...(command && { command }), hooks, ...(typeof body.contract === "number" && { contract: body.contract }) };
+    return { surface: "cli", cli, ...(command && { command }) };
   }
   return undefined;
 }
 
-/** The command a file of `app` runs as, by default: the last part of a did:web (`did:web:…:apps:harvest` → harvest). */
+/** The hosts whose apps are appOS's own: only theirs take a bare name (`harvest`), so no other app can take one of them. */
+const FIRST_PARTY = ["appos.assistant-ui.workers.dev", "assistant-ui.com"];
+
+/**
+ * The command a file of `app` runs as, by default. One of appOS's own apps (`did:web:<FIRST_PARTY>:apps:harvest`): the
+ * last part, `harvest`. Any other app's is qualified, so it never takes an own app's name: a Mint app's by its store
+ * (`…:mint:acme:harvest` → acme-harvest), another host's by its first label (`did:web:example.com:apps:draw` →
+ * example-draw). Undefined when that isn't a name; `--as` names it then.
+ */
 export function commandOf(app: string): string | undefined {
   if (!app.startsWith("did:web:")) return undefined;
-  const last = decodeURIComponent(app.split(":").at(-1) ?? "").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
-  return /^[a-z][a-z0-9-]{0,31}$/.test(last) ? last : undefined;
+  const part = (p: string | undefined) => {
+    try {
+      return decodeURIComponent(p ?? "").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
+    } catch {
+      return "";
+    }
+  };
+  const parts = app.slice("did:web:".length).split(":");
+  const host = (() => {
+    try {
+      return decodeURIComponent(parts[0] ?? "").toLowerCase();
+    } catch {
+      return "";
+    }
+  })();
+  const last = part(parts.at(-1));
+  let name: string;
+  if (FIRST_PARTY.includes(host) && parts.length === 3 && parts[1] === "apps") name = last;
+  else if (parts.length === 4 && parts[1] === "mint") name = `${part(parts[2])}-${last}`;
+  else name = `${part(host.split(".")[0])}-${last}`;
+  return /^[a-z][a-z0-9-]{0,31}$/.test(name) ? name : undefined;
 }

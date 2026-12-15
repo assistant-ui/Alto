@@ -1,0 +1,29 @@
+// appOS's own questions to a file's owner about that one file, one at a time (PermissionPrompts shows them): opening
+// it to the open web (src/lib/open-web.ts) and giving it more room for its files (src/lib/storage.ts). The app only
+// asks; the answer becomes a grant on the file's LiveWorker, never with the app.
+
+import { shownName } from "./shown-name";
+import { promptQueue } from "./prompt-queue";
+
+export interface OwnerPrompt {
+  id: number;
+  appName: string;
+  icon?: string;
+  appKey: string;
+  fileName: string;
+  /** More room: the bytes asked for, and what the file has now. Absent: opening it to the open web. */
+  storage?: { bytes: number; has: number };
+  answer: (allow: boolean) => void;
+}
+
+const prompts = promptQueue<OwnerPrompt>();
+export const currentOwnerPrompt = prompts.current;
+export const onOwnerPrompts = prompts.on;
+/** The prompt's answer; called by PermissionPrompts. Dismissed is a no. */
+export const answerOwnerPrompt = prompts.answer;
+
+/** Asks the owner and waits for their answer. */
+export async function askOwner(prompt: Omit<OwnerPrompt, "id" | "answer">): Promise<boolean> {
+  const [allow] = await prompts.ask({ ...prompt, appName: shownName(prompt.appName) });
+  return allow;
+}

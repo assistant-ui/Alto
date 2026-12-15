@@ -1,10 +1,10 @@
-// A copy of assistant-ui/board packages/cli/src/config.ts at 78fa00dd358778dc316576500eb86c4738432211: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/config.ts at 35f75cbadf40104921cd634b677c10c83e3beeff: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * What the client keeps on this machine, under `~/.config/board` (`BOARD_CONFIG_DIR` moves it); the appOS CLI's under
  * `~/.config/appos` (`APPOS_CONFIG_DIR`, edition.ts), which its first command copies from `~/.config/board`:
  * - `boards.json`: the boards attached here, prefix → actor URL (its CLI URL, by its id: a rename or a move of its file
  *   doesn't change it; never its address, address.ts). The client's own list; no board stores another's address.
- * - `positions.json`: how far each agent has read each board's events lane. The client owns its position.
+ * - `positions/`: how far each agent has read each board's events lane, a file each. The client owns its position.
  * - `opened.json`: which session's stream last started with what already waited on its agent on each board (stream.ts).
  * - `sessions/<session>.json`: which agent a harness session is (a session agent is itself; a named agent keeps its id).
  * - `joined/<session>.json`, `plugins/<session>.json`: a session that joined the board, and one whose SessionStart ran
@@ -15,14 +15,18 @@
  * - `update-check.json`, `update-news.json`, `update.lock`: when this CLI last checked its boards for a newer one, what
  *   the background update left to say, and the lock that keeps it to one at a time (self-update.ts).
  * - `devices.json`, `nonces/`, `delivered/`, `signed-files.json`: the devices paired here before AUI-738 (only whether
- *   the check is on: the keys are harnessd's), the signatures seen (a file each), what each agent was handed as it
+ *   the check is on: the keys are harness-launcher's), the signatures seen (a file each), what each agent was handed as it
  *   came, and the hashes signed messages gave their files (trust.ts, AUI-465).
  * - `coding-agent.json`: the coding agent last picked in `board agent`'s picker, its default next time (AUI-488).
+ * - `cwd-sessions.json` (below), `inbox.json` (inbox.ts), `named.json` (join.ts), `posted/` (trust.ts), `streams/`
+ *   (listening.ts) and `replay/` (replay.ts): each described where it is read.
+ * The appOS CLI keeps its own beside these: `files.json`, `files/` and `setup.json` (its surface.ts, setup.ts).
  */
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { appos } from "./edition.ts";
+import type { HookFields } from "./hooks.ts";
 import type { Harness } from "./protocol.ts";
 
 export const configDir = () =>
@@ -54,16 +58,49 @@ export type BoardEntry = {
 };
 type BoardsFile = { boards: Record<string, BoardEntry> };
 
+const safe = (id: string) => id.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 120);
+
 const boardsFile = () => join(configDir(), "boards.json");
 export const boards = (): Record<string, BoardEntry> => readJson<BoardsFile>(boardsFile(), { boards: {} }).boards ?? {};
 export const saveBoards = (all: Record<string, BoardEntry>) => writeJson(boardsFile(), { boards: all });
 
-const positionsFile = () => join(configDir(), "positions.json");
-export const position = (prefix: string, agent: string): number | undefined => readJson<Record<string, number>>(positionsFile(), {})[`${prefix}:${agent}`];
+/**
+ * `positions/<board>:<agent>.json`: one small file per board and agent, so the streams of several sessions (each its own
+ * process) never write back each other's older value, and a session long gone is pruned with its marks (join.ts).
+ * A `positions.json` from before is split into them once.
+ */
+const positionsDir = () => join(configDir(), "positions");
+const positionFile = (prefix: string, agent: string) => join(positionsDir(), `${safe(`${prefix}:${agent}`)}.json`);
+function splitPositions(): void {
+  const old = join(configDir(), "positions.json");
+  if (!existsSync(old)) return;
+  for (const [key, seq] of Object.entries(readJson<Record<string, number>>(old, {}))) {
+    const file = join(positionsDir(), `${safe(key)}.json`);
+    if (typeof seq === "number" && !existsSync(file)) writeJson(file, seq);
+  }
+  rmSync(old, { force: true });
+}
+export function position(prefix: string, agent: string): number | undefined {
+  splitPositions();
+  const seq = readJson<unknown>(positionFile(prefix, agent), undefined);
+  return typeof seq === "number" ? seq : undefined;
+}
 export function savePosition(prefix: string, agent: string, seq: number): void {
-  const all = readJson<Record<string, number>>(positionsFile(), {});
-  all[`${prefix}:${agent}`] = seq;
-  writeJson(positionsFile(), all);
+  splitPositions();
+  writeJson(positionFile(prefix, agent), seq);
+}
+
+/**
+ * A prefix detached: where each agent read its lane to, and which sessions started with what waited there, are forgotten,
+ * so a board attached later under the same prefix starts at its own head, never at the old board's seq.
+ */
+export function forgetPositions(prefix: string): void {
+  splitPositions();
+  const start = safe(`${prefix}:`);
+  for (const file of existsSync(positionsDir()) ? readdirSync(positionsDir()) : []) if (file.startsWith(start)) rmSync(join(positionsDir(), file), { force: true });
+  const opened = readJson<Record<string, string[]>>(openedFile(), {});
+  const kept = Object.fromEntries(Object.entries(opened).filter(([key]) => !key.startsWith(`${prefix}:`)));
+  if (Object.keys(kept).length !== Object.keys(opened).length) writeJson(openedFile(), kept);
 }
 
 /** `opened.json`: per board and agent, the latest harness sessions whose stream started with what waited on it (stream.ts `open`). */
@@ -77,17 +114,60 @@ export function saveOpenedIn(prefix: string, agent: string, session: string): vo
   writeJson(openedFile(), all);
 }
 
-export type SessionIdentity = { agent: string; name: string; kind: "session" | "named"; harness: Harness; bosun?: true };
+type SessionIdentity = { agent: string; name: string; kind: "session" | "named"; harness: Harness; bosun?: true };
 /**
  * `icon`, `color`: the look its first registration picked (names.ts), the same on every board. `launch`: the `board
  * agent` that started its harness (BOARD_LAUNCH), which says its goodbye once the harness exits. `leftAt`: it said
  * goodbye (`board leave`): its hooks and its stream are quiet until it registers again.
  */
-export type SessionState = SessionIdentity & { lastBeatAt?: number; waiting?: boolean; icon?: string; color?: string; launch?: string; leftAt?: number };
-const safe = (id: string) => id.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 120);
+export type SessionState = SessionIdentity & { lastBeatAt?: number; waiting?: boolean; icon?: string; color?: string; launch?: string; leftAt?: number } & HookFields;
 const sessionFile = (session: string) => join(configDir(), "sessions", `${safe(session)}.json`);
 export const sessionState = (session: string): SessionState | undefined => readJson<SessionState | undefined>(sessionFile(session), undefined);
-export const saveSessionState = (session: string, state: SessionState) => writeJson(sessionFile(session), state);
+
+/**
+ * Changes a session's state as it is on disk now, under its lock: the hooks of one session run at once (parallel tool
+ * calls, sub-agents starting side by side), and a read, change, write without one loses the other's write. `change`
+ * answers the new state (undefined: leave it as it is) and must not wait on anything. Answers the state as written.
+ */
+export function updateSessionState(session: string, change: (now: SessionState | undefined) => SessionState | undefined): SessionState | undefined {
+  const file = sessionFile(session);
+  return withLock(file, () => {
+    const next = change(sessionState(session));
+    if (next) writeJson(file, next);
+    return next ?? sessionState(session);
+  });
+}
+
+/** How long a lock may be held before it counts as left by a process that died holding it. */
+const LOCK_STALE_MS = 5_000;
+/** How long to wait for a lock before going on without it: a hook never hangs its session on one. */
+const LOCK_WAIT_MS = 2_000;
+const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/** Runs `fn` holding `<file>.lock` (a folder: making one is atomic), one process at a time. */
+function withLock<T>(file: string, fn: () => T): T {
+  const lock = `${file}.lock`;
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const until = Date.now() + LOCK_WAIT_MS;
+  let held = false;
+  while (!held && Date.now() < until) {
+    try {
+      mkdirSync(lock);
+      held = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") break;
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) rmSync(lock, { recursive: true, force: true });
+      } catch {}
+      if (!held) pause(5);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    if (held) rmSync(lock, { recursive: true, force: true });
+  }
+}
 export const dropSessionState = (session: string) => rmSync(sessionFile(session), { force: true });
 
 /**

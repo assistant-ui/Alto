@@ -1,0 +1,5 @@
+{
+  "name": "code",
+  "packages": ["git", "nodejs", "npm"],
+  "contact": "contact@assistant-ui.com"
+}

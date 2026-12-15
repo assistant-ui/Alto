@@ -1,11 +1,10 @@
 #!/bin/sh
-# A push to main is refused when test.yml's check-exports step would fail on the pushed commit: a published package's
-# exported names differ from its public-exports.json (scripts/check-exports.mjs, on that commit's own files). A name
-# waiting on Simon is listed under pending there, and passes. Pushes to other branches pass as they are.
-#
-#   sh scripts/pre-push.sh install   writes the git hook that runs this, from the pushing checkout (pnpm install does it)
-#
-# Git runs the hook with the pushed refs on stdin: "<local ref> <local sha> <remote ref> <remote sha>" per line.
+# Refuses a push to main whose published exports differ from public-exports.json (scripts/check-exports.mjs), or whose
+# appOS CLI has an edited copy of the Board CLI (packages/appos-cli/scripts/sync-board.mjs --verify). No typecheck
+# (Simon, Dec 12): a build error is caught when the release builds.
+# A push to appOS's main that passes tells this Mac's deploy runner (infra/deploy-runner) its commit, so it deploys it
+# the moment GitHub has it; never waited on, and a runner that isn't there changes nothing.
+#   sh scripts/pre-push.sh install   writes the git hook (pnpm install runs it)
 set -u
 
 if [ "${1-}" = install ]; then
@@ -16,27 +15,39 @@ if [ "${1-}" = install ]; then
     echo "pre-push: $hook is someone else's; appOS's check isn't installed (run sh scripts/pre-push.sh from it)" >&2
     exit 0
   fi
-  cat > "$hook" <<'EOF'
+  cat > "$hook" <<'HOOK'
 #!/bin/sh
-# appOS's pre-push check, from the pushing checkout's own scripts/pre-push.sh (written by pnpm install).
 s="$(git rev-parse --show-toplevel)/scripts/pre-push.sh"
 [ -f "$s" ] || exit 0
 exec sh "$s" "$@"
-EOF
+HOOK
   chmod +x "$hook"
   exit 0
 fi
 
 cd "$(git rev-parse --show-toplevel)" || exit 1
 status=0
+# stdin: "<local ref> <local sha> <remote ref> <remote sha>" per pushed ref
 while read -r _ local_sha remote_ref _; do
   [ "$remote_ref" = refs/heads/main ] || continue
-  case $local_sha in *[!0]*) ;; *) continue ;; esac
+  case $local_sha in *[!0]*) ;; *) continue ;; esac # a deletion
   if [ ! -d node_modules/vite ]; then
     echo "pre-push: no node_modules here, so main's checks can't run: pnpm install first." >&2
     exit 1
   fi
-  node scripts/check-exports.mjs "$local_sha" || status=1
+  # The checks run side by side.
+  node scripts/check-exports.mjs "$local_sha" &
+  exports=$!
+  node packages/appos-cli/scripts/sync-board.mjs --verify "$local_sha" &
+  board=$!
+  wait "$exports" || status=1
+  wait "$board" || status=1
+  main_sha=$local_sha
 done
 [ "$status" = 0 ] || echo "pre-push: refused, a check above failed. Fix it and push again." >&2
+if [ "$status" = 0 ] && [ -n "${main_sha-}" ]; then
+  case ${2-} in
+  *assistant-ui/appOS | *assistant-ui/appOS.git) (curl -s -m 2 -H "x-appos-prepush: 1" --data "$main_sha" http://127.0.0.1:47870/prepush </dev/null >/dev/null 2>&1 &) ;;
+  esac
+fi
 exit "$status"

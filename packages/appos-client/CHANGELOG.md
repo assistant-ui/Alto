@@ -1,0 +1,359 @@
+# @assistant-ui/appos
+
+## Unreleased
+
+- `appos.signInRedirect(url)` (experimental): sign in without a popup. When appOS's auth proxy says the browser blocked
+  the sign-in window (`blocked`, new), the app's tap takes the whole tab to its sign-in page once the person says yes
+  to appOS's question naming that page's origin, with `return` added for the way back to the same file; the app opens again there and finishes from a frame of that site (examples/sign-in).
+- `appos.onLiveFileRemoved`: the shell keeps the removed files' ids until the callback's promise resolves, so a launch
+  closed before its deletes ran (or a callback that rejects) gets the same ids again next launch. Up to 5000 wait, not 200.
+- `appos.files.delete(key, { expect })` (the Files app only): `expect` is what the caller showed the person, `"trash"`,
+  `"delete"` or `"remove"`. When the shell would now do something else (the file's app was installed in another tab
+  while the menu was open, say), it does nothing and rejects with CloudError `"changed"`, whose `details.kind` is what
+  it would do now. Without `expect`, nothing changes.
+- OS roles: one app per person does a job for every other app, picked in appOS Settings under Roles and nowhere
+  else. The first is `ai-gateway`, which serves every app's AI calls. An app declares the roles it can fill in its
+  manifest (`"appos": { "roles": ["ai-gateway"] }`); as shipped, appOS offers only the apps it lists for a role by DID, and
+  any other with developer mode on. The holder's home file gets the host's calls with `env.appos.caller().serving`,
+  `{ role, app }`, naming the app that called. Nothing changes for apps that call AI: `appos.LanguageModel` and the AI
+  SDK in an app's server keep working, served by the person's AI gateway app when they picked one, else by appOS's
+  own. A gateway app's missing setup fails a call with `not-configured`.
+
+## 0.0.32
+
+- `appos()` and `withAppOS` read the app's built server (`appos.server`) for `appos.apis` too: a model call there (the
+  AI SDK's gateway provider, model strings) adds `"ai"`, so a server's AI isn't refused after its next build. A
+  manifest whose `appos.server` module the build doesn't have gets `"ai"`.
+
+## 0.0.31
+
+- `appos()` and `withAppOS` see `appos.files.delete()` as the `"files"` API too: the calls they look for are now every
+  call of `appos.files`, kept in step with it. They look only for calls on `appos.files`, so an app's own `files`
+  object (an IndexedDB store, a Map) no longer counts.
+- An app's server's model calls are refused with code `"not-declared"` when its build's manifest lists `appos.apis`
+  without `"ai"`, before any grant is read.
+
+## 0.0.30
+
+- An app's manifest lists the appOS APIs it may use in `appos.apis`: `"ai"`, `"microphone"`, `"files"` and
+  `"install"`. It is a ceiling, not a grant. In a manifest that has the field, a call to an API it doesn't list fails
+  at once with code `"not-declared"`, naming the entry to add, and appOS asks nothing: `appos.LanguageModel` and
+  `aiCall` without `"ai"`, `appos.voice` without `"microphone"`, `appos.files`, `newLiveFile`, `openLiveFile` and
+  `shareFile` without `"files"`, `appos.install` without `"install"`; `appos.permissions.query()` and `request()` of
+  `"ai"` or `"microphone"` reject the same way. `"files"` and `"install"` are declared, with no prompt; `"ai"` and
+  `"microphone"` are still asked the first time a feature needs them. A manifest without `appos.apis` keeps every API,
+  as before. What `appos.network`, `appos.actors`, `appos.server`, `appos.connections`, `appos.storage`,
+  `appos.openWeb`, `appos.mcp` and `appos.permissions` declare stays theirs.
+- `appos()` (Vite) and `withAppOS` (Next.js) fill the built manifest's `appos.apis` with the APIs the app's code
+  calls, keep what it lists, and say what they added. A manifest without the field gets one.
+
+## 0.0.29
+
+- `appos.liveWorkers.revoke(id, user)` takes the person's role away again, as before 0.0.28, from the app's page or
+  its server: removing access is the app's to do. 0.0.28 opened the Share sheet instead, which an app's server, with
+  no one to click, could not use. Adding someone, changing a role and making links stay the Share sheet's.
+
+## 0.0.28
+
+- Who a file is shared with is the person's choice in appOS's Share sheet, never an app's call.
+  `appos.liveWorkers.revoke(id, user)` opens the Share sheet for the file, where its owner takes the role away, and
+  resolves once it shows. An app's own calls to a LiveWorker's `_members`, `_links`, `_invite` or `_join` are refused
+  (403 `shell-only`); the first three open the Share sheet instead.
+- A share link is joined in appOS, once the person says yes to it, before the app opens. `liveWorkers.launched()`
+  still answers the link's LiveWorker, joined.
+
+## 0.0.27
+
+- An app's server (its route handlers, `appos.server`) runs only in the appOS cloud inside appOS. Signed out, its
+  routes answer 401 `{ "error": "sign-in-required" }` and appOS shows "Sign in to use this app" in the app's pane;
+  with the cloud unreachable (or none in that appOS) they answer 503 `{ "error": "cloud-unavailable" }`. The page
+  loads `/_appos/server.js` only with no appOS shell: in a tab of its own, or embedded in a site with appos-host.
+
+## 0.0.26
+
+- A Next.js app's route handlers no longer run in the page when the appOS cloud can't be reached: the request answers
+  503 `{ "error": "cloud-unavailable" }`, and the page doesn't load `/_appos/server.js`. Signed out, outside appOS
+  and in a site's embed, the page still runs it.
+
+## 0.0.25
+
+- `appos.openSettings()` opens Settings only from the person's click or key press in the app, within a few seconds of
+  it. A call without one (on load, from a timer, after an error the app wasn't asked about) rejects with code
+  `"needs-user-gesture"` and nothing opens. Call it from a button's handler, as after a `"not-configured"` error.
+
+## 0.0.24
+
+- `appos.launchData()` is deprecated: nothing makes file links (`#d=`) any more. It goes in the next release, with the
+  shell's opening of those links and of a bare `/a/<did>`.
+- The SDK's sheets name the app as appOS does, from its manifest (`short_name`, `name`), else its page's `<title>`.
+  `appos.setName()` is deprecated: drop the call (it still names the sheets while it stays).
+- `appos.share(id)` opens appOS's Share sheet for the file and resolves once it shows. It no
+  longer makes a link of its own or takes a role, and answers nothing: the person makes and copies links in the sheet.
+- `appos.openShare(id)` is deprecated: it is the same call as `appos.share(id)`, an alias for now.
+- `appos.LanguageModel`: `maxOutputTokens` on `create()` and `prompt()`, how much one model call may write (4,096
+  unless set, up to the model's most); `stopWhen` on a prompt, called after each step that called tools, which ends
+  the prompt when it returns true; `usage` counts `cacheReadTokens` and `cacheWriteTokens`. The shell now caches every
+  call's prompt (Anthropic's automatic prompt caching) unless the call places its own breakpoints, so a session's
+  later prompts read the conversation from the cache. A prompt with `stopWhen` has no 32-step limit: it ends its own
+  loop. A call the model refused rejects with code `"refused"`, after the shell's refusal fallback (on every Claude
+  model but Haiku) had its turn.
+- `LiveWorkerInfo.storage`: the room a file's blobs have, `{ bytes, blobs, most }`, as the cloud already sent it (null
+  on a host that keeps no blobs).
+- `liveWorkers.open(id)` joins the share link that launched the app on `id` first, so someone new to the file can open
+  it. Every `open()` of it shares that one join, and the link is spent only once the join succeeds or is refused.
+- `Capability` names `"local-network"`, which the shell already answers, so `appos.permissions.query("local-network")` compiles.
+- `appos.onSite()`: whether a site runs the page (appos-host's embed) rather than appOS.
+- `pack()` now leaves out dot files and most of `.vite`, so a project's `.env` no longer lands in a bundle. `pack()` and
+  `appos-pack` leave out dot files and folders (`.env`, `.well-known` and the like) and all of `.vite` but
+  `appos-startup.json`, as `appos pack` does, so a folder packs into the same bundle whichever command packed it.
+
+## 0.0.23
+
+- The optional peer dependency on `@ai-sdk/provider` is gone: only 0.0.22's removed `./ai-sdk` needed it, and npm
+  enforces an optional peer's range, so 0.0.22 beside `@ai-sdk/provider` 3 failed to install (ERESOLVE).
+
+## 0.0.22
+
+### Fixes
+
+- Importing the package on a server no longer throws: it reads `document.title` and `location.hash` only where they
+  exist (0.0.21's index.js threw "document is not defined" in Node, as in a Next.js client component's server pass).
+- `aiCall`'s stream ends with the signal's reason when the call is aborted.
+
+### Removed: exports no app uses (Simon's export cleanup, AUI-892)
+
+- `@assistant-ui/appos/ai-sdk` and `apposModel()` are gone: `appos.LanguageModel` is how an app calls a model.
+- `showSheet`, the deprecated `GithubInit` type (use `ConnectionInit`; 0.0.7's note said it was gone, it is now),
+  `LiveWorker.websocket()`, `appos.liveWorkers.grant()` (a share link gives a role; `revoke()` stays),
+  `LiveText.rev`, and `writeApp` from `./next` (the adapter still runs it).
+- Types that were exported from their modules but never reachable from the package: `DefaultManifest`, and the
+  LanguageModel helpers `Role`, `ContentType`, `ThinkingEffort`, `ExpectedIO`, `MessageContent`, `CreateMonitor`.
+
+## 0.0.21
+
+### The appos() Vite plugin writes no note again
+
+0.0.20's `node_modules/.appos/vite.json` is gone: the appos CLI finds a Vite app's build as the folder whose index.html
+is newest, which needs no note and works with every version of the plugin.
+
+## 0.0.20
+
+### The appos() Vite plugin names the app folder it wrote
+
+Each `vite build` with `appos()` writes `node_modules/.appos/vite.json`, `{ "app": "<folder>" }`, as a Next build writes
+`next.json`: the appos CLI finds the build from it, however the config loads the plugin.
+
+## 0.0.19
+
+### A Next build names the app folder it wrote
+
+Each `next build` with the adapter writes `node_modules/.appos/next.json`, `{ "app": "<folder>" }`, the app folder it
+wrote relative to the app's: the appos CLI reads it to find the build under any distDir, with or without `--no-build`,
+instead of loading next.config itself.
+
+## 0.0.18
+
+### A build only for appOS reads the app's tsconfig as Next does
+
+The include of the tsconfig a build only for appOS checks with is read with Next's own tsconfig parser, so a comment
+after a trailing comma no longer drops the app's include for Next's default. The docs say where the build goes as it
+is: `<distDir>/cache/appos/`, `.next/cache/appos/` by default.
+
+## 0.0.17
+
+### Pipeline the backend handle's first call
+
+`backend.fetch()` and `backend.connect()` now queue their first request onto the `MessagePort` in the same step that
+hands the port to appOS, without waiting a message round-trip for `appos:backend:reply` first.
+
+## 0.0.16
+
+### A build only for appOS checks its own types
+
+0.0.15's build only for appOS checked types with the app's include, so with the app's `.next/types` (stale, or from
+another build) and not its own. It now writes to `.next/cache/appos/` (the app's own `next build` empties everything in
+`.next/` but `cache/`, and every app ignores `.next/`), and checks types with `node_modules/.appos/tsconfig.json`,
+which now extends the app's tsconfig and includes what the app's includes, but for `.next/`'s types, and the build's own
+types. In 0.0.15 the build wrote to `node_modules/.appos/next/`, where the app's `node_modules` exclude kept its types out.
+
+## 0.0.15
+
+### A build only for appOS writes its own folder
+
+A `next build` with the adapter set through `NEXT_ADAPTER_PATH` (`appos pack`, a site building an app it embeds) now
+writes to `node_modules/.appos/next/` instead of the app's `.next/`, so it can run beside the app's own `next build`.
+It checks types with `node_modules/.appos/tsconfig.json`, which extends the app's tsconfig, so the app's tsconfig.json
+is left as it is. A build through `withAppOS` still writes `.next/appos/` next to the app's own build.
+
+## 0.0.14
+
+### `appos.delayShow()`: the app says when it's ready to show (AUI-876)
+
+appOS now shows an app's frame once its page has first painted, not at its load, so an app that builds itself in
+script no longer shows blank first. An app that paints before it looks ready (a skeleton, a page that waits on data)
+calls `appos.delayShow()` as it starts and the function it returns once it is ready: appOS shows the app once every
+hold is released, and after a few seconds at most. Outside appOS it does nothing.
+
+## 0.0.13
+
+### Pack startup assets together
+
+The Vite plugin puts the entry page, manifest, initial JavaScript and CSS first in a bundle. Once signed, a
+supporting sandbox can start the app without first downloading lazy views and backend code.
+
+## 0.0.12
+
+### The SDK talks only to the parent appOS checked (AUI-874)
+
+In appOS's sandbox the SDK now sends to, and hears from, only the parent the sandbox checked for the page, never
+whichever page frames it. Outside appOS's sandbox nothing changes.
+
+## 0.0.11
+
+### `appos.restart()`, and `"clipboard"` as a permission the app asks for (AUI-856)
+
+`Capability` gains `"clipboard"`: an app whose manifest declares `"clipboard-read"` (`appos.permissions`) asks when it
+needs to read, with `appos.permissions.request("clipboard")`. Its frame may read only from its next launch, so on
+`"granted"` it calls the new `appos.restart()`: appOS starts the app again in a fresh frame, on the page it was on. The
+promise never resolves; it rejects where nothing can restart the app, and outside appOS it reloads the page.
+
+## 0.0.10
+
+### `pack` keeps a build's own `node_modules` and TypeScript's standard library (AUI-856)
+
+`pack` (`@assistant-ui/appos/pack`, and so `appos()` for Vite and the Next.js adapter) now keeps `node_modules` folders
+below the top of a build's output, a library the app serves as files, and still leaves out a project folder's
+installs. It follows no symlink out of the folder, and it keeps TypeScript's `lib.*.d.ts` files, which an editor in the
+app reads, while leaving out other declarations.
+
+## 0.0.9
+
+### `"atproto"` is a connection: apps publish to the person's Atmosphere account (AUI-856)
+
+`Capability` gains `"atproto"`. An app declares `appos.connections.atproto { "scopes": ["repo:<collection>"] }`, asks with
+`appos.permissions.request("atproto")`, and publishes with `appos.connections.fetch("atproto", …)`: only creating,
+changing and deleting records of the declared collections in the person's own repo.
+
+## 0.0.8
+
+### `appos()` for Vite takes the app's server (AUI-844)
+
+`appos({ server: { main: "server.ts", routes: ["/api/chat"] } })`: `vite build` bundles `main` (a module whose default
+export is `{ fetch(request) }`) into `_appos/server.js`, declares it as the manifest's `appos.server`, and runs it from
+the page where appOS has no cloud for the app, as `withAppOS` does for a Next app's route handlers.
+
+## 0.0.7
+
+### `withAppOS` puts the Next.js adapter in next.config, and it needs no esbuild install (AUI-843)
+
+`import { withAppOS } from "@assistant-ui/appos/next"` and `export default withAppOS(nextConfig, { out, manifest })`:
+it sets `adapterPath`, so `next build` packs the app into `out` (relative to the app's folder, default `dist/app.wbn`),
+and `manifest: false` works as in `appos()` (the build fails when no page links a manifest). `next dev` is untouched,
+and a `NEXT_ADAPTER_PATH` in the environment still wins. `APPOS_OUT` is no longer how an app names its bundle: use
+`out`. The adapter now bundles with `esbuild-wasm`, a dependency with no install script, in place of the optional
+`esbuild` peer: a Next.js app drops `esbuild` from its devDependencies (and pnpm's `allowBuilds` entry for it).
+
+### `appos.connections`: accounts at other services, GitHub the first (AUI-800)
+
+`appos.connections` lists, adds, removes and fetches through a person's connections (`list()`, `add({ url, label })`,
+`remove(id)`, `fetch(id, url, init)`), declared in the manifest's `appos.connections`; the app never sees a token or a
+key. New types `Connection` and `ConnectionInit`. `appos.github` stays, now a connection; its `fetch` takes a
+`ConnectionInit` (`GithubInit` stays as a deprecated alias of it).
+
+### `appos-pack <dir> [--out <file>]`, a bin (AUI-843)
+
+The package now has a command for `pack()`, for an app built without Vite or Next.js: `appos-pack site --out
+dist/app.wbn` packs the folder (`--out` defaults to `dist/app.wbn` and must be outside it; `[hash]` works as in
+`pack()`) and prints what it packed, as `appos()` does. `--help` says the rest.
+
+## 0.0.6
+
+### Breaking: `@assistant-ui/appos` is the app side; the host side moves to `@assistant-ui/appos-host` (AUI-843)
+
+`@assistant-ui/appos` is now what an app imports: the SDK (`appos`, `appos.LanguageModel`, the backend handle,
+LiveWorkers, …, until now the unpublished `appos-client`), `./ai-sdk` (`apposModel`), and the build tools `./vite`,
+`./next` and `./pack`, unchanged. What a website that runs apps imports (`embedApp`, `loadBundle`, `aiGateway`, the
+types, `./react` with `<AppOSApp>`, `./server` with `aiResponse`, `aiErrorResponse`, `readErrorReports`) moves to
+`@assistant-ui/appos-host`, under the same names. No re-exports: a site imports
+`@assistant-ui/appos-host`, `@assistant-ui/appos-host/react` and `@assistant-ui/appos-host/server` in place of
+`@assistant-ui/appos`, `/react` and `/server`, and an app imports `@assistant-ui/appos` in place of `appos-client`.
+
+### `appos()` links the app's manifest, and writes one for an app without (AUI-843)
+
+appOS requires a web app manifest and finds it as the web does, by `index.html`'s `<link rel="manifest">`. When the
+page links none, `appos()` now adds the link: to `public/manifest.webmanifest` or `public/manifest.json`, or, for an app
+with neither, to a `manifest.webmanifest` it writes into the build and serves in `vite` dev, named for the page's
+`<title>`, else `package.json`'s `name` without its scope, starting at `/`. The page's own link always wins.
+`appos({ manifest: false })` adds nothing (a new option). The Next.js adapter likewise links `public/`'s manifest or
+the one it writes from every page that links none, and names the one it writes the same way (a `<title>` with `&amp;`
+now reads `&`, and a package name loses its scope).
+
+### Breaking: `vite build` and `next build` write only the bundle, `dist/app.wbn` (AUI-843)
+
+`appos()` now has Vite write the unpacked app into `node_modules/.appos/dist/` and packs it into `dist/app.wbn` (in
+`build.outDir`), so `dist/` holds only the bundle; a build empties `dist/` first, as Vite does. The default was
+`app.wbn` in the Vite root. `out` still names any other path. The Next.js adapter packs into `dist/app.wbn` too (was
+`app.wbn`); `APPOS_OUT` still names any other. `appos sign`, `pack` and `push` find a Vite build in
+`node_modules/.appos/dist/`.
+
+## 0.0.5
+
+### Breaking: `<AppOSApp>` moves to `@assistant-ui/appos/react` (AUI-825)
+
+`import { AppOSApp, type AppOSAppProps } from "@assistant-ui/appos/react"`. Everything else stays in
+`@assistant-ui/appos`, which now loads no React: a site that uses `embedApp` or `loadBundle` without React builds
+without installing it. In 0.0.4 the entry imported `react` at its top, so a bundler failed on it (Vite:
+`MISSING_EXPORT`) unless React was installed, though React is an optional peer.
+
+### The Next.js adapter packs the build (AUI-825)
+
+`@assistant-ui/appos/next` now packs the `.next/appos/` folder it writes into an unsigned `.wbn` after `next build`, as
+`appos()` does for `vite build`: `app.wbn` in the app's folder, or the path in `APPOS_OUT` (relative to that folder,
+`[hash]` as in `pack()`). An app no longer needs its own script calling `pack()`.
+
+### esbuild is an optional peer (AUI-825)
+
+Only the Next.js adapter uses esbuild, so it is no longer a dependency: installing `@assistant-ui/appos` runs no install
+script, and pnpm 10+ no longer stops a fresh install to ask about esbuild's. A Next.js app adds `esbuild` to its
+devDependencies; without it the adapter says so. esbuild works without its install script (with pnpm,
+`allowBuilds: { esbuild: false }`).
+
+## 0.0.4
+
+### Breaking: `appos.ai.stream()` is gone; `appos.LanguageModel` is the Prompt API (AUI-799)
+
+`appos-client`'s `appos.LanguageModel` (also exported as `LanguageModel`) has the browser's Prompt API shape
+(`availability()`, `create()`, `params()`; `prompt()`, `promptStreaming()`, `append()`, `clone()`, `destroy()`,
+`measureContextUsage()`; `initialPrompts`, `responseConstraint`, `tools` with `execute`, `signal`), over the same
+`appos:ai` call, with appOS's `model` hint, `usage` and `reasoning` as additions. `appos.ai.stream()` and the `ai`
+namespace are removed: use `session.promptStreaming()`, or `apposModel()` from `appos-client/ai-sdk`.
+
+The host's `ai` port (`serveAiPort`) now adds what each call cost to its `finish` part, as `providerMetadata.appos`
+(`{ model, costUsd }`).
+
+### Breaking: `@assistant-ui/appos/next` no longer exports `serverEnvNames` (AUI-777)
+
+Nothing called it: the adapter reads the app's server env itself when it builds. The build still lists the server env
+names it finds, as before.
+
+### Breaking: light or dark is plain `prefers-color-scheme` (AUI-799)
+
+`colorScheme` on `<AppOSApp>` and `embedApp` is unchanged: it sets the iframe's CSS `color-scheme`, which the browser
+makes the app's own `prefers-color-scheme` (WebKit, and Chrome from 159), from the app's first paint and live as it
+changes. That is now the only channel. Removed:
+
+- The `appos:color-scheme` message. The host no longer sends it, and the sandbox ignores it from older hosts.
+- What the sandbox did with it in the app's page: the `dark` class, `color-scheme` and `data-appos-color-scheme` on
+  `<html>`, the `appos:color-scheme` window event, and `<html data-appos-theme="manual">`.
+- `theme` (`get`, `onChange`, `autoApply`), `appos.theme` and the `ColorScheme` type from `appos-client`.
+
+An app styles with `@media (prefers-color-scheme: dark)`, `light-dark()` or Tailwind's `dark:` on the media query
+(`@custom-variant dark (@media (prefers-color-scheme: dark))`, not `.dark`), and reads the scheme with
+`matchMedia("(prefers-color-scheme: dark)")` and its `change` event. In Chromium before 159 the app follows the
+system instead.
+
+### Added: `@assistant-ui/appos/vite` (AUI-799)
+
+`appos({ out })` is a Vite plugin that packs what `vite build` writes into an unsigned .wbn at `out`, relative to the
+Vite root (default `app.wbn`; `[hash]` as `pack()` takes it). It runs on `vite build` only, and a failed build is left
+alone. `vite` is an optional peer (`^8`).

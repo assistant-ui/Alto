@@ -1,15 +1,10 @@
-# The appOS libraries (packages/*): appos-client, appos-statewire and appos-ui
-# (the look), which apps import, and appos-host, which a website imports to
-# embed apps.
+# The appOS libraries and CLI (packages/*; README.md lists them).
 packages:
   - "."
   - "packages/*"
   - "apps/riff"
-  # An app's backend, a package of its own so aui-build builds it (apps/static-app.vite.ts), as the baseline app's is.
+  # An app's backend, a package of its own with its own dependencies (apps/static-app.vite.ts bundles its src/), as the baseline app's is.
   - "apps/*/backend"
-  - "examples/next-hello"
-  # A Next.js app's own @assistant-ui/next, which the Next adapter compiles "use generative" toolkits with (tests/unit/next.test.ts).
-  - "tests/fixtures/next-generative"
 # wrangler works without these install scripts; skip them.
 allowBuilds:
   esbuild: false
@@ -21,11 +16,10 @@ allowBuilds:
 # hijacked release has time to be caught first. A version needed sooner goes in
 # minimumReleaseAgeExclude as name@version.
 minimumReleaseAge: 4320
-# statewire 0.33.1 (Dec 4: a dial with no answer redials after 6 s) and toolport 0.3.0 (Dec 3) can go after Dec 7.
 minimumReleaseAgeExclude:
-  # cmdfold 0.1.0 (Dec 7), assistant-ui's own: Bakeoff lays out shell commands with it. Can go after Dec 10.
-  - cmdfold@0.1.0
   # @statewire/signature 0.2.0 (Dec 10), assistant-ui's own: the Board module checks signed owner words with it (AUI-738). Can go after Dec 13.
   - "@statewire/signature@0.2.0"
-  - statewire@0.33.1
-  - toolport@0.3.0
+  # aui-auth 0.4.0 (Dec 12), assistant-ui's own: renewal.ts names the token cookies through its tokenCookieNames (appOS#413, AUI-888). Can go after Dec 15.
+  - "aui-auth@0.4.0"
+  # aui-auth 0.5.0 (Dec 12), assistant-ui's own: the cloud holds a CLI's DPoP-bound device token to its proof (verifyRequest). Can go after Dec 15.
+  - "aui-auth@0.5.0"

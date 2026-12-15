@@ -1,0 +1,156 @@
+{
+  "apps": [
+    {
+      "id": "did:web:simonfarshid.com:apps:draw",
+      "name": "Draw",
+      "description": "Shared whiteboards. Needs sign-in.",
+      "icon": "draw/icon.svg",
+      "publisher": "simonfarshid.com",
+      "feed": "draw/updates.json",
+      "bundle": "draw/draw.swbn"
+    },
+    {
+      "id": "did:key:z6MkvtRyWNF8kyho8pikh4n4vaAnPxyFMHjymGKNYgdYjXFx",
+      "name": "Riff",
+      "description": "Maps your conversation as you talk. Add your Anthropic key in Settings \u2192 AI & voice.",
+      "icon": "riff/icon.svg",
+      "publisher": "assistant-ui",
+      "feed": "riff/updates.json",
+      "bundle": "riff/riff.swbn"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:markdown",
+      "name": "Markdown",
+      "description": "Markdown documents, one per file. Edit, import, share by link.",
+      "icon": "markdown/icon.svg",
+      "publisher": "appos.assistant-ui.workers.dev",
+      "feed": "markdown/updates.json",
+      "bundle": "markdown/markdown.swbn"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:files",
+      "name": "Files",
+      "description": "Every app's files, by host: where your data lives.",
+      "icon": "files/icon.svg",
+      "publisher": "appos.assistant-ui.workers.dev",
+      "feed": "files/updates.json",
+      "bundle": "files/files.swbn"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:lightbox",
+      "name": "Lightbox",
+      "description": "Every screen of an app as live frames on one canvas. Pin feedback anywhere.",
+      "icon": "lightbox/icon.svg",
+      "publisher": "appos.assistant-ui.workers.dev",
+      "feed": "lightbox/updates.json",
+      "bundle": "lightbox/lightbox.swbn"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:codestorage",
+      "name": "CodeStorage",
+      "description": "Git repositories, one per file: browse, commit and branch here; clone and push with git.",
+      "icon": "codestorage/icon.svg",
+      "publisher": "appos.assistant-ui.workers.dev",
+      "feed": "codestorage/updates.json",
+      "bundle": "codestorage/codestorage.swbn"
+    },
+    {
+      "id": "did:key:z6Mkpf32SCiwGcm3jps55iAJf6Ta7yrNLcPX8ZUvDe39gYmG",
+      "name": "Indexical",
+      "description": "Which AI coding account to use now: limits, resets and what you pay.",
+      "icon": "indexical/icon.png",
+      "publisher": "assistant-ui",
+      "feed": "indexical/updates.json",
+      "bundle": "indexical/indexical.swbn"
+    },
+    {
+      "id": "did:web:assistant-ui.com:apps:board",
+      "name": "Board",
+      "description": "Tasks your coding agents file and work, alone or with your team. Create a board, connect an agent.",
+      "icon": "board/did-web/icon.svg",
+      "publisher": "assistant-ui",
+      "feed": "board/did-web/updates.json",
+      "bundle": "board/did-web/board.swbn"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:harvest",
+      "name": "Harvest",
+      "description": "Ideas and feedback your coding agents post, for you to triage.",
+      "icon": "harvest/icon.svg",
+      "publisher": "appos.assistant-ui.workers.dev",
+      "feed": "harvest/updates.json",
+      "bundle": "harvest/harvest.swbn"
+    },
+    {
+      "id": "did:key:z6MkphCSiNbuFPvgykkCGAQa2tnw7MqWx3P9y7Y2h7dWER6E",
+      "name": "PR Summaries",
+      "description": "One-page summaries of GitHub pull requests, written by Claude. Needs a GitHub token and your Anthropic key in Settings \u2192 AI & voice.",
+      "icon": "prsummary/icon.svg",
+      "publisher": "assistant-ui",
+      "feed": "prsummary/updates.json",
+      "bundle": "prsummary/prsummary.swbn"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:bakeoff",
+      "name": "Bakeoff",
+      "description": "Runs a coding agent on a prompt in an empty repository, and shows what it built.",
+      "icon": "bakeoff/icon.svg",
+      "publisher": "appos.assistant-ui.workers.dev",
+      "feed": "bakeoff/updates.json",
+      "bundle": "bakeoff/bakeoff.swbn"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:switchboard",
+      "name": "Switchboard",
+      "description": "One address for every tool your agents use: add MCP servers once, every call is logged.",
+      "icon": "switchboard/icon.svg",
+      "publisher": "appos.assistant-ui.workers.dev",
+      "feed": "switchboard/updates.json",
+      "bundle": "switchboard/switchboard.swbn"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:tracehub",
+      "name": "TraceHub",
+      "description": "Your own TraceHub host: the agent conversations behind your commits, from the tracehub CLI.",
+      "icon": "tracehub/icon.svg",
+      "publisher": "appos.assistant-ui.workers.dev",
+      "feed": "tracehub/updates.json",
+      "bundle": "tracehub/tracehub.swbn"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:tracelake",
+      "name": "Tracelake",
+      "description": "Your coding agents' sessions (Claude Code, Antigravity), kept raw and read as ATIF trajectories.",
+      "icon": "tracelake/icon.svg",
+      "publisher": "appos.assistant-ui.workers.dev",
+      "feed": "tracelake/updates.json",
+      "bundle": "tracelake/tracelake.swbn"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:mint",
+      "name": "Mint",
+      "description": "Your own app store: deploy appOS apps, share each build by link, promote to production, roll back.",
+      "icon": "mint/icon.svg",
+      "publisher": "appos.assistant-ui.workers.dev",
+      "feed": "mint/updates.json",
+      "bundle": "mint/mint.swbn"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:code",
+      "name": "Code",
+      "description": "Code-OSS, the open source core of VS Code, on files kept on this device, with a Linux terminal (git, Node.js) in Chrome and Edge.",
+      "icon": "code/icon.svg",
+      "publisher": "appos.assistant-ui.workers.dev",
+      "feed": "code/updates.json",
+      "bundle": "code/code.swbn"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples",
+      "name": "appOS examples",
+      "description": "Every appOS example, each running as an app inside this one, with its source beside it.",
+      "publisher": "assistant-ui",
+      "feed": "https://appos.assistant-ui.workers.dev/mint/assistant-ui/examples/updates.json",
+      "bundle": "https://bundles.cdn.auiusercontent.com/did%3Aweb%3Aappos.assistant-ui.workers.dev%3Amint%3Aassistant-ui%3Aexamples/d9efcab7d1a7c96ea7597ac8f41148dcae7f4165c19b2ad25c482c171f91bed41536ecf6bc713908722bfd84ff76ace5b545eab3aee3f3905d16544b01e9fcb5"
+    }
+  ]
+}

@@ -60,23 +60,10 @@ export type Subject = SubjectEntry & {
   spans: Span[];
 };
 
-const SegmentSchema = z.object({
-  /** Set by the client, so a segment retried after a lost response is not stored twice. */
-  id: z.string().max(64).optional(),
-  start: z.number(),
-  end: z.number(),
-  speaker: z.number().optional(),
-  text: z.string(),
-});
-export type Segment = z.infer<typeof SegmentSchema>;
-
-/** One upload from the browser: newly finalized segments, plus the in-progress text that replaces the previous one. */
-export const SegmentUploadSchema = z.object({
-  segments: z.array(SegmentSchema).max(200),
-  /** Omitted: leave the stored partial alone. null: nothing is in progress. */
-  partial: SegmentSchema.nullable().optional(),
-});
-export type SegmentUpload = z.infer<typeof SegmentUploadSchema>;
+/** One finalized line of the transcript (or the words still being spoken), in seconds from the start of the session. */
+export type Segment = { id: string; start: number; end: number; speaker?: number; text: string };
+/** Words as transcription hands them over, before they are stored as a line with an id. */
+export type Utterance = Omit<Segment, "id">;
 
 /** The models the live updater can run on, fastest first; each session picks one. */
 export const UPDATER_MODELS = [
@@ -86,14 +73,17 @@ export const UPDATER_MODELS = [
 ] as const;
 export const DEFAULT_UPDATER_MODEL = UPDATER_MODELS[0].id;
 
-export const SessionSettingsSchema = z.object({ updaterModel: z.string().min(1).max(64) });
-
 /**
- * Words the transcriber should listen for (names, products, jargon), one list per account. The realtime transcriber
- * takes them as keyterms; it cannot learn a voice, so this is how it gets better at a person's vocabulary.
+ * Words the transcriber should listen for (names, products, jargon). The realtime transcriber
+ * takes them as keyterms; it cannot learn a voice, so this is how it gets better at a person's vocabulary. They are
+ * kept on this device, for all of its recordings.
  */
 export const DEFAULT_VOCABULARY = ["Riff"];
-/** The realtime transcriber's own limits: it refuses the connection past 50 keyterms or 20 characters in one. */
+/**
+ * The realtime transcriber's limits, which the shell enforces by cutting keyterms to them before it connects
+ * (workers/dashboard/src/lib/capabilities/voice.ts). Riff checks them here only so the vocabulary dialog can say
+ * what would be cut; on-device recognition ignores keyterms.
+ */
 export const MAX_VOCABULARY_TERMS = 50;
 export const MAX_VOCABULARY_TERM_LENGTH = 20;
 export const VocabularySchema = z.array(z.string().trim().min(1).max(MAX_VOCABULARY_TERM_LENGTH)).max(MAX_VOCABULARY_TERMS);
@@ -110,7 +100,7 @@ export type ModelCall = {
   costUsd?: number;
 };
 
-/** The name shown for the session owner's speech until their account name is known. */
+/** The label of the session owner's speech (speaker 0); an embedding page may give its own. */
 export const DEFAULT_SPEAKER_NAME = "You";
 
 export const speakerLabel = (speaker: number | undefined, name: string) =>
@@ -118,35 +108,38 @@ export const speakerLabel = (speaker: number | undefined, name: string) =>
 
 export type AgentRun = {
   id: string;
+  /** Its number in the recording, counting runs the log no longer keeps. */
+  n: number;
   startedAt: number;
   endedAt?: number;
   reason: string;
   reasoning: string;
   edits: { command: string; ok: boolean; detail: string }[];
-  status: "queued" | "running" | "done" | "error";
+  status: "running" | "done" | "error";
   /** One entry per model request the run made, in order. */
   calls: ModelCall[];
-  /** How many transcript segments existed when the run started; it took in everything before this index. */
+  /** For an updater run that succeeded, the transcript lines it took in: from `from` up to, not including, `upTo`. */
+  from?: number;
   upTo?: number;
   error?: string;
+  /** The error's code, when it had one (an AI error's "not-configured", "denied", "over-limit", …). */
+  errorCode?: string;
+  /** How many tries this updater run stands for, when more than one: a failing streak is kept as one run, its latest try. */
+  tries?: number;
 };
 
-/** Everything a session holds: the state its Durable Object stores and StateWire replicates to the browser. */
+/** Everything a recording holds; Recording keeps it in this origin's IndexedDB. */
 export type SessionState = {
-  /** The subjects file exactly as the updater last wrote it; `timeline` and `subjects` come from it. */
+  /** The subjects file exactly as the updater last wrote it; the timeline and subjects are read from it. */
   subjectsText: string;
-  /** Everything the map records, in time order: where the talk turned to each subject, and each key point. */
-  timeline: TimelineEntry[];
-  /** Each subject with its stretches and key points gathered from the timeline (see subjectsFromFile). */
-  subjects: Subject[];
   transcript: Segment[];
-  /** What is being said right now and has not been finalized yet; replaced on every upload, never appended. */
-  partial: Segment | null;
+  /** What is being said right now and has not been finalized yet; replaced as it changes, never appended. */
+  partial: Utterance | null;
   runs: AgentRun[];
   /** How many transcript segments the updater has already taken in. */
   processed: number;
-  /** Who is talking; labels the transcript and is given to the models. */
-  speakerName: string;
   /** The model the live updater runs on (see UPDATER_MODELS). */
   updaterModel: string;
+  /** Set while updater runs fail: the last error. The page shows it with Try again. */
+  failing: { error: string; errorCode?: string } | null;
 };

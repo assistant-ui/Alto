@@ -1,12 +1,17 @@
 /**
  * Sign-in. A board lives on a host, and the board's URL names it: the CLI signs in with that host and nobody else.
- * Every appOS host serves the same door for a CLI (appOS docs/host-contract.md, "People" and "Clients"):
+ * Every appOS host serves the same door for a CLI:
  * - the device grant (`/api/auth/device/*`) on the host's own origin, so the person approves the code where the host
  *   says (`aui-auth/cli` with the host's origin as client and app, and as audience, except on a personal host: `auth`);
  * - the issuer whose userinfo names the person: the one the host's `/.well-known/oauth-protected-resource` lists
  *   (RFC 9728, `authorization_servers`), else the host itself (a personal host is its own provider);
  * - `POST <host>/api/cloud/cli/token`, which trades the device access token for an app token for one actor.
- * Logins are kept in `~/.config/aui/credentials/` (0600), per issuer and host, and on a personal host per app (`auth`);
+ * Logins are kept in `~/.config/aui/credentials/` (0600), per issuer and host, and on a personal host per app (`auth`).
+ * A login with accounts is bound to a key made at login (DPoP, RFC 9449; its private half in `~/.config/aui/keys/`):
+ * each request carries a proof signed for it (`deviceHeaders`), and the cloud refuses that token without one, so a
+ * copied token alone is no sign-in. A personal host issues unbound tokens (its own provider: workers/cloud/auth.ts
+ * singleUserAuth), so there the CLI keeps aui-auth 0.3.0's unbound login (`aui-auth-unbound`). A login kept from before
+ * keys stays unbound until the next `login`.
  * app tokens last an hour, so one is cached per board and replaced five minutes before it expires. The device access
  * token lasts ten minutes and is renewed with the refresh token, which rotates on every use; `guardRefresh` keeps a
  * renewal from ending a login it shouldn't.
@@ -21,14 +26,16 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { cli, defaultCredentialsFile } from "aui-auth/cli";
+import { cli as unboundCli } from "aui-auth-unbound/cli";
 import { configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
+import { edition } from "./edition.ts";
 
 const REFRESH_BEFORE_MS = 5 * 60_000;
 const CLI_PATH = "/api/cloud/cli/";
 
 type Token = { token: string; expiresAt: number };
 const tokensFile = () => join(configDir(), "tokens.json");
-export const cachedToken = (url: string): Token | undefined => readJson<Record<string, Token>>(tokensFile(), {})[url];
+const cachedToken = (url: string): Token | undefined => readJson<Record<string, Token>>(tokensFile(), {})[url];
 export function saveToken(url: string, token: Token | undefined): void {
   const all = readJson<Record<string, Token>>(tokensFile(), {});
   if (token) all[url] = token;
@@ -57,7 +64,7 @@ export const hostOf = (url: string) => new URL(url).origin;
 export const BOARD_APP = "did:web:assistant-ui.com:apps:board";
 
 /** The app a URL names: an actor's CLI URL's (`…/api/cloud/cli/app/<DID>/…`) or a page's (`/a/<DID>/…`); else the Board. */
-export function appIn(url: string): string {
+function appIn(url: string): string {
   const path = new URL(url).pathname;
   const named = /\/api\/cloud\/cli\/app\/([^/]+)/.exec(path) ?? /^\/a\/([^/]+)\//.exec(path);
   try {
@@ -93,7 +100,7 @@ export async function discoverIssuer(host: string, fetcher: typeof fetch = fetch
 }
 
 /** How long a renewal that got no answer waits before its one retry. */
-export const REFRESH_RETRY_MS = 1000;
+const REFRESH_RETRY_MS = 1000;
 /** The token endpoint's answers that end a login: the refresh token itself was refused. */
 const REFUSALS = new Set(["invalid_grant", "invalid_token", "access_denied"]);
 const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
@@ -141,7 +148,7 @@ export function guardRefresh(host: string, fetcher: typeof fetch = fetch, sleep:
 /**
  * The sign-in (`aui-auth/cli`) for the host of a URL, and the app the URL names (`appIn`), the host's issuer as last
  * discovered (or discovered now). In the cloud one sign-in serves every app on the host. A host that is its own provider
- * (a personal host) signs a CLI in as an agent for one app (appOS docs/host-contract.md, "People"), so there the CLI
+ * (a personal host) signs a CLI in as an agent for one app, so there the CLI
  * keeps one sign-in per app and names the app as the grant's resource, which the host's approve page shows. The one
  * sign-in kept for such a host before still answers for an app that has none of its own, until it gets one (the host
  * refuses it for any app but its own: `bearer`). Signing out ends the sign-in that answers for the app.
@@ -150,18 +157,25 @@ export async function auth(url: string, fetcher: typeof fetch = fetch, sleep?: (
   const host = hostOf(url);
   const issuer = hostIssuer(host) ?? (await discoverIssuer(host, fetcher));
   const options = { issuer, clientId: host, app: host, fetch: guardRefresh(host, fetcher, sleep), ...(sleep && { sleep }) };
-  const hostWide = cli({ ...options, audience: host });
-  if (issuer !== host) return hostWide;
+  if (issuer !== host) return cli({ ...options, audience: host });
+  // A personal host: its own provider, whose tokens aren't bound (the module's comment).
+  const hostWide = withBearer(unboundCli({ ...options, audience: host }));
   const app = appIn(url);
   const file = defaultCredentialsFile(issuer, `${host} ${app}`);
-  const own = cli({ ...options, audience: app, file });
+  const own = withBearer(unboundCli({ ...options, audience: app, file }));
   const current = () => (existsSync(file) ? own : hostWide);
   return {
     login: (...args: Parameters<typeof own.login>) => own.login(...args),
     token: () => current().token(),
+    headers: (method: string, to: string | URL) => current().headers(method, to),
     whoami: () => current().whoami(),
     logout: () => current().logout(),
   };
+}
+
+/** An unbound login (aui-auth 0.3.0) with the bound one's `headers`: its token as a bearer. */
+function withBearer<T extends { token(): Promise<string | null> }>(login: T): T & { headers(method: string, to: string | URL): Promise<Record<string, string> | null> } {
+  return Object.assign(login, { headers: async () => ((t) => (t ? { authorization: `Bearer ${t}` } : null))(await login.token()) });
 }
 
 export const userName = (user: unknown) => {
@@ -213,20 +227,23 @@ export async function unstoppable<T>(work: () => Promise<T>): Promise<T> {
 }
 
 export class SignedOut extends Error {
-  constructor(host?: string, message = host ? `Not signed in to ${host}. Run: board login ${host}` : "Not signed in. Run: board login") {
+  constructor(host?: string, message = host ? `Not signed in to ${host}. Run: ${edition.cli} login ${host}` : `Not signed in. Run: ${edition.cli} login`) {
     super(message);
   }
 }
 
 /** Signed out because the host refused to renew the login just now. */
-const ended = (url: string) => new SignedOut(hostOf(url), `${hostOf(url)} ended this sign-in: it refused to renew it. Sign in again: board login ${signInAt(url)}`);
+const ended = (url: string) => new SignedOut(hostOf(url), `${hostOf(url)} ended this sign-in: it refused to renew it. Sign in again: ${edition.cli} login ${signInAt(url)}`);
 
-/** The device login's access token for a URL's host and app (`auth`), renewed when due: what the host's CLI routes take. */
-export async function deviceToken(url: string, fetcher: typeof fetch = fetch, sleep?: (ms: number) => Promise<void>): Promise<string> {
+/**
+ * The headers that carry the device login (`auth`) on one request, `method` to `to`, renewed when due: `DPoP` and a
+ * proof signed for that request when the login is bound to a key, else `Bearer`. A proof is good once: ask for each.
+ */
+export async function deviceHeaders(url: string, method: string, to: string | URL, fetcher: typeof fetch = fetch, sleep?: (ms: number) => Promise<void>): Promise<Record<string, string>> {
   const login = await auth(url, fetcher, sleep);
-  const access = await unstoppable(() => login.token());
-  if (!access) throw refusedHosts.has(hostOf(url)) ? ended(url) : new SignedOut(signInAt(url));
-  return access;
+  const headers = await unstoppable(() => login.headers(method, to));
+  if (!headers) throw refusedHosts.has(hostOf(url)) ? ended(url) : new SignedOut(signInAt(url));
+  return headers;
 }
 
 /** The Authorization header's value for a board. */
@@ -238,16 +255,16 @@ export async function bearer(entry: BoardEntry, fetcher: typeof fetch = fetch, s
   const cached = cachedToken(entry.url);
   if (cached && cached.expiresAt - REFRESH_BEFORE_MS > Date.now()) return cached.token;
   const host = hostOf(entry.url);
-  const access = await deviceToken(entry.url, fetcher, sleep);
-  const response = await fetcher(tokenRoute(entry.url), {
+  const route = tokenRoute(entry.url);
+  const response = await fetcher(route, {
     method: "POST",
-    headers: { authorization: `Bearer ${access}`, "content-type": "application/json" },
+    headers: { ...(await deviceHeaders(entry.url, "POST", route, fetcher, sleep)), "content-type": "application/json" },
     body: JSON.stringify({ url: entry.url }),
   });
-  if (response.status === 401) throw new SignedOut(host, `${host} refused your sign-in. Run: board login ${signInAt(entry.url)}`);
+  if (response.status === 401) throw new SignedOut(host, `${host} refused your sign-in. Run: ${edition.cli} login ${signInAt(entry.url)}`);
   // A personal host's sign-in is for one app: the one kept for the host before may be another app's.
   if (response.status === 403 && ((await response.clone().json().catch(() => null)) as { error?: unknown } | null)?.error === "wrong-app") {
-    throw new SignedOut(host, `Not signed in to ${host} for this app. Run: board login ${signInAt(entry.url)}`);
+    throw new SignedOut(host, `Not signed in to ${host} for this app. Run: ${edition.cli} login ${signInAt(entry.url)}`);
   }
   if (!response.ok) throw new Error(`${host} refused a token for this board (${response.status}): ${(await response.text()).slice(0, 200)}`);
   const body = (await response.json()) as { token?: string; expiresAt?: number | string; expires_in?: number };

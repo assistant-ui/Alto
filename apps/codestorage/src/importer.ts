@@ -6,7 +6,7 @@ import { unzipSync } from "fflate";
 import { cleanPath } from "./git";
 
 /** What one import may unpack. */
-export const MAX_IMPORT_BYTES = 100 * 1024 * 1024;
+const MAX_IMPORT_BYTES = 100 * 1024 * 1024;
 
 const skip = (path: string) => /(^|\/)(\.git|__MACOSX)(\/|$)|(^|\/)\.DS_Store$/i.test(path);
 

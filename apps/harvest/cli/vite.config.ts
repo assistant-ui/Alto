@@ -1,5 +1,5 @@
 // The harvest CLI as one file, dist/harvest.mjs, with the appOS CLI's sign-in and MCP client in it, so it installs
-// on its own (`pnpm harvest:cli`, harvest.ts says how). Node's own modules stay imports.
+// on its own (`pnpm exec vite build -c apps/harvest/cli/vite.config.ts`, harvest.ts says how). Node's own modules stay imports.
 import { defineConfig } from "vite";
 
 export default defineConfig({
@@ -12,6 +12,6 @@ export default defineConfig({
     emptyOutDir: true,
     target: "node22",
     minify: false,
-    rollupOptions: { output: { entryFileNames: "harvest.mjs", format: "es" } },
+    rolldownOptions: { output: { entryFileNames: "harvest.mjs", format: "es" } },
   },
 });

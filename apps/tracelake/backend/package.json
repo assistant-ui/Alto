@@ -2,17 +2,17 @@
   "name": "tracelake-backend",
   "private": true,
   "version": "0.0.0",
-  "description": "Tracelake's LiveWorker (src/), which aui-build builds and apps/static-app.vite.ts bundles into the app's backend.js.",
+  "description": "Tracelake's LiveWorker (src/), which apps/static-app.vite.ts bundles into the app's backend.js.",
   "type": "module",
   "dependencies": {
     "@assistant-ui/tap": "0.9.27",
-    "@modelcontextprotocol/server": "2.4.0",
+    "@modelcontextprotocol/server": "2.5.0",
     "appos-statewire": "workspace:*",
     "atif": "workspace:*",
     "fzstd": "0.1.1",
     "react": "19.3.1",
-    "statewire": "0.33.1",
-    "toolport": "0.2.0"
+    "statewire": "0.34.2",
+    "toolport": "0.3.2"
   },
   "peerDependencies": {
     "@cloudflare/workers-types": ">=4"
@@ -23,7 +23,6 @@
     }
   },
   "devDependencies": {
-    "@assistant-ui/x-buildutils": "0.0.33",
     "@types/react": "19.3.3"
   }
 }

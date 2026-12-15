@@ -1,0 +1,133 @@
+// The dashboard's service worker (production builds only; see
+// scripts/pwa.ts, which fills in the version and file lists). It makes appOS open
+// offline. It is not the sandbox worker: that one runs on the apps origins
+// and serves app bundles.
+//
+// - Install the shell first. Fill in lazy features when the app has opened
+//   or the page is quiet. An upgrade keeps the old worker until both succeed.
+// - Navigations: network first, the precached index.html when offline.
+// - /assets/* (hashed, immutable): cache first.
+// - /__appos/* and other origins: never touched.
+//
+// Updates: a new build installs in the background and waits until every
+// open page agrees (src/lib/pwa.ts, a shared Web Lock): at once where no app is
+// open or opening and nothing was just clicked, else once the page is hidden
+// and its work done, showing "Update available" meanwhile. Then one posts
+// SKIP_WAITING and each reloads into it, so activate deletes caches no tab
+// still runs on. Otherwise it takes over once every appOS window has closed.
+
+const VERSION = self.__APPOS_VERSION__;
+const PRECACHE = self.__APPOS_PRECACHE__;
+const LAZY = self.__APPOS_LAZY__;
+const CACHE = `appos-shell-${VERSION}`;
+// "/" rather than "/index.html": Workers static assets redirect the latter.
+const INDEX = "/";
+
+// CPU idle can come while the Store is still loading. Give the first click
+// a head start, and pause between requests during an open (bounded if the tab closes).
+let pause, resume, timer;
+function defer(ms) {
+  pause ??= new Promise((resolve) => { resume = resolve; });
+  clearTimeout(timer);
+  timer = setTimeout(proceed, ms);
+}
+function proceed() {
+  clearTimeout(timer);
+  resume?.();
+  pause = resume = undefined;
+}
+
+// Only hashed assets can reuse the HTTP cache across builds, including during the deferred fill.
+function offlineRequest(path) {
+  return new Request(path, { cache: path.startsWith("/assets/") ? "default" : "reload", priority: "low" });
+}
+
+let filling;
+async function fill(cache) {
+  const present = new Set((await cache.keys()).map((r) => new URL(r.url).pathname));
+  const queue = LAZY.filter((path) => !present.has(path));
+  while (queue.length) {
+    if (pause) await pause;
+    await cache.addAll(queue.splice(0, 2).map(offlineRequest));
+  }
+}
+
+// The end of an upgrade's install is what lets each open tab move to it (src/lib/pwa.ts), so only a first install,
+// which reloads nothing, gives the Store's first click its head start.
+self.addEventListener("install", (event) => {
+  if (!self.registration.active) defer(2500);
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    await cache.addAll(PRECACHE.map(offlineRequest));
+    if (self.registration.active) await fill(cache);
+  })());
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    (async () => {
+      for (const key of await caches.keys()) {
+        if (key.startsWith("appos-shell-") && key !== CACHE) await caches.delete(key);
+      }
+      await self.registration.navigationPreload?.enable();
+      await self.clients.claim();
+    })(),
+  );
+});
+
+self.addEventListener("message", (event) => {
+  if (event.data?.type === "SKIP_WAITING") self.skipWaiting();
+  // A page asks whether it runs this version: every built file it has loaded is one of this build's (src/lib/pwa.ts).
+  if (event.data?.type === "RUNS_ON") {
+    const built = new Set([...PRECACHE, ...LAZY]);
+    event.ports[0]?.postMessage(Array.isArray(event.data.paths) && event.data.paths.every((p) => built.has(p)));
+  }
+  if (event.data?.type === "APP_OPENING") defer(10000);
+  if (event.data?.type === "APP_VISIBLE") proceed();
+  if (event.data?.type === "CACHE_LAZY") {
+    // First install, or a retry after a lost connection. Tabs share one queue.
+    filling ??= caches.open(CACHE).then(fill).finally(() => { filling = undefined; });
+    event.waitUntil(filling.catch(() => {}));
+  }
+});
+
+self.addEventListener("fetch", (event) => {
+  const { request } = event;
+  if (request.method !== "GET") return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+  // Sign-in and the cloud always go to the network.
+  if (url.pathname.startsWith("/__appos/") || url.pathname.startsWith("/api/") || url.pathname === "/sw.js") return;
+
+  if (request.mode === "navigate") {
+    event.respondWith(
+      (async () => {
+        try {
+          return (await event.preloadResponse) ?? (await fetch(request));
+        } catch (error) {
+          const cached = await caches.match(INDEX, { cacheName: CACHE, ignoreVary: true });
+          if (cached) return cached;
+          throw error;
+        }
+      })(),
+    );
+    return;
+  }
+
+  const precached = url.pathname !== INDEX && (PRECACHE.includes(url.pathname) || LAZY.includes(url.pathname));
+  const hashed = url.pathname.startsWith("/assets/");
+  if (!precached && !hashed) return;
+  event.respondWith(
+    (async () => {
+      const cache = await caches.open(CACHE);
+      // ignoreVary: servers may send Vary: Origin (vite preview does), and module scripts carry an
+      // Origin header the precache requests did not.
+      const hit = await cache.match(request, { ignoreSearch: precached, ignoreVary: true });
+      if (hit) return hit;
+      // A feature used before the deferred fill should already work offline.
+      const res = hashed ? await fetch(request) : await fetch(request, { cache: "reload" });
+      if (res.status === 200) await cache.put(precached ? url.pathname : request, res.clone());
+      return res;
+    })(),
+  );
+});

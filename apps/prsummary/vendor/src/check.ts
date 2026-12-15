@@ -2,17 +2,18 @@
  * The checks write_summary runs on a page before accepting it. Shared by the in-Worker agent (agent.ts), the Actions
  * runner (runner/agent.ts) and the Worker's result endpoint, so imports stay pure.
  */
+import { marked } from "marked";
 import { checkReviewBlock, isReviewBlockLang } from "./review-blocks.js";
 
 const MAX_PROSE_WORDS = 380;
 
 /** Checks the page before accepting it: review blocks must parse, and lockfiles must not appear. */
 export function checkSummary(md: string): string | undefined {
-  const fence = /```([\w-]+)\n([\s\S]*?)\n```/g;
-  for (const m of md.matchAll(fence)) {
-    const lang = m[1]!;
+  // The blocks as the page draws them (web/src/markdown.tsx): marked's code tokens, whatever the fence or line endings.
+  for (const t of marked.lexer(md, { gfm: true })) {
+    const lang = t.type === "code" ? (t.lang ?? "") : "";
     if (!isReviewBlockLang(lang)) continue;
-    const r = checkReviewBlock(lang, m[2]!);
+    const r = checkReviewBlock(lang, t.text);
     if (!r.ok) return `Your \`\`\`${lang} block is invalid: ${r.error}`;
   }
   const prose = md.replace(/```[\s\S]*?```/g, "");

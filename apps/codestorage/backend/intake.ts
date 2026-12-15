@@ -34,17 +34,12 @@ export class PackIntake {
 
   constructor(
     private fs: SqlFs,
-    now = Date.now(),
   ) {
+    const now = Date.now();
     const random = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
     this.name = `pack-${now}-${random}`;
     this.#path = `${PACKS}/${this.name}.pack`;
     fs.beginSync(this.#path, now);
-  }
-
-  /** How many bytes came. */
-  get size() {
-    return this.#size;
   }
 
   /** More of the pack, as it came. */

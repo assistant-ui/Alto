@@ -4,11 +4,10 @@
 // where Craft Anything looks for it (dist/, build/ or out/, or app/ itself); argv[1] is JSON then, { craft: <the
 // app's name> }, and a site without a web app manifest gets one by that name. appOS Cloud's runner signs in its own
 // container, where argv[1] also says where the run's folder and the kit are ({ work, kit }; /work and /appos unless
-// given). A copy of it gets the manifest's
-// identity cleared (no appos.did, update or channels: the app is signed as the did:key of a key made here, for this run
-// alone) and must say appos.network "none". Then appOS's own CLI makes the key and signs the bundle, and the key goes
-// with the container. It prints one JSON line, { name, did, bundle } (the bundle base64), or exits 1 with why on
-// stderr.
+// given). A copy of it gets the manifest's identity cleared (no appos.did, update or channels: the app is signed as the
+// did:key of a key made here, for this run alone) and must list no appos.network. Then appOS's own CLI makes the key
+// and signs the bundle, and the key goes with the container (or, in appOS Cloud's, with its temporary folder). It
+// prints one JSON line, { name, did, bundle } (the bundle base64), or exits 1 with why on stderr.
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -38,8 +37,8 @@ if (!tag && craft !== undefined && !existsSync(join(app, "manifest.json"))) {
   writeFileSync(join(app, "index.html"), html);
 }
 const href = tag && /\bhref\s*=\s*["']?([^"'\s>]+)/i.exec(tag)?.[1];
-const manifestPath = href && !/^[a-z]+:/i.test(href) ? resolve(app, `.${href.startsWith("/") ? "" : "/"}${href.replace(/[?#].*$/, "")}`) : join(app, "manifest.json");
-if (!manifestPath.startsWith(`${app}/`) || !existsSync(manifestPath)) fail("The built app has no web app manifest (a <link rel=\"manifest\"> in index.html, or manifest.json).");
+const manifestPath = href && !/^[a-z]+:/i.test(href) ? resolve(app, `.${href.startsWith("/") ? "" : "/"}${href.replace(/[?#].*$/, "")}`) : undefined;
+if (!manifestPath?.startsWith(`${app}/`) || !existsSync(manifestPath)) fail("The built app has no web app manifest (a <link rel=\"manifest\"> in index.html).");
 let manifest;
 try {
   manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
@@ -47,11 +46,12 @@ try {
   fail(`The manifest isn't JSON: ${e.message}`);
 }
 const appos = { ...(manifest.appos ?? {}) };
-if (appos.network !== undefined && appos.network !== "none") fail(`The manifest asks for appos.network ${JSON.stringify(appos.network)}; Bakeoff signs only apps with "network": "none".`);
+// An older manifest's "none" lists no host, as no appos.network does.
+if (appos.network !== undefined && appos.network !== "none") fail(`The manifest asks for appos.network ${JSON.stringify(appos.network)}; Bakeoff signs only apps whose backend lists no host (no appos.network).`);
 delete appos.did;
 delete appos.update;
 delete appos.channels;
-appos.network = "none";
+delete appos.network;
 manifest.appos = appos;
 writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
 

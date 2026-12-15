@@ -2,14 +2,14 @@
 // The state and commands are the file's Statewire host's (backend/src/host.ts), over cloudTransport: the runs are its
 // state, and a run's output, files, commits and trace are its keyed document, which open(id) asks for. A runner on a machine
 // of the owner's (runner/runner.ts) takes each queued run. Drawn with appos-ui; code in color with appos-ui/highlight;
-// a run's output is its agent's trace drawn with atif-ui (trace.tsx), or for a run without one (before build 10), its
-// log as a conversation drawn with assistant-ui (output.tsx). A run's files show against a base (compare.ts): the run
+// a run's output is its agent's trace drawn with atif-ui (trace.tsx), or for a run without one (a craft run, or one
+// from before build 10), its log as a conversation drawn with assistant-ui (output.tsx). A run's files show against a base (compare.ts): the run
 // it started from or last ran its prompt, or the empty repository (files.tsx). A craft run (Craft Anything rebuilding a
 // web address) shows its steps, questions and checks too (craft.tsx), and opens the app it made.
 //
 // The app's name is manifest.json's (NAME below): the page says nothing else. Its id, bakeoff, stays.
 import "./styles.css";
-import { appos, CloudError, type LiveWorker } from "appos-client";
+import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "appos-statewire/client";
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, PANEL, SEGMENT, SEGMENT_ON, SEGMENTS, cn } from "appos-ui";
 import { AppWindow, ArrowUp, Bot, ChevronDown, ChevronLeft, Clock, Cloud, Cpu, FileCode, Gamepad2, Gauge, Globe, Hammer, Laptop, LoaderCircle, MessageSquare, Play as PlayIcon, RotateCcw, ScanSearch, Server, ShieldCheck } from "lucide-react";
@@ -23,7 +23,9 @@ import { AGENTS, EFFORTS, MODELS, defaultModel, type Agent, type Detail, type Ru
 import { baseOfQuery, defaultBase, type Base } from "./compare";
 import { CraftPanel } from "./craft";
 import { EMPTY, Files } from "./files";
-import { ago, errorText, hostOf, makerOf, plural, size, titleOf, took } from "./words";
+import { ago } from "appos-ui/ago";
+import { keep, kept } from "appos-ui/kept";
+import { errorText, hostOf, makerOf, plural, size, titleOf, took } from "./words";
 
 /** The output's code (assistant-ui and Markdown), loaded when a run's output is first shown. */
 const Output = lazy(() => import("./output").then((m) => ({ default: m.Output })));
@@ -32,12 +34,11 @@ const Trace = lazy(() => import("./trace").then((m) => ({ default: m.Trace })));
 
 const NAME = manifest.name;
 document.title = NAME;
-
 type Client = ReturnType<typeof useStatewire<State | undefined, Commands>>;
 
 // --- Where the page is: / the runs, /runs/<id> one run (/runs/<id>/output its output), and ?base= the run's files are
 // compared with when it isn't the default (compare.ts). Real paths, so appOS's address bar shows them and a reload or a
-// copied link lands on the same run (appOS docs/backend.md, "Your page's URL").
+// copied link lands on the same run.
 
 type Place = { run?: number; output?: boolean; base?: Base };
 const placeOf = (path: string, search: string): Place => {
@@ -89,7 +90,8 @@ function useNow(on: boolean): number {
 
 /** A run's status; a running one says how long it has run, to the second. */
 function Status({ run }: { run: Run }) {
-  const s = STATUS[run.status];
+  // A copy that stopped partway is no finished run here: it says so until a copy finishes it.
+  const s = run.copying ? { ...STATUS.queued, label: "Copy unfinished" } : STATUS[run.status];
   const now = useNow(run.status === "running");
   return (
     <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-meta font-medium", s.pill)}>
@@ -100,7 +102,7 @@ function Status({ run }: { run: Run }) {
   );
 }
 
-/** A craft run's mode and where it runs, each with its icon: the composer's pickers and a run's facts show them. */
+/** A craft run's mode and where it runs, each with its icon: the composer's mode picker and a run's facts show them. */
 const MODE_ICONS: Record<Mode, typeof Bot> = { clean: ShieldCheck, deep: ScanSearch };
 const PLACE_ICONS: Record<RunsOn, typeof Bot> = { local: Laptop, cloud: Cloud };
 
@@ -213,22 +215,30 @@ const offeredAgents = (said: readonly Agent[] | undefined): Partial<Record<Agent
 type Job = "build" | "craft";
 const JOBS: Record<Job, { label: string; icon: typeof Bot }> = { build: { label: "Build", icon: Bot }, craft: { label: "Craft", icon: Hammer } };
 
+/** The file open here, for the composer's kept words (appos-ui/kept): one for a new run, one per run to run again. */
+let fileId = "";
+const composerKey = (from?: number) => `bakeoff:new-run:${fileId}:${from ?? "new"}`;
+type KeptRun = { prompt: string; job: Job; target: string };
+
 /**
  * The composer: the job, the prompt, growing with it, and under it the agent, model and effort pickers (for a craft
- * run, a web address to study, the mode and where it runs) and the send button.
+ * run, a web address to study and the mode; it runs here, `on`) and the send button.
  */
 function NewRun({ client, from }: { client: Client; from?: Run }) {
   const offered = offeredAgents(client.state?.agents);
   const first = (from && from.agent in offered ? from.agent : (Object.keys(offered)[0] as Agent)) ?? "claude-code";
   const same = from?.agent === first;
-  const [prompt, setPrompt] = useState(from?.prompt ?? "");
+  // What was typed and not run yet comes back after appOS put the tab to sleep; running it drops it.
+  const key = composerKey(from?.id);
+  const [left] = useState(() => kept<KeptRun>(key));
+  const [prompt, setPrompt] = useState(left?.prompt ?? from?.prompt ?? "");
   const [agent, setAgent] = useState<Agent>(first);
   const [model, setModel] = useState(same ? askedOf(from!) : defaultModel(first));
   const [effort, setEffort] = useState(same && from?.effort ? from.effort : EFFORTS[first].default);
-  const [job, setJob] = useState<Job>(from?.craft ? "craft" : "build");
-  const [target, setTarget] = useState(from?.craft?.target ?? "");
+  const [job, setJob] = useState<Job>(left?.job ?? (from?.craft ? "craft" : "build"));
+  const [target, setTarget] = useState(left?.target ?? from?.craft?.target ?? "");
   const [mode, setMode] = useState<Mode>(from?.craft?.mode ?? "clean");
-  const [on, setOn] = useState<RunsOn>(from?.on ?? "local");
+  const on: RunsOn = "local";
   const [problem, setProblem] = useState<string>();
   const box = useRef<HTMLTextAreaElement>(null);
   // As tall as its text, up to a cap where it scrolls.
@@ -238,16 +248,41 @@ function NewRun({ client, from }: { client: Client; from?: Run }) {
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
   }, [prompt]);
-  const ready = !!prompt.trim();
+  const sent = useRef(false);
+  useEffect(() => {
+    if (sent.current) return;
+    const typed = prompt !== (from?.prompt ?? "") || target !== (from?.craft?.target ?? "");
+    keep(key, typed && (prompt.trim() || target.trim()) ? { prompt, job, target } : undefined);
+  }, [key, prompt, job, target]);
+  // An agent no runner runs any more (its runner came back without it) waits for another pick, never a stuck run.
+  const gone = job === "build" && !(agent in offered);
+  // One run per send: a second click or ⌘↵ while it's on its way doesn't queue another.
+  const [sending, setSending] = useState(false);
+  const sendingNow = useRef(false);
+  const ready = !!prompt.trim() && !gone && !sending;
   function start(e: FormEvent) {
     e.preventDefault();
-    if (!ready) return;
+    if (!ready || sendingNow.current) return;
+    sendingNow.current = true;
+    setSending(true);
+    setProblem(undefined);
     // A bare host (example.com) is taken as https, as an address bar takes it.
     const address = target.trim() && !/^[a-z][\w+.-]*:\/\//i.test(target.trim()) ? `https://${target.trim()}` : target.trim();
-    (job === "craft" ? client.commands.craft(prompt, address || undefined, mode, on) : client.commands.start(prompt, agent, model, effort)).then(
-      ({ id }) => go({ run: id }),
-      (err: unknown) => setProblem(errorText(err)),
-    );
+    // The new run opens only if the page is still where it was sent from: one moved on since keeps what's open there.
+    const at = location.pathname + location.search;
+    (job === "craft" ? client.commands.craft(prompt, address || undefined, mode, on) : client.commands.start(prompt, agent, model, effort))
+      .then(
+        ({ id }) => {
+          sent.current = true;
+          keep(key, undefined);
+          if (location.pathname + location.search === at) go({ run: id });
+        },
+        (err: unknown) => setProblem(errorText(err)),
+      )
+      .finally(() => {
+        sendingNow.current = false;
+        setSending(false);
+      });
   }
   return (
     <form aria-label="New run" className="flex flex-col gap-3 py-4" onSubmit={start}>
@@ -281,29 +316,7 @@ function NewRun({ client, from }: { client: Client; from?: Run }) {
         <div className="flex items-end gap-0.5 px-2 pb-2">
           <div className="flex min-w-0 flex-wrap items-center gap-0.5">
             {job === "craft" ? (
-              // Deep reads the target's own code, so it runs only on this computer: picking one gives up the other.
-              <>
-                <Picker
-                  label="Mode"
-                  icon={MODE_ICONS[mode]}
-                  value={mode}
-                  options={MODES}
-                  onPick={(m) => {
-                    setMode(m as Mode);
-                    if (m === "deep") setOn("local");
-                  }}
-                />
-                <Picker
-                  label="Run on"
-                  icon={PLACE_ICONS[on]}
-                  value={on}
-                  options={PLACES}
-                  onPick={(p) => {
-                    setOn(p as RunsOn);
-                    if (p === "cloud") setMode("clean");
-                  }}
-                />
-              </>
+              <Picker label="Mode" icon={MODE_ICONS[mode]} value={mode} options={MODES} onPick={(m) => setMode(m as Mode)} />
             ) : (
               <>
                 <Picker
@@ -336,6 +349,7 @@ function NewRun({ client, from }: { client: Client; from?: Run }) {
         </div>
       </div>
       {problem && <p className="px-1 text-meta text-destructive">{problem}</p>}
+      {gone && <p className="px-1 text-meta text-muted-foreground">{`No runner runs ${AGENTS[agent] ?? agent} now: pick an agent.`}</p>}
       {!prompt && job === "build" && (
         <ul aria-label="Examples" className="flex flex-wrap gap-2">
           {EXAMPLES.map((text) => (
@@ -372,7 +386,7 @@ function Runs({ client, runs }: { client: Client; runs: Run[] }) {
                 <span>{makerOf(run)}</span>
                 {run.craft?.target && <span>{hostOf(run.craft.target)}</span>}
                 {run.model && <span>{run.model}</span>}
-                {run.status === "done" || run.status === "failed" ? <span>{`${plural(run.files, "file")}, ${plural(run.lines, "line")}`}</span> : null}
+                {(run.status === "done" || run.status === "failed") && !run.copying ? <span>{`${plural(run.files, "file")}, ${plural(run.lines, "line")}`}</span> : null}
                 <span>{ago(run.created)}</span>
               </span>
             </a>
@@ -421,7 +435,8 @@ function Play({ client, worker, run, runs }: { client: Client; worker: LiveWorke
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
   const made = run.from === undefined && !run.craft ? conversionOf(run, runs) : run;
-  if (run.status !== "done") return null;
+  // A copy still arriving (Copy unfinished), or whose app run is, has nothing to play yet.
+  if (run.status !== "done" || run.copying || made?.copying) return null;
   const act = (work: () => Promise<unknown>) => {
     setBusy(true);
     setProblem(undefined);
@@ -431,7 +446,10 @@ function Play({ client, worker, run, runs }: { client: Client; worker: LiveWorke
       })
       .finally(() => setBusy(false));
   };
-  if (made && made !== run && made.status !== "done") {
+  // A queued convert run whose agent no runner runs now waits for good: Play again moves it to one they run (play).
+  const said = client.state?.agents ?? [];
+  const stuck = made !== undefined && made !== run && made.status === "queued" && said.length > 0 && !said.includes(made.agent);
+  if (made && made !== run && made.status !== "done" && !stuck) {
     return (
       <Button asChild variant="outline" size="sm">
         <a href={`/runs/${made.id}/output`}>
@@ -560,7 +578,8 @@ function Bakeoff({ worker }: { worker: LiveWorker }) {
   const client = useStatewire<State | undefined, Commands>({ transport });
   const place = usePlace();
   const [again, setAgain] = useState(false);
-  useEffect(() => setAgain(false), [place.run]);
+  // Open again on its run when words typed into it were kept (the tab slept).
+  useEffect(() => setAgain(place.run !== undefined && !!kept(composerKey(place.run))), [place.run]);
   const runs = client.state?.runs;
   const run = place.run === undefined ? undefined : runs?.find((r) => r.id === place.run);
   return (
@@ -579,7 +598,18 @@ function Bakeoff({ worker }: { worker: LiveWorker }) {
           <h1 className="min-w-0 flex-1 truncate text-title">{`Run ${place.run}`}</h1>
           {run && runs && <Play client={client} worker={worker} run={run} runs={runs} />}
           {run && run.from === undefined && (
-            <Button variant="outline" size="sm" aria-expanded={again} aria-label="Run again" title="Run again" onClick={() => setAgain((a) => !a)}>
+            <Button
+              variant="outline"
+              size="sm"
+              aria-expanded={again}
+              aria-label="Run again"
+              title="Run again"
+              onClick={() => {
+                // Closed, what was typed in it goes, as before.
+                if (again) keep(composerKey(run.id), undefined);
+                setAgain(!again);
+              }}
+            >
               <RotateCcw />
               <span className="max-sm:hidden">Run again</span>
             </Button>
@@ -677,6 +707,7 @@ async function start(): Promise<{ worker?: LiveWorker; problem?: string }> {
     return { problem: `Open ${NAME} from appOS. (${errorText(e)})` };
   }
   if (!id) return { problem: `Open a ${NAME} file from appOS's Home.` };
+  fileId = id;
   try {
     return { worker: await appos.liveWorkers.open(id) };
   } catch (e) {

@@ -1,0 +1,63 @@
+# Node, pnpm and the workspace's packages, in about a second plus the install. actions/setup-node spends 1-5 s
+# printing versions, pnpm/action-setup installs pnpm with npm and then switches it to the wanted version, and the pnpm
+# store cache restores no faster than pnpm downloads the packages (Dec 11 timings, AUI-853), so: the runner image's
+# own Node when it has this major (setup-node when it doesn't), pnpm's binary straight from npm, and the installed
+# node_modules themselves cached (Simon, Dec 11: "can cache node_modules"): a hit skips the install; a miss installs,
+# and the job saves them at its end.
+name: Node and pnpm
+description: Puts Node and pnpm on PATH and installs the workspace.
+# The one place CI's Node and pnpm versions are named.
+inputs:
+  node-version:
+    default: "26"
+  pnpm-version:
+    default: "12.28.0"
+runs:
+  using: composite
+  steps:
+    - id: tools
+      shell: bash
+      env:
+        NODE_VERSION: ${{ inputs.node-version }}
+        PNPM_VERSION: ${{ inputs.pnpm-version }}
+      run: |
+        arch=$(echo "$RUNNER_ARCH" | tr '[:upper:]' '[:lower:]')
+        node_bin=$(ls -d "$RUNNER_TOOL_CACHE/node/$NODE_VERSION".*/"$arch"/bin 2>/dev/null | sort -V | tail -1 || true)
+        if [ -n "$node_bin" ]; then echo "$node_bin" >> "$GITHUB_PATH"; echo node=found >> "$GITHUB_OUTPUT"; fi
+        mkdir -p "$RUNNER_TEMP/pnpm"
+        # pnpm's binary runs beside the Cloudflare token (worker-key.yml): only the very tarball pinned here (npm's
+        # dist.integrity for it), never what the registry serves that day. A new pnpm-version needs its two hashes here.
+        case "$PNPM_VERSION-$arch" in
+          12.28.0-x64) want="sha512-hzT0UVCGIcvN+1/kCLLmBXV0OU8xAtW7wCGEZYr+KHiotWBUIvxtLLxeuZ+lQ1RBdBxkeFn1DYSxRIR3B/PrJg==" ;;
+          12.28.0-arm64) want="sha512-YFAAb/yB0g2xKskSnBZzL2Vp9FO8vH/VjPCEU+X0tGdcSIeSYC6E69/gtMUO6P0iC3tP1g5zgKw+IKR9VAO1bg==" ;;
+          *) echo "::error::No pinned hash for pnpm $PNPM_VERSION on $arch (.github/actions/setup/action.yml)"; exit 1 ;;
+        esac
+        curl -fsSL "https://registry.npmjs.org/@pnpm/exe.linux-$arch/-/exe.linux-$arch-$PNPM_VERSION.tgz" -o "$RUNNER_TEMP/pnpm.tgz"
+        got="sha512-$(openssl dgst -sha512 -binary "$RUNNER_TEMP/pnpm.tgz" | base64 -w0)"
+        if [ "$got" != "$want" ]; then echo "::error::pnpm $PNPM_VERSION's tarball isn't the pinned one"; exit 1; fi
+        tar xzf "$RUNNER_TEMP/pnpm.tgz" -C "$RUNNER_TEMP/pnpm" --strip-components 1
+        echo "$RUNNER_TEMP/pnpm" >> "$GITHUB_PATH"
+    - if: steps.tools.outputs.node != 'found'
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: ${{ inputs.node-version }}
+    # Every node_modules the root workspace installs: its own and each package's, from pnpm-workspace.yaml's packages
+    # (folders or globs), so a new package is in without editing this. The key is the lockfile, the workspace file and
+    # every package's package.json: a hit is a set an earlier run installed with --frozen-lockfile, which is the
+    # lockfile check, so a hit skips the install. In bash: a node or pnpm start here costs ~2 s on a cold runner.
+    - id: workspace
+      shell: bash
+      run: |
+        dirs=$(sed -n '/^packages:/,/^[^ #-]/s/^ *- *"\{0,1\}\([^"#]*[^"# ]\)"\{0,1\} *$/\1/p' pnpm-workspace.yaml |
+          while read -r glob; do for d in $glob; do if [ -f "$d/package.json" ]; then echo "$d"; fi; done; done)
+        echo "hash=$({ cat pnpm-lock.yaml pnpm-workspace.yaml; for d in $dirs; do echo "$d"; cat "$d/package.json"; done; } | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+        { echo 'paths<<EOF'; for d in $dirs; do [ "$d" = . ] && echo node_modules || echo "$d/node_modules"; done; echo EOF; } >> "$GITHUB_OUTPUT"
+    - id: modules
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.workspace.outputs.paths }}
+        key: node-modules-${{ runner.os }}-${{ runner.arch }}-node${{ inputs.node-version }}-pnpm${{ inputs.pnpm-version }}-${{ steps.workspace.outputs.hash }}
+    - if: steps.modules.outputs.cache-hit != 'true'
+      shell: bash
+      # --ignore-scripts: the only install script is the root's prepare, which writes a local git hook.
+      run: node -v && pnpm install --frozen-lockfile --ignore-scripts

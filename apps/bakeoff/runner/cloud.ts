@@ -25,7 +25,7 @@ import { ensureKit } from "./kit.ts";
 import { collectArgs, uploadApp, type Bakeoff, type Built } from "./runner.ts";
 
 /** What appOS Cloud's runner runs with, from its environment. */
-export interface CloudSettings {
+interface CloudSettings {
   /** What Claude Code gets to reach Claude with, and nothing else of the runner's. */
   claude: Record<string, string>;
   concurrency: number;
@@ -56,7 +56,7 @@ export function cloudSettings(env: Record<string, string | undefined>): CloudSet
 }
 
 /** Why appOS Cloud won't run `run`, or undefined: only a Clean room craft of a web address. */
-export function cloudRefusal(run: Run): string | undefined {
+function cloudRefusal(run: Run): string | undefined {
   if (!run.craft) return "appOS Cloud runs only craft runs.";
   if (run.craft.mode !== "clean") return "appOS Cloud runs only Clean room crafts: run Deep on this computer.";
   if (!run.craft.target) return "appOS Cloud rebuilds a web address: queue it again with one, or run it on this computer.";
@@ -64,7 +64,7 @@ export function cloudRefusal(run: Run): string | undefined {
 }
 
 /** A slot's user: the image has one for each slot (Dockerfile, cloud stage). */
-export const slotUser = (slot: number) => `bakeoff${slot}`;
+const slotUser = (slot: number) => `bakeoff${slot}`;
 const idsOf = (user: string) => ({ uid: Number(execFileSync("id", ["-u", user], { encoding: "utf8" })), gid: Number(execFileSync("id", ["-g", user], { encoding: "utf8" })) });
 /** setpriv to `user` with every capability dropped, as craft.sh runs Craft Anything. */
 const as = (user: string) => [`--reuid=${user}`, `--regid=${user}`, "--init-groups", "--inh-caps=-all", "--bounding-set=-all", "--no-new-privs", "--"];
@@ -74,7 +74,7 @@ const as = (user: string) => [`--reuid=${user}`, `--regid=${user}`, "--init-grou
  * environment (its API key, its sign-in's folder). Its stdout; a failure says what it printed last, as dockerAsync's
  * does.
  */
-export const asUser = (user: string, args: string[], cwd: string, home: string, input = ""): Promise<string> =>
+const asUser = (user: string, args: string[], cwd: string, home: string, input = ""): Promise<string> =>
   new Promise((resolve, reject) => {
     const child = execFile("setpriv", [...as(user), "node", "--input-type=module", "-e", ...args], { cwd, env: { PATH: process.env.PATH ?? "", HOME: home, TMPDIR: join(home, "..", ".tmp") }, encoding: "utf8", maxBuffer: 1 << 30 }, (error, stdout, stderr) =>
       error ? reject(new Error(stderr.trim().split("\n").slice(-3).join(" ") || `It exited with ${error.code ?? error.signal}.`)) : resolve(stdout),
@@ -86,7 +86,7 @@ export const asUser = (user: string, args: string[], cwd: string, home: string, 
  * The sandbox in appOS Cloud's container: Craft Anything as the slot's user on the run's folder, which only that user
  * can enter, with Claude's key and nothing else of the runner's.
  */
-export function processSandbox(run: Run, dir: string, claude: Record<string, string>, user: string): Sandbox {
+function processSandbox(run: Run, dir: string, claude: Record<string, string>, user: string): Sandbox {
   const { uid, gid } = idsOf(user);
   const home = join(dir, ".home");
   const tmp = join(dir, ".tmp");
@@ -106,7 +106,7 @@ export function processSandbox(run: Run, dir: string, claude: Record<string, str
     work: dir,
     run: (source, args) => asUser(user, [source, JSON.stringify(args)], dir, home),
     built: async () => JSON.parse(await asUser(user, [collect, collectArgs(true, true)], app, home, "{}")) as Built,
-    sign: async (file, id, name, redact) => uploadApp(file, id, await asUser(user, [sign, JSON.stringify({ craft: name, work: app, kit: ensureKit() })], dir, home), redact),
+    sign: async (file, id, name, redact) => uploadApp(file, id, await asUser(user, [sign, JSON.stringify({ craft: name, work: app, kit: await ensureKit({ docs: false }) })], dir, home), redact),
     // Whatever the run left running (a preview server, a browser) goes: every process of its slot's user, which
     // nothing else runs as.
     stop: () => void spawnSync("setpriv", [...as(user), "kill", "-KILL", "-1"], { stdio: "ignore" }),
@@ -114,11 +114,11 @@ export function processSandbox(run: Run, dir: string, claude: Record<string, str
 }
 
 /** Runs one craft run claimed for appOS Cloud by slot `slot`, or fails it at once if it isn't one appOS Cloud runs. */
-export async function runCloud(file: Pick<Bakeoff, "call">, run: Run, settings: CloudSettings, slot: number, open: (dir: string) => Sandbox = (dir) => processSandbox(run, dir, settings.claude, slotUser(slot))): Promise<void> {
+export async function runCloud(file: Pick<Bakeoff, "call">, run: Run, settings: CloudSettings, slot: number): Promise<void> {
   const refused = cloudRefusal(run);
   if (refused) {
     await file.call("finish", { id: run.id, status: "failed", commits: [], error: refused });
     return;
   }
-  await runCraft(file, run, settings.claude, { open, timeoutMs: settings.timeoutMs, tokens: settings.tokens });
+  await runCraft(file, run, settings.claude, { open: (dir) => processSandbox(run, dir, settings.claude, slotUser(slot)), timeoutMs: settings.timeoutMs, tokens: settings.tokens });
 }

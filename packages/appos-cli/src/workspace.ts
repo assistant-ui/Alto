@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/workspace.ts at 78fa00dd358778dc316576500eb86c4738432211: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/workspace.ts at 35f75cbadf40104921cd634b677c10c83e3beeff: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * A person's board workspace (apps/board/src/actor/workspace.ts): one actor that links the boards they work across and
  * holds their Inbox. Attaching it here attaches its Inbox (inbox.json, as `board inbox attach` does) and every board it
@@ -11,6 +11,7 @@
  *   board project link|unlink|links  projects on different boards linked into one (AUI-157), kept in the workspace
  */
 import { bearer } from "./auth.ts";
+import { sameBoardUrl } from "./boards.ts";
 import { BoardClient } from "./client.ts";
 import type { BoardEntry } from "./config.ts";
 import type { NamedDate } from "./dates.ts";
@@ -72,10 +73,10 @@ const WORKSPACE_CLASSES = ["Workspace", "Inbox"];
  * finds it in), and theirs of class Workspace is it (an older one of class Inbox is the same; a Workspace first). None:
  * a URL of another form (a board on this machine), a host that lists nothing there, or no workspace of theirs yet.
  */
-export async function findWorkspace(board: BoardEntry, fetcher: typeof fetch = fetch): Promise<string | undefined> {
+export async function findWorkspace(board: BoardEntry): Promise<string | undefined> {
   const base = /^(.*\/api\/cloud\/cli\/app\/[^/]+)\/actor\/[^/?#]+\/?$/.exec(board.url)?.[1];
   if (!base || board.dev !== undefined) return undefined;
-  const response = await fetcher(`${base}/actors`, { headers: { authorization: `Bearer ${await bearer(board, fetcher)}` } });
+  const response = await fetch(`${base}/actors`, { headers: { authorization: `Bearer ${await bearer(board)}` } });
   if (!response.ok) return undefined;
   const listed = ((await response.json().catch(() => null)) as { actors?: unknown } | null)?.actors;
   const own = (Array.isArray(listed) ? listed : []).filter(
@@ -92,7 +93,7 @@ export async function findWorkspace(board: BoardEntry, fetcher: typeof fetch = f
 export function workspaceText(info: WorkspaceInfo, attachedHere: Record<string, { url: string }>): string {
   const lines = info.boards.map((b) => {
     const here = attachedHere[b.prefix];
-    const mark = !here ? "  (not attached here: board workspace attach adds it)" : here.url.replace(/\/+$/, "") === b.url ? "" : "  (another board is attached here under this prefix)";
+    const mark = !here ? "  (not attached here: board workspace attach adds it)" : sameBoardUrl(here.url, b.url) ? "" : "  (another board is attached here under this prefix)";
     return `  ${b.prefix}  ${b.name}${mark}`;
   });
   const inbox = info.unplaced === 1 ? "1 entry waits in its Inbox" : `${info.unplaced} entries wait in its Inbox`;

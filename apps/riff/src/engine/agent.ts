@@ -1,17 +1,13 @@
-// Ported from Riff's server (server/agent.ts). The models come from appOS (apposModel, appos-client/ai-sdk): the shell holds the key and
-// picks the provider, so this file names a model only as a hint.
-import { apposModel } from "appos-client/ai-sdk";
-import { type ModelMessage, streamText, tool } from "ai";
-import { z } from "zod";
-import type { Segment } from "@shared/protocol.ts";
+// The models come from appOS (appos.LanguageModel): the shell holds the key, picks the provider and caches each
+// prompt, so this file names a model only as a hint.
+import { LanguageModel, type LanguageModelCallUsage, type LanguageModelTool } from "@assistant-ui/appos";
+import { DEFAULT_SPEAKER_NAME, type Segment, type Utterance } from "@shared/protocol.ts";
 import { formatSegments } from "./format.ts";
 import { modelCall } from "./pricing.ts";
 import type { Session } from "./session.ts";
-import { editTools } from "./edit-tools.ts";
+import { editTools, type LanguageModelStep } from "./edit-tools.ts";
 import { SUBJECTS_PATH } from "./subjects-file.ts";
 
-/** "omitted" (thinks, shows nothing), "summarized" (shown in the transcript's run details, a little slower), or "off" (fastest). */
-const UPDATER_THINKING: string = "omitted";
 type Effort = "low" | "medium" | "high";
 const UPDATER_EFFORT: Effort = "low";
 /** The conversation starts over, seeded with the file and recent transcript, once a request reaches this many tokens. */
@@ -64,64 +60,70 @@ How this conversation works:
 - Each of your responses is applied as a whole: if any call in it fails, all of its edits are rolled back and you get the errors. Then send a corrected response with every edit again.
 - When the file already reflects the transcript, call stop right away. When you edit, send all your edits and the stop call together in one response, so no further round trip is needed. Respond only with tool calls, never with text.`;
 
-const thinkingOff = UPDATER_THINKING === "off";
+/** The most one model call writes, thinking included. */
+const MAX_OUTPUT_TOKENS = 32_000;
 
-const updaterOptions = (modelId: string) =>
-  ({
-    thinking: thinkingOff
-      ? ({ type: "disabled" } as const)
-      : ({ type: "adaptive", display: UPDATER_THINKING === "omitted" ? "omitted" : "summarized" } as const),
-    effort: UPDATER_EFFORT,
-    // Haiku has no server-side refusal fallback; the larger models do.
-    ...(modelId.includes("haiku") ? {} : { fallbacks: "default" as const }),
-  });
-
-/** Prompt-cache breakpoint: the request up to here is reused by the next one. */
-const cached = { anthropic: { cacheControl: { type: "ephemeral" } } } as const;
+/** The tool that ends a run, alone or with the response's last edits. */
+const stopTool = (description: string): LanguageModelTool => ({
+  name: "stop",
+  description,
+  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  execute: () => "Stopped, unless another call in this response failed; then fix it and call stop again.",
+});
+const calledStop = (step: LanguageModelStep) => step.calls.some((call) => call.name === "stop");
 
 /** The new transcript, with the words still being spoken marked as such. */
-function formatNew(pending: Segment[], partial: Segment | null, speakerName: string) {
-  if (!partial) return formatSegments(pending, speakerName);
-  const inProgress = `${formatSegments([partial], speakerName)} (still being spoken)`;
-  return pending.length > 0 ? `${formatSegments(pending, speakerName)}\n${inProgress}` : inProgress;
+function formatNew(pending: Segment[], partial: Utterance | null) {
+  if (!partial) return formatSegments(pending);
+  const inProgress = `${formatSegments([partial])} (still being spoken)`;
+  return pending.length > 0 ? `${formatSegments(pending)}\n${inProgress}` : inProgress;
 }
 
 /** Tells the model who is talking, so it can tell speakers apart without making the notes about them. */
-const speakerNote = (name: string) =>
-  `Transcript lines are labeled with who said them; "${name}" is the person running this session, and these notes are theirs, so leave their name out of points. When you do need to name someone, use their label, not "the speaker".`;
+const SPEAKER_NOTE = `Transcript lines are labeled with who said them; "${DEFAULT_SPEAKER_NAME}" is the person running this session, and these notes are theirs, so leave their name out of points. When you do need to name someone, use their label, not "the speaker".`;
 
-/** Streams one model run into the session's activity log, and logs where its time went. */
-async function drain(session: Session, runId: string, result: ReturnType<typeof streamText<any, any>>, label: string) {
+/**
+ * Follows one prompt of `model` into the session's activity log: its thinking, and each model call with its price.
+ * Logs where its time went. The returned function stops following and answers the last call's input tokens.
+ */
+function follow(session: Session, runId: string, model: LanguageModel, asked: string, label: string) {
   const t0 = Date.now();
-  const timing: Record<string, number | string> = {};
-  const mark = (name: string) => (timing[name] ??= Date.now() - t0);
-  let step = 0;
-  for await (const part of result.stream) {
-    if (part.type !== "start" && part.type !== "start-step") mark(`firstPart${step}`);
-    if (part.type === "reasoning-start") mark(`thinkStart${step}`);
-    else if (part.type === "reasoning-end") mark(`thinkEnd${step}`);
-    else if (part.type === "tool-input-start") mark(`toolStart${step}`);
-    else if (part.type === "text-start") mark(`textStart${step}`);
-    else if (part.type === "tool-call") timing.calls = `${timing.calls ?? ""}${part.toolName}:${JSON.stringify(part.input).length} `;
-    else if (part.type === "text-delta") timing.textChars = Number(timing.textChars ?? 0) + part.text.length;
-    else if (part.type === "finish-step") {
-      timing[`stepEnd${step}`] = Date.now() - t0;
-      timing[`tokens${step}`] = `${part.usage.inputTokens ?? 0} in (${part.usage.inputTokenDetails?.cacheReadTokens ?? 0} cached) · ${part.usage.outputTokens ?? 0} out (${part.usage.outputTokenDetails?.reasoningTokens ?? "?"} thinking)`;
-      step++;
-    }
-    if (part.type === "reasoning-delta" && part.text) {
-      session.appendReasoning(runId, part.text);
-    } else if (part.type === "reasoning-end") {
-      session.appendReasoning(runId, "\n\n");
-    } else if (part.type === "finish-step") {
-      session.addCall(runId, modelCall(part.response.modelId, part.usage));
-    } else if (part.type === "error") {
-      throw part.error;
-    }
-  }
-  timing.total = Date.now() - t0;
-  console.log(`[${label}] timing`, JSON.stringify(timing));
-  return timing;
+  const steps: string[] = [];
+  let thought = false;
+  let lastInput = 0;
+  let lastOutput = 0;
+  const onReasoning = (e: Event) => {
+    thought = true;
+    session.appendReasoning(runId, (e as Event & { delta: string }).delta);
+  };
+  const onUsage = (e: Event) => {
+    const usage = (e as Event & { usage: LanguageModelCallUsage }).usage;
+    if (thought) session.appendReasoning(runId, "\n\n");
+    thought = false;
+    lastInput = usage.inputTokens;
+    lastOutput = usage.outputTokens;
+    session.addCall(runId, modelCall(asked, usage));
+    steps.push(`${Date.now() - t0}ms ${usage.inputTokens} in (${usage.cacheReadTokens} cached) · ${usage.outputTokens} out (${usage.reasoningTokens} thinking)`);
+  };
+  model.addEventListener("reasoning", onReasoning);
+  model.addEventListener("usage", onUsage);
+  return Object.assign(
+    () => {
+      model.removeEventListener("reasoning", onReasoning);
+      model.removeEventListener("usage", onUsage);
+      console.log(`[${label}] timing`, JSON.stringify({ steps, total: Date.now() - t0 }));
+      return lastInput;
+    },
+    {
+      /**
+       * Throws when the prompt ended on a call cut off at the output limit: an answer that ran out before its edits or
+       * its stop is not a finished run, so its transcript stays for the next one.
+       */
+      assertWhole() {
+        if (lastOutput >= MAX_OUTPUT_TOKENS) throw new Error("The model reached its output limit before it finished; the transcript is left for the next run.");
+      },
+    },
+  );
 }
 
 /**
@@ -132,7 +134,10 @@ async function drain(session: Session, runId: string, result: ReturnType<typeof 
  * restart the next run starts a fresh one the same way.
  */
 export class Updater {
-  private messages: ModelMessage[] = [];
+  /** The conversation, as a LanguageModel session; null until the next run starts one. */
+  private model: LanguageModel | null = null;
+  /** The tools of the run going on: the session's tools call these. */
+  private tools: LanguageModelTool[] = [];
   /** The file as this conversation last knew it; when the real one differs, the next message includes it. */
   private knownText: string | null = null;
   private lastInputTokens = 0;
@@ -143,7 +148,7 @@ export class Updater {
   constructor(private readonly session: Session) {}
 
   /**
-   * For changes the conversation is told about in its instructions, such as the server extending span ends: when the
+   * For changes the conversation is told about in its instructions, such as Session linking entries to their lines: when the
    * file was as the conversation knew it before the change, it still is after.
    */
   acknowledge(before: string, after: string) {
@@ -151,23 +156,20 @@ export class Updater {
   }
 
   /** Runs one update. `earlier` is already-handled transcript, used only when the conversation starts over. */
-  async run(runId: string, pending: Segment[], partial: Segment | null, earlier: Segment[]) {
+  async run(runId: string, pending: Segment[], partial: Utterance | null, earlier: Segment[]) {
     const session = this.session;
-    const speaker = session.speakerName;
     const modelId = session.updaterModel;
     if (this.modelId !== modelId) {
       // Another model cannot read this conversation's prompt cache, so it starts from the file instead.
       if (this.modelId !== null) console.log(`[updater] switching to ${modelId}`);
       this.modelId = modelId;
-      this.messages = [];
-      this.lastInputTokens = 0;
+      this.reset();
     }
     if (this.lastInputTokens >= COMPACT_AT_TOKENS) {
       console.log(`[updater] compacting at ${this.lastInputTokens} tokens`);
-      this.messages = [];
-      this.lastInputTokens = 0;
+      this.reset();
     }
-    const fresh = this.messages.length === 0;
+    const fresh = this.model === null;
     const parts: string[] = [];
     if (fresh) {
       const seed: Segment[] = [];
@@ -177,54 +179,73 @@ export class Updater {
         chars += earlier[i]!.text.length;
       }
       parts.push(`Current contents of ${SUBJECTS_PATH}:\n${session.subjectsText}`);
-      if (seed.length > 0) parts.push(`Recent transcript, already reflected in the file:\n${formatSegments(seed, speaker)}`);
+      if (seed.length > 0) parts.push(`Recent transcript, already reflected in the file:\n${formatSegments(seed)}`);
     } else if (session.subjectsText !== this.knownText) {
       parts.push(`The file was changed outside this conversation. Current contents of ${SUBJECTS_PATH}:\n${session.subjectsText}`);
     }
-    parts.push(`${fresh ? "New transcript" : "Transcript"} since the last update:\n${formatNew(pending, partial, speaker)}`);
-    const user: ModelMessage = { role: "user", content: parts.join("\n\n") };
+    parts.push(`${fresh ? "New transcript" : "Transcript"} since the last update:\n${formatNew(pending, partial)}`);
     this.knownText = session.subjectsText;
 
     const edits = editTools(session, runId, pending[0]?.start ?? partial?.start ?? 0, (text) => (this.knownText = text));
-    const result = streamText({
-      model: apposModel(modelId),
-      instructions: { role: "system", content: `${UPDATER_INSTRUCTIONS}\n- ${speakerNote(speaker)}`, providerOptions: cached },
-      // Only the newest message carries a breakpoint (the API allows four); the next request reads up to it.
-      messages: [...this.messages, { ...user, providerOptions: cached }],
-      stopWhen: edits.stopWhen((steps) => steps.length >= 12 || !!steps.at(-1)?.toolCalls.some((call) => call.toolName === "stop")),
-      // Without thinking, Haiku can be forced to call a tool, which skips the sentence it otherwise writes first.
-      ...(thinkingOff && modelId.includes("haiku") ? { toolChoice: "required" as const } : {}),
-      maxOutputTokens: 32000,
-      providerOptions: { anthropic: updaterOptions(modelId) },
-      tools: {
-        ...edits.tools,
-        stop: tool({
-          description:
-            "Ends this update. Call it once the file reflects the transcript: alone when nothing needs changing, or in the same response as your last edits.",
-          inputSchema: z.object({}),
-          execute: async () => "Stopped, unless another call in this response failed; then fix it and call stop again.",
-        }),
-      },
-    });
-
-    let timing: Record<string, number | string>;
+    this.tools = edits.tools;
+    // The run goes on a copy: only a run that succeeds joins the conversation.
+    const base = this.model ?? (await this.start(modelId));
+    const next = await base.clone();
+    const done = follow(session, runId, next, modelId, "updater");
+    let lastInput: number;
     try {
-      timing = await drain(session, runId, result, "updater");
+      await next.prompt(parts.join("\n\n"), { stopWhen: edits.stopWhen((step) => step.index + 1 >= 12 || calledStop(step)) });
       edits.assertApplied();
+      done.assertWhole();
     } catch (error) {
       // Leave the conversation as it was: the same transcript comes back in the next run, and any edits this run
       // made reach the model as a changed file. Twice in a row, start the conversation over instead.
+      next.destroy();
       this.knownText = null;
-      if (++this.failedRuns >= 2) this.messages = [];
+      // A conversation this run started has nothing in it yet: the next run starts one again, with the file.
+      if (++this.failedRuns >= 2 || !this.model) {
+        if (base !== this.model) base.destroy();
+        this.reset();
+      }
       throw error;
+    } finally {
+      lastInput = done();
     }
     this.failedRuns = 0;
-    // Every step's messages: result.response only has the last step's, which would drop the edit calls.
-    const messages = await result.responseMessages;
-    this.messages.push(user, ...messages);
+    base.destroy();
+    this.model = next;
     // The last request's input is the whole conversation so far.
-    this.lastInputTokens = (await result.steps).at(-1)?.usage.inputTokens ?? 0;
-    return timing;
+    this.lastInputTokens = lastInput;
+  }
+
+  /** A new conversation with `modelId`: the instructions, and tools that call the running update's. */
+  private start(modelId: string): Promise<LanguageModel> {
+    const tools = this.tools.map((t): LanguageModelTool => ({
+      ...t,
+      execute: (input: unknown) => {
+        const tool = this.tools.find((x) => x.name === t.name);
+        if (!tool) throw new Error(`There is no tool named ${t.name}.`);
+        return tool.execute(input);
+      },
+    }));
+    return LanguageModel.create({
+      model: modelId,
+      initialPrompts: [{ role: "system", content: `${UPDATER_INSTRUCTIONS}\n- ${SPEAKER_NOTE}` }],
+      tools: [
+        ...tools,
+        stopTool("Ends this update. Call it once the file reflects the transcript: alone when nothing needs changing, or in the same response as your last edits."),
+      ],
+      // Thinks a little.
+      thinkingEffort: UPDATER_EFFORT,
+      maxOutputTokens: MAX_OUTPUT_TOKENS,
+    });
+  }
+
+  /** The next run starts the conversation over. */
+  private reset() {
+    this.model?.destroy();
+    this.model = null;
+    this.lastInputTokens = 0;
   }
 }
 
@@ -249,41 +270,39 @@ const commandNote = (instruction: string) =>
 
 /**
  * One reorganize pass: a thinking model reviews the whole file against the whole transcript. The transcript comes
- * first and is marked for the prompt cache, since it only grows between passes. `instruction` is a command typed by
+ * first, so the shell's prompt cache keeps it across the pass's steps. `instruction` is a command typed by
  * the person running the session; a pass for one may take more rounds, since it can touch the whole map.
  */
 export async function runReorganize(session: Session, runId: string, reason: string, instruction?: string) {
   const edits = editTools(session, runId, session.transcript.at(-1)?.start ?? 0, undefined, true);
-  const result = streamText({
-    model: apposModel(REORGANIZE_MODEL),
-    instructions: { role: "system", content: `${REORGANIZE_INSTRUCTIONS}\n${speakerNote(session.speakerName)}`, providerOptions: cached },
-    messages: [
-      {
-        role: "user",
-        content: [
-          { type: "text", text: `Transcript so far:\n${formatSegments([...session.transcript], session.speakerName)}`, providerOptions: cached },
-          {
-            type: "text",
-            text: `${instruction ? commandNote(instruction) : `Why this pass: ${reason}`}\n\nCurrent contents of ${SUBJECTS_PATH}:\n${session.subjectsText}`,
-          },
-        ],
-      },
-    ],
-    stopWhen: edits.stopWhen((steps) => steps.length >= (instruction ? 16 : 8) || !!steps.at(-1)?.toolCalls.some((call) => call.toolName === "stop")),
-    maxOutputTokens: 32000,
-    providerOptions: {
-      anthropic: { thinking: { type: "adaptive", display: "summarized" }, effort: REORGANIZE_EFFORT, fallbacks: "default" },
-    },
-    tools: {
-      ...edits.tools,
-      stop: tool({
-        description: "Ends this pass, alone or in the same response as your last edits.",
-        inputSchema: z.object({}),
-        execute: async () => "Stopped, unless another call in this response failed; then fix it and call stop again.",
-      }),
-    },
+  const model = await LanguageModel.create({
+    model: REORGANIZE_MODEL,
+    initialPrompts: [{ role: "system", content: `${REORGANIZE_INSTRUCTIONS}\n${SPEAKER_NOTE}` }],
+    tools: [...edits.tools, stopTool("Ends this pass, alone or in the same response as your last edits.")],
+    thinkingEffort: REORGANIZE_EFFORT,
+    maxOutputTokens: MAX_OUTPUT_TOKENS,
   });
-  const timing = await drain(session, runId, result, "reorganize");
+  const done = follow(session, runId, model, REORGANIZE_MODEL, "reorganize");
+  try {
+    await model.prompt(
+      [
+        {
+          role: "user",
+          content: [
+            { type: "text", value: `Transcript so far:\n${formatSegments([...session.transcript])}` },
+            {
+              type: "text",
+              value: `${instruction ? commandNote(instruction) : `Why this pass: ${reason}`}\n\nCurrent contents of ${SUBJECTS_PATH}:\n${session.subjectsText}`,
+            },
+          ],
+        },
+      ],
+      { stopWhen: edits.stopWhen((step) => step.index + 1 >= (instruction ? 16 : 8) || calledStop(step)) },
+    );
+    done.assertWhole();
+  } finally {
+    done();
+    model.destroy();
+  }
   edits.assertApplied();
-  return timing;
 }

@@ -1,38 +1,53 @@
 // Runs a signed appOS app in an iframe on the host's page, with the host as
-// its shell. The same sandbox appOS uses: the bundle goes to the app's own
-// origin (`{key}` = the hash of its DID), whose boot page checks every
-// signature and the identity before it stores or serves a byte. The host
-// then answers the app's capability calls (appos:ai, appos:permission) with
-// its own services and default permissions.
+// its shell. The same sandbox appOS uses: the app runs on an origin made for
+// this page, labelIn(its id, this page's origin) (`{key}`), or
+// labelInSalted(id, origin, salt) with `salt` (the salt never leaves this page), whose boot page checks every
+// signature and the identity before it serves a byte. That origin is this
+// page's copy of the app: no other page, same-site ones included, opens it. The host then answers the app's
+// capability calls (appos:ai, appos:permission) with its own services and
+// default permissions.
 //
-// Wire (sandbox/src/boot.ts has the boot side, src/lib/sandbox.ts appOS's):
-//   boot -> host  appos:ready
-//   host -> boot  appos:open { hash, ack }   the origin may hold it already
-//   boot -> host  appos:need-bundle
-//   host -> boot  appos:load { bundle, hash, ack }   (unsigned: appos:load-url { bundle, url, hash, ack })
-//   boot -> host  appos:loaded { identity }
-//   host -> boot  appos:loaded:reply         `ack`: the boot page waits for it, then navigates to the app
+// A signed bundle at an https URL loads as appOS loads the apps their host
+// serves (workers/dashboard/src/lib/read-hosted.ts): this page reads its head and small files
+// from one stream, seeking by Range when needed. The sandbox reads the rest
+// from the same URL, file by file, each checked against its signed file list.
+// A bundle given as bytes, an unsigned one, or one whose host doesn't let
+// the sandbox read it (CORS) goes whole, as before; one signed without a
+// file list is refused (appos resign adds one). A host without Range
+// answers the whole file to each read: it works, slowly, and nothing is
+// stored whole.
+//
+// A host page that is itself framed (an appOS app's page, or a site inside
+// another) runs the app the same way (workers/sandbox/src/frame-policy.ts and
+// frame-policy.md), and answers none of its asks: appos:ai and appos:permission go up to this page's
+// own parent as this page's, so appOS asks the person and meters the spend.
+//
+// Booting it is the loader's (loader.ts: the bundle read, the direct open, trust, the build pin, the reveal at
+// first paint); what is here is the embed's half, its answers to the app:
 //   app  -> host  appos:ai [port], appos:permission { id, cap, request? }, appos:log …
-//   app  -> host  appos:error-report { report }   filed to `forwardErrors`, when set (src/lib/error-reports.ts)
+//   app  -> host  appos:hello   answered with the app and `site: true` (no file, no shell chrome)
+//   app  -> host  appos:error-report { report }   filed to `forwardErrors`, when set (workers/dashboard/src/lib/error-reports.ts)
+//   app  -> host  appos:open-settings, appos:voice
 //   host -> frame appos:pinch-in { x, y, deltaY, deltaMode }  a trackpad pinch
-//                 Chrome gave this page instead of the app (src/lib/frame-pinch.ts)
-import { bundleUrlId, labelForId, labelForUrl, parseDid } from "../../../src/lib/swbn/identity.ts";
-import { isSigned, isWebBundle, parseSignedBundle, verifySignatures } from "../../../src/lib/swbn/integrity.ts";
-import { readBundleMeta } from "../../../src/lib/bundle-meta.ts";
-import { frameAllow, readManifest, type FramePermission } from "../../../src/lib/swbn/manifest.ts";
-import { watchColorScheme, type ColorScheme, type ColorSchemePreference } from "../../../src/lib/color-scheme.ts";
-import { forwardFramePinch } from "../../../src/lib/frame-pinch.ts";
-import { openExternal } from "../../../src/lib/external-link.ts";
+//                 Chrome gave this page instead of the app (workers/dashboard/src/lib/frame-pinch.ts)
+import { ownSandbox, stageBundle, EmbedError, type StageOptions, type TrustStore } from "./copies.ts";
+import { loadApp, loadBundle, type EmbeddedApp, type RemoteSrc, type AppSource } from "./loader.ts";
+import { BASE_FRAME_ALLOW, frameAllow, type FramePermission } from "../../../workers/dashboard/src/lib/swbn/manifest.ts";
+import { type ColorSchemePreference } from "../../../workers/dashboard/src/lib/color-scheme.ts";
 import { aiBudget, browserSpendStore, serveAiPort, type AiService, type SpendStore } from "./ai.ts";
-import { DEFAULT_LIMIT, parseLimit, type SpendLimit } from "../../../src/lib/ai-spend.ts";
-import { errorFiler, type ErrorDest, type ErrorReport } from "../../../src/lib/error-reports.ts";
-import { withKeepalive } from "../../../src/lib/keepalive.ts";
+import { DEFAULT_LIMIT, parseLimit, type SpendLimit } from "../../../workers/dashboard/src/lib/ai-spend.ts";
+import { errorFiler, type ErrorDest, type ErrorReport } from "../../../workers/dashboard/src/lib/error-reports.ts";
+import { withKeepalive } from "../../../workers/dashboard/src/lib/keepalive.ts";
 
-/** The hosted sandbox: one origin per app identity. */
-export const DEFAULT_SANDBOX = "https://{key}.apps.auiusercontent.com";
+export { loadBundle, type EmbeddedApp, type LoadedBundle, type RemoteSrc } from "./loader.ts";
+export { DEFAULT_SANDBOX, EmbedError, keepSalt, type KeepSaltOptions, type StageOptions, type TrustStore } from "./copies.ts";
 
-/** The capabilities a host can serve. */
-export type Capability = "ai";
+/**
+ * What a host can let an app do: "ai", served by `services.ai`, and "clipboard", reading the clipboard, for an app
+ * that declares clipboard-read (appos.permissions) and asks for it (appos.permissions.request("clipboard")); the
+ * frame may read once the app restarts (appos.restart()). The browser asks the visitor too, keyed on this page's origin.
+ */
+export type Capability = "ai" | "clipboard";
 export type PermissionState = "granted" | "denied" | "prompt";
 /** Default answers. Missing means "prompt". */
 export type Permissions = Partial<Record<Capability, PermissionState>>;
@@ -42,39 +57,29 @@ export interface Services {
   ai?: AiService;
 }
 
-/** The app as the host knows it once the bundle's signatures check out. */
-export interface EmbeddedApp {
-  /** The app's identity: the signed bundle's DID, or an unsigned bundle's URL. */
-  id: string;
-  /** Signed (.swbn): its keys decide what runs. Unsigned (.wbn): its URL does. */
-  signed: boolean;
-  name: string;
-  /** data: URL, if the bundle has an icon. */
-  icon?: string;
-  /** The sandbox origin it runs on. */
-  origin: string;
-}
-
 export interface PermissionRequest {
   capability: Capability;
   app: EmbeddedApp;
 }
 
-export class EmbedError extends Error {
-  readonly code: string;
-  constructor(code: string, message: string) {
-    super(message);
-    this.name = "EmbedError";
-    this.code = code;
-  }
-}
-
 export interface EmbedOptions {
   /**
    * The bundle: a signed .swbn (a URL or its bytes), or an unsigned .wbn at
-   * a URL on this page's own origin, https or http on localhost.
+   * a URL on this page's own origin, https or http on localhost, *.localhost or 127.0.0.1.
    */
-  src: string | URL | ArrayBuffer | Uint8Array;
+  src: string | URL | ArrayBuffer | Uint8Array | RemoteSrc;
+  /**
+   * The signed bundle's DID, if you know it: only a bundle signed as this DID runs (one that isn't fails with
+   * "wrong-app"), and a cold visit starts the sandbox boot page at once, beside the bundle read.
+   */
+  did?: string;
+  /**
+   * A secret of this page (keepSalt makes and keeps one): the app then runs on labelInSalted(its id, this page's
+   * origin, salt), an origin that names neither the app nor this page to anyone without the salt, the app included,
+   * as appOS's own salt does. Still this page's alone: the sandbox checks the page's origin too. Changing it gives the
+   * page new, empty copies. Not for an app from a URL. Off by default.
+   */
+  salt?: string;
   services?: Services;
   permissions?: Permissions;
   /**
@@ -88,6 +93,12 @@ export interface EmbedOptions {
   /** Where spend is kept. Default: localStorage. */
   spendStore?: SpendStore;
   /**
+   * Where this page keeps what the sandbox checks its copy of a signed app against (TrustStore): the keys it pinned,
+   * and when the app's DID was last read. Sent with every open and kept from each answer.
+   * Default: localStorage.
+   */
+  trustStore?: TrustStore;
+  /**
    * Light or dark for the app. "system" (the default) follows this page's
    * prefers-color-scheme. Pass your site's own theme to have the app follow
    * your toggle. Sets the iframe's CSS color-scheme, which the app's page
@@ -96,15 +107,22 @@ export interface EmbedOptions {
   colorScheme?: ColorSchemePreference;
   /**
    * The sandbox origin template, with `{key}` for the app's label. Default
-   * DEFAULT_SANDBOX. The host's origin must be one of the sandbox's allowed
-   * parents (sandbox/src/config.ts).
+   * DEFAULT_SANDBOX, or, in an app's own page, the sandbox that page runs in
+   * (ownSandbox). Any https page (or http on localhost or 127.0.0.1) may frame
+   * it (workers/sandbox/src/frame-policy.ts).
    */
   sandbox?: string;
   /** Answers a "prompt" permission. Without it, "prompt" is a no. */
   onPermissionRequest?: (request: PermissionRequest) => boolean | Promise<boolean>;
+  /**
+   * The app's DID now lists keys that never signed this page's copy: it was handed to someone else, or its keys were
+   * lost. Answering yes runs the new one and erases this page's copy of the old one first; no (or no answer) leaves the
+   * copy as it is and fails with "keys-changed".
+   */
+  onKeysChanged?: (app: EmbeddedApp) => boolean | Promise<boolean>;
   /** The bundle verified; the frame is booting it. */
   onVerified?: (app: EmbeddedApp) => void;
-  /** The app's own document has loaded. */
+  /** The app's page is ready to show (painted, with any appos.delayShow() holds released). */
   onLoad?: (app: EmbeddedApp) => void;
   onError?: (error: EmbedError) => void;
   /** The app's console output and errors. */
@@ -117,105 +135,37 @@ export interface EmbedOptions {
    * shared with the page's own sendBeacon and keepalive fetches, has room; otherwise, or when one fails, as plain
    * requests, which a closing page may lose. A batch whose answer was lost after it arrived may arrive twice.
    * Missing: nothing is sent.
-   * `readErrorReports` (appos-host/server) checks a body.
+   * `readErrorReports` (@assistant-ui/appos-host/server) checks a body.
    */
   forwardErrors?: string | URL;
 }
 
 /** What embedApp's handle can change without reloading the app. */
-export type LiveOptions = Omit<EmbedOptions, "src" | "sandbox" | "spendStore">;
+export type LiveOptions = Omit<EmbedOptions, "src" | "did" | "sandbox" | "spendStore" | "trustStore" | "salt">;
 
 export interface Embed {
   /** Swaps services, permissions or callbacks; the app keeps running. */
   update(options: LiveOptions): void;
   /** Stops listening, aborts open calls and blanks the frame. */
   destroy(): void;
-}
-
-/** The iframe's sandbox flags: the same as appOS's app frames. */
-export const SANDBOX_FLAGS = "allow-scripts allow-same-origin allow-forms allow-popups allow-downloads";
-
-/** The app's origin for a sandbox template. */
-export function sandboxOrigin(template: string, key: string): string {
-  if (!template.includes("{key}")) throw new EmbedError("bad-sandbox", `The sandbox "${template}" has no {key}.`);
-  const origin = new URL(template.replace("{key}", key)).origin;
-  return origin;
-}
-
-export interface LoadedBundle {
-  bytes: ArrayBuffer;
-  /** SHA-256 of the bytes, hex: what the sandbox stores it under. */
-  hash: string;
-  /** The DID (signed) or the URL (unsigned). */
-  id: string;
-  signed: boolean;
-  /** The origin label: hash of the DID or URL. */
-  key: string;
-  name: string;
-  icon?: string;
-  /** The manifest's appos.permissions: what the frame is delegated. */
-  permissions?: FramePermission[];
-}
-
-async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
+  /**
+   * Erases this page's copy of the app: what it stored and the sandbox's copy of its bundle. The frame goes blank
+   * first; embed it again to start over. Rejects before the app's bundle has checked out (no copy to name yet).
+   */
+  erase(): Promise<void>;
 }
 
 /**
- * Fetches a bundle and checks it as far as the host can. Signed: a valid
- * integrity block, every signature valid, a DID the sandbox runs; the
- * sandbox checks it again, fully (keys for did:web/did:plc, the label,
- * downgrades), before it runs. Unsigned: a .wbn from this page's own
- * origin, whose URL becomes its identity; the sandbox checks that too.
+ * Checks an update for this page's copy of the app at `src` (a signed .swbn, its URL or bytes) while the app runs, as
+ * appOS checks its updates: every install check (signatures, the DID's keys now, the origin), and a higher build than
+ * the copy holds. With `apply`, the copy stores it, and the app runs it from its next open. Rejects with the
+ * sandbox's reason otherwise.
  */
-export async function loadBundle(src: EmbedOptions["src"], signal?: AbortSignal): Promise<LoadedBundle> {
-  let bytes: ArrayBuffer;
-  let url: string | undefined;
-  if (typeof src === "string" || src instanceof URL) {
-    url = new URL(src, location.href).href;
-    const res = await fetch(url, { signal, credentials: "omit" });
-    if (!res.ok) throw new EmbedError("fetch-failed", `Could not load ${url}: ${res.status} ${res.statusText}`);
-    bytes = await res.arrayBuffer();
-  } else {
-    bytes = src instanceof Uint8Array ? (new Uint8Array(src).buffer as ArrayBuffer) : src.slice(0);
-  }
-  const view = new Uint8Array(bytes);
-  const hash = await sha256Hex(bytes);
-  if (!isSigned(view)) {
-    if (!isWebBundle(view)) throw new EmbedError("not-a-bundle", "Not an app bundle (.wbn or .swbn).");
-    const id = url ? bundleUrlId(url) : undefined;
-    if (!url || !id) throw new EmbedError("unsigned", "An unsigned bundle (.wbn) needs an https URL (or http on localhost).");
-    if (new URL(id).origin !== location.origin) {
-      throw new EmbedError("unsigned", `An unsigned bundle must come from this site (${location.origin}). Sign it (appos sign) to embed it from ${new URL(id).origin}.`);
-    }
-    return { bytes, hash, id, signed: false, key: await labelForUrl(id), ...nameOf(view) };
-  }
-  let signed;
-  try {
-    signed = parseSignedBundle(view);
-    await verifySignatures(signed);
-  } catch (e) {
-    throw new EmbedError("bad-signature", `The bundle's signature does not check out: ${(e as Error).message}`);
-  }
-  if (!parseDid(signed.webBundleId)) {
-    throw new EmbedError("bad-identity", `"${signed.webBundleId}" is not a DID appOS runs (did:key, did:web, did:plc).`);
-  }
-  return { bytes, hash, id: signed.webBundleId, signed: true, key: await labelForId(signed.webBundleId), ...nameOf(signed.bundle) };
+export async function stageApp(src: string | URL | ArrayBuffer | Uint8Array, options: StageOptions = {}): Promise<{ version: string; build?: number; applied: boolean }> {
+  const bundle = await loadBundle(src);
+  if (!bundle.signed) throw new EmbedError("unsigned", "Only a signed bundle (.swbn) is an update.");
+  return stageBundle(bundle.id, bundle.bytes, options);
 }
-
-function nameOf(wbn: Uint8Array): { name: string; icon?: string; permissions?: FramePermission[] } {
-  try {
-    const meta = readBundleMeta(wbn);
-    return { name: meta.name ?? "This app", icon: meta.icon, permissions: readManifest(wbn).permissions };
-  } catch {
-    // The sandbox refuses a bundle it can't read; the name is cosmetic.
-    return { name: "This app" };
-  }
-}
-
-/** How long the boot page has to say it is ready. */
-const READY_TIMEOUT_MS = 15_000;
 
 /**
  * Runs the app at `src` in `iframe`. Returns at once; progress and errors
@@ -223,17 +173,19 @@ const READY_TIMEOUT_MS = 15_000;
  */
 export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embed {
   let live: LiveOptions = options;
-  const abort = new AbortController();
   const cleanups: (() => void)[] = [];
   /** Answers given to prompts in this embed; a reload asks again. */
   const answered = new Map<Capability, boolean>();
   const asking = new Map<Capability, Promise<boolean>>();
   let destroyed = false;
-  let preference = options.colorScheme ?? "system";
-  const setScheme = (next: ColorScheme) => (iframe.style.colorScheme = next);
-  let unwatch = watchColorScheme(preference, setScheme);
+  const abort = new AbortController();
+  /** The frame's allow as the site set it: this app's features go on top, and come off on destroy(), so an app shown next in it starts from the site's. */
+  const ownAllow = iframe.allow;
+  // Nested: this page is an app's own, in a sandbox, so the page above is its shell (appOS, or a site that embeds it).
+  // Any other page framed by a site keeps its calls: the site above it is nobody it trusts.
+  const nested = window.parent !== window && ownSandbox() !== undefined;
 
-  // The app's error reports, held and sent as appOS's shell sends its own (src/lib/error-filing.ts); `host` is the
+  // The app's error reports, held and sent as appOS's shell sends its own (workers/dashboard/src/lib/error-filing.ts); `host` is the
   // URL each was filed for. The site's own sendBeacon and keepalive fetches share the page's keepalive budget, which
   // withKeepalive can't count, so a keepalive request that fails goes once more as a plain one. That may send a batch
   // twice: a request that reached the site's server but whose answer was lost fails too.
@@ -250,12 +202,6 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
   window.addEventListener("pagehide", reports.flushNow);
   document.addEventListener("visibilitychange", onHidden);
 
-  const fail = (error: unknown) => {
-    if (destroyed) return;
-    const e = error instanceof EmbedError ? error : new EmbedError("error", error instanceof Error ? error.message : String(error));
-    live.onError?.(e);
-  };
-
   const state = (cap: Capability): PermissionState => {
     const answer = answered.get(cap);
     if (answer !== undefined) return answer ? "granted" : "denied";
@@ -268,7 +214,9 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
     let p = asking.get(cap);
     if (!p) {
       const ask = live.onPermissionRequest;
-      p = Promise.resolve(ask ? ask({ capability: cap, app }) : false)
+      // A host's answer that throws or rejects is a no: the app's ask is answered either way.
+      p = new Promise<boolean>((resolve) => resolve(ask ? ask({ capability: cap, app }) : false))
+        .catch(() => false)
         .then((yes) => {
           answered.set(cap, yes === true);
           return yes === true;
@@ -279,84 +227,127 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
     return p;
   };
 
-  void (async () => {
-    const bundle = await loadBundle(options.src, abort.signal);
-    if (destroyed) return;
-    const origin = sandboxOrigin(options.sandbox ?? DEFAULT_SANDBOX, bundle.key);
-    const app: EmbeddedApp = { id: bundle.id, signed: bundle.signed, name: bundle.name, icon: bundle.icon, origin };
-    // Not a limit (missing, NaN, over MAX_LIMIT): the default, never none.
-    const limit = () => parseLimit(live.spendLimit) ?? DEFAULT_LIMIT;
-    const budget = aiBudget(app.id, limit, options.spendStore ?? browserSpendStore());
-    live.onVerified?.(app);
-    let expectAppLoad = false;
-    // A sandbox that refuses to be framed (frame-ancestors) or is down never says so.
-    const silent = setTimeout(
-      () => fail(new EmbedError("no-sandbox", `The sandbox at ${origin} did not answer. Check that it is reachable and lets ${location.origin} frame it.`)),
-      READY_TIMEOUT_MS,
-    );
+  /**
+   * Nested: the app's ask for AI, sent up as this page's own. appOS (or the site on top) answers it, asking the person
+   * there if it must; this page's permissions and onPermissionRequest never do.
+   */
+  const askUp = (request: boolean) =>
+    new Promise<string>((resolve) => {
+      const upId = `appos-host-${crypto.randomUUID()}`;
+      const done = (state: string) => {
+        window.removeEventListener("message", onReply);
+        abort.signal.removeEventListener("abort", stop);
+        resolve(state);
+      };
+      const onReply = (e: MessageEvent) => {
+        const d = e.data as { type?: unknown; id?: unknown; state?: unknown } | null;
+        if (e.source !== window.parent || d?.type !== "appos:permission:reply" || d.id !== upId) return;
+        done(d.state === "granted" || d.state === "prompt" ? d.state : "denied");
+      };
+      const stop = () => done("denied");
+      window.addEventListener("message", onReply);
+      abort.signal.addEventListener("abort", stop);
+      window.parent.postMessage({ type: "appos:permission", id: upId, cap: "ai", request }, "*");
+    });
 
-    const send = (msg: unknown, transfer: Transferable[] = []) => iframe.contentWindow?.postMessage(msg, origin, transfer);
-    const sendBundle = () => {
-      const copy = bundle.bytes.slice(0);
-      if (bundle.signed) send({ type: "appos:load", bundle: copy, hash: bundle.hash, ack: true }, [copy]);
-      else send({ type: "appos:load-url", bundle: copy, url: bundle.id, hash: bundle.hash, ack: true }, [copy]);
-    };
+  // What every app's frame gets (copying, the wake lock) and what the app declared (appos.permissions) go in before the
+  // frame loads: allow is read at navigation. Reading the clipboard is the "clipboard" capability: in once granted,
+  // never asked here.
+  let declared: FramePermission[] | undefined;
+  const allowFor = (permissions?: FramePermission[]) => {
+    declared = permissions;
+    const extra = frameAllow(permissions, (cap) => cap === "clipboard" && !nested && state("clipboard") === "granted");
+    return [...new Set([...ownAllow.split(";").map((f) => f.trim()).filter(Boolean), ...BASE_FRAME_ALLOW, ...extra])].join("; ");
+  };
 
-    const onMessage = (event: MessageEvent) => {
-      if (event.origin !== origin || event.source !== iframe.contentWindow) return;
-      const data = event.data as { type?: unknown; id?: unknown; cap?: unknown; request?: unknown; url?: unknown } | null;
-      const type = typeof data?.type === "string" ? data.type : "";
-      const id = typeof data?.id === "string" ? data.id : "";
+  // The app's daily AI spend, metered per app.
+  let budget: { id: string; meter: ReturnType<typeof aiBudget> } | undefined;
+  const budgetOf = (app: EmbeddedApp) => {
+    if (budget?.id !== app.id) {
+      // Not a limit (missing, NaN, over MAX_LIMIT): the default, never none.
+      const limit = () => {
+        const l = parseLimit(live.spendLimit);
+        return l === undefined ? DEFAULT_LIMIT : l;
+      };
+      budget = { id: app.id, meter: aiBudget(app.id, limit, options.spendStore ?? browserSpendStore()) };
+    }
+    return budget.meter;
+  };
+
+  const src = options.src;
+  const bundle: AppSource =
+    typeof src === "string" || src instanceof URL
+      ? { url: src, ...(options.did && { did: options.did }) }
+      : "remote" in src
+        ? src
+        : { bytes: src, ...(options.did && { did: options.did }) };
+
+  const loader = loadApp(iframe, {
+    bundle,
+    trustStore: options.trustStore,
+    sandbox: options.sandbox,
+    salt: options.salt,
+    colorScheme: options.colorScheme ?? "system",
+    allow: allowFor,
+    onReady: (app) => live.onVerified?.(app),
+    onPainted: (app) => live.onLoad?.(app),
+    onError: (e) => live.onError?.(e),
+    onKeysChanged: (app) => (live.onKeysChanged ? live.onKeysChanged(app) : false),
+    // The app's page went: its AI calls end.
+    onUnload: () => {
+      for (const close of cleanups.splice(0)) close();
+    },
+    onMessage: (type, data, event, post) => {
+      const current = loader.app;
+      if (!current || destroyed) return;
+      const id = typeof data.id === "string" ? data.id : "";
+      const declaresClipboard = !!declared?.includes("clipboard-read");
       switch (type) {
-        case "appos:ready":
-          clearTimeout(silent);
-          send({ type: "appos:open", hash: bundle.hash, ack: true });
+        case "appos:hello":
+          // A site's frame: no file, no shell chrome (markSpace 0), and the app can tell where it runs (appos.onSite).
+          post({ type: "appos:hello:reply", id, did: current.id, ...(current.name !== "This app" && { name: current.name }), version: "0", site: true });
           return;
-        case "appos:need-bundle":
-          sendBundle();
-          return;
-        case "appos:loaded":
-          expectAppLoad = true;
-          send({ type: "appos:loaded:reply" });
-          return;
-        case "appos:error": {
-          const d = event.data as { message?: unknown; code?: unknown };
-          fail(new EmbedError(typeof d.code === "string" ? d.code : "sandbox", String(d.message ?? "The sandbox refused the app.")));
-          return;
-        }
         case "appos:error-report": {
           const to = live.forwardErrors;
-          if (to) reports.file({ host: new URL(to, location.href).href, app: app.id }, (event.data as { report?: unknown }).report);
+          if (to) reports.file({ host: new URL(to, location.href).href, app: current.id }, data.report);
           return;
         }
-        case "appos:log": {
-          const d = event.data as { level?: unknown; text?: unknown; time?: unknown };
-          live.onLog?.({ level: String(d.level ?? "log"), text: String(d.text ?? ""), time: Number(d.time) || Date.now() });
+        case "appos:log":
+          live.onLog?.({ level: String(data.level ?? "log"), text: String(data.text ?? ""), time: Number(data.time) || Date.now() });
           return;
-        }
         case "appos:ai": {
           const port = event.ports[0];
-          if (port) cleanups.push(serveAiPort(port, live.services?.ai, () => allowed(app, "ai"), budget));
+          if (!port) return;
+          // Nested: the call goes up as this page's own, so appOS (or the site on top) asks and meters it.
+          // To this page's parent, whichever origin it is: it holds this page's frame for as long as the page lives.
+          if (nested) window.parent.postMessage({ type: "appos:ai" }, "*", [port]);
+          else cleanups.push(serveAiPort(port, live.services?.ai, () => allowed(current, "ai"), budgetOf(current)));
           return;
         }
         case "appos:permission": {
-          const reply = (body: Record<string, unknown>) => send({ type: "appos:permission:reply", id, ...body });
-          if (data?.cap !== "ai") {
+          const reply = (body: Record<string, unknown>) => post({ type: "appos:permission:reply", id, ...body });
+          if (data.cap === "clipboard") {
+            // Only for an app that declares it. Nested, no: the page above can't be asked to let this page's frame read.
+            if (!declaresClipboard || nested) reply({ state: "denied" });
+            else if (data.request) void allowed(current, "clipboard").then((yes) => reply({ state: yes ? "granted" : "denied" }));
+            else reply({ state: state("clipboard") });
+            return;
+          }
+          if (data.cap !== "ai") {
             reply({ state: "denied" });
             return;
           }
+          if (nested) {
+            void askUp(!!data.request).then((s) => reply({ state: s }));
+            return;
+          }
           if (!live.services?.ai) reply({ state: "denied" });
-          else if (data.request) void allowed(app, "ai").then((yes) => reply({ state: yes ? "granted" : "denied" }));
+          else if (data.request) void allowed(current, "ai").then((yes) => reply({ state: yes ? "granted" : "denied" }));
           else reply({ state: state("ai") });
           return;
         }
         case "appos:open-settings":
-          send({ type: "appos:open-settings:reply", id });
-          return;
-        case "appos:open-external":
-          // Synchronous, so the tap that sent it still counts as a gesture (src/lib/external-link.ts).
-          if (openExternal(data?.url)) send({ type: "appos:open-external:reply", id });
-          else send({ type: "appos:open-external:reply", id, error: "bad-request", message: "Only https links can be opened." });
+          post({ type: "appos:open-settings:reply", id });
           return;
         case "appos:voice": {
           // Voice speaks in events (appos-client's transcribe).
@@ -377,52 +368,26 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
         port.postMessage({ error: { code: "unavailable", message } });
         port.close();
       }
-      if (type.startsWith("appos:") && id) send({ type: `${type}:reply`, id, error: "unavailable", message });
-    };
-    const onLoad = () => {
-      if (!expectAppLoad) return;
-      expectAppLoad = false;
-      live.onLoad?.(app);
-    };
-    window.addEventListener("message", onMessage);
-    iframe.addEventListener("load", onLoad);
-    // Chrome's misrouted pinch over the frame goes to the app, and this page doesn't zoom.
-    const offPinch = forwardFramePinch(iframe, origin);
-    cleanups.push(() => {
-      clearTimeout(silent);
-      window.removeEventListener("message", onMessage);
-      iframe.removeEventListener("load", onLoad);
-      offPinch();
-    });
-    iframe.setAttribute("sandbox", SANDBOX_FLAGS);
-    // What the app declared (appos.permissions), before the frame loads: allow is read at navigation.
-    const extra = frameAllow(bundle.permissions);
-    if (extra.length) iframe.allow = [...new Set([...iframe.allow.split(";").map((f) => f.trim()).filter(Boolean), ...extra])].join("; ");
-    iframe.src = `${origin}/__appos/boot.html`;
-  })().catch((e) => {
-    if (!abort.signal.aborted) fail(e);
+      if (type.startsWith("appos:") && id) post({ type: `${type}:reply`, id, error: "unavailable", message });
+    },
   });
 
   return {
     update(next) {
       live = next;
-      const nextPreference = next.colorScheme ?? "system";
-      if (nextPreference !== preference) {
-        preference = nextPreference;
-        unwatch();
-        unwatch = watchColorScheme(preference, setScheme);
-      }
+      loader.setColorScheme(next.colorScheme ?? "system");
     },
+    erase: () => loader.erase(),
     destroy() {
       destroyed = true;
       // What the app reported and this page still holds goes now: the app is gone.
       reports.flushNow();
       window.removeEventListener("pagehide", reports.flushNow);
       document.removeEventListener("visibilitychange", onHidden);
-      unwatch();
       abort.abort();
       for (const c of cleanups.splice(0)) c();
-      iframe.removeAttribute("src");
+      loader.destroy();
+      iframe.allow = ownAllow;
     },
   };
 }

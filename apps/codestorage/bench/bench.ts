@@ -6,19 +6,21 @@
 // after it restarts, and for one more commit on top.
 //
 //   git clone https://github.com/assistant-ui/assistant-ui /tmp/aui
-//   pnpm codestorage:bench /tmp/aui [--pushes 4] [--no-tags] [--skip-upload]
+//   node apps/codestorage/bench/run.mjs /tmp/aui [--pushes 4] [--no-tags] [--skip-upload]
 //
 // The history goes up in --pushes parts (a push brings at most GIT_PUSH_MAX,
 // backend/body.ts), then its tags, as `git push --tags` sends them.
 import "../src/buffer";
 import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
-import { durableSql } from "../../../tests/unit/durable-sql";
+import { durableSql } from "../../../scripts/durable-sql";
 import { GIT_PUSH_MAX } from "../backend/body";
 import { FLUSH, PushBody, advertise, concat, pkt, receivePack } from "../backend/smart-http";
 import { SqlFs, type Sql } from "../backend/sqlfs";
-import * as gitModule from "../src/git";
-import { Repo, ZERO_OID, type Commit } from "../src/git";
+import { sqlAnswers } from "../backend/answers";
+import { PackObjects } from "../backend/objects";
+import { runs } from "../src/batch";
+import { leanCommit, Repo, ZERO_OID } from "../src/git";
 
 const MB = 1024 * 1024;
 const OPEN_WEB_MAX = 100 * MB;
@@ -33,7 +35,7 @@ interface Counts {
 const counts: Counts = { statements: 0, rowsRead: 0, rowsWritten: 0, bytesWritten: 0, ms: 0 };
 const zero = () => Object.assign(counts, { statements: 0, rowsRead: 0, rowsWritten: 0, bytesWritten: 0, ms: 0 });
 
-/** A Durable Object's SQLite (tests/unit/durable-sql.ts), counting what each statement does. */
+/** A Durable Object's SQLite (scripts/durable-sql.ts), counting what each statement does. */
 function sqlite(): { sql: Sql; transaction<T>(fn: () => T): T } {
   const db = new DatabaseSync(":memory:");
   const durable = durableSql(db, { cache: true });
@@ -103,16 +105,9 @@ function pushBody(commands: [string, string, string][], pack: Uint8Array) {
   return concat([...lines, FLUSH, pack]);
 }
 
-/** Parts of the app an older checkout lacks (run.mjs loads them when they're there). */
-interface Optional {
-  answers?: typeof import("../backend/answers");
-  batch?: typeof import("../src/batch");
-  objects?: typeof import("../backend/objects");
-}
-
-async function main(argv: string[], optional: Optional = {}) {
+async function main(argv: string[]) {
   const src = argv.find((a, i) => !a.startsWith("--") && argv[i - 1] !== "--pushes");
-  if (!src) throw new Error("Name a git repository: pnpm codestorage:bench <dir>.");
+  if (!src) throw new Error("Name a git repository: node apps/codestorage/bench/run.mjs <dir>.");
   const flag = (name: string) => argv[argv.indexOf(name) + 1];
   const pushes = Number(argv.includes("--pushes") ? flag("--pushes") : 4);
   const tip = text(src, "rev-parse", "HEAD");
@@ -133,9 +128,8 @@ async function main(argv: string[], optional: Optional = {}) {
   // --- Push: the history in `pushes` parts (one push of all of it is over the push limit).
   const { sql, transaction } = sqlite();
   const fs = new SqlFs(sql);
-  // The server's object store, where the checkout has one (it reads every pack as a file without).
-  const store = (f: SqlFs) => (optional.objects ? new optional.objects.PackObjects(sql, f, transaction) : undefined);
-  const objects = store(fs)!;
+  const store = (f: SqlFs) => new PackObjects(sql, f, transaction);
+  const objects = store(fs);
   const repo = await Repo.open(fs, undefined, objects);
   let from = ZERO_OID;
   let packTotal = 0;
@@ -143,8 +137,8 @@ async function main(argv: string[], optional: Optional = {}) {
     const to = firstParent[Math.round((firstParent.length - 1) * (i / pushes))];
     const pack = new Uint8Array(gitOut(src, ["pack-objects", "--revs", "--stdout", "--delta-base-offset", "-q"], `${to}\n${from === ZERO_OID ? "" : `^${from}\n`}`));
     packTotal += pack.byteLength;
-    const objects = new DataView(pack.buffer, pack.byteOffset + 8, 4).getUint32(0);
-    const res = await timed(`push ${i}/${pushes}: ${mb(pack.byteLength)} pack, ${fmt(objects)} objects${pack.byteLength > GIT_PUSH_MAX ? ` (over the ${mb(GIT_PUSH_MAX)} push limit)` : ""}`, () =>
+    const count = new DataView(pack.buffer, pack.byteOffset + 8, 4).getUint32(0);
+    const res = await timed(`push ${i}/${pushes}: ${mb(pack.byteLength)} pack, ${fmt(count)} objects${pack.byteLength > GIT_PUSH_MAX ? ` (over the ${mb(GIT_PUSH_MAX)} push limit)` : ""}`, () =>
       receivePack({ repo, fs, objects, transaction }, PushBody.of(fs, pushBody([[from, to, "refs/heads/main"]], pack))).then((r) => r.text()),
     );
     if (!res.includes("ok refs/heads/main")) throw new Error(`push ${i} failed: ${res}`);
@@ -168,8 +162,7 @@ async function main(argv: string[], optional: Optional = {}) {
 
   // --- The pages. "first visit": a LiveWorker that just started, nothing worked out yet. "restarted": started
   // again (no parsed packs, nothing in memory), after that visit. "next commit": one more commit on top, then its pages.
-  const answers = optional.answers?.sqlAnswers(sql);
-  const lean = (gitModule as { leanCommit?: (c: Commit) => Commit }).leanCommit ?? ((c: Commit) => c);
+  const answers = sqlAnswers(sql);
   const dir = files.map((f) => f.path.split("/").slice(0, -1).join("/")).filter((d) => d.split("/").length === 3)[0] ?? "";
   const readme = files.find((f) => /^readme\.md$/i.test(f.path))?.path ?? files[0].path;
   const pages = async (label: string, r: Repo, at: string) => {
@@ -182,7 +175,7 @@ async function main(argv: string[], optional: Optional = {}) {
     await timed(`${label} · home: README`, () => r.read(at, readme), (b) => `${((b?.byteLength ?? 0) / 1024).toFixed(1)} KB`);
     await timed(`${label} · folder ${dir}: last commit per row`, () => r.lastCommits(at, dir), jsonSize);
     await timed(`${label} · file ${readme}: its history`, () => r.log("main", 300, readme), jsonSize);
-    await timed(`${label} · Commits: 300 newest`, () => r.log("main", 300).then((l) => l.map(lean)), jsonSize);
+    await timed(`${label} · Commits: 300 newest`, () => r.log("main", 300).then((l) => l.map(leanCommit)), jsonSize);
     await timed(`${label} · a commit's changes`, () => r.changesIn(at), jsonSize);
   };
   const opened = () => {
@@ -220,9 +213,8 @@ async function main(argv: string[], optional: Optional = {}) {
       blobs.set(picked[i].path, new Uint8Array(all.subarray(nl + 1, nl + 1 + size)));
       at = nl + 1 + size + 1;
     }
-    // As the app sends them: one request each, or (with src/batch.ts) small files many to a request.
-    const batch = optional.batch;
-    const requests = batch ? batch.runs([...blobs.values()], 900 * 1024).length : blobs.size;
+    // As the app sends them: small files many to a request (src/batch.ts).
+    const requests = runs([...blobs.values()], 900 * 1024).length;
     const oids = new Map<string, string>();
     await timed(`upload: ${fmt(picked.length)} files (${mb(bytes)}) in ${fmt(requests)} requests`, async () => {
       for (const [p, data] of blobs) oids.set(p, await up.writeBlob(data));

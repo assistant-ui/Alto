@@ -1,0 +1,487 @@
+// Types of the appOS host kit (packages/host-kit/kit.ts, built by `pnpm host:kit`).
+// Kept by hand next to the source (TypeScript 7 can't emit one file); the end
+// of packages/host-kit/kit.ts holds it to the module at `pnpm typecheck`.
+
+// --- Identity (workers/dashboard/src/lib/swbn/identity.ts)
+export declare function didKeyFor(raw: Uint8Array): string;
+export declare function labelForId(id: string): Promise<string>;
+export declare function parseDid(id: unknown): { method: "key" | "web" | "plc"; id: string } | undefined;
+
+// --- Bundles (workers/cloud/deploy.ts)
+export interface Release {
+  version?: string;
+  build?: number;
+}
+export interface VerifiedIdentity {
+  id: string;
+  method: "key" | "web" | "plc";
+  signers: string[];
+  keys: string[];
+  pinnedKeys: string[];
+  keysChanged: boolean;
+  verifiedAt: number;
+}
+export interface OpenWebInfo {
+  maxBody: number;
+}
+/** What verifyDeploy makes of a bundle (workers/cloud/deploy.ts Deployed; keep them matching). */
+export interface Deployed {
+  did: string;
+  label: string;
+  /** SHA-512 of the inner .wbn, hex. */
+  bundleHash: string;
+  version: string;
+  build?: number;
+  /** appos.minimumBuild: no server below it runs once this build is stored. */
+  minimumBuild?: number;
+  /** Kit 19: a Release only (a bare version string from before builds is gone). */
+  highest: Release;
+  identity: VerifiedIdentity;
+  /** appos.actors, if the app has LiveWorkers. */
+  backend?: { main: string; classes: string[] };
+  /** appos.server, if the app has one. */
+  server?: { main: string; routes: string[]; codeHash: string };
+  update?: string;
+  /** appos.network: the hosts listed, or "public" (any public host). */
+  network: "public" | string[];
+  /** appos.openWeb: its files' owners may open one to the open web, with this largest body. */
+  openWeb?: OpenWebInfo;
+  /** appos.mcp: each file serves MCP at its address + /mcp, the LiveWorker's onMcp. */
+  mcp?: true;
+  /** appos.storage: its files' owners may give a file more room for blobs (the host's own prompt; Blobs.setRoom). */
+  storage?: true;
+  /** appos.home: the app has a home file, its first class's. Kit 17; a build kept before reads as none. */
+  home?: true;
+  /** appos.embeddable: the pages of the app other apps may show inside theirs (appos.embed), by path. */
+  embeddable?: string[];
+  /**
+   * appos.connections: the person's accounts at other services through env.appos.connections (their GitHub with these
+   * scopes; their Atmosphere account, to publish records of these collections; servers they choose). A host without
+   * the service ignores it.
+   */
+  connections?: { github?: { scopes: ("read" | "write")[] }; atproto?: { scopes: string[] }; custom?: true };
+  /** SHA-256 of the actor module, hex ("" without LiveWorkers). */
+  codeHash: string;
+  deployedAt: number;
+}
+export declare const MAX_BUNDLE_BYTES: number;
+export declare class DeployError extends Error {
+  readonly code: string;
+  readonly status: number;
+  constructor(message: string, code?: string, status?: number);
+}
+/**
+ * The cloud's deploy checks: signatures, appos.did, label, the DID's keys
+ * (pinned over `previous`), no downgrade, and the actor module's text. A host
+ * also refuses an app whose network is "public" (DeployError "network-public"):
+ * only the cloud runs those.
+ */
+export declare function verifyDeploy(
+  bytes: Uint8Array,
+  previous: Deployed | undefined,
+  options?: {
+    fetcher?: (url: string) => Promise<Response>;
+    now?: number;
+    /** Keep a build without a backend too (the cloud's Mint builds). */
+    frontendOnly?: boolean;
+  },
+): Promise<{ record: Deployed; code: string; serverCode?: string; swbn: Uint8Array }>;
+export declare function releaseOf(d: { version: string; build?: number }): Release;
+export declare function releaseLess(a: Release | undefined, b: Release | undefined): boolean;
+
+// --- The actor wrapper (workers/cloud/runtime.ts)
+export declare const RESERVED_METHODS: string[];
+/**
+ * "appos.js" (the wrapper, exporting each class, and the main module), "appos-prims.js" (the built-ins it imports) and
+ * "app.js" (the app's module): load every module it returns. `storageBytes`: the storage limit, past which a write
+ * that grows the facet's SQLite throws storage-full.
+ */
+export declare function backendModules(
+  code: string,
+  classes: string[],
+  options?: {
+    /** The host attaches the facet (__apposAttach) before every call; one that reaches it unattached is refused (the cloud's). */
+    attachFirst?: boolean;
+    storageBytes?: number;
+  },
+): Record<string, { js: string }>;
+
+// --- Actors (workers/dashboard/src/lib/live-workers/model.ts, hosts.ts)
+export declare const ROLES: readonly ["owner", "editor", "viewer"];
+export type Role = "owner" | "editor" | "viewer";
+export interface LiveWorkerRef {
+  host: string;
+  name: string;
+  key: string;
+}
+/** "cloud": the appOS cloud's name in actor ids. Other hosts are named by their URL's host. */
+export declare const CLOUD: "cloud";
+/** "<host>-<Class>-<key>", as apps see it. */
+export declare function liveWorkerId(ref: LiveWorkerRef): string;
+export declare function parseLiveWorkerId(id: unknown): LiveWorkerRef | undefined;
+/** "<Class>-<key>": an id on a host's own wire, without the host. */
+export declare function hostLiveWorkerId(ref: Omit<LiveWorkerRef, "host">): string;
+export declare function parseHostLiveWorkerId(id: unknown): Omit<LiveWorkerRef, "host"> | undefined;
+export declare function isRole(r: unknown): r is Role;
+export interface LiveWorkerEntry {
+  id: string;
+  name: string;
+  role: Role;
+  url?: string;
+  home?: true;
+  size?: number;
+  openWeb?: true;
+  storage?: number;
+  shared?: true;
+  title?: string;
+  folder?: string;
+  path?: string;
+  updated?: number;
+}
+export interface LiveWorkerHostRequest {
+  method: string;
+  path: string;
+  headers: Headers;
+  body?: ArrayBuffer;
+  signal?: AbortSignal;
+}
+/** An app its host serves: its hash, and its bytes once a host asks for them (workers/dashboard/src/lib/cloud.ts). */
+export interface LazyBundle {
+  hash: string;
+  load: () => Promise<ArrayBuffer>;
+  url?: string;
+}
+export interface HostedApp {
+  did: string;
+  name?: string;
+  bundle?: ArrayBuffer;
+  hosted?: LazyBundle;
+}
+/** An error in an app's pages, filed to its host (workers/dashboard/src/lib/error-reports.ts). */
+export interface ErrorReport {
+  code: string;
+  message: string;
+  route?: string;
+  count: number;
+}
+export interface LiveWorkerHost {
+  readonly id: string;
+  readonly alwaysOn?: boolean;
+  create(app: HostedApp, name: string, opts?: { home?: boolean | "if-free" }): Promise<{ id: string }>;
+  list(app: HostedApp): Promise<LiveWorkerEntry[]>;
+  files(): Promise<HostFile[]>;
+  fetch(app: HostedApp, ref: LiveWorkerRef, req: LiveWorkerHostRequest): Promise<Response>;
+  errorReports?(app: HostedApp, reports: ErrorReport[]): Promise<void>;
+  prepareErrorReports?(batches?: number): void;
+}
+export interface AppRef {
+  did: string;
+  name?: string;
+  src: string;
+  bundle?: string;
+}
+export interface HostFile extends LiveWorkerEntry {
+  app: AppRef;
+}
+export interface CloudSide {
+  fetch(path: string, init: { method: string; headers?: Headers; body?: ArrayBuffer; signal?: AbortSignal }): Promise<Response>;
+  signedIn(): Promise<boolean>;
+  declared(): Promise<boolean>;
+  link(id: string): Promise<string>;
+}
+export declare function registerLiveWorkerHost(host: LiveWorkerHost): () => void;
+export declare function setDefaultLiveWorkerHost(id: string | undefined): void;
+export declare function routeLiveWorker(app: HostedApp, req: LiveWorkerHostRequest, cloud: CloudSide): Promise<Response | undefined>;
+export declare function createLiveWorker(
+  app: HostedApp,
+  name: string,
+  cloud: CloudSide,
+  opts?: { home?: boolean | "if-free"; host?: string; headers?: Headers; signal?: AbortSignal; title?: string; folder?: string },
+): Promise<Response>;
+
+// --- The shell's host client (workers/dashboard/src/lib/live-workers/host-client.ts)
+export declare const HOST_API: "/appos-host/v1";
+export declare const DISCOVERY_PATH: "/.well-known/oauth-authorization-server";
+export declare const APP_HEADER: "x-appos-app";
+export declare function hostOrigin(raw: unknown): string | undefined;
+export declare function isHostToken(t: unknown): t is string;
+export declare function newAuthorization(): Promise<{ verifier: string; challenge: string; state: string }>;
+export interface HostSignIn {
+  origin: string;
+  authorizationEndpoint: string;
+  iss: boolean;
+  /** It says it's always on (appos_always_on): New counts it as a server. */
+  alwaysOn: boolean;
+}
+export interface HostAccount {
+  name?: string;
+  email?: string;
+  picture?: string;
+}
+export declare function parseHostInput(raw: string): { origin: string; loginHint?: string } | undefined;
+export declare function discoverHost(origin: string, doFetch?: typeof fetch): Promise<HostSignIn>;
+export declare function authorizeUrl(
+  signIn: HostSignIn,
+  p: { clientId: string; redirectUri: string; challenge: string; state: string; loginHint?: string },
+): string;
+export declare function hostAccount(raw: unknown): HostAccount | undefined;
+export declare function newDpopKey(): Promise<CryptoKeyPair>;
+export declare function dpopProof(key: CryptoKeyPair, method: string, url: string, accessToken?: string): Promise<string>;
+export declare function redeemCode(
+  host: string,
+  p: { code: string; verifier: string; clientId: string; redirectUri: string; key: CryptoKeyPair },
+  doFetch?: typeof fetch,
+): Promise<{ token: string; account?: HostAccount }>;
+export declare function revokeHostToken(host: string, token: string, key: CryptoKeyPair, doFetch?: typeof fetch): Promise<void>;
+export declare class HostError extends Error {
+  readonly code: string;
+  readonly status: number;
+  constructor(code: string, message: string, status?: number);
+}
+export declare class LiveWorkerHostClient implements LiveWorkerHost {
+  /** The host's name in actor ids: its URL's host. */
+  readonly id: string;
+  alwaysOn: boolean;
+  constructor(config: { url: string; token: string; key: CryptoKeyPair }, deps?: { fetch?: typeof fetch });
+  readonly origin: string;
+  create(app: HostedApp, name: string, opts?: { home?: boolean | "if-free" }): Promise<{ id: string }>;
+  list(app: HostedApp): Promise<LiveWorkerEntry[]>;
+  files(): Promise<HostFile[]>;
+  /** The person's agents signed in to the host by device login, with what each may do and did. Kit 17. */
+  logins(): Promise<HostLogin[]>;
+  /** Ends one of them at once. Kit 17. */
+  endLogin(id: string): Promise<void>;
+  fetch(app: HostedApp, ref: LiveWorkerRef, req: LiveWorkerHostRequest): Promise<Response>;
+  errorReports(app: HostedApp, reports: ErrorReport[]): Promise<void>;
+  prepareErrorReports(batches?: number): void;
+}
+/** One of the person's agents signed in to a host (workers/dashboard/src/lib/live-workers/host-client.ts). */
+export interface HostLogin {
+  id: string;
+  agent: string;
+  app?: string;
+  scopes?: string[];
+  device?: string;
+  at: number;
+  used?: number;
+  actions: { at: number; action: string; app?: string; file?: string }[];
+}
+
+// --- Test helpers: signed bundles
+export interface Signer {
+  key: { type: "ed25519"; raw: Uint8Array };
+  sign(data: Uint8Array): Promise<Uint8Array>;
+}
+export declare function webCryptoSigner(privateKey: CryptoKey, publicRaw: Uint8Array): Signer;
+export declare function signBundle(bytes: Uint8Array, webBundleId: string, signers: Signer[]): Promise<Uint8Array>;
+export declare function innerBundle(bytes: Uint8Array): Uint8Array;
+export declare function sha512Hex(bytes: Uint8Array): Promise<string>;
+export declare function packFiles(files: { path: string; body: Uint8Array | string }[]): Uint8Array;
+
+// --- Schedules (workers/cloud/schedules.ts): env.appos.schedule() and onSchedule(), the same on every host
+export type ScheduleExec = (sql: string, ...params: (string | number | null)[]) => Record<string, unknown>[];
+export interface ScheduleRuntime {
+  /** The supervisor's own SQLite, never the app's. */
+  exec: ScheduleExec;
+  /** Wake `run()` at `at` (ms), at least once, replacing any earlier wake; null: none needed. */
+  setAlarm(at: number | null): Promise<void> | void;
+  now?(): number;
+  log?(event: string, fields: Record<string, unknown>): void;
+}
+export type Deliver = (id: string, data: unknown, info: { attempt: number }) => Promise<unknown>;
+export declare const SCHEDULE_LIMITS: { readonly pending: number; readonly dataBytes: number; readonly aheadMs: number; readonly attempts: number; readonly retryMs: number; readonly retryMaxMs: number; readonly batch: number; readonly keyChars: number };
+export interface ScheduleOptions {
+  /** Replaces any pending schedule of this actor with the same key. */
+  key?: string;
+}
+export declare class Schedules {
+  constructor(runtime: ScheduleRuntime);
+  /** The schedule being delivered isn't pending: it doesn't count toward the cap and no key replaces it. */
+  schedule(at: unknown, data: unknown, options?: unknown): Promise<string>;
+  cancel(id: unknown): Promise<boolean>;
+  arm(): Promise<void>;
+  /** The runtime's wake. `deliver` undefined: the actor can't run now; its schedules wait. */
+  run(deliver: Deliver | undefined, canRun?: () => boolean): Promise<void>;
+  clear(): void;
+}
+
+// --- Auth (workers/cloud/auth.ts): the adapter a host plugs in
+export interface Person {
+  id: string;
+  name?: string;
+  image?: string;
+  /** The handle to claim on their first sign-in: the email's local part made URL-safe, never the email. */
+  handle?: string;
+  /** Whether they are an App Store member, given the extra members' emails. Only accounts' sign-ins say. */
+  member?(extraMembers: string): boolean;
+  /** A browser's sign-in (accounts' token names its web session); a device login's (a CLI's) isn't. Only accounts' sign-ins say. */
+  web?: boolean;
+}
+export interface AuthAdapter {
+  verify(accessToken: string): Promise<Person | null>;
+  /** The person a request's Authorization names, Bearer or DPoP: a DPoP-bound token stands only with its proof. */
+  verifyRequest?(request: Request): Promise<Person | null>;
+  handle?(request: Request): Promise<Response | null>;
+}
+export interface AuthStore {
+  get<T>(key: string): T | undefined | Promise<T | undefined>;
+  put(key: string, value: unknown): void | Promise<void>;
+}
+export interface SingleUserOptions {
+  origin: string;
+  user: Person;
+  store: AuthStore;
+  verificationUri?: string;
+  now?: () => number;
+}
+/** An agent's name, as the owner gives it on the approve page (`nom`). */
+export declare const AGENT_NAME: RegExp;
+/** What an agent may do on a host itself, outside any app's files: each scope, and how the approve page describes it (workers/cloud/auth.ts). Kit 17. */
+export declare const AGENT_SCOPES: {
+  readonly "apps:list": string;
+  readonly "files:create": string;
+};
+export type AgentScope = keyof typeof AGENT_SCOPES;
+/** The host actions a device grant's `scope` asks for; null when it names one this host doesn't know. */
+export declare function agentScopes(scope: string | null | undefined): AgentScope[] | null;
+/** A device login on a host with one account: one of its agents, for one app or for host actions (`scopes`), never both (workers/cloud/auth.ts). */
+export interface Login {
+  id: string;
+  agent: string;
+  app?: string;
+  scopes?: AgentScope[];
+  device?: string;
+  at: number;
+  used?: number;
+  expiresAt: number;
+}
+export interface SingleUserAuth extends AuthAdapter {
+  verify(accessToken: string): Promise<(Person & { login: Login }) | null>;
+  handle(request: Request): Promise<Response | null>;
+  pending(userCode: string): Promise<{ deviceName?: string; app?: string; scopes?: AgentScope[]; expiresAt: number } | null>;
+  approve(userCode: string, grant: { agent: string; app: string } | { agent: string; scopes: AgentScope[] }): Promise<boolean>;
+  logins(): Promise<Login[]>;
+  revoke(id: string): Promise<boolean>;
+  revokeAll(): Promise<void>;
+}
+export declare function accountsAuth(config: { issuer: string; audience: string | string[] }): AuthAdapter;
+export declare function singleUserAuth(options: SingleUserOptions): SingleUserAuth;
+
+// --- App tokens (workers/cloud/token.ts) and the checks a request passes (workers/cloud/routing.ts)
+export interface AppTokenClaims {
+  iss: string;
+  sub: string;
+  aud: string;
+  lbl: string;
+  iat: number;
+  exp: number;
+  name?: string;
+  img?: string;
+  via?: "cli";
+  sid?: string;
+}
+export interface SigningKey {
+  kid: string;
+  privateKey: CryptoKey;
+}
+export interface VerifyingKey {
+  kid: string;
+  publicKey: CryptoKey;
+}
+export declare const TOKEN_LIFETIME_S: number;
+export declare class TokenError extends Error {
+  code: string;
+}
+export declare class OriginError extends Error {
+  code: string;
+}
+export declare function cleanName(v: unknown): string | undefined;
+export declare function cleanImage(v: unknown): string | undefined;
+export declare function generatePlatformKey(): Promise<{ kid: string; privateJwk: JsonWebKey; publicJwk: JsonWebKey }>;
+export declare function importSigningKey(kid: string, jwk: JsonWebKey): Promise<SigningKey>;
+export declare function importVerifyingKey(kid: string, jwk: JsonWebKey): Promise<VerifyingKey>;
+export declare function mintAppToken(
+  key: SigningKey,
+  claims: { sub: string; aud: string; lbl: string; name?: string; img?: string; via?: "cli"; sid?: string },
+  now?: number,
+): Promise<{ token: string; claims: AppTokenClaims }>;
+export declare function verifyAppToken(token: string, keys: VerifyingKey[], now?: number): Promise<AppTokenClaims>;
+export declare function bearerOf(request: Request): string | undefined;
+export declare function checkShell(request: Request, claims: { aud: string; lbl: string; via?: string }, shellOrigins: readonly string[]): Promise<string>;
+/** The app DID in an actor's CLI URL, <host>/api/cloud/cli/app/<DID>/actor/<id>[/…]. */
+export declare function cliUrlApp(raw: string): string | undefined;
+
+// --- The webhook relay, a personal host's end (workers/cloud/relay-client.ts)
+export interface RelayDelivery {
+  seq: number;
+  at: number;
+  headers: [string, string][];
+  body: Uint8Array;
+}
+export declare const RELAY_LIMITS: { readonly bodyBytes: number; readonly waiting: number; readonly keepMs: number; readonly perMinute: number; readonly waitS: number; readonly idleMs: number; readonly perAccount: number };
+/** A pull's relay expired (nobody pulled it for 30 days): register a new one. */
+export declare class RelayExpired extends Error {}
+export declare function relayClient(options: { cloud: string; token: () => Promise<string | null>; fetch?: typeof fetch }): {
+  /** A new relay: `url` is what env.appos.webhookUrl() answers. */
+  register(): Promise<{ id: string; url: string; pull: string }>;
+  once(relay: { pull: string }, onDelivery: (d: RelayDelivery) => Promise<unknown>, waitS?: number, signal?: AbortSignal): Promise<number>;
+  /** Pulls until `signal` aborts. An expired relay is replaced by a new one handed to `onReplaced` (keep it: its url is the webhook URL now); without it, run ends. */
+  run(relay: { pull: string }, onDelivery: (d: RelayDelivery) => Promise<unknown>, signal?: AbortSignal, onReplaced?: (relay: { id: string; url: string; pull: string }) => void | Promise<void>): Promise<void>;
+  remove(relay: { id: string }): Promise<void>;
+};
+
+// --- Blobs (workers/cloud/blobs.ts): env.appos.blobs, the same on every host
+export type BlobExec = (sql: string, ...params: (string | number | null)[]) => Record<string, unknown>[];
+/** Where the bytes go: named objects, written whole, scoped by the host to one actor. */
+export interface BlobObjects {
+  put(name: string, bytes: Uint8Array): Promise<void>;
+  get(name: string): Promise<Uint8Array | null>;
+  delete(names: string[]): Promise<void>;
+  /** Optional: moves bytes kept in an older layout, given every blob the index holds; run before the store's first use. */
+  migrate?(blobs: { key: string; parts: number; size: number }[]): Promise<void>;
+}
+export interface BlobInfo {
+  key: string;
+  size: number;
+  type: string;
+  parts: number;
+  at: number;
+}
+export declare const BLOB_LIMITS: { readonly partBytes: number; readonly blobBytes: number; readonly totalBytes: number; readonly count: number; readonly page: number };
+export declare const BLOB_KEY: RegExp;
+export declare class BlobError extends Error {
+  readonly code: "bad-key" | "too-big" | "full" | "no-blob" | "bad-part" | "host-limit";
+  constructor(code: BlobError["code"], message: string);
+}
+/** An actor's room for blobs: what it may hold now, and the most its host would give it. */
+export interface BlobRoom {
+  bytes: number;
+  blobs: number;
+  most: number;
+}
+export declare class Blobs {
+  /**
+   * `exec`: the host's own SQLite for the actor (its index and its room); `objects`: where the bytes go; `most`: the
+   * most room in bytes this host gives one actor when its owner allows it (absent: none past the 1 GB each has).
+   */
+  constructor(runtime: { exec: BlobExec; objects: BlobObjects; now?: () => number; most?: number });
+  /** The room the actor has now: its owner's grant within `most`, or 1 GB. `_info` answers it as `storage`. */
+  room(): BlobRoom;
+  /** The owner's answer, from the host's `_storage` route: throws BlobError "host-limit" past `most`; nothing is deleted. */
+  setRoom(bytes: number): BlobRoom;
+  put(key: unknown, bytes: Uint8Array, options?: { type?: unknown; append?: unknown }): Promise<BlobInfo>;
+  head(key: unknown): BlobInfo | null;
+  part(key: unknown, n: unknown): Promise<Uint8Array | null>;
+  delete(key: unknown): Promise<boolean>;
+  /** A page of at most `limit` (1,000), oldest first; `after` is the last blob of the page before. */
+  list(options?: { after?: unknown; limit?: unknown }): BlobInfo[];
+  clear(): Promise<void>;
+}
+export declare function memoryBlobObjects(): BlobObjects & { names(): string[] };
+/** Blob objects as plain files under `dir` (one folder per actor). Node only. */
+export declare function fileBlobObjects(dir: string): BlobObjects;
+
+/** The DID a signed bundle says it is, not yet verified: what a host finds the app's newest kept build by before verifyDeploy. Kit 17. */
+export declare function signedBundleId(bytes: Uint8Array): string;
+
+export declare const KIT_VERSION: number;

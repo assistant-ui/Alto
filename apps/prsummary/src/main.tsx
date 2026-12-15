@@ -2,15 +2,13 @@
 // through appOS's GitHub service (src/github.ts), or a pasted token while appOS has none connected; summaries stay
 // in this app's storage on this device; Claude runs through appOS (src/agent.ts).
 import "./styles.css";
-import { appos } from "appos-client";
-import { apposModel } from "appos-client/ai-sdk";
+import { appos } from "@assistant-ui/appos";
 import { ArrowUpRight, GitPullRequest, KeyRound, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { MODEL, summarize } from "./agent";
 import { APPOS_TOKEN, isUnavailable, routeGithubThroughAppos } from "./github";
-import { loadSummaries, loadToken, saveSummaries, saveToken, type Saved } from "./store";
-import { parsePrRef, type PrRef } from "../vendor/src/github";
+import { loadSummaries, loadToken, sameRef, saveToken, updateSummaries, watchSummaries, type Saved } from "./store";
+import { fetchPr, parsePrRef, type PrRef } from "../vendor/src/github";
 import { Markdown } from "../vendor/web/src/markdown";
 
 const TOKEN_URL = "https://github.com/settings/personal-access-tokens/new";
@@ -98,10 +96,12 @@ function SummaryView({ s, onAgain, busy }: { s: Saved; onAgain: () => void; busy
     <article className="mx-auto mt-8 max-w-3xl overflow-hidden rounded-xl border border-border bg-card" data-summary>
       <header className="border-b border-border px-5 py-4 sm:px-6">
         <div className="flex items-center gap-2 font-mono text-[12px] text-muted-foreground">
-          <span>{s.ref}</span>
-          <span>·</span>
-          <span>{s.headSha.slice(0, 7)}</span>
-          <a href={s.url} className="ml-auto flex items-center gap-0.5 font-sans text-[12.5px] hover:text-foreground">
+          <span className="min-w-0 truncate" title={s.ref}>
+            {s.ref}
+          </span>
+          <span className="shrink-0">·</span>
+          <span className="shrink-0">{s.headSha.slice(0, 7)}</span>
+          <a href={s.url} className="ml-auto flex shrink-0 items-center gap-0.5 font-sans text-[12.5px] hover:text-foreground">
             GitHub <ArrowUpRight className="size-3.5" aria-hidden />
           </a>
         </div>
@@ -133,32 +133,34 @@ function App() {
   const [problem, setProblem] = useState<string>();
   const abort = useRef<AbortController>(undefined);
 
-  useEffect(() => saveSummaries(saved), [saved]);
+  useEffect(() => watchSummaries(setSaved), []);
   useEffect(() => {
     void appos.setTitle(saved.find((s) => s.key === shown)?.ref ?? "PR Summaries").catch(() => {});
   }, [shown, saved]);
 
   async function run(ref: PrRef, again = false) {
     const name = label(ref);
-    const existing = saved.find((s) => s.ref === name);
+    const existing = saved.find((s) => sameRef(s.ref, name));
     if (existing && !again) {
       setShown(existing.key);
       setProblem(undefined);
       return;
     }
-    abort.current = new AbortController();
+    const controller = new AbortController();
+    abort.current = controller;
     setBusy(name);
     setProblem(undefined);
     setShown(undefined);
     setLog([]);
-    const opts = { log: (l: string) => setLog((prev) => [...prev, l]), signal: abort.current.signal };
+    const { signal } = controller;
+    const log = (line: string) => setLog((prev) => [...prev, line]);
     // appOS's GitHub first; a pasted token only when appOS has none to offer (it then shows Connect GitHub itself).
     let viaAppos = !needToken || !token;
-    try {
-      let s;
+    const read = async () => {
       try {
-        s = await summarize(ref, viaAppos ? APPOS_TOKEN : token, apposModel(MODEL), opts);
+        return await fetchPr(ref, viaAppos ? APPOS_TOKEN : token, signal);
       } catch (e) {
+        signal.throwIfAborted();
         if (!viaAppos || !isUnavailable(e)) throw e;
         viaAppos = false;
         if (!token) {
@@ -166,14 +168,34 @@ function App() {
           return;
         }
         setNeedToken("appOS has no GitHub connected for PR Summaries, so it uses your pasted token.");
-        s = await summarize(ref, token, apposModel(MODEL), opts);
+        return fetchPr(ref, token, signal);
       }
-      const entry: Saved = { key: `${name}@${s.headSha}`, ref: name, title: s.title, url: s.url, headSha: s.headSha, markdown: s.markdown, at: Date.now() };
-      setSaved((prev) => [entry, ...prev.filter((p) => p.ref !== name)]);
-      setShown(entry.key);
+    };
+    try {
+      // Start all three on submit. Only the first bash command has to wait for the interpreter.
+      log(`Reading ${name} from GitHub…`);
+      const shell = import("just-bash");
+      // A missing interpreter would turn every command into another failed tool result for the model.
+      void shell.catch(() => controller.abort(new Error("Couldn't load the PR shell. Reconnect and try again.")));
+      const [pr, { runAgent }] = await Promise.all([read(), import("./agent")]);
+      signal.throwIfAborted();
+      if (!pr) return;
+      log(`Read ${Object.keys(pr.files).length} files. Claude is exploring the PR.`);
+      const markdown = await runAgent(pr.files, `Summarize ${name}.`, { shell, log, signal });
+      signal.throwIfAborted();
+      // When the read this summary rests on began: a read started over (the PR changed under it) is newer than the first.
+      const entry: Saved = { key: `${name}@${pr.meta.headSha}`, ref: name, ...pr.meta, markdown, at: Date.now(), read: pr.read };
+      // A summary of this PR from a read that started later (another window's) is newer than this one: it stays. The
+      // one there before this run began never is, whatever the clock said then.
+      const newer = (p: Saved) => sameRef(p.ref, name) && (p.read ?? p.at) > pr.read && !(existing && p.key === existing.key && p.at === existing.at);
+      const list = updateSummaries((list) => (list.some(newer) ? list : [entry, ...list.filter((p) => !sameRef(p.ref, name))]));
+      setSaved(list);
+      setShown(list.find((p) => sameRef(p.ref, name))?.key);
     } catch (e) {
-      if (!abort.current.signal.aborted) setProblem(/^GitHub /.test(message(e)) ? githubProblem(e, ref, viaAppos) : message(e));
+      if (!signal.aborted) setProblem(githubProblem(e, ref, viaAppos));
+      else if (signal.reason?.name !== "AbortError") setProblem(message(signal.reason));
     } finally {
+      controller.abort();
       setBusy(undefined);
     }
   }
@@ -218,9 +240,11 @@ function App() {
         {busy && (
           <section className="mx-auto mt-6 max-w-3xl rounded-lg border border-border bg-card px-4 py-3" aria-label="Progress">
             <div className="flex items-center gap-3 text-[13.5px]">
-              <span className="font-medium">Summarizing {busy}</span>
-              <span className="text-muted-foreground">usually 1 to 3 minutes</span>
-              <button type="button" onClick={() => abort.current?.abort()} className="ml-auto text-[12.5px] text-muted-foreground hover:text-foreground">
+              <span className="min-w-0 truncate font-medium" title={busy}>
+                Summarizing {busy}
+              </span>
+              <span className="hidden shrink-0 text-muted-foreground sm:inline">usually 1 to 3 minutes</span>
+              <button type="button" onClick={() => abort.current?.abort()} className="ml-auto shrink-0 text-[12.5px] text-muted-foreground hover:text-foreground">
                 Stop
               </button>
             </div>
@@ -238,7 +262,7 @@ function App() {
                     <span className="block truncate text-[13.5px] font-medium">{s.markdown.match(/^# (.+)$/m)?.[1] ?? s.title}</span>
                     <span className="block truncate font-mono text-[12px] text-muted-foreground">{s.ref}</span>
                   </button>
-                  <button type="button" aria-label={`Remove ${s.ref}`} onClick={() => setSaved((prev) => prev.filter((p) => p.key !== s.key))} className="text-muted-foreground hover:text-foreground">
+                  <button type="button" aria-label={`Remove ${s.ref}`} onClick={() => setSaved(updateSummaries((list) => list.filter((p) => p.key !== s.key)))} className="text-muted-foreground hover:text-foreground">
                     <Trash2 className="size-3.5" />
                   </button>
                 </li>
@@ -248,7 +272,7 @@ function App() {
         )}
         {!busy && !current && saved.length === 0 && (
           <p className="mx-auto mt-6 max-w-3xl text-[13.5px] leading-relaxed text-muted-foreground">
-            Paste a pull request. Claude reads it (the diff, the files after it, comments and linked issues) and writes one page: what changed, how, and the API
+            Paste a pull request. Claude reads it (the diff, the files after it and linked issues) and writes one page: what changed, how, and the API
             changes. It runs on your Anthropic key from appOS Settings → AI & voice.
           </p>
         )}

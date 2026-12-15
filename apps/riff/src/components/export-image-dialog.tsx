@@ -1,11 +1,12 @@
 import { Check, Copy, Download, Loader2, Share } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "appos-ui";
 import { type ImageMeta, type OutlineBlock, TALL_IMAGE, imageFilename, outlineFromBlocks } from "@/lib/share-image";
 import { renderShareImage } from "@/lib/share-image-render";
 import { cn } from "@/lib/utils";
 
-type Rendered = { blob: Blob; url: string; width: number; height: number };
+/** A drawn image, with the choices it was drawn for. */
+type Rendered = { blob: Blob; url: string; width: number; height: number; key: string };
 
 /** The browser can put an image on the clipboard (Safari 13.1+, Chrome 76+, Firefox 127+). */
 const canCopyImage = () => typeof ClipboardItem !== "undefined" && typeof navigator.clipboard?.write === "function";
@@ -22,16 +23,15 @@ const canShareFile = (file: File) => {
 /**
  * Exports the session's notes as a PNG to send to the people on the call: a preview, a few choices of what goes in,
  * and Share (where the browser has a share sheet for files), Copy image and Download. `points`, when given, are the
- * points selected in the timeline, which the image can keep to.
+ * points selected in the timeline, which the image can keep to. Mounted only while open, so each export starts from
+ * the default choices.
  */
 export function ExportImageDialog({
-  open,
   onClose,
   meta,
   blocks,
   points,
 }: {
-  open: boolean;
   onClose: () => void;
   meta: ImageMeta;
   blocks: readonly OutlineBlock[];
@@ -53,31 +53,31 @@ export function ExportImageDialog({
     () => outlineFromBlocks(blocks, { includeDropped: dropped, ...(sections ? { sections } : {}), ...(usePoints ? { points } : {}) }),
     [blocks, dropped, sections, usePoints, points],
   );
+  // Compared by content: while recording, every snapshot brings new arrays with the same notes.
+  const outlineKey = JSON.stringify(outline);
   const metaKey = `${meta.title}|${meta.createdAt}|${meta.lengthS}`;
+  const renderKey = `${outlineKey}|${times}|${summaries}|${metaKey}`;
 
+  // The image showing is replaced, and its URL revoked, only once the next one is drawn.
+  const shown = useRef<string | null>(null);
+  const show = (next: Rendered | null) => {
+    if (shown.current) URL.revokeObjectURL(shown.current);
+    shown.current = next?.url ?? null;
+    setRendered(next);
+  };
+  useEffect(() => () => void (shown.current && URL.revokeObjectURL(shown.current)), []);
   useEffect(() => {
-    if (!open) return;
     setError(null);
-    if (outline.length === 0) {
-      setRendered(null);
-      return;
-    }
+    if (outline.length === 0) return show(null);
     let cancelled = false;
-    let url: string | null = null;
     renderShareImage(meta, outline, { times, summaries }).then(
-      ({ blob, width, height }) => {
-        if (cancelled) return;
-        url = URL.createObjectURL(blob);
-        setRendered({ blob, url, width, height });
-      },
+      ({ blob, width, height }) => !cancelled && show({ blob, url: URL.createObjectURL(blob), width, height, key: renderKey }),
       (e: unknown) => !cancelled && setError(e instanceof Error ? e.message : String(e)),
     );
     return () => {
       cancelled = true;
-      if (url) URL.revokeObjectURL(url);
     };
-    // meta is compared by its fields, so a new object with the same values doesn't render again.
-  }, [open, outline, times, summaries, metaKey]);
+  }, [renderKey]);
 
   useEffect(() => {
     if (!done) return;
@@ -86,7 +86,9 @@ export function ExportImageDialog({
   }, [done]);
 
   const filename = imageFilename(meta.title);
-  const file = useMemo(() => (rendered ? new File([rendered.blob], filename, { type: "image/png" }) : null), [rendered, filename]);
+  // The preview keeps the last image while the next draws; Share, Copy and Download only take one of the current choices.
+  const current = rendered?.key === renderKey ? rendered : null;
+  const file = useMemo(() => (current ? new File([current.blob], filename, { type: "image/png" }) : null), [current, filename]);
   const tall = (rendered?.height ?? 0) > TALL_IMAGE;
   const [pickSections, setPickSections] = useState(false);
   const showSections = (pickSections || tall) && allSections.length > 1;
@@ -103,29 +105,31 @@ export function ExportImageDialog({
     );
   };
   const copy = () => {
-    if (!rendered) return;
-    navigator.clipboard.write([new ClipboardItem({ "image/png": rendered.blob })]).then(
+    if (!current) return;
+    navigator.clipboard.write([new ClipboardItem({ "image/png": current.blob })]).then(
       () => setDone("copied"),
       () => setError("The browser didn't allow copying the image. Download it instead."),
     );
   };
   const download = () => {
-    if (!rendered) return;
+    if (!current) return;
     const a = document.createElement("a");
-    a.href = rendered.url;
+    a.href = current.url;
     a.download = filename;
     document.body.append(a);
     a.click();
     a.remove();
   };
   const toggleSection = (id: string) => {
+    // Once a section is unchecked the list stays, even if the image is no longer tall.
+    setPickSections(true);
     const next = new Set(sections ?? allSections.map((s) => s.id));
     if (!next.delete(id)) next.add(id);
     setSections(next.size === allSections.length ? null : next);
   };
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+    <Dialog open onOpenChange={(next) => !next && onClose()}>
       <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 p-0 sm:max-w-2xl">
         <DialogHeader className="border-b px-5 py-4 pr-12 text-left">
           <DialogTitle>Export as image</DialogTitle>
@@ -189,11 +193,11 @@ export function ExportImageDialog({
             </Button>
           )}
           {canCopyImage() && (
-            <Button variant="outline" onClick={copy} disabled={!rendered}>
+            <Button variant="outline" onClick={copy} disabled={!current}>
               {done === "copied" ? <Check /> : <Copy />} {done === "copied" ? "Copied" : "Copy image"}
             </Button>
           )}
-          <Button onClick={download} disabled={!rendered}>
+          <Button onClick={download} disabled={!current}>
             <Download /> Download
           </Button>
         </div>

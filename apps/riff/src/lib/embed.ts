@@ -74,18 +74,5 @@ export function readEmbedMessage(data: unknown): EmbeddedSession | "invalid" | n
   };
 }
 
-/** The parent's origin: what the browser says framed this page. */
-export function parentOrigin(): string | undefined {
-  if (window.parent === window) return undefined;
-  try {
-    const a = location.ancestorOrigins?.[0];
-    if (a) return a;
-  } catch {
-    /* not supported */
-  }
-  try {
-    return document.referrer ? new URL(document.referrer).origin : undefined;
-  } catch {
-    return undefined;
-  }
-}
+/** The parent's origin, by the SDK's rule. */
+export { parentOrigin } from "../../../../packages/appos-client/src/parent-origin.ts";

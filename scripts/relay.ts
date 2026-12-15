@@ -4,7 +4,6 @@
 //                               ?dev=1 (`appos dev`) also tells every open
 //                               dashboard, so open views of it reload
 //   POST /__appos/mcp           MCP (streamable HTTP) with the appOS tools (token required)
-//   /__appos/api/documents[/<id>]  Markdown documents for agents (token required, scripts/documents.ts)
 //   GET  /__appos/cli.mjs       the zero-dependency `appos` CLI, for other machines
 //   GET  /__appos/relay/token   the token, for the dashboard page itself only
 //   GET  /__appos/relay/events  SSE stream the open dashboard listens on
@@ -20,18 +19,21 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import type { Plugin } from "vite";
-import { packFiles } from "../src/lib/pack.ts";
-import { DOCUMENT_TOOL_DEFS, TOOL_DEFS } from "../src/lib/tool-defs.ts";
+import { TOOL_DEFS } from "../workers/dashboard/src/lib/tool-defs.ts";
 import { bundleCli } from "./cli-bundle.ts";
-import { createDocuments, DocError, type Documents } from "./documents.ts";
 
-const MAX_UPLOAD = 64 * 1024 * 1024;
+/**
+ * The biggest upload the relay takes. 128 MiB: the Code app's signed bundle is 106 MiB with Code-OSS's workbench
+ * (63 MiB), its extension runner's esbuild (4 MiB, gzipped), its terminal's Linux kernel (5 MiB, gzipped) and its
+ * distro image (33 MiB).
+ */
+const MAX_UPLOAD = 128 * 1024 * 1024;
 const PUSH_TIMEOUT_MS = 20_000;
 const CALL_TIMEOUT_MS = 60_000;
 const KEEP_BUNDLES = 20;
 const MCP_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
-export function loadToken(file: string): string {
+function loadToken(file: string): string {
   if (existsSync(file)) {
     const existing = readFileSync(file, "utf8").trim();
     if (existing.length >= 32) return existing;
@@ -42,7 +44,6 @@ export function loadToken(file: string): string {
 }
 
 interface Client {
-  id: string;
   res: ServerResponse;
 }
 
@@ -92,18 +93,13 @@ function readBody(req: IncomingMessage): Promise<Buffer> {
   });
 }
 
-export function createRelay(
+function createRelay(
   token: string,
   {
     cli,
-    documents = createDocuments(),
-    openDocuments = false,
   }: {
     /** The CLI it serves at /__appos/cli.mjs (bundleCli). */
     cli?: () => Promise<string>;
-    documents?: Documents;
-    /** APPOS_DOCUMENTS_NO_AUTH=1: /__appos/api/documents without the token. */
-    openDocuments?: boolean;
   } = {},
 ) {
   const clients: Client[] = [];
@@ -152,21 +148,8 @@ export function createRelay(
 
   async function handlePush(req: IncomingMessage, res: ServerResponse, url: URL) {
     const body = await readBody(req);
-    let bundle: Uint8Array;
-    let slot = url.searchParams.get("slot") ?? undefined;
-    if ((req.headers["content-type"] ?? "").startsWith("application/json")) {
-      const parsed = JSON.parse(body.toString("utf8")) as {
-        slot?: string;
-        files?: { path: string; data: string }[];
-      };
-      if (!Array.isArray(parsed.files)) throw new Error("files[] missing");
-      bundle = packFiles(
-        parsed.files.map((f) => ({ path: f.path, body: Buffer.from(f.data, "base64") })),
-      );
-      slot ??= parsed.slot;
-    } else {
-      bundle = body;
-    }
+    const bundle = body;
+    const slot = url.searchParams.get("slot") ?? undefined;
     if (!slot) throw new Error("slot missing: name the app with ?slot=<name>");
     const push: StoredPush = { id: randomUUID(), slot: slot.slice(0, 200), bundle };
     keep(push);
@@ -221,36 +204,21 @@ export function createRelay(
       case "initialize": {
         const asked = msg.params?.protocolVersion;
         return ok({
-          protocolVersion: MCP_VERSIONS.includes(asked) ? asked : MCP_VERSIONS[1],
+          protocolVersion: MCP_VERSIONS.includes(asked) ? asked : MCP_VERSIONS[0],
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: "appos", title: "appOS", version: "0.0.1" },
           instructions:
             "Tools run inside the open appOS dashboard tab. Build apps as dev apps " +
             "(create_dev_app, write_file), check them with get_app_logs after open_app, " +
-            "and promote_dev_app to put one on the home screen. Markdown documents " +
-            "(list_documents, read_document, write_document with baseRev, create_document) " +
-            "live in the appOS cloud and work with no tab open.",
+            "and promote_dev_app to put one on the home screen.",
         });
       }
       case "ping":
         return ok({});
       case "tools/list":
-        return ok({ tools: [...TOOL_DEFS, ...DOCUMENT_TOOL_DEFS] });
+        return ok({ tools: TOOL_DEFS });
       case "tools/call": {
         const name = msg.params?.name;
-        if (DOCUMENT_TOOL_DEFS.some((t) => t.name === name)) {
-          try {
-            const result = await documents.call(name, msg.params?.arguments ?? {});
-            return ok({
-              content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
-              structuredContent: result,
-              isError: false,
-            });
-          } catch (e) {
-            const body = e instanceof DocError ? { error: e.message, ...e.body } : { error: String(e) };
-            return ok({ content: [{ type: "text", text: JSON.stringify(body, null, 2) }], structuredContent: body, isError: true });
-          }
-        }
         if (typeof name !== "string" || !TOOL_DEFS.some((t) => t.name === name)) {
           return fail(-32602, `Unknown tool: ${name}`);
         }
@@ -282,33 +250,6 @@ export function createRelay(
     }
   }
 
-  async function handleDocuments(req: IncomingMessage, res: ServerResponse, p: string) {
-    const id = p.slice("/__appos/api/documents".length).replace(/^\//, "");
-    const body = async () => {
-      try {
-        return JSON.parse((await readBody(req)).toString("utf8") || "{}") as Record<string, unknown>;
-      } catch {
-        throw new DocError(400, "Send JSON.");
-      }
-    };
-    try {
-      if (!id && req.method === "GET") return json(res, 200, await documents.list());
-      if (!id && req.method === "POST") {
-        const b = await body();
-        return json(res, 201, b.link !== undefined ? await documents.add(b.link) : await documents.create(b.title, b.markdown ?? ""));
-      }
-      if (id && req.method === "GET") return json(res, 200, await documents.read(id));
-      if (id && req.method === "PUT") {
-        const b = await body();
-        return json(res, 200, await documents.write(id, b.markdown, b.baseRev));
-      }
-      return json(res, 405, { error: "Not allowed" });
-    } catch (e) {
-      if (e instanceof DocError) return json(res, e.status, { error: e.message, ...e.body });
-      throw e;
-    }
-  }
-
   async function handle(req: IncomingMessage, res: ServerResponse, next: () => void) {
     const url = new URL(req.url ?? "/", "http://relay.invalid");
     const p = url.pathname;
@@ -332,11 +273,6 @@ export function createRelay(
         return json(res, 200, { token });
       }
 
-      if (p === "/__appos/api/documents" || p.startsWith("/__appos/api/documents/")) {
-        if (!openDocuments && !authorized(req, url)) return json(res, 401, { error: "Bad or missing token" });
-        return await handleDocuments(req, res, p);
-      }
-
       const isRelay =
         p.startsWith("/__appos/relay/") || p === "/__appos/push" || p === "/__appos/mcp";
       if (!isRelay) return next();
@@ -350,7 +286,7 @@ export function createRelay(
           "x-accel-buffering": "no",
         });
         res.write(": appos relay\n\n");
-        const client: Client = { id: randomUUID(), res };
+        const client: Client = { res };
         clients.push(client);
         const ping = setInterval(() => res.write(": ping\n\n"), 15_000);
         req.on("close", () => {
@@ -358,7 +294,6 @@ export function createRelay(
           const i = clients.indexOf(client);
           if (i >= 0) clients.splice(i, 1);
         });
-        send(client, "hello", { clientId: client.id });
         // Deliver pushes that came in while no dashboard was open.
         while (queued.length) {
           const push = queued.shift()!;
@@ -399,7 +334,7 @@ export function createRelay(
     }
   }
 
-  return { handle, clientCount: () => clients.length };
+  return { handle };
 }
 
 /** Vite plugin: mounts the relay on the dev server and prints the token. */
@@ -408,23 +343,15 @@ export function apposRelay(): Plugin {
     name: "appos-relay",
     apply: "serve",
     configureServer(server) {
-      const root = server.config.root;
-      const token = loadToken(join(root, ".appos-token"));
-      const relay = createRelay(token, {
-        cli: bundleCli,
-        documents: createDocuments({
-          ...(process.env.APPOS_DOCUMENTS_FILE ? { file: process.env.APPOS_DOCUMENTS_FILE } : {}),
-          ...(process.env.APPOS_CLOUD_URL ? { cloud: process.env.APPOS_CLOUD_URL } : {}),
-        }),
-        openDocuments: process.env.APPOS_DOCUMENTS_NO_AUTH === "1",
-      });
+      // At the repo's root, where `pnpm appos` looks for it, whichever folder the dev server serves.
+      const token = loadToken(join(import.meta.dirname, "../.appos-token"));
+      const relay = createRelay(token, { cli: bundleCli });
       server.middlewares.use((req, res, next) => void relay.handle(req, res, next));
       server.httpServer?.once("listening", () => {
         server.config.logger.info(
           `\n  appOS relay token: ${token}  (saved in .appos-token)\n` +
             `  push:  pnpm appos push <dir|file.wbn>\n` +
-            `  MCP:   POST /__appos/mcp  with  Authorization: Bearer <token>\n` +
-            `  docs:  /__appos/api/documents${process.env.APPOS_DOCUMENTS_NO_AUTH === "1" ? "  (APPOS_DOCUMENTS_NO_AUTH: no token needed)" : ""}\n`,
+            `  MCP:   POST /__appos/mcp  with  Authorization: Bearer <token>\n`,
         );
       });
     },

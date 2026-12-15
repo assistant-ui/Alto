@@ -10,7 +10,7 @@ import type { AtifTrajectoriesDocument } from "atif-ui/atif";
 import { AtifTrace } from "atif-ui/trace";
 import { AtifTraceHeader } from "atif-ui/trace-header";
 import { AtifWaterfall } from "atif-ui/waterfall";
-import { CloudError, type LiveWorker } from "appos-client";
+import { CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { Markdown } from "appos-ui/markdown";
 import { fold } from "cmdfold";
 import { decompress } from "fzstd";
@@ -73,11 +73,14 @@ async function load(worker: LiveWorker, session: Session, signal: AbortSignal, s
 export function SessionPage({ worker, session }: { worker: LiveWorker; session: Session }) {
   const [shown, setShown] = useState<{ document: AtifTrajectoriesDocument; pending: number }>();
   const [problem, setProblem] = useState<string>();
+  // Again when an import changes the session (its row's updated: a file rewritten at the same size, tokens and times
+  // too): the load before it is aborted, so the transcript and the list's row describe the same import.
   useEffect(() => {
     const gone = new AbortController();
+    setProblem(undefined);
     load(worker, session, gone.signal, (document, pending) => setShown({ document, pending })).catch((e) => !gone.signal.aborted && setProblem(errorText(e)));
     return () => gone.abort();
-  }, [worker, session.machine, session.agent, session.session]);
+  }, [worker, session.machine, session.agent, session.session, session.bytes, session.stored, session.input, session.output, session.title, session.first, session.last, session.updated]);
 
   return (
     <div className="mx-auto flex max-w-4xl min-w-0 flex-col">

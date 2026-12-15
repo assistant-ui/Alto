@@ -1,0 +1,31 @@
+// appOS's dashboard Worker: appOS's page and everything programs fetch, at appos.<subdomain>.workers.dev.
+// Build with the deployed sandbox origin, then deploy: node scripts/deploy-dashboard.mjs (Deploy runs its upload and promote).
+{
+  "name": "appos",
+  "main": "worker.ts",
+  "compatibility_date": "2026-12-01",
+  "account_id": "5c52327048f352f85fb041947c406ab4",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    // Every request goes through worker.ts so it can set headers.
+    "run_worker_first": true,
+    // Client-side routes (/dev, /settings, ...) get index.html.
+    "not_found_handling": "single-page-application"
+  },
+  // APPOS_MEMBERS_ONLY: the page, its code and the signed-in cloud routes are for members (workers/dashboard/members-only.ts),
+  // and so is a CLI's sign-in: a verified @assistant-ui.com email, accounts staff, or a verified email the
+  // STORE_EXTRA_MEMBERS secret lists (`wrangler secret put STORE_EXTRA_MEMBERS -c workers/dashboard/wrangler.jsonc --env=""`).
+  "vars": { "AUI_ENV": "production", "APPOS_MEMBERS_ONLY": "1" },
+  // CLOUD_APP: /api/cloud/app/*, what apps send through their backend handle.
+  "services": [
+    { "binding": "CLOUD", "service": "appos-cloud", "entrypoint": "ShellEntry" },
+    { "binding": "CLOUD_APP", "service": "appos-cloud", "entrypoint": "AppEntry" }
+  ],
+  // OAuth dynamic client registration and device authorization (POST /oauth/register, /oauth/device_authorization), one
+  // count per client IP: before the cloud's own per-hour count.
+  "ratelimits": [{ "name": "REGISTER_LIMIT", "namespace_id": "4170201", "simple": { "limit": 20, "period": 60 } }],
+  "observability": { "enabled": true }
+}

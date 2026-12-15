@@ -1,19 +1,17 @@
 node_modules
 dist
-dist-e2e
-test-results
-playwright-report
 *.log
 .DS_Store
 .wrangler
 .appos-token
-dist-cloud-e2e
 dist-host
-# A backend package's copy that aui-build builds in (apps/static-app.vite.ts), if a build stopped before removing it.
-.aui-build-*
-apps/docs/content/*notes/
-.next
-# What the site serves of the appOS CLI, written as the Deploy workflow builds it (packages/appos-cli/scripts/site.mjs).
-public/appos-cli.tgz
-public/appos-cli.json
-next-env.d.ts
+# The Code app's workbench, built from Code-OSS by `node apps/code/workbench/build.ts`.
+apps/code/public/vscode/
+# The terminal's Linux source, assembled by `node apps/code/linux/source.ts apps/code/linux.json` to publish beside the bundle.
+apps/code/linux-source/
+# The terminal's distro image, built by `node apps/code/linux/image.ts apps/code/linux.json`.
+apps/code/public/linux/
+# A wrangler deploy --dry-run bundle (--outdir resolves beside the Worker's wrangler.jsonc, so at any depth).
+cloud-out/
+# An app's server secrets for `appos secrets`: never committed.
+apps/*/.env

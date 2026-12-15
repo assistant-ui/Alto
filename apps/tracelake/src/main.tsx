@@ -2,15 +2,15 @@
 // trajectory. The list is the file's Statewire state (backend/src/host.ts). Opening a session fetches its raw files
 // (zstd frames, as the file keeps them), decompresses them here and converts them with packages/atif, so what you
 // read is always made by the newest converter from the bytes the agent wrote. Sub-agents' logs load when opened.
-// Drawn with appos-ui. The trajectory view (viewer.tsx) is thin on purpose: atif-ui replaces it.
+// Drawn with appos-ui; a session (viewer.tsx) with atif-ui.
 //
 // Where the page is: / the sessions, /s/<machine>/<agent>/<session> one session. Real paths, so appOS's address bar
 // shows them and a reload or a copied link lands on the same session.
 import "./styles.css";
-import { appos, CloudError, type LiveWorker } from "appos-client";
+import { appos, CloudError, type LiveWorker, type LiveWorkerInfo } from "@assistant-ui/appos";
 import { cloudTransport } from "appos-statewire/client";
-import { CommandLine, cn } from "appos-ui";
-import { ChevronLeft, Terminal } from "lucide-react";
+import { Button, CommandLine, cn } from "appos-ui";
+import { ChevronLeft, LoaderCircle, RotateCcw, Terminal } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
@@ -18,40 +18,43 @@ import manifest from "../manifest.json";
 import type { Commands, State } from "../backend/src/host";
 import type { Session } from "../backend/src/store";
 import { SessionPage } from "./viewer";
-import { agentName, ago, projectOf, size, tokens } from "./words";
+import { ago } from "appos-ui/ago";
+import { agentName, projectOf, size, tokens } from "./words";
 
 const NAME = manifest.name;
 document.title = NAME;
 const GB = 1024 ** 3;
-/** What a file's blobs may hold (docs/backend.md, "More room for files"): 1 GB and 10,000 blobs until its owner gives more. */
-type Room = { bytes: number; blobs: number; most: number };
-const BASE_ROOM: Room = { bytes: GB, blobs: 10_000, most: GB };
+/** What a file's blobs may hold (LiveWorkerInfo.storage): bytes, how many blobs, and the most its host gives. */
+type Room = NonNullable<LiveWorkerInfo["storage"]>;
 
-/** The file's room for blobs now, and whether this person may give it more (its owner). */
-function useRoom(worker: LiveWorker): [Room & { owner: boolean }, (room: Room) => void] {
-  const [room, setRoom] = useState<Room & { owner: boolean }>({ ...BASE_ROOM, owner: false });
+/**
+ * The file's room for blobs, as its host says (worker.info()), whether this person may give it more (its owner), and
+ * a reload for after a grant. None while unread, or on a host that keeps no blobs.
+ */
+function useRoom(worker: LiveWorker): [(Room & { owner: boolean }) | undefined, (most: number) => void, () => void] {
+  const [room, setRoom] = useState<Room & { owner: boolean }>();
+  const [reads, setReads] = useState(0);
   useEffect(() => {
     let live = true;
     worker
       .info()
       .then((info) => {
-        const storage = (info as { storage?: Room | null }).storage;
-        if (live) setRoom({ ...(storage ?? BASE_ROOM), owner: info.isOwner });
+        if (live) setRoom(info.storage ? { ...info.storage, owner: info.isOwner } : undefined);
       })
       .catch(() => {});
     return () => {
       live = false;
     };
-  }, [worker]);
-  return [room, (r) => setRoom((was) => ({ ...r, owner: was.owner }))];
+  }, [worker, reads]);
+  return [room, (most) => setRoom((was) => was && { ...was, most }), () => setReads((n) => n + 1)];
 }
 
 /**
- * The owner's ask for more room (appos.requestStorage, docs/backend.md "More room for files"): double it (5 GB at
+ * The owner's ask for more room (appos.requestStorage): double it (5 GB at
  * least), up to the most the host gives. Asked once by itself when the page opens on a file 90% full; after that, on
  * the button. A host that gives no more (the personal host: 1 GB) says so, and imports go on until the file is full.
  */
-function MakeRoom({ room, used, onRoom }: { room: Room; used: number; onRoom: (room: Room) => void }) {
+function MakeRoom({ room, used, onMost, onGrant }: { room: Room; used: number; onMost: (most: number) => void; onGrant: () => void }) {
   const [problem, setProblem] = useState<string>();
   const [asked, setAsked] = useState(false);
   const want = Math.min(room.most, Math.max(5 * GB, room.bytes * 2));
@@ -60,12 +63,12 @@ function MakeRoom({ room, used, onRoom }: { room: Room; used: number; onRoom: (r
     appos.requestStorage(want).then(
       (r) => {
         setProblem(r.allowed ? undefined : "Not now: imports stop when the file is full.");
-        if (r.allowed) onRoom({ ...room, bytes: r.bytes, blobs: Math.max(room.blobs, Math.round((r.bytes / GB) * 10_000)) });
+        if (r.allowed) onGrant();
       },
       (e) => {
         if (e instanceof CloudError && e.code === "host-limit") {
           const most = typeof e.details.most === "number" ? e.details.most : room.bytes;
-          onRoom({ ...room, most });
+          onMost(most);
         } else setProblem(errorText(e));
       },
     );
@@ -116,18 +119,24 @@ function usePlace(): Place {
 
 function Sessions({ state, worker }: { state: State; worker: LiveWorker }) {
   const [shown, setShown] = useState(200);
-  const [room, setRoom] = useRoom(worker);
+  const [room, setMost, reloadRoom] = useRoom(worker);
   const { sessions } = state;
-  const full = Math.max(state.stored / room.bytes, state.blobs / room.blobs);
+  const full = room ? Math.max(state.stored / room.bytes, state.blobs / room.blobs) : 0;
   return (
     <div className="mx-auto max-w-5xl">
       <p className="flex flex-wrap items-center gap-x-3 gap-y-1 py-4 text-meta text-muted-foreground">
         <span>{`${sessions.length.toLocaleString("en")} sessions`}</span>
-        <span>{`${size(state.stored)} of ${size(room.bytes)} stored, ${state.blobs.toLocaleString("en")} of ${room.blobs.toLocaleString("en")} files`}</span>
-        <span aria-hidden className="h-1.5 w-24 overflow-hidden rounded-full bg-foreground/[0.08]">
-          <span className={cn("block h-full rounded-full", full > 0.9 ? "bg-destructive" : "bg-foreground/40")} style={{ width: `${Math.min(100, full * 100)}%` }} />
-        </span>
-        {room.owner && full > 0.8 && <MakeRoom room={room} used={state.stored} onRoom={setRoom} />}
+        {room ? (
+          <>
+            <span>{`${size(state.stored)} of ${size(room.bytes)} stored, ${state.blobs.toLocaleString("en")} of ${room.blobs.toLocaleString("en")} files`}</span>
+            <span aria-hidden className="h-1.5 w-24 overflow-hidden rounded-full bg-foreground/[0.08]">
+              <span className={cn("block h-full rounded-full", full > 0.9 ? "bg-destructive" : "bg-foreground/40")} style={{ width: `${Math.min(100, full * 100)}%` }} />
+            </span>
+            {room.owner && full > 0.8 && <MakeRoom room={room} used={state.stored} onMost={setMost} onGrant={reloadRoom} />}
+          </>
+        ) : (
+          <span>{`${size(state.stored)} stored, ${state.blobs.toLocaleString("en")} files`}</span>
+        )}
       </p>
       <table className="w-full table-fixed border-t text-left">
         <thead className="text-meta text-muted-foreground">
@@ -155,7 +164,7 @@ function Sessions({ state, worker }: { state: State; worker: LiveWorker }) {
               <td className="hidden py-2.5 pr-3 text-right text-meta tabular-nums text-muted-foreground sm:table-cell" title={`${size(s.stored)} stored, ${s.files} files`}>
                 {size(s.bytes)}
               </td>
-              <td className="py-2.5 text-right text-meta text-muted-foreground">{s.last ? ago(Date.parse(s.last)) : "—"}</td>
+              <td className="py-2.5 text-right text-meta text-muted-foreground">{s.last && Number.isFinite(Date.parse(s.last)) ? ago(Date.parse(s.last)) : "—"}</td>
             </tr>
           ))}
         </tbody>
@@ -200,7 +209,7 @@ function Import({ worker }: { worker: LiveWorker }) {
   if (line === undefined) return null;
   return (
     <section aria-label="Import from your machine" className="flex flex-col gap-2 text-meta">
-      <p>Import a machine's Claude Code and Antigravity sessions: in a terminal there (Node 22 or newer), run</p>
+      <p>Import a machine's Claude Code and Antigravity sessions: in a terminal there (Node 22.18 or newer), run</p>
       {line ? <CommandLine line={line} /> : <p className="text-muted-foreground">This file has no address on its host yet, so the command can't name it.</p>}
       <p className="text-muted-foreground">
         It installs <code className="font-mono">tracelake</code> in ~/.local/bin and signs it in to this file only: open the link it prints and approve. Then run{" "}
@@ -212,7 +221,8 @@ function Import({ worker }: { worker: LiveWorker }) {
 
 function Tracelake({ worker }: { worker: LiveWorker }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
-  const { state } = useStatewire<State | undefined, Commands>({ transport });
+  const client = useStatewire<State | undefined, Commands>({ transport });
+  const { state } = client;
   const place = usePlace();
   const session = place && state?.sessions.find((s) => s.machine === place.machine && s.agent === place.agent && s.session === place.session);
   const [importing, setImporting] = useState(false);
@@ -245,9 +255,33 @@ function Tracelake({ worker }: { worker: LiveWorker }) {
         </div>
       )}
       <main className="px-gutter pb-10">
-        {!state ? null : !place ? <Sessions state={state} worker={worker} /> : session ? <SessionPage key={pathOf(session)} worker={worker} session={session} /> : <p className="py-10 text-center text-muted-foreground">No such session.</p>}
+        {!state ? <Waiting connection={client.connection} /> : !place ? <Sessions state={state} worker={worker} /> : session ? <SessionPage key={pathOf(session)} worker={worker} session={session} /> : <p className="py-10 text-center text-muted-foreground">No such session.</p>}
       </main>
     </>
+  );
+}
+
+/** While the sessions haven't come: a loading line, or why they can't and a way to try again. */
+function Waiting({ connection }: { connection: ReturnType<typeof useStatewire<State | undefined, Commands>>["connection"] }) {
+  if (!connection.degraded) {
+    return (
+      <p className="flex items-center justify-center gap-2 py-10 text-muted-foreground">
+        <LoaderCircle aria-hidden className="size-4 animate-spin" />
+        Loading the sessions…
+      </p>
+    );
+  }
+  const stopped = connection.status === "stopped";
+  const said = stopped ? connection.message : (connection.message ?? connection.lastError);
+  return (
+    <div className="flex flex-col items-center gap-2 py-10 text-center">
+      <p>{stopped ? "The sessions didn't load." : "Can't reach this file. Trying again…"}</p>
+      {said && <p className="text-meta text-muted-foreground">{said}</p>}
+      <Button className="mt-1" variant="outline" size="sm" onClick={() => connection.reconnect()}>
+        <RotateCcw />
+        Try again
+      </Button>
+    </div>
   );
 }
 

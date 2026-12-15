@@ -16,11 +16,11 @@
 //
 // Agents file reviews (owner or editor, never the owner in person: index.ts); only the owner in person answers and adds
 // misses. A review is kept as filed; the owner's answers and misses are its own rows.
-import { Refusal, type Store } from "./store";
+import { ID, oneLine, parse, REPO, Refusal, type Sql, type Store } from "./store";
 
-export const VERDICTS = ["fine", "problem", "exception"] as const;
-export type Verdict = (typeof VERDICTS)[number];
-export const STATES = ["open", "merged", "closed", "landed"] as const;
+const VERDICTS = ["fine", "problem", "exception"] as const;
+type Verdict = (typeof VERDICTS)[number];
+const STATES = ["open", "merged", "closed", "landed"] as const;
 
 export interface Evidence {
   /** A file from the repo's root, and a line in it: the page links it into the diff (changed) or the file at head. */
@@ -55,7 +55,7 @@ export interface Hunch {
   evidence: Evidence[];
 }
 
-export interface Subject {
+interface Subject {
   kind: "pr" | "commits";
   /** owner/name on GitHub. */
   repo: string;
@@ -168,26 +168,23 @@ export interface Trust {
 }
 
 /** Technical caps, so a runaway agent can't fill the file. A good review is far shorter. */
-export const MAX_HUNCHES = 20;
-export const MAX_EVIDENCE = 12;
-export const MAX_MISSES = 20;
-export const MAX_ANSWER_NOTE = 300;
+const MAX_HUNCHES = 20;
+const MAX_EVIDENCE = 12;
+const MAX_MISSES = 20;
+const MAX_ANSWER_NOTE = 300;
 const MAX_BODY = 100_000;
 /** How many of a principle's reviews its trust counts. */
-export const TRUST_WINDOW = 10;
+const TRUST_WINDOW = 10;
 const LIST_LIMIT = 200;
 
-const REPO = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
 const PATH = /^[\w.@+\-/[\]()]{1,300}$/;
 const SHA = /^[0-9a-f]{7,40}$/;
 const RANGE = /^[0-9a-f]{7,40}(?:\.\.[0-9a-f]{7,40})?$/;
-const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const HUNCH_ID = /^h\d{1,3}$/;
 
 const refuse = (code: string, message: string): never => {
   throw new Refusal(400, code, message);
 };
-const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 const clean = (s: string) => s.replace(/[\p{Cc}\p{Cf}]/gu, (c) => (c === "\n" ? "\n" : " "));
 
 function text(v: unknown, what: string, max: number, o: { optional?: boolean; line?: boolean } = {}): string | undefined {
@@ -221,7 +218,7 @@ export const principleKey = (p: string) => oneLine(p).replace(/[.:;]+$/, "").toL
 /** A hunch's principle when no line of the philosophy covers it. */
 export const UNWRITTEN = "not in the philosophy";
 /** Trust's row for unwritten hunches and misses that name no principle (filed before restsOn). */
-export const UNNAMED = "unnamed";
+const UNNAMED = "unnamed";
 
 /**
  * The principle a name quotes: the one it is, or else the one it opens (its opening words, ending at a word's end,
@@ -353,7 +350,7 @@ function hunchesOf(v: unknown, principles: string[], blueprint: string): Hunch[]
  * The principles a philosophy names, as hunches quote them: each list item up to its first period or colon ("It works"
  * from "It works: the goal gets done first.").
  */
-export function principlesOf(text: string): string[] {
+function principlesOf(text: string): string[] {
   const out: string[] = [];
   for (const m of text.matchAll(/^\s*(?:[-*+]|\d{1,3}[.)])\s+(.+)$/gm)) {
     const first = m[1]!.replace(/[`*_]/g, "").split(/(?<=[.!?:])\s/)[0]!.trim().replace(/[.:]$/, "");
@@ -362,24 +359,16 @@ export function principlesOf(text: string): string[] {
   return out;
 }
 
-const parse = <T>(v: unknown, fallback: T): T => {
-  try {
-    return typeof v === "string" ? (JSON.parse(v) as T) : fallback;
-  } catch {
-    return fallback;
-  }
-};
-
 type Body = Pick<Review, "subject" | "philosophy" | "summary" | "needsSimon" | "hunches">;
 
 export class Reviews {
   readonly #store: Store;
-  readonly #sql: Store["sql"];
+  readonly #sql: Sql;
 
-  constructor(store: Store) {
+  /** `sql` is the file's SQL, the store's too, for the reviews' own tables. */
+  constructor(store: Store, sql: Sql) {
     this.#store = store;
-    this.#sql = store.sql;
-    const sql = this.#sql;
+    this.#sql = sql;
     sql(`CREATE TABLE IF NOT EXISTS reviews (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       ref TEXT NOT NULL,
@@ -437,16 +426,17 @@ export class Reviews {
     const rows = blueprint ? this.#sql(`SELECT * FROM reviews WHERE blueprint = ? ORDER BY id DESC LIMIT ?`, blueprint, LIST_LIMIT) : this.#sql(`SELECT * FROM reviews ORDER BY id DESC LIMIT ?`, LIST_LIMIT);
     const reviews = rows.map(reviewOf);
     if (!reviews.length) return [];
-    const ids = reviews.map((r) => r.id);
-    const marks = ids.map(() => "?").join(",");
+    // The same reviews by a subquery, not one bound id each: Durable Objects' SQLite takes at most 100 bound values.
+    const these = blueprint ? `SELECT id FROM reviews WHERE blueprint = ? ORDER BY id DESC LIMIT ?` : `SELECT id FROM reviews ORDER BY id DESC LIMIT ?`;
+    const bound = blueprint ? [blueprint, LIST_LIMIT] : [LIST_LIMIT];
     const answers = new Map<number, Answer[]>();
-    for (const a of this.#sql(`SELECT review, hunch, agree FROM review_answers WHERE review IN (${marks})`, ...ids)) {
+    for (const a of this.#sql(`SELECT review, hunch, agree FROM review_answers WHERE review IN (${these})`, ...bound)) {
       const list = answers.get(Number(a.review)) ?? [];
       list.push({ hunch: String(a.hunch), agree: Number(a.agree) === 1, by: "", at: 0 });
       answers.set(Number(a.review), list);
     }
     const misses = new Map<number, number>();
-    for (const m of this.#sql(`SELECT review, count(*) AS n FROM review_misses WHERE review IN (${marks}) GROUP BY review`, ...ids)) misses.set(Number(m.review), Number(m.n));
+    for (const m of this.#sql(`SELECT review, count(*) AS n FROM review_misses WHERE review IN (${these}) GROUP BY review`, ...bound)) misses.set(Number(m.review), Number(m.n));
     return reviews.map((r) => {
       const said = (answers.get(r.id) ?? []).filter((a) => r.hunches.some((h) => h.id === a.hunch));
       return {
@@ -484,17 +474,15 @@ export class Reviews {
    * its verdicts, each miss counting against it. Newest principles last seen first.
    */
   trust(blueprint?: string): Trust {
-    const reviews = this.#sql(
-      blueprint ? `SELECT * FROM reviews WHERE blueprint = ? ORDER BY id DESC LIMIT 1000` : `SELECT * FROM reviews ORDER BY id DESC LIMIT 1000`,
-      ...(blueprint ? [blueprint] : []),
-    ).map(reviewOf);
-    const ids = reviews.map((r) => r.id);
+    // Its reviews' answers and misses by a subquery, not one bound id each: Durable Objects' SQLite takes at most 100.
+    const these = blueprint ? `SELECT id FROM reviews WHERE blueprint = ? ORDER BY id DESC LIMIT 1000` : `SELECT id FROM reviews ORDER BY id DESC LIMIT 1000`;
+    const bound = blueprint ? [blueprint] : [];
+    const reviews = this.#sql(`SELECT * FROM reviews WHERE id IN (${these}) ORDER BY id DESC`, ...bound).map(reviewOf);
     const answers = new Map<string, boolean>();
     const missed = new Map<number, Miss[]>();
-    if (ids.length) {
-      const marks = ids.map(() => "?").join(",");
-      for (const a of this.#sql(`SELECT review, hunch, agree FROM review_answers WHERE review IN (${marks})`, ...ids)) answers.set(`${a.review}:${a.hunch}`, Number(a.agree) === 1);
-      for (const m of this.#sql(`SELECT * FROM review_misses WHERE review IN (${marks}) ORDER BY n`, ...ids)) {
+    if (reviews.length) {
+      for (const a of this.#sql(`SELECT review, hunch, agree FROM review_answers WHERE review IN (${these})`, ...bound)) answers.set(`${a.review}:${a.hunch}`, Number(a.agree) === 1);
+      for (const m of this.#sql(`SELECT * FROM review_misses WHERE review IN (${these}) ORDER BY n`, ...bound)) {
         const list = missed.get(Number(m.review)) ?? [];
         list.push(missOf(m));
         missed.set(Number(m.review), list);
@@ -562,13 +550,20 @@ export class Reviews {
 
   // Writes.
 
-  /** The principles of a philosophy as it is now, or of the pending proposal a review read before its first version. */
+  /**
+   * The principles of a philosophy as it is now, or of the pending proposal of it that a review read before its first
+   * version. A spec, or a proposal of another blueprint, has none.
+   */
   principles(blueprint: string, proposal?: number): string[] {
-    return principlesOf(this.#store.get(blueprint)?.text ?? (proposal ? this.#store.proposal(proposal)?.text : undefined) ?? "");
+    const bp = this.#store.get(blueprint);
+    if (bp) return bp.kind === "philosophy" ? principlesOf(bp.text) : [];
+    const p = proposal ? this.#store.proposal(proposal) : undefined;
+    return p?.blueprint === blueprint && p.kind === "philosophy" ? principlesOf(p.text) : [];
   }
 
   /** An agent files a review: each hunch names a principle of the philosophy as it is now. Its change on the feed is `reviewed`. */
-  file(input: Record<string, unknown>, by: string, via: string, now = Date.now()): Review {
+  file(input: Record<string, unknown>, by: string, via: string): Review {
+    const now = Date.now();
     const subject = subjectOf(input.subject);
     const philosophy = judgedOf(input.philosophy);
     const principles = this.principles(philosophy.blueprint, philosophy.proposal);
@@ -603,7 +598,8 @@ export class Reviews {
   }
 
   /** The owner agrees or disagrees with one hunch's verdict (again: the new answer stands). */
-  answer(id: number, o: { hunch: unknown; agree: unknown; note?: unknown; by: string }, now = Date.now()): { answer: Answer; complete: boolean } {
+  answer(id: number, o: { hunch: unknown; agree: unknown; note?: unknown; by: string }): { answer: Answer; complete: boolean } {
+    const now = Date.now();
     const review = this.get(id) ?? fail404();
     const hunch = review.hunches.find((h) => h.id === o.hunch) ?? refuse("bad-hunch", "Name one of this review's hunches.");
     if (typeof o.agree !== "boolean") refuse("bad-answer", "agree is true or false.");
@@ -640,7 +636,8 @@ export class Reviews {
   }
 
   /** A hunch the owner had that the review didn't: one line, and its principle if any. It counts against trust. */
-  miss(id: number, o: { text: unknown; principle?: unknown; by: string }, now = Date.now()): Miss {
+  miss(id: number, o: { text: unknown; principle?: unknown; by: string }): Miss {
+    const now = Date.now();
     const review = this.get(id) ?? fail404();
     const line = text(o.text, "The hunch", 300, { line: true })!;
     const principle = text(o.principle, "Its principle", 160, { optional: true, line: true })?.replace(/\.$/, "");

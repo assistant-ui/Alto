@@ -1,0 +1,659 @@
+// The shell's end of an app's backend handle (packages/appos-client,
+// `backend.fetch` / `backend.connect`). The app's frame hands the shell a
+// MessagePort; requests on it go to /api/cloud/app/v1/<path> on this origin
+// with the app's token and its running build, which the shell adds itself.
+// The frame never sees the token, and no URL an app fetches reaches a
+// backend: the sandbox has no cloud path.
+//
+// LiveWorker paths (/actors, /actor/<id>/…) go through the LiveWorker router first
+// (src/lib/live-workers/hosts.ts): it picks a new LiveWorker's host and sends requests
+// for LiveWorkers on other hosts there.
+import type { InstalledApp } from "./apps";
+import { CloudError, dropCloudTreeCache, liveWorkerLink, appToken, ensureUploaded, forgetUploaded, loadAccount, type LazyBundle } from "./cloud";
+import { bundleHash } from "./swbn/verify";
+import { appBytes, isHosted } from "./hosted";
+import { isRole, parseLiveWorkerId, type Role } from "./live-workers/model";
+import { createLiveWorker, liveWorkerHosts, routeLiveWorker, type LiveWorkerEntry, type CloudSide } from "./live-workers/hosts";
+import { AI_REFUSED_HEADER, AI_SINCE_HEADER, ROLE_HEADER, SHELL_CALL_HEADER } from "./cloud-headers";
+import { innerBundle } from "./swbn/integrity";
+import { readManifest } from "./swbn/manifest";
+
+/** What the bridge needs to know about the app on the other end. */
+export interface BackendApp {
+  did: string;
+  /** The app's name (a new cloud file is named after it). */
+  name?: string;
+  version?: string;
+  build?: number;
+  /** The signed bundle; empty for an app its host serves (`hosted` then names it). */
+  bundle: ArrayBuffer;
+  /** An app its host serves (src/lib/hosted.ts): its build's hash, and its bytes only when a host must be sent them. */
+  hosted?: LazyBundle & { declares: boolean };
+}
+
+/** The app's build as hosts name it. */
+const hashOf = (app: BackendApp) => (app.hosted ? Promise.resolve(app.hosted.hash) : bundleHash(app.bundle));
+/** What the cloud is sent to hold this build: the bundle, or how to get it. */
+const uploadOf = (app: BackendApp) => app.hosted ?? app.bundle;
+
+const BASE = "/api/cloud/app/v1";
+const MAX_BODY = 1024 * 1024;
+const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
+/** Headers a frame may not set: credentials, identity, hop-by-hop, fetch metadata. */
+const DROPPED = /^(authorization|cookie|origin|referer|host|connection|content-length|transfer-encoding|upgrade|keep-alive|te|trailer|expect|x-appos-.*|sec-.*|proxy-.*)$/i;
+
+/**
+ * The URL a backend path goes to, or undefined if it leaves the app's
+ * backend namespace (after dot segments and %2e are resolved).
+ */
+function backendUrl(path: unknown): URL | undefined {
+  if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//") || path.length > 4096) return undefined;
+  if (/[\\\u0000-\u001f]/.test(path)) return undefined;
+  let url: URL;
+  try {
+    url = new URL(BASE + path, location.origin);
+  } catch {
+    return undefined;
+  }
+  if (url.origin !== location.origin || !url.pathname.startsWith(`${BASE}/`)) return undefined;
+  return url;
+}
+
+/** A backend path as the URL resolves it (dot segments gone): what is checked, and what goes on. */
+const pathOf = (url: URL) => url.pathname.slice(BASE.length) + url.search;
+
+type Message =
+  | { op: "fetch"; id: number; method: string; path: string; headers: [string, string][]; body?: ArrayBuffer }
+  | { op: "abort"; id: number }
+  | { op: "ws"; id: number; path: string; protocols: string[] }
+  | { op: "ws-send"; id: number; data: string | ArrayBuffer }
+  | { op: "ws-close"; id: number; code?: number; reason?: string };
+
+async function checkSignedIn() {
+  const acct = await loadAccount();
+  if (acct.status === "unavailable" && acct.unreachable) throw new CloudError("unreachable", "appOS can't reach your account right now.");
+  // This appOS has no cloud at all (no sign-in configured): an app's server runs in its page, as outside appOS.
+  if (acct.status === "unavailable") throw new CloudError("no-cloud", "The appOS cloud is not available here.");
+  if (acct.status !== "signed-in") throw new CloudError("signed-out", "Sign in to appOS Cloud first.");
+}
+
+async function token(did: string, fresh = false) {
+  await checkSignedIn();
+  return (await appToken(did, fresh)).token;
+}
+
+const jsonError = (status: number, error: string, message: string) =>
+  new Response(JSON.stringify({ error, message }), { status, headers: { "content-type": "application/json" } });
+
+async function clientHeaders(app: BackendApp, h: Headers) {
+  h.set("x-appos-client-version", encodeURIComponent(app.version ?? "0"));
+  if (app.build !== undefined) h.set("x-appos-client-build", String(app.build));
+  h.set("x-appos-client-hash", await hashOf(app));
+}
+
+/** Sends one handle request to the cloud with the app's token and build. */
+async function sendToCloud(app: BackendApp, url: URL, method: string, headers: Headers, body: ArrayBuffer | undefined, signal: AbortSignal) {
+  const h = new Headers(headers);
+  await clientHeaders(app, h);
+  const go = async (bearer: string) => {
+    h.set("authorization", `Bearer ${bearer}`);
+    return fetch(url, { method, headers: h, body, credentials: "omit", cache: "no-store", redirect: "manual", signal });
+  };
+  try {
+    // Signed out: say so before uploading the bundle for nothing; signed in, mint the token and check the bundle in parallel.
+    await checkSignedIn();
+    const needsUpload =
+      !(method === "GET" && /^\/(actors|trash)$/.test(url.pathname.slice(BASE.length))) && !shellOnly(url.pathname.slice(BASE.length), method);
+    const [bearer, hash] = await Promise.all([
+      token(app.did, false),
+      needsUpload ? ensureUploaded(app.did, uploadOf(app)) : Promise.resolve(""),
+    ]);
+    let res = await go(bearer);
+    // The cloud lost the bundle since it was checked (the memo in ensureUploaded): send it again, once.
+    if (res.status === 409 && hash && (await res.clone().json().catch(() => null))?.error === "bundle-unknown") {
+      forgetUploaded(app.did, hash);
+      await ensureUploaded(app.did, uploadOf(app));
+      res = await go(bearer);
+    }
+    // An expired or rotated token: once more with a new one.
+    return res.status === 401 ? await go(await token(app.did, true)) : res;
+  } catch (e) {
+    if (signal.aborted) throw e;
+    return e instanceof CloudError ? jsonError(e.code === "signed-out" ? 401 : 503, e.code, e.message) : jsonError(503, "cloud-unavailable", String(e));
+  }
+}
+
+const declaredCache = new WeakMap<ArrayBuffer, boolean>();
+/** Whether the app's manifest declares appos.actors. */
+const declares = (app: BackendApp) => app.hosted?.declares ?? declaresLiveWorkers(app.bundle);
+
+/** Whether a bundle's manifest declares appos.actors (read once per bundle). */
+function declaresLiveWorkers(bundle: ArrayBuffer): boolean {
+  let v = declaredCache.get(bundle);
+  if (v === undefined) {
+    try {
+      const m = readManifest(innerBundle(new Uint8Array(bundle)));
+      v = m.backend !== undefined || m.backendError !== undefined;
+    } catch {
+      v = true; // Unreadable: let the cloud say what's wrong.
+    }
+    declaredCache.set(bundle, v);
+  }
+  return v;
+}
+
+/** The cloud as the LiveWorker router sees it, for one app. */
+function cloudSide(app: BackendApp): CloudSide {
+  return {
+    fetch: (path, init) =>
+      sendToCloud(app, backendUrl(path)!, init.method, init.headers ?? new Headers(), init.body, init.signal ?? new AbortController().signal),
+    signedIn: async () => (await loadAccount()).status === "signed-in",
+    declared: async () => declares(app),
+    link: async (id) => liveWorkerLink(app.did, id, await hashOf(app)),
+  };
+}
+
+/** The app as the backend handle sees it. */
+export const backendApp = (
+  app: Pick<InstalledApp, "bundleId" | "name" | "version" | "build" | "bundle" | "bundleUrl" | "bundleHash" | "manifest">,
+): BackendApp => ({
+  did: app.bundleId,
+  ...(app.name ? { name: app.name } : {}),
+  version: app.version,
+  build: app.build,
+  bundle: app.bundle,
+  ...(isHosted(app) &&
+    app.bundleHash && {
+      hosted: {
+        hash: app.bundleHash,
+        load: () => appBytes(app),
+        url: app.bundleUrl,
+        declares: app.manifest?.backend !== undefined || app.manifest?.backendError !== undefined,
+      },
+    }),
+});
+
+const WARM_INFO_TTL_MS = 4_000;
+interface BufferedInfo {
+  status: number;
+  statusText: string;
+  headers: [string, string][];
+  body: ArrayBuffer;
+}
+interface WarmedInfoEntry {
+  at: number;
+  actor: string;
+  taken?: boolean;
+  dropped?: boolean;
+  promise: Promise<BufferedInfo | undefined>;
+}
+const warmedInfo = new Map<string, WarmedInfoEntry>();
+
+function pruneWarmedInfo(now = Date.now()) {
+  for (const [k, v] of warmedInfo) if (now - v.at >= WARM_INFO_TTL_MS) warmedInfo.delete(k);
+}
+
+function dropWarmedInfo(actor: string) {
+  for (const [k, v] of warmedInfo) {
+    if (v.actor === actor) {
+      v.dropped = true;
+      warmedInfo.delete(k);
+    }
+  }
+}
+
+async function warmInfoKey(app: BackendApp, path: string): Promise<string | undefined> {
+  const acct = declares(app) ? await loadAccount() : undefined;
+  const userKey = acct?.status === "signed-in" ? acct.user.id : "";
+  const hash = await hashOf(app).catch(() => undefined);
+  if (!hash) return undefined;
+  return `${userKey}\0${app.did}\0${app.version ?? "0"}\0${app.build ?? ""}\0${hash}\0${path}`;
+}
+
+async function takeWarmedInfo(app: BackendApp, path: string): Promise<Response | undefined> {
+  if (!/^\/actor\/[^/?]+\/_info$/.test(path)) return undefined;
+  pruneWarmedInfo();
+  if (!warmedInfo.size) return undefined;
+  const key = await warmInfoKey(app, path);
+  const hit = key ? warmedInfo.get(key) : undefined;
+  if (!key || !hit || hit.taken || hit.dropped) return undefined;
+  hit.taken = true;
+  if (Date.now() - hit.at >= WARM_INFO_TTL_MS) {
+    warmedInfo.delete(key);
+    return undefined;
+  }
+  const buffered = await hit.promise;
+  warmedInfo.delete(key);
+  if (hit.dropped || !buffered) return undefined;
+  return new Response(buffered.body, { status: buffered.status, statusText: buffered.statusText, headers: buffered.headers });
+}
+
+/**
+ * Pre-warms the signed-in person's app token, cloud bundle check, and open file's LiveWorker `_info` read (waking its
+ * Durable Object) in parallel while the app's frame boots.
+ */
+export function warmBackend(app: BackendApp, actors: readonly string[] = []): void {
+  const hasHosts = liveWorkerHosts().length > 0;
+  if (!declares(app) && !hasHosts) return;
+  void loadAccount().then(async (acct) => {
+    const signedIn = acct.status === "signed-in";
+    if (declares(app) && signedIn) {
+      void appToken(app.did).catch(() => {});
+      void ensureUploaded(app.did, uploadOf(app)).catch(() => {});
+    }
+    for (const actor of actors.slice(0, 4)) {
+      const parsed = parseLiveWorkerId(actor);
+      if (!parsed || (parsed.host === "cloud" && (!declares(app) || !signedIn))) continue;
+      const path = `/actor/${encodeURIComponent(actor)}/_info`;
+      const url = backendUrl(path);
+      if (!url) continue;
+      const key = await warmInfoKey(app, path);
+      if (!key) continue;
+      pruneWarmedInfo();
+      const existing = warmedInfo.get(key);
+      if (existing && Date.now() - existing.at < WARM_INFO_TTL_MS) continue;
+      const entry: WarmedInfoEntry = {
+        at: Date.now(),
+        actor,
+        promise: Promise.resolve(undefined),
+      };
+      entry.promise = (async () => {
+        const res =
+          (await routeLiveWorker(app, { method: "GET", path, headers: new Headers() }, cloudSide(app)).catch(() => undefined)) ??
+          (await sendToCloud(app, url, "GET", new Headers(), undefined, new AbortController().signal).catch(() => undefined));
+        if (!res?.ok) return undefined;
+        const body = await res.arrayBuffer().catch(() => undefined);
+        if (!body) return undefined;
+        return { status: res.status, statusText: res.statusText, headers: [...res.headers], body };
+      })();
+      warmedInfo.set(key, entry);
+    }
+  });
+}
+
+const LIVE_WORKERS_TTL_MS = 5_000;
+const cachedLiveWorkers = new Map<string, { at: number; entries: LiveWorkerEntry[] }>();
+const pendingLiveWorkers = new Map<string, Promise<LiveWorkerEntry[]>>();
+
+/** After the person's own change to one of the app's files: its list is read again, and a list in flight isn't kept. */
+export function dropLiveWorkersCache(did: string) {
+  dropCloudTreeCache();
+  for (const key of [...cachedLiveWorkers.keys(), ...pendingLiveWorkers.keys()]) {
+    if (key.endsWith(`\0${did}`)) {
+      cachedLiveWorkers.delete(key);
+      pendingLiveWorkers.delete(key);
+    }
+  }
+}
+
+/** The user's LiveWorkers of this app on every host, as the app's appos.liveWorkers.list() sees them; [] when none answers. */
+export async function listLiveWorkers(app: BackendApp): Promise<LiveWorkerEntry[]> {
+  const hosts = liveWorkerHosts();
+  if (!declares(app) && hosts.length === 0) return [];
+  const acct = declares(app) ? await loadAccount() : undefined;
+  const userKey = acct?.status === "signed-in" ? acct.user.id : "";
+  const cacheKey = `${userKey}\0${hosts.map((h) => h.id).join(",")}\0${app.did}`;
+  const hit = cachedLiveWorkers.get(cacheKey);
+  if (hit && Date.now() - hit.at < LIVE_WORKERS_TTL_MS) return hit.entries.slice();
+  const inflight = pendingLiveWorkers.get(cacheKey);
+  if (inflight) return (await inflight).slice();
+  let run: Promise<LiveWorkerEntry[]> | undefined;
+  run = (async () => {
+    const res = await routeLiveWorker(app, { method: "GET", path: "/actors", headers: new Headers() }, cloudSide(app)).catch(() => undefined);
+    if (!res?.ok) return [];
+    const entries = ((await res.json()) as { actors: LiveWorkerEntry[] }).actors;
+    // Only a list nothing changed under: a drop while it ran forgot it.
+    if (pendingLiveWorkers.get(cacheKey) === run) cachedLiveWorkers.set(cacheKey, { at: Date.now(), entries });
+    return entries;
+  })().finally(() => {
+    if (pendingLiveWorkers.get(cacheKey) === run) pendingLiveWorkers.delete(cacheKey);
+  });
+  pendingLiveWorkers.set(cacheKey, run);
+  return (await run).slice();
+}
+
+/**
+ * Home's own calls on a LiveWorker (Delete, Restore, Delete now), its Trash, opening it to the web (appOS's
+ * prompt, App info, Files; src/lib/open-web.ts) and giving it room (src/lib/storage.ts): never an app frame's.
+ */
+export type ShellCall = "_delete" | "_restore" | "_purge";
+const shellOnly = (path: string, method: string) =>
+  /^\/trash(?:[/?]|$)|^\/actor\/[^/?]+\/_(?:delete|restore|purge|openweb|agents|storage|links|invite|join)(?:[/?]|$)/.test(path) ||
+  // Who is on a file the app may read, and the owner's app may take someone off it (liveWorkers.revoke): only adding
+  // someone or changing a role is the Share sheet's.
+  (/^\/actor\/[^/?]+\/_members(?:[/?]|$)/.test(path) && method !== "GET" && method !== "DELETE");
+/**
+ * Who a file is shared with grows by the person's choice in appOS's Share sheet, never an app's (Simon, Dec 12): an
+ * app frame's call to add members or make links (`_members` POST, `_links`, `_invite`) is refused and opens the Share
+ * sheet instead, so an app built on an older SDK (appos.share() through _invite) still gets the person there. Its
+ * LiveWorker id, else undefined.
+ */
+const shareCallOf = (path: string) => /^\/actor\/([^/?]+)\/_(?:members|links|invite)(?:[/?]|$)/.exec(path)?.[1];
+
+/**
+ * The share links the person confirmed joining in the shell (ShareOpen), by LiveWorker id: the app's own `_join`
+ * with that key (liveWorkers.launched()) is answered here as joined; any other `_join` from a frame is refused.
+ */
+const shellJoins = new Map<string, string>();
+export function noteShellJoin(liveWorker: string, key: string): void {
+  shellJoins.set(liveWorker, key);
+}
+/**
+ * Whether a frame's `_join` is done already: the shell made it with the same key, or the person is on the file anyway
+ * (a relaunch after a reload, its _info answers). It never joins anyone.
+ */
+async function joinedByShell(app: BackendApp, path: string, method: string, body: ArrayBuffer | undefined): Promise<boolean> {
+  const id = /^\/actor\/([^/?]+)\/_join$/.exec(path)?.[1];
+  if (!id || method !== "POST") return false;
+  try {
+    const key = body && (JSON.parse(new TextDecoder().decode(body)) as { key?: unknown }).key;
+    if (typeof key === "string" && shellJoins.get(decodeURIComponent(id)) === key) return true;
+  } catch {
+    /* not JSON: asked below */
+  }
+  return (await actorCall(app, decodeURIComponent(id), "_info", "GET").catch(() => undefined))?.ok === true;
+}
+
+/** A JSON call the shell makes to one LiveWorker (`/actor/<id>/<call>`), on the host its id names. */
+async function actorCall(app: BackendApp, id: string, call: string, method: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
+  const path = `/actor/${id}/${call}`;
+  const req = {
+    method,
+    path,
+    headers: new Headers({ [SHELL_CALL_HEADER]: "1", ...(body === undefined ? {} : { "content-type": "application/json" }) }),
+    ...(body === undefined ? {} : { body: new TextEncoder().encode(JSON.stringify(body)).buffer as ArrayBuffer }),
+    ...(signal && { signal }),
+  };
+  const side = cloudSide(app);
+  return (await routeLiveWorker(app, req, side)) ?? (await side.fetch(path, req));
+}
+
+/** A host's refusal, as a CloudError: its JSON error, else its status. */
+function refusal(res: Response, out: { error?: string; message?: string } | null): CloudError {
+  return new CloudError(out?.error ?? "error", out?.message ?? `The host answered ${res.status}.`);
+}
+
+/** A shell call on one LiveWorker, on the host its id names. Throws the host's refusal, as a CloudError. */
+export async function liveWorkerCall(app: BackendApp, id: string, call: ShellCall, body?: unknown): Promise<void> {
+  dropWarmedInfo(id);
+  const res = await actorCall(app, id, call, "POST", body ?? {});
+  if (!res.ok) throw refusal(res, await res.json().catch(() => null));
+  dropLiveWorkersCache(app.did);
+}
+
+/** The shell's Share sheet: a file's people, links and info, as its host answers them. Throws the host's refusal. */
+export async function shareCall<T>(app: BackendApp, id: string, call: "_info" | "_members" | "_links" | "_people" | "_openweb" | "_agents" | "_storage" | "_join", method = "GET", body?: unknown): Promise<T> {
+  if (method !== "GET") dropWarmedInfo(id);
+  const res = await actorCall(app, id, call, method, body);
+  // Closing to the web, members, links, room: the person's own change, so the file list is read again.
+  if (res.ok && method !== "GET") dropLiveWorkersCache(app.did);
+  const out = (await res.json().catch(() => null)) as (T & { error?: string; message?: string }) | null;
+  if (!res.ok || !out) throw refusal(res, out);
+  return out;
+}
+
+/**
+ * A file's name as the file itself gives it: its LiveWorker's title() method, through the host's RPC route.
+ * Undefined when the class has none, the host refuses, or it takes over 5 s. The shell
+ * shows it and keeps no copy.
+ */
+export async function fileTitle(app: BackendApp, id: string): Promise<string | undefined> {
+  try {
+    const res = await actorCall(app, id, "_rpc", "POST", { method: "title", args: [] }, AbortSignal.timeout(5000));
+    if (!res.ok) return undefined;
+    const out = (await res.json().catch(() => null)) as { result?: unknown } | null;
+    const title = typeof out?.result === "string" ? out.result.replace(/\s+/g, " ").trim().slice(0, 120) : "";
+    return title || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** This app's LiveWorkers in the user's cloud Trash ([] signed out, or when the app has none there). */
+export async function listTrash(app: BackendApp): Promise<TrashEntry[]> {
+  if (!declares(app) || (await loadAccount()).status !== "signed-in") return [];
+  const res = await cloudSide(app).fetch("/trash", { method: "GET" }).catch(() => undefined);
+  if (!res?.ok) return [];
+  return ((await res.json()) as { actors: TrashEntry[] }).actors;
+}
+
+export interface TrashEntry {
+  id: string;
+  name: string;
+  /** Its title on Home when it was deleted. */
+  title?: string;
+  /** When it was deleted (ms). */
+  deleted: number;
+}
+
+/** A new LiveWorker of this app on the default host, made by the shell (`home`: its home file there). Throws the host's refusal. */
+export async function newLiveWorker(
+  app: BackendApp,
+  name: string,
+  { home = false, host, title, folder }: { home?: boolean | "if-free"; host?: string; title?: string; folder?: string } = {},
+): Promise<LiveWorkerEntry & { host: string }> {
+  const res = await createLiveWorker(app, name, cloudSide(app), { home, host, title, folder });
+  const body = (await res.json().catch(() => null)) as (LiveWorkerEntry & { host: string; error?: string; message?: string }) | null;
+  if (!res.ok || !body) throw refusal(res, body);
+  dropLiveWorkersCache(app.did);
+  return body;
+}
+
+/** Whether one of the app server's model calls since `since` (the cloud's ms) was refused, and why. */
+async function aiRefusedSince(did: string, since: string): Promise<string | null> {
+  const res = await fetch(`/api/cloud/ai/refused?app=${encodeURIComponent(did)}&since=${encodeURIComponent(since)}`, {
+    credentials: "same-origin",
+    cache: "no-store",
+  }).catch(() => undefined);
+  if (!res?.ok) return null;
+  return ((await res.json().catch(() => null)) as { refused?: string | null } | null)?.refused ?? null;
+}
+
+/**
+ * What a frame's backend call found about the person's access: an answer, signed out, the sign-in not readable just
+ * now, or not a member. `liveWorker`: the LiveWorker the call went to. Other refusals say nothing of it. `role`: their
+ * role in it now, on an answer that says it (the cloud's x-appos-role; a WebSocket's opening can't).
+ */
+/** `server`: the call was to the app's server (a route handler), which needs the person signed in. */
+type Access = { state: "ok" | "signed-out" | "unreachable" | "not-member"; liveWorker?: string; role?: Role; server?: true };
+
+const liveWorkerOf = (path: string) => {
+  const m = /^\/actor\/([^/?]+)/.exec(path);
+  return m ? decodeURIComponent(m[1]) : undefined;
+};
+
+/** What an answer to a frame's backend call at `path` says about the person's access. */
+async function accessOf(res: Response, path: string): Promise<Access | undefined> {
+  const liveWorker = liveWorkerOf(path);
+  const server = path.startsWith("/server/");
+  const at = (state: Access["state"]): Access => ({ state, ...(liveWorker && { liveWorker }), ...(server && { server: true as const }) });
+  if (res.ok || res.status === 101) {
+    const role = res.headers.get(ROLE_HEADER);
+    return isRole(role) && liveWorker ? { ...at("ok"), role } : at("ok");
+  }
+  if (res.status !== 401 && res.status !== 403 && res.status !== 503) return undefined;
+  const err = (await res.clone().json().catch(() => null)) as { error?: string } | null;
+  if (res.status === 401 && err?.error === "signed-out") return at("signed-out");
+  if (res.status === 503 && err?.error === "unreachable") return at("unreachable");
+  if (res.status === 403 && err?.error === "not-member" && liveWorker) return at("not-member");
+  return undefined;
+}
+
+/**
+ * Serves one frame's handle port. `current` returns the app as it is now
+ * (an update can replace the bundle while it runs). `onAccess` hears what
+ * each call found about the person's access. Returns a cleanup.
+ */
+export function serveBackend(
+  port: MessagePort,
+  current: () => Promise<BackendApp>,
+  onAiRefused?: (refused: string) => void,
+  onAccess?: (access: Access) => void,
+  onShareCall?: (liveWorker: string) => void,
+): () => void {
+  const aborts = new Map<number, AbortController>();
+  const sockets = new Map<number, WebSocket>();
+  const send = (m: unknown, transfer: Transferable[] = []) => port.postMessage(m, transfer);
+
+  async function doFetch(m: Extract<Message, { op: "fetch" }>) {
+    const abort = new AbortController();
+    aborts.set(m.id, abort);
+    try {
+      const url = backendUrl(m.path);
+      const path = url ? pathOf(url) : "";
+      const method = typeof m.method === "string" ? m.method.toUpperCase() : "";
+      let res: Response;
+      if (!url) res = jsonError(400, "bad-path", "Not a backend path.");
+      else if (!METHODS.has(method)) res = jsonError(405, "method", `${m.method} is not allowed.`);
+      else if (await joinedByShell(await current(), path.split("?")[0]!, method, m.body instanceof ArrayBuffer ? m.body : undefined)) res = Response.json({ joined: true });
+      else if (shellOnly(path, method)) {
+        const sharing = shareCallOf(path);
+        if (sharing) {
+          onShareCall?.(decodeURIComponent(sharing));
+          res = jsonError(403, "shell-only", "Only appOS's Share sheet changes who a file is shared with: it opened for the person.");
+        } else res = jsonError(403, "shell-only", "Only appOS itself deletes, restores, joins and shares files, opens them to the web and manages their agents.");
+      }
+      else if (m.body !== undefined && (!(m.body instanceof ArrayBuffer) || m.body.byteLength > MAX_BODY)) {
+        res = jsonError(413, "too-big", "Request bodies are capped at 1 MB.");
+      } else {
+        const app = await current();
+        const headers = new Headers();
+        for (const [k, v] of Array.isArray(m.headers) ? m.headers : []) {
+          if (typeof k === "string" && typeof v === "string" && !DROPPED.test(k)) headers.set(k, v);
+        }
+        const body = method === "GET" || method === "HEAD" ? undefined : m.body;
+        const targetActor = method !== "GET" && method !== "HEAD" ? liveWorkerOf(path) : undefined;
+        if (targetActor) dropWarmedInfo(targetActor);
+        const warmed = method === "GET" && ![...headers.keys()].length ? await takeWarmedInfo(app, path) : undefined;
+        abort.signal.throwIfAborted();
+        res =
+          warmed ??
+          (await routeLiveWorker(app, { method, path, headers, body, signal: abort.signal }, cloudSide(app))) ??
+          (await sendToCloud(app, url, method, headers, body, abort.signal));
+        if (
+          res.ok &&
+          method !== "GET" &&
+          method !== "HEAD" &&
+          /^\/(?:actors(?:\/|$)|actor\/[^/?]+\/_(?:join|members)(?:[/?]|$))/.test(path)
+        ) {
+          dropLiveWorkersCache(app.did);
+        }
+      }
+      // For the shell, not the app.
+      const refused = res.headers.get(AI_REFUSED_HEADER);
+      const since = res.headers.get(AI_SINCE_HEADER);
+      if (refused) onAiRefused?.(refused);
+      const access = await accessOf(res, path);
+      if (access) onAccess?.(access);
+      // For the shell, not the app: the page hears its role through appos.onAccess.
+      const headers = [...res.headers].filter(([k]) => !/^x-appos-(ai-|role$)/i.test(k));
+      send({ op: "head", id: m.id, status: res.status, statusText: res.statusText, headers });
+      if (res.body) {
+        const reader = res.body.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          send({ op: "chunk", id: m.id, data: value }, [value.buffer]);
+        }
+      }
+      send({ op: "end", id: m.id });
+      // A streamed server response makes its model calls as it streams: once it ends, was one refused?
+      if (onAiRefused && !refused && since && !res.headers.get("content-length")) {
+        const app = await current();
+        void aiRefusedSince(app.did, since).then((r) => r && onAiRefused(r));
+      }
+    } catch (e) {
+      if (!abort.signal.aborted) send({ op: "error", id: m.id, code: "network", message: e instanceof Error ? e.message : String(e) });
+    } finally {
+      aborts.delete(m.id);
+    }
+  }
+
+  async function doSocket(m: Extract<Message, { op: "ws" }>) {
+    const url = backendUrl(m.path);
+    const path = url ? pathOf(url) : "";
+    // A dial the app closes (or the frame leaving) aborts: its awaits cross tasks, and no socket is made after them.
+    const abort = new AbortController();
+    aborts.set(m.id, abort);
+    try {
+      if (!url) throw new CloudError("bad-path", "Not a backend path.");
+      const liveWorker = /^\/actor\/([^/?]+)/.exec(path);
+      if (liveWorker && parseLiveWorkerId(liveWorker[1])?.host !== "cloud") {
+        throw new CloudError("unsupported", "Live connections reach only live files in the cloud for now.");
+      }
+      const app = await current();
+      await checkSignedIn();
+      const [bearer, hash] = await Promise.all([
+        token(app.did),
+        hashOf(app),
+        ensureUploaded(app.did, uploadOf(app)),
+      ]);
+      url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+      url.searchParams.set("appos_v", encodeURIComponent(app.version ?? "0"));
+      if (app.build !== undefined) url.searchParams.set("appos_b", String(app.build));
+      url.searchParams.set("appos_h", hash);
+      const own = (Array.isArray(m.protocols) ? m.protocols : []).filter(
+        (p) => typeof p === "string" && /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/.test(p) && !p.startsWith("appos"),
+      );
+      if (abort.signal.aborted) return send({ op: "ws-close", id: m.id, code: 1000, reason: "", clean: true });
+      const ws = new WebSocket(url, ["appos", `appos.bearer.${bearer}`, ...own]);
+      ws.binaryType = "arraybuffer";
+      sockets.set(m.id, ws);
+      ws.onopen = () => {
+        const liveWorker = liveWorkerOf(path);
+        onAccess?.({ state: "ok", ...(liveWorker && { liveWorker }) });
+        send({ op: "ws-open", id: m.id, protocol: ws.protocol === "appos" ? "" : ws.protocol });
+      };
+      ws.onmessage = (e) => send({ op: "ws-message", id: m.id, data: e.data });
+      ws.onclose = (e) => {
+        sockets.delete(m.id);
+        send({ op: "ws-close", id: m.id, code: e.code, reason: e.reason, clean: e.wasClean });
+      };
+    } catch (e) {
+      const code = (e as { code?: string })?.code;
+      const liveWorker = liveWorkerOf(path);
+      if (code === "signed-out" || code === "unreachable") onAccess?.({ state: code, ...(liveWorker && { liveWorker }) });
+      send({ op: "error", id: m.id, code: code ?? "network", message: e instanceof Error ? e.message : String(e) });
+    } finally {
+      aborts.delete(m.id);
+    }
+  }
+
+  port.onmessage = (e: MessageEvent<Message>) => {
+    const m = e.data;
+    if (!m || typeof m !== "object" || typeof m.id !== "number") return;
+    switch (m.op) {
+      case "fetch":
+        void doFetch(m);
+        break;
+      case "abort":
+        aborts.get(m.id)?.abort();
+        aborts.delete(m.id);
+        break;
+      case "ws":
+        void doSocket(m);
+        break;
+      case "ws-send": {
+        const ws = sockets.get(m.id);
+        if (ws?.readyState === WebSocket.OPEN && (typeof m.data === "string" || m.data instanceof ArrayBuffer)) ws.send(m.data);
+        break;
+      }
+      case "ws-close":
+        if (!sockets.has(m.id)) aborts.get(m.id)?.abort();
+        try {
+          sockets.get(m.id)?.close(typeof m.code === "number" ? m.code : undefined, typeof m.reason === "string" ? m.reason : undefined);
+        } catch {
+          sockets.get(m.id)?.close();
+        }
+        break;
+    }
+  };
+  port.start();
+  return () => {
+    for (const a of aborts.values()) a.abort();
+    for (const ws of sockets.values()) ws.close();
+    aborts.clear();
+    sockets.clear();
+    port.close();
+  };
+}

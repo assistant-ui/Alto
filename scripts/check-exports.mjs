@@ -1,32 +1,34 @@
 #!/usr/bin/env node
 // Each published package exports the names Simon approved, no more and no fewer. A published package is one under
-// packages/ that isn't private and has an `exports` map (today @assistant-ui/appos). Its public-exports.json holds,
+// packages/ that isn't private and has an `exports` map (@assistant-ui/appos and @assistant-ui/appos-host); its
+// publishConfig.exports, when it has them, are what npm gets. Its public-exports.json holds,
 // per entry of `exports`, the `approved` names: the names npm has (seeded from @assistant-ui/appos 0.0.2's tarball)
 // and the changes Simon approved since. A name added to or removed from an entry fails the check until the export is
 // undone or Simon approves the change to that file: changing `approved` is the approval. A name waiting on a decision
 // of his is listed under `pending`, by entry, with where he decides it: the check passes on it and lists it, and
-// --publish (npm-publish.yml) refuses while any name is pending. A pending name nothing exports fails.
+// `--publish=<package dir>` (npm-publish.yml, one per package) refuses while that package has a pending name, and
+// fails for a dir that is no published package. A pending name nothing exports fails.
 //
 // Names are read from a commit's files (git), not the working tree, so pre-push checks what the push sends:
 // each entry's declaration file (its `types` condition) is traced back to the source tsc emits it from
 // (tsconfig.build.json's rootDir and outDir), and that source's export statements are read, `export *` followed.
 //
-//   node scripts/check-exports.mjs [<commit>]              every difference fails (test.yml, pre-push)
-//   node scripts/check-exports.mjs [<commit>] --publish    a pending name fails too (npm-publish.yml)
+//   node scripts/check-exports.mjs [<commit>]              every difference fails (pre-push)
+//   node scripts/check-exports.mjs [<commit>] --publish=packages/appos-host   that package's pending names fail too
+//                                                          (npm-publish.yml, per package)
 import { execFileSync } from "node:child_process";
-import { posix, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { posix } from "node:path";
 import { parseSync } from "vite";
 
 /** The file of approved names, next to each published package's package.json. */
-export const APPROVED = "public-exports.json";
+const APPROVED = "public-exports.json";
 
 /**
  * The names a module exports, `export *` followed (`default` excepted, as ES modules do). `read(path)` gives a
  * repo-relative file's text, or undefined. Throws for what it can't list: a file it can't read or parse, `export =`,
  * or an `export *` from a package.
  */
-export function moduleNames(file, read, seen = new Set()) {
+function moduleNames(file, read, seen = new Set()) {
   if (seen.has(file)) return new Set();
   seen.add(file);
   const text = read(file);
@@ -87,14 +89,17 @@ function typesPath(target) {
 }
 
 /** Each published package among `packageDirs` (repo-relative folders): `{ dir, name, entries: { ".": [names], … } }`. */
-export function publishedExports(read, packageDirs) {
+function publishedExports(read, packageDirs) {
   const packages = [];
   for (const dir of packageDirs) {
     const manifest = JSON.parse(read(`${dir}/package.json`) ?? "null");
     if (!manifest || manifest.private || !manifest.exports) continue;
+    // What npm gets: publishConfig's exports when the package has them (pnpm pack puts them in place of the in-repo
+    // ones, which may name source files).
+    const exports = manifest.publishConfig?.exports ?? manifest.exports;
     const { rootDir, outDir } = JSON.parse(read(`${dir}/tsconfig.build.json`) ?? "{}").compilerOptions ?? {};
     if (!rootDir || !outDir) throw new Error(`${dir}/tsconfig.build.json sets no rootDir and outDir, so ${manifest.name}'s declarations can't be traced to their source`);
-    const map = typeof manifest.exports === "string" || !Object.keys(manifest.exports).some((k) => k.startsWith(".")) ? { ".": manifest.exports } : manifest.exports;
+    const map = typeof exports === "string" || !Object.keys(exports).some((k) => k.startsWith(".")) ? { ".": exports } : exports;
     const entries = {};
     for (const [key, target] of Object.entries(map)) {
       const types = typesPath(target);
@@ -115,7 +120,7 @@ export function publishedExports(read, packageDirs) {
  * How `entries` differ from a public-exports.json's names (`{ approved, pending }`), one line each: "<entry> added:
  * <name>", "<entry> removed: <name>", or "<entry> pending, not exported: <name>". A pending name isn't a difference.
  */
-export function differences(entries, { approved, pending = {} }) {
+function differences(entries, { approved, pending = {} }) {
   const out = [];
   for (const key of [...new Set([...Object.keys(approved), ...Object.keys(pending), ...Object.keys(entries)])].sort()) {
     const now = new Set(entries[key] ?? []);
@@ -129,12 +134,12 @@ export function differences(entries, { approved, pending = {} }) {
 }
 
 /** A public-exports.json's pending names, one line each: "<entry> <name> (<where Simon decides it>)". */
-export function pendingNames({ pending = {} }) {
+function pendingNames({ pending = {} }) {
   return Object.entries(pending).flatMap(([key, names]) => Object.entries(names).map(([n, why]) => `${key} ${n} (${why})`));
 }
 
 /** A reader of the files at `commit` in the repo at `cwd`. */
-export function gitReader(cwd, commit) {
+function gitReader(cwd, commit) {
   const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 << 20 });
   const files = new Set(git("ls-tree", "-r", "--name-only", `${commit}^{commit}`).split("\n"));
   return {
@@ -145,13 +150,19 @@ export function gitReader(cwd, commit) {
 
 /**
  * The check: each published package's differences at `commit` from the names in its file there. With `publish`, a
- * pending name fails too. Returns the lines to print and whether it failed.
+ * published package's dir, that package's pending names fail too, and a dir that is none fails. Returns the lines to
+ * print and whether it failed.
  */
-export function check(cwd, commit, { publish = false } = {}) {
+function check(cwd, commit, { publish } = {}) {
   const at = gitReader(cwd, commit);
   const lines = [];
   let failed = false;
-  for (const { dir, name, entries } of publishedExports(at.read, at.packageDirs)) {
+  const packages = publishedExports(at.read, at.packageDirs);
+  if (publish !== undefined && !packages.some((p) => p.dir === publish)) {
+    failed = true;
+    lines.push(`check-exports: --publish=${publish} names no published package (${packages.map((p) => p.dir).join(", ")}).`);
+  }
+  for (const { dir, name, entries } of packages) {
     const file = `${dir}/${APPROVED}`;
     const text = at.read(file);
     if (text === undefined) {
@@ -162,10 +173,11 @@ export function check(cwd, commit, { publish = false } = {}) {
     const names = JSON.parse(text);
     const diff = differences(entries, names);
     const pending = pendingNames(names);
-    if (!diff.length) lines.push(`check-exports: ${name}'s exported names match ${file}${pending.length ? "'s approved and pending names" : ""}.`);
+    const publishing = publish === dir;
+    if (!diff.length) lines.push(`check-exports: ${name}'s exported names at ${commit} match ${file}${pending.length ? "'s approved and pending names" : ""}.`);
     if (pending.length) {
-      if (publish) failed = true;
-      lines.push(`check-exports: ${name} exports names that wait on Simon (pending in ${file})${publish ? ", so it can't be published yet" : ""}:`);
+      if (publishing) failed = true;
+      lines.push(`check-exports: ${name} exports names that wait on Simon (pending in ${file})${publishing ? ", so it can't be published yet" : ""}:`);
       lines.push(...pending.map((d) => `  ${d}`));
     }
     if (diff.length) {
@@ -174,19 +186,21 @@ export function check(cwd, commit, { publish = false } = {}) {
       lines.push(...diff.map((d) => `  ${d}`));
       lines.push(
         `Undo the change, or put it to Simon: a name changes only with his approval, recorded in ${file}'s approved names. ` +
-          `A helper only tests need goes in a module no exports entry re-exports.`,
+          `A name only this repo uses goes in a module no exports entry re-exports.`,
       );
     }
   }
   return { lines, failed };
 }
 
-const main = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
-if (main) {
-  const args = process.argv.slice(2);
-  const publish = args.includes("--publish");
-  const commit = args.find((a) => a !== "--publish") ?? "HEAD";
-  const { lines, failed } = check(process.cwd(), commit, { publish });
-  (failed ? console.error : console.log)(lines.join("\n"));
-  process.exitCode = failed ? 1 : 0;
-}
+const args = process.argv.slice(2);
+const flag = args.find((a) => a.startsWith("--publish"));
+if (flag && !flag.startsWith("--publish=")) throw new Error("--publish takes the package's dir: --publish=packages/<name>.");
+const publish = flag?.slice("--publish=".length).replace(/\/$/, "");
+const commit = args.find((a) => !a.startsWith("--publish")) ?? "HEAD";
+const { lines, failed } = check(process.cwd(), commit, { publish });
+// It reads the commit, not the working tree: a change not committed yet isn't what it checked.
+if (commit === "HEAD" && execFileSync("git", ["status", "--porcelain", "--", "packages"], { encoding: "utf8" }).trim())
+  lines.push("check-exports: packages/ has changes not committed: this checked HEAD without them (commit, then run it again).");
+(failed ? console.error : console.log)(lines.join("\n"));
+process.exitCode = failed ? 1 : 0;

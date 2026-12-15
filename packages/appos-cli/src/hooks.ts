@@ -1,9 +1,8 @@
-// A copy of assistant-ui/board packages/cli/src/hooks.ts at 78fa00dd358778dc316576500eb86c4738432211: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/hooks.ts at 35f75cbadf40104921cd634b677c10c83e3beeff: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * `board hook <Event>`: what the Claude Code, Codex and Antigravity plugins' hooks call, with the hook's JSON on stdin. One call per
  * hook. A hook never fails its harness: every error is swallowed and the exit code is 0, with two deliberate exceptions:
- * `Stop` answers a block decision while outcomes on the agent's tasks are unhandled, and `Wake` exits 2 with the
- * board's events on stderr (that is how an `asyncRewake` hook wakes an idle Claude Code session).
+ * `Stop` answers a block decision while outcomes on the agent's tasks are unhandled.
  *
  * The plugins call it through pluginHook: a session that hasn't joined (join.ts, AUI-489) is dormant, and every hook
  * does nothing for it (its SessionStart only notes, on this machine, that the plugin runs there). Everything below is a
@@ -54,17 +53,17 @@
  *   events while idle (README, "How events reach a session").
  * - Notification, PermissionRequest: presence "waiting on you".
  */
-import { readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { readFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { HOLDS, holdText, inboxOf, stoppedWith } from "./agent-inbox.ts";
 import { flag, type Args } from "./args.ts";
 import { attached, type Attached } from "./boards.ts";
 import { BoardClient, Refused, retryWritesUntil } from "./client.ts";
 import { antigravityHearing, antigravityOutput, boardHookOf, type AgyHookInput } from "./antigravity.ts";
 import { agentMeta, agentTranscript, waitingOn } from "./background.ts";
-import { configDir, dropSessionState, position, saveCwdSession, saveSessionState, sessionState, type SessionState } from "./config.ts";
-import { connectStart, joinListening, joinReminder } from "./connect.ts";
-import { autoJoin, dropPlugin, joinSkill, joinedOf, markJoined, namedByEnv, namedFor, pluginMonitor, pluginOf, pruneMarks, saveNamed, savePlugin, startedIn } from "./join.ts";
+import { configDir, dropSessionState, position, saveCwdSession, sessionState, updateSessionState, type SessionState } from "./config.ts";
+import { connectStart, joinListening, joinReminder, skillOf } from "./connect.ts";
+import { autoJoin, dropPlugin, joinedOf, markJoined, namedByEnv, namedFor, pluginMonitor, pluginOf, pruneMarks, saveNamed, savePlugin, startedIn } from "./join.ts";
 import { appos } from "./edition.ts";
 import { envHarness, envSession } from "./identity.ts";
 import { INBOX_LANE, inboxClient } from "./inbox.ts";
@@ -80,16 +79,14 @@ import { approvalReason, checkAnswer, checking, inPerson, isYes, unverified } fr
 export type HookInput = {
   session_id?: string;
   cwd?: string;
-  hook_event_name?: string;
   source?: string;
   reason?: string;
   tool_name?: string;
-  tool_input?: { prompt?: string; description?: string; subagent_type?: string };
+  tool_input?: { prompt?: string; description?: string };
   tool_response?: unknown;
   tool_use_id?: string;
   transcript_path?: string;
   agent_id?: string;
-  agent_type?: string;
   agent_transcript_path?: string;
   last_assistant_message?: string;
   prompt?: string;
@@ -103,7 +100,8 @@ type Launch = { board: string; key: string; summary: string; parent?: string; to
 type Pending = Launch & { toolUseId: string; at: number };
 /** `noted`: the task was finished when it started (bindRun): a note on it, no run to beat or end. */
 type RunRef = { board: string; key: string; summary?: string; parent?: string; noted?: true };
-type HookState = SessionState & {
+/** What the hooks keep in a session's file beside its identity (config.ts SessionState). */
+export type HookFields = {
   pending?: Pending[];
   runs?: Record<string, RunRef[]>;
   /** The runs each sub-agent's last stop ended (by agent, the newest ENDED_MAX): a resume binds them again. */
@@ -126,7 +124,7 @@ type HookState = SessionState & {
 
 /** How many sub-agent ids a session remembers having started (a resumed one is never taken for a new launch). */
 const SEEN_MAX = 500;
-const seenNow = (state: HookState, id: string): HookState => ({ ...state, seen: [...(state.seen ?? []).filter((s) => s !== id), id].slice(-SEEN_MAX) });
+const seenNow = (state: SessionState, id: string): SessionState => ({ ...state, seen: [...(state.seen ?? []).filter((s) => s !== id), id].slice(-SEEN_MAX) });
 /** How many stopped sub-agents' ended runs a session remembers for a resume. */
 const ENDED_MAX = 200;
 
@@ -134,20 +132,20 @@ const BEAT_EVERY_MS = 60_000;
 /** How long a launch waits for its sub-agent to be bound. */
 const PENDING_MS = 10 * 60_000;
 /** How often a live run beats at most (the board flags a run silent for 30 minutes). */
-export const RUN_BEAT_EVERY_MS = 2 * 60_000;
+const RUN_BEAT_EVERY_MS = 2 * 60_000;
 /** How often a session looks on its boards for runs bound by hand to the sub-agents it started. */
 export const RUN_SCAN_EVERY_MS = 5 * 60_000;
-const BUDGET_MS: Record<string, number> = { SessionEnd: 1300, SessionStart: 8000 };
+/** Each hook's own budget, under its timeout in plugin/hooks/hooks.json (Stop's 7 s: its hold reads every board). */
+const BUDGET_MS: Record<string, number> = { SessionEnd: 1300, SessionStart: 8000, Stop: 6000 };
 /** How long before its budget ends a hook's writes stop being tried again (a quarter of a short budget). */
 const WRITES_MARGIN_MS = 1000;
 
-export { namedByEnv, namedFor, saveNamed };
 
 /**
  * The one task a sub-agent's launch is for: the description's "(KEY)" suffix; else a "Card: KEY" or "Task: KEY" label
  * in the brief; else the only key the brief names. Several keys with none marked: none.
  */
-export function taskOfLaunch(prompt: string | undefined, description: string | undefined, prefixes: string[]): string | undefined {
+function taskOfLaunch(prompt: string | undefined, description: string | undefined, prefixes: string[]): string | undefined {
   if (!prefixes.length) return undefined;
   const known = (key: string | undefined) => (key && prefixes.includes(key.toUpperCase().split("-")[0]!) ? key.toUpperCase() : undefined);
   const suffix = known(/\(([A-Za-z][A-Za-z0-9]{1,9}-\d+)\)\s*$/.exec(description ?? "")?.[1]);
@@ -163,7 +161,7 @@ export function taskOfLaunch(prompt: string | undefined, description: string | u
  * The task a session's prompt puts it on: a line that starts "Card: KEY" or "Board card: KEY" (a heading, a bullet or
  * bold around it is fine), with KEY on an attached board. Anything else, a key merely mentioned included: none.
  */
-export function taskOfPrompt(prompt: string | undefined, prefixes: string[]): string | undefined {
+function taskOfPrompt(prompt: string | undefined, prefixes: string[]): string | undefined {
   const key = /^[\s>#*_-]*(?:board\s+)?card[*_]*\s*:[*_]*\s*([A-Za-z][A-Za-z0-9]{1,9}-\d+)\b/im.exec(prompt ?? "")?.[1]?.toUpperCase();
   return key && prefixes.includes(key.split("-")[0]!) ? key : undefined;
 }
@@ -173,7 +171,7 @@ export function taskOfPrompt(prompt: string | undefined, prefixes: string[]): st
  * launcher has a run on (`inherited`), so a running agent's sub-agents are its task's work. `launcher`: the sub-agent the
  * launching call ran in (Claude Code's `agent_id` on a hook fired inside a sub-agent), else the session.
  */
-export function launchTask(input: HookInput, state: HookState | undefined, session: string, prefixes: string[]): { key?: string; launcher: string; inherited?: true } {
+function launchTask(input: HookInput, state: SessionState | undefined, session: string, prefixes: string[]): { key?: string; launcher: string; inherited?: true } {
   const launcher = input.agent_id && input.agent_id !== session ? input.agent_id : session;
   const key = taskOfLaunch(input.tool_input?.prompt, input.tool_input?.description, prefixes);
   if (key) return { key, launcher };
@@ -182,13 +180,13 @@ export function launchTask(input: HookInput, state: HookState | undefined, sessi
 }
 
 /** Agent `id`'s runs as the session knows them: the ones bound here, and any bound to it by hand, as last looked. */
-const runsOf = (state: HookState, id: string): RunRef[] => [...(state.runs?.[id] ?? []), ...(state.handRuns?.runs[id] ?? [])];
+const runsOf = (state: SessionState, id: string): RunRef[] => [...(state.runs?.[id] ?? []), ...(state.handRuns?.runs[id] ?? [])];
 
 /**
  * Why a named agent's launch may not start (undefined: it may): it names no task and its launcher has none, or the task
  * it names is not on its board or closed. A board that doesn't answer lets it start (the hook never blocks on a network).
  */
-export async function accountedOf(launch: { key?: string; inherited?: true }, boards: Attached[], name: string, texts: () => Promise<HookTexts> = async () => HOOKS): Promise<string | undefined> {
+async function accountedOf(launch: { key?: string; inherited?: true }, boards: Attached[], name: string, texts: () => Promise<HookTexts> = async () => HOOKS): Promise<string | undefined> {
   const prefixes = boards.map((b) => b.prefix).join(", ");
   if (!launch.key) return fill((await texts()).launch.none, { name, prefixes });
   if (launch.inherited) return undefined;
@@ -209,11 +207,10 @@ export async function accountedOf(launch: { key?: string; inherited?: true }, bo
  * keeps that; none answering: the fallback, asked again when a hook next needs it.
  */
 async function textsOf(session: string, boards: Attached[]): Promise<HookTexts> {
-  const kept = (sessionState(session) as HookState | undefined)?.prompts;
+  const kept = sessionState(session)?.prompts;
   if (kept) return hookTexts(kept);
   const served = await firstServed(boards);
-  const state = sessionState(session) as HookState | undefined;
-  if (served && state) saveSessionState(session, { ...state, prompts: served.hooks } as HookState);
+  if (served) updateSessionState(session, (now) => now && { ...now, prompts: served.hooks });
   return hookTexts(served?.hooks);
 }
 
@@ -226,7 +223,7 @@ async function firstServed(boards: Attached[], query: { wake?: string; cwd?: str
 const refuse = (reason: string) => JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } });
 
 /** The launched agent's id from the Agent tool's answer. */
-export function agentIdOf(response: unknown): string | undefined {
+function agentIdOf(response: unknown): string | undefined {
   if (response && typeof response === "object" && typeof (response as { agentId?: unknown }).agentId === "string") return (response as { agentId: string }).agentId;
   const text = typeof response === "string" ? response : JSON.stringify(response ?? "");
   return /agentId\\?"?:\s*\\?"?([0-9a-z-]{8,})/i.exec(text)?.[1];
@@ -274,27 +271,25 @@ const readStdin = (): HookInput => {
   }
 };
 
-const wakeLock = (session: string) => join(configDir(), "wake", `${session.replace(/[^A-Za-z0-9._-]/g, "_")}.pid`);
-
 export type HookResult = { code: number; stdout?: string; stderr?: string };
 
 /**
  * A hook's options. `start`: how a registration's start is said from what the boards served (startOf, unless the
  * plugin's monitor waits for its skill: pluginHook says to invoke it).
  */
-export type HookOptions = { harness?: Harness; wake?: Wake; env?: NodeJS.ProcessEnv; start?: (served: (Served | undefined)[]) => string };
+type HookOptions = { harness?: Harness; wake?: Wake; env?: NodeJS.ProcessEnv; start?: (served: (Served | undefined)[]) => string };
 
 export async function hook(event: string, input: HookInput, options: HookOptions = {}): Promise<HookResult> {
   const session = input.session_id ?? envSession(options.env);
   const harness = options.harness ?? envHarness(options.env);
   const cwd = input.cwd ?? process.cwd();
   if (!session) return { code: 0 };
-  let state = sessionState(session) as HookState | undefined;
+  let state = sessionState(session);
   let agent = state?.agent ?? session;
   let boards = attached({ agent, session });
   /** After a late registration: the session's agent as it is now. */
   const reread = () => {
-    state = sessionState(session) as HookState | undefined;
+    state = sessionState(session);
     agent = state?.agent ?? session;
     boards = attached({ agent, session });
   };
@@ -305,7 +300,8 @@ export async function hook(event: string, input: HookInput, options: HookOptions
 
   switch (event) {
     case "SessionStart": {
-      if (!boards.length) return input.source === "startup" || !input.source ? { code: 0, stdout: context(harness, NO_BOARD) } : { code: 0 };
+      // The appOS CLI's sessions all join by themselves (join.ts autoJoin), most with no board in mind: nothing to say.
+      if (!boards.length) return !appos() && (input.source === "startup" || !input.source) ? { code: 0, stdout: context(harness, NO_BOARD) } : { code: 0 };
       // No board answering: the CLI's own copy of the guide, so the session never starts blank (it registers at a later
       // prompt or tool use, once one answers, and that prompt brings the board's own start).
       const start = await register(session, state, boards, cwd, harness, options);
@@ -313,7 +309,6 @@ export async function hook(event: string, input: HookInput, options: HookOptions
       return { code: 0, stdout: context(harness, start ?? (options.start ?? startOf)([])) };
     }
     case "SessionEnd": {
-      rmSync(wakeLock(session), { force: true });
       // Whatever still runs for this session ends with it: its own run and any sub-agent's SubagentStop didn't end.
       if (state?.runs && !state.leftAt) await Promise.allSettled(Object.entries(state.runs).flatMap(([id, runs]) => runs.map((run) => endRun(boards, run, id, "the session ended"))));
       // Its goodbye (AUI-447): it disconnects at once, on its boards and in its owner's workspace. A named agent too: it
@@ -338,9 +333,11 @@ export async function hook(event: string, input: HookInput, options: HookOptions
       const parent = launch.launcher === session ? undefined : launch.launcher;
       const waiting: Pending = { board: key.split("-")[0]!, key, summary: clip(input.tool_input?.description ?? input.tool_input?.prompt ?? "Sub-agent", 200), toolUseId: input.tool_use_id, ...(parent && { parent }), ...stepsOf(input.tool_input?.prompt), at: Date.now() };
       // Onto the state as it is now: the hooks of launches made beside this one wrote it while this one asked its board.
-      const fresh = (sessionState(session) as HookState | undefined) ?? state;
-      const pending = [...(fresh.pending ?? []).filter((p) => Date.now() - p.at < PENDING_MS && p.toolUseId !== waiting.toolUseId), waiting];
-      saveSessionState(session, { ...fresh, pending } as HookState);
+      const was = state;
+      updateSessionState(session, (now) => {
+        const fresh = now ?? was;
+        return { ...fresh, pending: [...(fresh.pending ?? []).filter((p) => Date.now() - p.at < PENDING_MS && p.toolUseId !== waiting.toolUseId), waiting] };
+      });
       return { code: 0 };
     }
     case "SubagentStart": {
@@ -353,8 +350,8 @@ export async function hook(event: string, input: HookInput, options: HookOptions
         if (state.ended?.[id]?.length) await resumeRuns(session, state, boards, id, agent);
         return { code: 0 };
       }
-      state = seenNow(state, id);
-      saveSessionState(session, state);
+      const was = state;
+      state = updateSessionState(session, (now) => seenNow(now ?? was, id)) ?? seenNow(was, id);
       // Its run starts once it is known which launch it is: here only if its harness named its call already.
       await bindOwn(session, state, boards, input, id, agent);
       return { code: 0 };
@@ -376,16 +373,16 @@ export async function hook(event: string, input: HookInput, options: HookOptions
         if (id && key && !state.runs?.[id] && !state.within?.[id] && status !== "completed") {
           const parent = launch.launcher === session ? undefined : launch.launcher;
           await startRun(session, boards, { board: key.split("-")[0]!, key, summary: clip(input.tool_input?.description ?? "Sub-agent", 200), ...(input.tool_use_id && { toolUseId: input.tool_use_id }), ...(parent && { parent }), ...stepsOf(input.tool_input?.prompt) }, id, agent);
-          state = sessionState(session) as HookState;
+          state = sessionState(session)!;
         }
         // This launch is answered: whether its sub-agent is bound or not, it is no longer waiting for one.
         if (input.tool_use_id && state.pending?.some((p) => p.toolUseId === input.tool_use_id)) {
-          state = { ...state, pending: state.pending.filter((p) => p.toolUseId !== input.tool_use_id) };
-          saveSessionState(session, state);
+          const was = state;
+          state = updateSessionState(session, (now) => ({ ...(now ?? was), pending: (now ?? was).pending?.filter((p) => p.toolUseId !== input.tool_use_id) })) ?? was;
         }
       }
       await beatRuns(session, input.agent_id ?? session, boards);
-      return beat(session, sessionState(session) as HookState | undefined, boards, agent, false);
+      return beat(session, sessionState(session), boards, agent, false);
     }
     case "UserPromptSubmit": {
       // A board attached during the session (in another terminal): it is on it from this prompt on, with its start's guide.
@@ -397,13 +394,16 @@ export async function hook(event: string, input: HookInput, options: HookOptions
         // A session works one task at a time: a prompt that puts it on another ends its run on the last one.
         for (const run of own) await endRun(boards, run, session, `moved to ${key}`);
         if (own.length) {
-          const { [session]: _gone, ...rest } = state.runs ?? {};
-          state = { ...state, runs: rest };
-          saveSessionState(session, state);
+          // Onto the state as it is now: other hooks may have written it during endRun's calls.
+          const was = state;
+          state = updateSessionState(session, (now) => {
+            const { [session]: _gone, ...rest } = (now ?? was).runs ?? {};
+            return { ...(now ?? was), runs: rest };
+          }) ?? was;
         }
         await startRun(session, boards, { board: key.split("-")[0]!, key, summary: clip(firstLine(input.prompt ?? "", key), 200), ...stepsOf(input.prompt) }, session, agent);
       } else await beatRuns(session, session, boards);
-      await beat(session, sessionState(session) as HookState | undefined, boards, agent, false);
+      await beat(session, sessionState(session), boards, agent, false);
       return late ? { code: 0, stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: late } }) } : { code: 0 };
     }
     case "SubagentStop": {
@@ -417,13 +417,16 @@ export async function hook(event: string, input: HookInput, options: HookOptions
       }
       const ended: RunRef[] = [];
       for (const run of runs) if (await endRun(boards, run, id, input.last_assistant_message)) ended.push(run);
-      const fresh = sessionState(session) as HookState;
-      const { [id]: _ended, ...rest } = fresh.runs ?? {};
-      const { [id]: _beat, ...beats } = fresh.runBeats ?? {};
-      // What this stop ended comes back at its resume; a run ended before (by hand) stays ended.
-      const { [id]: _was, ...others } = fresh.ended ?? {};
-      const kept = Object.entries(ended.length ? { ...others, [id]: ended } : others).slice(-ENDED_MAX);
-      saveSessionState(session, { ...fresh, runs: rest, runBeats: beats, ended: Object.fromEntries(kept) } as HookState);
+      const was = state;
+      updateSessionState(session, (now) => {
+        const fresh = now ?? was;
+        const { [id]: _ended, ...rest } = fresh.runs ?? {};
+        const { [id]: _beat, ...beats } = fresh.runBeats ?? {};
+        // What this stop ended comes back at its resume; a run ended before (by hand) stays ended.
+        const { [id]: _was, ...others } = fresh.ended ?? {};
+        const kept = Object.entries(ended.length ? { ...others, [id]: ended } : others).slice(-ENDED_MAX);
+        return { ...fresh, runs: rest, runBeats: beats, ended: Object.fromEntries(kept) };
+      });
       return { code: 0 };
     }
     case "Stop": {
@@ -432,16 +435,18 @@ export async function hook(event: string, input: HookInput, options: HookOptions
       // The appOS CLI's agent inbox (agent-inbox.ts): the stop waits while items do, up to HOLDS times in a row with
       // nothing handled (a stop after a hold is one in a row; one with something handled since starts again at 1). Past
       // that it lets go, and each board hears the agent stopped with what waits. Items it stopped with before don't hold
-      // it. Claude Code's sessions (appOS docs/appos-cli.md: Claude Code only for now); a Codex one's Stop hands it news.
+      // it. Claude Code's sessions only, since only Claude Code has the plugin's hook; a Codex one's Stop hands it news.
       const inbox = appos() && state.harness === "claude-code" ? await inboxOf(boards).catch(() => undefined) : undefined;
       const holding = (inbox?.found ?? []).filter((f) => !f.item.stopped);
       const ids = holding.map((f) => f.item.id);
       const before = input.stop_hook_active ? state.holds : undefined;
       const handled = !!before && before.ids.some((id) => !ids.includes(id));
       const n = holding.length ? (before && !handled ? before.n + 1 : 1) : 0;
-      const hold = n > 0 && n <= HOLDS ? holdText(holding, 0, n) : undefined;
+      const hold = n > 0 && n <= HOLDS ? holdText(holding, inbox?.more ?? 0, n) : undefined;
       if (n > HOLDS) await stoppedWith(holding);
-      saveSessionState(session, { ...state, lastBeatAt: Date.now(), waiting: false, holds: hold ? { n, ids } : undefined } as HookState);
+      // Onto the state as it is now: the hooks that ran during the calls above wrote theirs.
+      const was = state;
+      updateSessionState(session, (now) => ({ ...(now ?? was), lastBeatAt: Date.now(), waiting: false, holds: hold ? { n, ids } : undefined }));
       if (input.stop_hook_active) return hold ? { code: 0, stdout: JSON.stringify({ decision: "block", reason: [hold, OWNER_WORDS_LINE].join("\n\n") }) } : { code: 0 };
       // A session that hears the board only as its turns end (the Codex plugin) is handed its news here, read as this
       // session's own agent; its positions move once the news is on its way (moves).
@@ -495,37 +500,6 @@ export async function hook(event: string, input: HookInput, options: HookOptions
       return beat(session, state, boards, agent, true);
     case "PermissionRequest":
       return beat(session, state, boards, agent, true);
-    case "Wake": {
-      // Started beside the hook that registers the session: give that one a moment.
-      for (let i = 0; i < 20 && !sessionState(session); i++) await new Promise((resolve) => setTimeout(resolve, 500));
-      state = sessionState(session) as HookState | undefined;
-      if (!state || !boards.length) return { code: 0 };
-      const lock = wakeLock(session);
-      mkdirSync(dirname(lock), { recursive: true });
-      writeFileSync(lock, String(process.pid));
-      const current = () => {
-        try {
-          return readFileSync(lock, "utf8") === String(process.pid);
-        } catch {
-          return false;
-        }
-      };
-      const started = Date.now();
-      const limit = Number(options.env?.BOARD_WAKE_MAX_S ?? process.env.BOARD_WAKE_MAX_S ?? 6 * 3600) * 1000;
-      // One waiter per session: a newer one takes the lock and this one leaves quietly.
-      while (current() && Date.now() - started < limit) {
-        // A lane that can't be read now (a blip, a restart) is tried again on the next pass.
-        const { events } = await newEvents(boards, { waitMs: 25_000 });
-        if (!current()) return { code: 0 };
-        if (events.length) {
-          rmSync(lock, { force: true });
-          return { code: 2, stderr: `${(await textsOf(session, boards)).news}\n${lines(events).join("\n")}\n${OWNER_WORDS_LINE}` };
-        }
-        const now = sessionState(session);
-        if (!now || now.leftAt) break;
-      }
-      return { code: 0 };
-    }
     default:
       return { code: 0 };
   }
@@ -536,18 +510,11 @@ export async function hook(event: string, input: HookInput, options: HookOptions
  * none attached, as when its owner runs `board attach` after starting it), else those attached after it registered.
  * Each is tried at its next prompt or tool use; a state from before `boards` counts as having tried them all.
  */
-function unregistered(state: HookState | undefined, boards: Attached[]): Attached[] {
+function unregistered(state: SessionState | undefined, boards: Attached[]): Attached[] {
   if (!state) return boards;
   return state.boards ? boards.filter((b) => !state.boards!.includes(b.prefix)) : [];
 }
 
-/**
- * Registers the session as an agent on the given boards, as its SessionStart does, and keeps what it is in its state;
- * answers its start's context (the guide, its tasks), or nothing when no board took it. A first registration reads
- * each lane from here on (its owner's workspace too), so what they write before its first look still reaches it. Late
- * (a board attached during the session): its next beat is due at once, so what its owner wrote while no agent of theirs
- * listened comes to it now.
- */
 /**
  * `agent.register` as the board takes it. An older board refuses what it doesn't know (400), so the registration is
  * tried again as it would: a harness it may not name (`antigravity`, AUI-668) as `other`, then without the look
@@ -571,10 +538,30 @@ export async function registerOn(client: BoardClient, args: { harness: Harness; 
 }
 
 /**
- * Registers the session on `boards` (its SessionStart, a late registration, `board connect`) and answers its start.
- * `start`: how that is said from what the boards served (startOf, unless `board connect` says it its own way).
+ * Registers an agent on one board (registerOn) as `session`'s, answering the board with a client that acts as it. A
+ * first registration reads the lane from here on; a resume keeps its place.
  */
-export async function register(session: string, state: HookState | undefined, boards: Attached[], cwd: string, harness: Harness, options: { wake?: Wake; env?: NodeJS.ProcessEnv; start?: (served: (Served | undefined)[]) => string }, late = false): Promise<string | undefined> {
+export async function registerAt(board: Attached, id: string, session: string | undefined, args: Parameters<typeof registerOn>[1]): Promise<Attached> {
+  const client = new BoardClient(board.entry, { agent: id, session });
+  await registerOn(client, args);
+  const mine = { ...board, client };
+  if (position(board.prefix, id) === undefined) await newEvents([mine], { waitMs: 0 });
+  return mine;
+}
+
+/** The agent `id` as the board's document holds it (its owner the viewer), else as it was registered. */
+export const agentIn = (doc: DocumentResponse, id: string, args: Record<string, unknown>): Agent =>
+  doc.agents.find((a) => a.id === id && a.owner === doc.viewer.member) ?? ({ ...args, owner: doc.viewer.member, connectedAt: "", lastSeenAt: "" } as Agent);
+
+/**
+ * Registers the session as an agent on `boards` (its SessionStart, a late registration, `board connect`) and keeps
+ * what it is in its state; answers its start's context (the guide, its tasks), or nothing when no board took it. A
+ * first registration reads each lane from here on (its owner's workspace too), so what they write before its first
+ * look still reaches it. Late (a board attached during the session): its next beat is due at once, so what its owner
+ * wrote while no agent of theirs listened comes to it now. `start`: how that is said from what the boards served
+ * (startOf, unless `board connect` says it its own way).
+ */
+export async function register(session: string, state: SessionState | undefined, boards: Attached[], cwd: string, harness: Harness, options: { wake?: Wake; env?: NodeJS.ProcessEnv; start?: (served: (Served | undefined)[]) => string }, late = false): Promise<string | undefined> {
   // A standing agent's folder is the one the session started in (join.ts startedIn), wherever it is now.
   const started = startedIn(session, cwd);
   const named = state?.kind === "named" ? { id: state.agent, name: state.name, bosun: state.bosun } : namedByEnv(options.env) ?? namedFor(started);
@@ -586,16 +573,11 @@ export async function register(session: string, state: HookState | undefined, bo
   const registered: { board: Attached; doc: DocumentResponse; agent: Agent; served?: Served }[] = [];
   for (const board of boards) {
     try {
-      const client = new BoardClient(board.entry, { agent: id, session });
       const args = { id, name: named?.name ?? look?.name ?? (basename(cwd) || "agent"), harness, kind: named ? ("named" as const) : ("session" as const), cwd, session, ...(named?.bosun && { bosun: true as const }), ...(look && { icon: look.icon, color: look.color }) };
-      await registerOn(client, args);
-      const mineNow = { ...board, client };
-      // A first registration reads the lane from here on; a resume keeps its place.
-      if (position(board.prefix, id) === undefined) await newEvents([mineNow], { waitMs: 0 });
+      const mineNow = await registerAt(board, id, session, args);
       // What the session reads on this board, as the board serves it (AUI-443): its start, and the hooks' words.
-      const [doc, served] = await Promise.all([client.document(), client.prompts({ wake, cwd })]);
-      const value = doc.agents.find((a) => a.id === id && a.owner === doc.viewer.member) ?? { ...args, owner: doc.viewer.member, connectedAt: "", lastSeenAt: "" };
-      registered.push({ board: mineNow, doc, agent: value, ...(served && { served }) });
+      const [doc, served] = await Promise.all([mineNow.client.document(), mineNow.client.prompts({ wake, cwd })]);
+      registered.push({ board: mineNow, doc, agent: agentIn(doc, id, args), ...(served && { served }) });
     } catch {}
   }
   const first = registered[0]?.agent;
@@ -606,12 +588,14 @@ export async function register(session: string, state: HookState | undefined, bo
   const inbox = inboxClient({ agent: id, session });
   if (inbox && position(INBOX_LANE, id) === undefined) await newEvents([], { waitMs: 0, inbox });
   const tried = [...new Set([...(state?.boards ?? []), ...boards.map((b) => b.prefix)])];
-  // Registered again after a goodbye (`board leave`, then a resume): here again. Its `board agent`, for its goodbye.
-  const { leftAt: _left, ...was } = state ?? ({} as HookState);
+  // Registered again after a goodbye (`board leave`, then a resume): here again (no leftAt). Its `board agent`, for its goodbye.
   const launch = options.env?.BOARD_LAUNCH ?? process.env.BOARD_LAUNCH ?? state?.launch;
   // The hooks' words as the first board that answered serves them, kept until its next start; none answered: the
   // ones kept before, if any (textsOf asks again when a hook needs them).
-  saveSessionState(session, { ...was, agent: first.id, name: first.name, kind: first.kind, harness, ...(first.bosun && { bosun: true as const }), ...(look && { icon: look.icon, color: look.color }), ...(launch && { launch }), lastBeatAt: late ? 0 : Date.now(), waiting: false, wake, boards: tried, ...(hooks && { prompts: hooks }) } as HookState);
+  updateSessionState(session, (now) => {
+    const { leftAt: _left, ...was } = now ?? state ?? {};
+    return { ...was, agent: first.id, name: first.name, kind: first.kind, harness, ...(first.bosun && { bosun: true as const }), ...(look && { icon: look.icon, color: look.color }), ...(launch && { launch }), lastBeatAt: late ? 0 : Date.now(), waiting: false, wake, boards: tried, ...(hooks && { prompts: hooks }) };
+  });
   // Its MCP server may start without the session in its environment (Codex): it finds the session by its cwd.
   saveCwdSession(cwd, session);
   // A session on a board has joined (join.ts, AUI-489): its hooks act for it from now on, at its resumes too, by
@@ -638,12 +622,12 @@ function context(harness: Harness, text: string): string {
   return harness === "claude-code" ? JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: text } }) : text;
 }
 
-async function beat(session: string, state: HookState | undefined, boards: Attached[], agent: string, waiting: boolean): Promise<HookResult> {
+async function beat(session: string, state: SessionState | undefined, boards: Attached[], agent: string, waiting: boolean): Promise<HookResult> {
   if (!state) return { code: 0 };
   const due = waiting !== (state.waiting ?? false) || Date.now() - (state.lastBeatAt ?? 0) >= BEAT_EVERY_MS;
   if (!due) return { code: 0 };
   // Mark first, so the next hook of a burst doesn't beat too.
-  saveSessionState(session, { ...state, lastBeatAt: Date.now(), waiting });
+  updateSessionState(session, (now) => ({ ...(now ?? state), lastBeatAt: Date.now(), waiting }));
   await Promise.allSettled(boards.map((b) => b.client.command("agent.beat", { agent, waiting })));
   return { code: 0 };
 }
@@ -667,7 +651,7 @@ async function endRun(boards: Attached[], run: RunRef, id: string, result: strin
  * a resumed one): Bosun flags a run nothing beats as silent (AUI-125).
  */
 async function beatRuns(session: string, agent: string, boards: Attached[]): Promise<void> {
-  const state = sessionState(session) as HookState | undefined;
+  const state = sessionState(session);
   // A sub-agent within another agent's run beats that run.
   const id = state?.within?.[agent] ?? agent;
   if (!state || Date.now() - (state.runBeats?.[id] ?? 0) < RUN_BEAT_EVERY_MS) return;
@@ -675,8 +659,7 @@ async function beatRuns(session: string, agent: string, boards: Attached[]): Pro
   const hand = id === session ? [] : ((await handRuns(session, state, boards))[id] ?? []).filter((h) => !own.some((r) => r.board === h.board && r.key === h.key));
   const runs = [...own, ...hand];
   if (!runs.length) return;
-  const fresh = (sessionState(session) as HookState | undefined) ?? state;
-  saveSessionState(session, { ...fresh, runBeats: { ...fresh.runBeats, [id]: Date.now() } } as HookState);
+  updateSessionState(session, (now) => ({ ...(now ?? state), runBeats: { ...(now ?? state).runBeats, [id]: Date.now() } }));
   const at = new Date().toISOString();
   await Promise.allSettled(runs.map((run) => boards.find((b) => b.prefix === run.board)?.client.op(run.key, [{ op: "run.beat", agent: id, at }])));
 }
@@ -685,12 +668,12 @@ async function beatRuns(session: string, agent: string, boards: Attached[]): Pro
  * The running runs on the attached boards bound to a sub-agent this session started, by its id: looked up at most once
  * in RUN_SCAN_EVERY_MS (marked first, so a burst of hooks reads the boards once), else as last looked.
  */
-async function handRuns(session: string, state: HookState, boards: Attached[]): Promise<Record<string, RunRef[]>> {
+async function handRuns(session: string, state: SessionState, boards: Attached[]): Promise<Record<string, RunRef[]>> {
   if (state.handRuns && Date.now() - state.handRuns.at < RUN_SCAN_EVERY_MS) return state.handRuns.runs;
   const ids = new Set([...(state.seen ?? []), ...Object.keys(state.runs ?? {})]);
   ids.delete(session);
   const runs: Record<string, RunRef[]> = {};
-  saveSessionState(session, { ...state, handRuns: { at: Date.now(), runs: state.handRuns?.runs ?? {} } } as HookState);
+  updateSessionState(session, (now) => ({ ...(now ?? state), handRuns: { at: Date.now(), runs: state.handRuns?.runs ?? {} } }));
   if (!ids.size) return runs;
   await Promise.allSettled(
     boards.map(async (b) => {
@@ -699,8 +682,7 @@ async function handRuns(session: string, state: HookState, boards: Attached[]): 
           if (s.type === "agent.run") for (const r of s.data.runs ?? []) if (!r.endedAt && ids.has(r.agent)) (runs[r.agent] ??= []).push({ board: b.prefix, key: t.key });
     }),
   );
-  const fresh = (sessionState(session) as HookState | undefined) ?? state;
-  saveSessionState(session, { ...fresh, handRuns: { at: Date.now(), runs } } as HookState);
+  updateSessionState(session, (now) => ({ ...(now ?? state), handRuns: { at: Date.now(), runs } }));
   return runs;
 }
 
@@ -709,17 +691,17 @@ async function handRuns(session: string, state: HookState, boards: Attached[]): 
  * the call (`toolUseId`). Claude Code writes that file after SubagentStart, so any of the sub-agent's hooks may be the
  * first that reads it; once it is bound, or no launch waits, none reads it. Returns the session's state as it is after.
  */
-async function bindOwn(session: string, state: HookState, boards: Attached[], input: HookInput, id: string, agent: string): Promise<HookState> {
+async function bindOwn(session: string, state: SessionState, boards: Attached[], input: HookInput, id: string, agent: string): Promise<SessionState> {
   if (!state.pending?.length || state.runs?.[id]?.length || state.within?.[id]) return state;
   const call = agentMeta(agentTranscript(input, id))?.toolUseId;
   const launch = call ? state.pending.find((p) => p.toolUseId === call) : undefined;
   if (!launch) return state;
   await startRun(session, boards, launch, id, agent);
-  return (sessionState(session) as HookState | undefined) ?? state;
+  return sessionState(session) ?? state;
 }
 
 /** The step an agent's run gets when the task has none for it: one id per agent, so a second add of it is refused. */
-export const runStepId = (agent: string) => `s_run_${agent.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+const runStepId = (agent: string) => `s_run_${agent.replace(/[^A-Za-z0-9_-]/g, "_")}`;
 
 /** The steps a brief names, as a launch keeps them (none named: nothing kept). */
 const stepsOf = (brief: string | undefined): { steps?: number[] } => {
@@ -772,13 +754,16 @@ export async function bindRun(client: BoardClient, key: string, { steps, ...run 
 async function startRun(session: string, boards: Attached[], launch: Launch, id: string, agent: string): Promise<void> {
   // Its launcher (the sub-agent that launched it, else the session), or the agent whose run that one works within, has a
   // run on this task: it works within that run and opens none (AUI-719).
-  const was = sessionState(session) as HookState | undefined;
+  const was = sessionState(session);
   const launcher = launch.parent ?? session;
   const owner = was?.within?.[launcher] ?? launcher;
   if (was && id !== owner && runsOf(was, owner).some((r) => r.board === launch.board && r.key === launch.key)) {
-    const within = Object.entries({ ...was.within, [id]: owner }).slice(-SEEN_MAX);
-    const pending = launch.toolUseId ? (was.pending ?? []).filter((p) => p.toolUseId !== launch.toolUseId) : was.pending;
-    saveSessionState(session, { ...seenNow(was, id), pending, within: Object.fromEntries(within) } as HookState);
+    updateSessionState(session, (now) => {
+      const fresh = now ?? was;
+      const within = Object.entries({ ...fresh.within, [id]: owner }).slice(-SEEN_MAX);
+      const pending = launch.toolUseId ? (fresh.pending ?? []).filter((p) => p.toolUseId !== launch.toolUseId) : fresh.pending;
+      return { ...seenNow(fresh, id), pending, within: Object.fromEntries(within) };
+    });
     return;
   }
   const board = boards.find((b) => b.prefix === launch.board);
@@ -792,22 +777,23 @@ async function startRun(session: string, boards: Attached[], launch: Launch, id:
     } catch {}
   }
   // Written onto the state as it is now (other hooks wrote it meanwhile). The session ended meanwhile: nothing to keep.
-  const fresh = sessionState(session) as HookState | undefined;
-  if (!fresh) return;
   const run: RunRef = { board: launch.board, key: launch.key, summary: launch.summary, ...(parent && { parent }), ...(noted && { noted: true as const }) };
-  // Hooks of one launch bind side by side: the run is listed once.
-  const runs = [...(fresh.runs?.[id] ?? []).filter((r) => r.board !== run.board || r.key !== run.key), run];
-  // Bound, its launch waits no more; not bound (no board answered), its sub-agent's next hook tries again.
-  const pending = bound && launch.toolUseId ? (fresh.pending ?? []).filter((p) => p.toolUseId !== launch.toolUseId) : fresh.pending;
-  // A sub-agent bound here is one the session has seen: its later SubagentStarts are resumes.
-  saveSessionState(session, { ...seenNow(fresh, id), pending, runs: { ...fresh.runs, ...(bound && { [id]: runs }) }, ...(bound && { runBeats: { ...fresh.runBeats, [id]: Date.now() } }) } as HookState);
+  updateSessionState(session, (fresh) => {
+    if (!fresh) return undefined;
+    // Hooks of one launch bind side by side: the run is listed once.
+    const runs = [...(fresh.runs?.[id] ?? []).filter((r) => r.board !== run.board || r.key !== run.key), run];
+    // Bound, its launch waits no more; not bound (no board answered), its sub-agent's next hook tries again.
+    const pending = bound && launch.toolUseId ? (fresh.pending ?? []).filter((p) => p.toolUseId !== launch.toolUseId) : fresh.pending;
+    // A sub-agent bound here is one the session has seen: its later SubagentStarts are resumes.
+    return { ...seenNow(fresh, id), pending, runs: { ...fresh.runs, ...(bound && { [id]: runs }) }, ...(bound && { runBeats: { ...fresh.runBeats, [id]: Date.now() } }) };
+  });
 }
 
 /**
  * A resumed sub-agent (Claude Code's SubagentStart again under its id) gets back the runs its last stop ended, each on a
  * task still In progress (one that moved to review, closed or went back to the Backlog is left alone).
  */
-async function resumeRuns(session: string, state: HookState, boards: Attached[], id: string, agent: string): Promise<void> {
+async function resumeRuns(session: string, state: SessionState, boards: Attached[], id: string, agent: string): Promise<void> {
   const back: RunRef[] = [];
   for (const run of state.ended?.[id] ?? []) {
     const board = boards.find((b) => b.prefix === run.board);
@@ -820,9 +806,11 @@ async function resumeRuns(session: string, state: HookState, boards: Attached[],
       back.push(run);
     } catch {}
   }
-  const fresh = (sessionState(session) as HookState | undefined) ?? state;
-  const { [id]: _resumed, ...ended } = fresh.ended ?? {};
-  saveSessionState(session, { ...fresh, ended, ...(back.length && { runs: { ...fresh.runs, [id]: back }, runBeats: { ...fresh.runBeats, [id]: Date.now() } }) } as HookState);
+  updateSessionState(session, (now) => {
+    const fresh = now ?? state;
+    const { [id]: _resumed, ...ended } = fresh.ended ?? {};
+    return { ...fresh, ended, ...(back.length && { runs: { ...fresh.runs, [id]: back }, runBeats: { ...fresh.runBeats, [id]: Date.now() } }) };
+  });
 }
 
 /**
@@ -875,7 +863,7 @@ export async function pluginHook(event: string, input: HookInput, options: HookO
   // Not when another monitor brings the events (board agent's board-monitor: BOARD_MONITOR=on), a host does (off), or
   // the board channel (BOARD_CHANNEL=on).
   const elsewhere = env.BOARD_MONITOR === "on" || env.BOARD_MONITOR === "off" || env.BOARD_CHANNEL === "on";
-  const skill = harness === "claude-code" && !elsewhere && loaded?.harness === "claude-code" ? joinSkill(loaded.monitor) : undefined;
+  const skill = harness === "claude-code" && !elsewhere && loaded?.harness === "claude-code" ? skillOf(loaded.monitor) : undefined;
   const hearing = !!skill && streamAlive([pluginKey(session), session, env.BOARD_AGENT]);
   const start = skill && !hearing ? (served: (Served | undefined)[]) => connectStart(served, joinListening(skill)) : undefined;
   try {
@@ -897,13 +885,11 @@ export async function runHook(event: string, args: Args): Promise<number> {
   // A hook never hangs its harness: past its budget the process ends, whatever is still in flight. A session's start
   // that ran out of it (no board answered in time: a write to a board that is down is tried again for longer) starts
   // with the CLI's own copy of the guide all the same, never blank.
-  if (event !== "Wake") {
-    const budget = BUDGET_MS[event] ?? 5000;
-    // Its writes give up a little before that (a board that is down would be tried again for minutes), so it ends with
-    // its own answer: the next hook or the stream registers or beats again.
-    retryWritesUntil(Date.now() + budget - Math.min(WRITES_MARGIN_MS, budget / 4));
-    setTimeout(() => (event === "SessionStart" ? outOfTime(args) : process.exit(0)), budget).unref();
-  }
+  const budget = BUDGET_MS[event] ?? 5000;
+  // Its writes give up a little before that (a board that is down would be tried again for minutes), so it ends with
+  // its own answer: the next hook or the stream registers or beats again.
+  retryWritesUntil(Date.now() + budget - Math.min(WRITES_MARGIN_MS, budget / 4));
+  setTimeout(() => (event === "SessionStart" ? outOfTime(args) : process.exit(0)), budget).unref();
   try {
     const harness = flag(args, "harness");
     if (harness === "antigravity") return await antigravityHook(event);
@@ -911,7 +897,7 @@ export async function runHook(event: string, args: Args): Promise<number> {
     const wake = process.env.BOARD_CHANNEL === "on" && harness === "claude-code" ? "channel" : flag(args, "wake");
     const result = await pluginHook(event, readStdin(), {
       ...(harness === "claude-code" || harness === "codex" || harness === "other" ? { harness } : {}),
-      ...(wake === "monitor" || wake === "rewake" || wake === "mcp" || wake === "channel" ? { wake } : {}),
+      ...(wake === "monitor" || wake === "mcp" || wake === "channel" ? { wake } : {}),
       ...(process.env.CLAUDE_PLUGIN_ROOT && { root: process.env.CLAUDE_PLUGIN_ROOT }),
     });
     said = true;

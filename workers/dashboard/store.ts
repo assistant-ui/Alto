@@ -1,0 +1,69 @@
+// Who sees the App Store (workers/dashboard/worker.ts): people signed in with a
+// verified @assistant-ui.com email or one the worker's STORE_EXTRA_MEMBERS
+// lists, and accounts' staff.
+// The catalog and the apps only the store lists answer 401 signed out and 403
+// to anyone else; the dashboard hides the store when the catalog does not load
+// (src/lib/catalog.ts). Those apps' builds are public by hash all the same
+// (https://bundles.cdn.auiusercontent.com/<did>/<hash>, the cloud's): their feeds list
+// them there, so they open by range like the others (AUI-745). The hash is what opens a build, so only members are
+// told one: the feed and the catalog list them, and the cloud's newest build of such an app (/api/cloud/bundles/<DID>/latest)
+// names its hash to members alone (worker.ts storeOnlyLatest).
+import type { Session } from "aui-auth";
+
+export const STORE_PAGE = /^\/apps\/store\/?$/;
+
+/** The email domain whose accounts see the App Store. */
+const STORE_EMAIL_DOMAIN = "assistant-ui.com";
+
+/**
+ * App folders under /apps/ that only the App Store lists: every app the catalog
+ * lists with its feed here but whose DID document this dashboard doesn't host.
+ * Draw is not here: its install links and update feed predate the store, and
+ * everyone's installed copies update from them. Kept by hand, since this file
+ * ships in the page and the catalog is for members; the dashboard's build
+ * fails when it and the catalog disagree (scripts/app-icons.ts checkCatalog).
+ */
+export const STORE_ONLY_DIRS = new Set(["riff", "indexical", "board", "prsummary"]);
+
+/** The path as the static assets would resolve it: decoded, no repeated slashes, any case. */
+export function normalize(pathname: string) {
+  let p = pathname;
+  try {
+    p = decodeURIComponent(p);
+  } catch {
+    /* left encoded */
+  }
+  return p.replace(/[\\/]+/g, "/").toLowerCase();
+}
+
+/** The catalog, and everything in a store-only app's folder. */
+export function isStorePath(pathname: string) {
+  const p = normalize(pathname);
+  if (p === "/apps/catalog.json") return true;
+  const m = /^\/apps\/([^/]+)(\/|$)/.exec(p);
+  return !!m && STORE_ONLY_DIRS.has(m[1]!);
+}
+
+/**
+ * A member: the access token's email is verified and either at
+ * @assistant-ui.com (exactly that domain, not a subdomain or a look-alike) or
+ * one that `extraMembers` (comma separated, any case) lists exactly; or
+ * accounts' `staff` claim is set. Organization membership doesn't count:
+ * outside collaborators can be members.
+ */
+export function isStoreMember(session: Session, extraMembers = ""): boolean {
+  return isMember({ staff: session.staff, email: session.user.email, emailVerified: session.principal.claims.email_verified === true }, extraMembers);
+}
+
+/** The same rule from a verified token's claims (the cloud checks a CLI's sign-in with it: workers/cloud/auth.ts). */
+export function isMember(who: { staff: boolean; email: string | null | undefined; emailVerified: boolean }, extraMembers = ""): boolean {
+  if (who.staff) return true;
+  if (!who.emailVerified) return false;
+  const email = who.email?.trim().toLowerCase() ?? "";
+  const at = email.lastIndexOf("@");
+  if (at <= 0) return false;
+  return (
+    email.slice(at + 1) === STORE_EMAIL_DOMAIN ||
+    extraMembers.split(",").some((m) => m.trim().toLowerCase() === email)
+  );
+}

@@ -30,18 +30,18 @@
 // Events live in the file's SQLite (appos-statewire's fileEvents), so a cursor resumes after the LiveWorker restarts
 // or upgrades. A change a command made names its caller (`by`), so the MCP session that made it doesn't hear it back.
 //
-// Hooks come from "react", which aui-build (this package's build) and the tests (vitest.config.ts) read as tap's
+// Hooks come from "react", which this package's build (apps/static-app.vite.ts) and scripts/app-stub.mjs read as tap's
 // react-shim, so a hook inside the resource below runs as tap's.
 import { resource } from "@assistant-ui/tap";
 import { useEffect } from "react";
-import { statewireFile, type AppOSClaims, type FileEvents } from "appos-statewire/server";
+import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "appos-statewire/server";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
 import { tool } from "toolport";
 import { Refusal, STATUSES, byOf, type Change, type Proposal, type Status, type Store } from "./store";
 
 /** The file as the MCP server reads and writes it. Blueprints (index.ts) gives it. */
-export interface BlueprintsFile {
+interface BlueprintsFile {
   store: Store;
   /** The file's events, `proposed` and `decided` (appos-statewire's fileEvents): index.ts raises one for each change. */
   events: FileEvents;
@@ -51,8 +51,6 @@ export interface BlueprintsFile {
   view(p: Proposal): unknown;
 }
 
-const claimsOf = (ctx: StatewireHost.Ctx) => ctx.caller.claims as AppOSClaims;
-const canWrite = (claims: AppOSClaims) => claims.roles.includes("owner") || claims.roles.includes("editor");
 
 /** The caller of the command whose store call runs now: the store tells of its changes synchronously, inside it. */
 let caller: StatewireHost.Caller | undefined;
@@ -105,37 +103,37 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
 
   const commands = useStatewireCommands({
     edit(blueprint: string | undefined, kind: string | undefined, text: string, reason: string, by?: string, base?: number) {
-      if (!canWrite(claimsOf(this))) throw new StatewireReject("Only the file's owner and editors change blueprints here.", { code: "forbidden" });
+      if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors change blueprints here.", { code: "forbidden" });
       return run(() => {
         const p = file.store.edit({ blueprint, kind, text, reason, base, by: byOf(by, "an agent"), via: "mcp" });
         return { proposal: p.id, status: p.status, ...(p.version !== undefined && { version: p.version }) };
       }, this.caller);
     },
     revise(id: number, text: string, reason: string, by?: string, base?: number) {
-      if (!canWrite(claimsOf(this))) throw new StatewireReject("Only the file's owner and editors revise here.", { code: "forbidden" });
+      if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors revise here.", { code: "forbidden" });
       return run(() => {
         const p = file.store.revise(id, { text, reason, base, by: byOf(by, "an agent") });
         return { proposal: p.id, revision: p.revision, status: p.status };
       }, this.caller);
     },
     reply(id: number, text: string, by?: string) {
-      if (!canWrite(claimsOf(this))) throw new StatewireReject("Only the file's owner and editors reply here.", { code: "forbidden" });
+      if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors reply here.", { code: "forbidden" });
       return run(() => ({ note: file.store.reply(id, { text, by: byOf(by, "an agent") }).id }), this.caller);
     },
     withdraw(id: number, by?: string) {
-      if (!canWrite(claimsOf(this))) throw new StatewireReject("Only the file's owner and editors withdraw here.", { code: "forbidden" });
+      if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors withdraw here.", { code: "forbidden" });
       return run(() => ({ proposal: file.store.withdraw(id, byOf(by, "an agent")).id, status: "withdrawn" }), this.caller);
     },
     proposeConstraint(blueprint: string, id: number | undefined, text: string | undefined, remove: boolean | undefined, reason: string, by?: string) {
-      if (!canWrite(claimsOf(this))) throw new StatewireReject("Only the file's owner and editors propose constraints here.", { code: "forbidden" });
+      if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors propose constraints here.", { code: "forbidden" });
       return run(() => ({ proposal: file.store.constrain({ blueprint, id, text, remove, reason, by: byOf(by, "an agent"), via: "mcp", owner: false }).proposal!.id, status: "pending" }), this.caller);
     },
     remove(id: string, reason: string, by?: string) {
-      if (!canWrite(claimsOf(this))) throw new StatewireReject("Only the file's owner and editors propose removing a blueprint here.", { code: "forbidden" });
+      if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors propose removing a blueprint here.", { code: "forbidden" });
       return run(() => ({ proposal: file.store.remove(id, { reason, by: byOf(by, "an agent"), via: "mcp", owner: false }).proposal!.id, status: "pending" }), this.caller);
     },
     setCode(id: string, code: unknown) {
-      if (!canWrite(claimsOf(this))) throw new StatewireReject("Only the file's owner and editors bind code here.", { code: "forbidden" });
+      if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors bind code here.", { code: "forbidden" });
       return run(() => ({ code: file.store.setCode(id, code) }), this.caller);
     },
   });
@@ -184,11 +182,12 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
           description: "One change: its whole text, its conversation (the owner's comments, your replies), and its unified diff (an edit's: what it changed; a proposal's: what acknowledging it now would change).",
           parameters: { type: "object", properties: { id }, required: ["id"] },
           annotations: { readOnlyHint: true },
-          execute: ({ id: n }) => {
-            const p = file.store.proposal(n);
-            if (!p) throw new Error("No such proposal.");
-            return file.view(p) as Record<string, unknown>;
-          },
+          execute: ({ id: n }) =>
+            run(() => {
+              const p = file.store.proposal(n);
+              if (!p) throw new Refusal(404, "not-found", `No proposal ${n}.`);
+              return file.view(p) as Record<string, unknown>;
+            }),
         }),
         edit: tool({
           description: "A blueprint's whole new text (or a new blueprint's, starting with its # title) and why, in one line. A spec's applies at once (status applied, its version); a philosophy's waits for the owner (status pending). A text never holds a constraint (propose_constraint). Answers its number.",
@@ -276,4 +275,4 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
  * The file's Statewire host as one fetch handler (appos-statewire's statewireFile): its state for the page at /sw, and
  * its MCP server for onMcp's request. Built once per LiveWorker, on its first request; `env` is the LiveWorker's.
  */
-export const blueprintsHost = (file: BlueprintsFile, env: unknown): ((request: Request) => Promise<Response>) => statewireFile(() => BlueprintsHost(file), env);
+export const blueprintsHost = (file: BlueprintsFile, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => BlueprintsHost(file), env, sql);

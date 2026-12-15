@@ -1,6 +1,6 @@
 // A commit's changed file as its open box shows it (main.tsx's FileDiff): its two texts read and diffed, or a sentence
-// saying why they aren't. Apart from the page, so what it reads, and when it reads nothing, can be tested.
-import { CloudError } from "appos-client";
+// saying why they aren't.
+import { CloudError } from "@assistant-ui/appos";
 import { lineDiff, type DiffLine } from "appos-ui/diff";
 import { asText } from "./content";
 import { isSubmodule, type FileChange } from "./git";
@@ -31,6 +31,11 @@ export async function fileDiff(f: FileChange, read: (oid: string) => Promise<Uin
   if (ta === undefined || tb === undefined) return "A binary file.";
   const lines = lineDiff(ta, tb);
   if (!lines) return "Too large to show here.";
-  if (!lines.length) return "Only the file mode changed.";
+  if (!lines.length) {
+    if (!f.before || !f.after) return "An empty file.";
+    // Different bytes that read as the same text: a byte order mark.
+    if (f.before !== f.after) return "Only a byte order mark changed.";
+    return "Only the file mode changed.";
+  }
   return lines;
 }

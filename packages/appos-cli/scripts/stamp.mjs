@@ -1,8 +1,8 @@
-// The CLI's build stamp: when its code last changed (the commit time, in seconds, of the last commit that touched the
-// CLI's code or plugin; tests don't count). It refuses nothing (only the CLI contract does, client-gate.ts): a board
-// says the stamp of the CLI built beside it, and a CLI installed from a checkout behind it says a newer one is out
-// (src/update.ts). Both sides compute it the same way: the CLI's build writes it to dist/stamp.json, the board's actor
-// build stamps the same number in.
+// The CLI's build stamp: the commit time, in seconds, of the checkout it was built from (any newer commit is a newer
+// CLI, so a shallow clone has all it needs). A release keeps the live release's stamp while its package is the same
+// (site.mjs), so a released CLI's stamp is the first commit that shipped its code. It refuses nothing: it orders
+// releases of one version, as self-update.ts newer() compares them. The CLI's build writes it to dist/stamp.json, and
+// the site's pack (site.mjs) stamps the same number in.
 //   node scripts/stamp.mjs   writes dist/stamp.json (the build runs it)
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -12,11 +12,11 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../../..");
 
-/** The stamp of the checkout at `root`, or undefined where git or its history isn't there (a tarball, a shallow copy). */
-export function cliStamp(at = root) {
+/** The stamp of the checkout at `root`, or undefined where git isn't there (a tarball). */
+export function cliStamp() {
   try {
-    const out = execFileSync("git", ["log", "-1", "--format=%ct", "--", "packages/appos-cli/src", "packages/appos-cli/plugin", "packages/appos-cli/monitor-plugin", ":(exclude)packages/appos-cli/src/**/*.test.ts"], {
-      cwd: at,
+    const out = execFileSync("git", ["log", "-1", "--format=%ct"], {
+      cwd: root,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();

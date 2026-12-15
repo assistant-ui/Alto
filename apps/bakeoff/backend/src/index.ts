@@ -23,7 +23,7 @@ export class Bakeoff extends DurableObject<Env> {
   #host: ((request: Request) => Promise<Response>) | undefined;
 
   #serve(request: Request): Promise<Response> {
-    this.#host ??= bakeoffHost({ runs: this.#runs, events: this.#events, blobs: () => this.env.appos?.blobs }, this.env);
+    this.#host ??= bakeoffHost({ runs: this.#runs, events: this.#events, blobs: () => this.env.appos?.blobs }, this.env, this.ctx.storage.sql);
     return this.#host(request);
   }
 
@@ -50,7 +50,9 @@ export class Bakeoff extends DurableObject<Env> {
   /** A convert run's signed app, for anyone with a role on the file. */
   async #app(id: number): Promise<Response> {
     if (!this.env.appos?.caller()?.roles.length) return Response.json({ error: "forbidden", message: "Only people on this file can play its runs." }, { status: 403 });
-    const blob = this.#runs.get(id)?.app && (await this.env.appos.blobs?.get(appKey(id)));
+    // Not a copy still arriving: its bundle may be only part there.
+    const run = this.#runs.get(id);
+    const blob = run?.app && !run.copying && (await this.env.appos.blobs?.get(appKey(id)));
     if (!blob) return Response.json({ error: "not-found", message: `Run ${id} has no app.` }, { status: 404 });
     return new Response(blob.body, { headers: { "content-type": "application/octet-stream", "content-length": String(blob.size), "cache-control": "no-store" } });
   }

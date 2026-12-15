@@ -1,9 +1,0 @@
-# Its own workspace: the dashboard's install (and CI) never downloads
-# Electron or builds node-pty. Install with `pnpm -C apps/desktop install`.
-packages:
-  - "."
-allowBuilds:
-  node-pty: true
-  electron-winstaller: false
-# Only versions published at least 3 days ago (minutes), as in the root.
-minimumReleaseAge: 4320

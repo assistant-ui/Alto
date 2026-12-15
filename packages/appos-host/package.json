@@ -1,7 +1,7 @@
 {
-  "name": "@assistant-ui/appos",
-  "version": "0.0.5",
-  "description": "Embed appOS apps in a website: embedApp, <AppOSApp src> (./react), host services, default permissions",
+  "name": "@assistant-ui/appos-host",
+  "version": "0.0.47",
+  "description": "Embed appOS apps in a website: embedApp, loadApp (./loader), <AppOSApp src> (./react), host services (./server), default permissions",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -9,13 +9,15 @@
     "directory": "packages/appos-host"
   },
   "type": "module",
-  "files": [
-    "dist"
-  ],
+  "files": ["dist", "CHANGELOG.md"],
   "exports": {
     ".": {
       "types": "./dist/types/packages/appos-host/src/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./loader": {
+      "types": "./dist/types/packages/appos-host/src/loader.d.ts",
+      "default": "./dist/loader.js"
     },
     "./react": {
       "types": "./dist/types/packages/appos-host/src/react.d.ts",
@@ -24,39 +26,13 @@
     "./server": {
       "types": "./dist/types/packages/appos-host/src/server.d.ts",
       "default": "./dist/server.js"
-    },
-    "./pack": {
-      "types": "./dist/types/packages/appos-host/src/pack.d.ts",
-      "default": "./dist/pack.js"
-    },
-    "./next": {
-      "types": "./dist/types/packages/appos-host/src/next/adapter.d.ts",
-      "default": "./dist/next.js"
-    },
-    "./vite": {
-      "types": "./dist/types/packages/appos-host/src/vite.d.ts",
-      "default": "./dist/vite.js"
     }
   },
-  "dependencies": {
-    "wbn": "0.0.10"
-  },
-  "devDependencies": {
-    "esbuild": "0.28.2"
-  },
   "peerDependencies": {
-    "esbuild": "^0.28.2",
-    "react": "^19.0.0",
-    "vite": "^8.0.0"
+    "react": "^19.0.0"
   },
   "peerDependenciesMeta": {
-    "esbuild": {
-      "optional": true
-    },
     "react": {
-      "optional": true
-    },
-    "vite": {
       "optional": true
     }
   }

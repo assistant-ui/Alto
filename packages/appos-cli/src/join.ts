@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/join.ts at 78fa00dd358778dc316576500eb86c4738432211: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/join.ts at 35f75cbadf40104921cd634b677c10c83e3beeff: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * A session with the board plugin is dormant until it joins (AUI-489; Simon: "install the plugin but have sessions be
  * dormant unless some sort of activation command runs"). With the plugin on for every session (scripts/install.sh turns
@@ -38,6 +38,7 @@
 import { existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { configDir, readJson, sessionState, writeJson } from "./config.ts";
+import { skillOf } from "./connect.ts";
 import { appos } from "./edition.ts";
 
 /** Named agents by working directory: a new session started there attaches as that agent. */
@@ -54,6 +55,14 @@ export function saveNamed(cwd: string, named: { id: string; name: string; bosun?
   const all = readJson<NamedFile>(namedFile(), {});
   if (named) all[cwd] = named;
   else delete all[cwd];
+  writeJson(namedFile(), all);
+}
+/** `board rename`: every entry of the named agent `id` is called `name` now; with none, one of its own. */
+export function renameNamed(id: string, name: string) {
+  const all = readJson<NamedFile>(namedFile(), {});
+  const mine = Object.keys(all).filter((k) => all[k]!.id === id);
+  for (const k of mine) all[k] = { ...all[k]!, name };
+  if (!mine.length) all[`agent:${id}`] = { id, name };
   writeJson(namedFile(), all);
 }
 
@@ -83,7 +92,7 @@ export function autoJoin(env: NodeJS.ProcessEnv, cwd: string): "appos" | "launch
 }
 
 /** Why a session joined: by choice (`board connect`, the skill, a register command of its own), or autoJoin's reason. */
-export type JoinedBy = "choice" | NonNullable<ReturnType<typeof autoJoin>>;
+type JoinedBy = "choice" | NonNullable<ReturnType<typeof autoJoin>>;
 type Mark = { at: number; by?: JoinedBy };
 
 /** This session joined, and why. A choice stays until `board leave`: joining by itself later never replaces it. */
@@ -148,7 +157,7 @@ export function pluginMonitor(root: string): string | undefined {
     const all = JSON.parse(readFileSync(join(root, "monitors", "monitors.json"), "utf8")) as { name?: string; when?: string }[];
     const monitor = all.find((m) => m.name === monitorName());
     if (!monitor) return undefined;
-    const skill = joinSkill(monitor.when);
+    const skill = skillOf(monitor.when);
     if (skill && !existsSync(join(root, "skills", skill.slice(skill.indexOf(":") + 1), "SKILL.md"))) return undefined;
     return monitor.when ?? "always";
   } catch {
@@ -156,15 +165,16 @@ export function pluginMonitor(root: string): string | undefined {
   }
 }
 
-/** The skill that starts the plugin's monitor ("board:connect"), when it starts with one. */
-export const joinSkill = (monitor: string | undefined): string | undefined => (monitor?.startsWith("on-skill-invoke:") ? monitor.slice("on-skill-invoke:".length) : undefined);
 
 /** How long a mark outlives a session that never ended (a crash): it goes at a later session's end. */
 export const MARKS_KEPT_MS = 30 * 24 * 3600_000;
 
-/** Marks of sessions long gone (a crash skips SessionEnd): removed, so a machine's thousands of sessions leave none behind. */
+/**
+ * Marks of sessions long gone (a crash skips SessionEnd): removed, so a machine's thousands of sessions leave none behind.
+ * The same for a lane's position and a session's state unwritten that long (config.ts).
+ */
 export function pruneMarks(now = Date.now()): void {
-  for (const dir of ["joined", "plugins"]) {
+  for (const dir of ["joined", "plugins", "positions", "sessions"]) {
     const at = join(configDir(), dir);
     let files: string[];
     try {

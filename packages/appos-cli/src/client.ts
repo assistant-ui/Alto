@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/client.ts at 78fa00dd358778dc316576500eb86c4738432211: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/client.ts at 35f75cbadf40104921cd634b677c10c83e3beeff: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * The board over HTTP: every call is one request to the actor's `/api/board/…` (docs/contract.md).
  * `x-board-agent` and `x-board-session` name the agent; the member is the sign-in's.
@@ -7,7 +7,7 @@ import { bearer, forgetToken, SignedOut } from "./auth.ts";
 import type { BoardEntry } from "./config.ts";
 import { hearLatest } from "./update.ts";
 import type { HookTexts, Part, Served } from "./prompts.ts";
-import { BOARD_PROTOCOL, CLI_CONTRACT, type BoardDevice, type BoardEvent, type Conversation, type Topic, type DocumentResponse, type CommandResult, type LogEntry, type BosunState, type Presence, type Refusal, type Task } from "./protocol.ts";
+import { BOARD_PROTOCOL, CLI_CONTRACT, type BoardDevice, type BoardEvent, type Conversation, type Topic, type DocumentResponse, type CommandResult, type LogEntry, type Refusal, type Task } from "./protocol.ts";
 
 export class Refused extends Error {
   code: string;
@@ -42,14 +42,12 @@ const neverSent = (error: unknown) => {
 };
 
 /** A write whose outcome stayed unknown after every try: it may have happened. */
-export class WriteUnknown extends Error {
-  constructor(method: string, path: string, cause: unknown) {
+class WriteUnknown extends Error {
+  constructor(cause: unknown) {
     super(
       `The board didn't answer (${cause instanceof Error ? cause.message : String(cause)}), so this may or may not have happened. Check before doing it again (board show <KEY>, board thread <KEY>); the same command again is safe only once you know it didn't.`,
     );
     this.name = "WriteUnknown";
-    void method;
-    void path;
   }
 }
 
@@ -74,14 +72,16 @@ export type Identity = { agent?: string; session?: string };
 export type InboxItem = { id: string; kind: "outcome" | "words" | "turn"; task: string; title: string; text: string; command: string; waitedOn?: string; stopped?: { agent?: string; at: string } };
 export type Op = { op: string } & Record<string, unknown>;
 /** Where a connection to a lane starts; asked for (`follow`'s `open`), what already waits on the agent there. */
-export type LaneStart = { seq: number; head: number; open?: BoardEvent[]; more?: number };
-export type LaneHandlers = { onStart?: (start: LaneStart) => void; onEvent: (event: BoardEvent) => void };
+type LaneStart = { seq: number; head: number; open?: BoardEvent[]; more?: number };
+type LaneHandlers = { onStart?: (start: LaneStart) => void; onEvent: (event: BoardEvent) => void };
 
 /** The most of a file one upload request carries (the board refuses a larger part). */
 const UPLOAD_PART_BYTES = 1024 * 1024;
 
 /** How long the CLI waits for a board's texts (BoardClient.prompts) before it goes on with its fallback. */
-export const PROMPTS_TIMEOUT_MS = 3000;
+const PROMPTS_TIMEOUT_MS = 3000;
+/** How long a read of the events may take to sign in and connect before its lane starts. */
+const CONNECT_MS = 10_000;
 
 const isParts = (v: unknown): v is Part[] => Array.isArray(v) && v.every((p) => p && typeof p === "object" && typeof (p as Part).id === "string" && typeof (p as Part).text === "string");
 const textsOf = <T extends Record<string, unknown>>(v: unknown): Partial<T> =>
@@ -140,7 +140,7 @@ export class BoardClient {
    * and answers a repeat with the first answer. Still unknown at the end: WriteUnknown, which says it may have happened.
    * `unlessUnsent`: a try that never reached anything (neverSent) fails at once, as it is: nothing happened.
    */
-  async #untilAnswered(method: string, path: string, send: () => Promise<Response>, unlessUnsent = false): Promise<Response> {
+  async #untilAnswered(send: () => Promise<Response>, unlessUnsent = false): Promise<Response> {
     const end = Math.min(Date.now() + this.retry.budgetMs, writesUntil);
     for (let wait = 500; ; wait = Math.min(wait * 2, 8_000)) {
       let lost: unknown;
@@ -153,26 +153,34 @@ export class BoardClient {
         if (error instanceof SignedOut || (unlessUnsent && neverSent(error))) throw error;
         lost = error;
       }
-      if (Date.now() + wait > end) throw new WriteUnknown(method, path, lost);
+      if (Date.now() + wait > end) throw new WriteUnknown(lost);
       await this.retry.sleep(wait);
     }
   }
 
+  /** This client's fetcher, every call of it ended by `signal` (none: as it is). */
+  #timed(signal: AbortSignal | undefined): typeof fetch {
+    return signal ? (input, init) => this.fetcher(input, { ...init, signal }) : this.fetcher;
+  }
+
   /**
    * One request. A write (anything but GET) carries one `Idempotency-Key` for all its tries and is sent until the board
-   * answers it (#untilAnswered); a read is sent once.
+   * answers it (#untilAnswered); a read is sent once. `signal` ends the request's own fetch only: headers()' token
+   * renewal runs to its end (auth.ts: a rotation cut midway can lose the new refresh token), so a caller that can't wait
+   * for it stops waiting on its own.
    */
-  protected async request<T>(method: string, path: string, body?: unknown, retried = false, key: string | undefined = method === "GET" ? undefined : crypto.randomUUID()): Promise<T> {
+  protected async request<T>(method: string, path: string, body?: unknown, retried = false, key: string | undefined = method === "GET" ? undefined : crypto.randomUUID(), signal?: AbortSignal): Promise<T> {
+    const timed = this.#timed(signal);
     const send = async () =>
-      this.fetcher(this.url(path), {
+      timed(this.url(path), {
         method,
         headers: await this.headers({ ...(body !== undefined && { "content-type": "application/json" }), ...(key && { "idempotency-key": key }) }),
         ...(body !== undefined && { body: JSON.stringify(body) }),
       });
-    const response = key ? await this.#untilAnswered(method, path, send) : await send();
+    const response = key ? await this.#untilAnswered(send) : await send();
     if (response.status === 401 && !retried && this.entry.dev === undefined) {
       forgetToken(this.entry);
-      return this.request(method, path, body, true, key);
+      return this.request(method, path, body, true, key, signal);
     }
     // Which CLI the board was built beside: a newer one is said once a day (update.ts).
     hearLatest(response.headers);
@@ -213,7 +221,6 @@ export class BoardClient {
       if (!response.ok || !parsed?.id) throw refusedOf(response.status, parsed, text);
       file = { id: parsed.id, name: parsed.name ?? name, type: parsed.type ?? "application/octet-stream", size: parsed.size ?? part.byteLength };
       started(file.id);
-      if (!bytes.byteLength) break;
     }
     return file;
   }
@@ -279,8 +286,6 @@ export class BoardClient {
     const key = options.key ?? crypto.randomUUID();
     // Most of these commands only read: a board that can't be reached at all says so at once, as a read does.
     const response = await this.#untilAnswered(
-      "POST",
-      "cli",
       async () =>
         this.fetcher(`${this.entry.url.replace(/\/$/, "")}/cli`, {
           method: "POST",
@@ -317,11 +322,13 @@ export class BoardClient {
    */
   async prompts(query: { wake?: string; cwd?: string } = {}, timeoutMs = PROMPTS_TIMEOUT_MS, retried = false): Promise<Served | undefined> {
     const search = new URLSearchParams(Object.entries(query).filter((e): e is [string, string] => typeof e[1] === "string")).toString();
-    // One clock for all of it, the sign-in's token trade too.
+    // One clock for all of it. A token renewal runs to its end (request): past the clock this stops waiting for it.
     const signal = AbortSignal.timeout(timeoutMs);
-    const timed: typeof fetch = (input, init) => this.fetcher(input, { ...init, signal });
+    const timed = this.#timed(signal);
+    const ended = new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+    ended.catch(() => {});
     try {
-      const response = await timed(this.url(`prompts${search ? `?${search}` : ""}`), { headers: await this.headers({}, timed) });
+      const response = await timed(this.url(`prompts${search ? `?${search}` : ""}`), { headers: await Promise.race([this.headers({}), ended]) });
       if (response.status === 401 && !retried && this.entry.dev === undefined) {
         await response.body?.cancel().catch(() => {});
         forgetToken(this.entry);
@@ -338,7 +345,8 @@ export class BoardClient {
     }
   }
 
-  document = () => this.request<DocumentResponse>("GET", "document");
+  /** `signal` ends the read's fetch; a token renewal it waits on runs to its end (request). */
+  document = (signal?: AbortSignal) => this.request<DocumentResponse>("GET", "document", undefined, false, undefined, signal);
   /** What waits on this agent (`GET agent-inbox`, the board's /agent/inbox); a board from before it: 404 (Refused). */
   agentInbox = () => this.request<{ items: InboxItem[]; more?: number }>("GET", "agent-inbox");
   /** An item that needs nothing, with why; or the items this agent stopped with (the Stop hook let go). */
@@ -347,13 +355,10 @@ export class BoardClient {
   info = () => this.request<{ maxAttachmentBytes?: number }>("GET", "info");
   /** The board CLI this board serves (self-update.ts): a signed URL of its package, good for an hour, and which CLI it is. */
   cliInstall = () => this.request<{ url?: unknown; cli?: unknown }>("GET", "cli-install");
-  task =(key: string) => this.request<{ task: Task; log: LogEntry[] }>("GET", `tasks/${encodeURIComponent(key)}`);
-  presence = () => this.request<Presence>("GET", "presence");
-  /** Bosun's state of each open task that has a condition (a board without Bosun: none). */
-  bosun = () => this.request<{ tasks: BosunState[] }>("GET", "bosun/states");
+  task = (key: string) => this.request<{ task: Task; log: LogEntry[] }>("GET", `tasks/${encodeURIComponent(key)}`);
   conversation = (key: string) => this.request<Conversation>("GET", `conversations/${encodeURIComponent(key)}`);
   topics = () => this.request<{ topics: Topic[] }>("GET", "topics");
-  /** The caller's own devices as their pages registered them (AUI-465): what `board pair` looks a code up in (and tells, once harnessd paired one). */
+  /** The caller's own devices as their pages registered them (AUI-465): what `board pair` looks a code up in (and tells, once harness-launcher paired one). */
   devices = () => this.request<{ devices: BoardDevice[] }>("GET", "devices");
   command =<T = unknown>(command: string, args: Record<string, unknown>) => this.request<CommandResult<T>>("POST", "commands", { command, args });
   /** One of the conversations' commands the page sends (`POST threads/commands`), as this caller: e.g. moveMessage. */
@@ -425,7 +430,8 @@ export class BoardClient {
     };
     try {
       for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
-        buffer += decoder.decode(chunk, { stream: true }).replace(/\r\n/g, "\n");
+        // CRLF is made LF on the whole buffer, so one split across two chunks still is (a lone CR waits for its LF).
+        buffer = (buffer + decoder.decode(chunk, { stream: true })).replace(/\r\n/g, "\n");
         let end: number;
         while ((end = buffer.indexOf("\n\n")) >= 0) {
           dispatch(buffer.slice(0, end));
@@ -450,13 +456,16 @@ export class BoardClient {
     let head = seq;
     let started = false;
     let settle: NodeJS.Timeout | undefined;
-    const timer = setTimeout(() => controller.abort(), Math.max(0, waitMs) + 300);
+    // The wait counts from the lane's start: until then the sign-in and the connection have CONNECT_MS of their own.
+    let timer = setTimeout(() => controller.abort(), CONNECT_MS + Math.max(0, waitMs));
     try {
       await this.follow(
         from,
         {
           onStart: (start) => {
             started = true;
+            clearTimeout(timer);
+            timer = setTimeout(() => controller.abort(), Math.max(0, waitMs) + 300);
             seq = Math.max(seq, start.seq);
             head = start.head;
             // Nothing new and no time to wait: done.

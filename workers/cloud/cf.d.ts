@@ -1,0 +1,72 @@
+// The slice of the Workers runtime the cloud worker uses, typed loosely.
+// (The repo's tsconfig has the DOM lib, which @cloudflare/workers-types
+// conflicts with; wrangler bundles this file's imports itself.)
+declare module "cloudflare:workers" {
+  export interface SqlStorage {
+    exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[]; one(): Record<string, unknown> };
+    readonly databaseSize: number;
+  }
+  export interface DurableObjectStorage {
+    kv: {
+      get<T = unknown>(key: string): T | undefined;
+      put(key: string, value: unknown): void;
+      delete(key: string): boolean;
+      list<T = unknown>(options?: { prefix?: string }): Iterable<[string, T]>;
+    };
+    sql: SqlStorage;
+    setAlarm(at: number): Promise<void>;
+    deleteAlarm(): Promise<void>;
+    deleteAll(): Promise<void>;
+    getAlarm(): Promise<number | null>;
+  }
+  export interface FacetStub {
+    fetch(request: Request): Promise<Response>;
+    // RPC methods of the wrapped app class (workers/cloud/runtime.ts).
+    [method: string]: any;
+  }
+  export interface DurableObjectState {
+    id: { toString(): string };
+    storage: DurableObjectStorage;
+    exports: any;
+    facets: {
+      get(name: string, startup: () => Promise<{ class: unknown; id?: unknown }> | { class: unknown; id?: unknown }): FacetStub;
+      abort(name: string, reason: unknown): void;
+      delete(name: string): void;
+    };
+    acceptWebSocket(ws: WebSocket, tags?: string[]): void;
+    getWebSockets(tag?: string): WebSocket[];
+    waitUntil(p: Promise<unknown>): void;
+  }
+  export class DurableObject<Env = unknown> {
+    ctx: DurableObjectState;
+    env: Env;
+    constructor(ctx: DurableObjectState, env: Env);
+  }
+  export interface ExecutionContext {
+    props: any;
+    exports: any;
+    waitUntil(p: Promise<unknown>): void;
+  }
+  export class WorkerEntrypoint<Env = unknown> {
+    ctx: ExecutionContext;
+    env: Env;
+    constructor(ctx: ExecutionContext, env: Env);
+  }
+}
+
+interface WorkerLoader {
+  get(id: string, code: () => Promise<unknown>): {
+    getEntrypoint(name?: string | null, options?: unknown): any;
+    getDurableObjectClass(name: string): unknown;
+  };
+}
+
+interface ResponseInit {
+  webSocket?: unknown;
+}
+interface Response {
+  readonly webSocket?: unknown;
+}
+
+// Durable Object WebSockets (hibernation API).
+declare const WebSocketPair: { new (): { 0: WebSocket; 1: WebSocket } };

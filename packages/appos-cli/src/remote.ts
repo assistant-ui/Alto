@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/remote.ts at 78fa00dd358778dc316576500eb86c4738432211: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/remote.ts at 35f75cbadf40104921cd634b677c10c83e3beeff: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * A command this CLI doesn't have, run by the board it is for (AUI-437): the board's own commands
  * (apps/board/src/actor/cli.ts) through `POST <board url>/cli { command, args, cwd }`, with this CLI's sign-in for that
@@ -145,7 +145,7 @@ export class OneBoard extends Error {
 }
 
 /** An attached board, for runAcross. */
-export type AcrossBoard = { prefix: string; name: string; client: BoardClient };
+type AcrossBoard = { prefix: string; name: string; client: BoardClient };
 type Said = { out: string } | { err: string };
 type Answer = { board: AcrossBoard } & ({ said: Said[]; exit: number; join: string | null } | { missing: true } | { error: unknown });
 

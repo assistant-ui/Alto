@@ -2,7 +2,7 @@
 // (apps/baseline/backend/src/index.ts):
 //
 //   #host?: (request: Request) => Promise<Response>;
-//   #serve(request) { return (this.#host ??= statewireFile(() => NotesHost(this), this.env))(request); }
+//   #serve(request) { return (this.#host ??= statewireFile(() => NotesHost(this), this.env, this.ctx.storage.sql))(request); }
 //   onMcp(request) { return this.#serve(request); }    // agents: the file's address + /mcp
 //   fetch(request) { return this.#serve(request); }    // the page: /sw, Statewire's stream and frames; else 404
 //
@@ -29,7 +29,19 @@ export interface AppOSClaims {
   roles: ("owner" | "editor" | "viewer")[];
 }
 
-/** The part of env.appos this package reads. A host's runtime older than RUNTIME_VERSION 13 has neither field. */
+/**
+ * Whether a caller may change the file: its owner or an editor. Takes a command's context, or the roles an HTTP
+ * request carries (x-appos-roles).
+ */
+export const canWrite = (who: StatewireHost.Ctx | readonly string[]): boolean => {
+  const roles: readonly string[] = Array.isArray(who) ? who : ((who as StatewireHost.Ctx).caller.claims as AppOSClaims).roles;
+  return roles.includes("owner") || roles.includes("editor");
+};
+
+/**
+ * The part of env.appos this package reads. Every host's runtime has passport (appOS's platform module, which the cloud
+ * and nomOS's host both load), and origins, the shell origins whose pages reach the file (both hosts pass them).
+ */
 interface AppOSEnv {
   appos?: {
     origins?: readonly string[];
@@ -46,35 +58,26 @@ const refused = () => new Response(null, { status: 403 });
  *     open web) is refused with 403. Identity is read from httpHeaders only (statewire 0.28.3 split them: those are
  *     the request's own, what the supervisor set; clientHeaders are the client's first frame), so a client can never
  *     name a user.
- *   - allowedOrigins: an attach that carries an Origin must come from one of the shell's (env.appos.origins).
+ *   - allowedOrigins: an attach that carries an Origin must come from one of the shell's (env.appos.origins); with no
+ *     list, none is let in (a CLI or an agent sends no Origin, so it isn't asked).
  */
-export function appOSStatewireOptions(env: unknown): Pick<StatewireHost.Config, "authorize" | "allowedOrigins"> {
+function appOSStatewireOptions(env: unknown): Pick<StatewireHost.Config, "authorize" | "allowedOrigins"> {
   const appos = () => (env as AppOSEnv | undefined)?.appos;
   return {
     authorize: async ({ httpHeaders }) => {
+      // No passport, no attach: identity comes only from the platform's check, never from headers read here.
       const passport = appos()?.passport;
-      if (passport) {
-        let principal: { sub: string; scopes: string[] } | null;
-        try {
-          principal = await passport.validate(new Request("https://appos.invalid/", { headers: httpHeaders }));
-        } catch {
-          throw refused();
-        }
-        if (!principal) throw refused();
-        return credential(principal.sub, { claims: { roles: principal.scopes as AppOSClaims["roles"] } satisfies AppOSClaims });
+      if (!passport) throw refused();
+      let principal: { sub: string; scopes: string[] } | null;
+      try {
+        principal = await passport.validate(new Request("https://appos.invalid/", { headers: httpHeaders }));
+      } catch {
+        throw refused();
       }
-      // A host whose runtime predates env.appos.passport: the supervisor's headers, read the same way.
-      const user = httpHeaders["x-appos-user"] ?? httpHeaders["X-Appos-User"];
-      if (!user) throw refused();
-      const roles = (httpHeaders["x-appos-roles"] ?? httpHeaders["X-Appos-Roles"] ?? "").split(",").filter(Boolean) as AppOSClaims["roles"];
-      return credential(user, { claims: { roles } satisfies AppOSClaims });
+      if (!principal) throw refused();
+      return credential(principal.sub, { claims: { roles: principal.scopes as AppOSClaims["roles"] } satisfies AppOSClaims });
     },
-    // A host that doesn't name its origins (an older runtime) gets the check it had before: the platform strips
-    // cookies, so statewire's default let every attach through there.
-    allowedOrigins: (origin) => {
-      const origins = appos()?.origins;
-      return origins === undefined || origins.includes(origin);
-    },
+    allowedOrigins: (origin) => appos()?.origins?.includes(origin) ?? false,
   };
 }
 
@@ -85,11 +88,12 @@ const AT = "/file/this";
  * The file's Statewire host as one fetch handler: its state for the page at /sw/stream and /sw/frames (Statewire over
  * HTTP, cloudTransport), and its MCP server (useMcpServer) at /mcp, which is onMcp's request; any other path is 404.
  * Who calls is the person the platform verified (appOSStatewireOptions: `this.caller.auth` is their id, `this.caller.claims` AppOSClaims), and a page's
- * attach comes only from the shell's origins. Build it once per LiveWorker, on its first request (env.appos is ready
- * then).
+ * attach comes only from the shell's origins. A command a page sends again after a restart never runs twice (fileClients,
+ * in `sql`, the LiveWorker's SQLite). Build it once per LiveWorker, on its first request (env.appos is ready then).
  */
-export function statewireFile(host: () => ReturnType<StatewireHost.Config["hosts"][string]>, env: unknown): (request: Request) => Promise<Response> {
-  const handler = statewire({ hosts: { "/file": () => host() }, ...appOSStatewireOptions(env) });
+export function statewireFile(host: () => ReturnType<StatewireHost.Config["hosts"][string]>, env: unknown, sql: Sql): (request: Request) => Promise<Response> {
+  const clients = fileClients(sql);
+  const handler = statewire({ hosts: { "/file": () => host() }, clients: () => clients, clientIdleMs: CLIENT_IDLE_MS, ...appOSStatewireOptions(env) });
   return async (request) => {
     const url = new URL(request.url);
     const sub = url.pathname === "/mcp" ? "/mcp" : url.pathname.startsWith("/sw/") ? url.pathname.slice("/sw".length) : undefined;
@@ -98,9 +102,37 @@ export function statewireFile(host: () => ReturnType<StatewireHost.Config["hosts
   };
 }
 
-/** The part of a LiveWorker's SQLite (ctx.storage.sql) that fileEvents uses. */
+/** The part of a LiveWorker's SQLite (ctx.storage.sql) that statewireFile and fileEvents use. */
 export interface Sql {
   exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[] };
+}
+
+/** How long the file remembers a page that sent it nothing: a retry after that starts over (statewire's lost session). */
+const CLIENT_IDLE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Statewire's client store, in the file's SQLite: each page's (client id's) last admitted command number per lane, so a
+ * command the page sends again after the LiveWorker restarted (its result was lost) answers `expired` instead of running
+ * twice. The save is synchronous and statewire runs the command right after it, in the same turn, so the LiveWorker's
+ * implicit transaction keeps the number and the command's own writes together: neither is kept without the other. Rows
+ * idle past CLIENT_IDLE_MS are pruned.
+ */
+function fileClients(sql: Sql): NonNullable<StatewireHost.Options["clients"]> {
+  const all = (query: string, ...bindings: unknown[]) => sql.exec(query, ...bindings).toArray();
+  all("CREATE TABLE IF NOT EXISTS statewire_clients (id TEXT PRIMARY KEY, touched INTEGER NOT NULL, lanes TEXT NOT NULL, principal TEXT)");
+  return {
+    load: (id) => {
+      const [r] = all("SELECT touched, lanes, principal FROM statewire_clients WHERE id = ?", id);
+      if (!r) return null;
+      return { id, touched: Number(r.touched), lanes: JSON.parse(String(r.lanes)) as Record<string, number>, principal: r.principal === null ? undefined : String(r.principal) };
+    },
+    save: (records) => {
+      for (const r of records) {
+        all("INSERT OR REPLACE INTO statewire_clients (id, touched, lanes, principal) VALUES (?, ?, ?, ?)", r.id, r.touched, JSON.stringify(r.lanes), r.principal ?? null);
+      }
+    },
+    prune: (before) => void all("DELETE FROM statewire_clients WHERE touched < ?", before),
+  };
 }
 
 /** How many occurrences of each event statewire's MCP server keeps; an event written while it isn't up keeps as many. */
@@ -183,7 +215,14 @@ export function fileEvents(sql: Sql): FileEvents {
     },
     attach(next) {
       emitters = next;
-      for (const [name, data, by] of waiting.splice(0)) tell(name, data, by);
+      // Each queued event goes out; one whose tell() throws fails alone (later events go straight out, so none waits).
+      for (const [name, data, by] of waiting.splice(0)) {
+        try {
+          tell(name, data, by);
+        } catch (e) {
+          console.error(`statewire: the queued event ${name} failed to send`, e instanceof Error ? e.message : String(e));
+        }
+      }
       return () => {
         if (emitters === next) emitters = undefined;
       };

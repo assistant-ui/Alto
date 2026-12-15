@@ -1,38 +1,38 @@
-// Switchboard's file, in its SQLite: the connections (each with its key, which only this module reads back, and its
-// tool list as it was last read), and the log.
+// Switchboard's file, in its SQLite: the connections (each with the id of its appOS connection, and its tool list as
+// it was last read), and the log.
 //
-// A key never leaves here except as `keyOf(slug)`, which the host hands straight to the connection's fetch. Nothing
-// the page or an agent reads includes it: `connections()` says only whether one is set.
+// Keys are appOS's: a connection's key or sign-in is sealed there, and the file keeps only the connection's id. A file
+// made when Switchboard kept keys itself has them in a `key` column: opening it deletes them and the column, and each
+// such connection waits to be connected again.
 //
-// The log is one table for everything that passes through the file: v1 writes `call` entries; incoming events from
-// connections will be `event` entries in the same table (the event half).
+// The log is the calls that passed through the file.
+import { slugFor as slug } from "appos-statewire/slug";
 import type { Tool } from "./upstream";
 
 type Sql = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 
-export type ConnectionStatus = "ok" | "error";
+type ConnectionStatus = "ok" | "error";
 
-/** A connection as the page and agents see it: never its key. */
+/** A connection as the page and agents see it: never a key. */
 export type Connection = {
   slug: string;
   name: string;
   url: string;
-  hasKey: boolean;
+  /** Its appOS connection's id, once it is connected. */
+  connection?: string;
   status: ConnectionStatus;
   /** Why it failed, when it did. */
   error?: string;
   /** Its tools as last read, each as the connection describes it. */
   tools: Tool[];
-  /** When its tools were last read (ms). */
-  readAt?: number;
   addedAt: number;
 };
 
 export type LogEntry = {
   id: number;
-  kind: "call" | "event";
+  kind: "call";
   connection: string;
-  /** The tool called (or, later, the event's name). */
+  /** The tool called. */
   name: string;
   /** Who: the person behind the agent that called. */
   by: string;
@@ -44,32 +44,16 @@ export type LogEntry = {
 };
 
 /** How many log entries a file keeps, and how many the page shows. */
-export const LOG_KEPT = 1000;
+const LOG_KEPT = 1000;
 export const LOG_SHOWN = 100;
 export const LOG_DETAIL_CHARS = 1000;
 /** The most connections a file holds. */
 export const MAX_CONNECTIONS = 50;
 /** A connection's slug: lowercase letters, digits and dashes, unique in the file. */
-export const SLUG_CHARS = 32;
+const SLUG_CHARS = 32;
 
-/** The slug for a connection's name, unique among `taken` (appOS's workspace rule: cloud/workspace.ts slugFor). */
-export function slugFor(name: string, taken: ReadonlySet<string>): string {
-  const base =
-    name
-      .normalize("NFKD")
-      .replace(/[̀-ͯ]/g, "")
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, SLUG_CHARS)
-      .replace(/-+$/, "") || "connection";
-  if (!taken.has(base)) return base;
-  for (let n = 2; ; n++) {
-    const suffix = `-${n}`;
-    const candidate = `${base.slice(0, SLUG_CHARS - suffix.length).replace(/-+$/, "")}${suffix}`;
-    if (!taken.has(candidate)) return candidate;
-  }
-}
+/** The slug for a connection's name, unique among `taken`: appOS's slug rule, as the workspace names files. */
+export const slugFor = (name: string, taken: ReadonlySet<string>) => slug(name, taken, { max: SLUG_CHARS, fallback: "connection" });
 
 /** A connection's URL: https, with no credentials or fragment. */
 export function parseConnectionUrl(value: unknown): string | undefined {
@@ -91,46 +75,51 @@ export class Store {
   constructor(sql: Sql) {
     this.#sql = sql;
     sql(`CREATE TABLE IF NOT EXISTS connections (
-      slug TEXT PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL, key TEXT,
-      status TEXT NOT NULL, error TEXT, tools TEXT NOT NULL, read_at INTEGER, added_at INTEGER NOT NULL)`);
+      slug TEXT PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL, connection TEXT,
+      status TEXT NOT NULL, error TEXT, tools TEXT NOT NULL, added_at INTEGER NOT NULL)`);
     sql(`CREATE TABLE IF NOT EXISTS log (
       id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, connection TEXT NOT NULL, name TEXT NOT NULL,
       by TEXT NOT NULL, at INTEGER NOT NULL, ok INTEGER NOT NULL, ms INTEGER NOT NULL, detail TEXT NOT NULL)`);
+    const columns = new Set(sql(`PRAGMA table_info(connections)`).map((c) => String(c.name)));
+    if (!columns.has("connection")) sql(`ALTER TABLE connections ADD COLUMN connection TEXT`);
+    // A file from when Switchboard kept keys itself: the keys are deleted, never sent or moved anywhere. Each row
+    // keeps its name, address and tools, has no appOS connection, and so reads as not connected.
+    if (columns.has("key")) {
+      sql(`UPDATE connections SET key = NULL`);
+      sql(`ALTER TABLE connections DROP COLUMN key`);
+    }
   }
 
   connections(): Connection[] {
-    return this.#sql(`SELECT slug, name, url, key IS NOT NULL AS has_key, status, error, tools, read_at, added_at FROM connections ORDER BY added_at, slug`).map((r) => ({
+    return this.#sql(`SELECT slug, name, url, connection, status, error, tools, added_at FROM connections ORDER BY added_at, slug`).map((r) => ({
       slug: String(r.slug),
       name: String(r.name),
       url: String(r.url),
-      hasKey: Boolean(r.has_key),
+      ...(r.connection != null && { connection: String(r.connection) }),
       status: r.status === "ok" ? "ok" : "error",
       ...(r.error != null && { error: String(r.error) }),
       tools: JSON.parse(String(r.tools)) as Tool[],
-      ...(r.read_at != null && { readAt: Number(r.read_at) }),
       addedAt: Number(r.added_at),
     }));
   }
 
-  /** The connection's key, for its fetch only. */
-  keyOf(slug: string): string | undefined {
-    const [row] = this.#sql(`SELECT key FROM connections WHERE slug = ?`, slug);
-    return row?.key == null ? undefined : String(row.key);
+  add(c: { slug: string; name: string; url: string; connection?: string }): void {
+    const now = Date.now();
+    this.#sql(`INSERT INTO connections (slug, name, url, connection, status, tools, added_at) VALUES (?, ?, ?, ?, 'error', '[]', ?)`, c.slug, c.name, c.url, c.connection ?? null, now);
   }
 
-  add(c: { slug: string; name: string; url: string; key?: string }, now = Date.now()): void {
-    this.#sql(`INSERT INTO connections (slug, name, url, key, status, tools, added_at) VALUES (?, ?, ?, ?, 'error', '[]', ?)`, c.slug, c.name, c.url, c.key ?? null, now);
+  /**
+   * A new URL, a new appOS connection, or both. A new URL without a new connection clears the connection: it was for
+   * the old server.
+   */
+  change(slug: string, change: { url?: string; connection?: string }): void {
+    if (change.url !== undefined) this.#sql(`UPDATE connections SET url = ?, connection = ? WHERE slug = ?`, change.url, change.connection ?? null, slug);
+    else if (change.connection !== undefined) this.#sql(`UPDATE connections SET connection = ? WHERE slug = ?`, change.connection, slug);
   }
 
-  /** A new URL, a new key, or both. A new URL without a new key drops the old key: it was for the old server. */
-  change(slug: string, change: { url?: string; key?: string | null }): void {
-    if (change.url !== undefined) this.#sql(`UPDATE connections SET url = ?, key = ? WHERE slug = ?`, change.url, change.key ?? null, slug);
-    else if (change.key !== undefined) this.#sql(`UPDATE connections SET key = ? WHERE slug = ?`, change.key, slug);
-  }
-
-  read(slug: string, result: { tools: Tool[] } | { error: string }, now = Date.now()): void {
-    if ("tools" in result) this.#sql(`UPDATE connections SET status = 'ok', error = NULL, tools = ?, read_at = ? WHERE slug = ?`, JSON.stringify(result.tools), now, slug);
-    else this.#sql(`UPDATE connections SET status = 'error', error = ?, read_at = ? WHERE slug = ?`, result.error, now, slug);
+  read(slug: string, result: { tools: Tool[] } | { error: string }): void {
+    if ("tools" in result) this.#sql(`UPDATE connections SET status = 'ok', error = NULL, tools = ? WHERE slug = ?`, JSON.stringify(result.tools), slug);
+    else this.#sql(`UPDATE connections SET status = 'error', error = ? WHERE slug = ?`, result.error, slug);
   }
 
   remove(slug: string): boolean {
@@ -147,10 +136,10 @@ export class Store {
     return { id, ...entry };
   }
 
-  recent(limit = LOG_SHOWN): LogEntry[] {
-    return this.#sql(`SELECT id, kind, connection, name, by, at, ok, ms, detail FROM log ORDER BY id DESC LIMIT ?`, limit).map((r) => ({
+  recent(): LogEntry[] {
+    return this.#sql(`SELECT id, kind, connection, name, by, at, ok, ms, detail FROM log ORDER BY id DESC LIMIT ?`, LOG_SHOWN).map((r) => ({
       id: Number(r.id),
-      kind: r.kind === "event" ? "event" : "call",
+      kind: "call",
       connection: String(r.connection),
       name: String(r.name),
       by: String(r.by),

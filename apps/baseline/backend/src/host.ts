@@ -12,16 +12,16 @@
 // Its events live in the file's SQLite too (appos-statewire's fileEvents), so a cursor resumes after the LiveWorker
 // restarts or upgrades. Every change raises its event through file.events, whatever door it came through, so a change
 // made before the host is built (a route of the class's own, a schedule) is kept for the server too. A command names
-// its caller (`by`), so the MCP session that made a note doesn't hear it back. Hooks come from "react", which aui-build (this package's build) and the tests (vitest.config.ts) read as
+// its caller (`by`), so the MCP session that made a note doesn't hear it back. Hooks come from "react", which this package's build (apps/static-app.vite.ts) and scripts/app-stub.mjs read as
 // tap's react-shim, so a hook inside the resource below runs as tap's.
 import { resource } from "@assistant-ui/tap";
-import { statewireFile, type AppOSClaims, type FileEvents } from "appos-statewire/server";
-import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
+import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "appos-statewire/server";
+import { StatewireReject, useStatewireCommands, useStatewireState } from "statewire/host";
 import { useEffect } from "react";
 import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
 import { tool } from "toolport";
 
-export type Note = { id: number; text: string; at: number };
+type Note = { id: number; text: string; at: number };
 export type State = { notes: Note[] };
 export type Commands = {
   add(text: string): { id: number };
@@ -29,8 +29,8 @@ export type Commands = {
 };
 
 /** The longest note, in characters, and the most notes a file keeps: the page holds them all. */
-export const MAX_CHARS = 2000;
-export const MAX_NOTES = 500;
+const MAX_CHARS = 2000;
+const MAX_NOTES = 500;
 
 type Sql = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 
@@ -47,7 +47,8 @@ export class Store {
     return this.#sql(`SELECT id, text, at FROM notes ORDER BY id`).map((r) => ({ id: Number(r.id), text: String(r.text), at: Number(r.at) }));
   }
 
-  add(text: string, now = Date.now()): Note {
+  add(text: string): Note {
+    const now = Date.now();
     const [row] = this.#sql(`INSERT INTO notes (text, at) VALUES (?, ?) RETURNING id`, text, now);
     return { id: Number(row!.id), text, at: now };
   }
@@ -58,16 +59,11 @@ export class Store {
 }
 
 /** The file as the host reads and writes it. Baseline (index.ts) gives it. */
-export interface BaselineFile {
+interface BaselineFile {
   notes: Store;
   /** The file's events (appos-statewire's fileEvents): every change raises its own through it. */
   events: FileEvents;
 }
-
-const canWrite = (ctx: StatewireHost.Ctx) => {
-  const { roles } = ctx.caller.claims as AppOSClaims;
-  return roles.includes("owner") || roles.includes("editor");
-};
 
 const NOTE = {
   type: "object",
@@ -136,4 +132,4 @@ const BaselineHost = resource((file: BaselineFile) => {
  * The file's Statewire host as one fetch handler (appos-statewire's statewireFile): its state for the page at /sw, and
  * its MCP server for onMcp's request. Built once per LiveWorker, on its first request; `env` is the LiveWorker's.
  */
-export const baselineHost = (file: BaselineFile, env: unknown): ((request: Request) => Promise<Response>) => statewireFile(() => BaselineHost(file), env);
+export const baselineHost = (file: BaselineFile, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => BaselineHost(file), env, sql);

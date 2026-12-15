@@ -3,6 +3,7 @@
 // made it. Every number a mark shows is also in text or a table.
 import { cn } from "appos-ui";
 import { useRef, useState } from "react";
+import { formatSize } from "./content";
 import type { Activity, Contributor, LanguageBytes } from "./git";
 import { languageColor } from "./languages";
 import { Avatar, plural, When } from "./ui";
@@ -24,8 +25,6 @@ function shares(langs: LanguageBytes[], top: number) {
 }
 
 const percent = (share: number) => `${(share * 100).toFixed(1)}%`;
-const sizeText = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
-
 /** One thin bar split by language, and its legend. */
 export function LanguageBar({ langs, top = 6, bytes = false }: { langs: LanguageBytes[]; top?: number; bytes?: boolean }) {
   const parts = shares(langs, top);
@@ -43,7 +42,7 @@ export function LanguageBar({ langs, top = 6, bytes = false }: { langs: Language
             <span aria-hidden className="size-2 rounded-full" style={{ background: p.color }} />
             <span className="font-medium">{p.name}</span>
             <span className="text-muted-foreground">{percent(p.share)}</span>
-            {bytes && <span className="text-muted-foreground">{sizeText(p.bytes)}</span>}
+            {bytes && <span className="text-muted-foreground">{formatSize(p.bytes)}</span>}
           </li>
         ))}
       </ul>
@@ -67,8 +66,8 @@ type Unit = "day" | "week" | "month" | "year";
 const fmt = (ms: number, o: Intl.DateTimeFormatOptions) => new Date(ms).toLocaleDateString("en", { timeZone: "UTC", ...o });
 
 /** Commits per day, week, month or year, whichever gives a readable number of columns from the first commit to now. */
-export function bucketize(days: [number, number][], now = Date.now()): { unit: Unit; buckets: Bucket[] } {
-  const today = Math.floor(now / DAY);
+function bucketize(days: [number, number][]): { unit: Unit; buckets: Bucket[] } {
+  const today = Math.floor(Date.now() / DAY);
   const first = Math.min(days[0]?.[0] ?? today, today);
   const span = today - first + 1;
   const unit: Unit = span <= 31 ? "day" : span <= 7 * 53 ? "week" : span <= 31 * 120 ? "month" : "year";
@@ -117,8 +116,8 @@ function ticks(max: number): number[] {
 }
 
 /** Columns of commits per period, with a tooltip on each and a table under it. */
-export function CommitsChart({ activity, now = Date.now() }: { activity: Activity; now?: number }) {
-  const { unit, buckets } = bucketize(activity.days, now);
+export function CommitsChart({ activity }: { activity: Activity }) {
+  const { unit, buckets } = bucketize(activity.days);
   const max = Math.max(0, ...buckets.map((b) => b.commits));
   const ts = ticks(max);
   const top = ts[ts.length - 1]!;

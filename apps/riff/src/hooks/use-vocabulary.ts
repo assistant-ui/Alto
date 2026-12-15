@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { DEFAULT_VOCABULARY, VocabularySchema } from "@shared/protocol";
 
 const KEY = "riff.vocabulary";
@@ -15,6 +15,12 @@ function load(): string[] {
 /** Words the transcriber listens for, kept on this device for every recording; `save` returns the list as stored. */
 export function useVocabulary() {
   const [terms, setTerms] = useState<string[]>(load);
+  // Saved in another recording's window: the next transcription and the dialog here start from that list.
+  useEffect(() => {
+    const changed = (event: StorageEvent) => (event.key === KEY || event.key === null) && setTerms(load());
+    addEventListener("storage", changed);
+    return () => removeEventListener("storage", changed);
+  }, []);
   const save = async (next: string[]) => {
     const parsed = VocabularySchema.safeParse([...new Set(next)]);
     if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? "That list can't be saved.");

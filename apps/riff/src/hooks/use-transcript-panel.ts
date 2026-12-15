@@ -1,33 +1,34 @@
-import { useRef, useState } from "react";
-import type { useSidebar } from "@/components/ui/sidebar";
+import { useEffect, useRef, useState } from "react";
 
-/** Whether a sidebar was open last time; each one remembers that in its own cookie. */
-export function cookieSaysOpen(name: string, fallback: boolean) {
-  const entry = document.cookie.split("; ").find((c) => c.startsWith(`${name}=`));
-  return entry ? entry.endsWith("=true") : fallback;
-}
+const STORAGE_KEY = "riff.transcript";
+const CLOSED = { open: false, width: 384 };
 
-/** The width a sidebar was last dragged to (the sidebar stores it), or `fallback`. */
-function storedWidth(cookieName: string, fallback: number) {
+/** Whether the transcript was open last time and how wide, else closed at the default width. */
+function stored(): { open: boolean; width: number } {
   try {
-    return Number(localStorage.getItem(`${cookieName}_width`)) || fallback;
+    const value = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null") as { open?: unknown; width?: unknown } | null;
+    if (typeof value?.open === "boolean" && typeof value.width === "number") return { open: value.open, width: value.width };
   } catch {
-    return fallback;
+    // Not remembered.
   }
+  return CLOSED;
 }
-
-export const TRANSCRIPT_COOKIE = "transcript_state";
 
 /**
- * The transcript sidebar's state, kept by the view because the floating toggle sits outside the sidebar's provider:
- * whether it is open, its width, and the transcript icon's flight between the toggle and the sidebar's title.
+ * The transcript sidebar's state: whether it is open, its width, and the transcript icon's flight between the floating
+ * toggle and the sidebar's title. It starts hidden, so talking is not a matter of watching your own words scroll by.
+ * With `remember`, open and width are kept in localStorage for the next visit.
  */
-export function useTranscriptPanel() {
-  // The transcript is a sidebar like the sessions list, on the right. It starts hidden, so talking is not a matter of
-  // watching your own words scroll by; whether it is open and how wide it is are remembered.
-  const [transcriptOpen, setTranscriptOpen] = useState(() => cookieSaysOpen(TRANSCRIPT_COOKIE, false));
-  const [transcriptWidth, setTranscriptWidth] = useState(() => storedWidth(TRANSCRIPT_COOKIE, 384));
-  const transcriptSidebar = useRef<ReturnType<typeof useSidebar> | null>(null);
+export function useTranscriptPanel(remember: boolean) {
+  const [panel, setPanel] = useState(() => (remember ? stored() : CLOSED));
+  useEffect(() => {
+    if (!remember) return;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(panel));
+    } catch {
+      // Not remembered, but still applied.
+    }
+  }, [remember, panel]);
   // The transcript icon flies between the floating toggle and the sidebar's title as it opens and closes.
   const toggleIconRef = useRef<HTMLSpanElement>(null);
   const titleIconRef = useRef<HTMLSpanElement>(null);
@@ -35,16 +36,16 @@ export function useTranscriptPanel() {
   // The icon while it flies; a flight that interrupts another starts from wherever this one has got to.
   const flyingIconRef = useRef<HTMLSpanElement>(null);
   /** Every way of opening or closing the transcript on desktop comes through here: buttons, the rail, the shortcut. */
-  const onTranscriptOpenChange = (open: boolean) => {
-    if (open === transcriptOpen) return;
+  const onOpenChange = (open: boolean) => {
+    if (open === panel.open) return;
     // Both ends are measurable now. While closed, the sidebar waits one width off the right edge, so its title is that
     // far right of where it will settle; the folded toggle is laid out flush with the controls' right edge, so after
     // closing it lands one sidebar-width further right.
     const toggle = toggleIconRef.current?.getBoundingClientRect();
     const title = titleIconRef.current?.getBoundingClientRect();
     if (toggle && title) {
-      const settled = new DOMRect(title.x - transcriptWidth, title.y, title.width, title.height);
-      const landed = new DOMRect(toggle.x + transcriptWidth, toggle.y, toggle.width, toggle.height);
+      const settled = new DOMRect(title.x - panel.width, title.y, title.width, title.height);
+      const landed = new DOMRect(toggle.x + panel.width, toggle.y, toggle.width, toggle.height);
       const midway = flyingIconRef.current?.getBoundingClientRect();
       setFlight((prev) => ({
         // A new id remounts the flying icon, so it starts at `from` instead of carrying on from the last flight.
@@ -53,21 +54,14 @@ export function useTranscriptPanel() {
         to: open ? settled : landed,
       }));
     }
-    setTranscriptOpen(open);
-  };
-  const openTranscript = () => {
-    const sidebar = transcriptSidebar.current;
-    if (sidebar?.isMobile) sidebar.setOpenMobile(true);
-    else sidebar?.setOpen(true);
+    setPanel((prev) => ({ ...prev, open }));
   };
 
   return {
-    open: transcriptOpen,
-    width: transcriptWidth,
-    setWidth: setTranscriptWidth,
-    onOpenChange: onTranscriptOpenChange,
-    openTranscript,
-    sidebar: transcriptSidebar,
+    open: panel.open,
+    width: panel.width,
+    setWidth: (width: number) => setPanel((prev) => ({ ...prev, width })),
+    onOpenChange,
     toggleIconRef,
     titleIconRef,
     flyingIconRef,

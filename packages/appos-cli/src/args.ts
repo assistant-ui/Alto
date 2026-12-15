@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/args.ts at 78fa00dd358778dc316576500eb86c4738432211: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/args.ts at 35f75cbadf40104921cd634b677c10c83e3beeff: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * `--flag value`, `--flag=value` and bare `--flag` (true); everything else is a positional. `--` ends the flags. A flag
  * given twice keeps its last value in `flags`; `all` has every value in order (`flags()`: `--review a --review b`).
@@ -40,10 +40,10 @@ export class Usage extends Error {}
  * The flags that take no value, for every command: the CLI's own and the board's (apps/board/src/actor/cli.ts) parse a
  * command line the same way, so `--start Fix the login` is a flag and a title wherever the command runs.
  */
-export const BOOLEANS = ["accept", "none", "alone", "all", "json", "mine", "everyone", "urgent", "not-urgent", "start", "backlog", "top", "bosun", "help", "dev", "save", "quiet", "waiting", "force", "multi", "other", "end", "back", "no-session", "headless", "background", "monitor"];
+export const BOOLEANS = ["accept", "none", "alone", "all", "json", "mine", "everyone", "urgent", "not-urgent", "start", "backlog", "top", "bosun", "help", "dev", "save", "quiet", "waiting", "force", "multi", "other", "end", "back", "no-session", "headless", "background", "monitor", "running"];
 
 /** The flags every command takes. */
-export const EVERY_COMMAND = ["json", "help"];
+const EVERY_COMMAND = ["json", "help"];
 
 /** A help text's lines for a command: each entry whose first line names it, with the lines that go on under it. */
 export function usageIn(help: string, name: string): string {
@@ -53,11 +53,14 @@ export function usageIn(help: string, name: string): string {
     else if (/^ {3,}\S/.test(line) && entries.length) entries.at(-1)!.push(line);
     else entries.push([]);
   }
-  const head = new RegExp(`(^|\\| )board ${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}( |$)`);
-  return entries
-    .filter((e) => e.length && head.test(e[0]!.trim()))
-    .map((e) => e.join("\n"))
-    .join("\n");
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const found = (head: RegExp) =>
+    entries
+      .filter((e) => e.length && head.test(e[0]!.trim()))
+      .map((e) => e.join("\n"))
+      .join("\n");
+  // Else a command after a bare `|` on another's line (`board login … | logout …`).
+  return found(new RegExp(`(^|\\| )board ${escaped}( |$)`)) || found(new RegExp(`\\| ${escaped}( |$)`));
 }
 
 /**

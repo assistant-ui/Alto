@@ -1,7 +1,10 @@
-import { jsonSchema, type StopCondition, tool } from "ai";
+import type { LanguageModelPromptOptions, LanguageModelTool } from "@assistant-ui/appos";
+
+/** One step of a prompt's tool loop, as stopWhen gets it. */
+export type LanguageModelStep = Parameters<NonNullable<LanguageModelPromptOptions["stopWhen"]>>[0];
 import { z } from "zod";
 import type { Session } from "./session.ts";
-import { applyEdit, EditError, type FileEdit, parse, unescapeQuotesIn } from "./subjects-file.ts";
+import { applyEdit, EditError, type FileEdit, tidyText, unescapeQuotesIn } from "./subjects-file.ts";
 
 /** A response whose edits fail is rolled back and retried; after this many failed responses the run gives up. */
 const MAX_FAILED_BATCHES = 3;
@@ -11,33 +14,30 @@ const EDITABLE_POINT_SECONDS = 45;
 const atField = z.number().nonnegative().optional().describe("Seconds from the session start, from the t= of the line it was said in.");
 
 /**
- * Whether a point is framed around the person running the session ("Simon wants…", "Simon's idea…") instead of
- * stating the idea. The prompt asks for the idea itself, but models slip back into it, so such points are rejected.
- */
-function personFramed(text: string, speakerName: string) {
-  const names = new Set([speakerName, speakerName.split(/\s+/)[0]!].filter((n) => n.length > 1).map((n) => n.toLowerCase()));
-  const start = text.trimStart().toLowerCase();
-  return [...names].some((name) => start.startsWith(name) && PERSON_FRAMING.test(start.slice(name.length)));
-}
-
-/** What follows a name in a point about the person rather than the idea: a possessive, or a verb of wanting or saying. */
-const PERSON_FRAMING =
-  /^(?:['’]s\b|,|:|\s+(?:wants|wanted|thinks|thought|feels|felt|prefers|preferred|likes|liked|dislikes|wishes|hopes|suggests|suggested|says|said|agrees|agreed|notes|noted|mentions|mentioned|believes|plans|needs|asks|asked|finds|found|is|was|will|would|should|doesn['’]t|does|did|has|had)\b)/;
-
-/**
  * A tool whose input is checked inside the tool rather than by the SDK, so a malformed call fails like any other edit:
- * its whole response is rolled back and the model sees the error.
+ * its whole response is rolled back and the model sees the error. Its strings lose the backslashes models leave before
+ * quotes, unless they are `raw` file text, where a backslash-quote is JSON's own escape.
  */
-function checkedTool<T extends z.ZodType>(description: string, schema: T, run: (input: z.infer<T>) => string, reject: (message: string) => string) {
-  return tool({
+function checkedTool<T extends z.ZodType>(
+  description: string,
+  schema: T,
+  run: (input: z.infer<T>) => string,
+  reject: (message: string) => string,
+  raw = false,
+): Omit<LanguageModelTool, "name"> {
+  return {
     description,
-    inputSchema: jsonSchema<unknown>(z.toJSONSchema(schema) as Parameters<typeof jsonSchema>[0]),
-    execute: async (input: unknown) => {
-      const parsed = schema.safeParse(unescapeQuotesIn(input));
+    inputSchema: z.toJSONSchema(schema) as Record<string, unknown>,
+    execute: (input: unknown) => {
+      const parsed = schema.safeParse(raw ? input : unescapeQuotesIn(input));
       return parsed.success ? run(parsed.data) : reject(z.prettifyError(parsed.error).replace(/^✖ /, ""));
     },
-  });
+  };
 }
+
+/** A name-to-tool map as LanguageModel's list. */
+export const toolList = (tools: Record<string, Omit<LanguageModelTool, "name">>): LanguageModelTool[] =>
+  Object.entries(tools).map(([name, t]) => ({ name, ...t }));
 
 /**
  * The tools the updater and the reorganize pass edit the file with, plus a stop condition that treats each model
@@ -50,6 +50,8 @@ export function editTools(session: Session, runId: string, fallbackAt: number, o
   let failed = false;
   let failedBatches = 0;
   let gaveUp = false;
+  /** A batch was rolled back and the model asked to send it again; a later response resolves it. */
+  let retrying = false;
 
   const reject = (message: string) => {
     failed = true;
@@ -60,8 +62,8 @@ export function editTools(session: Session, runId: string, fallbackAt: number, o
     if (failed) return "Not applied: an earlier call in this response failed, so every edit in it is rolled back. Send this again along with the fix.";
     snapshot ??= session.subjectsText;
     try {
-      const next = applyEdit(session.subjectsText, edit);
-      session.setSubjects(next.text, next.data);
+      const next = applyEdit(session.subjectsText, edit, false);
+      session.setSubjects(next.text);
       onEdit?.(next.text);
       session.addEdit(runId, { command: edit.op === "subject" ? "update_subject" : edit.op === "replace" ? "edit_file" : edit.op, ok: true, detail: detail.slice(0, 80) });
       return next.output;
@@ -71,21 +73,22 @@ export function editTools(session: Session, runId: string, fallbackAt: number, o
     }
   };
   const stamp = (at: number | undefined, text?: string) => session.stamp(at, fallbackAt, text);
-  /** Rejects point text framed around the session's owner; undefined when it is fine. */
-  const framed = (text: string | undefined) =>
-    text !== undefined && personFramed(text, session.speakerName)
-      ? reject(
-          `"${text}" is framed around ${session.speakerName}. State the idea itself without the name, e.g. "Tune transcription to the user's voice" rather than "${session.speakerName} wants to tune transcription".`,
-        )
-      : undefined;
-
-  /** Closes one response's batch, rolling it back if any call failed; true when it failed. */
+  /**
+   * Closes one response's batch, rolling it back if any call failed; true when it failed. A batch that went through has
+   * its stretches tidied now that all of it is in (see tidy).
+   */
   const endBatch = () => {
     const bad = failed;
     if (bad && snapshot !== null && session.subjectsText !== snapshot) {
-      session.setSubjects(snapshot, parse(snapshot));
+      session.setSubjects(snapshot);
       onEdit?.(snapshot);
       session.addEdit(runId, { command: "rollback", ok: false, detail: "Rolled back this response's edits; the model is retrying." });
+    } else if (!bad && snapshot !== null) {
+      const tidied = tidyText(session.subjectsText);
+      if (tidied !== session.subjectsText) {
+        session.setSubjects(tidied);
+        onEdit?.(tidied);
+      }
     }
     snapshot = null;
     failed = false;
@@ -93,16 +96,24 @@ export function editTools(session: Session, runId: string, fallbackAt: number, o
   };
   /** Stops when `done` says so, but never right after a failed batch, unless it has failed too often. */
   const stopWhen =
-    (done: (steps: { toolCalls: { toolName: string }[] }[]) => boolean): StopCondition<any> =>
-    ({ steps }) => {
-      if (!endBatch()) return done(steps);
+    (done: (step: LanguageModelStep) => boolean) =>
+    (step: LanguageModelStep) => {
+      if (!endBatch()) {
+        retrying = false;
+        return done(step);
+      }
+      retrying = true;
       failedBatches++;
       gaveUp = failedBatches >= MAX_FAILED_BATCHES;
       return gaveUp;
     };
-  /** Throws when the run ended on failed edits, so its transcript stays unprocessed and the next run retries it. */
+  /**
+   * Throws when the run ended on failed edits, or with a rolled-back batch the model never sent again, so its transcript
+   * stays unprocessed and the next run retries it.
+   */
   const assertApplied = () => {
     if (gaveUp) throw new Error(`Edits were rejected ${failedBatches} times in a row; the transcript is left for the next run.`);
+    if (retrying) throw new Error("The model ended without resending its rolled-back edits; the transcript is left for the next run.");
   };
 
   const tools = {
@@ -136,7 +147,7 @@ export function editTools(session: Session, runId: string, fallbackAt: number, o
         at: atField,
       }),
       ({ subjectId, text, sub, at }) =>
-        framed(text) ?? apply({ op: "point", subjectId, text, sub, stamp: stamp(at, text) }, `${subjectId}: ${sub ? "  " : ""}${text}`),
+        apply({ op: "point", subjectId, text, sub, stamp: stamp(at, text) }, `${subjectId}: ${sub ? "  " : ""}${text}`),
       reject,
     ),
     mark_point: checkedTool(
@@ -149,18 +160,17 @@ export function editTools(session: Session, runId: string, fallbackAt: number, o
       "Corrects or removes a point added moments ago, found by its exact current text. Older points are the record; add a new point instead.",
       z.object({ subjectId: z.string().min(1), oldText: z.string(), text: z.string().min(1).optional(), remove: z.boolean().optional() }),
       (input) =>
-        framed(input.text) ??
         apply(
           { op: "edit_point", ...input, editableFrom: (session.transcript.at(-1)?.end ?? 0) - EDITABLE_POINT_SECONDS },
           `${input.subjectId}: ${input.remove ? "removed" : input.text ?? ""}`,
         ),
       reject,
     ),
-    read_file: tool({
+    read_file: {
       description: "Returns the file exactly as it is now, to copy oldText for edit_file from.",
-      inputSchema: z.object({}),
-      execute: async () => session.subjectsText,
-    }),
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      execute: () => session.subjectsText,
+    },
     edit_file: checkedTool(
       "Replaces exact text in the file with new text, like editing it by hand: for anything the other tools can't do, such as merging points, deleting or rewording older ones, fixing a misheard name everywhere (with all), or removing several entries at once. Copy oldText from the file exactly; keep the at and segmentId of entries you keep. Calls apply in order, so a later call's oldText must match the file as the earlier calls left it.",
       z.object({
@@ -168,13 +178,12 @@ export function editTools(session: Session, runId: string, fallbackAt: number, o
         newText: z.string().describe("What replaces it; empty deletes it."),
         all: z.boolean().optional().describe("Replace every match instead of exactly one."),
       }),
-      (input) =>
-        framed(input.newText.match(/"text":\s*"([^"]*)"/)?.[1]) ??
-        apply({ op: "replace", ...input }, `${input.all ? "every " : ""}${input.oldText.slice(0, 30)} → ${input.newText.slice(0, 30)}`),
+      (input) => apply({ op: "replace", ...input }, `${input.all ? "every " : ""}${input.oldText.slice(0, 30)} → ${input.newText.slice(0, 30)}`),
       reject,
+      true,
     ),
   };
-  if (!reorganize) return { tools, stopWhen, assertApplied };
+  if (!reorganize) return { tools: toolList(tools), stopWhen, assertApplied };
 
   // The reorganize pass may rework any point, but never moves it in time or off its transcript line.
   const reorganizeTools = {
@@ -183,7 +192,6 @@ export function editTools(session: Session, runId: string, fallbackAt: number, o
       "Rewords or removes a point, found by its exact current text; it keeps its time and transcript line.",
       z.object({ subjectId: z.string().min(1), oldText: z.string(), text: z.string().min(1).optional(), remove: z.boolean().optional() }),
       (input) =>
-        framed(input.text) ??
         apply({ op: "edit_point", ...input, editableFrom: -Infinity }, `${input.subjectId}: ${input.remove ? "removed" : input.text ?? ""}`),
       reject,
     ),
@@ -200,5 +208,5 @@ export function editTools(session: Session, runId: string, fallbackAt: number, o
       reject,
     ),
   };
-  return { tools: reorganizeTools, stopWhen, assertApplied };
+  return { tools: toolList(reorganizeTools), stopWhen, assertApplied };
 }

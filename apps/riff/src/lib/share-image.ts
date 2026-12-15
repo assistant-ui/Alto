@@ -1,7 +1,8 @@
 /**
  * A session's notes as an image to send to the people who were on the call: the outline (subjects, the subjects under
- * them, their points) laid out on a fixed light page, whatever the app's theme. Laying out is kept apart from painting
- * and takes a text measurer, so it can be tested without a browser; renderShareImage paints it on a canvas.
+ * them, their points) laid out on a fixed light page, whatever the app's theme. Laying out comes before painting because
+ * the canvas has to be sized to the page's full height first; renderShareImage measures the text with that canvas and
+ * paints the layout on it.
  */
 import { formatOffset } from "./format.ts";
 
@@ -13,7 +14,7 @@ export type OutlineBlock = {
   points: readonly { key: string; text: string; sub?: boolean; state?: "done" | "discarded"; at?: number }[];
 };
 
-export type OutlinePoint = { text: string; sub: boolean; state?: "done" | "discarded" };
+type OutlinePoint = { text: string; sub: boolean; state?: "done" | "discarded" };
 export type OutlineSection = {
   id: string;
   title: string;
@@ -25,7 +26,7 @@ export type OutlineSection = {
   children: OutlineSection[];
 };
 
-export type OutlineOptions = {
+type OutlineOptions = {
   /** Keep ideas that were dropped (struck through). Off by default: the people on the call want what stands. */
   includeDropped?: boolean;
   /** Only these top-level subjects (with the subjects under them). */
@@ -55,16 +56,13 @@ export function outlineFromBlocks(blocks: readonly OutlineBlock[], options: Outl
     if (options.sections && !options.sections.has(root.id)) continue;
     const parent = section(root, block.at ?? 0, top);
     const target = block.parent ? section(block.subject, block.at ?? 0, parent.children) : parent;
-    // A sub-bullet whose point was left out reads as a bullet of its own.
+    // A sub-bullet whose point was left out reads as a bullet of its own, as do its siblings.
     let kept = false;
     for (const point of block.points) {
       const skip = (point.state === "discarded" && !options.includeDropped) || (options.points && !options.points.has(point.key));
-      if (skip) {
-        if (!point.sub) kept = false;
-        continue;
-      }
+      if (!point.sub) kept = !skip;
+      if (skip) continue;
       target.points.push({ text: point.text.trim(), sub: !!point.sub && kept, ...(point.state ? { state: point.state } : {}) });
-      kept = true;
     }
   }
   const prune = (list: OutlineSection[]): OutlineSection[] =>
@@ -90,7 +88,7 @@ export function imageFilename(title: string) {
 }
 
 /** "42 min", "1 h 5 min"; empty for a session with nothing recorded. */
-export function formatLength(seconds: number) {
+function formatLength(seconds: number) {
   if (!(seconds > 0)) return "";
   const minutes = Math.max(1, Math.round(seconds / 60));
   if (minutes < 60) return `${minutes} min`;
@@ -103,7 +101,7 @@ export type FontWeight = 400 | 500 | 600 | 700;
 /** The width of `text` set at `size` px in `weight`. */
 export type Measure = (text: string, size: number, weight: FontWeight) => number;
 
-export type DrawOp =
+type DrawOp =
   | { kind: "text"; x: number; y: number; text: string; size: number; weight: FontWeight; color: string; align?: "left" | "right"; strike?: boolean }
   | { kind: "dot"; x: number; y: number; r: number; color: string; hollow?: boolean }
   | { kind: "check"; x: number; y: number; size: number; color: string }
@@ -143,7 +141,7 @@ export const TALL_IMAGE = 8000;
 const dateFormat = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
 
 /** Splits text into lines no wider than `width`, breaking inside a word only when the word alone is too wide. */
-export function wrap(text: string, width: number, size: number, weight: FontWeight, measure: Measure): string[] {
+function wrap(text: string, width: number, size: number, weight: FontWeight, measure: Measure): string[] {
   const lines: string[] = [];
   let line = "";
   for (const word of text.split(/\s+/).filter(Boolean)) {

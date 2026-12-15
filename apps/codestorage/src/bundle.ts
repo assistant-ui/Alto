@@ -3,7 +3,7 @@
 // reads one. Versions 2 and 3, SHA-1 only, complete bundles only (no
 // prerequisite commits from another repository).
 
-export interface Bundle {
+interface Bundle {
   /** [oid, ref name], in the bundle's order. */
   refs: [string, string][];
   pack: Uint8Array;
@@ -30,6 +30,8 @@ export function parseBundleHead(bytes: Uint8Array): { refs: [string, string][]; 
     if (line.startsWith("@")) {
       const format = /^@object-format=(.+)$/.exec(line)?.[1];
       if (format && format !== "sha1") throw new Error(`Bundles of ${format} repositories aren't supported.`);
+      // A filtered bundle (--filter) leaves out objects its history needs.
+      if (line.startsWith("@filter=")) throw new Error("This bundle leaves files out (made with --filter). Make it without one.");
     } else if (line.startsWith("-")) {
       throw new Error("This bundle needs commits it doesn't carry. Make it with --all.");
     } else {
@@ -48,8 +50,11 @@ export function parseBundle(bytes: Uint8Array): Bundle {
   return { refs, pack };
 }
 
+/** A v2 bundle's header: the signature, one line per ref, then the blank line before the pack. */
+export const bundleHead = (refs: [string, string][]) => new TextEncoder().encode(`# v2 git bundle\n${refs.map(([oid, ref]) => `${oid} ${ref}\n`).join("")}\n`);
+
 export function buildBundle(refs: [string, string][], pack: Uint8Array): Uint8Array {
-  const head = new TextEncoder().encode(`# v2 git bundle\n${refs.map(([oid, ref]) => `${oid} ${ref}\n`).join("")}\n`);
+  const head = bundleHead(refs);
   const out = new Uint8Array(head.length + pack.length);
   out.set(head);
   out.set(pack, head.length);

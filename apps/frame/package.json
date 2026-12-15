@@ -1,0 +1,9 @@
+{
+  "name": "frame",
+  "private": true,
+  "description": "Frame's page (src/), as a package so its LiveWorker (backend/) imports the document model as frame/model.",
+  "type": "module",
+  "exports": {
+    "./model": "./src/model/index.ts"
+  }
+}

@@ -6,6 +6,7 @@ export type TranscriptTarget = { at?: number; segmentId?: string };
 
 /** One bullet under a subject, with where in the transcript it was said when that is known. */
 export type TimelinePoint = TranscriptTarget & {
+  /** From its text (see pointKeys), so a selection and a row stay on the point while entries around it change. */
   key: string;
   /** Its place in the timeline, so points on different subjects can be put back in the order they were made. */
   index: number;
@@ -37,11 +38,12 @@ export type TimelineBlock = TranscriptTarget & {
  * on that subject during it. The latest stretch is live while its subject is active, and its latest point is current.
  */
 export function buildTimeline(subjects: readonly Subject[], timeline: readonly TimelineEntry[]): TimelineBlock[] {
+  const keys = pointKeys();
   const byId = new Map(subjects.map((subject) => [subject.id, subject]));
   const blocks: TimelineBlock[] = [];
   // The block each subject's points currently go to: its latest stretch so far.
   const openBlock = new Map<string, TimelineBlock>();
-  // Passing mentions and back-to-back stretches of one subject are merged, also in sessions saved before the server did.
+  // Passing mentions and back-to-back stretches of one subject are merged: /embed is sent files that may not be.
   normalizeTimeline(timeline).forEach((entry, i) => {
     const subject = byId.get(entry.subjectId);
     if (!subject) return;
@@ -60,7 +62,7 @@ export function buildTimeline(subjects: readonly Subject[], timeline: readonly T
       openBlock.set(subject.id, block);
     }
     block.points.push({
-      key: `point-${i}`,
+      key: keys(entry.text),
       index: i,
       subjectId: subject.id,
       text: entry.text,
@@ -75,6 +77,28 @@ export function buildTimeline(subjects: readonly Subject[], timeline: readonly T
   });
   markLive(blocks);
   return blocks;
+}
+
+/** FNV-1a over the text, as 8 hex characters. */
+function hash(text: string) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+/**
+ * Keys for points, from their text, since points carry no ids and their place in the timeline shifts as entries are
+ * added and reordered. A point keeps its key when it moves to another subject or is marked, and gets a new one when
+ * reworded. A second point with the same text gets `-2`, and so on.
+ */
+function pointKeys() {
+  const seen = new Map<string, number>();
+  return (text: string) => {
+    const base = `point-${hash(text)}`;
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    return n === 1 ? base : `${base}-${n}`;
+  };
 }
 
 function markLive(blocks: TimelineBlock[]) {

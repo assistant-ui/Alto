@@ -9,12 +9,13 @@
 // compare-and-swap, all in one SQLite transaction, so a push that raced
 // another is refused for the ref that moved. Git checks fast-forward itself
 // and asks for a non-fast-forward update only with --force.
-import { GITDIR, OID, ZERO_OID, type Repo } from "../src/git";
+import { GITDIR, OID, RefClash, StoreFull, TooManyRefs, ZERO_OID, type Repo } from "../src/git";
+import { validRef } from "../src/refs";
 import { objectsToSend, packOf, TooManyObjects } from "./fetch";
 import { PackIntake } from "./intake";
 import { ReadTooMuch, type PackObjects } from "./objects";
-import type { Reach } from "./reach";
-import type { SqlFs } from "./sqlfs";
+import { targetOf, type Reach } from "./reach";
+import { REFS_MAX, type SqlFs } from "./sqlfs";
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -38,21 +39,23 @@ export function pkt(data: string | Uint8Array): Uint8Array {
   return concat([enc.encode((body.byteLength + 4).toString(16).padStart(4, "0")), body]);
 }
 export const FLUSH = enc.encode("0000");
-export const DELIM = enc.encode("0001");
+const DELIM = enc.encode("0001");
 
 /** A data line's `text` is its bytes decoded (its newline off) when first asked for: a line nobody reads costs no string. */
-export type Line = { kind: "data"; readonly text: string; bytes: Uint8Array } | { kind: "flush" } | { kind: "delim" };
+type Line = { kind: "data"; readonly text: string; bytes: Uint8Array } | { kind: "flush" } | { kind: "delim" };
 
 /**
  * The most pkt-lines read of one fetch, flushes, delimiters and empty lines among them: each is an object while it's
  * read, so a body of nothing but `0004` (4 bytes a line) would make millions of them. git's fetch of every ref of
  * assistant-ui's mirror is some 11,700 wants. A push's commands are read in place instead (pushCommands).
  */
-export const PKT_LINES_MAX = 100_000;
+const PKT_LINES_MAX = 100_000;
+/** The most distinct wants of one fetch that aren't a ref's tip: each is looked up and walked to (reach.ts). */
+const WANTS_PAST_TIPS = 256;
 /** The most refs one push may update: each is a command, an object and a write while it's taken in. */
-export const PUSH_REFS_MAX = 100_000;
+const PUSH_REFS_MAX = 100_000;
 /** The most a push's commands may be, up to their flush: PUSH_REFS_MAX of them with long refs. */
-export const PUSH_COMMANDS_MAX = 16 * 1024 * 1024;
+const PUSH_COMMANDS_MAX = 16 * 1024 * 1024;
 
 /** A pkt-line's length (itself included) from its four hex digits at `at`; -1 when they aren't four hex digits. */
 function pktLength(bytes: Uint8Array, at: number): number {
@@ -84,7 +87,7 @@ const REPORT_HEAD = 64 * 1024;
  * pkt-lines from `at` up to and including the first flush (or the end); where they stopped. GitError past `most` of
  * them (PKT_LINES_MAX), or for one that isn't a pkt-line.
  */
-export function readLines(bytes: Uint8Array, at = 0, most = PKT_LINES_MAX): { lines: Line[]; end: number } {
+function readLines(bytes: Uint8Array, at = 0, most = PKT_LINES_MAX): { lines: Line[]; end: number } {
   const lines: Line[] = [];
   while (at + 4 <= bytes.byteLength) {
     if (lines.length >= most) throw new GitError(`more than ${most} pkt-lines`);
@@ -102,7 +105,7 @@ export function readLines(bytes: Uint8Array, at = 0, most = PKT_LINES_MAX): { li
   return { lines, end: at };
 }
 
-export interface Command {
+interface Command {
   old: string;
   new: string;
   ref: string;
@@ -126,17 +129,19 @@ function commandShaped(bytes: Uint8Array, at: number, end: number): boolean {
  * no flush when `whole`. Not `whole` (the start of a body, for a refusal's report): what came before a line cut off or
  * not a pkt-line, never an error.
  */
-export function pushCommands(body: Uint8Array, whole = true): { commands: Command[]; caps: string[]; end: number | null } {
+function pushCommands(body: Uint8Array, whole = true): { commands: Command[]; caps: string[]; shallow: string[]; end: number | null } {
   const commands: Command[] = [];
   let caps: string[] = [];
+  /** The commits a shallow sender's history stops at ("shallow <oid>" before the commands). */
+  const shallow: string[] = [];
   const stop = (why: string) => {
     if (whole) throw new GitError(why);
-    return { commands, caps, end: null };
+    return { commands, caps, shallow, end: null };
   };
   for (let at = 0; ; ) {
     if (at + 4 > body.byteLength) return stop("bad pkt-line: no flush after the commands");
     const len = pktLength(body, at);
-    if (len === 0) return { commands, caps, end: at + 4 };
+    if (len === 0) return { commands, caps, shallow, end: at + 4 };
     if (len === 1) {
       at += 4;
       continue;
@@ -148,6 +153,9 @@ export function pushCommands(body: Uint8Array, whole = true): { commands: Comman
       if (capText !== undefined && commands.length === 0) caps = capText.trim().split(" ");
       const m = /^([0-9a-f]{40}) ([0-9a-f]{40}) (.+)$/.exec(line);
       if (m) commands.push({ old: m[1], new: m[2], ref: m[3] });
+    } else if (!commands.length && len >= 52 && len <= 53 && shallow.length < PUSH_REFS_MAX) {
+      const m = /^shallow ([0-9a-f]{40})\n?$/.exec(dec.decode(body.subarray(at + 4, at + len)));
+      if (m) shallow.push(m[1]);
     }
     at += len;
   }
@@ -170,7 +178,7 @@ export class PushBody {
 
   constructor(private fs: SqlFs) {}
 
-  /** A body that came whole (a test's, a bench's). */
+  /** A body that came whole (the bench's). */
   static of(fs: SqlFs, body: Uint8Array): PushBody {
     const b = new PushBody(fs);
     b.take(body);
@@ -221,22 +229,15 @@ export class PushBody {
 }
 
 /** `data` on side-band channel `band` (1 the pack or report, 2 progress, 3 an error). */
-export function sideband(data: Uint8Array, band = 1): Uint8Array[] {
+function sideband(data: Uint8Array, band = 1): Uint8Array[] {
   const out: Uint8Array[] = [];
   for (let at = 0; at < data.byteLength; at += MAX_PKT_DATA - 1) out.push(pkt(concat([new Uint8Array([band]), data.subarray(at, at + MAX_PKT_DATA - 1)])));
   return out;
 }
 
-export class GitError extends Error {}
+class GitError extends Error {}
 
-/** git check-ref-format, for the refs a push may write: refs/heads/* and refs/tags/*. */
-export function validRef(ref: string): boolean {
-  if (!/^refs\/(heads|tags)\/./.test(ref) || ref.length > 255) return false;
-  if (/[\x00-\x20\x7f~^:?*[\\]|\.\.|@\{|\/\/|\/\.|\.lock(\/|$)|^\/|\/$|\.$/.test(ref)) return false;
-  return ref !== "@";
-}
-
-export interface Server {
+interface Server {
   repo: Repo<SqlFs>;
   fs: SqlFs;
   /** Where the repository's packed objects are (the repo reads them from it too). */
@@ -350,15 +351,15 @@ async function lsRefs(s: Server, args: string[]): Promise<Uint8Array[]> {
 async function peeled(s: Server, oid: string): Promise<string> {
   let at = oid;
   for (let i = 0; i < 8 && (await s.repo.typeOf(at)) === "tag"; i++) {
-    const text = dec.decode((await s.repo.readObject(at)).bytes);
-    at = /^object ([0-9a-f]{40})/m.exec(text)?.[1] ?? at;
+    at = targetOf((await s.repo.readObject(at)).bytes) ?? at;
   }
   return at;
 }
 
 async function fetchPack(s: Server, args: string[]): Promise<Response> {
-  const wants = args.filter((a) => a.startsWith("want ")).map((a) => a.slice(5));
-  const haves = args.filter((a) => a.startsWith("have ")).map((a) => a.slice(5));
+  // Each once: a fetch naming one commit 99,000 times would look it up, and walk from it, as often.
+  const wants = [...new Set(args.filter((a) => a.startsWith("want ")).map((a) => a.slice(5)))];
+  const haves = [...new Set(args.filter((a) => a.startsWith("have ")).map((a) => a.slice(5)))];
   const done = args.includes("done");
   const answer = (parts: Uint8Array[]) => result("upload-pack", parts);
   const refused = (e: unknown) => {
@@ -369,10 +370,12 @@ async function fetchPack(s: Server, args: string[]): Promise<Response> {
   // Only what a ref reaches, as git upload-pack has it: a ref's own object (or a tag's, peeled), else a commit one
   // reaches. A deleted branch's commits and blobs aren't anyone's to fetch, even by id.
   const notOurs = (w: string) => answer([pkt(`ERR upload-pack: not our ref ${w}\n`), FLUSH]);
-  for (const w of wants) if (!OID.test(w) || !(await s.repo.typeOf(w))) return notOurs(w);
   const refs = await s.repo.refs();
   const tips = new Set(refs.map(([oid]) => oid));
   for (const [oid, name] of refs) if (name.startsWith("refs/tags/") && (await s.repo.typeOf(oid)) === "tag") tips.add(await peeled(s, oid));
+  // git wants the tips it was shown; each other want is looked up and walked to, so there are few of them.
+  if (wants.filter((w) => !tips.has(w)).length > WANTS_PAST_TIPS) return refused(new Error(`more than ${WANTS_PAST_TIPS} wants that no branch or tag points at: fetch a branch at a time`));
+  for (const w of wants) if (!OID.test(w) || !(await s.repo.typeOf(w))) return notOurs(w);
   // Else a row of what the refs reach, kept as they move (reach.ts); this runs in a turn already.
   for (const w of wants) {
     if (tips.has(w)) continue;
@@ -438,29 +441,18 @@ async function fetchPack(s: Server, args: string[]): Promise<Response> {
 
 // --- Push
 
-/** A ref as stored: its loose file, else packed-refs. */
+/** A ref as stored: its file (nothing here writes packed-refs, and isomorphic-git only edits one that exists). */
 function readRef(fs: SqlFs, ref: string): string | undefined {
   const loose = fs.readSync(`${GITDIR}/${ref}`);
-  if (loose) return dec.decode(loose).trim();
-  const packed = fs.readSync(`${GITDIR}/packed-refs`);
-  if (!packed) return undefined;
-  for (const line of dec.decode(packed).split("\n")) {
-    const [oid, name] = line.split(" ");
-    if (name === ref && OID.test(oid)) return oid;
-  }
-  return undefined;
+  return loose ? dec.decode(loose).trim() : undefined;
 }
 
+/** An atomic push met a ref it can't store: its transaction rolls back. */
+class AtomicRefused extends Error {}
+
 function writeRef(fs: SqlFs, ref: string, oid: string | null) {
-  if (oid) return fs.writeSync(`${GITDIR}/${ref}`, `${oid}\n`);
-  fs.deleteSync(`${GITDIR}/${ref}`);
-  const packed = fs.readSync(`${GITDIR}/packed-refs`);
-  if (packed) {
-    const lines = dec.decode(packed).split("\n");
-    // A ref's packed line, and the peeled ^ line under an annotated tag.
-    const kept = lines.filter((l, i) => l.split(" ")[1] !== ref && !(l.startsWith("^") && lines[i - 1]?.split(" ")[1] === ref));
-    fs.writeSync(`${GITDIR}/packed-refs`, kept.join("\n"));
-  }
+  if (oid) fs.writeSync(`${GITDIR}/${ref}`, `${oid}\n`);
+  else fs.deleteSync(`${GITDIR}/${ref}`);
 }
 
 /** POST git-receive-pack: the commands, the pack (stored as it came), and the report. */
@@ -472,7 +464,7 @@ export async function receivePack(s: Server, body: PushBody): Promise<Response> 
     body.drop();
     return refusePush(body.commands, e instanceof Error ? e.message : String(e), "bad request");
   }
-  const { commands, caps } = parsed;
+  const { commands, caps, shallow } = parsed;
   const results = new Map<string, string>();
   let unpack = "ok";
   if (commands.some((c) => c.new !== ZERO_OID)) {
@@ -482,10 +474,22 @@ export async function receivePack(s: Server, body: PushBody): Promise<Response> 
       unpack = e instanceof Error ? e.message.replace(/\n/g, " ").slice(0, 200) : "unpack failed";
     }
   } else body.drop();
+  // A shallow sender's history stops at these commits; one whose parents this repository lacks would publish a history
+  // no clone can get whole (stock git refuses it the same way).
+  let cutShort = false;
+  if (unpack === "ok") {
+    for (const oid of shallow) {
+      const c = await s.repo.readCommit(oid).catch(() => undefined);
+      if (!c) continue;
+      for (const p of c.commit.parent) if (!(await s.repo.typeOf(p))) cutShort = true;
+      if (cutShort) break;
+    }
+  }
   const defaultRef = `refs/heads/${await s.repo.defaultBranch()}`;
   // What each update needs that only the object store can say, before the transaction (which can't wait).
   for (const c of commands) {
     if (unpack !== "ok") results.set(c.ref, "unpacker error");
+    else if (cutShort && c.new !== ZERO_OID) results.set(c.ref, "shallow update not allowed: push from a complete clone (git fetch --unshallow)");
     else if (!validRef(c.ref)) results.set(c.ref, "funny refname");
     else if (c.new !== ZERO_OID) {
       const type = await s.repo.typeOf(c.new);
@@ -496,22 +500,38 @@ export async function receivePack(s: Server, body: PushBody): Promise<Response> 
     }
   }
   const atomic = caps.includes("atomic");
-  s.transaction(() => {
-    // Compare and swap: each ref must still be what the client saw.
-    for (const c of commands) {
-      if (results.has(c.ref)) continue;
-      if ((readRef(s.fs, c.ref) ?? ZERO_OID) !== c.old) results.set(c.ref, "stale info: the ref moved since you fetched");
-    }
-    if (atomic && commands.some((c) => results.has(c.ref))) {
-      for (const c of commands) if (!results.has(c.ref)) results.set(c.ref, "atomic push failed");
-      return;
-    }
-    for (const c of commands) {
-      if (results.has(c.ref)) continue;
-      writeRef(s.fs, c.ref, c.new === ZERO_OID ? null : c.new);
-      results.set(c.ref, "ok");
-    }
-  });
+  try {
+    s.transaction(() => {
+      // Compare and swap: each ref must still be what the client saw.
+      for (const c of commands) {
+        if (results.has(c.ref)) continue;
+        if ((readRef(s.fs, c.ref) ?? ZERO_OID) !== c.old) results.set(c.ref, "stale info: the ref moved since you fetched");
+      }
+      if (atomic && commands.some((c) => results.has(c.ref))) {
+        for (const c of commands) if (!results.has(c.ref)) results.set(c.ref, "atomic push failed");
+        return;
+      }
+      // Deletes first, then the rest: each new ref is checked, as it's written, against the whole set of refs as this
+      // push leaves it (the store refuses one above or below another: refs.ts). An atomic push that meets one keeps
+      // none of its writes.
+      for (const c of [...commands].sort((x, y) => Number(y.new === ZERO_OID) - Number(x.new === ZERO_OID))) {
+        if (results.has(c.ref)) continue;
+        try {
+          writeRef(s.fs, c.ref, c.new === ZERO_OID ? null : c.new);
+        } catch (e) {
+          if (!(e instanceof RefClash) && !(e instanceof StoreFull)) throw e;
+          results.set(c.ref, e instanceof TooManyRefs ? `this repository holds ${REFS_MAX} branches and tags at most` : e instanceof StoreFull ? "the repository is full" : "conflicts with a ref above or below it");
+          if (atomic) throw new AtomicRefused();
+          continue;
+        }
+        results.set(c.ref, "ok");
+      }
+    });
+  } catch (e) {
+    if (!(e instanceof AtomicRefused)) throw e;
+    // Rolled back: every write this push made is gone.
+    for (const c of commands) if (results.get(c.ref) === "ok" || !results.has(c.ref)) results.set(c.ref, "atomic push failed");
+  }
   await keepHeadBorn(s);
   // What the refs reach brought up to date in this push's turn, charged to it: its new commits walked down to the set,
   // or (a ref deleted or moved back) the set found again. Cut short, the next question goes on with it in a turn.

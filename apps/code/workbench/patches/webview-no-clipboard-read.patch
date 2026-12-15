@@ -1,0 +1,16 @@
+diff --git a/src/vs/workbench/contrib/webview/browser/webviewElement.ts b/src/vs/workbench/contrib/webview/browser/webviewElement.ts
+index 33d673b3..c612cb00 100644
+--- a/src/vs/workbench/contrib/webview/browser/webviewElement.ts
++++ b/src/vs/workbench/contrib/webview/browser/webviewElement.ts
+@@ -439,8 +439,10 @@ export class WebviewElement extends Disposable implements IWebviewElement, Webvi
+ 		if (supportedFeatures?.includes('local-network-access')) {
+ 			allowRules.push('local-network-access');
+ 		}
++		// Writing only: an embedder's clipboard-read permission (asked for the workbench's origin) would otherwise reach
++		// every extension's webview. Pasting into a webview with the keyboard needs neither.
+ 		if (!isFirefox) {
+-			allowRules.push('clipboard-read', 'clipboard-write');
++			allowRules.push('clipboard-write');
+ 		}
+ 		element.setAttribute('allow', allowRules.join('; '));
+ 

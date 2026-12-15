@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "appos-ui": "workspace:*",
-    "lucide-react": "^1.61.0",
-    "tw-shimmer": "^0.4.14"
+    "lucide-react": "^1.89.0",
+    "tw-shimmer": "^0.4.15"
   }
 }

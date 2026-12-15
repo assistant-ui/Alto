@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/settled.ts at 78fa00dd358778dc316576500eb86c4738432211: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/settled.ts at 35f75cbadf40104921cd634b677c10c83e3beeff: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * Whether an open step's reason already went away, read before a task moves to another board (AUI-118: a review ask on
  * a PR closed 12 hours before was carried over, and read as new there). Only a step that is about one PR: a pr step, or
@@ -12,7 +12,7 @@ import type { Step } from "./protocol.ts";
 
 export type PrState = "open" | "merged" | "closed";
 /** A PR's state by its `owner/repo#n`, or undefined when it can't be read. */
-export type PrReader = (ref: string) => Promise<PrState | undefined>;
+type PrReader = (ref: string) => Promise<PrState | undefined>;
 
 const URL_REF = /github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/g;
 const SHORT_REF = /(?<![\w./-])([\w.-]+)\/([\w.-]+)#(\d+)\b/g;
@@ -30,7 +30,7 @@ export function prOf(s: Step): string | undefined {
 }
 
 /** `gh api` for the PR's state; undefined on any failure (no gh, not signed in, no access, a timeout). */
-export const ghPrState: PrReader = (ref) =>
+const ghPrState: PrReader = (ref) =>
   new Promise((resolve) => {
     const m = /^([\w.-]+)\/([\w.-]+)#(\d+)$/.exec(ref);
     if (!m) return resolve(undefined);

@@ -6,6 +6,7 @@
     "moduleResolution": "bundler",
     "jsx": "react-jsx",
     "strict": true,
+    "noUnusedLocals": true,
     "noEmit": true,
     "skipLibCheck": true,
     "isolatedModules": true,
@@ -13,23 +14,18 @@
     "types": ["vite/client", "node"]
   },
   "include": [
-    "src",
-    "sandbox",
-    "dashboard",
-    "cloud",
-    "host",
+    "workers",
+    "packages/host-kit",
     "packages/*/src",
-    "examples/*/src",
-    "examples/*/backend",
-    "examples/*/vite.config.ts",
     "apps/*/src",
+    "apps/*/extensions",
     "apps/*/backend",
     "apps/*/vite.config.ts",
-    "scripts",
-    "tests",
-    "vite.config.ts",
-    "vitest.config.ts",
-    "playwright.config.ts"
+    "apps/codestorage/bench",
+    "apps/code/workbench",
+    "apps/code/linux",
+    "apps/code/extensions/runner/assets.mts",
+    "scripts"
   ],
   "exclude": ["apps/riff", "packages/appos-cli"]
 }

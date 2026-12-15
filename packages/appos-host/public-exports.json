@@ -16,15 +16,38 @@
       "EmbedError",
       "EmbedOptions",
       "EmbeddedApp",
+      "KeepSaltOptions",
+      "KeysCheck",
       "LiveOptions",
       "PermissionRequest",
       "PermissionState",
       "Permissions",
+      "RemoteSrc",
       "Services",
       "SpendLimit",
       "SpendStore",
+      "StageOptions",
+      "Trust",
+      "TrustStore",
+      "VerifiedIdentity",
       "aiGateway",
+      "checkKeys",
       "embedApp",
+      "keepSalt",
+      "loadBundle",
+      "stageApp"
+    ],
+    "./loader": [
+      "AppSource",
+      "BundleUrl",
+      "EmbedError",
+      "EmbeddedApp",
+      "LoadOptions",
+      "LoadedApp",
+      "LoadedBundle",
+      "RemoteSrc",
+      "TrustStore",
+      "loadApp",
       "loadBundle"
     ],
     "./react": [
@@ -40,19 +63,6 @@
       "aiErrorResponse",
       "aiResponse",
       "readErrorReports"
-    ],
-    "./pack": [
-      "PackOptions",
-      "PackResult",
-      "pack"
-    ],
-    "./next": [
-      "default",
-      "writeApp"
-    ],
-    "./vite": [
-      "AppOSPluginOptions",
-      "appos"
     ]
   },
   "pending": {}

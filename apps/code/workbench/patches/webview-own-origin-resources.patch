@@ -1,0 +1,82 @@
+diff --git a/src/vs/workbench/contrib/webview/browser/resourceLoading.ts b/src/vs/workbench/contrib/webview/browser/resourceLoading.ts
+index 98916a74..25f7f3aa 100644
+--- a/src/vs/workbench/contrib/webview/browser/resourceLoading.ts
++++ b/src/vs/workbench/contrib/webview/browser/resourceLoading.ts
+@@ -3,7 +3,8 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
+-import { VSBufferReadableStream } from '../../../../base/common/buffer.js';
++import { mainWindow } from '../../../../base/browser/window.js';
++import { bufferToStream, VSBuffer, VSBufferReadableStream } from '../../../../base/common/buffer.js';
+ import { CancellationToken } from '../../../../base/common/cancellation.js';
+ import { isUNC } from '../../../../base/common/extpath.js';
+ import { Schemas } from '../../../../base/common/network.js';
+@@ -75,6 +76,10 @@ export async function loadLocalResource(
+ 		return WebviewResourceResponse.AccessDenied;
+ 	}
+ 
++	if (resourceToLoad.scheme === Schemas.http || resourceToLoad.scheme === Schemas.https) {
++		return fetchOwnResource(resourceToLoad, options, logService);
++	}
++
+ 	const containment = await checkResolvedContainment(request, fileService, uriIdentityService, options.remoteOS);
+ 	if (containment === Containment.NotFound) {
+ 		logService.trace(`Webview.loadLocalResource - not found. requestUri=${requestUri}, resourceToLoad=${resourceToLoad}`);
+@@ -118,6 +123,37 @@ export async function loadLocalResource(
+ 	}
+ }
+ 
++/**
++ * A file on the workbench's own origin (asWebviewUri sends only those here), fetched by the workbench, whose page may
++ * have it (an embedder's service worker) where no server does. Plain files: no links to resolve.
++ */
++async function fetchOwnResource(
++	resource: URI,
++	options: { ifNoneMatch: string | undefined; range?: { readonly start: number; readonly end?: number } },
++	logService: ILogService,
++): Promise<WebviewResourceResponse.StreamResponse> {
++	if (`${resource.scheme}://${resource.authority}` !== mainWindow.origin) {
++		return WebviewResourceResponse.AccessDenied;
++	}
++	const mime = getWebviewContentMimeType(resource);
++	try {
++		const response = await fetch(resource.toString(true), { headers: options.ifNoneMatch ? { 'If-None-Match': options.ifNoneMatch } : {} });
++		if (response.status === 304) {
++			return new WebviewResourceResponse.NotModified(mime, undefined);
++		}
++		if (!response.ok) {
++			return WebviewResourceResponse.Failed;
++		}
++		const data = VSBuffer.wrap(new Uint8Array(await response.arrayBuffer()));
++		const range = options.range;
++		const body = range ? data.slice(range.start, range.end === undefined ? undefined : range.end + 1) : data;
++		return new WebviewResourceResponse.StreamSuccess(bufferToStream(body), response.headers.get('etag') ?? undefined, undefined, mime, data.byteLength);
++	} catch (err) {
++		logService.error(`Webview.loadLocalResource - Error fetching. resource=${resource}`, err);
++		return WebviewResourceResponse.Failed;
++	}
++}
++
+ /** Used only by tests; returns a resource when its lexical and resolved paths are contained in an allowed root. */
+ export async function getResourceToLoad(
+ 	requestUri: URI,
+diff --git a/src/vs/workbench/contrib/webview/common/webview.ts b/src/vs/workbench/contrib/webview/common/webview.ts
+index 6740d6b6..b04a05f3 100644
+--- a/src/vs/workbench/contrib/webview/common/webview.ts
++++ b/src/vs/workbench/contrib/webview/common/webview.ts
+@@ -47,7 +47,13 @@ export const webviewGenericCspSource = `'self' https://*.${webviewResourceBaseHo
+  */
+ export function asWebviewUri(resource: URI, remoteInfo?: WebviewRemoteInfo): URI {
+ 	if (resource.scheme === Schemas.http || resource.scheme === Schemas.https) {
+-		return resource;
++		// Files on the workbench's own origin (an embedder's built-in extensions) load through the workbench like local
++		// ones (resourceLoading.ts): the webview's origin can't fetch them when only the page's service worker has them.
++		// That origin is where the workbench's files come from, also in an extension host on an origin of its own.
++		const workbenchOrigin = globalThis._VSCODE_FILE_ROOT ? new URL(globalThis._VSCODE_FILE_ROOT).origin : (globalThis as { origin?: string }).origin;
++		if (`${resource.scheme}://${resource.authority}` !== workbenchOrigin) {
++			return resource;
++		}
+ 	}
+ 
+ 	if (remoteInfo && remoteInfo.authority && remoteInfo.isRemote && resource.scheme === Schemas.file) {

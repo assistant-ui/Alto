@@ -1,11 +1,12 @@
-// Files (01-spec/01-app-files.md, "The Files app"): the user's hosts, then a host's folders and files, as a
+// Files (appos-examples/gallery/docs/01-spec/01-app-files.md, "The Files app"): the user's hosts, then a host's folders and files, as a
 // file manager shows them. Double-click a host to open it, a folder to go in, a file to open it in its app.
 // The owner renames, moves, shares and deletes a file; Delete moves it to its host's Trash where it has one.
 // It reads only what appos.files.*() gives, which the shell gives this app alone, and never a file's data.
 // Drawn with appos-ui, as nomOS and the Board are.
 import "./styles.css";
-import { appos, CloudError, type FileIndex, type IndexedFile, type IndexedFolder, type TrashedFile } from "appos-client";
+import { appos, CloudError, type FileIndex, type IndexedFile, type IndexedFolder, type TrashedFile } from "@assistant-ui/appos";
 import {
+  copyText,
   Button,
   cn,
   Dialog,
@@ -29,7 +30,8 @@ import { ArrowUpDown, Cloud, Ellipsis, FilePlus, Folder, FolderPlus, LayoutGrid,
 import { useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { daysLeft, fileMeta, formatSize, hostMeta, hostTiles, itemsIn, moveTargets, ownsFile, pathTo, where, ago, type SortBy } from "./group";
+import { daysLeft, fileMeta, formatSize, hostMeta, hostTiles, itemsIn, moveTargets, ownsFile, pathTo, where, type SortBy } from "./group";
+import { ago } from "appos-ui/ago";
 
 type View = { level: "hosts" } | { level: "host"; host: string; folder: string } | { level: "trash"; host: string };
 type Item = { label: string; run: () => void; danger?: boolean };
@@ -139,34 +141,52 @@ function openFile(f: IndexedFile) {
 
 async function renameFile(f: IndexedFile) {
   const name = await askName(`Rename ${f.title}`, f.title, "Rename");
-  if (name && name !== f.title) await run(() => appos.files.rename(f.key, name), `Couldn't rename ${f.title}`);
+  if (name && name !== f.title) await run(() => appos.files.rename(f.key, name, { from: f.title }), `Couldn't rename ${f.title}`);
 }
 
 async function moveFile(f: IndexedFile) {
   const to = await moveDialog(f.host, f.title);
-  if (to !== null && to !== (f.folder ?? "")) await run(() => appos.files.move(f.key, to), `Couldn't move ${f.title}`);
+  if (to !== null && to !== (f.folder ?? "")) await run(() => appos.files.move(f.key, to, { from: f.title }), `Couldn't move ${f.title}`);
 }
 
-async function deleteFile(f: IndexedFile) {
+type DeleteKind = "trash" | "delete" | "remove";
+/** What Delete does to a file, as the shell decides it: someone else's, or one whose app isn't here, leaves this view only. */
+const deleteKind = (f: IndexedFile): DeleteKind => (f.install || (f.role && f.role !== "owner") ? "remove" : hostOf(f.host)?.trash ? "trash" : "delete");
+
+/**
+ * Deletes a file as the menu said (`kind`). The shell refuses ("changed") when that's no longer what it would do,
+ * say its app was installed in another tab meanwhile: then it asks again, saying what Delete does now.
+ */
+async function deleteFile(f: IndexedFile, kind = deleteKind(f), changed = false) {
   const host = hostOf(f.host);
-  const mine = f.role === "owner" || (!f.role && f.host === "device");
-  if (!mine && f.role) {
-    // Someone else's: it leaves this view, and stays theirs.
-    return run(() => appos.files.delete(f.key), `Couldn't remove ${f.title}`);
+  const ok =
+    kind === "remove"
+      ? !changed || (await confirmIt(`Remove ${f.title} from Files?`, `It leaves Files on this device and stays on ${host?.label ?? f.hostLabel}.`, "Remove"))
+      : kind === "trash"
+        ? await confirmIt(`Move ${f.title} to Trash?`, `It's deleted for good after 30 days. Until then it's in Trash on ${host?.label ?? f.hostLabel}, and nobody can open it.`, "Move to Trash")
+        : await confirmIt(`Delete ${f.title}?`, f.host === "device" ? "Its data on this device is deleted. This can't be undone." : `It's deleted from ${host?.label ?? f.hostLabel} for everyone who has access. This can't be undone.`, "Delete");
+  if (!ok) return;
+  try {
+    await appos.files.delete(f.key, { expect: kind, at: f.at, from: f.title });
+    say("");
+  } catch (e) {
+    // What Delete does changed: ask again. A name that changed (renamed elsewhere) is said, and the list read again.
+    if (e instanceof CloudError && e.code === "changed" && e.details?.kind) return deleteFile(f, e.details.kind as DeleteKind, true);
+    say(`Couldn't ${kind === "remove" ? "remove" : "delete"} ${f.title}: ${why(e)}`);
   }
-  const ok = host?.trash
-    ? await confirmIt(`Move ${f.title} to Trash?`, `It's deleted for good after 30 days. Until then it's in Trash on ${host.label}, and nobody can open it.`, "Move to Trash")
-    : await confirmIt(`Delete ${f.title}?`, f.host === "device" ? "Its data on this device is deleted. This can't be undone." : `It's deleted from ${host?.label ?? f.hostLabel} for everyone who has access. This can't be undone.`, "Delete");
-  if (ok) await run(() => appos.files.delete(f.key), `Couldn't delete ${f.title}`);
+  await load();
 }
 
 /** Copies a file's address; it opens for whoever the file is shared with. Where the clipboard is refused, it shows it. */
-async function copyLink(f: IndexedFile) {
+async function copyLink(listed: IndexedFile) {
+  // Its address now: the list may have changed under an open menu (a folder renamed).
+  const f = index?.files.find((x) => x.key === listed.key);
+  if (!f?.url) return say(`${listed.title} has no link now.`);
   try {
-    await navigator.clipboard.writeText(f.url!);
+    await copyText(f.url);
     say(`Link to ${f.title} copied. It opens for people the file is shared with.`);
   } catch {
-    say(f.url!);
+    say(f.url);
   }
 }
 
@@ -181,7 +201,7 @@ function fileItems(f: IndexedFile): Item[] {
     ...(f.url ? [{ label: "Copy link", run: () => void copyLink(f) }] : []),
     ...(f.openWeb ? [{ label: "Close to the web", run: () => void run(() => appos.files.closeOpenWeb(f.key), `Couldn't close ${f.title}`) }] : []),
     {
-      label: f.role && f.role !== "owner" ? "Remove from Files" : hostOf(f.host)?.trash && !f.install ? "Move to Trash" : f.install ? "Remove from Files" : "Delete…",
+      label: { remove: "Remove from Files", trash: "Move to Trash", delete: "Delete…" }[deleteKind(f)],
       danger: true,
       run: () => void deleteFile(f),
     },
@@ -215,9 +235,11 @@ async function newFolder(host: string, parent: string) {
 }
 
 async function emptyTrash() {
-  const n = trash.length;
+  // Only what the person was shown goes.
+  const shown = trash;
+  const n = shown.length;
   if (!(await confirmIt("Empty Trash?", `${n} ${n === 1 ? "file is" : "files are"} deleted for good, for everyone who had access. This can't be undone.`, "Empty Trash"))) return;
-  await run(() => appos.files.emptyTrash(), "Couldn't empty Trash");
+  await run(() => appos.files.emptyTrash(shown), "Couldn't empty Trash");
   await loadTrash();
 }
 
@@ -665,7 +687,8 @@ function AskDialog({ a }: { a: NonNullable<typeof shown.asking> | undefined }) {
             }}
           >
             <DialogHeader>
-              <DialogTitle>{a.title}</DialogTitle>
+              {/* A long name without spaces wraps, so the buttons stay in the dialog. */}
+              <DialogTitle className="[overflow-wrap:anywhere]">{a.title}</DialogTitle>
               {a.text && <DialogDescription>{a.text}</DialogDescription>}
             </DialogHeader>
             {a.name !== undefined && <Input name="value" onFocus={(e) => e.currentTarget.select()} defaultValue={a.name} aria-label="Name" maxLength={120} required autoComplete="off" className="h-control-lg" />}
@@ -766,9 +789,7 @@ async function load() {
   while (loading) await loading;
   loading = (async () => {
     try {
-      const all = await appos.files.all();
-      // A shell from before folders lists none.
-      index = { ...all, folders: all.folders ?? [] };
+      index = await appos.files.all();
       if (status === "Loading…") status = "";
     } catch (e) {
       index = undefined;
@@ -780,10 +801,19 @@ async function load() {
   loading = undefined;
 }
 
+/** Trash reads started: only the newest one's answer shows (an older one may answer after a restore). */
+let trashReads = 0;
 async function loadTrash() {
+  const n = ++trashReads;
   try {
-    trash = await appos.files.trash();
+    const listed = await appos.files.trash();
+    if (n !== trashReads) return;
+    trash = listed;
+    // What is in Trash isn't in its folder any more, though the list was read before.
+    const gone = new Set(trash.map((t) => t.key));
+    if (index) index = { ...index, files: index.files.filter((f) => !gone.has(f.key)) };
   } catch (e) {
+    if (n !== trashReads) return;
     trash = [];
     status = `Couldn't read Trash: ${why(e)}`;
   }

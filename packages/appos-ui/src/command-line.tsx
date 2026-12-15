@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button } from "./button";
 import { cn } from "./cn";
+import { copyText } from "./clipboard";
 
 /**
  * A shell line for the person to paste into a terminal (an app's CLI: appos.cliLine), with Copy. The whole line selects
@@ -9,7 +10,7 @@ import { cn } from "./cn";
 function CommandLine({ line, className }: { line: string; className?: string }) {
   const [copied, setCopied] = useState<"yes" | "no">();
   const copy = () =>
-    navigator.clipboard.writeText(line).then(
+    copyText(line).then(
       () => setCopied("yes"),
       () => setCopied("no"),
     );

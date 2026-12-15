@@ -8,7 +8,18 @@ import { appos, backend, LiveWorker, type LiveFile, type Selection } from "../pa
 export * from "../packages/appos-client/src/index.ts";
 export { default } from "../packages/appos-client/src/index.ts";
 
-const file: LiveFile = { id: "stub", kind: "cloud", primary: true, actor: "stub" };
+/**
+ * Whether the app has a LiveWorker (app-stub.mjs defines it): its file is then the stub's LiveWorker, else a local one.
+ * ?local=<id> opens a local file of that id instead (a file kept on the device, as CodeStorage's v1 ones), and New
+ * (appos.newLiveFile()) then opens the stub's LiveWorker as the new file.
+ */
+declare const __APPOS_STUB_ACTOR__: boolean;
+const localId = new URLSearchParams(location.search).get("local");
+const file: LiveFile = localId
+  ? { id: localId, kind: "local", primary: true }
+  : __APPOS_STUB_ACTOR__
+    ? { id: "stub", kind: "cloud", primary: true, actor: "stub" }
+    : { id: "stub", kind: "local", primary: true };
 const stub = { embeds: [] as { app: string; path: string }[], selection: null as Selection | null };
 Object.assign(window, { apposStub: stub });
 
@@ -17,9 +28,15 @@ backend.fetch = async (path, init) => {
   return fetch(`/__appos${path}`, init);
 };
 appos.liveFile = async () => file;
-appos.files.open = (async () => ({ ids: [file.actor!] })) as typeof appos.files.open;
-appos.liveWorkers.open = async (id) => new LiveWorker(id);
+appos.files.open = (async () => ({ ids: [file.actor ?? file.id] })) as typeof appos.files.open;
+// The stub's LiveWorker takes the page's requests as its owner (app-stub.mjs), so the page holds that role, as open() says.
+appos.liveWorkers.open = async (id) => Object.assign(new LiveWorker(id), { roles: ["owner" as const] });
 appos.markSpace = async () => 0;
+if (localId && __APPOS_STUB_ACTOR__)
+  appos.newLiveFile = async () => {
+    location.search = "";
+    return { id: "stub", kind: "cloud" };
+  };
 
 const { embed, setSelection } = appos;
 appos.embed = (slot, app, path) => {

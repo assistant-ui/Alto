@@ -29,12 +29,12 @@ import allowStart from "./allow-start.mjs?raw";
 import craftSh from "./craft.sh?raw";
 import imagesScript from "./images.mjs?raw";
 import pkg from "./package.json" with { type: "json" };
-import { IMAGE, RUNS, Refused, cut, ensureImage, output, readBuilt, redactor, say, script, sendFiles, signApp, sleep, withFirewall, type Bakeoff, type Built, type Sent } from "./runner.ts";
+import { CLAUDE_ENV, FLUSH_MS, IMAGE, Refused, SANDBOX, containerName, cut, ensureImage, output, readBuilt, redactor, runDir, say, script, sendFiles, signApp, sleep, withFirewall, type Bakeoff, type Built, type Sent } from "./runner.ts";
 
 /** How often the runner looks at Craft Anything. */
-export const POLL_MS = 3_000;
+const POLL_MS = 3_000;
 /** How long a craft run may take before it's stopped. */
-export const TIMEOUT_MS = 60 * 60_000;
+const TIMEOUT_MS = 60 * 60_000;
 /** How long one call to Craft Anything may take: rebuild_start waits for its approval and makes the project. */
 const CALL_MS = 5 * 60_000;
 /**
@@ -42,13 +42,11 @@ const CALL_MS = 5 * 60_000;
  * copy over them, and on a Mac's bind mount a read can land in between and find no project; the next look finds it.
  */
 const MISSED_LOOKS = 5;
-/** How often the output goes to the file. */
-const FLUSH_MS = 2_000;
 /** How much of a program's printed line (Craft Anything's `out`) the output keeps. */
 const OUT_MAX = 500;
 
 /** rebuild_status's answer, as far as the runner reads it. */
-export interface Status {
+interface Status {
   status: string;
   status_label: string;
   note?: string | null;
@@ -65,7 +63,7 @@ interface Request {
   allow_text?: boolean;
 }
 /** project_show's answer, as far as the runner reads it. */
-export interface Shown {
+interface Shown {
   name?: string;
   status: string;
   status_label: string;
@@ -84,7 +82,7 @@ const LINE = /^\d\d:\d\d:\d\d (\S+) +(.*)$/;
  * Craft Anything's activity, a batch of lines at a time, as the run's output: a step it starts is a tool call (start),
  * its end a result with the same call (done, or FAIL with error), what the builder said is text, and the rest notes.
  */
-export function activityParser(): (lines: readonly string[]) => Sent[] {
+function activityParser(): (lines: readonly string[]) => Sent[] {
   const open: { text: string; call: string }[] = [];
   let calls = 0;
   return (lines) =>
@@ -98,9 +96,10 @@ export function activityParser(): (lines: readonly string[]) => Sent[] {
         return [{ kind: "tool", text, call }];
       }
       if (verb === "done" || verb === "FAIL") {
-        // Its end names the step again ("web site open (31 s)", "Writing index.html: ok"): the newest that it starts with.
-        let i = open.length - 1;
-        while (i >= 0 && !text.startsWith(open[i]!.text)) i--;
+        // Its end names the step again ("web site open (31 s)", "Writing index.html: ok"): the longest that it starts
+        // with (style.css.map's end starts with style.css too), the newest of the same name.
+        let i = -1;
+        for (const [j, o] of open.entries()) if (text.startsWith(o.text) && (i < 0 || o.text.length >= open[i]!.text.length)) i = j;
         if (i < 0) return [{ kind: "note", text: verb === "FAIL" ? `Failed: ${text}` : text }];
         const { call } = open.splice(i, 1)[0]!;
         return [{ kind: "result", text, call, ...(verb === "FAIL" && { error: true as const }) }];
@@ -113,7 +112,7 @@ export function activityParser(): (lines: readonly string[]) => Sent[] {
 }
 
 /** A check picture's name on the run, from its path in the project (checks/round-1/screenshot-1440.png). */
-export const imageName = (path: string): string | undefined => {
+const imageName = (path: string): string | undefined => {
   const name = path.replace(/^checks\//, "").replaceAll("/", "-");
   return IMAGE_NAME.test(name) ? name : undefined;
 };
@@ -128,7 +127,7 @@ const STATUS_STEP: Record<string, Step> = { inspecting: "study", building: "buil
  * sent so far. The step is its status's (rebuild_status, read after project_show, is the newer), or while it waits or
  * has stopped, the last its conversation reached.
  */
-export function reportOf(status: Status, shown: Shown, images: ReadonlyMap<string, string>): Report {
+function reportOf(status: Status, shown: Shown, images: ReadonlyMap<string, string>): Report {
   let step: Step | undefined = STATUS_STEP[status.status];
   for (const item of step ? [] : shown.conversation.items) {
     const said = (item as { Step?: { step?: unknown } } | null)?.Step?.step;
@@ -165,7 +164,7 @@ export function reportOf(status: Status, shown: Shown, images: ReadonlyMap<strin
  * Whether Craft Anything is done: undefined while it runs (or waits on a card), done once it's Ready and stopped, and
  * failed with why once it stopped otherwise (its last error in the conversation, or its note).
  */
-export function outcome(status: Status, shown: Shown): { failed?: string } | undefined {
+function outcome(status: Status, shown: Shown): { failed?: string } | undefined {
   if (status.running) return undefined;
   if (status.status === "ready") return {};
   let error: string | undefined;
@@ -194,36 +193,28 @@ export interface Sandbox {
 
 /**
  * The sandbox on this machine: Craft Anything in a container of the run's own (the image's craft-anything-cli), with
- * `env` (Claude Code's token) in its environment.
+ * `secrets` (Claude Code's token, which CLAUDE_ENV passes in) in docker's environment.
  */
-export function dockerSandbox(run: Run, dir: string, env: Record<string, string>): Sandbox {
+function dockerSandbox(run: Run, dir: string, secrets: Record<string, string>): Sandbox {
   ensureImage();
-  const name = `bakeoff-${run.id}-${process.pid}`;
+  const name = containerName(run);
   const app = join(dir, "project", "app");
-  const traceDir = `${dir}-trace`;
-  mkdirSync(traceDir, { recursive: true });
   return {
     server: {
       command: "docker",
       args: [
-        "run", "--rm", "-i", "--init", "--name", name,
-        "--cap-add", "NET_ADMIN", "--sysctl", "net.ipv6.conf.all.disable_ipv6=1",
-        "--memory", "8g", "--cpus", "4", "--pids-limit", "4096", "--shm-size", "1g",
-        "-v", `${dir}:/work`, "-w", "/work",
-        ...Object.keys(env).flatMap((name) => ["-e", name]), "-e", "ENABLE_CLAUDEAI_MCP_SERVERS=false", "-e", "DISABLE_AUTOUPDATER=1",
+        "run", "--rm", "-i", "--init", "--name", name, ...SANDBOX, "--shm-size", "1g",
+        "-v", `${dir}:/work`, "-w", "/work", ...CLAUDE_ENV,
         IMAGE, "bash", "-c", withFirewall(craftSh), "craft", run.craft!.mode,
       ],
-      env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", ...env },
+      env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", ...secrets },
       stderr: "pipe",
     },
     work: "/work",
     run: (source, args) => script([source, JSON.stringify(args)], "", ["-v", `${dir}:/work`]),
-    built: () => readBuilt(app, traceDir, {}, {}, true, true),
+    built: () => readBuilt(app, undefined, {}, {}, true, true),
     sign: (file, id, appName, redact) => signApp(file, id, app, [JSON.stringify({ craft: appName })], redact),
-    stop: () => {
-      spawn("docker", ["rm", "-f", name], { stdio: "ignore" });
-      rmSync(traceDir, { recursive: true, force: true });
-    },
+    stop: () => void spawn("docker", ["rm", "-f", name], { stdio: "ignore" }),
   };
 }
 
@@ -237,12 +228,11 @@ async function sendImage(file: Pick<Bakeoff, "call">, id: number, name: string, 
 }
 
 /**
- * How a craft run runs: its sandbox (by the run's folder), how often the runner looks, how long it may take, and how
- * many of the builder's tokens it may use (no limit unless given).
+ * How a craft run runs: its sandbox (by the run's folder), how long it may take, and how many of the builder's tokens
+ * it may use (no limit unless given).
  */
-export interface CraftOptions {
+interface CraftOptions {
   open?: (dir: string) => Sandbox;
-  pollMs?: number;
   timeoutMs?: number;
   tokens?: number;
 }
@@ -251,10 +241,10 @@ export interface CraftOptions {
  * Runs one claimed craft run to its end, reporting as it goes. `secrets` are what Claude Code gets to reach Claude
  * (CLAUDE_CODE_OAUTH_TOKEN here, an API key in appOS Cloud), each redacted wherever it would show.
  */
-export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, secrets: Record<string, string>, { open = (dir) => dockerSandbox(run, dir, secrets), pollMs = POLL_MS, timeoutMs = TIMEOUT_MS, tokens = Infinity }: CraftOptions = {}): Promise<void> {
+export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, secrets: Record<string, string>, { open = (dir) => dockerSandbox(run, dir, secrets), timeoutMs = TIMEOUT_MS, tokens = Infinity }: CraftOptions = {}): Promise<void> {
   const craft = run.craft!;
   const redact = redactor(secrets);
-  const dir = join(RUNS, `run-${run.id}-${run.started ?? Date.now()}`);
+  const dir = runDir(run);
   mkdirSync(dir, { recursive: true });
   const { pending, flush } = output(file, run.id, redact);
   const ticker = setInterval(() => void flush(), FLUSH_MS);
@@ -289,7 +279,10 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, secrets: R
     let seen = 0;
     let missed = 0;
     let shown: Shown | undefined;
-    for (;; await sleep(pollMs)) {
+    /** Answers that didn't reach Craft Anything yet, and the cards whose answers did (the file hands the rest again). */
+    let retry: (Answer & { id: string })[] = [];
+    const delivered = new Set<string>();
+    for (;; await sleep(POLL_MS)) {
       let status: Status;
       let activity: { lines: string[]; total_lines_read: number };
       try {
@@ -299,7 +292,7 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, secrets: R
         missed = 0;
       } catch (e) {
         if (++missed >= MISSED_LOOKS) throw e;
-        say(`Run ${run.id}: a look at Craft Anything failed, again in ${pollMs} ms: ${e instanceof Error ? e.message : String(e)}`);
+        say(`Run ${run.id}: a look at Craft Anything failed, again in ${POLL_MS} ms: ${e instanceof Error ? e.message : String(e)}`);
         continue;
       }
       if (activity.total_lines_read < seen) seen = 0;
@@ -333,13 +326,21 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, secrets: R
       // Every word of it is the builder's or the target's, which could repeat a secret: redacted, as the output is,
       // before reportOf cuts any of it.
       const clean = <T>(value: T) => JSON.parse(redact(JSON.stringify(value))) as T;
-      const { answers } = await file.call<{ answers: (Answer & { id: string })[] }>("progress", { id: run.id, ...reportOf(clean(status), clean(shown), images) });
-      for (const answer of answers) {
+      const { answers } = await file.call<{ answers: (Answer & { id: string })[] }>("progress", { id: run.id, ...reportOf(clean(status), clean(shown), images), delivered: [...delivered].slice(-CRAFT_LIMITS.cards) });
+      // The file counts an answer sent once it hands it over, so one that fails is kept here and tried again at each
+      // look while Craft Anything still waits on its question.
+      const waiting = new Set(shown.questions.map((q) => q.id));
+      const tried = new Set(retry.map((a) => a.id));
+      const sending = [...retry.filter((a) => !answers.some((b) => b.id === a.id)), ...answers].filter((a) => waiting.has(a.id) && !delivered.has(a.id));
+      retry = [];
+      for (const answer of sending) {
         try {
           const { shown: said } = await call<{ shown: string }>("project_inbox_answer", { project, ...answer });
           pending.push({ kind: "note", text: `Answered: ${said}` });
+          delivered.add(answer.id);
         } catch (e) {
-          pending.push({ kind: "note", text: `Your answer didn't reach Craft Anything: ${e instanceof Error ? e.message : String(e)}` });
+          retry.push(answer);
+          if (!tried.has(answer.id)) pending.push({ kind: "note", text: `Your answer didn't reach Craft Anything, trying again: ${e instanceof Error ? e.message : String(e)}` });
         }
       }
 

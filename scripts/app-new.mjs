@@ -1,14 +1,18 @@
 #!/usr/bin/env node
-// pnpm app:new <name> [<Title>]: a new appOS app, apps/<name>, as a copy of the baseline app (apps/baseline), which
+// pnpm app:new <name> [<Title>] [--single] [--description <text>]: a new appOS app, apps/<name>, as a copy of the baseline app (apps/baseline), which
 // has every feature apps share and nothing else: auto updates from its own feed, a Statewire host for the page's live
 // state, an MCP server for agents (which the appOS CLI reaches with `appos attach`), and appos-ui's look.
 //
 //   - Copies apps/baseline to apps/<name>, with Baseline and baseline, as whole words, renamed to <Title> and <name>,
-//     and a dev port of its own.
+//     and a dev port of its own. Its manifest's description is --description, or empty: the baseline's is about the
+//     baseline, and the App Store shows it.
 //   - Makes its signing key, ~/.config/appos/keys/appos-<name>.pem (or --key <file>), with `appos keygen`, and its
-//     identity, public/apps/<name>/did.json: did:web:appos.assistant-ui.workers.dev:apps:<name>, which lists its feed.
-//   - Adds `pnpm <name>:dev` and `pnpm <name>:publish` to package.json. Its backend is a workspace package already
-//     (pnpm-workspace.yaml: apps/*/backend).
+//     identity, workers/dashboard/public/apps/<name>/did.json: did:web:appos.assistant-ui.workers.dev:apps:<name>, which lists its feed.
+//   - `--single`: an app that isn't about files (Mint): each person has its one home file, and opening the app goes
+//     straight there. The copy drops the baseline's appos.extension, which makes an app file-based, opening on a
+//     start page with New file.
+//   - `pnpm app dev <name>` runs it and `pnpm app publish <name>` releases it (scripts/app.mjs). Its backend is a
+//     workspace package already (pnpm-workspace.yaml: apps/*/backend).
 //
 // Everything else it uses is shared and stays shared: appos-client, appos-statewire, appos-ui, appos-cli, and the
 // build and publish scripts (apps/static-app.vite.ts, scripts/app-publish.mjs). A change to those reaches the app on
@@ -23,17 +27,17 @@ const NAME = /^[a-z][a-z0-9]{0,15}$/;
 const SKIP = new Set(["node_modules", "dist"]);
 
 /** apps/<name> in `repo`, from its apps/baseline; its key at `key`. Answers what it made. */
-export function newApp({ repo, name, title = name[0].toUpperCase() + name.slice(1), key = join(homedir(), `.config/appos/keys/appos-${name}.pem`) }) {
+function newApp({ repo, name, title, key, single = false, description = "" }) {
   if (!NAME.test(name ?? "")) throw new Error(`app:new: a name is 1 to 16 lowercase letters or digits, starting with a letter (notes, todo2), not ${JSON.stringify(name)}.`);
+  title ??= name[0].toUpperCase() + name.slice(1);
+  key ??= join(homedir(), `.config/appos/keys/appos-${name}.pem`);
   if (!/^[A-Z][A-Za-z0-9 ]{0,39}$/.test(title)) throw new Error(`app:new: a title is up to 40 letters, digits or spaces, starting with a capital (Notes, Todo List), not ${JSON.stringify(title)}.`);
   const app = join(repo, "apps", name);
-  const feed = join(repo, "public/apps", name);
+  const feed = join(repo, "workers/dashboard/public/apps", name);
   for (const taken of [app, feed]) if (existsSync(taken)) throw new Error(`app:new: ${taken} exists already.`);
   if (existsSync(key)) throw new Error(`app:new: a key exists at ${key} already; pick another name, or another --key.`);
-  const scripts = JSON.parse(readFileSync(join(repo, "package.json"), "utf8")).scripts ?? {};
-  for (const s of [`${name}:dev`, `${name}:publish`]) if (scripts[s]) throw new Error(`app:new: package.json has a ${s} script already.`);
 
-  cpSync(join(repo, "apps/baseline"), app, { recursive: true, filter: (src) => !SKIP.has(src.split("/").pop()) && !src.split("/").pop().startsWith(".aui-build-") });
+  cpSync(join(repo, "apps/baseline"), app, { recursive: true, filter: (src) => !SKIP.has(src.split("/").pop()) });
   // Not after a hyphen: a class name such as items-baseline is CSS, not the app.
   const rename = (text) => text.replace(/(?<!-)\bBaseline\b/g, title).replace(/(?<!-)\bbaseline\b/g, name);
   const walk = (dir) => {
@@ -44,6 +48,11 @@ export function newApp({ repo, name, title = name[0].toUpperCase() + name.slice(
     }
   };
   walk(app);
+  const manifestFile = join(app, "manifest.json");
+  const manifest = JSON.parse(readFileSync(manifestFile, "utf8"));
+  manifest.description = description;
+  if (single) delete manifest.appos.extension;
+  writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
   // A dev port of its own: the highest free one below the baseline's.
   const config = join(app, "vite.config.ts");
   const taken = new Set(readdirSync(join(repo, "apps")).flatMap((dir) => {
@@ -73,28 +82,22 @@ export function newApp({ repo, name, title = name[0].toUpperCase() + name.slice(
     service: [{ id: `${did}#updates`, type: "AppOSUpdates", serviceEndpoint: `https://appos.assistant-ui.workers.dev/apps/${name}/updates.json` }],
   };
   writeFileSync(join(feed, "did.json"), `${JSON.stringify(document, null, 2)}\n`);
-
-  const pkgFile = join(repo, "package.json");
-  const pkg = JSON.parse(readFileSync(pkgFile, "utf8"));
-  const entries = Object.entries(pkg.scripts);
-  const after = entries.findIndex(([s]) => s === "baseline:dev") + 1 || entries.length;
-  entries.splice(after, 0, [`${name}:dev`, `vite -c apps/${name}/vite.config.ts`], [`${name}:publish`, `node scripts/app-publish.mjs ${name}`]);
-  pkg.scripts = Object.fromEntries(entries);
-  writeFileSync(pkgFile, `${JSON.stringify(pkg, null, 2)}\n`);
   return { app, did, key };
 }
 
-if (import.meta.main) {
-  const args = process.argv.slice(2);
-  const at = args.indexOf("--key");
-  const key = at >= 0 ? resolve(args.splice(at, 2)[1] ?? "") : undefined;
-  const [name, ...words] = args;
-  try {
-    const made = newApp({ repo: resolve(import.meta.dirname, ".."), name, ...(words.length && { title: words.join(" ") }), ...(key && { key }) });
-    console.log(`${made.app}: ${made.did}, signed with ${made.key}.
-Next: pnpm install, then pnpm ${name}:dev to see it (or pnpm app:stub ${name}), and pnpm ${name}:publish to release it.`);
-  } catch (e) {
-    console.error(e instanceof Error ? e.message : String(e));
-    process.exit(1);
-  }
+const args = process.argv.slice(2);
+const at = args.indexOf("--key");
+const key = at >= 0 ? resolve(args.splice(at, 2)[1] ?? "") : undefined;
+const s = args.indexOf("--single");
+const single = s >= 0 && !!args.splice(s, 1);
+const d = args.indexOf("--description");
+const description = d >= 0 ? args.splice(d, 2)[1] ?? "" : undefined;
+const [name, ...words] = args;
+try {
+  const made = newApp({ repo: resolve(import.meta.dirname, ".."), name, ...(words.length && { title: words.join(" ") }), ...(key && { key }), single, ...(description !== undefined && { description }) });
+  console.log(`${made.app}: ${made.did}, signed with ${made.key}.
+Next: pnpm install, then pnpm app dev ${name} to see it (or pnpm app:stub ${name}), and pnpm app publish ${name} to release it.`);
+} catch (e) {
+  console.error(e instanceof Error ? e.message : String(e));
+  process.exit(1);
 }

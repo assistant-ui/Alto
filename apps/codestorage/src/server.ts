@@ -3,7 +3,7 @@
 // here, so the app, git clones and other people's tabs see one repository.
 // Requests through appOS carry at most 1 MB, so larger files and bundles go
 // up in parts. The same methods as a Repo on this device (git.ts).
-import { CloudError, type LiveWorker } from "appos-client";
+import { CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { frameFiles, runs } from "./batch";
 import { MovedError, type Activity, type Author, type Changes, type Commit, type CommitInfo, type Entry, type FileChange, type LanguageBytes } from "./git";
 
@@ -11,7 +11,7 @@ const PART = 900 * 1024;
 /** Upload requests in flight at once. */
 const UPLOADS_AT_ONCE = 4;
 
-export interface Refs {
+interface Refs {
   head: string;
   branches: Record<string, string>;
   name: string | null;
@@ -37,9 +37,10 @@ export class ServerRepo {
 
   constructor(readonly worker: LiveWorker) {}
 
-  private async res(path: string, init: RequestInit = {}): Promise<Response> {
+  /** The answer, or the server's refusal thrown; a 404 comes back only when `missing` asks for it (a file not there). */
+  private async res(path: string, init: RequestInit = {}, missing = false): Promise<Response> {
     const res = await this.worker.fetch(`api${path}`, init);
-    if (res.ok || res.status === 404 || res.status === 204) return res;
+    if (res.ok || (missing && res.status === 404)) return res;
     const err = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
     if (err?.error === "moved") throw new MovedError(err.message ?? "");
     throw new CloudError(err?.error ?? "error", err?.message ?? `The repository answered ${res.status}.`);
@@ -111,8 +112,7 @@ export class ServerRepo {
   private kept<T>(path: string): Promise<T> {
     let got = this.memo.get(path) as Promise<T> | undefined;
     if (!got) {
-      // A server from before these calls answers 404: an error, not an answer.
-      got = this.res(path).then((res) => (res.status === 404 ? Promise.reject(new CloudError("not-found", "The repository's server can't answer that yet.")) : (res.json() as Promise<T>)));
+      got = this.json<T>(path);
       got.catch(() => this.memo.delete(path));
       this.memo.set(path, got);
       if (this.memo.size > 64) this.memo.delete(this.memo.keys().next().value!);
@@ -129,7 +129,7 @@ export class ServerRepo {
     return this.json(`/tree?commit=${commit}&dir=${encodeURIComponent(dir)}`);
   }
   async read(commit: string, path: string): Promise<Uint8Array | undefined> {
-    const res = await this.res(`/file?commit=${commit}&path=${encodeURIComponent(path)}`);
+    const res = await this.res(`/file?commit=${commit}&path=${encodeURIComponent(path)}`, {}, true);
     return res.status === 404 ? undefined : new Uint8Array(await res.arrayBuffer());
   }
   /** A blob of commit `commit`'s changes: the server gives only what a ref reaches. */
@@ -154,10 +154,7 @@ export class ServerRepo {
 
   /** Small files' bytes as blobs on the server, many to a request: their ids. */
   private async blobs(data: Uint8Array[]): Promise<string[]> {
-    const res = await this.res("/blobs/batch", { method: "POST", body: frameFiles(data) as Uint8Array<ArrayBuffer> });
-    // A server from before batches answers 404: one request each.
-    if (res.status === 404) return Promise.all(data.map((d) => this.blob(d)));
-    return ((await res.json()) as { oids: string[] }).oids;
+    return (await this.json<{ oids: string[] }>("/blobs/batch", { method: "POST", body: frameFiles(data) as Uint8Array<ArrayBuffer> })).oids;
   }
 
   /** Uploads the changed files, then commits them on the head this tab saw (a branch that moved since: MovedError). */

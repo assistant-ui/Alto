@@ -1,7 +1,7 @@
 // What every screen of Blueprints' page draws with (main.tsx, reviews.tsx): the file's LiveWorker, links that route
 // inside the page, times, the header, lists of rows, and the foot every screen shares: its review bar and the Board's
 // composer. The look is appos-ui's, as nomOS's and the Board's.
-import { appos, CloudError, type LiveWorker } from "appos-client";
+import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { Button, cn } from "appos-ui";
 import { ChevronLeft } from "lucide-react";
 import { createContext, use, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
@@ -12,12 +12,15 @@ export const setWorker = (w: LiveWorker) => void (worker = w);
 /** The file's LiveWorker, once start() opened it. */
 export const liveWorker = () => worker!;
 
+export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 export const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
 
 export async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await worker!.fetch(path, init);
   const body = (await res.json().catch(() => null)) as (T & { error?: string; message?: string }) | null;
   if (!res.ok) throw new Error(body?.message ?? `Blueprints answered ${res.status}.`);
+  // A read cut short is no answer, never an empty page. A write it answered is done, whatever else it said.
+  if (body === null && !init.method) throw new Error("Blueprints' answer didn't arrive whole.");
   return body as T;
 }
 export const post = <T,>(path: string, body: unknown) => call<T>(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });

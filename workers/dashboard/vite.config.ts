@@ -1,0 +1,40 @@
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+import { apposAppIcons } from "../../scripts/app-icons.ts";
+import { apposPwa } from "../../scripts/pwa.ts";
+import { reactRuntime, reactTemplate } from "../../scripts/react-runtime.ts";
+import { apposRelay } from "../../scripts/relay.ts";
+import { STARTUP } from "./startup.ts";
+import { BUNDLES_ORIGIN } from "./src/lib/bundle-url.ts";
+
+export default defineConfig({
+  // index.html, public/ and dist/ are this folder's; run from the repo root (pnpm dev, pnpm dashboard:build).
+  root: import.meta.dirname,
+  define: {
+    "import.meta.env.APPOS_BUNDLES_ORIGIN": JSON.stringify(BUNDLES_ORIGIN),
+    "import.meta.env.APPOS_STARTUP": JSON.stringify(STARTUP),
+  },
+  plugins: [
+    react(),
+    reactRuntime(),
+    apposRelay(),
+    apposPwa(),
+    apposAppIcons(),
+    reactTemplate(),
+    // The deployed commit, for error reports (src/lib/error-filing.ts): in index.html, so no hashed chunk changes with it.
+    {
+      name: "appos-build",
+      transformIndexHtml: () => [{ tag: "meta", attrs: { name: "appos-build", content: (process.env.APPOS_DEPLOY_SHA ?? "dev").slice(0, 12) }, injectTo: "head" }],
+    },
+  ],
+  server: {
+    host: "0.0.0.0",
+    port: 10031,
+    strictPort: true,
+    allowedHosts: ["mac-mini.taile68139.ts.net"],
+    fs: {
+      // Vite's defaults, plus the relay token.
+      deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", ".appos-token", "**/.appos-token"],
+    },
+  },
+});

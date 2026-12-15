@@ -29,23 +29,24 @@
 //
 // The winning path: the last line in the file is where the session is now (a rewind appends its new branch), and its
 // chain of parents back to the first line is the trajectory. A compaction boundary has no parentUuid but a
-// logicalParentUuid, which the chain follows. Lines the chain doesn't pass but that belong to a step on it are
+// logicalParentUuid, which the chain follows when it is an earlier line (else the line before the boundary). Lines the chain doesn't pass but that belong to a step on it are
 // kept: the other blocks of a message on it, and the results of parallel tool calls (each result's parent is its own
 // tool call, so the chain passes only one of them). What is left off is a rewound or retried branch.
 //
 // Mappings ported from Harbor's own Claude Code converter (harbor-framework/harbor, Apache-2.0,
 // src/harbor/agents/installed/claude_code.py at 88861296): input tokens as input + cache read + cache creation,
 // OpenRouter's plain reasoning inside redacted_thinking, and how a tool result's content becomes text.
+import { lineCounts } from "appos-ui/diff-counts";
 import type { Action, AtifTrajectoriesDocument, CanonicalAction, ContentPart, FinalMetrics, OutputContentPart, Step, StepMetrics, TrajectoryWithSteps } from "atif-ui/atif";
-import { NAMESPACE, documentMeta, emptySummary, finish, link, sessionOf, type ConvertOptions, type Converter, type FileRole, type FileSummary, type Usage } from "./atif.ts";
+import { NAMESPACE, documentMeta, finish, link, sessionOf, type AgentFiles, type Converter, type FileRole, type FileSummary, type Usage, stretchTimes } from "./atif.ts";
 
 /** The converter's version: a document records which one wrote it. */
-export const CONVERTER = "claude-code@1";
+const CONVERTER = "claude-code@1";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** How many messages a summary keeps open: lines of one message come close together, but not always next to each other. */
 const OPEN = 16;
 
-export function roleOf(path: string): FileRole | undefined {
+function roleOf(path: string): FileRole | undefined {
   const parts = path.split("/");
   if (parts.length < 2 || parts.some((p) => !p || p === "." || p === "..")) return undefined;
   const [, second, ...rest] = parts;
@@ -61,7 +62,7 @@ const str = (v: unknown): string | undefined => (typeof v === "string" ? v : und
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
 /** An Anthropic usage as the draft counts it: input inclusive of the cache reads and writes. */
-export function usageFrom(u: unknown): Usage | undefined {
+function usageFrom(u: unknown): Usage | undefined {
   if (!isObj(u)) return undefined;
   const input = num(u.input_tokens) ?? 0;
   const cacheRead = num(u.cache_read_input_tokens) ?? 0;
@@ -69,36 +70,25 @@ export function usageFrom(u: unknown): Usage | undefined {
   return { input: input + cacheRead + cacheWrite, output: num(u.output_tokens) ?? 0, cacheRead, cacheWrite };
 }
 
-const field = (line: string, name: string): string | undefined => {
-  const m = new RegExp(`"${name}":"((?:[^"\\\\]|\\\\.)*)"`).exec(line);
-  if (!m) return undefined;
-  try {
-    return JSON.parse(`"${m[1]}"`) as string;
-  } catch {
-    return undefined;
-  }
-};
-
-/** Folds one line of a log into its summary. Reads JSON only for the lines it needs (messages and titles). */
-export function summarize(s: FileSummary, line: string): void {
+/**
+ * Folds one line of a log into its summary, from the line's own top-level fields (a tool's input can hold a
+ * "timestamp" or "type" of its own). A message seen again within the open window replaces its entry rather than adding.
+ */
+function summarize(s: FileSummary, line: string): void {
   if (!line.trim()) return;
   s.lines++;
-  const at = field(line, "timestamp");
-  if (at) {
-    if (!s.first || at < s.first) s.first = at;
-    if (!s.last || at > s.last) s.last = at;
-  }
-  if (!s.cwd) s.cwd = field(line, "cwd");
-  const kind = line.includes('"type":"assistant"') ? "assistant" : line.includes('"type":"custom-title"') ? "custom" : line.includes('"type":"ai-title"') ? "ai" : undefined;
-  if (!kind) return;
   let o: Json;
   try {
-    o = JSON.parse(line) as Json;
+    const v: unknown = JSON.parse(line);
+    if (!isObj(v)) return;
+    o = v;
   } catch {
     return;
   }
-  if (kind === "custom" && o.type === "custom-title" && str(o.customTitle)) Object.assign(s, { title: o.customTitle, titleFrom: "custom" });
-  if (kind === "ai" && o.type === "ai-title" && str(o.aiTitle) && s.titleFrom !== "custom") Object.assign(s, { title: o.aiTitle, titleFrom: "ai" });
+  stretchTimes(s, str(o.timestamp));
+  if (!s.cwd) s.cwd = str(o.cwd);
+  if (o.type === "custom-title" && str(o.customTitle)) Object.assign(s, { title: o.customTitle, titleFrom: "custom" });
+  if (o.type === "ai-title" && str(o.aiTitle) && s.titleFrom !== "custom") Object.assign(s, { title: o.aiTitle, titleFrom: "ai" });
   if (o.type !== "assistant" || !isObj(o.message)) return;
   const id = str(o.message.id);
   const usage = usageFrom(o.message.usage);
@@ -147,16 +137,10 @@ function partsOf(content: unknown): OutputContentPart[] {
 
 const STOP: Record<string, string> = { end_turn: "completed", tool_use: "tools", max_tokens: "max_tokens", stop_sequence: "completed", refusal: "refused", pause_turn: "tools", model_context_window_exceeded: "context_limit" };
 
-/** The lines an edit adds and deletes: its old and new text, less the lines they share at either end. */
+/** The lines an edit adds and deletes, counted as appOS counts a file's (appos-ui's lineCounts). */
 function changed(before = "", after = ""): [added: number, deleted: number] {
-  const lines = (text: string) => (text ? text.replace(/\n$/, "").split("\n") : []);
-  const a = lines(before);
-  const b = lines(after);
-  let head = 0;
-  while (head < a.length && head < b.length && a[head] === b[head]) head++;
-  let tail = 0;
-  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
-  return [b.length - head - tail, a.length - head - tail];
+  const { add, del } = lineCounts(before, after);
+  return [add, del];
 }
 
 /** A tool call's canonical overlay (the draft's Supplemental 0004-A), for the tools Claude Code ships. */
@@ -235,15 +219,14 @@ function canonicalOf(name: string, input: Json, cwd: string | undefined): { cano
 type Rec = { n: number; o: Json };
 
 /** The lines of a log, parsed; a line that isn't JSON is left out. */
-function parse(text: string, options: ConvertOptions): Rec[] {
-  const p = options.parse ?? JSON.parse;
+function parse(text: string): Rec[] {
   const out: Rec[] = [];
   const lines = text.split("\n");
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     if (!line.trim()) continue;
     try {
-      const o = p(line);
+      const o: unknown = JSON.parse(line);
       if (isObj(o)) out.push({ n: i + 1, o });
     } catch {
       // A partial last line (the agent is writing it) or a line that isn't JSON: not part of the trajectory.
@@ -259,14 +242,34 @@ function winningPath(recs: Rec[]): Set<Rec> {
   const byUuid = new Map<string, Rec>();
   for (const r of recs) if (typeof r.o.uuid === "string") byUuid.set(r.o.uuid, r);
   const stepLines = recs.filter((r) => STEP_TYPES.has(r.o.type) && typeof r.o.uuid === "string");
-  const at = new Map(stepLines.map((r, i) => [r, i]));
   const chain = new Set<string>();
   // A parent the file doesn't hold (a compaction boundary's logical parent often isn't written) bridges to the step
-  // line before it in the file, which was the head when it was written (the draft's bridge rule).
-  for (let r: Rec | undefined = stepLines[stepLines.length - 1]; r && !chain.has(r.o.uuid); ) {
+  // line before it in the file, which was the head when it was written (the draft's bridge rule). So does a logical
+  // parent written after the boundary, or already on the chain: some boundaries name an attachment or user line a few
+  // lines on, and following it would walk back onto the chain and end it there. The bridge passes lines already on
+  // the chain too: a log can hold a line twice.
+  for (let r: Rec | undefined = stepLines[stepLines.length - 1]; r; ) {
+    if (chain.has(r.o.uuid)) break;
     chain.add(r.o.uuid);
-    const parent: string | undefined = str(r.o.parentUuid) ?? str(r.o.logicalParentUuid);
-    r = parent ? (byUuid.get(parent) ?? stepLines[at.get(r)! - 1]) : undefined;
+    const direct = str(r.o.parentUuid);
+    const parent: string | undefined = direct ?? str(r.o.logicalParentUuid);
+    const held: Rec | undefined = parent ? byUuid.get(parent) : undefined;
+    const bridge: boolean = !held || (!direct && (held.n > r.n || chain.has(parent!)));
+    if (!parent) break;
+    if (!bridge) {
+      r = held;
+      continue;
+    }
+    // The step line before this one in the file (it may be an attachment, not a step line itself).
+    let lo = 0;
+    for (let hi = stepLines.length; lo < hi; ) {
+      const mid = (lo + hi) >> 1;
+      if (stepLines[mid]!.n < r.n) lo = mid + 1;
+      else hi = mid;
+    }
+    let i = lo - 1;
+    while (i >= 0 && chain.has(stepLines[i]!.o.uuid)) i--;
+    r = stepLines[i];
   }
   const messages = new Set<string>();
   const calls = new Set<string>();
@@ -302,8 +305,8 @@ interface Built {
 }
 
 /** The trajectory of one log: the session's own (`parent` undefined) or a sub-agent's. */
-function trajectoryOf(path: string, text: string, files: ReadonlyMap<string, string>, session: string, options: ConvertOptions, sub?: { id: string; meta?: Json; parent: string }): Built {
-  const recs = parse(text, options);
+function trajectoryOf(path: string, text: string, files: ReadonlyMap<string, string>, session: string, sub?: { id: string; meta?: Json; parent: string }): Built {
+  const recs = parse(text);
   const on = winningPath(recs);
   const dir = path.replace(/\/subagents\/.*$/, "").replace(/\.jsonl$/, "");
   const steps: Step[] = [];
@@ -311,7 +314,6 @@ function trajectoryOf(path: string, text: string, files: ReadonlyMap<string, str
   const byResponse = new Map<string, Step>();
   const requests = new Map<string, string>();
   const ownerOf = new Map<Action, Step>();
-  let open: Step | undefined;
   let version: string | undefined;
   let cwd: string | undefined;
   let branch: string | undefined;
@@ -323,14 +325,14 @@ function trajectoryOf(path: string, text: string, files: ReadonlyMap<string, str
     x.lines = x.lines ? [Math.min(x.lines[0], n), Math.max(x.lines[1], n)] : [n, n];
   };
   const later = (a: string | undefined, b: string | undefined) => (!a ? b : !b ? a : Date.parse(b) > Date.parse(a) ? b : a);
-  const close = () => (open = undefined);
   const push = (s: Step, n: number) => {
-    close();
     lines(s, n);
     steps.push(s);
     return s;
   };
 
+  // A line written twice (same uuid) is one event: read once.
+  const seen = new Set<string>();
   for (const r of recs) {
     const o = r.o;
     const type = o.type;
@@ -342,6 +344,10 @@ function trajectoryOf(path: string, text: string, files: ReadonlyMap<string, str
     else if (type === "ai-title") ai = str(o.aiTitle) ?? ai;
     else if (type === "cost-state") cost = num(o.totalCostUSD) ?? cost;
     if (!on.has(r)) continue;
+    if (typeof o.uuid === "string") {
+      if (seen.has(o.uuid)) continue;
+      seen.add(o.uuid);
+    }
     version ??= str(o.version);
     cwd ??= str(o.cwd);
     branch ??= str(o.gitBranch);
@@ -352,13 +358,11 @@ function trajectoryOf(path: string, text: string, files: ReadonlyMap<string, str
       const id = str(m.id) ?? `line-${r.n}`;
       let step = byResponse.get(id);
       if (!step) {
-        close();
         const started = str(o.requestRef) ? requests.get(o.requestRef) : undefined;
         step = { step_id: 0, source: "agent", ...((started ?? at) && { start_time: started ?? at }), content: [] };
         if (str(m.model) && m.model !== "<synthetic>") step.model = { name: m.model, provider: "anthropic" };
         steps.push(step);
         byResponse.set(id, step);
-        open = step;
       }
       lines(step, r.n);
       step.end_time = later(step.end_time, at);
@@ -371,7 +375,8 @@ function trajectoryOf(path: string, text: string, files: ReadonlyMap<string, str
           let plain: string | undefined;
           if (data.startsWith("openrouter.reasoning:")) {
             try {
-              plain = str((JSON.parse(atob(data.slice("openrouter.reasoning:".length))) as Json).text);
+              const bytes = Uint8Array.from(atob(data.slice("openrouter.reasoning:".length)), (ch) => ch.charCodeAt(0));
+              plain = str((JSON.parse(new TextDecoder().decode(bytes)) as Json).text);
             } catch {
               plain = undefined;
             }
@@ -416,7 +421,7 @@ function trajectoryOf(path: string, text: string, files: ReadonlyMap<string, str
         let parts = partsOf(c.content);
         const preview = textOf(c.content);
         if (preview.includes("<persisted-output>")) {
-          const saved = isObj(o.toolUseResult) ? str(o.toolUseResult.persistedOutputPath) : /saved to: (\S+)/.exec(preview)?.[1];
+          const saved = (isObj(o.toolUseResult) ? str(o.toolUseResult.persistedOutputPath) : undefined) ?? /saved to: (.+)/.exec(preview)?.[1]?.trim();
           const name = saved?.split("/").pop();
           const full = name ? files.get(`${dir}/tool-results/${name}`) : undefined;
           if (full !== undefined) {
@@ -502,7 +507,7 @@ function trajectoryOf(path: string, text: string, files: ReadonlyMap<string, str
  * A session's document from whichever of its files `files` holds (path in the store → text): its own log's trajectory
  * and one per sub-agent log given. A sub-agent whose log isn't given still shows as its parent's action, naming it.
  */
-export function convert(files: ReadonlyMap<string, string>, options: ConvertOptions = {}): AtifTrajectoriesDocument {
+export function convert(files: ReadonlyMap<string, string>): AtifTrajectoriesDocument {
   const trajectories: TrajectoryWithSteps[] = [];
   let title: string | undefined;
   let cost: number | undefined;
@@ -510,7 +515,7 @@ export function convert(files: ReadonlyMap<string, string>, options: ConvertOpti
   const main = [...files.keys()].find((p) => roleOf(p)?.role === "main");
   if (main) {
     session = roleOf(main)!.session;
-    const built = trajectoryOf(main, files.get(main)!, files, session, options);
+    const built = trajectoryOf(main, files.get(main)!, files, session);
     trajectories.push(built.trajectory);
     title = built.title;
     cost = built.cost;
@@ -524,13 +529,13 @@ export function convert(files: ReadonlyMap<string, string>, options: ConvertOpti
     const metaText = files.get(path.replace(/\.jsonl$/, ".meta.json"));
     if (metaText !== undefined) {
       try {
-        const m = (options.parse ?? JSON.parse)(metaText);
+        const m = JSON.parse(metaText);
         if (isObj(m)) meta = m;
       } catch {
         meta = undefined;
       }
     }
-    trajectories.push(trajectoryOf(path, text, files, role.session, options, { id, parent: role.session, ...(meta && { meta }) }).trajectory);
+    trajectories.push(trajectoryOf(path, text, files, role.session, { id, parent: role.session, ...(meta && { meta }) }).trajectory);
   }
   // A sub-agent a sub-agent started (a workflow's) hangs under the trajectory whose action started it, when given.
   const owner = new Map<string, string>();
@@ -546,4 +551,5 @@ export function convert(files: ReadonlyMap<string, string>, options: ConvertOpti
   return doc;
 }
 
-export const claudeCode: Converter = { agent: "claude-code", roleOf, summarize, convert };
+export const claudeCodeFiles: AgentFiles = { agent: "claude-code", roleOf, summarize };
+export const claudeCode: Converter = { ...claudeCodeFiles, convert };

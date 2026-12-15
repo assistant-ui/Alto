@@ -8,7 +8,7 @@ import { highlight } from "appos-ui/highlight";
 import { ChevronDown, ChevronRight, FileCode, Folder, GitCommitHorizontal, GitCompare, LoaderCircle } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import type { Detail, File, Run } from "../backend/src/store";
+import { LIMITS, type Detail, type File, type Run } from "../backend/src/store";
 import { compare, isBinary, totals, type Base, type Change, type Compared } from "./compare";
 import { makerOf, size, titleOf, took } from "./words";
 
@@ -52,13 +52,18 @@ function Counts({ c, className }: { c: Compared; className?: string }) {
 export function Files({ run, runs, detail, base, fallback, baseRun, baseFiles, onBase }: { run: Run; runs: Run[]; detail: Detail; base: Base; fallback: Base; baseRun?: Run; baseFiles?: File[]; onBase: (base: Base) => void }) {
   /** The files opened or closed by hand; the rest are as openAtFirst says. */
   const [toggled, setToggled] = useState<Map<string, boolean>>(() => new Map());
-  // Nothing to compare until the run has files: against a base, none would read as all of the base's removed.
-  const compared = useMemo(() => (detail.files.length && baseFiles ? compare(detail.files, baseFiles) : undefined), [detail.files, baseFiles]);
+  // Nothing to compare until the run has files: against a base, none would read as all of the base's removed. A done
+  // run's files are its whole final tree, so a done run with none removed every file of its base.
+  const seeded = run.from !== undefined && base === run.from;
+  const comparable = detail.files.length > 0 || run.status === "done";
+  const compared = useMemo(() => (comparable && baseFiles ? compare(detail.files, baseFiles, seeded) : undefined), [comparable, detail.files, baseFiles, seeded]);
   // The boxes in the page's order, and those that start open: changed files only, by appos-ui/diff-counts' rule.
-  const ordered = useMemo(() => (compared ? inOrder(treeOf(compared)) : []), [compared]);
+  const tree = useMemo(() => (compared ? treeOf(compared) : undefined), [compared]);
+  const ordered = useMemo(() => (tree ? inOrder(tree) : []), [tree]);
   const opened = useMemo(() => openAtFirst(ordered.filter((c) => c.change !== "same").map(counted)), [ordered]);
   const running = run.status === "running";
-  if (!detail.files.length) {
+  // A done run with no files still shows its base's pick and its commits: it may have removed what another base has.
+  if (!detail.files.length && run.status !== "done") {
     return (
       <p className="py-10 text-center text-muted-foreground">
         {running ? "No files yet. They show here as the agent writes them." : run.status === "queued" ? "The run waits for a runner." : "The agent left no files."}
@@ -66,7 +71,7 @@ export function Files({ run, runs, detail, base, fallback, baseRun, baseFiles, o
     );
   }
   const bar = <BaseBar run={run} runs={runs} base={base} fallback={fallback} baseRun={baseRun} compared={compared} onBase={onBase} />;
-  if (!compared) {
+  if (!compared || !tree) {
     return (
       <>
         {bar}
@@ -94,7 +99,7 @@ export function Files({ run, runs, detail, base, fallback, baseRun, baseFiles, o
       )}
       <div className="grid gap-6 py-4 md:grid-cols-[15rem_minmax(0,1fr)]">
         <nav aria-label="Files" className="flex flex-col gap-4 md:sticky md:top-[calc(var(--bar-h)+1rem)] md:max-h-[calc(100vh-var(--bar-h)-2rem)] md:self-start md:overflow-y-auto">
-          <Tree files={compared} onPick={show} />
+          <Tree tree={tree} onPick={show} />
           {detail.commits.length > 0 && (
             <div>
               <p className="px-2 pb-1.5 text-meta text-muted-foreground">Commits</p>
@@ -111,6 +116,7 @@ export function Files({ run, runs, detail, base, fallback, baseRun, baseFiles, o
           )}
         </nav>
         <div className="flex min-w-0 flex-col gap-4">
+          {ordered.length === 0 && <p className="py-10 text-center text-muted-foreground">The agent left no files.</p>}
           {ordered.map((c) => (
             <FileBox key={c.path} c={c} open={isOpen(c)} onToggle={() => set(c.path, !isOpen(c))} />
           ))}
@@ -210,50 +216,49 @@ function treeOf(files: Compared[]): Folder {
     }
     at.files.push(f);
   }
-  return root;
+  return sorted(root);
 }
-/** A folder's files in the tree's order: its folders' first, by name, then its own. */
-const inOrder = (folder: Folder): Compared[] => [
-  ...[...folder.folders.values()].sort((a, b) => a.name.localeCompare(b.name)).flatMap(inOrder),
-  ...folder.files.sort((a, b) => a.path.localeCompare(b.path)),
-];
+/** The tree's order, in place: a folder's folders by name, then its files by path. */
+function sorted(folder: Folder): Folder {
+  folder.folders = new Map([...folder.folders].sort(([a], [b]) => a.localeCompare(b)).map(([name, sub]) => [name, sorted(sub)]));
+  folder.files.sort((a, b) => a.path.localeCompare(b.path));
+  return folder;
+}
+/** A folder's files in the tree's order: its folders' first, then its own. */
+const inOrder = (folder: Folder): Compared[] => [...[...folder.folders.values()].flatMap(inOrder), ...folder.files];
 const anchor = (path: string) => `file-${encodeURIComponent(path)}`;
 
-function Tree({ files, onPick }: { files: Compared[]; onPick: (file: Compared) => void }) {
+function Tree({ tree, onPick }: { tree: Folder; onPick: (file: Compared) => void }) {
   const indent = (depth: number) => ({ paddingLeft: `calc(${depth} * 0.875rem + 0.5rem)` });
   const show = (folder: Folder, depth: number): ReactNode => (
     <>
-      {[...folder.folders.values()]
-        .sort((a, b) => a.name.localeCompare(b.name))
-        .map((sub) => (
-          <li key={`d:${sub.name}`}>
-            <span className="flex h-7 items-center gap-1.5 truncate text-muted-foreground" style={indent(depth)}>
-              <Folder aria-hidden className="size-3.5 shrink-0" />
-              {sub.name}
-            </span>
-            <ul>{show(sub, depth + 1)}</ul>
-          </li>
-        ))}
-      {folder.files
-        .sort((a, b) => a.path.localeCompare(b.path))
-        .map((c) => (
-          <li key={c.path}>
-            <button
-              type="button"
-              title={`${c.path}: ${CHANGE_WORDS[c.change]}`}
-              className={cn("flex h-7 w-full items-center gap-1.5 rounded-control pr-2 text-left outline-none hover:bg-foreground/[0.05] focus-visible:bg-foreground/[0.07]", c.change === "same" && "text-muted-foreground")}
-              style={indent(depth)}
-              onClick={() => onPick(c)}
-            >
-              <FileCode aria-hidden className={cn("size-3.5 shrink-0", MARK[c.change])} />
-              <span className={cn("min-w-0 flex-1 truncate", c.change === "removed" && "line-through decoration-foreground/40")}>{c.path.slice(c.path.lastIndexOf("/") + 1)}</span>
-              <Counts c={c} className="text-caption" />
-            </button>
-          </li>
-        ))}
+      {[...folder.folders.values()].map((sub) => (
+        <li key={`d:${sub.name}`}>
+          <span className="flex h-7 items-center gap-1.5 truncate text-muted-foreground" style={indent(depth)}>
+            <Folder aria-hidden className="size-3.5 shrink-0" />
+            {sub.name}
+          </span>
+          <ul>{show(sub, depth + 1)}</ul>
+        </li>
+      ))}
+      {folder.files.map((c) => (
+        <li key={c.path}>
+          <button
+            type="button"
+            title={`${c.path}: ${CHANGE_WORDS[c.change]}`}
+            className={cn("flex h-7 w-full items-center gap-1.5 rounded-control pr-2 text-left outline-none hover:bg-foreground/[0.05] focus-visible:bg-foreground/[0.07]", c.change === "same" && "text-muted-foreground")}
+            style={indent(depth)}
+            onClick={() => onPick(c)}
+          >
+            <FileCode aria-hidden className={cn("size-3.5 shrink-0", MARK[c.change])} />
+            <span className={cn("min-w-0 flex-1 truncate", c.change === "removed" && "line-through decoration-foreground/40")}>{c.path.slice(c.path.lastIndexOf("/") + 1)}</span>
+            <Counts c={c} className="text-caption" />
+          </button>
+        </li>
+      ))}
     </>
   );
-  return <ul className="text-meta">{show(treeOf(files), 0)}</ul>;
+  return <ul className="text-meta">{show(tree, 0)}</ul>;
 }
 
 /** A file's icon's color by its change. */
@@ -294,7 +299,8 @@ function FileDiff({ c }: { c: Compared }) {
     return () => clearTimeout(task);
   }, [before, after]);
   const [whole, setWhole] = useState(false);
-  if (before === undefined || after === undefined) return <Unshown file={c.file} was={c.before!} />;
+  if (c.omitted) return <Omitted c={c} />;
+  if (before === undefined || after === undefined) return <Unshown c={c} />;
   if (whole) return <FileBody file={c.file} />;
   // A running run's file that changes keeps its last diff until the new one is made.
   if (!made) return <p className="px-4 py-3 text-meta text-muted-foreground">Loading…</p>;
@@ -314,10 +320,21 @@ function FileDiff({ c }: { c: Compared }) {
   );
 }
 
-/** A changed file whose texts aren't kept on both sides (binary, too large): what is known of the change. */
-function Unshown({ file, was }: { file: File; was: File }) {
-  const what = isBinary(file, was) ? "A binary file" : "Too large to show here";
-  return <p className="px-4 py-3 text-meta text-muted-foreground">{`${what}: ${size(was.size)} before, ${size(file.size)} now.`}</p>;
+/** A base file the run may still have (compare.ts omitted): why it isn't counted as removed. */
+function Omitted({ c }: { c: Compared }) {
+  const text =
+    c.omitted === "seed"
+      ? `${isBinary(c.file) ? "A binary file" : "Too large to show here"}: ${size(c.file.size)}. Kept without its text, so this conversion started without it: not a file it removed.`
+      : `This run holds as many files as Bakeoff keeps (${LIMITS.files.toLocaleString("en")}), so it may still have this one past that: not counted as removed.`;
+  return <p className="px-4 py-3 text-meta text-muted-foreground">{text}</p>;
+}
+
+/** A changed or removed file whose texts aren't kept on both sides (binary, too large): what is known of the change. */
+function Unshown({ c }: { c: Compared }) {
+  const was = c.before!;
+  const what = isBinary(c.file, was) ? "A binary file" : "Too large to show here";
+  const now = c.change === "removed" ? "none now" : `${size(c.file.size)} now`;
+  return <p className="px-4 py-3 text-meta text-muted-foreground">{`${what}: ${size(was.size)} before, ${now}.`}</p>;
 }
 
 function FileBody({ file }: { file: File }) {
@@ -332,7 +349,8 @@ function FileBody({ file }: { file: File }) {
   }, [file.text, file.path]);
   if (file.text === undefined) return <p className="px-4 py-3 text-meta text-muted-foreground">{file.skipped === "binary" ? "A binary file." : "Too large to show here."}</p>;
   if (!file.text) return <p className="px-4 py-3 text-meta text-muted-foreground">This file is empty.</p>;
-  const numbers = Array.from({ length: file.text.endsWith("\n") ? file.lines : file.lines + 1 }, (_, i) => i + 1).join("\n");
+  // Counted from the text, as the collector counts lines: a last line without a newline is still one line.
+  const numbers = Array.from({ length: file.text.replace(/\n$/, "").split("\n").length }, (_, i) => i + 1).join("\n");
   return (
     <div className="flex overflow-x-auto font-mono text-meta leading-5">
       <pre aria-hidden className="sticky left-0 shrink-0 bg-background py-3 pr-3 pl-4 text-right text-muted-foreground/60 select-none">
