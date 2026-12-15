@@ -13,7 +13,7 @@
 // made whole and deflated. The pack is made as it's sent, a part at a time, its checksum as it goes (sha1.ts).
 //
 // What's held for it is a table of ids (Oids: 20 bytes and a few flags an object, numbered, never a string each) and
-// a few typed arrays a commit, some 50 bytes an object in all, at most FETCH.objects of them; every object the walk
+// a few typed arrays a commit, some 50 bytes an object in all, at most FETCH_OBJECTS of them; every object the walk
 // reads or meets is counted against the request's budget (objects.ts) at what it costs.
 import { zlibSync } from "fflate";
 import type { Repo } from "../src/git";
@@ -25,25 +25,25 @@ import type { SqlFs } from "./sqlfs";
 /** How much of the pack is made at a time. */
 const STEP = 256 * 1024;
 
-/** What a byte of a stored entry costs to send, in bytes a delta copies (READ.budget's unit): the copy, and the pack's SHA-1 over it, which runs at about 430 MB/s here. */
-export const SEND_COST = 8;
+/** What a byte of a stored entry costs to send, in bytes a delta copies (READ_BUDGET's unit): the copy, and the pack's SHA-1 over it, which runs at about 430 MB/s here. */
+const SEND_COST = 8;
 /**
  * What reading a commit or a tree in the walk costs besides its bytes and OBJECT_COST (its row, its inflate, its
- * parse, its place in the walk): with them, about 8 µs in node, as READ.budget's unit runs (2.9 GB/s).
+ * parse, its place in the walk): with them, about 8 µs in node, as READ_BUDGET's unit runs (2.9 GB/s).
  */
-export const WALK_COST = 16 * 1024;
+const WALK_COST = 16 * 1024;
 /** What an entry of a tree the walk meets costs (its id looked up, or added), and what an object costs to copy into the pack besides its bytes: about 0.3 µs. */
-export const MEET_COST = 1024;
+const MEET_COST = 1024;
 /** What planning an object's place in the pack costs (its row found, put in order): about 2 µs. */
-export const PLAN_COST = 6 * 1024;
+const PLAN_COST = 6 * 1024;
 
 /** The most objects one fetch may send, or its walk meet: some 50 bytes each held while it's worked out and sent. */
-export const FETCH = { objects: 400_000 };
+const FETCH_OBJECTS = 400_000;
 
 /** Too many objects for one fetch. */
 export class TooManyObjects extends ReadTooMuch {
   constructor() {
-    super(`this fetch would send more than ${FETCH.objects} objects: fetch a branch at a time`);
+    super(`this fetch would send more than ${FETCH_OBJECTS} objects: fetch a branch at a time`);
   }
 }
 
@@ -54,7 +54,7 @@ const EDGE = 8;
 const COMMIT = 16;
 
 /** Object ids, each numbered by its place: 20 bytes, its flags, and (a commit's) its time, tree and parents. */
-export class Oids {
+class Oids {
   ids = new Uint8Array(1024 * 20);
   flags = new Uint8Array(1024);
   times = new Float64Array(1024);
@@ -87,7 +87,7 @@ export class Oids {
     }
   }
 
-  /** The number of the id at `at` of `b`, added if it's new (FETCH.objects at most). */
+  /** The number of the id at `at` of `b`, added if it's new (FETCH_OBJECTS at most). */
   add(b: Uint8Array, at = 0): number {
     const mask = this.#slots.length - 1;
     let s = this.#hash(b, at) & mask;
@@ -96,7 +96,7 @@ export class Oids {
       if (!v) break;
       if (this.#same(v - 1, b, at)) return v - 1;
     }
-    if (this.count >= FETCH.objects) throw new TooManyObjects();
+    if (this.count >= FETCH_OBJECTS) throw new TooManyObjects();
     const i = this.count++;
     if (i === this.flags.length) this.#grow();
     this.ids.set(b.subarray(at, at + 20), i * 20);
@@ -242,7 +242,7 @@ function eachEntry(tree: Uint8Array, oids: Oids, fn: (i: number, isTree: boolean
 }
 
 /** A plan for a fetch: the objects to send (SEND) and those at the edge of the client's history (EDGE), numbered in `oids`. */
-export interface Plan {
+interface Plan {
   oids: Oids;
   /** How many are to be sent. */
   count: number;
@@ -329,8 +329,9 @@ export async function objectsToSend(repo: Repo<SqlFs>, store: PackObjects, wants
         break;
       }
       if (o.type !== "tag") {
+        // A tree is marked sent by its walk below, which skips one already marked (and what's under it).
         if (o.type === "tree") trees.push(i);
-        send(i);
+        else send(i);
         break;
       }
       send(i);

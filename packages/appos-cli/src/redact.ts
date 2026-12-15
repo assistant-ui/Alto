@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/redact.ts at 67686c274f99a336fc61e2ccf7203eded88e58e4: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/redact.ts at 69acaad0e8585a29173394fb6de4ea4663cbdc20: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * `board redact <message id> --text-file <path | ->` (AUI-374): a secret pasted into a message by mistake, out of every
  * copy the board (or the workspace, for a session's message) keeps. The secret is read from a file or stdin, never the
@@ -11,9 +11,10 @@
  */
 import { readFileSync } from "node:fs";
 import { Usage } from "./args.ts";
-import { NONE, type Attached } from "./boards.ts";
+import type { Attached } from "./boards.ts";
 import { Refused } from "./client.ts";
 import { INBOX_LANE } from "./inbox.ts";
+import { firstPlace, placesFor } from "./places.ts";
 import type { WorkspaceClient } from "./workspace.ts";
 
 /** The shortest and longest secret a board takes out (board-threads lib/redact.ts MIN_SECRET, MAX_SECRET). */
@@ -21,7 +22,7 @@ const MIN_SECRET = 8;
 const MAX_SECRET = 4096;
 
 /** A place a message may be: a board (message.redact) or the workspace (session.redact). */
-export type RedactPlace =
+type RedactPlace =
   | { kind: "board"; prefix: string; client: Pick<Attached["client"], "command"> }
   | { kind: "workspace"; prefix: typeof INBOX_LANE; client: Pick<WorkspaceClient, "sessionCommand"> };
 
@@ -47,19 +48,7 @@ export function readSecret(path: string, read: (path: string | 0) => string = (p
 /** The places to ask, in order, for `--board` (or none) over what is attached here. */
 export function redactPlaces(wanted: string | undefined, boards: Attached[], workspace: WorkspaceClient | undefined): RedactPlace[] {
   const own: RedactPlace | undefined = workspace && { kind: "workspace", prefix: INBOX_LANE, client: workspace };
-  const upper = wanted?.toUpperCase();
-  if (upper === INBOX_LANE) {
-    if (!own) throw new Usage("No workspace of yours is attached here. Run: board workspace attach <url>");
-    return [own];
-  }
-  const asBoard = (b: Attached): RedactPlace => ({ kind: "board", prefix: b.prefix, client: b.client });
-  if (upper) {
-    const found = boards.find((b) => b.prefix === upper);
-    if (!found) throw new Usage(`No attached board has the prefix ${upper}. Attached: ${[...boards.map((b) => b.prefix), ...(own ? [`${INBOX_LANE} (your workspace)`] : [])].join(", ") || "none"}.`);
-    return [asBoard(found)];
-  }
-  if (!own && !boards.length) throw new Usage(NONE);
-  return [...(own ? [own] : []), ...boards.map(asBoard)];
+  return placesFor(wanted, boards, own, (b): RedactPlace => ({ kind: "board", prefix: b.prefix, client: b.client }));
 }
 
 /** Not there: no such message (or a workspace or board from before redact, which doesn't know the command). */
@@ -68,20 +57,16 @@ const notThere = (error: unknown) =>
 
 /** Where the message is: the first place whose check finds it. */
 async function locate(id: string, places: RedactPlace[]): Promise<{ place: RedactPlace; task?: string; session?: string }> {
-  const failed: { prefix: string; error: unknown }[] = [];
-  for (const place of places) {
-    try {
-      if (place.kind === "workspace") {
-        const r = await place.client.sessionCommand("session.redact", { id, check: true });
-        return { place, ...(r.message?.session && { session: r.message.session }) };
-      }
-      const { value } = await place.client.command<{ message: string; task: string }>("message.redact", { message: id, check: true });
-      return { place, task: value.task };
-    } catch (error) {
-      if (places.length === 1 && !notThere(error)) throw error;
-      if (!notThere(error)) failed.push({ prefix: place.prefix, error });
+  const r = await firstPlace(places, async (place): Promise<{ task?: string; session?: string }> => {
+    if (place.kind === "workspace") {
+      const answer = await place.client.sessionCommand("session.redact", { id, check: true });
+      return answer.message?.session ? { session: answer.message.session } : {};
     }
-  }
+    const { value } = await place.client.command<{ message: string; task: string }>("message.redact", { message: id, check: true });
+    return { task: value.task };
+  }, notThere);
+  if (r.found) return { place: r.found.place, ...r.found.value };
+  const failed = r.failed.map((f) => ({ prefix: f.place.prefix, error: f.error }));
   const where = places.map((p) => (p.kind === "workspace" ? "your workspace" : p.prefix)).join(", ");
   if (failed.length) throw new Error(`No message ${id} found in ${where}; ${failed.map((f) => `${f.prefix} couldn't be asked (${f.error instanceof Error ? f.error.message : String(f.error)})`).join("; ")}. Nothing was sent.`);
   throw new Refused({ code: "not_found", status: 404, message: `No message ${id} in ${where}. Nothing was sent. (A board from before board redact can't take one out yet.)` });

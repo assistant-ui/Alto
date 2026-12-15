@@ -27,20 +27,16 @@ interface ModelContext {
   clearContext?: () => void;
 }
 
-export function findModelContext(): ModelContext | undefined {
+function findModelContext(): ModelContext | undefined {
   const doc = (globalThis.document as unknown as { modelContext?: ModelContext }) ?? undefined;
   const nav = (globalThis.navigator as unknown as { modelContext?: ModelContext }) ?? undefined;
   return doc?.modelContext ?? nav?.modelContext;
 }
 
-export type WebMcpMode = "registerTool" | "provideContext" | "none";
-
-/** Registers `tools`; returns how, and a function that removes them. */
-export function registerWebMcpTools(
-  tools: (ToolDef & { execute: ToolImpl })[],
-  mc: ModelContext | undefined = findModelContext(),
-): { mode: WebMcpMode; dispose: () => void } {
-  if (!mc) return { mode: "none", dispose: () => {} };
+/** Registers `tools`; returns a function that removes them. */
+export function registerWebMcpTools(tools: (ToolDef & { execute: ToolImpl })[]): () => void {
+  const mc = findModelContext();
+  if (!mc) return () => {};
   const wrapped: ModelContextTool[] = tools.map((t) => ({
     name: t.name,
     title: t.title,
@@ -61,26 +57,23 @@ export function registerWebMcpTools(
         console.warn(`[appos] WebMCP ${tool.name}:`, e);
       }
     }
-    return {
-      mode: "registerTool",
-      dispose: () => {
-        controller.abort();
-        // Polyfills from before signals existed.
-        if (typeof mc.unregisterTool === "function") {
-          for (const t of wrapped) {
-            try {
-              mc.unregisterTool(t.name);
-            } catch {
-              // Already gone.
-            }
+    return () => {
+      controller.abort();
+      // Polyfills from before signals existed.
+      if (typeof mc.unregisterTool === "function") {
+        for (const t of wrapped) {
+          try {
+            mc.unregisterTool(t.name);
+          } catch {
+            // Already gone.
           }
         }
-      },
+      }
     };
   }
   if (typeof mc.provideContext === "function") {
     mc.provideContext({ tools: wrapped });
-    return { mode: "provideContext", dispose: () => mc.clearContext?.() };
+    return () => mc.clearContext?.();
   }
-  return { mode: "none", dispose: () => {} };
+  return () => {};
 }

@@ -1,6 +1,6 @@
 // Who may read and upload a repository's traces on this host: the hosted TraceHub's rule (PRIVACY.md, "Who sees a
 // trace"), current GitHub write, maintain or admin access to the exact repository. appOS asks GitHub as the person
-// calling (env.appos.github, 01-spec/09-github.md); the app never sees their token. Every route asks here, per
+// calling (env.appos.github, apps/examples/gallery/docs/01-spec/09-github.md); the app never sees their token. Every route asks here, per
 // repository, before it reads or stores anything, and an answer GitHub can't give is a no.
 import type { RepoScope } from "../upstream/tracehub/src/storage/keys";
 
@@ -17,7 +17,7 @@ const WHY = "TraceHub shows a repository's traces to people with write access to
 const REASONS: Record<string, string> = {
   "not-connected": `Connect GitHub in appOS Settings. ${WHY}`,
   ask: `Open TraceHub in appOS and allow it to use your GitHub. ${WHY}`,
-  denied: `GitHub is turned off for TraceHub: turn it on in appOS Settings. ${WHY}`,
+  denied: `GitHub is turned off for TraceHub: reset it for TraceHub in appOS Settings, then open TraceHub and allow it. ${WHY}`,
   reconnect: `GitHub no longer accepts appOS's sign-in: connect GitHub again in appOS Settings. ${WHY}`,
 };
 

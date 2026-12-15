@@ -1,9 +1,6 @@
-// Same-origin endpoints the sandbox uses to check who may sign an app.
-// Served by the Cloudflare Worker (workers/sandbox/worker.ts) and, for local runs,
-// by the sandbox's Vite preview server (workers/sandbox/vite.config.ts).
+// The sandbox's own endpoints on every app origin. Served by the Cloudflare Worker (workers/sandbox/worker.ts) and,
+// for local runs, by the sandbox's Vite preview server (workers/sandbox/vite.config.ts).
 //
-//   GET /__appos/dns?name=_appos.<domain>&type=TXT
-//       DNS-over-HTTPS JSON from Cloudflare's resolver, with the AD flag.
 //   No DID documents: the boot page reads them itself, straight from the
 //   publisher, which must send Access-Control-Allow-Origin: * (AUI-856; the
 //   sandbox's server never learns which app runs). workers/dashboard/src/lib/swbn/did-fetch.ts.
@@ -23,14 +20,6 @@
 //       appos-keep so cross-site app frames coalesce onto it.
 import { CLEAR_PATH, EMBEDDER_SOURCES, RESERVED_PREFIX, WARM_PATH } from "./src/config.ts";
 
-export const DNS_PATH = `${RESERVED_PREFIX}dns`;
-
-const DNS_NAME_RE = /^_appos\.([a-z0-9-]+\.)+[a-z]{2,63}$/;
-const TIMEOUT_MS = 5000;
-const CACHE_SECONDS = 60;
-
-type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
-
 function json(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -42,49 +31,8 @@ function json(body: unknown, status: number): Response {
   });
 }
 
-// Limited to _appos TXT records so it can't be used as an open resolver.
-export async function resolveDns(url: URL, fetcher: Fetch = fetch): Promise<Response> {
-  const name = (url.searchParams.get("name") ?? "").toLowerCase();
-  const type = (url.searchParams.get("type") ?? "TXT").toUpperCase();
-  if (type !== "TXT" || name.length > 253 || !DNS_NAME_RE.test(name)) {
-    return json({ error: "only TXT lookups of _appos.<domain>" }, 400);
-  }
-  let upstream: Response;
-  try {
-    upstream = await fetcher(
-      `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(name)}&type=TXT&do=1`,
-      { headers: { accept: "application/dns-json" }, signal: AbortSignal.timeout(TIMEOUT_MS) },
-    );
-  } catch {
-    return json({ error: "DNS lookup failed" }, 504);
-  }
-  const body = await upstream.text();
-  return new Response(body, {
-    status: upstream.status,
-    headers: {
-      "Content-Type": "application/dns-json",
-      "Cache-Control": `public, max-age=${CACHE_SECONDS}`,
-      "X-Content-Type-Options": "nosniff",
-    },
-  });
-}
-
 /** The proxies for apps from a URL, gone since AUI-889: a 404, not the "no app here" page, for an old service worker. */
 const RETIRED_PATHS = new Set([`${RESERVED_PREFIX}remote`, `${RESERVED_PREFIX}remote-manifest`]);
-
-/** Workers' edge cache, when there is one (not in Node). */
-async function cached(request: Request, make: () => Promise<Response>): Promise<Response> {
-  const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
-  if (!cache) return make();
-  const key = new Request(request.url, { method: "GET" });
-  const hit = await cache.match(key).catch(() => undefined);
-  if (hit) return hit;
-  const res = await make();
-  if (res.headers.get("Cache-Control")?.startsWith("public")) {
-    await cache.put(key, res.clone()).catch(() => {});
-  }
-  return res;
-}
 
 /**
  * Erases the asking page's origin whole, in the browser's storage partition it asks from: its storage, cookies, cache
@@ -100,7 +48,7 @@ function clearSite(request: Request): Response {
 }
 
 /** Answers the API paths; undefined for anything else. */
-export function handleApi(request: Request, fetcher?: Fetch): Promise<Response> | undefined {
+export function handleApi(request: Request): Promise<Response> | undefined {
   const url = new URL(request.url);
   if (url.pathname === CLEAR_PATH && request.method === "POST") return Promise.resolve(clearSite(request));
   if (url.pathname === WARM_PATH && (request.method === "GET" || request.method === "HEAD")) {
@@ -116,7 +64,5 @@ export function handleApi(request: Request, fetcher?: Fetch): Promise<Response> 
     );
   }
   if (RETIRED_PATHS.has(url.pathname)) return Promise.resolve(json({ error: "not found" }, 404));
-  if (request.method !== "GET") return undefined;
-  if (url.pathname === DNS_PATH) return cached(request, () => resolveDns(url, fetcher));
   return undefined;
 }

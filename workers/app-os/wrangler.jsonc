@@ -6,5 +6,7 @@
   "account_id": "5c52327048f352f85fb041947c406ab4",
   "workers_dev": true,
   "preview_urls": false,
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  // The CLI's release files are read from appos itself: a Worker can't fetch another workers.dev Worker of its account.
+  "services": [{ "binding": "APPOS", "service": "appos" }]
 }

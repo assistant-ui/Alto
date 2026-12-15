@@ -19,8 +19,8 @@ permissions:
   contents: read
 
 env:
+  # The publish job's Node, without the workspace: the same major as .github/actions/setup's.
   NODE_VERSION: "26"
-  PNPM_VERSION: "12.28.0"
 
 jobs:
   pack:
@@ -37,9 +37,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          pnpm-version: ${{ env.PNPM_VERSION }}
       - run: node scripts/check-exports.mjs --publish=packages/${{ matrix.package }}
       - run: pnpm ${{ matrix.package == 'appos-client' && 'client' || 'host' }}:build
       # A version npm has staged but not yet released is invisible to npm view; the publish step skips it on npm's 409.

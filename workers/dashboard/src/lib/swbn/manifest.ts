@@ -10,9 +10,7 @@
 // "version" is what App info shows. "appos.build" (a positive integer that
 // goes up with every published build) orders builds: the sandbox remembers
 // the highest build each copy ran and refuses lower ones (release.ts RanBuilds).
-// Apps without a build order by a dot-number version ("1.2.3", up to four
-// integers), as before; a missing version counts as 0, so such apps can be
-// updated freely but give no rollback protection.
+// A bundle without appos.build (from before builds) orders as build 0.
 // "appos.minimumBuild" (from 1 up to appos.build): a copy that has run this
 // build may be replaced by any build from minimumBuild up, the publisher's
 // way to roll a bad build back. Without it, the build itself is the floor.
@@ -26,15 +24,16 @@
 // copied (Paste in a menu), once the app asked and the user allowed it in
 // appOS (the "clipboard" permission); the browser still asks the user on the
 // first such request.
+// "appos.apis" lists the appOS APIs the app may use (APIS): a ceiling, not a
+// grant. A manifest without it is from before it, and every API stays open
+// to the app.
+// "appos.roles" names the OS roles the app can fill, such as "ai-gateway" (src/lib/roles.ts): the person may pick
+// it for one in Settings. It grants nothing by itself.
 // No DOMParser: this runs in the sandbox's boot page, workers and Node.
-import { bootManifestInfo, findWbnManifest, type ManifestJson } from "./boot-manifest.ts";
-import { pathOfUrl, readWbn } from "./wbn.ts";
+import { bootManifestInfo, findWbnManifest, type BootManifestInfo, type ManifestJson } from "./boot-manifest.ts";
+import { parseRoles, type RoleName } from "../roles.ts";
 
-export { compareVersions, parseVersion } from "./release.ts";
-export { manifestPath, manifestPaths, type BootManifestInfo } from "./boot-manifest.ts";
-
-/** appos.actors: { Name: { main } }, the app's LiveWorkers (01-spec/08-live-workers.md). */
-export type LiveWorkersInfo = Record<string, { main: string }>;
+export { manifestPath, manifestPaths } from "./boot-manifest.ts";
 
 /** The code a host runs for this app's LiveWorkers: their one module and its classes. */
 export interface BackendInfo {
@@ -56,29 +55,16 @@ export interface ServerInfo {
   routes: string[];
 }
 
-export interface ManifestInfo {
-  /** appos.did; non-strings are stringified so they never match a DID. */
-  did?: string;
-  /**
-   * appos.companion: the pages (paths in the bundle) the app opens on its companion origin, for code it runs but doesn't
-   * trust (workers/sandbox/src/config.ts). That origin's service worker opens no other page.
-   */
-  companion?: string[];
-  /** "version", if present (validated by verifyBundle, see release.ts). */
-  version?: string;
+export interface ManifestInfo extends BootManifestInfo {
   /** "description": what the app is, in a line (its start page shows it), at most DESCRIPTION_MAX characters. */
   description?: string;
-  /** appos.build, if present and a positive integer. */
-  build?: number;
-  /** appos.minimumBuild: the lowest build that may replace this one in a copy that ran it (release.ts). */
-  minimumBuild?: number;
-  /** Why appos.build or appos.minimumBuild was refused, when present but malformed. */
-  buildError?: string;
   /** appos.channels: more update feeds by name (the default is appos.update). */
   channels?: Record<string, string>;
   /** appos.update: the update manifest URL, if it is a string. */
   update?: string;
-  /** appos.home: true when the app has a home file (01-spec/01-app-files.md, "Home files"). */
+  /** appos.heritage: the apps this one was forked from, oldest first. Credit only (Heritage). */
+  heritage?: Heritage[];
+  /** appos.home: true when the app has a home file (apps/examples/gallery/docs/01-spec/01-app-files.md, "Home files"). */
   home?: true;
   /** appos.multiple: true when the app opens several files at once (a workspace). */
   multiple?: true;
@@ -92,12 +78,19 @@ export interface ManifestInfo {
    * the New dialog warns before one goes on a device. Absent: no preference.
    */
   placement?: "server";
+  /**
+   * appos.apis: the appOS APIs the app may use (APIS), in a manifest that declares them; undefined for one from before
+   * appos.apis, which every API stays open to.
+   */
+  apis?: Api[];
   /** appos.permissions: browser features the app's frame gets (FRAME_PERMISSIONS). */
   permissions?: FramePermission[];
   /** appos.embeddable: the pages of the app other apps may show inside theirs (appos.embed), by path. */
   embeddable?: string[];
+  /** appos.roles: the OS roles the app can fill (src/lib/roles.ts), which the person may give it in Settings. */
+  roles?: RoleName[];
   /**
-   * appos.connections: the person's accounts at other services the app uses through appOS (01-spec/10-connections.md),
+   * appos.connections: the person's accounts at other services the app uses through appOS (apps/examples/gallery/docs/01-spec/10-connections.md),
    * which holds each credential and makes the calls; the app never sees one. `github`: their GitHub, with these
    * scopes ("read", and "write" for an app that changes things). `atproto`: their Atmosphere account, to publish
    * records of the kinds it names. `custom`: servers the person chooses.
@@ -105,8 +98,6 @@ export interface ManifestInfo {
   connections?: ConnectionsInfo;
   /** appos.actors as the code to run (module and classes), when well formed. */
   backend?: BackendInfo;
-  /** appos.actors. */
-  actors?: LiveWorkersInfo;
   /** appos.server, when well formed. */
   server?: ServerInfo;
   /**
@@ -133,26 +124,57 @@ export interface ManifestInfo {
   network?: "public" | string[];
 }
 
+/**
+ * What appos.apis may list: the appOS APIs an app uses that no other manifest field declares. The list is a ceiling,
+ * not a grant: a call to an API it doesn't list fails at once with code "not-declared" (notDeclared), and the shell
+ * asks nothing. Each is one of two kinds, by whether there is anything for the person to judge:
+ *   "declared"  a capability the app has once it lists it, with no prompt, as appos.network, appos.actors,
+ *               appos.server and appos.storage are: "sign-in" (liveWorker.oauth's signIn: the tab to the file's host's sign-in start,
+ *               after appOS's question naming the app and the file), "files" (the Open and New dialogs, the app's own list of its
+ *               files, the Files app's every-file calls) and "install" (handing appOS an app to install, which asks
+ *               the person itself).
+ *   "asked"     an optional permission, asked the first time a feature needs it: "ai" (appos.LanguageModel, and the app's
+ *               server's model calls: the cloud's Gateway refuses them without it) and "microphone" (appos.voice).
+ * What other fields declare stays theirs: appos.network, appos.actors (and sharing a file), appos.server,
+ * appos.connections, appos.storage, appos.openWeb, appos.mcp, and appos.permissions' clipboard-read and local-network.
+ * What every app has needs no entry: its own file (appos.liveFile, liveText), its title, errors, updates, restart,
+ * Settings, external links and embeds.
+ */
+export const APIS = { ai: "asked", microphone: "asked", files: "declared", install: "declared", "sign-in": "declared" } as const;
+export type Api = keyof typeof APIS;
+
+/** appos.apis: the names it knows, once each; anything else is ignored (a newer appOS may know it). One that isn't a list declares none. */
+export function parseApis(v: unknown): Api[] {
+  return Array.isArray(v) ? [...new Set(v.filter((a): a is Api => typeof a === "string" && Object.hasOwn(APIS, a)))] : [];
+}
+
+/** Whether an app whose manifest lists `apis` (undefined: from before appos.apis) may use `api`. */
+export const declares = (apis: readonly Api[] | undefined, api: Api): boolean => !apis || apis.includes(api);
+
+/** What a call to an API the manifest doesn't list answers ("not-declared"): the entry to add. */
+export const notDeclared = (api: Api): string =>
+  `This app's manifest doesn't list "${api}" in appos.apis, so appOS refuses the call. Add "${api}" to appos.apis in its manifest.`;
+
 /** What appos.permissions may list, and the iframe allow feature each delegates. */
-export const FRAME_PERMISSIONS = { "local-network": "local-network-access", "clipboard-read": "clipboard-read" } as const;
+const FRAME_PERMISSIONS = { "local-network": "local-network-access", "clipboard-read": "clipboard-read" } as const;
 export type FramePermission = keyof typeof FRAME_PERMISSIONS;
 
 /** appos.permissions: the known names, once each; anything else is ignored (a newer appOS may know it). */
-export function parsePermissions(v: unknown): FramePermission[] | undefined {
+function parsePermissions(v: unknown): FramePermission[] | undefined {
   if (!Array.isArray(v)) return undefined;
   const out = [...new Set(v.filter((p): p is FramePermission => typeof p === "string" && Object.hasOwn(FRAME_PERMISSIONS, p)))];
   return out.length ? out : undefined;
 }
 
-/** What appos.github may ask for: "read" (GET, HEAD and GraphQL queries) and "write" (every other call). */
-export const GITHUB_SCOPES = ["read", "write"] as const;
+/** What appos.connections.github may ask for: "read" (GET, HEAD and GraphQL queries) and "write" (every other call). */
+const GITHUB_SCOPES = ["read", "write"] as const;
 export type GithubScope = (typeof GITHUB_SCOPES)[number];
 export interface GithubInfo {
   scopes: GithubScope[];
 }
 
 /**
- * appos.github: { "scopes": ["read"] } (or true, the same). "write" implies "read". Unknown scopes are ignored (a
+ * appos.connections.github: { "scopes": ["read"] } (or true, the same). "write" implies "read". Unknown scopes are ignored (a
  * newer appOS may know them); a declaration with none it knows, or of another shape, is no declaration.
  */
 export function parseGithub(v: unknown): GithubInfo | undefined {
@@ -165,7 +187,7 @@ export function parseGithub(v: unknown): GithubInfo | undefined {
   return { scopes: known.has("write") ? ["read", "write"] : ["read"] };
 }
 
-export interface AtprotoInfo {
+interface AtprotoInfo {
   /** "repo:<collection>" each: the kinds of records the app may publish in the person's own repo. */
   scopes: string[];
 }
@@ -196,40 +218,31 @@ export interface ConnectionsInfo {
 /**
  * appos.connections: { "github": { "scopes": ["read"] }, "atproto": { "scopes": ["repo:app.bsky.feed.post"] },
  * "custom": true }. Each name is a provider appOS knows, or
- * "custom"; unknown names are ignored (a newer appOS may know them). `github` is appos.github, how a manifest
- * declared GitHub before appos.connections: read when connections names no github.
+ * "custom"; unknown names are ignored (a newer appOS may know them).
  */
-export function parseConnections(v: unknown, github?: unknown): ConnectionsInfo | undefined {
+export function parseConnections(v: unknown): ConnectionsInfo | undefined {
   const c = v && typeof v === "object" && !Array.isArray(v) ? (v as { github?: unknown; atproto?: unknown; custom?: unknown }) : {};
-  const gh = parseGithub(c.github) ?? parseGithub(github);
+  const gh = parseGithub(c.github);
   const at = parseAtproto(c.atproto);
   const out: ConnectionsInfo = { ...(gh ? { github: gh } : {}), ...(at ? { atproto: at } : {}), ...(c.custom === true || (!!c.custom && typeof c.custom === "object" && !Array.isArray(c.custom)) ? { custom: true as const } : {}) };
   return out.github || out.atproto || out.custom ? out : undefined;
-}
-
-/**
- * What a build declares, from a record kept before appos.connections (a deployed build, an installed app) as well:
- * those have `github` alone.
- */
-export function connectionsOf(kept: { connections?: ConnectionsInfo; github?: GithubInfo } | undefined): ConnectionsInfo | undefined {
-  return kept?.connections ?? (kept?.github ? { github: kept.github } : undefined);
 }
 
 /** A page's path as appos.embeddable lists it: on the app's origin, never the sandbox's own (/__appos/). */
 const EMBEDDABLE_PATH = /^\/(?!\/|\\|__appos\/)[^?#\s]{0,255}$/;
 
 /** appos.embeddable: the paths it lists, once each, at most 16; anything else is ignored. */
-export function parseEmbeddable(v: unknown): string[] | undefined {
+function parseEmbeddable(v: unknown): string[] | undefined {
   if (!Array.isArray(v)) return undefined;
   const out = [...new Set(v.filter((p): p is string => typeof p === "string" && EMBEDDABLE_PATH.test(p)))].slice(0, 16);
   return out.length ? out : undefined;
 }
 
 /** The longest app description kept from a manifest; the rest is cut. */
-export const DESCRIPTION_MAX = 300;
+const DESCRIPTION_MAX = 300;
 
 /** appos.extension: 1 to 16 lowercase letters or digits, no dot. */
-export const EXTENSION_RE = /^[a-z0-9]{1,16}$/;
+const EXTENSION_RE = /^[a-z0-9]{1,16}$/;
 
 /**
  * What every app's frame gets: copying (share links and the like) and keeping the screen on while it's in front (a
@@ -242,8 +255,8 @@ export const BASE_FRAME_ALLOW = ["clipboard-write", "screen-wake-lock"] as const
  * Chrome keys a delegated permission on the top-level origin, so after one browser grant every frame whose allow
  * names it would use it silently, whichever app runs there.
  */
-export const ASKED_FRAME_PERMISSIONS = { "clipboard-read": "clipboard", "local-network": "local-network" } as const satisfies Partial<Record<FramePermission, string>>;
-export type AskedCapability = (typeof ASKED_FRAME_PERMISSIONS)[keyof typeof ASKED_FRAME_PERMISSIONS];
+const ASKED_FRAME_PERMISSIONS = { "clipboard-read": "clipboard", "local-network": "local-network" } as const satisfies Partial<Record<FramePermission, string>>;
+type AskedCapability = (typeof ASKED_FRAME_PERMISSIONS)[keyof typeof ASKED_FRAME_PERMISSIONS];
 
 /** The allow features for an app's frame: what it declared (FRAME_PERMISSIONS), less what the user hasn't allowed. */
 export function frameAllow(permissions: readonly FramePermission[] | undefined, allowed: (cap: AskedCapability) => boolean): string[] {
@@ -255,8 +268,8 @@ export function frameAllow(permissions: readonly FramePermission[] | undefined, 
 const MODULE_PATH = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\.m?js$/;
 const CLASS_NAME = /^[A-Z][A-Za-z0-9_]{0,63}$/;
 const HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
-export const MAX_BACKEND_CLASSES = 16;
-export const MAX_NETWORK_HOSTS = 32;
+const MAX_BACKEND_CLASSES = 16;
+const MAX_NETWORK_HOSTS = 32;
 
 const cleanMain = (m: unknown) => {
   const main = typeof m === "string" ? m.replace(/^\/+/, "") : undefined;
@@ -264,16 +277,16 @@ const cleanMain = (m: unknown) => {
 };
 
 /**
- * appos.actors: { Name: { main } }. v1 runs one bundled module per app, so
- * every LiveWorker names the same main. Returns the normalized LiveWorkers or an error.
+ * appos.actors: { Name: { main } }, the app's LiveWorkers. v1 runs one bundled module per app, so every LiveWorker
+ * names the same main. Returns it and the class names, in manifest order, or an error.
  */
-export function parseLiveWorkers(v: unknown): { actors: LiveWorkersInfo; main: string } | { error: string } {
+function parseLiveWorkers(v: unknown): BackendInfo | { error: string } {
   if (!v || typeof v !== "object" || Array.isArray(v)) return { error: 'appos.actors must be { "Name": { "main": "worker.js" } }.' };
   const entries = Object.entries(v as Record<string, unknown>);
   if (entries.length === 0 || entries.length > MAX_BACKEND_CLASSES) {
     return { error: `appos.actors must list 1 to ${MAX_BACKEND_CLASSES} LiveWorker classes.` };
   }
-  const liveWorkers: LiveWorkersInfo = {};
+  const classes: string[] = [];
   let main: string | undefined;
   for (const [name, a] of entries) {
     if (!CLASS_NAME.test(name)) return { error: `appos.actors: "${name}" is not a class name, like Board.` };
@@ -281,12 +294,12 @@ export function parseLiveWorkers(v: unknown): { actors: LiveWorkersInfo; main: s
     if (!m) return { error: `appos.actors.${name}.main must be a .js path inside the bundle, like worker.js.` };
     if (main !== undefined && m !== main) return { error: "appos.actors: every LiveWorker class must name the same main module for now." };
     main = m;
-    liveWorkers[name] = { main: m };
+    classes.push(name);
   }
-  return { actors: liveWorkers, main: main! };
+  return { main: main!, classes };
 }
 
-export const MAX_SERVER_ROUTES = 256;
+const MAX_SERVER_ROUTES = 256;
 const ROUTE = /^\/[A-Za-z0-9._~!$&'()*+,;=:@%\[\]\/-]{0,255}$/;
 
 /** appos.server: { main, routes }. Returns it normalized, or an error. */
@@ -305,12 +318,12 @@ export function parseServer(v: unknown): ServerInfo | { error: string } {
 export interface OpenWebInfo {
   maxBody: number;
 }
-export const OPEN_WEB_DEFAULT_BODY = 1024 * 1024;
+const OPEN_WEB_DEFAULT_BODY = 1024 * 1024;
 /** The most the platform streams to a LiveWorker in one request from the open web (the Workers runtime's own cap). */
-export const OPEN_WEB_MAX_BODY = 100 * 1024 * 1024;
+const OPEN_WEB_MAX_BODY = 100 * 1024 * 1024;
 
 /** appos.openWeb: true, {} or { maxBody: <bytes> }, the body capped at OPEN_WEB_MAX_BODY. */
-export function parseOpenWeb(v: unknown): OpenWebInfo | { error: string } {
+function parseOpenWeb(v: unknown): OpenWebInfo | { error: string } {
   if (v === true) return { maxBody: OPEN_WEB_DEFAULT_BODY };
   if (!v || typeof v !== "object" || Array.isArray(v)) return { error: 'appos.openWeb must be { "maxBody": <bytes> }.' };
   const max = (v as { maxBody?: unknown }).maxBody;
@@ -319,10 +332,10 @@ export function parseOpenWeb(v: unknown): OpenWebInfo | { error: string } {
   return { maxBody: Math.min(max as number, OPEN_WEB_MAX_BODY) };
 }
 
-type BackendFields = "backend" | "backendError" | "network" | "actors" | "server" | "openWeb" | "mcp" | "storage";
+type BackendFields = "backend" | "backendError" | "network" | "server" | "openWeb" | "mcp" | "storage";
 
 /** Validates appos.actors, appos.server, appos.network, appos.openWeb, appos.mcp and appos.storage; never throws. */
-export function parseBackend(appos: Record<string, unknown>): Pick<ManifestInfo, BackendFields> {
+function parseBackend(appos: Record<string, unknown>): Pick<ManifestInfo, BackendFields> {
   const out: Pick<ManifestInfo, BackendFields> = {};
   const net = appos.network;
   if (net === "public") out.network = "public";
@@ -350,10 +363,7 @@ export function parseBackend(appos: Record<string, unknown>): Pick<ManifestInfo,
     out.backendError = r.error;
     return out;
   }
-  if (!out.backendError) {
-    out.backend = { main: r.main, classes: Object.keys(r.actors) };
-    out.actors = r.actors;
-  }
+  if (!out.backendError) out.backend = r;
   // Only LiveWorkers are opened to the web, one file at a time.
   if ("openWeb" in appos && !out.backendError) {
     const open = parseOpenWeb(appos.openWeb);
@@ -373,7 +383,11 @@ export function parseBackend(appos: Record<string, unknown>): Pick<ManifestInfo,
   return out;
 }
 
-/** appos.companion: up to 16 absolute paths ("/a/page.html"); undefined if malformed or empty. */
+/**
+ * appos.companion: the pages (paths in the bundle) the app opens on its companion origin, for code it runs but doesn't
+ * trust (workers/sandbox/src/config.ts; the sandbox's service worker reads it). That origin's service worker opens no
+ * other page. Up to 16 absolute paths ("/a/page.html"); undefined if malformed or empty.
+ */
 export function parseCompanion(v: unknown): string[] | undefined {
   if (!Array.isArray(v) || !v.length || v.length > 16) return undefined;
   return v.every((p) => typeof p === "string" && p.startsWith("/") && !p.startsWith("//") && !p.includes("\\")) ? [...new Set(v as string[])] : undefined;
@@ -383,13 +397,13 @@ export function parseCompanion(v: unknown): string[] | undefined {
 export const CHANNEL_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 /** The channel appos.update is. */
 export const DEFAULT_CHANNEL = "stable";
-export const MAX_CHANNELS = 8;
+const MAX_CHANNELS = 8;
 
 /**
  * appos.channels: { name: feed URL }. Malformed entries, and "stable" (that
  * is appos.update), are dropped; the URLs are checked when used.
  */
-export function parseChannels(v: unknown): Record<string, string> | undefined {
+function parseChannels(v: unknown): Record<string, string> | undefined {
   if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
   const out: Record<string, string> = {};
   for (const [name, url] of Object.entries(v as Record<string, unknown>)) {
@@ -401,30 +415,82 @@ export function parseChannels(v: unknown): Record<string, string> | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
+/**
+ * One entry of appos.heritage: an app this one was forked from. Whoever signs a bundle writes its
+ * heritage, and anyone can write any, so it is credit only: nothing is granted on it, no check reads it to decide
+ * anything about the app's identity, and it never shows a check mark.
+ */
+export interface Heritage {
+  /** The DID of the app forked from (for an app from a URL, the URL). */
+  did: string;
+  name?: string;
+  version?: string;
+  build?: number;
+  /** The day it was forked, YYYY-MM-DD. */
+  forked?: string;
+}
+
+/** The most entries of appos.heritage that are read: the newest ones. */
+export const MAX_HERITAGE = 32;
+
+/** appos.heritage as written: its well-formed entries, the last MAX_HERITAGE. Undefined when there are none. */
+export function parseHeritage(v: unknown): Heritage[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const text = (x: unknown, max: number) => (typeof x === "string" && x.length > 0 && x.length <= max ? x : undefined);
+  const out: Heritage[] = [];
+  for (const raw of v) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const e = raw as Record<string, unknown>;
+    const did = text(e.did, 2048);
+    if (!did) continue;
+    const name = text(e.name, 200);
+    const version = text(e.version, 100);
+    const forked = typeof e.forked === "string" && /^\d{4}-\d{2}-\d{2}$/.test(e.forked) ? e.forked : undefined;
+    const build = typeof e.build === "number" && Number.isInteger(e.build) && e.build >= 1 ? e.build : undefined;
+    out.push({ did, ...(name ? { name } : {}), ...(version ? { version } : {}), ...(build ? { build } : {}), ...(forked ? { forked } : {}) });
+  }
+  return out.length ? out.slice(-MAX_HERITAGE) : undefined;
+}
+
+/** "Forked from Mail by example.com": a fork's credit line, from the newest heritage entry. Never a check mark. */
+export function heritageLine(heritage: Heritage[] | undefined): string | undefined {
+  const last = heritage?.at(-1);
+  if (!last) return undefined;
+  const web = /^did:web:([^:]+)/.exec(last.did)?.[1];
+  let by: string | undefined;
+  try {
+    by = web ? decodeURIComponent(web) : last.did.startsWith("did:plc:") ? last.did : undefined;
+  } catch {
+    by = undefined;
+  }
+  return `Forked from ${last.name ?? "another app"}${by ? ` by ${by}` : ""}`;
+}
+
 /** What appOS reads from an app's manifest (findManifest): the boot fields and the rest. */
 export function manifestInfo(m: ManifestJson | undefined): ManifestInfo {
   const out: ManifestInfo = bootManifestInfo(m);
   if (!m) return out;
   const appos = m.appos && typeof m.appos === "object" ? (m.appos as Record<string, unknown>) : undefined;
   if (typeof appos?.update === "string") out.update = appos.update;
+  const heritage = parseHeritage(appos?.heritage);
+  if (heritage) out.heritage = heritage;
   if (appos?.home === true) out.home = true;
   if (appos?.multiple === true) out.multiple = true;
   if (typeof appos?.extension === "string" && EXTENSION_RE.test(appos.extension)) out.extension = appos.extension;
   if (appos?.placement === "server") out.placement = "server";
+  if (appos && "apis" in appos) out.apis = parseApis(appos.apis);
   if (appos) {
     const permissions = parsePermissions(appos.permissions);
     if (permissions) out.permissions = permissions;
     const embeddable = parseEmbeddable(appos.embeddable);
     if (embeddable) out.embeddable = embeddable;
-    const connections = parseConnections(appos.connections, appos.github);
+    const connections = parseConnections(appos.connections);
     if (connections) out.connections = connections;
+    const roles = parseRoles(appos.roles);
+    if (roles) out.roles = roles;
   }
   const description = typeof m.description === "string" ? m.description.replace(/\s+/g, " ").trim().slice(0, DESCRIPTION_MAX) : "";
   if (description) out.description = description;
-  if (appos && "companion" in appos) {
-    const companion = parseCompanion(appos.companion);
-    if (companion) out.companion = companion;
-  }
   if (appos && "channels" in appos) {
     const channels = parseChannels(appos.channels);
     if (channels) out.channels = channels;
@@ -436,12 +502,6 @@ export function manifestInfo(m: ManifestJson | undefined): ManifestInfo {
 /** Reads the app's manifest from a .wbn (findManifest). */
 export function readManifest(wbn: Uint8Array): ManifestInfo {
   return manifestInfo(findWbnManifest(wbn));
-}
-
-/** One file of a .wbn by path ("/backend.js"), or undefined if it has none. */
-export function readBundleFile(wbn: Uint8Array, path: string): Uint8Array | undefined {
-  const res = readWbn(wbn).byPath.get(pathOfUrl(path));
-  return res?.status === 200 ? res.body : undefined;
 }
 
 /** The manifest's appos.did, read from a .wbn. */

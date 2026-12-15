@@ -27,24 +27,33 @@
 import "../src/buffer";
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { canWrite } from "appos-statewire/server";
-import { leanCommit, MovedError, OBJECT_MAX, OID, RefClash, Repo as GitRepo, type Author, type Changes } from "../src/git";
+import { leanCommit, MovedError, OBJECT_MAX, OID, RefClash, Repo as GitRepo, StoreFull, type Author, type Changes } from "../src/git";
 import { unframeFiles } from "../src/batch";
 import { sqlAnswers } from "./answers";
 import { BadGzip, BodyTooLarge, BodyTooSlow, GIT_PUSH_MAX, NoPlaceForBody, perSecond, readBody, readHead, type Deadline } from "./body";
 import { BUSY, HEAVY, heavy, inTurn, negotiations, NoTurn, pushes, sending, type Place } from "./gate";
 import { objectsToSend, packOf } from "./fetch";
 import { Reach, StillWalking } from "./reach";
-import { Budget, PackObjects, READ, ReadTooMuch, TooBigToRead, withBudget } from "./objects";
+import { Budget, PackObjects, READ_BUDGET, ReadTooMuch, TooBigToRead, withBudget } from "./objects";
 import { advertise, asksForPack, concat, hasCommands, PushBody, receivePack, refuseFetch, refusePush, refuseService, uploadPack } from "./smart-http";
-import { SqlFs } from "./sqlfs";
+import { FILES_MAX, SqlFs } from "./sqlfs";
+
+/** How near FILES_MAX a write first packs loose objects, and how many (about how many bytes) it packs at once. */
+const PACK_AT = 10_000;
+const PACK_BATCH = 2_000;
+const PACK_BATCH_BYTES = 16 * 1024 * 1024;
 import { PackIntake, UNFINISHED_MS } from "./intake";
-import { parseBundleHead } from "../src/bundle";
+import { bundleHead, parseBundleHead } from "../src/bundle";
 
 type Role = "owner" | "editor" | "viewer";
 interface Caller {
   user?: string;
   roles: Role[];
   web?: true;
+  /** "cli", "mcp" or "git": a token's call, not the person on the page. */
+  via?: string;
+  /** An agent of the person's, where the host names one. */
+  agent?: string;
 }
 interface Env {
   appos: {
@@ -264,7 +273,7 @@ export class Repo extends DurableObject<Env> {
   async fetch(request: Request): Promise<Response> {
     try {
       // What it reads counted against a budget of its own (objects.ts), an answer sent as it's made included.
-      return await withBudget(new Budget(READ.budget), () => this.#fetch(request));
+      return await withBudget(new Budget(READ_BUDGET), () => this.#fetch(request));
     } finally {
       (await this.#repo?.catch(() => undefined))?.reset();
     }
@@ -287,6 +296,7 @@ export class Repo extends DurableObject<Env> {
       } catch (e) {
         if (e instanceof MovedError) return error(409, "moved", e.message);
         if (e instanceof RefClash) return error(409, "ref-clash", e.message);
+        if (e instanceof StoreFull) return error(507, "full", e.message);
         if (e instanceof BodyTooLarge || e instanceof TooBigToRead) return error(413, "too-big", e.message);
         if (e instanceof ReadTooMuch) return error(413, "too-much", e.message);
         if (e instanceof NoTurn) return busy();
@@ -403,6 +413,11 @@ export class Repo extends DurableObject<Env> {
 
   async #api(request: Request, url: URL, path: string, caller: Caller & { user: string }): Promise<Response> {
     const repo = await this.#git();
+    // Near FILES_MAX, a write first packs a batch of loose objects (each commit through the API writes some), so the
+    // repository stays under it instead of refusing writes for good.
+    if (request.method !== "GET" && canWrite(caller.roles) && this.#fs.count > FILES_MAX - PACK_AT) {
+      await repo.packLoose(this.#fs.looseSync(PACK_BATCH, PACK_BATCH_BYTES));
+    }
     const q = (k: string) => url.searchParams.get(k) ?? "";
     const write = canWrite(caller.roles);
     const method = request.method;
@@ -448,7 +463,7 @@ export class Repo extends DurableObject<Env> {
         if (!refs.length) return new Response(null, { status: 204 });
         const plan = await objectsToSend(repo, this.#objects, refs.map(([oid]) => oid), []);
         const pack = packOf(repo, this.#objects, plan, false).stream.getReader();
-        const head = new TextEncoder().encode(`# v2 git bundle\n${refs.map(([oid, ref]) => `${oid} ${ref}\n`).join("")}\n`);
+        const head = bundleHead(refs);
         const body = new ReadableStream<Uint8Array>(
           {
             start: (controller) => controller.enqueue(head),
@@ -464,8 +479,7 @@ export class Repo extends DurableObject<Env> {
         return new Response(body, { headers: { "content-type": "application/octet-stream", "cache-control": "no-store" } });
       });
     }
-    if (path === "/name") {
-      if (method === "GET") return json({ name: this.title() ?? null });
+    if (method === "POST" && path === "/name") {
       const denied = needWrite();
       if (denied) return denied;
       const { name } = (await request.json()) as { name?: unknown };
@@ -473,7 +487,12 @@ export class Repo extends DurableObject<Env> {
       this.ctx.storage.kv.put("name", name.replace(/\s+/g, " ").trim().slice(0, 80));
       return json({ name: this.title() });
     }
-    if (parts[0] === "tokens") return this.#tokens(request, parts[1], caller.user);
+    if (parts[0] === "tokens") {
+      // A git token acts with its person's whole role, for as long as they hold it: only they make one, on this page,
+      // never an agent or a CLI acting for them (it would outlast its grant and its cap).
+      if (caller.via || caller.agent) return error(403, "forbidden", "Git access tokens are made on CodeStorage's page, by their person.");
+      return this.#tokens(request, parts[1], caller.user);
+    }
     if (method === "POST" && path === "/description") {
       const denied = needWrite();
       if (denied) return denied;
@@ -549,7 +568,9 @@ export class Repo extends DurableObject<Env> {
         }
         throw e;
       }
-      let total = this.#uploaded(id) + part.byteLength;
+      // A part sent again replaces the one before, so that one doesn't count.
+      const again = Number(this.#rows(`SELECT COALESCE(SUM(LENGTH(data)), 0) AS n FROM uploads WHERE id = ? AND n = ?`, id, Number(step))[0]?.n ?? 0);
+      let total = this.#uploaded(id) - again + part.byteLength;
       if (total > UPLOAD_MAX) {
         drop();
         return error(413, "too-big", `Uploads are at most ${UPLOAD_MAX / MB} MB.`);
@@ -574,7 +595,7 @@ export class Repo extends DurableObject<Env> {
       // Parts 0 to the last, each there: one dropped (or never sent) would make another file than the one sent.
       if (!parts || Number(this.#rows(`SELECT MAX(n) AS n FROM uploads WHERE id = ?`, id)[0]!.n) !== parts - 1) {
         drop();
-        return error(400, "missing-parts", `This upload's parts aren't all here (an upload is kept an hour, and at most ${UPLOADS_OPEN} at once): send it again.`);
+        return error(400, "missing-parts", `This upload's parts aren't all here (an upload is kept an hour, and at most ${UPLOADS_OPEN} at once and ${UPLOAD_MAX / MB} MB in all, so another upload may have taken its room): send it again.`);
       }
       const part = (n: number) => new Uint8Array(this.#rows(`SELECT data FROM uploads WHERE id = ? AND n = ?`, id, n)[0]!.data as ArrayBuffer);
       try {

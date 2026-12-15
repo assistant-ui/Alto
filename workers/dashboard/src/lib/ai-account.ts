@@ -5,58 +5,28 @@
 // one limit per app; signed out, the shell calls the provider with the key
 // on this device and meters locally (src/lib/ai-budget.ts).
 import { loadAccount } from "./cloud";
-import { allGrants, grantsOf, onPermissionsChanged } from "./permissions";
-import { allLimits, limitOf, onBudgetChanged } from "./ai-budget";
-import { loadAiSettings } from "./capabilities/settings";
+import { accountResource } from "./account-resource";
+import { moveSignedOutGrants } from "./permissions";
+import { flush } from "./grant-outbox";
 import { CapabilityError } from "./capabilities/errors";
-import type { SpendLimit } from "./ai-spend";
 import type { ShellModel } from "./capabilities/ai";
 
-export interface CloudPolicy {
-  allowed: boolean;
-  limit: SpendLimit;
-}
+export type { AppPolicy as CloudPolicy, AiSummary as CloudAi } from "./ai-spend";
+import type { AppPolicy as CloudPolicy, AiSummary as CloudAi } from "./ai-spend";
 
-export interface CloudAi {
-  key: { saved: boolean; hint?: string };
-  /** Per app DID: its policy there (null: never asked) and today's spend in micro-dollars. */
-  apps: Record<string, { policy: CloudPolicy | null; spent: number }>;
-}
-
-const signedIn = async () => (await loadAccount()).status === "signed-in";
-
-async function call(path: string, init: RequestInit = {}): Promise<Response> {
-  return fetch(`/api/cloud/ai${path}`, {
-    credentials: "same-origin",
-    cache: "no-store",
-    ...init,
-    headers: init.body ? { "content-type": "application/json" } : undefined,
-  });
-}
+const ai = accountResource<CloudAi>("ai");
+const call = ai.call;
 
 async function failure(res: Response): Promise<{ code: string; message: string }> {
-  const body = (await res.json().catch(() => null)) as { error?: string | { code?: string; message?: string }; message?: string } | null;
-  if (typeof body?.error === "object") return { code: body.error.code ?? "provider", message: body.error.message ?? `The cloud answered ${res.status}.` };
+  const body = (await res.json().catch(() => null)) as { error?: string | { code?: string; type?: string; message?: string }; message?: string } | null;
+  // The gateway's errors name a code where appOS refuses the call, else only the gateway's type (workers/cloud/ai.ts).
+  if (typeof body?.error === "object") return { code: body.error.code ?? body.error.type ?? "provider", message: body.error.message ?? `The cloud answered ${res.status}.` };
   return { code: body?.error ?? "unavailable", message: body?.message ?? `The cloud answered ${res.status}.` };
 }
 
-let cached: CloudAi | null | undefined;
-const listeners = new Set<() => void>();
-export function onCloudAiChanged(fn: () => void): () => void {
-  listeners.add(fn);
-  return () => listeners.delete(fn);
-}
-const changed = () => listeners.forEach((fn) => fn());
-
+export const onCloudAiChanged = ai.onChanged;
 /** The account's AI: key saved?, policies and spend today. Null signed out. */
-export async function loadCloudAi(force = false): Promise<CloudAi | null> {
-  if (cached !== undefined && !force) return cached;
-  if (!(await signedIn())) return (cached = null);
-  const res = await call("").catch(() => undefined);
-  cached = res?.ok ? ((await res.json()) as CloudAi) : null;
-  changed();
-  return cached;
-}
+export const loadCloudAi = ai.load;
 
 /** Saves the key in the account (encrypted there). Throws the cloud's refusal. */
 export async function saveCloudKey(key: string): Promise<void> {
@@ -70,118 +40,67 @@ export async function removeCloudKey(): Promise<void> {
   await loadCloudAi(true);
 }
 
-/** An app's policy as this shell holds it: its grant and limit; null when it never asked. */
-async function localPolicy(did: string): Promise<CloudPolicy | null> {
-  const grant = (await grantsOf(did)).ai;
-  if (!grant) return null;
-  return { allowed: grant === "granted", limit: await limitOf(did) };
-}
-
-// Apps whose change here hasn't reached the account yet: kept on this device (a reload or another tab sends them),
-// and sent again with backoff until the account takes them. Each send reads the answer as it is then.
-const PENDING = "appos-ai-pending";
-const RETRY_MS = [5_000, 15_000, 60_000, 300_000];
-let retries = 0;
-let retryTimer: ReturnType<typeof setTimeout> | undefined;
-/** Each app's latest send in this page: an older send that lands doesn't clear a newer one that may not. */
-const sends = new Map<string, number>();
-
-function pending(): string[] {
-  try {
-    const v: unknown = JSON.parse(localStorage.getItem(PENDING) ?? "[]");
-    return Array.isArray(v) ? v.filter((d): d is string => typeof d === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-function setPending(dids: string[]) {
-  try {
-    if (dids.length) localStorage.setItem(PENDING, JSON.stringify(dids));
-    else localStorage.removeItem(PENDING);
-  } catch {
-    // No storage here: the retries below still run while the page is open.
-  }
-}
-
-function retryLater() {
-  clearTimeout(retryTimer);
-  retryTimer = setTimeout(() => void pushPending(), RETRY_MS[Math.min(retries++, RETRY_MS.length - 1)]);
-}
-
-/** Sends the changes still pending (after a failed send, at page load, back online). */
-function pushPending(): Promise<void> {
-  const dids = pending();
-  return dids.length ? pushPolicies(dids) : Promise.resolve();
-}
-
-if (typeof window !== "undefined") window.addEventListener("online", () => void pushPending());
-
 /**
- * Sends these apps' grants and limits to the account, as they change here (null: forget, after a Reset). A send that
- * fails stays pending and is sent again until it lands. With no list (`known`: the account's apps), the page-load
- * sync: only answers this device holds for apps the account has none for. Loading a page changes nothing, so it
- * neither erases (null) nor overwrites what another device decided.
+ * Sets (or, null, forgets: ask again) an app's AI grant and limit in the account, as `as` (the user id it was made
+ * under: the cloud refuses it, "other-user", when someone else is signed in). `at`: when the person made it; the
+ * account takes it only if no later decision stands there. Resolves with the decision that stands after (this one,
+ * or the later one), which the kept answer takes before this resolves. Throws the account's refusal, with its code.
  */
-export async function pushPolicies(dids?: string[], known?: CloudAi["apps"]): Promise<void> {
-  if (!(await signedIn())) return;
-  const list = dids ?? [...new Set([...Object.keys(await allGrants()), ...Object.keys(await allLimits())])].filter((did) => !known?.[did]?.policy);
-  if (!list.length) return;
-  const mine = new Map((dids ?? []).map((d) => [d, (sends.get(d) ?? 0) + 1]));
-  for (const [d, n] of mine) sends.set(d, n);
-  if (dids) setPending([...new Set([...pending(), ...dids])]);
-  const body: Record<string, CloudPolicy | null> = {};
-  for (const did of list) {
-    const policy = await localPolicy(did);
-    if (policy || dids) body[did] = policy;
+export async function putAiPolicy(did: string, policy: CloudPolicy | null | undefined, as?: string, at?: number): Promise<CloudPolicy | null> {
+  const query = new URLSearchParams({ ...(as ? { as } : {}), ...(at ? { at: String(at), now: String(Date.now()) } : {}) }).toString();
+  const res = await call(`/apps${query ? `?${query}` : ""}`, { method: "PUT", body: JSON.stringify({ [did]: policy ?? null }) });
+  if (!res.ok) {
+    const f = await failure(res);
+    throw Object.assign(new Error(f.message), { code: f.code });
   }
-  if (!Object.keys(body).length) return;
-  const res = await call("/apps", { method: "PUT", body: JSON.stringify(body) }).catch(() => undefined);
-  if (!res?.ok) {
-    if (dids) retryLater();
-    return;
-  }
-  // Landed: what was sent is no longer pending, unless a newer send for the app went out meanwhile.
-  if (dids) setPending(pending().filter((d) => sends.get(d) !== mine.get(d)));
-  retries = 0;
-  await loadCloudAi(true);
+  const stands = standing<CloudPolicy>(await res.json().catch(() => null), did, policy ?? null);
+  takeAiPolicy(did, stands);
+  void loadCloudAi(true);
+  return stands;
 }
 
 /**
- * Once per page, signed in: the key on this device goes to the account if
- * the account has none, and each app's grant and limit go there if the account has none for it.
+ * The decision that stands for `did` after a PUT …/apps: the account's answer's (decided), or, from a cloud that
+ * doesn't answer one, the one sent.
+ */
+export function standing<P>(body: unknown, did: string, sent: P | null): P | null {
+  const decided = (body as { decided?: Record<string, P | null> } | null)?.decided;
+  return decided && Object.hasOwn(decided, did) ? (decided[did] ?? null) : sent;
+}
+
+/** The kept answer takes a policy the account took (here, or in another tab: grant-outbox.ts). */
+export function takeAiPolicy(did: string, policy: CloudPolicy | null): void {
+  ai.patch((s) => {
+    s.apps[did] = { spent: s.apps[did]?.spent ?? 0, policy };
+  });
+}
+
+/**
+ * Signed in, once per page: this device's signed-out grants move into the outbox (src/lib/permissions.ts
+ * moveSignedOutGrants), and the outbox sends what waits (src/lib/grant-outbox.ts). The key on this device never goes
+ * to the account unasked: only Settings saves it.
  */
 let synced: Promise<void> | undefined;
 export function syncAi(): Promise<void> {
   synced ??= (async () => {
-    const cloud = await loadCloudAi(true);
-    if (!cloud) return;
-    const local = (await loadAiSettings()).anthropicKey;
-    if (local && !cloud.key.saved) await saveCloudKey(local).catch(() => {});
-    // Changes from here that never landed go first, as changes (they may overwrite); then the answers the account lacks.
-    await pushPending();
-    await pushPolicies(undefined, (await loadCloudAi())?.apps ?? cloud.apps);
+    const account = await loadAccount();
+    if (account.status !== "signed-in") return;
+    await moveSignedOutGrants(account.user.id);
+    await flush();
   })().catch(() => {});
   return synced;
 }
 
-// Grant and limit changes reach the account as they happen.
-onPermissionsChanged((did, cap) => {
-  if (cap === "ai") void pushPolicies([did]);
-});
-onBudgetChanged((did, what) => {
-  // A limit set before the grant (the prompt sets both) goes with the grant.
-  if (what === "limit") void grantsOf(did).then((g) => g.ai && pushPolicies([did]));
-});
-
 const CODES: Record<string, CapabilityError["code"]> = {
   "no-key": "not-configured",
+  // The person's AI gateway app has no file for them yet (workers/cloud/roles.ts): Settings says which.
+  "no-gateway": "not-configured",
   "bad-key": "not-configured",
   denied: "denied",
   ask: "denied",
   "over-limit": "over-limit",
-  "rate-limited": "rate-limited",
   "bad-request": "bad-request",
+  rate_limit_exceeded: "rate-limited",
   invalid_request_error: "bad-request",
 };
 
@@ -210,8 +129,7 @@ function parseSse(body: ReadableStream<Uint8Array>): ReadableStream<Record<strin
 
 /**
  * A model served by the account: the cloud calls the provider with the
- * user's key, within this app's limit, and meters it. A first refusal that
- * this shell can fix (the key or the grant not synced yet) syncs and retries.
+ * user's key, within this app's grant and limit there, and meters it.
  */
 export function cloudModel(did: string, hint: string | undefined): ShellModel {
   return {
@@ -219,18 +137,10 @@ export function cloudModel(did: string, hint: string | undefined): ShellModel {
       const { abortSignal, ...rest } = options as { abortSignal?: AbortSignal };
       const send = () =>
         call("/call", { method: "POST", body: JSON.stringify({ app: did, model: hint, options: rest }), signal: abortSignal });
-      let res = await send();
+      const res = await send();
       if (!res.ok) {
-        let err = await failure(res);
-        const local = (await loadAiSettings()).anthropicKey;
-        const fixable = (err.code === "no-key" && local) || (err.code === "ask" && (await localPolicy(did)));
-        if (fixable) {
-          if (err.code === "no-key") await saveCloudKey(local!);
-          else await pushPolicies([did]);
-          res = await send();
-          if (!res.ok) err = await failure(res);
-        }
-        if (!res.ok) throw new CapabilityError(CODES[err.code] ?? "provider", err.message);
+        const err = await failure(res);
+        throw new CapabilityError(CODES[err.code] ?? "provider", err.message);
       }
       return { stream: parseSse(res.body!) };
     },

@@ -69,7 +69,7 @@ index 3c3c5863..0f737fb4 100644
  			child-src 'self' data: blob:;
 -			script-src 'self' 'unsafe-eval' 'sha256-daEgfo2VIXpx2Np71KqCCbkeQwv+68vPrx54XRcbdcs=' https: http://localhost:* blob:;
 -			connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*;"/>
-+			script-src 'self' 'unsafe-eval' 'sha256-ruTkTjbrgMXUtR0Ejf4FzXWUK2UX5Mggx6v7S4QxZdE=' https: http://localhost:* blob:;
++			script-src 'self' 'unsafe-eval' 'sha256-QYxfPhejH3IX3GiG7g9wfih66a6GnclosY8iYplMM+8=' https: http://localhost:* blob:;
 +			connect-src 'self' data: https: wss: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*;"/>
  	</head>
  	<body>
@@ -79,7 +79,7 @@ index 3c3c5863..0f737fb4 100644
  	const parentOrigin = parentOriginParam || window.origin;
  	const salt = searchParams.get('salt');
 +	// appOS: on an app's companion origin (webWorkerExtensionHostOrigin), the app's origin, the one parent whose
-+	// extensions it runs. The VS Code app's build puts the sandbox's rule here (apps/vscode/vite.config.ts); unbuilt,
++	// extensions it runs. The Code app's build puts the sandbox's rule here (apps/code/vite.config.ts); unbuilt,
 +	// there is none, and the page takes only its own origin as its parent.
 +	const companionOf = undefined/*appos:companion-app*/;
  

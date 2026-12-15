@@ -1,11 +1,13 @@
 // appos-deploy-hook: GitHub's push webhook for assistant-ui/appOS, relayed to the deploy runner (../runner.mjs), which
 // keeps a WebSocket open to it from wherever it runs, so the runner needs no address of its own.
 //   POST /github   GitHub's push delivery, sent whole (body and signature header) to every runner connected; the last
-//                  one is kept for a runner that connects later. The runner checks the signature: the relay holds no
-//                  secret, so it has none to set or leak, and a forged delivery reaches no further than the runner's
-//                  check (which, even passed, only makes it deploy what main is on GitHub).
+//                  one is kept for a runner that connects later. Only one signed with the webhook's secret: the relay
+//                  checks it, with the secret the runner hands it on each connect (kept in the Durable Object's
+//                  storage; never in its config or code), and the runner checks it again. Before any runner has
+//                  connected, nothing is accepted (503).
 //   GET  /runner   a runner's WebSocket, with ?key=<its key>: one whose SHA-256 is RUNNER_KEY_SHA256 (wrangler.jsonc),
-//                  so only the runner hears what's pushed (a private repo's commits).
+//                  so only the runner hears what's pushed (a private repo's commits). Its first message is the
+//                  webhook's secret, {"secret": "…"}.
 //   GET  /         how many runners are connected.
 // One Durable Object holds the sockets, hibernating between messages ("ping" is answered without waking it).
 import { DurableObject } from "cloudflare:workers";
@@ -39,7 +41,26 @@ export class Relay extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
+  /** A runner's message: the webhook's secret ("ping" is answered without waking this). */
+  async webSocketMessage(_ws: WebSocket, message: string | ArrayBuffer) {
+    if (typeof message !== "string") return;
+    try {
+      const { secret } = JSON.parse(message) as { secret?: unknown };
+      if (typeof secret === "string" && secret) await this.ctx.storage.put("secret", secret);
+    } catch {}
+  }
+
+  /** Whether the delivery is signed with the webhook's secret: undefined when no runner has said it yet. */
+  async signed(body: string, signature: string): Promise<boolean | undefined> {
+    const secret = await this.ctx.storage.get<string>("secret");
+    if (!secret) return undefined;
+    const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    return same(`sha256=${hex(await crypto.subtle.sign("HMAC", key, enc.encode(body)))}`, signature);
+  }
+
   async deliver(d: Delivery) {
+    const ok = await this.signed(d.body, d.signature);
+    if (ok !== true) return { refused: ok === undefined ? "no runner has connected yet" : "bad signature" };
     await this.ctx.storage.put("last", d);
     const sockets = this.ctx.getWebSockets();
     for (const ws of sockets) {
@@ -47,7 +68,7 @@ export class Relay extends DurableObject<Env> {
         ws.send(JSON.stringify(d));
       } catch {}
     }
-    return sockets.length;
+    return { runners: sockets.length };
   }
 
   runners() {
@@ -71,8 +92,9 @@ export default {
       const signature = req.headers.get("x-hub-signature-256") ?? "";
       const body = await req.text();
       if (!signature.startsWith("sha256=") || body.length > MAX_BODY) return new Response("not a signed push", { status: 400 });
-      const runners = await relay.deliver({ event, delivery: req.headers.get("x-github-delivery") ?? "", signature, body });
-      return Response.json({ runners }, { status: 202 });
+      const r = await relay.deliver({ event, delivery: req.headers.get("x-github-delivery") ?? "", signature, body });
+      if ("refused" in r) return new Response(r.refused, { status: r.refused === "bad signature" ? 401 : 503 });
+      return Response.json(r, { status: 202 });
     }
     if (url.pathname === "/runner") {
       if (req.headers.get("upgrade") !== "websocket") return new Response("a WebSocket", { status: 426 });

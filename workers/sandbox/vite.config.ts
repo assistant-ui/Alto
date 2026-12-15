@@ -9,15 +9,6 @@ import { handleApi } from "./api.ts";
 // gives each app its own origin locally.
 const root = import.meta.dirname;
 
-export const sandboxServer = {
-  host: "0.0.0.0",
-  port: 10032,
-  strictPort: true,
-  allowedHosts: ["mac-mini.taile68139.ts.net", ".localhost"],
-  // sw.js lives under /__appos/ but controls the whole origin.
-  headers: { "Service-Worker-Allowed": "/" },
-};
-
 /** Serves the worker's /__appos/ API (workers/sandbox/api.ts) locally too. */
 function sandboxApi(): Plugin {
   const middleware: Connect.NextHandleFunction = (req, res, next) => {
@@ -45,7 +36,6 @@ function sandboxApi(): Plugin {
   };
   return {
     name: "appos-sandbox-api",
-    configureServer: (server) => void server.middlewares.use(middleware),
     configurePreviewServer: (server) => void server.middlewares.use(middleware),
   };
 }
@@ -99,7 +89,7 @@ function inlineBootPage(): Plugin {
           outDir,
           emptyOutDir: false,
           modulePreload: false,
-          rollupOptions: {
+          rolldownOptions: {
             input: { boot: resolve(root, "__appos/boot.html") },
             output: {
               entryFileNames: "__appos/assets/[name]-[hash].js",
@@ -123,9 +113,15 @@ export default defineConfig({
   build: {
     outDir: resolve(root, "dist"),
     emptyOutDir: true,
-    rollupOptions: {
+    rolldownOptions: {
       input: {
         index: resolve(root, "index.html"),
+        // appOS's auth proxy, served on its own origin only (worker.ts, src/config.ts AUTH_LABEL).
+        auth: resolve(root, "__appos/auth.html"),
+        // A copy's old origin handing its data to the new one (src/move.ts, src/config.ts MOVE_PATH).
+        move: resolve(root, "__appos/move.html"),
+        // Erasing a copy without its boot page (src/erase-page.ts, src/config.ts ERASE_PATH).
+        erase: resolve(root, "__appos/erase.html"),
       },
       output: {
         entryFileNames: "__appos/assets/[name]-[hash].js",
@@ -134,6 +130,12 @@ export default defineConfig({
       },
     },
   },
-  server: sandboxServer,
-  preview: sandboxServer,
+  preview: {
+    host: "0.0.0.0",
+    port: 10032,
+    strictPort: true,
+    allowedHosts: [".localhost"],
+    // sw.js lives under /__appos/ but controls the whole origin.
+    headers: { "Service-Worker-Allowed": "/" },
+  },
 });

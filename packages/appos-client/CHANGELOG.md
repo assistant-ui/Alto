@@ -1,5 +1,212 @@
 # @assistant-ui/appos
 
+## Unreleased
+
+- Forks. "Fork…" in an app's menu makes the build on this device your own app: signed with a new key
+  made here, so a new `did:key` on a new origin, with none of the original's storage, tokens, sign-ins or grants. The
+  fork's signed manifest gets `appos.heritage` (`[{ did, name?, version?, build?, forked? }]`, oldest first): credit
+  only, shown as "Forked from Mail by example.com" with no check mark, and never trusted for anything.
+- `POST /actor/<id>/_fork` on the appOS cloud copies a file's database and blobs into a new file, of the same app or of
+  a fork of it. Owner only, from appOS's own page; the vault, sharing, links, web access and schedules are never
+  copied.
+- `appos.files.fork(key, { into? })` (the Files app only): "Duplicate" and "Fork into <fork>…" on a file's menu. With
+  `into` (a DID from the file's new `forks` field in `appos.files.all()`: the forks the user made on this device),
+  appOS asks the owner first; it rejects with
+  `cancelled` on a no. Resolves to the copy's name.
+- `backend.fetch` sends the app's data straight to its file's host with the app's own token (DBAT), never through the
+  shell; appOS's controls (`/actors`, `/trash`, a file's `_info`, `_members`, `_profiles`, `_upgrade`, `_invite`,
+  `_join`, and the calls only the shell makes) still go through it. With nobody signed in, or a host without a broker,
+  it rejects with CloudError `no-broker` (and appOS shows Sign in) instead of answering a 401.
+- `backend.connect` answers a real `WebSocket`, opened straight to the host the same way, not the shell's
+  `BackendSocket`. Its `protocol` is `""` when the backend chose none.
+- `backend.token()`: the app's own token, `{ token, expires_in }`.
+- Each direct call goes to the host of what it reaches, with that host's token: a file on another host to that host,
+  and the app's server (`/server/…`, `/whoami`) to appOS's own, whichever file the frame runs.
+- `BackendSocket` is now only a deprecated name for `WebSocket`. The shell still relays sockets for apps built on 0.0.34 and older, until Jan 14, 2027.
+- Deprecated: `appos.dbat.token`, `.fetch` and `.connect`, now `backend.token`, `.fetch` and `.connect`. They stay
+  one more release.
+- Experimental: `appos.dbat.connect(path, protocols?)`, a WebSocket to the app's backend straight from its origin with
+  its own token (in the `appos.bearer.` subprotocol), so live connections don't pass through the shell either. The host
+  checks it as it checks `appos.dbat.fetch`.
+- Copies of a `did:web` or `did:plc` app follow the feed its DID document names (the `AppOSUpdates` entry), re-read
+  with every identity check, over the manifest's `appos.update`. `appos.update` is the feed of a `did:key` app, and the
+  fallback when the document names none; `appos publish` warns when the two differ.
+- `appos.dbat.fetch()` shows the same sheets as `backend.fetch` for what the person can act on: Sign in when they're
+  signed out of the host, and a file's pending or denied upgrade.
+- `appos.dbat.fetch()` and `.token()` for a file on another host whose broker wants the person first (sign in
+  there, or let this appOS use their account): the shell shows "Connect <host>", opens that host's sign-in in a window
+  of its own, and the call asks again once the host hands out tokens.
+- Experimental: host-owned sign-in. `liveWorker.oauth(client)` answers where the file's sign-in to a provider stands
+  (`OAuthState`: `needs-client` with the host's `redirectUri` and `setClient`, `signed-out` with `signIn()` and the
+  last try's `error`, or `signed-in` with `signOut()`); `client` (`OAuthClient`) names the provider's endpoints, scopes
+  and the config names of its client id and secret, never the values. Google's code goes to the host's
+  `https://<host>/dbcr/<app DID>/callback` and on to the file's backend, which redeems it; the backend asks for a
+  token with `env.appos.oauth(client).token()`. The page never sees a code or a token, and no frame or third-party
+  cookie is involved, so it works in Safari.
+- Removed `appos.relay` and `appos.signInRedirect` (experimental, deprecated): sign-in is host-only, and appOS's shell
+  takes the tab only to the open file's own host (`/dbcr/<DID>/start`). Use `liveWorker.oauth`. The manifest's `"sign-in"` covers `liveWorker.oauth` too.
+
+## 0.0.34
+
+- `LanguageModelCallUsage.finishReason`: why each model call ended, as the AI SDK's `FinishReason` (`"stop"`,
+  `"length"`, `"content-filter"`, `"tool-calls"`, `"error"`, `"interrupted"` or `"other"`), on the session's `"usage"`
+  event. `"length"` means the answer was cut off at its output limit, which may be below `maxOutputTokens` when the
+  shell shortened the call to fit the app's AI spend limit: check it instead of comparing `outputTokens` with the limit.
+
+- `appos.dbat.token()` (experimental): a DID-bound token from the host this app runs on, `{ token, expires_in }`, for
+  this app only (`aud` its DID, `origin` its origin, 10 minutes), from the host's broker frame window to window; the
+  shell never holds it. A backend checks it with the host's `/.well-known/openid-configuration` `jwks_uri`. Rejects
+  with `"no-broker"` on a shell without one, else with the broker's error.
+- `appos.dbat.fetch(path, init?)` (experimental): a call to the app's backend on the host (`/actors`, `/actor/<id>/…`,
+  `/server/…`, as `backend.fetch` takes them), sent straight from the app's origin with its DBAT token, so the shell
+  never sees it or what it carries. The host takes the token only from the origin it was handed to. Not for live files
+  on other hosts or live connections, and Trash, deleting, sharing, opening to the web and agents answer 403
+  `"shell-only"`. `backend.fetch` is unchanged. The calls go to the host the app's file names (a cloud file's, or with
+  none, the shell's own origin as the browser says it), never to a host the page names: a page whose broker is on
+  another host rejects with `"wrong-host"`. On a site (appos-host), which opens no file, they go to the site's host.
+- `appos.relay.claim()` also resolves with `authorize_hash`: the relay's base64url SHA-256 of the `authorize` URL it
+  sent the person to. Compare it with the one you made, since a shell could swap in another sign-in page.
+
+## 0.0.33
+
+- `appos.relay.url()`'s label is the whole SHA-256 of `"appos:relay\n" + DID`, 52 base32 characters, as every appOS
+  label now is: each app's relay has a new address, so register its new `/callback` with the provider.
+  `appos.relay.claim()` sends `{ did, chain }`, and the relay checks both before the person's tap reaches its storage.
+
+- `appos.relay` (experimental) follows the DID-Bound Code Relay (DBCR): every app has a relay of its own,
+  `appos.relay.url()` (async: `https://<label>.relay.auiusercontent.com`, from the app's DID), and there is no shared
+  relay. `appos.relay.start(relay, { authorize, claimState })` takes the provider's whole sign-in URL and the app's own
+  state; `appos.relay.returned()` reads how the tab came back (`{ ok: true }` or `{ error }`); `appos.relay.claim(relay,
+  iframe)` resolves with `{ did, claim_state, result: { code } }`, and rejects with `"none"`, `"wrong_origin"` or
+  `"expired"`. The relay's claim frame hands the code, on the person's tap and with storage access, to this app's
+  origin only.
+- `appos.signInRedirect(url)` (experimental): DBCR's Go. Takes the whole tab to a relay's `/start` once the person says
+  yes to appOS's question naming its origin; appOS adds its own part (`shell`, `redirect_uri`, `state`), and reopens
+  the app with `dbcr=ok` or `dbcr_error` in its address. No `return` any more.
+- `appos.onLiveFileRemoved`: the shell keeps the removed files' ids until the callback's promise resolves, so a launch
+  closed before its deletes ran (or a callback that rejects) gets the same ids again next launch. Up to 5000 wait, not 200.
+- `appos.files.delete(key, { expect })` (the Files app only): `expect` is what the caller showed the person, `"trash"`,
+  `"delete"` or `"remove"`. When the shell would now do something else (the file's app was installed in another tab
+  while the menu was open, say), it does nothing and rejects with CloudError `"changed"`, whose `details.kind` is what
+  it would do now. Without `expect`, nothing changes.
+- OS roles: one app per person does a job for every other app, picked in appOS Settings under Roles and nowhere
+  else. The first is `ai-gateway`, which serves every app's AI calls. An app declares the roles it can fill in its
+  manifest (`"appos": { "roles": ["ai-gateway"] }`); as shipped, appOS offers only the apps it lists for a role by DID, and
+  any other with developer mode on. The holder's home file gets the host's calls with `env.appos.caller().serving`,
+  `{ role, app }`, naming the app that called. Nothing changes for apps that call AI: `appos.LanguageModel` and the AI
+  SDK in an app's server keep working, served by the person's AI gateway app when they picked one, else by appOS's
+  own. A gateway app's missing setup fails a call with `not-configured`.
+
+## 0.0.32
+
+- `appos()` and `withAppOS` read the app's built server (`appos.server`) for `appos.apis` too: a model call there (the
+  AI SDK's gateway provider, model strings) adds `"ai"`, so a server's AI isn't refused after its next build. A
+  manifest whose `appos.server` module the build doesn't have gets `"ai"`.
+
+## 0.0.31
+
+- `appos()` and `withAppOS` see `appos.files.delete()` as the `"files"` API too: the calls they look for are now every
+  call of `appos.files`, kept in step with it. They look only for calls on `appos.files`, so an app's own `files`
+  object (an IndexedDB store, a Map) no longer counts.
+- An app's server's model calls are refused with code `"not-declared"` when its build's manifest lists `appos.apis`
+  without `"ai"`, before any grant is read.
+
+## 0.0.30
+
+- An app's manifest lists the appOS APIs it may use in `appos.apis`: `"ai"`, `"microphone"`, `"files"` and
+  `"install"`. It is a ceiling, not a grant. In a manifest that has the field, a call to an API it doesn't list fails
+  at once with code `"not-declared"`, naming the entry to add, and appOS asks nothing: `appos.LanguageModel` and
+  `aiCall` without `"ai"`, `appos.voice` without `"microphone"`, `appos.files`, `newLiveFile`, `openLiveFile` and
+  `shareFile` without `"files"`, `appos.install` without `"install"`; `appos.permissions.query()` and `request()` of
+  `"ai"` or `"microphone"` reject the same way. `"files"` and `"install"` are declared, with no prompt; `"ai"` and
+  `"microphone"` are still asked the first time a feature needs them. A manifest without `appos.apis` keeps every API,
+  as before. What `appos.network`, `appos.actors`, `appos.server`, `appos.connections`, `appos.storage`,
+  `appos.openWeb`, `appos.mcp` and `appos.permissions` declare stays theirs.
+- `appos()` (Vite) and `withAppOS` (Next.js) fill the built manifest's `appos.apis` with the APIs the app's code
+  calls, keep what it lists, and say what they added. A manifest without the field gets one.
+
+## 0.0.29
+
+- `appos.liveWorkers.revoke(id, user)` takes the person's role away again, as before 0.0.28, from the app's page or
+  its server: removing access is the app's to do. 0.0.28 opened the Share sheet instead, which an app's server, with
+  no one to click, could not use. Adding someone, changing a role and making links stay the Share sheet's.
+
+## 0.0.28
+
+- Who a file is shared with is the person's choice in appOS's Share sheet, never an app's call.
+  `appos.liveWorkers.revoke(id, user)` opens the Share sheet for the file, where its owner takes the role away, and
+  resolves once it shows. An app's own calls to a LiveWorker's `_members`, `_links`, `_invite` or `_join` are refused
+  (403 `shell-only`); the first three open the Share sheet instead.
+- A share link is joined in appOS, once the person says yes to it, before the app opens. `liveWorkers.launched()`
+  still answers the link's LiveWorker, joined.
+
+## 0.0.27
+
+- An app's server (its route handlers, `appos.server`) runs only in the appOS cloud inside appOS. Signed out, its
+  routes answer 401 `{ "error": "sign-in-required" }` and appOS shows "Sign in to use this app" in the app's pane;
+  with the cloud unreachable (or none in that appOS) they answer 503 `{ "error": "cloud-unavailable" }`. The page
+  loads `/_appos/server.js` only with no appOS shell: in a tab of its own, or embedded in a site with appos-host.
+
+## 0.0.26
+
+- A Next.js app's route handlers no longer run in the page when the appOS cloud can't be reached: the request answers
+  503 `{ "error": "cloud-unavailable" }`, and the page doesn't load `/_appos/server.js`. Signed out, outside appOS
+  and in a site's embed, the page still runs it.
+
+## 0.0.25
+
+- `appos.openSettings()` opens Settings only from the person's click or key press in the app, within a few seconds of
+  it. A call without one (on load, from a timer, after an error the app wasn't asked about) rejects with code
+  `"needs-user-gesture"` and nothing opens. Call it from a button's handler, as after a `"not-configured"` error.
+
+## 0.0.24
+
+- `appos.launchData()` is deprecated: nothing makes file links (`#d=`) any more. It goes in the next release, with the
+  shell's opening of those links and of a bare `/a/<did>`.
+- The SDK's sheets name the app as appOS does, from its manifest (`short_name`, `name`), else its page's `<title>`.
+  `appos.setName()` is deprecated: drop the call (it still names the sheets while it stays).
+- `appos.share(id)` opens appOS's Share sheet for the file and resolves once it shows. It no
+  longer makes a link of its own or takes a role, and answers nothing: the person makes and copies links in the sheet.
+- `appos.openShare(id)` is deprecated: it is the same call as `appos.share(id)`, an alias for now.
+- `appos.LanguageModel`: `maxOutputTokens` on `create()` and `prompt()`, how much one model call may write (4,096
+  unless set, up to the model's most); `stopWhen` on a prompt, called after each step that called tools, which ends
+  the prompt when it returns true; `usage` counts `cacheReadTokens` and `cacheWriteTokens`. The shell now caches every
+  call's prompt (Anthropic's automatic prompt caching) unless the call places its own breakpoints, so a session's
+  later prompts read the conversation from the cache. A prompt with `stopWhen` has no 32-step limit: it ends its own
+  loop. A call the model refused rejects with code `"refused"`, after the shell's refusal fallback (on every Claude
+  model but Haiku) had its turn.
+- `LiveWorkerInfo.storage`: the room a file's blobs have, `{ bytes, blobs, most }`, as the cloud already sent it (null
+  on a host that keeps no blobs).
+- `liveWorkers.open(id)` joins the share link that launched the app on `id` first, so someone new to the file can open
+  it. Every `open()` of it shares that one join, and the link is spent only once the join succeeds or is refused.
+- `Capability` names `"local-network"`, which the shell already answers, so `appos.permissions.query("local-network")` compiles.
+- `appos.onSite()`: whether a site runs the page (appos-host's embed) rather than appOS.
+- `pack()` now leaves out dot files and most of `.vite`, so a project's `.env` no longer lands in a bundle. `pack()` and
+  `appos-pack` leave out dot files and folders (`.env`, `.well-known` and the like) and all of `.vite` but
+  `appos-startup.json`, as `appos pack` does, so a folder packs into the same bundle whichever command packed it.
+
+## 0.0.23
+
+- The optional peer dependency on `@ai-sdk/provider` is gone: only 0.0.22's removed `./ai-sdk` needed it, and npm
+  enforces an optional peer's range, so 0.0.22 beside `@ai-sdk/provider` 3 failed to install (ERESOLVE).
+
+## 0.0.22
+
+### Fixes
+
+- Importing the package on a server no longer throws: it reads `document.title` and `location.hash` only where they
+  exist (0.0.21's index.js threw "document is not defined" in Node, as in a Next.js client component's server pass).
+- `aiCall`'s stream ends with the signal's reason when the call is aborted.
+
+### Removed: exports no app uses (Simon's export cleanup, AUI-892)
+
+- `@assistant-ui/appos/ai-sdk` and `apposModel()` are gone: `appos.LanguageModel` is how an app calls a model.
+- `showSheet`, the deprecated `GithubInit` type (use `ConnectionInit`; 0.0.7's note said it was gone, it is now),
+  `LiveWorker.websocket()`, `appos.liveWorkers.grant()` (a share link gives a role; `revoke()` stays),
+  `LiveText.rev`, and `writeApp` from `./next` (the adapter still runs it).
+- Types that were exported from their modules but never reachable from the package: `DefaultManifest`, and the
+  LanguageModel helpers `Role`, `ContentType`, `ThinkingEffort`, `ExpectedIO`, `MessageContent`, `CreateMonitor`.
+
 ## 0.0.21
 
 ### The appos() Vite plugin writes no note again

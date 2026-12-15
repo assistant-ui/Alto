@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/trust.ts at 67686c274f99a336fc61e2ccf7203eded88e58e4: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/trust.ts at 69acaad0e8585a29173394fb6de4ea4663cbdc20: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * The keys of the owner's devices this machine trusts, and the check of their signatures (AUI-465; the owner: "even if
  * the backend gets hacked, I don't want someone to be able to send messages as me"). The list is harness-launcher's
@@ -26,7 +26,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { verify as verifySignature, type StatewireSignature } from "@statewire/signature";
+import { SKEW_MS, verify as verifySignature, type StatewireSignature } from "@statewire/signature";
 import { boards, configDir, readJson, writeJson } from "./config.ts";
 import { personalInbox } from "./inbox.ts";
 import type { By, Message, Step } from "./protocol.ts";
@@ -119,11 +119,7 @@ export const checking = (): boolean => paired().checking;
 /** Why the paired list trusts nothing here, when it is there but unreadable. */
 export const pairedProblem = (): string | undefined => paired().problem;
 
-/** How far a signature's time may be from the time the board gives the words (clocks and queues apart). */
-export const SKEW_MS = 15 * 60_000;
-/** The oldest a signature on an event the agent hears as it comes may be, by this machine's clock (not the board's). */
-export const LIVE_MAX_AGE_MS = 24 * 3600_000;
-/** How long a delivery is remembered: past LIVE_MAX_AGE_MS a delivery again is old anyway. */
+/** How long a delivery is remembered: past a day (the oldest a live event's signature may be) a delivery again is old anyway. */
 const DELIVERED_KEPT_MS = 3 * 24 * 3600_000;
 const FILES_KEPT = 2000;
 
@@ -245,7 +241,7 @@ function keepFileHashes(hashes: [string, string][]): void {
 
 export type Why = "unsigned" | "legacy" | "unknown" | "bad" | "changed" | "redacted" | "elsewhere" | "asked" | "stale" | "old" | "replayed" | "duplicate" | "unposted" | "reposted";
 /** A check's answer: signed by `device` (its name in the paired list), or why not. */
-export type Verdict = { ok: true; device: string } | { ok: false; why: Why };
+type Verdict = { ok: true; device: string } | { ok: false; why: Why };
 
 const WHY: Record<Why, string> = {
   unsigned: "not signed by a paired device",
@@ -300,7 +296,7 @@ export type Expected = {
   step?: string;
   /** An answer's question (askedOf the step as the board says it is now): the one its device signed. */
   asked?: string;
-  /** This machine's time, for an event heard as it comes: its signature must be younger than LIVE_MAX_AGE_MS. */
+  /** This machine's time, for an event heard as it comes: its signature must be younger than a day, by this machine's clock. */
   live?: number;
 };
 
@@ -391,7 +387,7 @@ export async function checkMessage(m: Message, board: string, o: { answer?: () =
 }
 
 /** The step a message quotes, as its task has it now (the question its signature covers). */
-export type QuotedStep = { type: string; data: Record<string, unknown> };
+type QuotedStep = { type: string; data: Record<string, unknown> };
 /** What a quoted step that isn't on the task asks: nothing a page ever signed. */
 const NO_STEP = "\u0000no such step";
 
@@ -497,7 +493,9 @@ export async function verifyAnswer(step: { id: string; type: string; state: stri
   const words = entries.map((e) => signedText(e.text)).join("\n");
   const answer = (step.data.answer as { text?: unknown } | undefined)?.text;
   if (step.type === "user.ask" || step.type === "user.review") {
-    if (typeof answer === "string" && signedText(answer) !== words) return { verdict: no("changed") };
+    // The board keeps a step's last SIGNED_KEPT signed answers (engine.ts), the text all of them: past that, its end.
+    const text = typeof answer === "string" ? signedText(answer) : undefined;
+    if (text !== undefined && text !== words && !(entries.length >= SIGNED_KEPT && text.endsWith(`\n${words}`))) return { verdict: no("changed") };
   }
   // What the board made of the words is what the agent reads (the outcome's note): it is what they say, or there is none.
   const note = step.outcome?.note;
@@ -509,6 +507,9 @@ export async function verifyAnswer(step: { id: string; type: string; state: stri
   if (step.type === "user.choose" && note !== undefined && note !== chosen(words, step.data.options)) return { verdict: no("changed") };
   return { verdict: first!, words };
 }
+
+/** How many signed answers the board keeps on a step (engine.ts SIGNED_KEPT). */
+const SIGNED_KEPT = 20;
 
 /** Whether an approval's words say yes (engine.ts #answerOf). */
 export const isYes = (text: string) => /^(approve|approved|yes|ok|send)\b/i.test(text.trim());

@@ -1,7 +1,8 @@
 import type { VerifiedIdentity } from "../../dashboard/src/lib/swbn/identity";
-import { parseRangeHeader } from "../../dashboard/src/lib/swbn/range";
-import { asRanBuilds, type RanBuilds } from "../../dashboard/src/lib/swbn/release";
-import { readWbn } from "../../dashboard/src/lib/swbn/wbn";
+import { bundlePaths, rangeAnswer } from "../../dashboard/src/lib/swbn/range";
+import { sha256Hex } from "../../dashboard/src/lib/swbn/digest";
+import { asRanBuilds, withFloor, type RanBuilds } from "../../dashboard/src/lib/swbn/release";
+import { primaryPath, readWbn } from "../../dashboard/src/lib/swbn/wbn";
 
 /** One HTTP response from an unsigned bundle, keyed by its URL path. */
 export interface StoredResponse {
@@ -11,21 +12,19 @@ export interface StoredResponse {
   body: Uint8Array;
 }
 
-export interface ParsedBundle {
+interface ParsedBundle {
   primaryPath: string;
   records: StoredResponse[];
 }
 
-const DB_NAME = "appos-sandbox";
+/** The sandbox's own records on an app's origin, beside the app's databases. */
+export const DB_NAME = "appos-sandbox";
 const RESPONSES = "responses";
 const META = "meta";
 /** Stored unsigned .wbn bytes keyed by their SHA-512. */
 const BUNDLES = "bundles";
-/** Legacy key from before signed bundles unified onto RANGE_KEY; still cleared on write/erase. */
-const META_KEY = "current";
 /**
- * The builds this copy ran (release.ts RanBuilds): its floor, and the highest build with its hash. Only goes up; erasing
- * the origin takes it (boot.ts checkRan). A record from before, when this key held the highest release, reads as none.
+ * The builds this copy ran (release.ts RanBuilds). Only goes up; erasing the origin takes it (boot.ts checkRan). A record from before, when this key held the highest release, reads as none.
  */
 const HIGHEST_KEY = "highest";
 /** An app from a URL: { base } (workers/dashboard/src/lib/remote.ts). Never alongside a bundle. */
@@ -46,8 +45,6 @@ export interface RangeMeta {
   /** SHA-512 of the .wbn, hex, from the signed list. */
   bundleHash: string;
   primaryPath: string;
-  version: string;
-  build?: number;
   identity: VerifiedIdentity;
 }
 
@@ -56,48 +53,42 @@ export async function readRange(db: IDBDatabase): Promise<RangeMeta | undefined>
   return m && typeof m.url === "string" && m.block instanceof Uint8Array && m.identity ? m : undefined;
 }
 
-/** The builds this copy ran (HIGHEST_KEY), if it keeps any yet. */
-export async function readRan(db: IDBDatabase): Promise<RanBuilds | undefined> {
-  return asRanBuilds(await req(db.transaction(META).objectStore(META).get(HIGHEST_KEY)));
-}
-
 export interface OriginBinding {
   parent?: string;
   bound?: string;
+  /** On a salted origin (labelInChain, identity.ts), the chain `bound` runs on: what the app shows to prove it (sw.ts PROOF_PATH). */
+  chain?: string;
 }
 
 function putBinding(metaStore: IDBObjectStore, binding?: OriginBinding) {
   if (binding?.parent) metaStore.put(binding.parent, PARENT_KEY);
   if (binding?.bound) metaStore.put(binding.bound, BOUND_KEY);
+  if (binding?.chain) metaStore.put(binding.chain, CHAIN_KEY);
 }
 
 /**
- * Makes this origin a range-loaded bundle: whatever it held goes. `swbn`: the
- * whole bundle, kept (under meta.bundleHash) for one signed without a file list, whose list comes from it (wholeHead).
- * `ran`: the builds the copy ran, this one included (release.ts ranAfter), kept in the same write.
+ * Makes this origin a range-loaded bundle: whatever it held goes, a whole bundle kept for one signed without a file
+ * list included (installed before those were refused; the read of one still stored stays). `ran`: the builds the copy ran, this one included (release.ts ranAfter), kept in the same write.
  */
 export async function writeRange(
   db: IDBDatabase,
   meta: RangeMeta,
-  swbn?: Uint8Array,
   ran?: RanBuilds,
   binding?: OriginBinding,
 ): Promise<void> {
   const tx = db.transaction([RESPONSES, META, BUNDLES], "readwrite");
   tx.objectStore(RESPONSES).clear();
   tx.objectStore(BUNDLES).clear();
-  if (swbn) tx.objectStore(BUNDLES).put(swbn, meta.bundleHash);
   const metaStore = tx.objectStore(META);
-  metaStore.delete(META_KEY);
   metaStore.delete(URL_BUNDLE_KEY);
   metaStore.delete(REMOTE_KEY);
   if (ran) metaStore.put(ran, HIGHEST_KEY);
   metaStore.put(meta, RANGE_KEY);
   putBinding(metaStore, binding);
-  return done(tx);
+  return commit(db, tx);
 }
 
-export interface UrlBundleMeta {
+interface UrlBundleMeta {
   /** The bundle's URL (bundleUrlId); this origin's label is its hash. */
   url: string;
   /** SHA-256 of the .wbn (the parent's cache key). */
@@ -127,12 +118,11 @@ export async function writeUrlBundle(
   tx.objectStore(BUNDLES).clear();
   tx.objectStore(BUNDLES).put(wbn, meta.bundleHash);
   const metaStore = tx.objectStore(META);
-  metaStore.delete(META_KEY);
   metaStore.delete(REMOTE_KEY);
   metaStore.delete(RANGE_KEY);
   metaStore.put(meta, URL_BUNDLE_KEY);
   putBinding(metaStore, binding);
-  return done(tx);
+  return commit(db, tx);
 }
 
 /**
@@ -169,16 +159,16 @@ export async function writeRemote(db: IDBDatabase, remote: RemoteMeta, binding?:
   tx.objectStore(RESPONSES).clear();
   tx.objectStore(BUNDLES).clear();
   const metaStore = tx.objectStore(META);
-  metaStore.delete(META_KEY);
   metaStore.delete(URL_BUNDLE_KEY);
   metaStore.delete(RANGE_KEY);
   metaStore.put(remote, REMOTE_KEY);
   putBinding(metaStore, binding);
-  return done(tx);
+  return commit(db, tx);
 }
 
 export function parseBundle(bytes: Uint8Array): ParsedBundle {
-  const { primary, responses } = readWbn(bytes);
+  const read = readWbn(bytes);
+  const { responses } = read;
   const records: StoredResponse[] = responses.map((res) => ({
     path: res.path,
     status: res.status,
@@ -186,17 +176,14 @@ export function parseBundle(bytes: Uint8Array): ParsedBundle {
     // Copy out of the whole bundle buffer so IndexedDB doesn't retain the full buffer per response.
     body: res.body.slice(),
   }));
-  const primaryPath =
-    primary ??
-    (records.some((r) => r.path === "/") ? "/" : "/index.html");
-  return { primaryPath, records };
+  return { primaryPath: primaryPath(read), records };
 }
 
 /**
  * What a response must be to be served: its status, its headers and the
  * SHA-256 of its body. Equal only for the same response.
  */
-export async function recordDigest(record: Pick<StoredResponse, "status" | "headers" | "body">): Promise<string> {
+async function recordDigest(record: Pick<StoredResponse, "status" | "headers" | "body">): Promise<string> {
   const headers = Object.entries(record.headers).map(([k, v]) => [k.toLowerCase(), v]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return `${record.status} ${JSON.stringify(headers)} ${await sha256Hex(record.body)}`;
 }
@@ -218,13 +205,6 @@ export async function matchesBundle(record: StoredResponse, digests: Map<string,
   return expected !== undefined && expected === (await recordDigest(record));
 }
 
-export async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
-  return [...new Uint8Array(digest)]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
 function req<T>(r: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     r.onsuccess = () => resolve(r.result);
@@ -241,32 +221,92 @@ function done(tx: IDBTransaction): Promise<void> {
 }
 
 /**
- * Version 2 stores only verified, signed bundles, and the bundle itself so
- * it can be checked again. Version 1 held unsigned ones, so upgrading drops
- * them; appOS sends the bundle again on next open.
+ * This origin's store: RESPONSES (an unsigned bundle's files), BUNDLES (an unsigned .wbn, or a signed .swbn kept whole)
+ * and META (the bundle, URL bundle or app from a URL it holds, the parent, the bound app, the builds it ran and, on the
+ * keep origin, kept salts). Version 2: no origin in use holds a version 1 one (AUI-856 made every label new).
  */
-export function openStore(): Promise<IDBDatabase> {
+export async function openStore(): Promise<IDBDatabase> {
   const open = indexedDB.open(DB_NAME, 2);
-  open.onupgradeneeded = (e) => {
-    if (e.oldVersion < 1) {
-      open.result.createObjectStore(RESPONSES, { keyPath: "path" });
-      open.result.createObjectStore(META);
-    } else {
-      open.transaction!.objectStore(RESPONSES).clear();
-      open.transaction!.objectStore(META).clear();
-    }
+  open.onupgradeneeded = () => {
+    open.result.createObjectStore(RESPONSES, { keyPath: "path" });
+    open.result.createObjectStore(META);
     open.result.createObjectStore(BUNDLES);
   };
-  return req(open);
+  const db = await req(open);
+  await restoreMeta(db).catch(() => {});
+  return db;
 }
 
-export async function sha512Hex(bytes: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-512", bytes as BufferSource);
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+/**
+ * META's copy in Cache Storage (AUI-798). WebKit keeps a cross-site frame's IndexedDB and localStorage in memory only:
+ * Safari, and the iPhone and Mac apps' web views, lose them whenever they quit, while the frame's Cache Storage (where
+ * the app's checked files are, range.ts) is usually kept. So the copy's record (the app it checked, the builds it ran,
+ * its parent) would go at every quit, and the app be read, checked and its publisher asked again, or refused offline.
+ * Every META write is copied here (commit), and a META that opens empty is filled from it (restoreMeta).
+ *
+ * It is this origin's own storage, which the app's code can write as it can IndexedDB, and every reader of META treats
+ * it as the app's to write already (boot.ts checks a stored head against the parent's Trust; sw.ts against the build the
+ * parent names): the copy changes no check. An unsigned bundle's record stays out, as its files are only in IndexedDB.
+ * Erasing the origin takes it with the rest (erase.ts).
+ */
+const META_COPY = "appos-meta";
+const metaCopyUrl = () => `${location.origin}/__appos/meta-copy`;
+
+const BYTES = "$bytes";
+function encodeMeta(entries: [string, unknown][]): string {
+  return JSON.stringify(entries, (_key, value: unknown) => {
+    if (!(value instanceof Uint8Array)) return value;
+    let binary = "";
+    for (let i = 0; i < value.length; i += 0x8000) binary += String.fromCharCode(...value.subarray(i, i + 0x8000));
+    return { [BYTES]: btoa(binary) };
+  });
+}
+
+function decodeMeta(text: string): [string, unknown][] {
+  const parsed: unknown = JSON.parse(text, (_key, value: unknown) => {
+    const bytes = (value as Record<string, unknown> | null)?.[BYTES];
+    if (typeof bytes !== "string" || Object.keys(value as object).length !== 1) return value;
+    return Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0));
+  });
+  return Array.isArray(parsed) ? parsed.filter((e): e is [string, unknown] => Array.isArray(e) && e.length === 2 && typeof e[0] === "string") : [];
+}
+
+/** Commits a META write, then copies META to Cache Storage. A copy that fails leaves the last one: it only speeds a reopen. */
+async function commit(db: IDBDatabase, tx: IDBTransaction): Promise<void> {
+  await done(tx);
+  await copyMeta(db).catch(() => {});
+}
+
+async function copyMeta(db: IDBDatabase): Promise<void> {
+  if (typeof caches === "undefined") return;
+  const store = db.transaction(META).objectStore(META);
+  const [keys, values] = await Promise.all([req(store.getAllKeys()), req(store.getAll())]);
+  const entries = keys.flatMap((k, i): [string, unknown][] => (typeof k === "string" && k !== URL_BUNDLE_KEY ? [[k, values[i]]] : []));
+  await (await caches.open(META_COPY)).put(metaCopyUrl(), new Response(encodeMeta(entries), { headers: { "content-type": "application/json" } }));
+}
+
+/** Fills an empty META from its copy (META_COPY): the browser dropped this origin's IndexedDB, and kept its caches. */
+async function restoreMeta(db: IDBDatabase): Promise<void> {
+  if (typeof caches === "undefined") return;
+  if ((await req(db.transaction(META).objectStore(META).count())) > 0) return;
+  // caches.open would make the cache: an origin that never had one keeps none.
+  if (!(await caches.has(META_COPY))) return;
+  const hit = await (await caches.open(META_COPY)).match(metaCopyUrl());
+  if (!hit) return;
+  const entries = decodeMeta(await hit.text());
+  if (!entries.length) return;
+  const tx = db.transaction(META, "readwrite");
+  const store = tx.objectStore(META);
+  // Only into a META still empty: another page of this origin may have written since.
+  const count = store.count();
+  count.onsuccess = () => {
+    if (count.result === 0) for (const [key, value] of entries) store.put(value, key);
+  };
+  await done(tx);
 }
 
 /** The stored unsigned .wbn for the current URL bundle, or the .swbn of a signed one kept whole (writeRange). */
-export async function readSignedBundle(db: IDBDatabase, bundleHash: string): Promise<Uint8Array | undefined> {
+export async function readBundleBytes(db: IDBDatabase, bundleHash: string): Promise<Uint8Array | undefined> {
   const value = await req(db.transaction(BUNDLES).objectStore(BUNDLES).get(bundleHash));
   return value instanceof Uint8Array ? value : undefined;
 }
@@ -274,22 +314,11 @@ export async function readSignedBundle(db: IDBDatabase, bundleHash: string): Pro
 /**
  * The origin of the page that opened the app here (frame-policy.ts), recorded by the boot page as it opens it. On an
  * origin labelIn(the app's id, parent), a changed record only makes the app's files unservable (sw.ts); on a salted one
- * the service worker serves the app the boot page bound it to (readBound), and the record only says which page may open
+ * the service worker serves the app the boot page bound it to (BOUND_KEY), and the record only says which page may open
  * the app's pages directly (inject.ts). The app learns nothing from it: every message its parent sends carries the same
  * origin. Kept under its old name, from when only nested origins had one.
  */
 const PARENT_KEY = "nested";
-
-export async function readParent(db: IDBDatabase): Promise<string | undefined> {
-  const parent = await req(db.transaction(META).objectStore(META).get(PARENT_KEY));
-  return typeof parent === "string" && parent ? parent : undefined;
-}
-
-export async function writeParent(db: IDBDatabase, parent: string): Promise<void> {
-  const tx = db.transaction(META, "readwrite");
-  tx.objectStore(META).put(parent, PARENT_KEY);
-  return done(tx);
-}
 
 /**
  * On a salted origin (labelInSalted, identity.ts), the app id the boot page checked this origin's label against with
@@ -299,10 +328,8 @@ export async function writeParent(db: IDBDatabase, parent: string): Promise<void
  */
 const BOUND_KEY = "bound";
 
-export async function readBound(db: IDBDatabase): Promise<string | undefined> {
-  const id = await req(db.transaction(META).objectStore(META).get(BOUND_KEY));
-  return typeof id === "string" && id ? id : undefined;
-}
+/** On a salted origin, the chain the boot page checked this origin's label with (labelInChain): the app's proof. */
+const CHAIN_KEY = "chain";
 
 export interface OriginMeta {
   range?: RangeMeta;
@@ -310,6 +337,7 @@ export interface OriginMeta {
   urlBundle?: UrlBundleMeta;
   parent?: string;
   bound?: string;
+  chain?: string;
   ran?: RanBuilds;
 }
 
@@ -323,6 +351,7 @@ export function readOriginMeta(db: IDBDatabase): Promise<OriginMeta> {
     const urlReq = store.get(URL_BUNDLE_KEY);
     const parentReq = store.get(PARENT_KEY);
     const boundReq = store.get(BOUND_KEY);
+    const chainReq = store.get(CHAIN_KEY);
     const ranReq = store.get(HIGHEST_KEY);
     tx.onerror = () => reject(tx.error);
     tx.oncomplete = () => {
@@ -337,6 +366,7 @@ export function readOriginMeta(db: IDBDatabase): Promise<OriginMeta> {
         urlBundle: u && typeof u.url === "string" && typeof u.bundleHash === "string" ? u : undefined,
         parent: typeof p === "string" && p ? p : undefined,
         bound: typeof b === "string" && b ? b : undefined,
+        chain: typeof chainReq.result === "string" && chainReq.result ? chainReq.result : undefined,
         ran: asRanBuilds(ranReq.result),
       });
     };
@@ -345,36 +375,75 @@ export function readOriginMeta(db: IDBDatabase): Promise<OriginMeta> {
 
 /** Writes `parent` and/or `bound` in a single META readwrite transaction. */
 export async function writeBinding(db: IDBDatabase, binding: OriginBinding): Promise<void> {
-  if (!binding.parent && !binding.bound) return;
+  if (!binding.parent && !binding.bound && !binding.chain) return;
   const tx = db.transaction(META, "readwrite");
   putBinding(tx.objectStore(META), binding);
-  return done(tx);
+  return commit(db, tx);
 }
 
-export async function writeBound(db: IDBDatabase, id: string): Promise<void> {
+/**
+ * move.ts: true once this origin's data has moved, in (on a copy's new origin) or out (on its old one). On a new origin
+ * whose move failed, `{ tries, at }`: how many boots tried it, and when the last did (moveDue).
+ */
+const MOVED_KEY = "moved";
+
+interface MoveTries {
+  tries: number;
+  at: number;
+}
+
+export async function readMoved(db: IDBDatabase): Promise<boolean> {
+  return (await req(db.transaction(META).objectStore(META).get(MOVED_KEY))) === true;
+}
+
+/** The wait after a copy's first failed move (x4 after each), and the longest: it keeps trying daily. */
+const MOVE_WAIT_MS = 60_000;
+const MOVE_WAIT_MAX_MS = 24 * 60 * 60_000;
+
+/**
+ * Whether a boot should try this origin's move (again): not settled, and its last failure long enough ago (1 minute,
+ * then 4, 16… up to a day, for as long as it fails: the old origin keeps the data until a move settles). Until then the
+ * app opens as it is, and the service worker takes quick opens.
+ */
+export async function moveDue(db: IDBDatabase, now = Date.now()): Promise<boolean> {
+  const v = (await req(db.transaction(META).objectStore(META).get(MOVED_KEY))) as true | Partial<MoveTries> | undefined;
+  if (v === true) return false;
+  if (!v || typeof v !== "object" || typeof v.tries !== "number" || typeof v.at !== "number") return true;
+  return now - v.at >= Math.min(MOVE_WAIT_MS * 4 ** Math.min(v.tries - 1, 10), MOVE_WAIT_MAX_MS) || now < v.at;
+}
+
+/** Records a boot's failed move (moveDue). */
+export async function writeMoveFailed(db: IDBDatabase, now = Date.now()): Promise<void> {
+  const v = (await req(db.transaction(META).objectStore(META).get(MOVED_KEY))) as true | Partial<MoveTries> | undefined;
+  if (v === true) return;
+  const tries = (v && typeof v === "object" && typeof v.tries === "number" ? v.tries : 0) + 1;
   const tx = db.transaction(META, "readwrite");
-  tx.objectStore(META).put(id, BOUND_KEY);
-  return done(tx);
+  tx.objectStore(META).put({ tries, at: now } satisfies MoveTries, MOVED_KEY);
+  return commit(db, tx);
+}
+
+export async function writeMoved(db: IDBDatabase): Promise<void> {
+  const tx = db.transaction(META, "readwrite");
+  tx.objectStore(META).put(true, MOVED_KEY);
+  return commit(db, tx);
 }
 
 /**
  * On the keep origin (KEEP_LABEL in config.ts): a salt for each page that keeps one there, by that page's origin, in
- * case it loses its own copy. Under the old key, with no page named: the one salt kept before salts had owners, which
- * only a page that sends that same salt claims.
+ * case it loses its own copy.
  */
-const SALT_KEY = "salt";
+const saltKey = (owner: string) => `salt:${owner}`;
 
-export async function readKeptSalt(db: IDBDatabase, owner?: string): Promise<string | undefined> {
-  const salt = await req(db.transaction(META).objectStore(META).get(owner === undefined ? SALT_KEY : `${SALT_KEY}:${owner}`));
+export async function readKeptSalt(db: IDBDatabase, owner: string): Promise<string | undefined> {
+  const salt = await req(db.transaction(META).objectStore(META).get(saltKey(owner)));
   return typeof salt === "string" && salt ? salt : undefined;
 }
 
-/** Keeps `salt` for `owner`; claiming the ownerless one (`claimed`) drops it. */
-export async function writeKeptSalt(db: IDBDatabase, owner: string, salt: string, claimed = false): Promise<void> {
+/** Keeps `salt` for `owner`. */
+export async function writeKeptSalt(db: IDBDatabase, owner: string, salt: string): Promise<void> {
   const tx = db.transaction(META, "readwrite");
-  tx.objectStore(META).put(salt, `${SALT_KEY}:${owner}`);
-  if (claimed) tx.objectStore(META).delete(SALT_KEY);
-  return done(tx);
+  tx.objectStore(META).put(salt, saltKey(owner));
+  return commit(db, tx);
 }
 
 /** A slow publisher's answer must not replace a newer read or apply to a different build. */
@@ -388,7 +457,21 @@ export async function writeIdentity(db: IDBDatabase, checked: RangeMeta, identit
   const store = tx.objectStore(META);
   const range = (await req(store.get(RANGE_KEY))) as RangeMeta | undefined;
   if (stillChecking(range, checked)) store.put({ ...range, identity } satisfies RangeMeta, RANGE_KEY);
-  return done(tx);
+  return commit(db, tx);
+}
+
+/**
+ * Raises this copy's floor (HIGHEST_KEY) to the DID document's, `floor`, when that is higher (release.ts withFloor), in
+ * one transaction with its read, so it only goes up. Returns the record as kept.
+ */
+export async function raiseFloor(db: IDBDatabase, floor: number | undefined): Promise<RanBuilds | undefined> {
+  const tx = db.transaction(META, "readwrite");
+  const store = tx.objectStore(META);
+  const ran = asRanBuilds(await req(store.get(HIGHEST_KEY)));
+  const next = withFloor(ran, floor);
+  if (next && next !== ran) store.put(next, HIGHEST_KEY);
+  await commit(db, tx);
+  return next;
 }
 
 /**
@@ -401,7 +484,7 @@ export async function forgetRangeHash(db: IDBDatabase, hash: string): Promise<vo
   const store = tx.objectStore(META);
   const range = (await req(store.get(RANGE_KEY))) as RangeMeta | undefined;
   if (range?.hash === hash) store.put({ ...range, hash: "" } satisfies RangeMeta, RANGE_KEY);
-  return done(tx);
+  return commit(db, tx);
 }
 
 /**
@@ -412,20 +495,15 @@ export async function clearBundle(db: IDBDatabase, checked?: RangeMeta): Promise
   const tx = db.transaction([RESPONSES, META, BUNDLES], "readwrite");
   if (checked && !stillChecking(await req(tx.objectStore(META).get(RANGE_KEY)), checked)) return false;
   tx.objectStore(RESPONSES).clear();
-  tx.objectStore(META).delete(META_KEY);
   tx.objectStore(META).delete(REMOTE_KEY);
   tx.objectStore(META).delete(URL_BUNDLE_KEY);
   tx.objectStore(META).delete(RANGE_KEY);
   tx.objectStore(BUNDLES).clear();
-  await done(tx);
+  await commit(db, tx);
   return true;
 }
 
-/**
- * Finds the stored response for a path. Directory paths try `index.html`.
- * Navigations to unknown paths get the primary document, so client-side
- * routes survive a reload.
- */
+/** Finds the stored response for a path, as a signed bundle's (swbn/range.ts bundlePaths). */
 export async function lookup(
   db: IDBDatabase,
   path: string,
@@ -438,24 +516,13 @@ export async function lookup(
       StoredResponse | undefined
     >;
 
-  const candidates = [path];
-  if (path.endsWith("/")) candidates.push(`${path}index.html`);
-  for (const p of candidates) {
-    const hit = await get(p);
-    if (hit) return hit;
-  }
-  if (!opts.navigate) return undefined;
-
-  const meta = await readUrlBundle(db);
-  for (const p of [meta?.primaryPath, "/", "/index.html"]) {
-    if (!p) continue;
+  const primary = opts.navigate ? (await readUrlBundle(db))?.primaryPath : undefined;
+  for (const p of bundlePaths(path, opts.navigate, primary)) {
     const hit = await get(p);
     if (hit) return hit;
   }
   return undefined;
 }
-
-const NULL_BODY_STATUS = new Set([101, 103, 204, 205, 304]);
 
 /**
  * A stored response as the page gets it. With a request's Range header, a 200 answers with just those bytes (206), as
@@ -463,20 +530,9 @@ const NULL_BODY_STATUS = new Set([101, 103, 204, 205, 304]);
  * disk image) needs it from either kind of bundle.
  */
 export function toResponse(record: StoredResponse, range: string | null = null): Response {
-  const part = record.status === 200 && range ? parseRangeHeader(range, record.body.length) : undefined;
-  if (part === "unsatisfiable") return new Response(null, { status: 416, headers: { "content-range": `bytes */${record.body.length}` } });
-  if (part) {
-    const headers = new Headers(record.headers);
-    headers.set("content-range", `bytes ${part.start}-${part.end - 1}/${record.body.length}`);
-    headers.set("content-length", String(part.end - part.start));
-    headers.set("accept-ranges", "bytes");
-    return new Response(record.body.slice(part.start, part.end) as BodyInit, { status: 206, headers });
-  }
-  const body = NULL_BODY_STATUS.has(record.status)
-    ? null
-    : (record.body as BodyInit);
-  return new Response(body, {
-    status: record.status,
-    headers: record.headers,
-  });
+  const headers = new Headers(record.headers);
+  const answer = rangeAnswer(range, record.status, record.body.length, headers);
+  const { range: part } = answer;
+  const body = answer.body ? ((part ? record.body.slice(part.start, part.end) : record.body) as BodyInit) : null;
+  return new Response(body, { status: answer.status, headers });
 }

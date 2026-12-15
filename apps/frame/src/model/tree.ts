@@ -1,5 +1,5 @@
 import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
-import type { Doc, SceneNode } from "./types";
+import type { Doc, Op, SceneNode } from "./types";
 
 type ChildMap = Map<string | null, SceneNode[]>;
 
@@ -78,9 +78,14 @@ export function topIndex(doc: Doc, parentId: string | null): string {
   return generateKeyBetween(siblings.at(-1)?.index ?? null, null);
 }
 
-/** `n` keys between `below` and `above` (either may be null for an open end). */
-export function keysBetween(below: string | null, above: string | null, n: number): string[] {
-  return generateNKeysBetween(below, above, n);
+/**
+ * `n` keys above `below` (null: the bottom), under the first of `above` (the siblings over it, bottom to top) whose key
+ * is higher. Neighbours can share a key (two people adding a layer to one parent at once); the new keys then go over
+ * the tie, where asking between the two equal keys would throw.
+ */
+export function keysAbove(below: string | null, above: readonly SceneNode[], n: number): string[] {
+  const upper = above.find((s) => below === null || s.index > below);
+  return generateNKeysBetween(below, upper?.index ?? null, n);
 }
 
 /**
@@ -90,5 +95,25 @@ export function keysBetween(below: string | null, above: string | null, n: numbe
 export function keysAt(doc: Doc, parentId: string | null, position: number, n: number, exclude: ReadonlySet<string> = new Set()): string[] {
   const siblings = childrenOf(doc, parentId).filter((s) => !exclude.has(s.id));
   const clamped = Math.max(0, Math.min(siblings.length, position));
-  return generateNKeysBetween(siblings[clamped - 1]?.index ?? null, siblings[clamped]?.index ?? null, n);
+  return keysAbove(siblings[clamped - 1]?.index ?? null, siblings.slice(clamped), n);
+}
+
+/**
+ * Ops that give `parentId`'s children that share a key (two people adding a layer to one parent at once) keys of their
+ * own, in the order they show. A move to a place inside such a tie has none to go between.
+ */
+export function untieOps(doc: Doc, parentId: string | null): Op[] {
+  const siblings = childrenOf(doc, parentId);
+  const ops: Op[] = [];
+  for (let i = 0; i < siblings.length; ) {
+    const first = siblings[i] as SceneNode;
+    let end = i + 1;
+    while (end < siblings.length && (siblings[end] as SceneNode).index === first.index) end++;
+    if (end - i > 1) {
+      const keys = generateNKeysBetween(first.index, siblings[end]?.index ?? null, end - i - 1);
+      for (let k = i + 1; k < end; k++) ops.push({ type: "set", id: (siblings[k] as SceneNode).id, props: { index: keys[k - i - 1] as string } });
+    }
+    i = end;
+  }
+  return ops;
 }

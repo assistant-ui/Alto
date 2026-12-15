@@ -37,13 +37,18 @@ function proceed() {
   pause = resume = undefined;
 }
 
+// Only hashed assets can reuse the HTTP cache across builds, including during the deferred fill.
+function offlineRequest(path) {
+  return new Request(path, { cache: path.startsWith("/assets/") ? "default" : "reload", priority: "low" });
+}
+
 let filling;
 async function fill(cache) {
   const present = new Set((await cache.keys()).map((r) => new URL(r.url).pathname));
   const queue = LAZY.filter((path) => !present.has(path));
   while (queue.length) {
     if (pause) await pause;
-    await cache.addAll(queue.splice(0, 2).map((path) => new Request(path, { priority: "low" })));
+    await cache.addAll(queue.splice(0, 2).map(offlineRequest));
   }
 }
 
@@ -53,11 +58,7 @@ self.addEventListener("install", (event) => {
   if (!self.registration.active) defer(2500);
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
-    // Hashed paths reuse the HTTP cache. Always refresh the page and public files.
-    await cache.addAll(PRECACHE.map((url) => new Request(url, {
-      cache: url.startsWith("/assets/") ? "default" : "reload",
-      priority: "low",
-    })));
+    await cache.addAll(PRECACHE.map(offlineRequest));
     if (self.registration.active) await fill(cache);
   })());
 });
@@ -76,7 +77,11 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("message", (event) => {
   if (event.data?.type === "SKIP_WAITING") self.skipWaiting();
-  if (event.data?.type === "VERSION") event.ports[0]?.postMessage(VERSION);
+  // A page asks whether it runs this version: every built file it has loaded is one of this build's (src/lib/pwa.ts).
+  if (event.data?.type === "RUNS_ON") {
+    const built = new Set([...PRECACHE, ...LAZY]);
+    event.ports[0]?.postMessage(Array.isArray(event.data.paths) && event.data.paths.every((p) => built.has(p)));
+  }
   if (event.data?.type === "APP_OPENING") defer(10000);
   if (event.data?.type === "APP_VISIBLE") proceed();
   if (event.data?.type === "CACHE_LAZY") {
@@ -91,8 +96,9 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  // Sign-in and the cloud always go to the network.
+  // Sign-in, the cloud and the token broker always go to the network (offline, the broker's frame must not become the shell).
   if (url.pathname.startsWith("/__appos/") || url.pathname.startsWith("/api/") || url.pathname === "/sw.js") return;
+  if (url.pathname.startsWith("/dbat/") || url.pathname.startsWith("/.well-known/")) return;
 
   if (request.mode === "navigate") {
     event.respondWith(
@@ -110,7 +116,8 @@ self.addEventListener("fetch", (event) => {
   }
 
   const precached = url.pathname !== INDEX && (PRECACHE.includes(url.pathname) || LAZY.includes(url.pathname));
-  if (!precached && !url.pathname.startsWith("/assets/")) return;
+  const hashed = url.pathname.startsWith("/assets/");
+  if (!precached && !hashed) return;
   event.respondWith(
     (async () => {
       const cache = await caches.open(CACHE);
@@ -118,8 +125,9 @@ self.addEventListener("fetch", (event) => {
       // Origin header the precache requests did not.
       const hit = await cache.match(request, { ignoreSearch: precached, ignoreVary: true });
       if (hit) return hit;
-      const res = await fetch(request);
-      if (res.ok && url.pathname.startsWith("/assets/")) await cache.put(precached ? url.pathname : request, res.clone());
+      // A feature used before the deferred fill should already work offline.
+      const res = hashed ? await fetch(request) : await fetch(request, { cache: "reload" });
+      if (res.status === 200) await cache.put(precached ? url.pathname : request, res.clone());
       return res;
     })(),
   );

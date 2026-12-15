@@ -1,5 +1,5 @@
 /**
- * `appos <command> <tool> --<arg> <value>`: a tool of an attached file's MCP server (docs/appos-cli.md, "`mcp`"), with
+ * `appos <command> <tool> --<arg> <value>`: a tool of an attached file's MCP server, with
  * MCP's own client over streamable HTTP and this CLI's sign-in. `appos <command>` or `--help` lists the tools, each
  * with its arguments. A value is read as its argument's schema types it: a number, a boolean, or JSON for an object or
  * a list; any other is the text as typed.
@@ -21,12 +21,12 @@ export type McpFile = Pick<FileEntry, "url" | "command" | "endpoint">;
  * of its own from disk, so a CLI bundled into one file from it (the harvest CLI, Bakeoff's runner) runs anywhere; each
  * puts its own version in at its build.
  */
-export type McpCaller = { name: string; version: string };
+type McpCaller = { name: string; version: string };
 
-async function connectOnce(file: McpFile, caller: McpCaller, fetcher: typeof fetch): Promise<Client> {
+async function connectOnce(file: McpFile, caller: McpCaller): Promise<Client> {
   const client = new Client(caller, { versionNegotiation: { mode: "auto" } });
-  const token = await bearer({ url: file.url, name: file.command }, fetcher);
-  await client.connect(new StreamableHTTPClientTransport(new URL(file.endpoint), { fetch: fetcher, requestInit: { headers: { authorization: `Bearer ${token}` } } }));
+  const token = await bearer({ url: file.url, name: file.command });
+  await client.connect(new StreamableHTTPClientTransport(new URL(file.endpoint), { requestInit: { headers: { authorization: `Bearer ${token}` } } }));
   return client;
 }
 
@@ -34,14 +34,14 @@ async function connectOnce(file: McpFile, caller: McpCaller, fetcher: typeof fet
  * A connected client of the file's MCP server, signed in as this CLI is; the harvest CLI's too (appOS apps/harvest/cli).
  * A token the server refused (expired, revoked): once more with a new one. Signed out: SignedOut, as auth.ts says it.
  */
-export async function connect(file: McpFile, caller: McpCaller, fetcher: typeof fetch = fetch): Promise<Client> {
+export async function connect(file: McpFile, caller: McpCaller): Promise<Client> {
   try {
-    return await connectOnce(file, caller, fetcher);
+    return await connectOnce(file, caller);
   } catch (error) {
     if (error instanceof SignedOut) throw error;
     forgetToken({ url: file.url, name: file.command });
     try {
-      return await connectOnce(file, caller, fetcher);
+      return await connectOnce(file, caller);
     } catch (again) {
       if (again instanceof SignedOut) throw again;
       throw new Error(`${file.command}'s MCP server didn't answer (${error instanceof Error ? error.message : String(error)}).`);
@@ -50,7 +50,7 @@ export async function connect(file: McpFile, caller: McpCaller, fetcher: typeof 
 }
 
 /** The arguments typed after the tool, by its schema: `--name value` (or `--name=value`); a flag alone is true. */
-export function argumentsOf(argv: readonly string[], tool: Tool): Record<string, unknown> {
+function argumentsOf(argv: readonly string[], tool: Tool): Record<string, unknown> {
   const properties = tool.inputSchema?.properties ?? {};
   const out: Record<string, unknown> = {};
   for (let i = 0; i < argv.length; i++) {
@@ -83,7 +83,7 @@ export function argumentsOf(argv: readonly string[], tool: Tool): Record<string,
 }
 
 /** The tools, as `appos <command> --help` lists them. */
-export function toolsText(command: string, tools: readonly Tool[]): string {
+function toolsText(command: string, tools: readonly Tool[]): string {
   if (!tools.length) return `${command} has no tools.`;
   const lines = [`appos ${command} <tool> --<argument> <value>`, ""];
   for (const tool of tools) {
@@ -97,11 +97,11 @@ export function toolsText(command: string, tools: readonly Tool[]): string {
 }
 
 /** Runs `appos <command> …` on the file's MCP server; its exit code. */
-export async function runMcp(file: FileEntry, argv: readonly string[], io: Out, caller: McpCaller, fetcher: typeof fetch = fetch): Promise<number> {
+export async function runMcp(file: FileEntry, argv: readonly string[], io: Out, caller: McpCaller): Promise<number> {
   const json = argv.includes("--json");
   const rest = argv.filter((a) => a !== "--json");
   const help = rest.length === 0 || rest[0] === "--help" || rest[0] === "-h" || rest[0] === "help";
-  const client = await connect(file, caller, fetcher);
+  const client = await connect(file, caller);
   try {
     const { tools } = (await client.listTools()) as { tools: Tool[] };
     if (help) {

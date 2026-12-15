@@ -48,7 +48,6 @@ const ICONS = {
   chevron: <path d="m6 4 4 4-4 4" />,
   plus: <path d="M8 3v10M3 8h10" />,
   minus: <path d="M3 8h10" />,
-  close: <path d="m4 4 8 8M12 4l-8 8" />,
   trash: <path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.8 6.5v4.5M9.2 6.5v4.5" strokeLinejoin="round" />,
   layers: <path d="m8 2 6 3.5L8 9 2 5.5zM2 9l6 3.5L14 9" strokeLinejoin="round" />,
   sliders: <path d="M3 4.5h10M3 11.5h10M6 3v3M10 10v3" />,

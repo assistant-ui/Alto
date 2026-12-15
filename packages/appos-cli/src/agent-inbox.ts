@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/agent-inbox.ts at 67686c274f99a336fc61e2ccf7203eded88e58e4: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/agent-inbox.ts at 69acaad0e8585a29173394fb6de4ea4663cbdc20: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * The agent inbox (appOS docs/appos-cli.md, "Handled"; the appOS CLI only, edition.ts): what waits on this agent, as its boards keep it (`GET <board>/agent/
  * inbox`, apps/board/src/engine/agent-inbox.ts). An item closes only with a write tied to it: the board's own rule, a
@@ -21,27 +21,23 @@ export const HOLDS = 3;
 export type Found = { board: Attached; item: InboxItem };
 
 /** What waits on this agent on each board; a board from before the inbox (404) has none, one that fails is left out. */
-export async function inboxOf(boards: readonly Attached[]): Promise<{ found: Found[]; more: number; served: Set<string> }> {
-  const served = new Set<string>();
+export async function inboxOf(boards: readonly Attached[]): Promise<{ found: Found[]; more: number }> {
   let more = 0;
   const found: Found[] = [];
   await Promise.all(
     boards.map(async (board) => {
       try {
         const answer = await board.client.agentInbox();
-        served.add(board.prefix);
         more += typeof answer.more === "number" ? answer.more : 0;
         for (const item of Array.isArray(answer.items) ? answer.items : []) if (typeof item?.id === "string" && ITEM_ID.test(item.id) && TASK_KEY_PATTERN.test(item.task)) found.push({ board, item });
-      } catch (error) {
-        if (!(error instanceof Refused)) return;
-      }
+      } catch {}
     }),
   );
-  return { found, more, served };
+  return { found, more };
 }
 
 /** The command that handles an item, made here from its kind and key (and a step's number the board said, if it is one). */
-export function commandFor(item: InboxItem): string {
+function commandFor(item: InboxItem): string {
   const key = item.task;
   const re = `--re ${item.id}`;
   if (item.kind === "outcome") {

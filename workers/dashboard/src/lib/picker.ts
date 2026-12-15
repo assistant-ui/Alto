@@ -1,4 +1,4 @@
-// The shell's Open and New dialogs (01-spec/01-app-files.md, "Open and New"): an app asks with
+// The shell's Open and New dialogs (apps/examples/gallery/docs/01-spec/01-app-files.md, "Open and New"): an app asks with
 // appos.files.open() or appos.files.create() (and appos.newLiveFile()); the shell shows its own dialog, so a
 // sandboxed app never sees the file tree. Open browses a host's folders and this app's files there (of `kind`,
 // one of the app's LiveWorker classes, when given); New picks a host, a folder (or makes one) and a name. Both
@@ -12,7 +12,7 @@ import { liveWorkerHosts, defaultLiveWorkerHost, type LiveWorkerEntry } from "./
 import { backendApp, fileTitle, listLiveWorkers, newLiveWorker } from "./backend";
 import { createLiveFile, findLiveWorkerLiveFile, liveFilesOf, type LiveFile } from "./live-files";
 import { appManifest } from "./hosted";
-import { CloudError, cloudTree, driveChange, loadAccount, type CloudFolder } from "./cloud";
+import { CloudError, driveChange, loadAccount, ownCloudTree, type CloudFolder } from "./cloud";
 
 export interface PickRequest {
   id: number;
@@ -79,14 +79,14 @@ export function newHosts(): string[] {
 /** The app's declared LiveWorker classes, in manifest order. */
 export function classesOf(app: InstalledApp): string[] {
   try {
-    return Object.keys(appManifest(app).actors ?? {});
+    return appManifest(app).backend?.classes ?? [];
   } catch {
     return [];
   }
 }
 
 /** Throws unless `kind` is one of the app's LiveWorker classes (none given: fine). */
-export function checkKind(app: InstalledApp, kind: string | undefined) {
+function checkKind(app: InstalledApp, kind: string | undefined) {
   if (kind !== undefined && !classesOf(app).includes(kind)) throw new CloudError("bad-request", `${app.name} has no kind of file named ${kind}.`);
 }
 
@@ -111,12 +111,12 @@ export async function pickTitles(app: InstalledApp, ids: string[], got: (id: str
 }
 
 /**
- * Whether a file New makes of `cls` on `host` is the app's home file there (01-spec/01-app-files.md, "Home files"):
+ * Whether a file New makes of `cls` on `host` is the app's home file there (apps/examples/gallery/docs/01-spec/01-app-files.md, "Home files"):
  * for an app with appos.home, a file of its home class (its first) on a host where it has no home file yet, among the
  * app's files on every host (`files`). So a home app's home file can be on the host the user picks in New, and Home
  * and Apps find it there once the default host has none.
  */
-export function marksHome(app: Pick<InstalledApp, "home">, classes: readonly string[], cls: string, host: string, files: readonly LiveWorkerEntry[]): boolean {
+function marksHome(app: Pick<InstalledApp, "home">, classes: readonly string[], cls: string, host: string, files: readonly LiveWorkerEntry[]): boolean {
   return !!app.home && cls === classes[0] && !files.some((f) => f.home && parseLiveWorkerId(f.id)?.host === host);
 }
 
@@ -126,14 +126,14 @@ export async function newOnHost(app: InstalledApp, host: string, kind?: string, 
   const cls = kind ?? classes[0];
   if (!cls) throw new CloudError("no-class", `${app.name} has no files on hosts.`);
   const home = app.home ? marksHome(app, classes, cls, host, await listLiveWorkers(backendApp(app))) : false;
-  return (await newLiveWorker(backendApp(app), cls, { host, ...(home && { home }), ...(name ? { title: name } : {}), ...(folder ? { folder } : {}) })).id;
+  // New makes a file: never the home file there is, whatever an older list said (home "if-free").
+  return (await newLiveWorker(backendApp(app), cls, { host, ...(home && { home: "if-free" as const }), ...(name ? { title: name } : {}), ...(folder ? { folder } : {}) })).id;
 }
 
 /** What the dialog browses: the cloud's folders and each file's name and folder there; signed out, none (and `signedIn` false). */
 export async function pickTree(): Promise<{ folders: CloudFolder[]; named: Map<string, { title?: string; folder?: string }>; signedIn: boolean }> {
-  if ((await loadAccount()).status !== "signed-in") return { folders: [], named: new Map(), signedIn: false };
-  const t = await cloudTree().catch(() => ({ files: [], folders: [] }));
-  return { folders: t.folders, named: new Map(t.files.map((f) => [f.id, { title: f.title, folder: f.folder }])), signedIn: true };
+  const { folders, named, signedIn } = await ownCloudTree();
+  return { folders, named, signedIn };
 }
 
 /** New folder in the dialog: a folder in the cloud in `parent` ("" the top), under a free name ("untitled folder 2"). */
@@ -201,7 +201,7 @@ export async function createAnyFile(at: { host: string; folder: string }): Promi
 }
 
 /** The name typed in New as the file's title on this device, so the app sees it (appos.liveFile()); none when it is the app's own. */
-export const titled = (app: Pick<InstalledApp, "name">, name?: string): { title?: string } => (name && name !== app.name ? { title: name } : {});
+const titled = (app: Pick<InstalledApp, "name">, name?: string): { title?: string } => (name && name !== app.name ? { title: name } : {});
 
 /**
  * The New dialog for `app` (appos.files.create(), appos.newLiveFile()): the file the user made there, now a file on
@@ -233,7 +233,7 @@ export async function pickFiles(app: InstalledApp, { multiple = false, kind }: {
 }
 
 /** A workspace: a file on this device naming several LiveWorkers of the app; the same set reuses the one there is. */
-export async function saveWorkspace(app: Pick<InstalledApp, "id" | "bundleId" | "name">, liveWorkers: string[]): Promise<LiveFile> {
+async function saveWorkspace(app: Pick<InstalledApp, "id" | "bundleId" | "name">, liveWorkers: string[]): Promise<LiveFile> {
   const key = [...liveWorkers].sort().join(" ");
   const had = (await liveFilesOf(app.id)).find((g) => g.actors && [...g.actors].sort().join(" ") === key);
   return had ?? createLiveFile(app, { kind: "cloud", actors: liveWorkers, from: "new", title: `${app.name} workspace` });

@@ -26,7 +26,7 @@ export interface Entry {
 }
 
 /** Named as vscode.FileSystemError's factories, which extension.ts maps them to. */
-export type StoreErrorCode = "FileNotFound" | "FileExists" | "FileNotADirectory" | "FileIsADirectory" | "NoPermissions";
+export type StoreErrorCode = "FileNotFound" | "FileExists" | "FileNotADirectory" | "FileIsADirectory" | "NoPermissions" | "NotEmpty";
 
 export class StoreError extends Error {
   constructor(
@@ -108,12 +108,19 @@ async function removeTree(files: IDBObjectStore, path: string) {
   await request(files.delete(under(path)));
 }
 
-export async function stat(db: IDBDatabase, path: string): Promise<Entry> {
+/** A file's or folder's whole record, a file's bytes included. */
+async function entryOf(db: IDBDatabase, path: string): Promise<Entry> {
   return transact(db, [FILES], "readonly", async (t) => {
     const entry = await get(t.objectStore(FILES), path);
     if (!entry) throw new StoreError("FileNotFound", path);
     return entry;
   });
+}
+
+/** A file's or folder's type, times and size, without a file's bytes. */
+export async function stat(db: IDBDatabase, path: string): Promise<Omit<Entry, "data">> {
+  const { type, ctime, mtime, size } = await entryOf(db, path);
+  return { type, ctime, mtime, size };
 }
 
 /** The names in a folder, each with its type. */
@@ -122,8 +129,13 @@ export async function readDirectory(db: IDBDatabase, path: string): Promise<[str
     const files = t.objectStore(FILES);
     await directory(files, path);
     const prefix = prefixOf(path);
-    const names = (await request(files.getAllKeys(under(path)))).map((key) => String(key).slice(prefix.length)).filter((name) => !name.includes("/"));
-    return Promise.all(names.map(async (name): Promise<[string, Entry["type"]]> => [name, (await request<Entry>(files.get(prefix + name))).type]));
+    // Types from the type index, as pathsUnder does, rather than reading each child's record.
+    const [keys, dirs] = await Promise.all([request(files.getAllKeys(under(path))), request(files.index(BY_TYPE).getAllKeys(DIRECTORY))]);
+    const folders = new Set(dirs.map(String));
+    return keys
+      .map(String)
+      .filter((key) => !key.slice(prefix.length).includes("/"))
+      .map((key): [string, Entry["type"]] => [key.slice(prefix.length), folders.has(key) ? DIRECTORY : FILE]);
   });
 }
 
@@ -152,10 +164,15 @@ export async function ensureDirectory(db: IDBDatabase, path: string): Promise<vo
   });
 }
 
-export async function readFile(db: IDBDatabase, path: string): Promise<Uint8Array> {
-  const entry = await stat(db, path);
+/** A file's bytes with its times. */
+export async function readFileEntry(db: IDBDatabase, path: string): Promise<{ data: Uint8Array; ctime: number; mtime: number }> {
+  const entry = await entryOf(db, path);
   if (entry.type === DIRECTORY) throw new StoreError("FileIsADirectory", path);
-  return entry.data ?? new Uint8Array();
+  return { data: entry.data ?? new Uint8Array(), ctime: entry.ctime, mtime: entry.mtime };
+}
+
+export async function readFile(db: IDBDatabase, path: string): Promise<Uint8Array> {
+  return (await readFileEntry(db, path)).data;
 }
 
 /** Writes a file as vscode.FileSystemProvider.writeFile does. Resolves true when it made a new file. */
@@ -173,23 +190,40 @@ export async function writeFile(db: IDBDatabase, path: string, data: Uint8Array,
   });
 }
 
-/** Deletes a file, or a folder with everything in it. */
-export async function remove(db: IDBDatabase, path: string): Promise<void> {
+/** Whether anything is in the folder `path`. */
+const hasChildren = async (files: IDBObjectStore, path: string) => (await request(files.getKey(under(path)))) !== undefined;
+
+/**
+ * Deletes a file, or a folder with everything in it; not `recursive`, only an empty one (NotEmpty), and with `type`,
+ * only an entry of that type (FileNotADirectory, FileIsADirectory), checked as it's deleted.
+ */
+export async function remove(db: IDBDatabase, path: string, options: { recursive?: boolean; type?: Entry["type"] } = {}): Promise<void> {
   await transact(db, [FILES], "readwrite", async (t) => {
     const files = t.objectStore(FILES);
-    if (path === "/" || !(await get(files, path))) throw new StoreError("FileNotFound", path);
+    const entry = await get(files, path);
+    if (path === "/" || !entry) throw new StoreError("FileNotFound", path);
+    if (options.type !== undefined && entry.type !== options.type) throw new StoreError(options.type === DIRECTORY ? "FileNotADirectory" : "FileIsADirectory", path);
+    if (options.recursive === false && (await hasChildren(files, path))) throw new StoreError("NotEmpty", path);
     await removeTree(files, path);
   });
 }
 
-/** Moves a file or folder (with everything in it) to `to`. */
-export async function rename(db: IDBDatabase, from: string, to: string, options: { overwrite: boolean }): Promise<void> {
+/**
+ * Moves a file or folder (with everything in it) to `to`. `emptyOnly`: as rename(2) has it, checked as it's replaced
+ * (a save may land there after a check outside): a folder it replaces must be empty (NotEmpty), and a file replaces
+ * only a file, a folder only a folder (FileIsADirectory, FileNotADirectory).
+ */
+export async function rename(db: IDBDatabase, from: string, to: string, options: { overwrite: boolean; emptyOnly?: boolean }): Promise<void> {
   await transact(db, [FILES], "readwrite", async (t) => {
     const files = t.objectStore(FILES);
     const entry = await get(files, from);
     if (from === "/" || !entry) throw new StoreError("FileNotFound", from);
-    if (await get(files, to)) {
+    const replaced = await get(files, to);
+    if (replaced) {
       if (!options.overwrite) throw new StoreError("FileExists", to);
+      if (options.emptyOnly && replaced.type === DIRECTORY && entry.type !== DIRECTORY) throw new StoreError("FileIsADirectory", to);
+      if (options.emptyOnly && replaced.type !== DIRECTORY && entry.type === DIRECTORY) throw new StoreError("FileNotADirectory", to);
+      if (options.emptyOnly && (await hasChildren(files, to))) throw new StoreError("NotEmpty", to);
       await removeTree(files, to);
     }
     await directory(files, parentOf(to));

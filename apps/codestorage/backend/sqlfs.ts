@@ -17,36 +17,32 @@
 // object and lists the packs), and asking SQLite each time made every call
 // cost as much as the repository has files.
 
-/** The slice of a Durable Object's SQLite this needs. */
-import { checkNewRef } from "../src/refs";
+import { clean, fail, stats, utf8 } from "../src/fs";
+import { checkNewRef, GITDIR, StoreFull, TooManyRefs } from "../src/refs";
 
+/** The slice of a Durable Object's SQLite this needs. */
 export interface Sql {
   exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[] };
 }
 
+/**
+ * The files a repository may hold, loose objects and refs: every one is in memory while it's open (Index), and 600,000
+ * tiny blobs left one unopenable in a 128 MB isolate. Every new file is checked here, whichever route makes it. Packs,
+ * their indexes and refs have PACK_ROOM past it, so a full repository still takes a push, a new branch included; and
+ * the backend packs loose objects as a repository nears it (index.ts, Repo.packLoose), so it rarely gets there. Deletes
+ * and changes to a file that's there always go.
+ */
+export const FILES_MAX = 100_000;
+const PACK_ROOM = 1_000;
+/**
+ * The branches and tags a repository may hold (assistant-ui's mirror has some 11,700), checked here with the files so
+ * every route that makes a ref meets it: each is listed and read on every fetch, so 100,000 of them cost each reader
+ * seconds. Moving or deleting one always goes.
+ */
+export const REFS_MAX = 20_000;
+
 /** How a file is cut into rows: part `idx` holds its bytes from idx × PART. */
 export const PART = 1024 * 1024;
-const fail = (code: string, path: string) => Object.assign(new Error(`${code}: ${path}`), { code });
-const clean = (p: string) => `/${p}`.replace(/\/+/g, "/").replace(/\/$/, "") || "/";
-const utf8 = (opts: unknown) => opts === "utf8" || (opts as { encoding?: string } | undefined)?.encoding === "utf8";
-
-function stats(type: "file" | "dir", size: number) {
-  return {
-    type,
-    mode: type === "file" ? 0o100644 : 0o40000,
-    size,
-    ino: 0,
-    mtimeMs: 0,
-    ctimeMs: 0,
-    uid: 1,
-    gid: 1,
-    dev: 1,
-    isFile: () => type === "file",
-    isDirectory: () => type === "dir",
-    isSymbolicLink: () => false,
-  };
-}
-
 /** Every file's size by path, and each folder's children with how many files are under each. */
 class Index {
   files = new Map<string, number>();
@@ -128,7 +124,10 @@ export class SqlFs {
     const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
     const index = this.index;
     if (index.files.has(path)) this.sql.exec(`DELETE FROM git_parts WHERE path = ?`, path);
-    else checkNewRef(path, { isFile: (p) => index.files.has(p), hasFilesUnder: (p) => index.dirs.has(p) });
+    else {
+      this.#room(path);
+      checkNewRef(path, { isFile: (p) => index.files.has(p), hasFilesUnder: (p) => index.dirs.has(p) });
+    }
     let idx = 0;
     // Each part a view of `bytes`, not a copy: SQLite takes its bytes as the statement runs.
     for (let at = 0; at < bytes.byteLength || idx === 0; at += PART, idx++) {
@@ -165,6 +164,7 @@ export class SqlFs {
   /** A file written a part at a time, `size` bytes in `parts` parts, made a file. */
   commitSync(p: string, size: number, parts: number) {
     const path = clean(p);
+    if (!this.index.files.has(path)) this.#room(path);
     this.sql.exec(`INSERT OR REPLACE INTO git_files (path, size, parts) VALUES (?, ?, ?)`, path, size, parts);
     this.sql.exec(`DELETE FROM git_unfinished WHERE path = ?`, path);
     this.index.set(path, size);
@@ -177,14 +177,40 @@ export class SqlFs {
     this.sql.exec(`DELETE FROM git_unfinished WHERE path = ?`, path);
   }
 
-  /** The files being written a part at a time, not finished yet. */
-  unfinishedSync(): string[] {
-    return this.sql.exec(`SELECT path FROM git_unfinished`).toArray().map((r) => r.path as string);
-  }
-
   /** Files being written that started before `before` (ms), dropped: their writer stopped. A query of an index when there are none. */
   sweepSync(before: number) {
     for (const r of this.sql.exec(`SELECT path FROM git_unfinished WHERE at < ?`, before).toArray()) this.dropPartsSync(r.path as string);
+  }
+
+  /** How many files there are (FILES_MAX bounds it). */
+  get count(): number {
+    return this.index.files.size;
+  }
+
+  /** Loose objects' ids, up to `limit` of them and about `bytes` (as stored, compressed), for Repo.packLoose. */
+  looseSync(limit: number, bytes: number): string[] {
+    const oids: string[] = [];
+    let total = 0;
+    const root = `${GITDIR}/objects`;
+    for (const dir of this.listSync(root)) {
+      if (!/^[0-9a-f]{2}$/.test(dir)) continue;
+      for (const name of this.listSync(`${root}/${dir}`)) {
+        if (!/^[0-9a-f]{38}$/.test(name)) continue;
+        const size = this.index.files.get(`${root}/${dir}/${name}`) ?? 0;
+        if (oids.length && (oids.length >= limit || total + size > bytes)) return oids;
+        oids.push(dir + name);
+        total += size;
+      }
+    }
+    return oids;
+  }
+
+  /** Throws StoreFull when a new file at `path` would pass FILES_MAX (a pack's or a ref's, FILES_MAX and PACK_ROOM). */
+  #room(path: string) {
+    const ref = path.startsWith(`${GITDIR}/refs/`);
+    const max = FILES_MAX + (ref || path.startsWith(`${GITDIR}/objects/pack/`) ? PACK_ROOM : 0);
+    if (this.index.files.size >= max) throw new StoreFull(FILES_MAX);
+    if (ref && (this.index.dirs.get(GITDIR)?.get("refs") ?? 0) >= REFS_MAX) throw new TooManyRefs(REFS_MAX);
   }
 
   /** A file's size, or undefined when there's none. */

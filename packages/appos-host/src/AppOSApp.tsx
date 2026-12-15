@@ -8,7 +8,6 @@ import {
   type EmbeddedApp,
   type PermissionRequest,
 } from "./embed.ts";
-import { BASE_FRAME_ALLOW } from "../../../workers/dashboard/src/lib/swbn/manifest.ts";
 import { shownName } from "../../../workers/dashboard/src/lib/shown-name.ts";
 
 export interface AppOSAppProps extends Omit<EmbedOptions, "src"> {
@@ -24,6 +23,10 @@ const LABELS: Record<Capability, string> = { ai: "use AI", clipboard: "read your
 /** How long Allow waits after the question shows, so a click meant for the app can't land on it. */
 const ALLOW_DELAY_MS = 600;
 
+/** What `src` names, for the frame's effect: a URL by its href, an app from a URL by its URL and start path. */
+const srcKey = (src: EmbedOptions["src"]) =>
+  src instanceof URL ? src.href : typeof src === "object" && src !== null && "remote" in src ? `remote:${String(src.remote)} ${src.start ?? ""}` : src;
+
 /**
  * An appOS app in a sandboxed frame, with this page as its shell. `services`
  * answer its capability calls; `permissions` are the defaults ("prompt" when
@@ -33,10 +36,6 @@ const ALLOW_DELAY_MS = 600;
  * app follow it. Changing services, permissions, colorScheme or callbacks
  * doesn't reload the app. Changing `src`, `did`, `sandbox` or `salt` does.
  */
-/** What `src` names, for the frame's effect: an app from a URL by its URL and start path. */
-const srcKey = (src: EmbedOptions["src"]) =>
-  typeof src === "object" && src !== null && "remote" in src ? `remote:${String(src.remote)} ${src.start ?? ""}` : src;
-
 export function AppOSApp({ src, did, sandbox, salt, className, style, title, ...live }: AppOSAppProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const embed = useRef<Embed | null>(null);
@@ -61,6 +60,8 @@ export function AppOSApp({ src, did, sandbox, salt, className, style, title, ...
     },
     onLoad: (a: EmbeddedApp) => {
       setLoaded(true);
+      // A slow boot can load after the no-sandbox timer said it failed: the app runs, so its error goes.
+      setError(undefined);
       live.onLoad?.(a);
     },
     onError: (e: EmbedError) => {
@@ -101,7 +102,7 @@ export function AppOSApp({ src, did, sandbox, salt, className, style, title, ...
         return undefined;
       });
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- an app from a URL by its URL and start, not the object
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a URL or an app from a URL by what it names, not the object
   }, [srcKey(src), did, sandbox, salt]);
 
   const answer = (yes: boolean) => {
@@ -119,7 +120,6 @@ export function AppOSApp({ src, did, sandbox, salt, className, style, title, ...
       <iframe
         ref={frame}
         title={title ?? app?.name ?? "appOS app"}
-        allow={BASE_FRAME_ALLOW.join("; ")}
         style={{ border: 0, width: "100%", height: "100%", display: "block", visibility: loaded ? "visible" : "hidden" }}
       />
       {!loaded && !error && (

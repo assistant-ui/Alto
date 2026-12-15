@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/boards.ts at 67686c274f99a336fc61e2ccf7203eded88e58e4: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/boards.ts at 69acaad0e8585a29173394fb6de4ea4663cbdc20: change it there, then pnpm -C packages/appos-cli sync:board.
 /** The boards attached on this machine and a client for each. A key's prefix picks its board. */
 import { BoardClient, type Identity } from "./client.ts";
 import { boards, type BoardEntry } from "./config.ts";
@@ -7,6 +7,9 @@ import { identityOf } from "./identity.ts";
 import { TASK_KEY_PATTERN } from "./protocol.ts";
 
 export type Attached = { prefix: string; entry: BoardEntry; client: BoardClient };
+
+/** Whether two URLs name the same board: a workspace links one by its URL without a trailing slash, boards.json may have one. */
+export const sameBoardUrl = (a: string, b: string) => a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
 
 export function attached(identity: Identity = identityOf()): Attached[] {
   return Object.entries(boards()).map(([prefix, entry]) => ({ prefix, entry, client: new BoardClient(entry, identity) }));
@@ -35,6 +38,9 @@ export function boardFor(options: { key?: string; board?: string }, identity: Id
   if (all.length === 1) return all[0]!;
   throw new Usage(severalAttached(all));
 }
+
+/** The boards a command is for: the one `--board` names, else every one attached. */
+export const boardsFor = (board: string | undefined, identity: Identity = identityOf()): Attached[] => (board ? [boardFor({ board }, identity)] : attached(identity));
 
 /** What a command for one board says when several are attached and none is named. */
 export const severalAttached = (all: readonly Pick<Attached, "prefix">[]) =>

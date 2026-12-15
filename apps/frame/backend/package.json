@@ -2,7 +2,7 @@
   "name": "frame-backend",
   "private": true,
   "version": "0.0.0",
-  "description": "Frame's LiveWorker (src/), which aui-build builds and apps/static-app.vite.ts bundles into the app's backend.js.",
+  "description": "Frame's LiveWorker (src/), which apps/static-app.vite.ts bundles into the app's backend.js.",
   "type": "module",
   "peerDependencies": {
     "@cloudflare/workers-types": ">=4"
@@ -17,8 +17,5 @@
     "appos-statewire": "workspace:*",
     "frame": "link:..",
     "statewire": "0.34.2"
-  },
-  "devDependencies": {
-    "@assistant-ui/x-buildutils": "0.0.33"
   }
 }

@@ -1,14 +1,15 @@
 # Riff
 
 `apps/riff` is Riff (live conversation map) as an appOS app: each recording
-is a local file, Riff's server engine runs in the page, AI and voice come
-from the shell. `pnpm app publish riff` signs a dev build (did:key,
-`~/.config/appos/keys/riff.pem`) into `~/.appos/docs-feed/riff`, which the
-local feed server (`pnpm feed:serve`) serves on the tailnet. Install link:
-`https://appos.assistant-ui.workers.dev/?install=https://mac-mini.taile68139.ts.net:10061/riff/riff.swbn`.
-`pnpm app publish riff --release` signs a release and uploads it to the App
-Store. Store installs update from
-`https://appos.assistant-ui.workers.dev/apps/riff/updates.json` (members
+is a file, kept in its LiveWorker on the person's host (`backend/index.ts`,
+appos.actors.Recording: each transcript line, run and the map as its own item, a save sending only what changed; the words to listen for), Riff's
+engine runs in the page, AI and voice come from the shell. Signed out, a
+recording lives on this device in the page's IndexedDB, only a cache (Safari
+wipes it at every quit), and moves to the person's host the next time it opens
+signed in. It builds with `apps/static-app.vite.ts` and `pnpm app publish riff`
+signs a release (its did:key, `~/.config/appos/keys/appos-riff.pem`) and
+uploads it to the App Store, like the other store apps. Store installs update
+from `https://appos.assistant-ui.workers.dev/apps/riff/updates.json` (members
 only; the dashboard fetches its own origin's feeds with the sign-in). Riff
 needs the person's own Anthropic key in Settings → AI & voice.
 

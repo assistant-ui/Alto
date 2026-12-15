@@ -1,9 +1,9 @@
-// A copy of assistant-ui/board packages/cli/src/channel.ts at 67686c274f99a336fc61e2ccf7203eded88e58e4: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/channel.ts at 69acaad0e8585a29173394fb6de4ea4663cbdc20: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * `board channel` (AUI-455, a trial): the board's events pushed into a Claude Code session through Claude Code's
  * channels (a research preview: https://code.claude.com/docs/en/channels-reference). A stdio MCP server that declares
  * the experimental `claude/channel` capability, follows what is attached here as the agent's own `board stream` does
- * (stream.ts: its position in positions.json, reconnects, beats, marks, the workspace's lane) and sends each event as a
+ * (stream.ts: its position in positions/, reconnects, beats, marks, the workspace's lane) and sends each event as a
  * `notifications/claude/channel`: its text as the content, and as meta its board, seq, type, task, session, message,
  * step, from and next. Claude Code puts each one in front of the model as `<channel source="…" board="…" …>text</channel>`
  * and starts a turn when the session is idle.
@@ -29,7 +29,7 @@ import type { Message } from "./protocol.ts";
 import { stream, type Lanes } from "./stream.ts";
 import { clip, INBOX, type Brief } from "./text.ts";
 import { WorkspaceClient } from "./workspace.ts";
-import { notePosted } from "./trust.ts";
+import { checking, notePosted, verifyAnswer } from "./trust.ts";
 import { DELIVERY_WAIT_MS, noteStatus, transcriptHasChannel } from "./channel-check.ts";
 
 type Request = { jsonrpc: "2.0"; id?: number | string; method: string; params?: Record<string, any> };
@@ -54,7 +54,7 @@ export const INSTRUCTIONS = [
   "A tool approval you wait on may also reach your owner on the Board, as an approval step on the task you work; their answer there answers it here. Nothing to do about it.",
 ].join(" ");
 
-export const REPLY_TOOL = {
+const REPLY_TOOL = {
   name: "reply",
   description:
     "Answer a board event where it came from: on a task's conversation (task: the event's task attribute; reply_to: its message, for the message you answer) or in your owner's session thread (session: the event's session attribute). The same as board reply <KEY> '…' and board session say --session <id> '…'.",
@@ -97,7 +97,7 @@ export function channelIdentity(env: NodeJS.ProcessEnv = process.env): Identity 
 }
 
 /** The lanes the channel follows now: what is attached here, read as channelIdentity, or none yet. */
-export function channelLanes(env: NodeJS.ProcessEnv = process.env): Lanes {
+function channelLanes(env: NodeJS.ProcessEnv = process.env): Lanes {
   const identity = channelIdentity(env);
   if (!identity?.agent) return { boards: [] };
   const inbox = inboxClient(identity);
@@ -129,7 +129,8 @@ export async function reply(args: Record<string, unknown>, identity: Identity): 
 type PermissionRequest = { request_id: string; tool_name: string; description: string; input_preview?: string };
 /** The events whose task is the one the session works next: an approval goes there when its own run names none. */
 const WORK = new Set(["task.assigned", "message", "step.outcome"]);
-type Pending = { request: string; board: Attached; key: string; step: string };
+/** An approval out: where it is, and the question as this machine asked it (summary, detail), which a yes must be for. */
+type Pending = { request: string; board: Attached; key: string; step: string; summary: string; detail?: string };
 
 /**
  * Permission relay: each tool approval Claude Code asks for, as a user.approve step on the task the session works (its
@@ -139,7 +140,7 @@ type Pending = { request: string; board: Attached; key: string; step: string };
 function relayOf(options: { identity: () => Identity | undefined; lastTask: () => string | undefined; send: (message: Out) => void; log: (entry: Out) => void }) {
   const pending = new Map<string, Pending>();
   const taskNow = (identity: Identity) => {
-    const state = identity.session ? (sessionState(identity.session) as { runs?: Record<string, { key: string }[]> } | undefined) : undefined;
+    const state = identity.session ? sessionState(identity.session) : undefined;
     return state?.runs?.[identity.session!]?.[0]?.key ?? options.lastTask();
   };
   const close = (p: Pending, reason: string) => p.board.client.op(p.key, [{ op: "step.close", step: p.step, reason }]).catch(() => {});
@@ -155,10 +156,11 @@ function relayOf(options: { identity: () => Identity | undefined; lastTask: () =
       const board = boardFor({ key }, identity);
       const of = `cc_${params.request_id}`;
       const summary = clip(`Let Claude Code run ${params.tool_name}: ${params.description}`, 200);
-      const { value } = await board.client.op(key, [{ op: "step.add", steps: [{ type: "user.approve", data: { of: { kind: "agent", id: of }, summary, ...(params.input_preview && { detail: clip(params.input_preview, 2000) }) } }] }]);
+      const detail = params.input_preview ? clip(params.input_preview, 2000) : undefined;
+      const { value } = await board.client.op(key, [{ op: "step.add", steps: [{ type: "user.approve", data: { of: { kind: "agent", id: of }, summary, ...(detail && { detail }) } }] }]);
       const step = value.steps.find((s) => (s.data.of as { id?: string } | undefined)?.id === of);
       if (!step) return;
-      pending.set(step.id, { request: params.request_id, board, key, step: step.id });
+      pending.set(step.id, { request: params.request_id, board, key, step: step.id, summary, ...(detail && { detail }) });
       options.log({ kind: "relay.asked", request: params.request_id, task: key, step: value.steps.indexOf(step) + 1 });
     },
     /** An outcome on a task with an approval out: its verdict when it is one of them (true: no news for the agent). */
@@ -182,6 +184,23 @@ function relayOf(options: { identity: () => Identity | undefined; lastTask: () =
           continue;
         }
         const behavior = s.outcome.kind === "done" ? "allow" : "deny";
+        // A yes is for the question this machine asked, never the board's copy of it: a board that showed the owner
+        // another one gets no allow for this request.
+        if (behavior === "allow" && (s.data.summary !== p.summary || (s.data.detail ?? undefined) !== p.detail)) {
+          await close(p, "The approval's question changed after it was asked: the terminal answers it.");
+          continue;
+        }
+        // With devices paired here, a yes counts only signed by one of them on this step for that question, as every
+        // answer the board relays does (stream.ts): a board that says the owner allowed it must show it. A no needs no
+        // proof.
+        if (behavior === "allow" && checking()) {
+          const asked = { ...s, data: { ...s.data, summary: p.summary, detail: p.detail } };
+          const { verdict } = await verifyAnswer(asked, p.key, p.board.prefix, { live: Date.now() }).catch(() => ({ verdict: { ok: false as const } }));
+          if (!verdict.ok) {
+            await close(p, "No paired device signed this yes: the terminal answers it.");
+            continue;
+          }
+        }
         options.send({ jsonrpc: "2.0", method: PERMISSION, params: { request_id: p.request, behavior } });
         options.log({ kind: "relay.verdict", request: p.request, behavior });
         await close(p, `Sent to Claude Code: ${behavior} (it applies it unless the terminal answered first).`);
@@ -350,7 +369,7 @@ export function channelServer(options: { version: string; send: (message: Out) =
 }
 
 /** How long after the client's `initialized` the stream starts (Claude Code registers its channel listener after it). Start-up only. */
-export const START_MS = 1500;
+const START_MS = 1500;
 
 export async function serveChannel(version: string): Promise<void> {
   if (process.env.BOARD_CHANNEL !== "on") process.stderr.write("board channel: BOARD_CHANNEL isn't on, so it follows nothing (board agent --channels sets it).\n");

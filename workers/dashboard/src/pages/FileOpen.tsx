@@ -5,7 +5,7 @@ import { findOrCreateLiveFile, updateLiveFile } from "../lib/live-files";
 import { launchLinks } from "../lib/sandbox";
 import { parseDid } from "../lib/swbn/identity";
 import { closeTab, getTabs } from "../lib/tabs";
-import { FILE_ID_RE, FILE_KEY_RE } from "../livefile/protocol";
+import { FILE_ID_RE, FILE_KEY_RE, GC_DAYS } from "../livefile/protocol";
 import { appForLink } from "./ShareOpen";
 
 // A live file link: /f/<id>#k=<key> (src/livefile/protocol.ts).
@@ -19,6 +19,7 @@ export function FileOpen() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
+  // Back from a sign-in, main.tsx has already put back the #k the redirect dropped.
   const [key] = useState(() => /^#k=([A-Za-z0-9_-]+)$/.exec(window.location.hash)?.[1]);
 
   useEffect(() => {
@@ -30,7 +31,7 @@ export function FileOpen() {
         info = await liveFileInfo(id, key);
       } catch (e) {
         const code = (e as { code?: string }).code;
-        if (code === "not-found") throw new Error("This file doesn't exist, or the link is incomplete. Files nobody opens for 90 days are deleted.");
+        if (code === "not-found") throw new Error(`This file doesn't exist, or the link is incomplete. Files nobody opens for ${GC_DAYS} days are deleted.`);
         throw e;
       }
       if (!parseDid(info.app)) throw new Error("This file names no app.");

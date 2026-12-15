@@ -1,12 +1,12 @@
 import { BundleBuilder } from "wbn";
 import { CHUNK_CUTOFF, CHUNKS_PREFIX, STARTUP_MARKER, chunkTable } from "./swbn/chunks.ts";
 import { findManifestAt, manifestPaths, readBootManifest } from "./swbn/boot-manifest.ts";
-import { readWbn } from "./swbn/wbn.ts";
+import { pathOfUrl, readWbn, wbnText } from "./swbn/wbn.ts";
 
 // Packs a set of files into a Web Bundle. Shared by the browser (dev apps,
 // promote) and the dev relay.
 
-export const MIME: Record<string, string> = {
+const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".htm": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -37,27 +37,28 @@ export const MIME: Record<string, string> = {
   ".rsc": "text/x-component",
 };
 
-export function mimeFor(path: string): string {
+function mimeFor(path: string): string {
   const dot = path.lastIndexOf(".");
   const ext = dot > path.lastIndexOf("/") ? path.slice(dot).toLowerCase() : "";
   return MIME[ext] ?? "application/octet-stream";
 }
 
-export interface PackFile {
+interface PackFile {
   /** URL path inside the bundle, e.g. "/index.html". */
   path: string;
   body: Uint8Array | string;
 }
 
 /**
- * Normalizes a file path to "/a/b.js". Rejects empty paths, `..`, and
- * paths reserved by the sandbox.
+ * Normalizes a file path to "/a/b.js", as a URL path: a space or a non-ASCII name is percent-encoded once, as a
+ * reader of the bundle (swbn/wbn.ts pathOfUrl) gives it back, so a bundle packs again to the same bytes (withBuild).
+ * A "?" or "#" is part of the name. Rejects empty paths, `..`, and paths reserved by the sandbox.
  */
 export function normalizePath(input: string): string {
   const parts = input.replace(/\\/g, "/").split("/").filter((p) => p && p !== ".");
   if (parts.length === 0) throw new Error(`Invalid path: "${input}"`);
   if (parts.some((p) => p === "..")) throw new Error(`Path may not contain "..": ${input}`);
-  const path = "/" + parts.join("/");
+  const path = pathOfUrl("/" + parts.map((p) => p.replace(/[?#]/g, encodeURIComponent)).join("/"));
   if (path.startsWith("/__appos/") || path === "/__appos") {
     throw new Error("Paths under /__appos/ are reserved");
   }
@@ -111,11 +112,6 @@ function startupOrder(index: PackFile, hint?: PackFile) {
  * which chunks it needs to start. Other files remain independently readable.
  */
 export function packFiles(files: PackFile[]): Uint8Array {
-  return pack(files, false);
-}
-
-/** Alphabetical order is only for re-signing a .wbn made before startup ordering. */
-function pack(files: PackFile[], alphabetical: boolean): Uint8Array {
   const sorted = files
     .map((f) => ({ ...f, path: normalizePath(f.path) }))
     .filter((f) => !DECLARATION.test(f.path) || TS_LIB.test(f.path))
@@ -123,7 +119,7 @@ function pack(files: PackFile[], alphabetical: boolean): Uint8Array {
   const index = sorted.find((f) => f.path === "/index.html");
   if (!index) throw new Error("An app needs an index.html at its root");
   const hint = sorted.find((f) => f.path === STARTUP_INPUT);
-  const order = alphabetical ? new Map<string, number>() : startupOrder(index, hint);
+  const order = startupOrder(index, hint);
   // Stable within a group, with the path order above as tie breaker.
   sorted.sort((a, b) => (order.get(a.path) ?? 5) - (order.get(b.path) ?? 5));
   const builder = new BundleBuilder("b2");
@@ -153,17 +149,32 @@ function pack(files: PackFile[], alphabetical: boolean): Uint8Array {
 
 /**
  * The .wbn `wbn` with its manifest's appos.build set to `build`, for a signer that gives each bundle it signs a build
- * (scripts/appos.mjs, the Dev page, an unsigned bundle signed here; swbn/release.ts). Only a bundle packFiles wrote
+ * (packages/appos-cli/dev/commands.mjs, the Dev page, an unsigned bundle signed here; swbn/release.ts). Only a bundle packFiles wrote
  * (every file, its chunk table, its directory alias) is rewritten, so nothing else in it changes. undefined for any
  * other, or one without a manifest.
  */
 export function withBuild(wbn: Uint8Array, build: number): Uint8Array | undefined {
-  const { primary, responses, byPath } = readWbn(wbn);
-  const read = (path: string) => {
-    const res = byPath.get(path);
-    return res?.status === 200 ? new TextDecoder().decode(res.body) : undefined;
-  };
-  const found = findManifestAt(read, primary ?? "/");
+  return buildRewriter(wbn)?.(build);
+}
+
+/** withBuild's check done once: a function that packs `wbn` again under any build, or undefined when it can't. */
+export function buildRewriter(wbn: Uint8Array): ((build: number) => Uint8Array) | undefined {
+  const rewrite = manifestRewriter(wbn);
+  return rewrite && ((build) => rewrite((manifest) => ({ ...manifest, appos: { ...apposOf(manifest), build } })));
+}
+
+const apposOf = (manifest: Record<string, unknown>): Record<string, unknown> =>
+  manifest.appos && typeof manifest.appos === "object" ? (manifest.appos as Record<string, unknown>) : {};
+
+/**
+ * A function that packs `wbn` again with its manifest as `edit` makes it (withBuild's build, a fork's identity:
+ * src/lib/fork.ts), every other file as it was. Only for a bundle packFiles wrote, checked by packing it again to the
+ * same bytes; undefined for any other, or one without a manifest.
+ */
+export function manifestRewriter(wbn: Uint8Array): ((edit: (manifest: Record<string, unknown>) => Record<string, unknown>) => Uint8Array) | undefined {
+  const wbnRead = readWbn(wbn);
+  const { primary, responses, byPath } = wbnRead;
+  const found = findManifestAt(wbnText(wbnRead), primary ?? "/");
   if (!found) return undefined;
   const alias = (path: string) => path === "/" || byPath.has(`${path}/index.html`);
   const files: PackFile[] = responses
@@ -175,11 +186,11 @@ export function withBuild(wbn: Uint8Array, build: number): Uint8Array | undefine
     const startup = files.filter((f) => byPath.get(f.path)!.offset < marker.offset).map((f) => f.path.slice(1));
     files.push({ path: STARTUP_INPUT, body: JSON.stringify(startup) });
   }
-  const alphabetical = !sameBytes(packFiles(files), wbn);
-  if (alphabetical && (marker || !sameBytes(pack(files, true), wbn))) return undefined;
-  const appos = found.manifest.appos && typeof found.manifest.appos === "object" ? found.manifest.appos : {};
-  const body = `${JSON.stringify({ ...found.manifest, appos: { ...appos, build } }, null, 2)}\n`;
-  return pack(files.map((f) => (f.path === found.path ? { path: f.path, body } : f)), alphabetical);
+  if (!sameBytes(packFiles(files), wbn)) return undefined;
+  return (edit) => {
+    const body = `${JSON.stringify(edit(found.manifest as Record<string, unknown>), null, 2)}\n`;
+    return packFiles(files.map((f) => (f.path === found.path ? { path: f.path, body } : f)));
+  };
 }
 
 /** The manifest's appos.build in a .wbn, when it has a manifest with one. */

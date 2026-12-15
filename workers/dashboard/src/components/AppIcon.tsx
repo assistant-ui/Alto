@@ -4,7 +4,7 @@ import { useState } from "react";
 const MONOGRAM_HUES = [255, 285, 320, 25, 50, 165, 145, 220];
 
 /** A stable monogram hue for an app key. */
-export function keyHue(key: string): number {
+function keyHue(key: string): number {
   let h = 0;
   for (const c of key) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return MONOGRAM_HUES[h % MONOGRAM_HUES.length];

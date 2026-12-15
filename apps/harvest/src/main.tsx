@@ -1,12 +1,13 @@
-// Harvest's page: the file's items, newest first, for a person to triage.
-// Each item's first line is its title; the rest folds under it. Every triage
-// says why: Park, Kill and putting an item back in New ask for a reason
-// first. The last reason (a person's, or an agent's from harvest mark,
-// with its links) shows under the item. Everything is read from and written to
-// the file's LiveWorker (backend/index.ts); nothing is kept here. The page is
-// live: the file's head moves with every change (Statewire, as the baseline
-// app's page syncs), and the page reads what it shows again. Drawn with
-// appos-ui, as nomOS and the Board are: quiet, no spinners, nothing moves.
+// Harvest's page: the file's items, for a person to triage, by source: Review (the findings and ideas agents post,
+// newest first, as always), Errors and Perf (nomOS's error cases and slow-frame groups, one item each). An error or
+// perf source opens on its dashboard: its counts by status, what's open (most severe, then most recently seen), what
+// came back, and what's parked, with why and until when. Each item's first line is its title; the rest folds under
+// it, with its history. Every triage says why: Park, Kill and putting an item back in New ask for a reason first, and
+// Fixed (errors and perf) asks where. The last reason (a person's, or an agent's from harvest mark, with its links)
+// shows under the item. Everything is read from and written to the file's LiveWorker (backend/src/index.ts); nothing
+// is kept here. The page is live: the file's head moves with every change (Statewire, as the baseline app's page
+// syncs), and the page reads what it shows again. Drawn with appos-ui, as nomOS and the Board are: quiet, no spinners,
+// nothing moves.
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "appos-statewire/client";
@@ -15,7 +16,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
-import type { Item, Mark, Page, State } from "../backend/src/items";
+import type { Dashboard, Facts, Item, Mark, Page, Source, State, Step } from "../backend/src/items";
 
 /** `agent`: a state only an agent sets, shown while it has items (or is the one showing). */
 const FILTERS: { state: State; label: string; empty: string; agent?: true }[] = [
@@ -28,17 +29,37 @@ const FILTERS: { state: State; label: string; empty: string; agent?: true }[] = 
   { state: "fixed", label: "Fixed", empty: "Nothing fixed.", agent: true },
   { state: "invalid", label: "Invalid", empty: "Nothing invalid.", agent: true },
 ];
+const SOURCE_TABS: { source: Source; label: string }[] = [
+  { source: "review", label: "Review" },
+  { source: "error", label: "Errors" },
+  { source: "perf", label: "Perf" },
+];
+/** What a tab shows: a state's items, or (errors and perf) the source's dashboard. */
+type View = State | "overview";
 /** How a mark reads: "Fixed: <note>". */
 const MARKED: Record<State, string> = { new: "Reopened", "in-progress": "In progress", snoozed: "Snoozed", park: "Park", kill: "Kill", fixed: "Fixed", invalid: "Invalid", "needs-owner": "Needs you" };
-const ACTIONS: { state: State; label: string }[] = [
+/** How a step of an item's history reads. */
+const STEP: Record<Step["what"], string> = { posted: "Posted", updated: "Updated", marked: "Marked", back: "Back in New" };
+const BY: Record<NonNullable<Step["by"]>, string> = { page: "on this page", agent: "by an agent", harvest: "by Harvest" };
+/** The page's buttons: Park and Kill on every item, Fixed on an error's or a slow frame's too. */
+const ACTIONS: { state: State; label: string; cases?: true }[] = [
+  { state: "fixed", label: "Fixed", cases: true },
   { state: "park", label: "Park" },
   { state: "kill", label: "Kill" },
 ];
-/** What the reason field asks, and its button, for each state the page sets. */
+/** What the reason field asks, and its button, for each state the page sets. Fixed asks where: its link. */
 const ASK: Partial<Record<State, { question: string; button: string }>> = {
   new: { question: "Why put it back in New?", button: "Reopen" },
   park: { question: "Why park it?", button: "Park" },
   kill: { question: "Why kill it?", button: "Kill" },
+  fixed: { question: "Fixed where? The commit or PR's link", button: "Fixed" },
+};
+/** A severity's color: critical and high stand out, the rest are quiet. */
+const SEVERITY: Record<NonNullable<Facts["severity"]>, string> = {
+  critical: "bg-destructive/15 text-destructive",
+  high: "bg-destructive/10 text-destructive",
+  medium: "bg-foreground/[0.07] text-foreground",
+  low: "bg-foreground/[0.05] text-muted-foreground",
 };
 
 const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
@@ -69,10 +90,20 @@ function when(at: number): string {
   return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
+const dateTime = (at: number) => new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
 /** Where it came from, small: card, repo, commit, run, folder. */
 function fromLine(item: Item): string {
   const f = item.from;
   return [f.card, f.repo, f.commit && f.commit.slice(0, 7), f.run && `run ${f.run.slice(0, 8)}`, f.cwd].filter(Boolean).join(" · ");
+}
+
+/** An error's or a slow frame's case, small: in progress or needing you, its key, how often, when last, where, and the command that shows it. */
+function factsLine(item: Item): string {
+  const f = item.facts ?? {};
+  const seen = f.lastSeen ? Date.parse(f.lastSeen) : NaN;
+  const state = item.state === "in-progress" || item.state === "needs-owner" ? MARKED[item.state].toLowerCase() : undefined;
+  return [state, item.key, f.count !== undefined && `×${f.count.toLocaleString()}`, f.p95 !== undefined && `p95 ${f.p95} ms`, !Number.isNaN(seen) && `seen ${when(seen)}`, f.route, f.app, item.from.card].filter(Boolean).join(" · ");
 }
 
 const LINK = "text-brand hover:underline";
@@ -96,9 +127,9 @@ function MarkLink({ link }: { link: string }) {
   return <span>{link}</span>;
 }
 
-/** The last reason under an item; a snoozed one says until when. */
-function MarkLine({ mark, until }: { mark: Mark; until?: number }) {
-  const label = mark.state === "snoozed" && until ? `Snoozed until ${new Date(until).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : MARKED[mark.state];
+/** The last reason under an item; a snoozed or parked one with an end (`until`, given only then) says until when. */
+function MarkLine({ mark, state, until }: { mark: Mark; state: State; until?: number }) {
+  const label = until ? `${state === "park" ? "Parked" : "Snoozed"} until ${dateTime(until)}` : MARKED[mark.state];
   return (
     <p className="mt-1 ml-5.5 text-meta text-muted-foreground [overflow-wrap:anywhere]" title={`Marked ${new Date(mark.at).toLocaleString()}`}>
       <span className="font-medium text-foreground">{`${label}:`}</span>
@@ -113,8 +144,26 @@ function MarkLine({ mark, until }: { mark: Mark; until?: number }) {
   );
 }
 
-/** The reason field under an item's buttons: the triage goes once it says why. */
-function ReasonForm({ to, note, onNote, onSend, onCancel }: { to: State; note: string; onNote: (note: string) => void; onSend: () => void; onCancel: () => void }) {
+/** An item's history, oldest first: each post, update, mark and return to New, with who and why. */
+function History({ steps }: { steps: Step[] }) {
+  return (
+    <ol aria-label="History" className="mt-2 ml-5.5 space-y-0.5 border-l pl-3 text-meta text-muted-foreground">
+      {steps.map((s, i) => (
+        <li key={i} className="[overflow-wrap:anywhere]">
+          <time dateTime={new Date(s.at).toISOString()} className="tabular-nums">
+            {dateTime(s.at)}
+          </time>
+          <span className="text-foreground">{` ${s.what === "marked" && s.state ? MARKED[s.state] : STEP[s.what]}`}</span>
+          {s.by && s.what !== "back" ? ` ${BY[s.by]}` : ""}
+          {s.note ? `: ${s.note}` : ""}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** The reason field under an item's buttons: the triage goes once it says why (for fixed: where). */
+function ReasonForm({ to, note, sending, onNote, onSend, onCancel }: { to: State; note: string; sending: boolean; onNote: (note: string) => void; onSend: () => void; onCancel: () => void }) {
   const { question, button } = ASK[to]!;
   return (
     <form
@@ -122,11 +171,11 @@ function ReasonForm({ to, note, onNote, onSend, onCancel }: { to: State; note: s
       className="mt-1.5 ml-5.5 flex items-center gap-1"
       onSubmit={(e) => {
         e.preventDefault();
-        if (note.trim()) onSend();
+        if (note.trim() && !sending) onSend();
       }}
     >
-      <Input autoFocus aria-label={question} placeholder={question} maxLength={500} value={note} className="h-control flex-1" onChange={(e) => onNote(e.target.value)} onKeyDown={(e) => e.key === "Escape" && onCancel()} />
-      <Button type="submit" variant="secondary" disabled={!note.trim()}>
+      <Input autoFocus aria-label={question} placeholder={question} maxLength={to === "fixed" ? 200 : 500} value={note} className="h-control flex-1" onChange={(e) => onNote(e.target.value)} onKeyDown={(e) => e.key === "Escape" && onCancel()} />
+      <Button type="submit" variant="secondary" disabled={!note.trim() || sending}>
         {button}
       </Button>
       <Button type="button" variant="ghost" className="text-muted-foreground" onClick={onCancel}>
@@ -138,19 +187,43 @@ function ReasonForm({ to, note, onNote, onSend, onCancel }: { to: State; note: s
 
 type Asking = { id: string; to: State; note: string };
 
+/** Where the page last was, so a reload opens there. */
+const SAVED = "harvest:view";
+function saved(): { source: Source; view: View } {
+  try {
+    const v = JSON.parse(localStorage.getItem(SAVED) ?? "null") as { source?: unknown; view?: unknown } | null;
+    if (v && SOURCE_TABS.some((t) => t.source === v.source) && (v.view === "overview" || FILTERS.some((f) => f.state === v.view))) return { source: v.source as Source, view: v.view as View };
+  } catch {
+    // Storage is off: start on Review.
+  }
+  return { source: "review", view: "new" };
+}
+
 function Harvest({ startProblem }: { startProblem?: string }) {
-  const [filter, setFilter] = useState<State>("new");
+  const [start] = useState(saved);
+  const [source, setSource] = useState<Source>(start.source);
+  const [view, setView] = useState<View>(start.view);
   const [page, setPage] = useState<Page>();
+  const [board, setBoard] = useState<Dashboard>();
   const [problem, setProblem] = useState(startProblem);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  /** Whole texts of items whose list entry was cut (a long log). */
-  const [whole, setWhole] = useState<ReadonlyMap<string, string>>(new Map());
+  /** Items read whole (their whole text and history), on opening one. */
+  const [whole, setWhole] = useState<ReadonlyMap<string, Item>>(new Map());
   const [failed, setFailed] = useState<ReadonlyMap<string, string>>(new Map());
   /** The item whose reason field is open, the state it would go to, and what's typed so far. */
   const [asking, setAsking] = useState<Asking>();
-  const shown = useRef(filter);
+  const shown = useRef({ source, view });
+  /** How many pages of the tab are on screen: a reload reads as many, so Older's items stay. */
+  const pages = useRef(1);
+  /** The newest read of the tab, and of each item whole: an answer to an older one is dropped, never shown over it. */
+  const loads = useRef(0);
+  const wholeLoads = useRef(new Map<string, number>());
+  /** Items whose triage is on its way: one at a time each, so a later choice never lands before an earlier one. */
+  const sending = useRef(new Set<string>());
+  const [, setSent] = useState(0);
 
-  const counts = page?.counts;
+  const counts = view === "overview" ? board?.counts : page?.counts;
+  const sources = (view === "overview" ? board : page)?.sources;
   const failedAs = (id: string, text?: string) =>
     setFailed((m) => {
       const n = new Map(m);
@@ -159,55 +232,98 @@ function Harvest({ startProblem }: { startProblem?: string }) {
       return n;
     });
 
-  async function load(state: State) {
-    const p = await call<Page>(`/items?state=${state}`);
-    if (shown.current !== state) return;
-    setPage(p);
+  /** A state's items of a source: most severe first for errors and perf, newest first for review. */
+  const itemsPath = (s: Source, state: State, before?: number) => `/items?state=${state}&source=${s}${s === "review" ? "" : "&sort=severity"}${before !== undefined ? `&before=${before}` : ""}`;
+
+  async function load(s: Source, v: View) {
+    const n = ++loads.current;
+    if (v === "overview") {
+      const d = await call<Dashboard>(`/dashboard?source=${s}`);
+      if (n !== loads.current || shown.current.source !== s || shown.current.view !== v) return;
+      setBoard(d);
+    } else {
+      let p = await call<Page>(itemsPath(s, v));
+      for (let n = 1; n < pages.current && p.next !== undefined; n++) {
+        const more = await call<Page>(itemsPath(s, v, p.next));
+        p = { ...more, items: [...p.items, ...more.items] };
+      }
+      if (n !== loads.current || shown.current.source !== s || shown.current.view !== v) return;
+      setPage(p);
+    }
     setProblem(undefined);
+    // An item open stays whole as it changes: its history grows.
+    for (const id of open) void loadWhole(id);
   }
 
-  async function show(state: State) {
-    shown.current = state;
-    setFilter(state);
+  async function show(s: Source, v: View) {
+    if (s !== shown.current.source || v !== shown.current.view) pages.current = 1;
+    shown.current = { source: s, view: v };
+    setSource(s);
+    setView(v);
     try {
-      await load(state);
+      localStorage.setItem(SAVED, JSON.stringify({ source: s, view: v }));
+    } catch {
+      // Storage is off: the page opens on Review next time.
+    }
+    try {
+      await load(s, v);
     } catch (e) {
       setProblem(errorText(e));
     }
   }
 
   useEffect(() => {
-    if (worker) void show("new");
+    if (worker) void show(start.source, start.view);
   }, []);
 
   async function older() {
-    if (page?.next === undefined) return;
+    if (page?.next === undefined || view === "overview") return;
+    const { source: s, view: v } = shown.current;
+    if (v === "overview") return;
+    // The list read again meanwhile (a change heard): this page goes on from the older list, so the pages are read
+    // again, one more of them, against the list as it is now.
+    const n = loads.current;
     try {
-      const more = await call<Page>(`/items?state=${filter}&before=${page.next}`);
-      setPage({ items: [...page.items, ...more.items], next: more.next, counts: more.counts });
+      const more = await call<Page>(itemsPath(s, v, page.next));
+      if (shown.current.source !== s || shown.current.view !== v) return;
+      pages.current++;
+      if (n !== loads.current) return await load(s, v);
+      setPage({ ...more, items: [...page.items, ...more.items] });
     } catch (e) {
       setProblem(errorText(e));
     }
   }
 
   async function loadWhole(id: string) {
+    const n = (wholeLoads.current.get(id) ?? 0) + 1;
+    wholeLoads.current.set(id, n);
     try {
-      const { text } = await call<Item>(`/items/${encodeURIComponent(id)}`);
-      setWhole((m) => new Map(m).set(id, text));
+      const item = await call<Item>(`/items/${encodeURIComponent(id)}`);
+      if (wholeLoads.current.get(id) !== n) return;
+      setWhole((m) => new Map(m).set(id, item));
       failedAs(id);
     } catch (e) {
-      failedAs(id, errorText(e));
+      if (wholeLoads.current.get(id) === n) failedAs(id, errorText(e));
     }
   }
 
   async function triage(item: Item, to: State, note?: string) {
+    // Fixed says where: its one link, and a note saying so.
+    const mark = to === "fixed" && note ? { state: to, note: `Fixed in ${note}`, links: [note] } : { state: to, ...(note && { note }) };
+    if (sending.current.has(item.id)) return;
+    sending.current.add(item.id);
+    setSent((x) => x + 1);
     try {
-      await call(`/items/${encodeURIComponent(item.id)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ state: to, ...(note && { note }) }) });
+      await call(`/items/${encodeURIComponent(item.id)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(mark) });
       failedAs(item.id);
-      setAsking((a) => (a?.id === item.id ? undefined : a));
-      await load(shown.current);
+      // The field closes only if it still holds what was sent: words typed since stay.
+      setAsking((a) => (a?.id === item.id && a.to === to && a.note.trim() === (note ?? "") ? undefined : a));
+      await load(shown.current.source, shown.current.view);
     } catch (e) {
       failedAs(item.id, errorText(e));
+    } finally {
+      sending.current.delete(item.id);
+      setSent((x) => x + 1);
     }
   }
 
@@ -220,17 +336,21 @@ function Harvest({ startProblem }: { startProblem?: string }) {
   const toggle = (id: string) =>
     setOpen((s) => {
       const n = new Set(s);
-      if (!n.delete(id)) n.add(id);
+      if (!n.delete(id)) {
+        n.add(id);
+        void loadWhole(id);
+      }
       return n;
     });
 
   const note = (text: ReactNode) => <p className="py-6 text-center text-muted-foreground">{text}</p>;
   let body: ReactNode = null;
   if (problem) body = note(problem);
-  else if (page) {
+  else if (view === "overview" && board) body = overview(board);
+  else if (view !== "overview" && page) {
     body = (
       <>
-        {page.items.length ? page.items.map(row) : note(FILTERS.find((f) => f.state === filter)!.empty)}
+        {page.items.length ? page.items.map(row) : note(FILTERS.find((f) => f.state === view)!.empty)}
         {page.next !== undefined && (
           <Button variant="link" className="mx-auto mt-4 flex" onClick={() => void older()}>
             Older
@@ -240,31 +360,77 @@ function Harvest({ startProblem }: { startProblem?: string }) {
     );
   }
 
+  /** A source's dashboard: a count for each status (each opens its list), then what's open, what came back, what's parked. */
+  function overview(d: Dashboard) {
+    const open = d.counts.new + d.counts["in-progress"] + d.counts["needs-owner"];
+    const section = (title: string, items: Item[], empty: string, total?: number) => (
+      <section aria-label={title} className="mt-5">
+        <h2 className="flex items-baseline gap-2 border-b pb-1.5 text-meta font-medium">
+          {title}
+          <span className="text-muted-foreground tabular-nums">{total ?? items.length}</span>
+        </h2>
+        {items.length ? items.map(row) : <p className="py-3 text-meta text-muted-foreground">{empty}</p>}
+      </section>
+    );
+    return (
+      <>
+        <dl aria-label="By status" className="mt-3 grid grid-cols-4 gap-2 sm:grid-cols-8">
+          {FILTERS.map((f) => (
+            <button key={f.state} type="button" onClick={() => void show(d.source, f.state)} className="rounded-control border px-2 py-1.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50">
+              <dt className="truncate text-caption text-muted-foreground">{f.label}</dt>
+              <dd className="text-body font-medium tabular-nums">{d.counts[f.state]}</dd>
+            </button>
+          ))}
+        </dl>
+        {section("Open", d.open, d.source === "error" ? "No open error cases." : "No open slow-frame groups.", open)}
+        {section("Came back", d.back, "Nothing came back.", d.backCount)}
+        {section("Parked", d.parked, "Nothing parked.", d.counts.park)}
+      </>
+    );
+  }
+
   function row(item: Item) {
     const isOpen = open.has(item.id);
-    const { title, rest } = split(whole.get(item.id) ?? item.text);
-    const cut = !whole.has(item.id) && item.size > item.text.length;
-    const from = fromLine(item);
+    // Its whole text only while it is open (opening reads it again), and only while it is the text the list has now (an
+    // older read, from before a post replaced it, isn't: the post's time tells, even past the preview): otherwise the
+    // row says what the list says.
+    const read = isOpen ? whole.get(item.id) : undefined;
+    const full = read && read.updated === item.updated && read.size === item.size && read.text.startsWith(item.text) ? read : undefined;
+    const { title, rest } = split(full?.text ?? item.text);
+    // size counts code points, as the preview is cut: an emoji is one, not two of JavaScript's length.
+    const cut = !full && item.size > [...item.text].length;
+    const from = item.source === "review" ? fromLine(item) : factsLine(item);
+    const severity = item.facts?.severity;
     const Chevron = isOpen ? ChevronDown : ChevronRight;
+    const seen = item.facts?.lastSeen ? Date.parse(item.facts.lastSeen) : NaN;
+    const at = Number.isNaN(seen) ? item.at : seen;
+    const ended = item.state === "snoozed" || item.state === "park" ? item.until : undefined;
     return (
       <article key={item.id} className="border-b py-2.5">
         <button type="button" aria-expanded={isOpen} onClick={() => toggle(item.id)} className="flex w-full items-baseline gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
           <Chevron aria-hidden className="size-3.5 shrink-0 self-center text-muted-foreground" />
+          {severity && <span className={cn("shrink-0 rounded px-1.5 text-caption font-medium", SEVERITY[severity])}>{severity}</span>}
           <span className={cn("min-w-0 flex-1 font-medium", isOpen ? "[overflow-wrap:anywhere]" : "truncate")}>{title}</span>
-          <time dateTime={new Date(item.at).toISOString()} title={new Date(item.at).toLocaleString()} className="shrink-0 text-meta text-muted-foreground">
-            {when(item.at)}
+          {item.cameBack && item.source !== "review" && (
+            <span className="shrink-0 text-caption text-muted-foreground" title={`Came back ${dateTime(item.cameBack.at)}`}>
+              {item.cameBack.times > 1 ? `back ×${item.cameBack.times}` : "back"}
+            </span>
+          )}
+          <time dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString()} className="shrink-0 text-meta text-muted-foreground">
+            {when(at)}
           </time>
         </button>
         {from && <p className="mt-0.5 ml-5.5 text-caption text-muted-foreground [overflow-wrap:anywhere]">{from}</p>}
-        {item.mark && <MarkLine mark={item.mark} until={item.until} />}
+        {item.mark && <MarkLine mark={item.mark} state={item.state} until={ended} />}
         {isOpen && rest && <pre className="mt-2 ml-5.5 max-h-[60vh] overflow-auto rounded-surface bg-muted px-3 py-2.5 font-mono text-meta whitespace-pre-wrap [overflow-wrap:anywhere]">{rest}</pre>}
         {isOpen && cut && (
           <Button variant="link" size="xs" className="mt-1 ml-5.5 px-0" onClick={() => void loadWhole(item.id)}>
             {`Show all (${size(item.size)})`}
           </Button>
         )}
+        {isOpen && full?.history && <History steps={full.history} />}
         <div className="mt-1.5 ml-4 flex items-center gap-0.5">
-          {ACTIONS.map((a) => (
+          {ACTIONS.filter((a) => !a.cases || item.source !== "review").map((a) => (
             <Button key={a.state} variant="ghost" size="sm" aria-pressed={item.state === a.state} className="text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground" onClick={() => choose(item, a.state)}>
               {a.label}
             </Button>
@@ -272,29 +438,47 @@ function Harvest({ startProblem }: { startProblem?: string }) {
           {failed.has(item.id) && <span className="ml-2 text-meta text-destructive">{failed.get(item.id)}</span>}
         </div>
         {asking?.id === item.id && (
-          <ReasonForm to={asking.to} note={asking.note} onNote={(n) => setAsking({ ...asking, note: n })} onSend={() => void triage(item, asking.to, asking.note.trim())} onCancel={() => setAsking(undefined)} />
+          <ReasonForm to={asking.to} note={asking.note} sending={sending.current.has(item.id)} onNote={(n) => setAsking({ ...asking, note: n })} onSend={() => void triage(item, asking.to, asking.note.trim())} onCancel={() => setAsking(undefined)} />
         )}
       </article>
     );
   }
 
+  const cases = source !== "review";
   return (
     <div className="text-body">
-      <header className="sticky top-0 z-10 flex h-bar items-center gap-4 border-b bg-background px-gutter">
-        <h1 className="text-title">Harvest</h1>
-        <nav aria-label="Show" className={cn(SEGMENTS, "min-w-0 overflow-x-auto")}>
-          {FILTERS.filter((f) => !f.agent || counts?.[f.state] || f.state === filter).map((f) => (
-            <button key={f.state} type="button" aria-pressed={f.state === filter} className={cn(SEGMENT, "whitespace-nowrap", f.state === filter && SEGMENT_ON)} onClick={() => void show(f.state)}>
-              {f.label}
-              {counts?.[f.state] ? <span className="ml-1.5 text-muted-foreground tabular-nums">{counts[f.state]}</span> : null}
-            </button>
-          ))}
+      <header className="sticky top-0 z-10 border-b bg-background">
+        <div className="flex h-bar items-center gap-4 px-gutter">
+          <h1 className="text-title">Harvest</h1>
+          <nav aria-label="Source" className={cn(SEGMENTS, "min-w-0 overflow-x-auto")}>
+            {SOURCE_TABS.map((t) => (
+              <button key={t.source} type="button" aria-pressed={t.source === source} className={cn(SEGMENT, "whitespace-nowrap", t.source === source && SEGMENT_ON)} onClick={() => void show(t.source, t.source === "review" ? "new" : "overview")}>
+                {t.label}
+                {sources?.[t.source] ? <span className="ml-1.5 text-muted-foreground tabular-nums">{sources[t.source]}</span> : null}
+              </button>
+            ))}
+          </nav>
+        </div>
+        <nav aria-label="Show" className="flex h-subbar items-center gap-1 overflow-x-auto px-gutter">
+          <div className={SEGMENTS}>
+            {cases && (
+              <button type="button" aria-pressed={view === "overview"} className={cn(SEGMENT, "whitespace-nowrap", view === "overview" && SEGMENT_ON)} onClick={() => void show(source, "overview")}>
+                Overview
+              </button>
+            )}
+            {FILTERS.filter((f) => !f.agent || counts?.[f.state] || f.state === view).map((f) => (
+              <button key={f.state} type="button" aria-pressed={f.state === view} className={cn(SEGMENT, "whitespace-nowrap", f.state === view && SEGMENT_ON)} onClick={() => void show(source, f.state)}>
+                {f.label}
+                {counts?.[f.state] ? <span className="ml-1.5 text-muted-foreground tabular-nums">{counts[f.state]}</span> : null}
+              </button>
+            ))}
+          </div>
         </nav>
       </header>
       <main aria-live="polite" className="mx-auto max-w-3xl px-gutter pt-1 pb-6">
         {body}
       </main>
-      {worker && <Live worker={worker} onChange={() => void show(shown.current)} />}
+      {worker && <Live worker={worker} onChange={() => void load(shown.current.source, shown.current.view).catch((e: unknown) => setProblem(errorText(e)))} />}
       {worker && <HowAgentsPost />}
     </div>
   );
@@ -309,7 +493,8 @@ function Live({ worker, onChange }: { worker: LiveWorker; onChange: () => void }
     if (head === undefined) return;
     const was = heard.current;
     heard.current = head;
-    if (was !== undefined && head !== was) onChange();
+    // The first head too: a change between the first read and the stream's start shows without waiting for another.
+    if (head !== was) onChange();
   }, [head]);
   return null;
 }

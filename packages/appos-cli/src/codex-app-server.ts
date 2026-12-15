@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/codex-app-server.ts at 67686c274f99a336fc61e2ccf7203eded88e58e4: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/codex-app-server.ts at 69acaad0e8585a29173394fb6de4ea4663cbdc20: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * A client of `codex app-server` over its WebSocket (JSON-RPC 2.0 without the "jsonrpc" field, one message per frame),
  * the protocol Codex's own TUI speaks to it with `--remote`. Board uses it for one thing: to put the board's events into
@@ -15,7 +15,7 @@
  * refused at the handshake (401).
  */
 
-export type AppServerOptions = {
+type AppServerOptions = {
   /** The capability token, sent as `Authorization: Bearer`. */
   token?: string;
   timeoutMs?: number;
@@ -140,7 +140,7 @@ type ThreadRead = { thread: { id?: string; status?: { type?: string }; turns?: T
 const input = (text: string) => [{ type: "text", text, text_elements: [] }];
 
 /** The thread's status, as `thread/read` gives it: idle, active, notLoaded or systemError. */
-export async function threadStatus(server: AppServer, threadId: string): Promise<string | undefined> {
+async function threadStatus(server: AppServer, threadId: string): Promise<string | undefined> {
   return (await server.request<ThreadRead>("thread/read", { threadId, includeTurns: false })).thread.status?.type;
 }
 

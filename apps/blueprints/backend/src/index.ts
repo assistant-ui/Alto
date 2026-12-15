@@ -3,7 +3,7 @@
 // agent's change to a spec applies at once, and the owner looks at it; to a philosophy or a constraint, or a removal, it
 // waits for him. Only the owner, in person, decides.
 //
-// Who the owner is "in person" (`simon` below): the platform's x-appos-roles has `owner`, with no `x-appos-via` (an
+// Who the owner is "in person" (`simon` below): the platform's caller has the role `owner`, with no `via` (an
 // agent's or a CLI's token: cli, mcp, git) and no `host` role (the host's own code acting for an agent: nomOS's
 // `nomos blueprints`). That is a page the owner opened, in appOS or in a host's own shell (nomOS's dashboard). Every
 // other caller with owner or editor is an agent, and may edit, propose, revise, reply and withdraw, never decide.
@@ -24,9 +24,11 @@
 //     GET  /constraints[?blueprint=]          { constraints }: each blueprint's constraints
 //     POST /edits { blueprint?, kind?, text, reason, by?, base? }   an agent's change (owner or editor): a spec's
 //                                             applies at once, a philosophy's waits; a new one names its kind
-//     POST /constraints { blueprint, id?, text?, remove?, reason?, by? }   a constraint made, changed or removed: the
-//                                             owner in person's at once, an agent's a proposal (with a reason)
-//     POST /blueprints/<id>/remove { reason?, by? }                 the owner in person's at once, an agent's a proposal
+//     POST /constraints { blueprint, id?, text?, remove?, was?, reason?, by? }   a constraint made, changed or removed:
+//                                             the owner in person's at once, an agent's a proposal (with a reason);
+//                                             was: the rule as read, refused (409) once it changed
+//     POST /blueprints/<id>/remove { version?, reason?, by? }       the owner in person's at once, an agent's a proposal;
+//                                             version: the one read, refused (409) once a newer one came in
 //     POST /proposals/<id>/revise { text, reason, by?, base? }      its new text: pending again, or applied again
 //     POST /proposals/<id>/reply { text, by? }                      words, no new text
 //     POST /proposals/<id>/withdraw { by? }
@@ -52,12 +54,14 @@
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { canWrite, fileEvents, type FileEvents } from "appos-statewire/server";
 import { blueprintsHost, callerNow, eventOf } from "./mcp";
-import { Refusal, STATUSES, Store, byOf, ruleText, seenOf, titleOf, type Change, type Proposal, type Status } from "./store";
+import { ID, Refusal, STATUSES, Store, byOf, ruleText, seenOf, titleOf, type Change, type Proposal, type Sql, type Status } from "./store";
 import { unified } from "./diff";
 import { Reviews, UNWRITTEN, lineOf, principleKey } from "./reviews";
 
 interface Env {
   appos: {
+    /** The verified caller (the runtime reads the platform's x-appos-* stamp): undefined for nobody. */
+    caller(): { user?: string; roles: string[]; via?: string } | undefined;
     profiles?(): Promise<{ id: string; role: string; name?: string }[]>;
   };
 }
@@ -77,16 +81,16 @@ export interface Who {
   via: string;
 }
 
-export function whoOf(headers: Headers): Who | undefined {
-  const user = headers.get("x-appos-user");
+function whoOf(caller: ReturnType<Env["appos"]["caller"]>): Who | undefined {
+  const user = caller?.user;
   if (!user) return undefined;
-  const roles = (headers.get("x-appos-roles") ?? "").split(",").map((r) => r.trim()).filter(Boolean);
-  const via = headers.get("x-appos-via")?.trim() || (roles.includes("host") ? "host" : "");
+  const roles = caller.roles;
+  const via = caller.via?.trim() || (roles.includes("host") ? "host" : "");
   return { user, roles, simon: roles.includes("owner") && !roles.includes("host") && !via, writer: canWrite(roles), via: via || "page" };
 }
 
 const proposalPath = /^\/proposals\/(\d{1,12})(?:\/(revise|reply|withdraw|acknowledge|reject|comment))?$/;
-const blueprintPath = /^\/blueprints\/([a-z0-9][a-z0-9-]{0,39})(?:\/(code|garden|remove))?$/;
+const blueprintPath = new RegExp(`^/blueprints/(${ID.source.slice(1, -1)})(?:/(code|garden|remove))?$`);
 const reviewPath = /^\/reviews\/(\d{1,12})(?:\/(answer|miss))?$/;
 
 export class Blueprints extends DurableObject<Env> {
@@ -101,15 +105,16 @@ export class Blueprints extends DurableObject<Env> {
     super(ctx, env);
     const sql = ctx.storage.sql;
     this.#events = fileEvents(sql);
+    const run: Sql = (query, ...bindings) => sql.exec(query, ...bindings).toArray();
     this.#store = new Store(
-      (query, ...bindings) => sql.exec(query, ...bindings).toArray(),
+      run,
       (change) => {
         const event = eventOf(change);
         if (event) this.#events.emit(event, change as unknown as Record<string, unknown>, callerNow());
         for (const l of this.#changed) l(change);
       },
     );
-    this.#reviews = new Reviews(this.#store);
+    this.#reviews = new Reviews(this.#store, run);
   }
 
   /** The file's name in appOS's Open sheet. */
@@ -130,6 +135,7 @@ export class Blueprints extends DurableObject<Env> {
         view: (p) => this.#view(p),
       },
       this.env,
+      this.ctx.storage.sql,
     );
     return this.#host(request);
   }
@@ -142,7 +148,7 @@ export class Blueprints extends DurableObject<Env> {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
-    const who = whoOf(request.headers);
+    const who = whoOf(this.env.appos.caller());
     if (!who) return fail(401, "signed-out", "Sign in through appOS.");
     if (path.startsWith("/sw/")) return this.#statewire(request);
     try {
@@ -175,7 +181,7 @@ export class Blueprints extends DurableObject<Env> {
     if (path === "/constraints" && method === "POST") {
       writer();
       const b = await body();
-      const r = store.constrain({ blueprint: b.blueprint, id: b.id, text: b.text, remove: b.remove, reason: b.reason, by: who.simon ? await this.#ownerName(who.user) : by(b), via: who.via, owner: who.simon });
+      const r = store.constrain({ blueprint: b.blueprint, id: b.id, text: b.text, remove: b.remove, was: b.was, reason: b.reason, by: who.simon ? await this.#ownerName(who.user) : by(b), via: who.via, owner: who.simon });
       return r.proposal ? json({ proposal: summary(r.proposal) }, 201) : json({ constraint: r.constraint ?? null });
     }
     if (path === "/changes" && method === "GET") {
@@ -228,7 +234,7 @@ export class Blueprints extends DurableObject<Env> {
         if (method !== "POST") return fail(405, "method", "POST.");
         writer();
         const b = await body();
-        const r = store.remove(id, { reason: b.reason, by: who.simon ? await this.#ownerName(who.user) : by(b), via: who.via, owner: who.simon });
+        const r = store.remove(id, { version: b.version, reason: b.reason, by: who.simon ? await this.#ownerName(who.user) : by(b), via: who.via, owner: who.simon });
         return r.proposal ? json({ proposal: summary(r.proposal) }, 201) : json({ version: r.version });
       }
       if (bp[2]) {
@@ -257,7 +263,7 @@ export class Blueprints extends DurableObject<Env> {
         id,
         version,
         text,
-        ...(version > 1 && { previous: store.versionText(id, version - 1) }),
+        ...(v !== null && version > 1 && { previous: store.versionText(id, version - 1) }),
         ...(!blueprint.text && { removed: true }),
         constraints: store.constraints(id),
         open: store.proposals({ status: "open", blueprint: id }).map((p) => this.#view(p)),
@@ -287,7 +293,7 @@ export class Blueprints extends DurableObject<Env> {
       simon();
       const name = await this.#ownerName(who.user);
       if (action === "acknowledge") {
-        const { proposal, version, constraint } = store.acknowledge(id, b.revision, name);
+        const { proposal, version, constraint } = store.acknowledge(id, b.revision, name, { current: b.current, rule: b.rule });
         return json({ proposal: summary(proposal), ...(version !== undefined && { version }), ...(constraint && { constraint }) });
       }
       if (action === "reject") return json({ proposal: summary(store.reject(id, { revision: b.revision, note: b.note, by: name })) });
@@ -313,7 +319,7 @@ export class Blueprints extends DurableObject<Env> {
       p.version && p.kind !== "constraint"
         ? unified(store.versionText(p.blueprint, p.version - 1) ?? "", store.versionText(p.blueprint, p.version) ?? p.text)
         : !open || landing.merged === null
-          ? unified(p.kind === "constraint" ? "" : landing.baseText, of(p.text))
+          ? unified(p.kind === "constraint" ? ruleText(p.was ?? "") : landing.baseText, of(p.text))
           : unified(landing.currentText, landing.merged);
     const seen = seenOf(notes);
     const before = open && seen > 0 && seen < p.revision ? store.revisionText(p.id, seen) : undefined;

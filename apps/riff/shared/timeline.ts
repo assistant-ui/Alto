@@ -27,7 +27,7 @@ const BLIP_SECONDS = 30;
 /**
  * Tidies the stretches in a timeline: drops passing mentions (a span that got no points before the talk moved on
  * within BLIP_SECONDS, unless it is its subject's only one), then merges a span into the one before it when both are
- * on the same subject. The server applies it to the file; the timeline view applies it too, for older sessions.
+ * on the same subject. Every edit applies it to the file; the timeline view applies it too, for files /embed is sent.
  */
 export function normalizeTimeline(timeline: readonly TimelineEntry[]): TimelineEntry[] {
   const spanCount = new Map<string, number>();

@@ -19,6 +19,7 @@ import {
   bounds,
   DEVICES,
   fit,
+  frameId,
   frameSrc,
   framePoint,
   keepLoaded,
@@ -59,7 +60,17 @@ let recent: string[] = [];
 let commenting = false;
 let using: string | undefined;
 let pins: PinState[] = [];
-let pending: { frame: Placed; x: number; y: number } | undefined;
+/** The spot being commented on, and the last comment sent from it: sent again unchanged, it goes as the same pin. */
+let pending: { frame: Placed; x: number; y: number; report?: Promise<Report>; sent?: { comment: string; id: string } } | undefined;
+/** Pins this page sent: a read of the source's pins that started before one is older than what shows. */
+let pinsSent = 0;
+/** Reads of the source's pins started, and the one whose list shows: an older read that finishes later doesn't. */
+let pinsRead = 0;
+let pinsShown = 0;
+/** The newest read that has answered, which `pinsFailed` is from. */
+let pinsAnswered = 0;
+/** The latest read of the pins failed: with none shown, Pins says so rather than that there are none. */
+let pinsFailed = false;
 /** Pages loading now, and how each one gives its slot back. */
 let loading = 0;
 const pendingLoad = new WeakMap<HTMLIFrameElement, () => void>();
@@ -76,7 +87,7 @@ let sending = false;
 let draft: { n: number; left: number; top: number; where: string } | undefined;
 let drafts = 0;
 
-const snapshot = () => ({ title, status, asking, panelOpen, sending, draft, schemes, commenting, pins, registry });
+const snapshot = () => ({ title, status, asking, panelOpen, sending, draft, schemes, commenting, pins, pinsFailed, registry });
 let shown = snapshot();
 const redraws = new Set<() => void>();
 function redraw() {
@@ -192,6 +203,10 @@ function draw(refit: boolean) {
       return box;
     }),
   );
+  // The frame in use keeps its place in the new boxes, or stops being in use when it isn't drawn now.
+  const usedBox = using && world.querySelector(`[data-frame="${CSS.escape(using)}"]`);
+  if (usedBox) usedBox.classList.add("using");
+  else using = undefined;
   if (refit && frames[0]) {
     // The first row's first few scenes, readable; the rest is a scroll away.
     const first = frames.filter((f) => f.y === frames[0]!.y && f.x < frames[0]!.x + 6000);
@@ -271,10 +286,17 @@ function fitAll() {
 }
 
 function focusOn(f: Placed, point?: { x: number; y: number }) {
-  const zoom = Math.min(1, (viewport.clientWidth - 96) / f.width, (viewport.clientHeight - 96) / f.height);
+  // On a narrow screen Pins covers the bottom of the canvas: center in what is left above it.
+  const r = viewport.getBoundingClientRect();
+  const panel = document.querySelector("aside[aria-label=Pins]")?.getBoundingClientRect();
+  const covered = panel && panel.left < r.right && panel.right > r.left && panel.top > r.top ? Math.max(0, r.bottom - panel.top) : 0;
+  const height = viewport.clientHeight - covered;
+  // 48px of margin a side, but never more than half of what is left (a short window): the zoom stays above zero.
+  const room = (n: number) => Math.max(1, n / 2, n - 96);
+  const zoom = Math.max(0.02, Math.min(1, room(viewport.clientWidth) / f.width, room(height) / f.height));
   const cx = f.x + (point?.x ?? f.width / 2);
   const cy = f.y + (point?.y ?? f.height / 2);
-  camera = { x: cx - viewport.clientWidth / 2 / zoom, y: cy - viewport.clientHeight / 2 / zoom, zoom };
+  camera = { x: cx - viewport.clientWidth / 2 / zoom, y: cy - height / 2 / zoom, zoom };
   apply();
 }
 
@@ -293,11 +315,23 @@ function setSchemes(next: Scheme[]) {
 
 async function refreshPins() {
   if (!registry?.pins) return;
+  const sentBefore = pinsSent;
+  const read = ++pinsRead;
   try {
     const res = await sourceFetch(registry.pins);
-    if (res.ok) pins = parsePins(await res.json());
+    const list = res.ok ? parsePins(await res.json()) : undefined;
+    // Whether the pins could be read is told by the newest read that has answered, as the list is: an older one
+    // answering late says nothing about now.
+    if (read > pinsAnswered) [pinsAnswered, pinsFailed] = [read, !list];
+    // Checked once its body is in, which can come long after its headers: by then this page may have sent a pin, or a
+    // newer read may show already.
+    if (list && pinsSent === sentBefore && read > pinsShown) {
+      pins = list;
+      pinsShown = read;
+    }
   } catch {
     /* keep what we have */
+    if (read > pinsAnswered) [pinsAnswered, pinsFailed] = [read, true];
   }
   drawPins();
 }
@@ -306,7 +340,7 @@ async function refreshPins() {
 function drawPins() {
   for (const m of world.querySelectorAll(".pin")) m.remove();
   for (const p of pins) {
-    const box = world.querySelector<HTMLElement>(`[data-frame="${CSS.escape(`${p.scene}@${p.device}-${p.scheme}`)}"]`);
+    const box = world.querySelector<HTMLElement>(`[data-frame="${CSS.escape(frameId(p.scene, p.device, p.scheme))}"]`);
     if (!box) continue;
     const marker = el("button", { type: "button", className: `pin ${p.state}`, style: `left:${p.x}px;top:${p.y}px`, title: `${p.comment}\n${p.label}` });
     marker.dataset.pin = p.id;
@@ -318,7 +352,7 @@ function drawPins() {
     box.append(marker);
   }
   for (const box of world.querySelectorAll<HTMLElement>(".frame")) {
-    const n = pins.filter((p) => `${p.scene}@${p.device}-${p.scheme}` === box.dataset.frame).length;
+    const n = pins.filter((p) => frameId(p.scene, p.device, p.scheme) === box.dataset.frame).length;
     box.querySelector(".frame-pins")?.remove();
     if (n) box.querySelector(".frame-label")!.append(el("span", { className: "frame-pins" }, ` · ${n} ${n === 1 ? "pin" : "pins"}`));
   }
@@ -339,7 +373,10 @@ function setCommenting(on: boolean) {
 }
 
 function openDraft(f: Placed, x: number, y: number, clientX: number, clientY: number) {
-  pending = { frame: f, x, y };
+  // The spot is read as it is now, so the element and crop sent are what the comment was written about, even when the
+  // scene changes while it is typed.
+  const iframe = world.querySelector<HTMLIFrameElement>(`[data-frame="${CSS.escape(f.id)}"][data-ready] iframe`);
+  pending = { frame: f, x, y, ...(iframe && { report: inspect(iframe, x, y) }) };
   world.querySelector(".pin.pending")?.remove();
   const box = world.querySelector<HTMLElement>(`[data-frame="${CSS.escape(f.id)}"]`)!;
   box.append(el("div", { className: "pin pending", style: `left:${x}px;top:${y}px` }));
@@ -390,20 +427,31 @@ function inspect(iframe: HTMLIFrameElement, x: number, y: number, timeout = 15_0
 
 async function send(comment: string) {
   if (!pending || !registry?.feedback || !comment.trim() || sending) return;
-  const { frame: f, x, y } = pending;
+  const spot = pending;
+  const { frame: f, x, y } = spot;
+  // A retry of the same words (its answer was lost) keeps the pin's id, so the source keeps it once.
+  const id = spot.sent?.comment === comment.trim() ? spot.sent.id : newPinId();
+  spot.sent = { comment: comment.trim(), id };
   sending = true;
+  // The person may have started another comment meanwhile: only this one's box closes.
+  const sentDraft = draft?.n;
   say("Reading the spot…");
   try {
+    // Read when the pin was placed; now only if its page hadn't loaded by then.
     const iframe = world.querySelector<HTMLIFrameElement>(`[data-frame="${CSS.escape(f.id)}"] iframe`);
-    const report = iframe ? await inspect(iframe, x, y) : {};
+    const report: Report = await (spot.report ?? (iframe ? inspect(iframe, x, y) : {}));
     say("Sending…");
-    const pin = { id: newPinId(), scene: f.scene.id, device: f.device, scheme: f.scheme, x, y, comment: comment.trim(), ...(report.element && { element: report.element }) };
+    const pin = { id, scene: f.scene.id, device: f.device, scheme: f.scheme, x, y, comment: comment.trim(), ...(report.element && { element: report.element }) };
     const res = await sourceFetch(registry.feedback, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin, ...(report.crop && { crop: report.crop }) }) });
     const body = (await res.json().catch(() => ({}))) as { pin?: unknown; error?: string };
     if (!res.ok) throw new Error(body.error ?? `${registry.name} answered ${res.status}.`);
     const [sent] = parsePins({ pins: [body.pin ?? { ...pin, state: "open", label: "Sent" }] });
     if (sent) pins = [sent, ...pins.filter((p) => p.id !== sent.id)];
-    closeDraft();
+    pinsSent++;
+    // Its box closes, unless the person added to it while it went: that text stays, to send as a pin of its own.
+    const now = document.querySelector<HTMLTextAreaElement>("[data-over-canvas] textarea[name=comment]")?.value.trim();
+    if (draft?.n === sentDraft && (now === undefined || now === comment.trim())) closeDraft();
+    else if (pending === spot) pending.sent = undefined;
     drawPins();
     say(`Sent to ${registry.name}${report.crop ? ", with a crop" : ""}.`);
   } catch (e) {
@@ -434,6 +482,11 @@ function listen() {
   // One pointer drags the canvas; two (fingers on a touch screen) pinch it.
   const pointers = new Map<number, Point>();
   viewport.addEventListener("pointerdown", (e) => {
+    // A frame in use has the keys once its page is clicked, so Esc may never reach this page: a press outside it
+    // leaves it too.
+    if (using && !(e.target as HTMLElement).closest(".frame.using, [data-over-canvas]")) leaveUsing();
+    // Only the main button comments or drags: a right or middle click keeps the comment being written.
+    if (e.pointerType === "mouse" && e.button !== 0) return;
     const hit = (e.target as HTMLElement).closest<HTMLElement>(".hit");
     if (commenting && hit && !pointers.size) {
       const f = frames.find((x) => x.id === hit.dataset.hit);
@@ -443,7 +496,6 @@ function listen() {
       return;
     }
     if ((e.target as HTMLElement).closest(".pin, [data-over-canvas], iframe")) return;
-    if (e.pointerType === "mouse" && e.button !== 0) return;
     pointers.set(e.pointerId, local(e));
     viewport.setPointerCapture(e.pointerId);
     viewport.classList.add("dragging");
@@ -503,9 +555,10 @@ function listen() {
     apply();
   });
   viewport.addEventListener("gestureend", (e) => e.preventDefault());
-  // Double-click a frame to use it; Esc to leave it.
+  // Double-click a frame to use it; Esc or a press outside it leaves it.
   viewport.addEventListener("dblclick", (e) => {
-    const hit = (e.target as HTMLElement).closest<HTMLElement>(".hit");
+    // Found under the pointer: a press captures the pointer for a drag, so the click lands on the viewport itself.
+    const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>(".hit");
     if (!hit || commenting) return;
     for (const b of world.querySelectorAll(".frame.using")) b.classList.remove("using");
     using = hit.dataset.hit;
@@ -514,14 +567,17 @@ function listen() {
   });
 }
 
+function leaveUsing() {
+  world.querySelector(".frame.using")?.classList.remove("using");
+  using = undefined;
+}
+
 addEventListener("keydown", (e: KeyboardEvent) => {
   const typing = (e.target as HTMLElement).closest("textarea, input");
   if (e.key === "Escape") {
     if (draft) closeDraft();
-    else if (using) {
-      world.querySelector(".frame.using")?.classList.remove("using");
-      using = undefined;
-    } else setCommenting(false);
+    else if (using) leaveUsing();
+    else setCommenting(false);
   } else if (!typing && !e.metaKey && !e.ctrlKey && (e.key === "c" || e.key === "C")) setCommenting(!commenting);
 });
 addEventListener("resize", () => apply());
@@ -615,7 +671,8 @@ function Draft({ d, sending }: { d: NonNullable<typeof shown.draft>; sending: bo
     <form
       data-over-canvas
       className={cn(OVER, "absolute z-10 grid w-80 max-w-[calc(100%-1rem)] gap-2 p-2.5")}
-      style={{ left: d.left, top: d.top }}
+      // Kept inside the canvas when it narrows (Pins opening, a smaller window) after the box was placed.
+      style={{ left: `max(8px, min(${d.left}px, 100% - 328px))`, top: `max(8px, min(${d.top}px, 100% - 200px))` }}
       onSubmit={(e) => {
         e.preventDefault();
         void send((e.currentTarget.elements.namedItem("comment") as HTMLTextAreaElement).value);
@@ -654,7 +711,11 @@ function Pins({ v }: { v: typeof shown }) {
   return (
     <aside aria-label="Pins" className="w-80 shrink-0 overflow-auto border-l bg-background px-gutter py-3 max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-20 max-sm:max-h-[55%] max-sm:w-auto max-sm:border-t max-sm:border-l-0">
       <h2 className="text-title">Pins</h2>
-      {!groups.length && <p className="mt-2 text-muted-foreground">{registry?.feedback ? "No pins yet. Press C and click a frame." : "This source takes no pins."}</p>}
+      {!groups.length && (
+        <p className="mt-2 text-muted-foreground">
+          {v.pinsFailed ? "Couldn't read the pins. Open Pins again to retry." : registry?.feedback ? "No pins yet. Press C and click a frame." : "This source takes no pins."}
+        </p>
+      )}
       {groups.map((g) => (
         <section key={g.scene.id} aria-label={g.scene.title} className="mt-4">
           <h3 className="mb-1.5 flex justify-between gap-2 font-medium">
@@ -669,7 +730,10 @@ function Pins({ v }: { v: typeof shown }) {
                 className="cursor-pointer rounded-control border px-2.5 py-2 hover:bg-muted/60"
                 onClick={(e) => {
                   if ((e.target as HTMLElement).closest("a")) return;
-                  const f = frames.find((x) => x.id === `${p.scene}@${p.device}-${p.scheme}`);
+                  const id = frameId(p.scene, p.device, p.scheme);
+                  // A pin on a scheme the canvas hides shows both, so its frame is there to go to.
+                  if (!frames.some((x) => x.id === id) && !schemes.includes(p.scheme)) setSchemes(["light", "dark"]);
+                  const f = frames.find((x) => x.id === id);
                   if (f) focusOn(f, p);
                 }}
               >

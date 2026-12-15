@@ -8,11 +8,11 @@
 import { Marked } from "marked";
 import { highlightFence } from "appos-ui/highlight";
 
-export interface MarkdownHooks {
+interface MarkdownHooks {
   /** The folder the document is in: relative links and images resolve against it. */
   dir: string;
-  /** A link to a path in the repository was clicked ("" is its root). */
-  open(path: string): void;
+  /** A link to a path in the repository was clicked ("" is its root), with the section it names after its "#". */
+  open(path: string, section?: string): void;
   /** An image in the repository, as a URL to show it; undefined when there's none. */
   image(path: string): Promise<string | undefined>;
 }
@@ -50,7 +50,7 @@ const slug = (text: string) =>
     .replace(/\s/g, "-") || "section";
 
 /** `href` against `dir`, as a path in the repository ("" is its root); undefined when it leaves the repository. */
-export function resolvePath(dir: string, href: string): string | undefined {
+function resolvePath(dir: string, href: string): string | undefined {
   const bare = href.split(/[?#]/)[0];
   let text = bare;
   try {
@@ -119,8 +119,8 @@ function link(a: HTMLAnchorElement, hooks: MarkdownHooks) {
     a.setAttribute("href", `#${ID_PREFIX}${href.slice(1)}`);
     a.addEventListener("click", (e) => {
       e.preventDefault();
-      const id = ID_PREFIX + decodeURIComponent(href.slice(1));
-      a.closest(".markdown")?.querySelector(`[id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "start" });
+      const doc = a.closest(".markdown");
+      if (doc) scrollToSection(doc, sectionOf(href)!);
     });
     return;
   }
@@ -133,10 +133,28 @@ function link(a: HTMLAnchorElement, hooks: MarkdownHooks) {
   if (path === undefined) return a.removeAttribute("href");
   a.setAttribute("href", "#");
   a.title ||= path || "/";
+  const section = sectionOf(href);
   a.addEventListener("click", (e) => {
     e.preventDefault();
-    hooks.open(path);
+    hooks.open(path, section);
   });
+}
+
+/** The section a link names after its "#", as written in the document; undefined for none. */
+function sectionOf(href: string): string | undefined {
+  const at = href.indexOf("#");
+  if (at < 0 || at === href.length - 1) return undefined;
+  try {
+    return decodeURIComponent(href.slice(at + 1));
+  } catch {
+    return href.slice(at + 1);
+  }
+}
+
+/** Scrolls a rendered document (renderMarkdown's) to its heading or anchor `section`: an id, or an <a name>. */
+export function scrollToSection(doc: ParentNode, section: string) {
+  const id = CSS.escape(ID_PREFIX + section);
+  doc.querySelector(`[id="${id}"], a[name="${id}"]`)?.scrollIntoView({ block: "start" });
 }
 
 function image(img: HTMLImageElement, hooks: MarkdownHooks) {
@@ -156,6 +174,8 @@ function image(img: HTMLImageElement, hooks: MarkdownHooks) {
 
 /** Markdown as a sanitized fragment, ready to put in a `.markdown` element. */
 export function renderMarkdown(source: string, hooks: MarkdownHooks): DocumentFragment {
+  /** The ids given so far, and the next suffix to try for each base. */
+  const used = new Set<string>();
   const ids = new Map<string, number>();
   const md = new Marked({
     gfm: true,
@@ -163,9 +183,14 @@ export function renderMarkdown(source: string, hooks: MarkdownHooks): DocumentFr
       heading({ tokens, depth }) {
         const inner = this.parser.parseInline(tokens);
         const base = slug(inner);
-        const n = ids.get(base) ?? 0;
-        ids.set(base, n + 1);
-        return `<h${depth} id="${n ? `${base}-${n}` : base}">${inner}</h${depth}>\n`;
+        // Every id is taken once: "Plan", "Plan 1", "Plan" are plan, plan-1, plan-2.
+        let id = base;
+        for (let n = ids.get(base) ?? 1; used.has(id); n++) {
+          id = `${base}-${n}`;
+          ids.set(base, n + 1);
+        }
+        used.add(id);
+        return `<h${depth} id="${id}">${inner}</h${depth}>\n`;
       },
     },
   });

@@ -1,7 +1,7 @@
 // Minimal manifest parser for sandbox boot verification (did, version, build, minimumBuild).
 // Kept separate from manifest.ts so boot.html doesn't bundle dashboard/server/permission schema parsers.
 import { minimumBuildError, parseBuild } from "./release.ts";
-import { pathOfUrl, readWbn } from "./wbn.ts";
+import { pathOfUrl, readWbn, wbnText } from "./wbn.ts";
 
 export interface BootManifestInfo {
   /** appos.did; non-strings are stringified so they never match a DID. */
@@ -17,13 +17,31 @@ export interface BootManifestInfo {
 }
 
 /**
+ * `html` without what a browser never reads as the page's own elements: comments, <script> and <style> text (a
+ * markup example in a text/plain script), and <template> contents, templates nested in templates included. What the
+ * page's <link rel="manifest"> and <title> are looked up in.
+ */
+export function liveHtml(html: string): string {
+  let live = "";
+  let depth = 0;
+  let at = 0;
+  for (const m of html.matchAll(/<!--[\s\S]*?(?:-->|$)|<(script|style)(?=[\s/>])[\s\S]*?(?:<\/\1\s*>|$)|<(\/?)template(?=[\s/>])[^>]*>/gi)) {
+    if (!depth) live += html.slice(at, m.index);
+    at = m.index + m[0].length;
+    if (m[2] !== undefined) depth = m[2] ? Math.max(0, depth - 1) : depth + 1;
+  }
+  return depth ? live : live + html.slice(at);
+}
+
+/**
  * Where an app's manifest is, as the web finds it: the first `<link rel="manifest" href>` of its primary document.
  * undefined when the page links none.
  */
 export function manifestPath(html: string, primary: string): string | undefined {
-  for (const tag of html.match(/<link\b[^>]*>/gi) ?? []) {
-    const rel = /\brel\s*=\s*["']?([^"'>]+)/i.exec(tag)?.[1] ?? "";
-    const href = /\bhref\s*=\s*["']?([^"'\s>]+)/i.exec(tag)?.[1];
+  // An attribute is its own name, not the end of data-href.
+  for (const tag of liveHtml(html).match(/<link\b[^>]*>/gi) ?? []) {
+    const rel = /\srel\s*=\s*["']?([^"'>]+)/i.exec(tag)?.[1] ?? "";
+    const href = /\shref\s*=\s*["']?([^"'\s>]+)/i.exec(tag)?.[1];
     if (href && rel.toLowerCase().split(/\s+/).includes("manifest")) return pathOfUrl(href.replace(/&amp;/g, "&"), primary);
   }
   return undefined;
@@ -32,8 +50,8 @@ export function manifestPath(html: string, primary: string): string | undefined 
 /**
  * Where an app's manifest may be, in order: the page's link (manifestPath), then /manifest.webmanifest and
  * /manifest.json. Only for builds already installed that link none (Board 0.0.429 and before, and the did:key Board):
- * new builds are signed and minted only with the link (scripts/appos.mjs, workers/cloud/mint-core.ts). It goes once no
- * install runs such a build (AUI-843).
+ * new builds are signed and minted only with the link (packages/appos-cli/dev/commands.mjs, workers/cloud/mint-core.ts). Remove the two
+ * fallbacks on Jan 12, 2027 (AUI-843), with store-uploads.ts UNLISTED.
  */
 export function manifestPaths(html: string, primary: string): string[] {
   const linked = manifestPath(html, primary);
@@ -63,7 +81,7 @@ export function findManifestAt(read: (path: string) => string | undefined, prima
 }
 
 /** findManifestAt's manifest. */
-export function findManifest(read: (path: string) => string | undefined, primary: string): ManifestJson | undefined {
+function findManifest(read: (path: string) => string | undefined, primary: string): ManifestJson | undefined {
   return findManifestAt(read, primary)?.manifest;
 }
 
@@ -98,14 +116,9 @@ export function bootManifestInfo(m: ManifestJson | undefined): BootManifestInfo 
   return out;
 }
 
-/** findManifest over a .wbn's files (those answered 200), from its primary URL. */
-export function findWbnManifest(wbn: Uint8Array): ManifestJson | undefined {
-  const { primary, byPath } = readWbn(wbn);
-  const read = (path: string) => {
-    const res = byPath.get(path);
-    return res?.status === 200 ? new TextDecoder().decode(res.body) : undefined;
-  };
-  return findManifest(read, primary ?? "/");
+/** findManifest over a .wbn's files (those answered 200), from its primary URL; `read`: the .wbn already read. */
+export function findWbnManifest(wbn: Uint8Array, read = readWbn(wbn)): ManifestJson | undefined {
+  return findManifest(wbnText(read), read.primary ?? "/");
 }
 
 /** Reads the boot-relevant manifest fields from a .wbn buffer. */

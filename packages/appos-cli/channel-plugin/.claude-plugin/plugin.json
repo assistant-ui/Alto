@@ -1,12 +1,12 @@
 {
   "name": "board-channel",
   "version": "0.1.0",
-  "description": "A trial: the board's events pushed into this session through a Claude Code channel (board agent --channels loads it beside the board plugin)",
-  "author": { "name": "Agentbase" },
-  "repository": "https://github.com/assistant-ui/board",
+  "description": "A trial: the attached boards' events pushed into this session through a Claude Code channel (appos agent --channels loads it beside the appos plugin)",
+  "author": { "name": "appOS" },
+  "repository": "https://github.com/assistant-ui/appOS",
   "mcpServers": {
     "board": {
-      "command": "board",
+      "command": "appos",
       "args": ["channel"]
     }
   },

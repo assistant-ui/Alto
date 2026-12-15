@@ -1,10 +1,13 @@
+import { newPlacement } from "../lib/origins";
 import { installFiles } from "../components/DropToInstall";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { sha256Hex, type InstalledApp } from "../lib/apps";
+import type { InstalledApp } from "../lib/apps";
+import { sha256Hex } from "../lib/swbn/digest";
 import {
   bundleDevApp,
   createDevApp,
+  createFile,
   deleteFile,
   getDevApp,
   listDevApps,
@@ -15,18 +18,16 @@ import {
   type DevAppSummary,
 } from "../lib/dev-apps";
 import { clearLogs, getLogs, onLogs, pushLog, type LogEntry } from "../lib/logs";
+import { isIos } from "../lib/pwa";
 import { launch } from "../lib/sandbox";
-import { createTools } from "../lib/tools";
+import { promoteDevApp } from "../lib/tools";
 
 /**
  * iOS greys out files whose type it doesn't know when `accept` lists custom
  * extensions, so there the picker takes any file and installFromFile checks
  * the extension.
  */
-const IOS =
-  typeof navigator !== "undefined" &&
-  (/iP(hone|ad|od)/.test(navigator.userAgent) ||
-    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
+const IOS = isIos();
 
 /** Picks a .swbn or .wbn and installs it like a drop (for phones, mainly). */
 function UploadApp() {
@@ -128,7 +129,9 @@ function DevWorkspace({ id }: { id: string }) {
   const [selected, setSelected] = useState<string>("/index.html");
   const [status, setStatus] = useState<string | null>(null);
   const [newPath, setNewPath] = useState("");
-  const tools = useMemo(() => createTools({ navigate }), [navigate]);
+  const [promoting, setPromoting] = useState(false);
+  /** Saves the editor's unsaved text now (set by the Editor). */
+  const flush = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
     const load = () => getDevApp(id).then((a) => setApp(a ?? null));
@@ -144,11 +147,17 @@ function DevWorkspace({ id }: { id: string }) {
   }, [app, paths, selected]);
 
   async function promote() {
+    setPromoting(true);
     setStatus("Promoting…");
-    const r = (await tools.promote_dev_app({ appId: id }).catch((e: Error) => {
-      setStatus(e.message);
-      return null;
-    })) as { installedAppId: string; updated: boolean } | null;
+    // The home screen gets what's in the editor, not the last autosave.
+    const r = await flush
+      .current()
+      .then(() => promoteDevApp(id))
+      .catch((e: Error) => {
+        setStatus(e.message);
+        return null;
+      });
+    setPromoting(false);
     if (r) setStatus(r.updated ? "Updated on the home screen" : "Added to the home screen");
   }
 
@@ -157,7 +166,9 @@ function DevWorkspace({ id }: { id: string }) {
     const p = newPath.trim();
     if (!p) return;
     try {
-      const { path } = await writeFile(id, p, "");
+      // An existing file opens; it isn't emptied. Shown with the record that has it, so the selection holds.
+      const { path, app } = await createFile(id, p);
+      setApp(app);
       setSelected(path);
       setNewPath("");
     } catch (err) {
@@ -180,7 +191,7 @@ function DevWorkspace({ id }: { id: string }) {
             Open installed
           </Link>
         )}
-        <button className="ghost" onClick={() => void promote()}>
+        <button className="ghost" disabled={promoting} onClick={() => void promote()}>
           {app.promotedAppId ? "Update home screen app" : "Add to home screen"}
         </button>
         <button
@@ -218,10 +229,11 @@ function DevWorkspace({ id }: { id: string }) {
           </form>
         </div>
         <Editor
-          key={selected}
+          key={`${id} ${selected}`}
           appId={id}
           path={selected}
           content={app.files[selected]}
+          flush={flush}
           onDelete={async () => {
             await deleteFile(id, selected);
           }}
@@ -241,31 +253,53 @@ function Editor({
   appId,
   path,
   content,
+  flush,
   onDelete,
 }: {
   appId: string;
   path: string;
   content: string | undefined;
+  flush: { current: () => Promise<void> };
   onDelete: () => Promise<void>;
 }) {
   const [draft, setDraft] = useState(content ?? "");
   const dirty = useRef(false);
   const timer = useRef<number | undefined>(undefined);
+  // The text the timer will save: saved at once if the editor goes first (another file, another app, leaving /dev).
+  const pending = useRef<string | undefined>(undefined);
+  const latest = useRef(draft);
+  latest.current = draft;
 
   // Follow writes from elsewhere (an agent) unless there are unsaved edits.
   useEffect(() => {
     if (!dirty.current && content !== undefined) setDraft(content);
   }, [content]);
 
+  // The save under way, so a flush waits for it too.
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
   const save = useCallback(
     async (text: string) => {
       clearTimeout(timer.current);
-      await writeFile(appId, path, text);
-      dirty.current = false;
+      pending.current = undefined;
+      const write = writeFile(appId, path, text);
+      saving.current = write.catch(() => {});
+      await write;
+      // Typing during the write is still unsaved: don't let the store's echo of the older text replace it.
+      if (latest.current === text) dirty.current = false;
     },
     [appId, path],
   );
-  useEffect(() => () => clearTimeout(timer.current), []);
+  flush.current = async () => {
+    if (pending.current !== undefined) await save(pending.current);
+    else await saving.current;
+  };
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current);
+      if (pending.current !== undefined) void writeFile(appId, path, pending.current);
+    },
+    [appId, path],
+  );
 
   if (content === undefined) {
     return <div className="dev-editor muted dev-empty">No file selected.</div>;
@@ -275,7 +309,12 @@ function Editor({
       <div className="dev-editor-bar">
         <code>{path}</code>
         <span className="spacer" />
-        <button className="ghost danger" onClick={() => void onDelete()}>
+        <button className="ghost danger" onClick={() => {
+            // A deleted file isn't written back by the pending save.
+            clearTimeout(timer.current);
+            pending.current = undefined;
+            void onDelete();
+          }}>
           Delete file
         </button>
       </div>
@@ -288,6 +327,7 @@ function Editor({
           setDraft(text);
           dirty.current = true;
           clearTimeout(timer.current);
+          pending.current = text;
           timer.current = window.setTimeout(() => void save(text), AUTOSAVE_MS);
         }}
         onKeyDown={(e) => {
@@ -303,6 +343,7 @@ function Editor({
             setDraft(text);
             dirty.current = true;
             clearTimeout(timer.current);
+            pending.current = text;
             timer.current = window.setTimeout(() => void save(text), AUTOSAVE_MS);
           }
         }}
@@ -354,6 +395,9 @@ function DevPreview({ app }: { app: DevApp }) {
         bundle,
         hash,
       };
+      // Placed up front: a preview isn't stored, so bootTarget couldn't keep a placement it made.
+      Object.assign(run, await newPlacement(run));
+      if (cancelled) return;
       dispose = launch(
         iframe,
         run,

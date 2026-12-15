@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/connect.ts at 67686c274f99a336fc61e2ccf7203eded88e58e4: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/connect.ts at 69acaad0e8585a29173394fb6de4ea4663cbdc20: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * `board connect` (AUI-487; Simon: "paste a prompt and convert their currently running thread into a board agent"): a
  * coding agent's session that is already running joins the board as it is, with no restart and no plugin. Its owner
@@ -39,7 +39,7 @@ export const APPOS_INSTALL = "npm i -g --allow-remote=all 'https://appos.assista
 const shellWord = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 
 /** The command that connects a session: to this board (its URL), or to what is attached already. */
-export const connectCommand = (url?: string) => `board connect${url ? ` ${shellWord(url)}` : ""}`;
+const connectCommand = (url?: string) => `board connect${url ? ` ${shellWord(url)}` : ""}`;
 
 /**
  * The one line an owner pastes into a running agent (Claude Code, Codex, any agent with a shell), as plain text.
@@ -56,30 +56,29 @@ export function durationMs(text: string): number | undefined {
   return n > 0 ? n : undefined;
 }
 
-/** The command a stream goes on with: the same one, which reads on from the position it kept. */
-export const streamCommand = (forText: string) => `board stream --for ${forText}`;
+/** The command a stream goes on with: the same one (its board, if it named one), which reads on from the position it kept. */
+const streamCommand = (forText: string, board?: string) => `board stream${board ? ` --board ${board}` : ""} --for ${forText}`;
 
 /**
  * How a session hears the board already, so `board connect` starts nothing: the plugin's (its monitor, or the Codex
  * plugin's Stop hook: `turn-end`), a host's, a stream running.
  */
-export type Hearing = "monitor" | "channel" | "app-server" | "rewake" | "host" | "stream" | "turn-end";
+export type Hearing = "monitor" | "channel" | "app-server" | "host" | "stream" | "turn-end";
 
 const ALREADY: Record<Hearing, string> = {
   monitor: "This session hears the board already: the board plugin's monitor brings its events. Don't start `board stream` yourself.",
   channel: "This session hears the board already, through the board channel. Don't start `board stream` yourself.",
   "app-server": "This session hears the board already: `board codex` puts its events into this thread. Don't start `board stream` yourself.",
-  rewake: "This session hears the board already: its hooks wake it with the board's events. Don't start `board stream` yourself.",
   host: "This session's host brings the board's events (BOARD_MONITOR=off). Don't start `board stream` yourself.",
   stream: `Your board stream runs already (a Monitor on \`${streamCommand(STREAM_FOR)}\`): keep it, and start it again only when it says it stopped. Never run two at once.`,
   "turn-end": "This session hears the board already: the board plugin's Stop hook hands you the board's news as each of your turns ends (nothing wakes you while idle). Don't run `board stream` or `board events --save` yourself.",
 };
 
 /** The board plugin in the session, as its SessionStart hook noted it (join.ts PluginHere): its harness and when its monitor starts. */
-export type PluginSeen = { harness: string; monitor?: string };
+type PluginSeen = { harness: string; monitor?: string };
 
-/** The skill that starts the plugin's monitor ("board:connect"), when its monitor waits for one (join.ts joinSkill's twin, Node-free). */
-const skillOf = (monitor: string | undefined) => (monitor?.startsWith("on-skill-invoke:") ? monitor.slice("on-skill-invoke:".length) : undefined);
+/** The skill that starts the plugin's monitor ("board:connect"), when its monitor waits for one. */
+export const skillOf = (monitor: string | undefined) => (monitor?.startsWith("on-skill-invoke:") ? monitor.slice("on-skill-invoke:".length) : undefined);
 
 /**
  * How this session hears the board (`board connect`'s one choice, by harness and what already brings the board in):
@@ -176,10 +175,10 @@ export function listening(harness: string, already?: Hearing, forText = STREAM_F
  * position it saved, which the same command reads on from) and the command that goes on. One JSON line, as the stream's
  * other lines are; `next` is the command, as an event's is.
  */
-export function pausedLine(options: { why: "time" | "stopped" | "failed"; forText: string; at: Record<string, number>; error?: string }): string {
+export function pausedLine(options: { why: "time" | "stopped" | "failed"; forText: string; board?: string; at: Record<string, number>; error?: string }): string {
   const where = Object.entries(options.at).map(([lane, seq]) => `${lane} #${seq}`).join(", ");
   const why = options.why === "time" ? `after ${options.forText}, as it was told` : options.why === "failed" ? `on a failure${options.error ? ` (${options.error.slice(0, 160)})` : ""}` : "when it was stopped";
-  const next = streamCommand(options.forText);
+  const next = streamCommand(options.forText, options.board);
   return JSON.stringify({
     kind: "paused",
     ...(where && { at: options.at }),

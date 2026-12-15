@@ -18,18 +18,19 @@
 //   MODEL / GENERIC                the run of the tool call before it: the action's output (steps/<n>/output.txt
 //                                  when the bundle has it), ending when the line says DONE
 //
-// The transcript has no thinking, no signatures and no tool-call ids (agy 1.5.25); a tool call's id here is
-// "<step>.<i>". Harbor's Antigravity converter (harbor-framework/harbor, Apache-2.0,
+// A model line's `thinking` is its reasoning. The transcript has no signatures and no tool-call ids (agy 1.5.25); a
+// tool call's id here is "<step>.<i>", and a line with several calls is followed by one tool-run line for each, in
+// order. A tool-run line whose status is ERROR, INVALID or CANCELED failed, with its `error` when it says why. Harbor's Antigravity converter (harbor-framework/harbor, Apache-2.0,
 // src/harbor/agents/installed/antigravity_cli.py at 88861296) reads agy 1.1.x transcripts, whose records differ; only
 // its mapping of run_command to a shell action carries over.
 import type { Action, AtifTrajectoriesDocument, Step, TrajectoryWithSteps } from "atif-ui/atif";
-import { NAMESPACE, documentMeta, finish, link, sessionOf, type ConvertOptions, type Converter, type FileRole, type FileSummary } from "./atif.ts";
+import { NAMESPACE, documentMeta, finish, link, sessionOf, type AgentFiles, type Converter, type FileRole, type FileSummary, stretchTimes } from "./atif.ts";
 
-export const CONVERTER = "antigravity-cli@1";
+const CONVERTER = "antigravity-cli@1";
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LOG = ".system_generated/logs/transcript_full.jsonl";
 
-export function roleOf(path: string): FileRole | undefined {
+function roleOf(path: string): FileRole | undefined {
   const parts = path.split("/");
   if (parts.some((p) => !p || p === "." || p === "..")) return undefined;
   if (parts[0] === "conversations" && parts.length === 2) {
@@ -48,7 +49,7 @@ const isObj = (v: unknown): v is Json => typeof v === "object" && v !== null && 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
-export function summarize(s: FileSummary, line: string): void {
+function summarize(s: FileSummary, line: string): void {
   if (!line.trim()) return;
   let o: Json;
   try {
@@ -57,11 +58,7 @@ export function summarize(s: FileSummary, line: string): void {
     return;
   }
   s.lines++;
-  const at = str(o.created_at);
-  if (at) {
-    if (!s.first || at < s.first) s.first = at;
-    if (!s.last || at > s.last) s.last = at;
-  }
+  stretchTimes(s, str(o.created_at));
   const input = num(o.input_tokens);
   const output = num(o.output_tokens);
   if (input === undefined && output === undefined) return;
@@ -72,21 +69,21 @@ export function summarize(s: FileSummary, line: string): void {
   if (model) s.models[model] = (s.models[model] ?? 0) + (output ?? 0);
 }
 
-export function convert(files: ReadonlyMap<string, string>, options: ConvertOptions = {}): AtifTrajectoriesDocument {
-  const parse = options.parse ?? JSON.parse;
+export function convert(files: ReadonlyMap<string, string>): AtifTrajectoriesDocument {
   const trajectories: TrajectoryWithSteps[] = [];
   for (const [path, text] of files) {
     const role = roleOf(path);
     if (role?.role !== "main") continue;
     const dir = path.slice(0, -LOG.length);
     const steps: Step[] = [];
-    let pending: Action | undefined;
+    // The calls still waiting for their tool-run line, oldest first.
+    const pending: Action[] = [];
     const lines = text.split("\n");
     for (let i = 0; i < lines.length; i++) {
       if (!lines[i]!.trim()) continue;
       let o: Json;
       try {
-        const v = parse(lines[i]!);
+        const v: unknown = JSON.parse(lines[i]!);
         if (!isObj(v)) continue;
         o = v;
       } catch {
@@ -99,19 +96,33 @@ export function convert(files: ReadonlyMap<string, string>, options: ConvertOpti
       const type = str(o.type) ?? "";
       const ext = { [NAMESPACE]: { lines: [i + 1, i + 1] } };
       const times = at ? { start_time: at, end_time: at } : {};
-      if (source === "MODEL" && type === "GENERIC" && pending) {
+      if (source === "MODEL" && type === "GENERIC" && pending.length) {
+        const action = pending.shift()!;
         const full = files.get(`${dir}.system_generated/steps/${index}/output.txt`);
-        pending.output = [{ type: "text", text: full ?? content }];
-        if (o.status === "DONE" && at) pending.end_time = at;
-        const owner = steps.find((s) => s.actions?.includes(pending!));
+        action.output = [{ type: "text", text: full ?? content }];
+        // Its end, failed too: without one, a waterfall stretches it to whatever comes next.
+        if ((o.status === "DONE" || o.status === "ERROR" || o.status === "INVALID" || o.status === "CANCELED") && at) action.end_time = at;
+        if (o.status === "ERROR" || o.status === "INVALID" || o.status === "CANCELED") {
+          action.errored = true;
+          action.error = { message: (str(o.error) || String(o.status).toLowerCase()).slice(0, 2000) };
+        }
+        const owner = steps.find((s) => s.actions?.includes(action));
         if (owner && at) owner.end_time = at;
         const x = owner?.extensions?.[NAMESPACE] as { lines: [number, number] } | undefined;
         if (x) x.lines[1] = i + 1;
-        pending = undefined;
         continue;
       }
       if (source === "MODEL") {
-        const step: Step = { step_id: 0, source: "agent", ...times, content: content ? [{ type: "text", text: content }] : [], extensions: ext };
+        // A model line's calls whose runs never came are left without output.
+        pending.length = 0;
+        const thinking = str(o.thinking);
+        const step: Step = {
+          step_id: 0,
+          source: "agent",
+          ...times,
+          content: [...(thinking ? [{ type: "reasoning" as const, reasoning: { text: thinking } }] : []), ...(content ? [{ type: "text" as const, text: content }] : [])],
+          extensions: ext,
+        };
         const model = str(o.model);
         if (model) step.model = { name: model, provider: "google" };
         const input = num(o.input_tokens);
@@ -125,7 +136,7 @@ export function convert(files: ReadonlyMap<string, string>, options: ConvertOpti
           const action: Action = { action_id: `${index}.${n}`, type: "tool", executor: "environment", name, arguments: args, ...(at && { start_time: at }), ...(command && { canonical: { type: "shell_command", shell_command: { command } } }) };
           (step.actions ??= []).push(action);
           step.content!.push({ type: "action", action_id: action.action_id });
-          pending = action;
+          pending.push(action);
         });
         step.stop_reason = calls.length ? "tools" : o.status === "DONE" ? "completed" : undefined;
         if (!step.stop_reason) delete step.stop_reason;
@@ -156,4 +167,5 @@ export function convert(files: ReadonlyMap<string, string>, options: ConvertOpti
   return doc;
 }
 
-export const antigravity: Converter = { agent: "antigravity-cli", roleOf, summarize, convert };
+export const antigravityFiles: AgentFiles = { agent: "antigravity-cli", roleOf, summarize };
+export const antigravity: Converter = { ...antigravityFiles, convert };

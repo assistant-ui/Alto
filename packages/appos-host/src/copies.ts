@@ -2,18 +2,20 @@
 // (workers/sandbox/src/boot.ts): erase it, check or apply an update, and keep its salt. The sandbox
 // lets every page do these to its own copy, and only to its own (workers/sandbox/src/frame-policy.ts): the copy on the origin
 // made for this page's origin, and its salt when it brings one.
-import { asTrust, copyKey, labelIn, labelInKeyed, type Trust } from "../../../workers/dashboard/src/lib/swbn/identity.ts";
-import { SALT_RE, toBase64url, writeFragment } from "../../../workers/dashboard/src/lib/fragment.ts";
-import { hiddenBootFrame, SANDBOX_FLAGS, warmSandboxOrigin } from "../../../workers/dashboard/src/lib/sandbox-frame.ts";
-
-/** The iframe's sandbox flags: the same as appOS's app frames. */
-export { SANDBOX_FLAGS };
+import { asTrust, bundleUrlId, chainOf, copyKey, labelIn, labelInChain, parseDid, takesSalt, type Trust } from "../../../workers/dashboard/src/lib/swbn/identity.ts";
+import { normalizeAppUrl } from "../../../workers/dashboard/src/lib/remote.ts";
+import { SALT_RE, writeFragment } from "../../../workers/dashboard/src/lib/fragment.ts";
+import { toBase64Url } from "../../../workers/dashboard/src/lib/swbn/keys.ts";
+import { confirmTrust, hiddenBootFrame, warmSandboxOrigin } from "../../../workers/dashboard/src/lib/sandbox-frame.ts";
+import { innerBundle } from "../../../workers/dashboard/src/lib/swbn/integrity.ts";
+import { sha256Hex, sha512Hex } from "../../../workers/dashboard/src/lib/swbn/digest.ts";
+import { readManifest, type ManifestInfo } from "../../../workers/dashboard/src/lib/swbn/manifest.ts";
+import { embedRecordKeys, manifestKept, readEmbedCache, writeEmbedRecord } from "./embed-cache.ts";
+import type { Release } from "../../../workers/dashboard/src/lib/swbn/release.ts";
+import { BOOT_PATH, KEEP_LABEL } from "../../../workers/sandbox/src/config.ts";
 
 /** The hosted sandbox: one origin per app and page. */
 export const DEFAULT_SANDBOX = "https://{key}.apps.auiusercontent.com";
-
-/** The label of the sandbox origin that keeps each page's salt (workers/sandbox/src/config.ts). */
-const KEEP_LABEL = "appos-keep";
 
 export class EmbedError extends Error {
   readonly code: string;
@@ -25,11 +27,11 @@ export class EmbedError extends Error {
 }
 
 /**
- * In an app's own page (an origin `<label>.<sandbox host>`, its label 26 base32 characters), the sandbox it runs in, as a template: its
+ * In an app's own page (an origin `<label>.<sandbox host>`, its label 52 base32 characters), the sandbox it runs in, as a template: its
  * apps run beside it, in a local or test sandbox too, not in the hosted one.
  */
 export function ownSandbox(at: Pick<Location, "protocol" | "hostname" | "port"> = location): string | undefined {
-  const m = /^[a-z2-7]{26}\.(.+)$/.exec(at.hostname);
+  const m = /^[a-z2-7]{52}\.(.+)$/.exec(at.hostname);
   return m ? `${at.protocol}//{key}.${m[1]}${at.port ? `:${at.port}` : ""}` : undefined;
 }
 
@@ -40,7 +42,7 @@ export function sandboxOrigin(template: string, key: string): string {
 }
 
 /** The template this page uses: `sandbox`, else the one an app's own page runs in, else the hosted one. */
-export const templateOf = (sandbox?: string) => sandbox ?? ownSandbox() ?? DEFAULT_SANDBOX;
+const templateOf = (sandbox?: string) => sandbox ?? ownSandbox() ?? DEFAULT_SANDBOX;
 
 /**
  * Warms a shared TLS/H2 connection to the sandbox's wildcard domain in the subframe socket partition using the non-app
@@ -61,20 +63,58 @@ export function checkSalt(salt: string | undefined): string | undefined {
 }
 
 /**
+ * The id a page's copy of `app` is made for, as embedApp gives it: a signed app's DID as it is; an unsigned bundle's
+ * URL (bundleUrlId), or an app from a URL's normalized address (`{ remote }`, normalizeAppUrl), each read against this
+ * page's address.
+ */
+export function copyId(app: string | URL | { remote: string | URL }): string {
+  if (typeof app === "object" && "remote" in app) {
+    const base = normalizeAppUrl(new URL(app.remote, location.href).href);
+    if (typeof base !== "string") throw new EmbedError("bad-url", base.error);
+    return base;
+  }
+  const raw = String(app);
+  if (raw.startsWith("did:")) {
+    if (!parseDid(raw)) throw new EmbedError("bad-identity", `"${raw}" is not a DID appOS runs (did:key, did:web, did:plc).`);
+    return raw;
+  }
+  const id = bundleUrlId(new URL(raw, location.href).href);
+  if (!id) throw new EmbedError("unsigned", "An unsigned bundle (.wbn) needs an https URL (or http on localhost, *.localhost or 127.0.0.1).");
+  return id;
+}
+
+/** The origin of the copy of `id` (copyId) in a frame of `parent`: salted with `salt` where it takes one (takesSalt). */
+async function originOf(id: string, parent: string, sandbox: string | undefined, salt: string | undefined): Promise<{ origin: string; key?: string }> {
+  const key = salt && takesSalt(id) ? await copyKey(salt, id) : undefined;
+  const label = key ? await labelInChain(id, await chainOf(parent, key)) : await labelIn(id, parent);
+  return { origin: sandboxOrigin(templateOf(sandbox), label), key };
+}
+
+/**
+ * The origin `app` runs on in a frame of the page at `parent` (its origin; default this page's), as embedApp puts it
+ * there: one origin per app and page, the whole label (52 base32 characters). `app` as embedApp's `src` names it: a
+ * signed app by its DID, an unsigned bundle by its URL, an app from a URL as `{ remote }`. `sandbox` and `salt` as
+ * embedApp's; only a signed app takes the salt (takesSalt). For a page that talks to its app's frame by origin, or another shell
+ * that frames apps itself, so neither copies how the label is made.
+ */
+export async function copyOrigin(app: string | URL | { remote: string | URL }, options: { parent?: string; sandbox?: string; salt?: string } = {}): Promise<string> {
+  return (await originOf(copyId(app), options.parent ?? location.origin, options.sandbox, checkSalt(options.salt))).origin;
+}
+
+/**
  * Where `id` runs for this page: its origin and its boot page's address. With a salt, the fragment carries the app's key
- * from it (copyKey), never the salt: the app can read its boot pages' addresses.
+ * from it (copyKey), never the salt: the app can read its boot pages' addresses. A salted origin is one the app can
+ * prove is its own (labelInChain).
  */
 export async function copyOf(id: string, sandbox: string | undefined, salt: string | undefined): Promise<{ origin: string; boot: string }> {
-  const key = salt ? await copyKey(salt, id) : undefined;
-  const label = key ? await labelInKeyed(id, location.origin, key) : await labelIn(id, location.origin);
-  const origin = sandboxOrigin(templateOf(sandbox), label);
-  return { origin, boot: `${origin}/__appos/boot.html${key ? writeFragment({ k: key }) : ""}` };
+  const { origin, key } = await originOf(id, location.origin, sandbox, salt);
+  return { origin, boot: `${origin}${BOOT_PATH}${key ? writeFragment({ k: key }) : ""}` };
 }
 
 /**
  * Where this page keeps what the sandbox checks each of its copies of an app against: the identity it last verified
- * there (the keys pinned, when its DID was last read). The sandbox can't keep it: the app writes everything its own
- * origin stores, so it could pin its own keys. (Which builds may run there, the copy keeps itself.) Each record
+ * there (the DID's keys, and when it was last read). The sandbox can't keep it: the app writes everything its own
+ * origin stores, so it could put off the next read of its DID. (Which builds may run there, the copy keeps itself.) Each record
  * is a string, kept as given, under its copy's origin (one per app, page and salt). Default: this page's localStorage.
  * A record lost (storage cleared) makes the copy's next open check the app as a first install.
  */
@@ -85,9 +125,12 @@ export interface TrustStore {
 
 const TRUST_KEY = "appos-host:trust:";
 
+// One per page, shared by every store object: stageApp and each embed see the same records.
+const trustMemory = new Map<string, string>();
+
 /** localStorage, or memory for this page load when the browser refuses it. */
 export function browserTrustStore(): TrustStore {
-  const memory = new Map<string, string>();
+  const memory = trustMemory;
   return {
     get(copy) {
       try {
@@ -107,10 +150,14 @@ export function browserTrustStore(): TrustStore {
   };
 }
 
-/** The copy's record, or none (`{}`: checked as a first install). A store that fails counts as none. */
+/**
+ * The copy's record, or none (`{}`: checked as a first install). A store that fails counts as none. A copy with no record
+ * yet takes its old origin's (before AUI-941 a label was its first 26 characters), as its data moves from there too.
+ */
 export async function readTrust(store: TrustStore, copy: string): Promise<Trust> {
   try {
-    const raw = await store.get(copy);
+    const old = copy.replace(/^(https?:\/\/)([a-z2-7]{26})[a-z2-7]{26}\./, "$1$2.");
+    const raw = (await store.get(copy)) ?? (old !== copy ? await store.get(old) : undefined);
     return (raw ? asTrust(JSON.parse(raw)) : undefined) ?? {};
   } catch {
     return {};
@@ -129,26 +176,15 @@ const HIDDEN_TIMEOUT_MS = 20_000;
 
 /**
  * Opens a boot page at `url` in a hidden frame, sends what `start` posts once it is ready, and resolves with the first
- * message whose type is in `until` (an appos:error rejects). `other` sees every other message from it.
+ * message whose type is in `until` (an appos:error rejects).
  */
-export function hiddenBoot(
-  url: string,
-  start: (post: (msg: unknown, transfer?: Transferable[]) => void) => void,
-  until: string[],
-  other?: (data: Record<string, unknown>) => void,
-  timeoutMs = HIDDEN_TIMEOUT_MS,
-): { done: Promise<Record<string, unknown>>; cancel: () => void } {
-  return hiddenBootFrame(url, start, until, {
-    timeoutMs,
-    onOther: other,
-    makeError: (code, message) => new EmbedError(code, message),
-  });
-}
+const hiddenBoot = (url: string, start: (post: (msg: unknown, transfer?: Transferable[]) => void) => void, until: string[]) =>
+  hiddenBootFrame(url, start, until, { timeoutMs: HIDDEN_TIMEOUT_MS, makeError: (code, message) => new EmbedError(code, message) }).done;
 
 /** Erases this page's copy of the app `id`: its data and the sandbox's stored bundle. */
 export async function eraseCopy(id: string, sandbox?: string, salt?: string): Promise<void> {
   const { boot } = await copyOf(id, sandbox, checkSalt(salt));
-  await hiddenBoot(boot, (post) => post({ type: "appos:erase", id }), ["appos:erased"]).done;
+  await hiddenBoot(boot, (post) => post({ type: "appos:erase", id }), ["appos:erased"]);
 }
 
 export interface KeepSaltOptions {
@@ -163,11 +199,29 @@ export interface KeepSaltOptions {
  * Browsers keep the sandbox's copy per top-level site, as they keep the apps' data.
  */
 export async function keepSalt(fresh?: string, options: KeepSaltOptions = {}): Promise<string> {
-  const salt = checkSalt(fresh) ?? toBase64url(crypto.getRandomValues(new Uint8Array(32)));
+  const salt = checkSalt(fresh) ?? toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
   const origin = sandboxOrigin(templateOf(options.sandbox), KEEP_LABEL);
-  const answer = await hiddenBoot(`${origin}/__appos/boot.html`, (post) => post({ type: "appos:keep-salt", salt }), ["appos:salt"]).done;
+  const answer = await hiddenBoot(`${origin}${BOOT_PATH}`, (post) => post({ type: "appos:keep-salt", salt }), ["appos:salt"]);
   const kept = answer.salt;
   return typeof kept === "string" && SALT_RE.test(kept) ? kept : salt;
+}
+
+/**
+ * An applied update is the copy the sandbox holds now, whole (stored under `hash`, the SHA-256 of its bytes; `build`,
+ * the SHA-512 of its .wbn): this page's records of the app say so, so an open without the network asks for that build
+ * by it, not the one it replaced. The next open with the network reads the URL as usual (no direct open).
+ */
+function noteApplied(did: string, hash: string, build: string, manifest: ManifestInfo, release: Release) {
+  try {
+    for (const key of embedRecordKeys()) {
+      const entry = readEmbedCache(key);
+      if (entry?.did !== did) continue;
+      const { primaryPath: _old, ...rest } = entry;
+      writeEmbedRecord(key, { ...rest, hash: build, manifest: manifestKept(manifest.permissions, release), stored: hash });
+    }
+  } catch {
+    // Storage blocked or full: the next online open reads the URL again.
+  }
 }
 
 export interface StageOptions {
@@ -194,12 +248,19 @@ export async function stageBundle(id: string, bundle: ArrayBuffer, options: Stag
   // An update: newer than the build the copy last ran, as its record says. (Whether the copy may run it at all is the
   // sandbox's own record of the builds it ran.)
   const current = trust.highest;
-  const answer = await hiddenBoot(boot, (post) => post({ type: "appos:stage", bundle: copy, apply, trust, ...(current && { current }) }, [copy]), ["appos:staged"]).done;
-  // Only an update stored moves the record on: a build checked but not stored hasn't run.
-  if (apply && answer.applied === true) await keepTrust(store, origin, answer.trust);
-  return {
-    version: String(answer.version ?? ""),
-    ...(typeof answer.build === "number" ? { build: answer.build } : {}),
-    applied: answer.applied === true,
-  };
+  // The release is read here, from the bytes this page sends: the hidden page shares the app's origin, whose code can
+  // answer in its place, so its word on the version, the build or the keys is never kept.
+  const inner = innerBundle(new Uint8Array(bundle));
+  const manifest = readManifest(inner);
+  const release = { version: manifest.version ?? "0", ...(manifest.build !== undefined ? { build: manifest.build } : {}) };
+  const answer = await hiddenBoot(boot, (post) => post({ type: "appos:stage", bundle: copy, apply, trust, ...(current && { current }) }, [copy]), ["appos:staged"]);
+  // Only an update stored moves the record on: a build checked but not stored hasn't run. Its identity only as this
+  // page's own read of the DID confirms it (confirmTrust).
+  if (apply && answer.applied === true) {
+    const confirmed = await confirmTrust(id, trust, asTrust(answer.trust));
+    await keepTrust(store, origin, { ...confirmed, highest: release });
+    // Its hashes are this page's own, of the bytes it sent: the answer's could pin the copy to a build the app chose.
+    noteApplied(id, await sha256Hex(new Uint8Array(bundle)), await sha512Hex(inner), manifest, release);
+  }
+  return { ...release, applied: answer.applied === true };
 }

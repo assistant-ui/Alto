@@ -1,5 +1,5 @@
 // What the Code app leaves out of Code-OSS's web build (workbench/build.ts), so the signed bundle stays under the
-// 80 MiB that `appos push` takes (scripts/relay.ts) with TypeScript's language features still in. Two kinds:
+// 128 MiB that `appos push` takes (scripts/relay.ts) with TypeScript's language features still in. Two kinds:
 //
 //   EXCLUDED_EXTENSIONS  built-in extensions the build never packages (patches/build-exclude-extensions.patch), so the workbench's inlined list
 //                        of built-ins doesn't name them either. Deleting their folders afterwards would leave the list

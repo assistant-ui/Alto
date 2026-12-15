@@ -1,15 +1,14 @@
 // The OAuth clients appOS knows (workers/cloud/oauth.ts): those that registered themselves (RFC 7591; kept once a consent
 // page used one, dropped after a day if none did), and Client ID Metadata Documents fetched lately (kept as their
-// Cache-Control says, within bounds). One for the host ("all").
-//
-// The instance "device" keeps device authorizations instead (RFC 8628): what a CLI
+// Cache-Control says, within bounds). Three instances: "dcr" keeps the registrations, "cimd" the fetched documents,
+// and "device" keeps device authorizations instead (RFC 8628): what a CLI
 // asked for, by its device code's hash and by its user code, until the person decides on appOS's page and the CLI
 // collects its tokens, or it expires.
-import { DurableObject } from "cloudflare:workers";
+import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { OAUTH, newUserCode, type ClientInfo } from "./oauth";
 
 /** What a CLI asked for with the device grant, as the page shows it and the grant is made of it. */
-export interface DeviceAsk {
+interface DeviceAsk {
   client: string;
   /** The resource it named: a file's address or a URL under it (not yet looked up: only the person may). */
   resource: string;
@@ -18,7 +17,7 @@ export interface DeviceAsk {
 }
 
 /** The file grant the person made of a device authorization (AppRunner's), for the token endpoint to redeem. */
-export interface DeviceMade {
+interface DeviceMade {
   app: string;
   lw: string;
   grant: string;
@@ -31,21 +30,34 @@ export type DevicePoll =
 
 /** A registration that never reached a consent page is dropped after this. */
 const UNUSED_REGISTRATION_MS = 24 * 3600_000;
+/** One no consent page has used for this long is dropped too (the client registers again: RFC 7591). */
+export const IDLE_REGISTRATION_MS = 90 * 24 * 3600_000;
 
 export class OAuthClients extends DurableObject {
-  #ready = false;
+  constructor(ctx: DurableObjectState, env: unknown) {
+    super(ctx, env as never);
+    const sql = ctx.storage.sql;
+    sql.exec(`CREATE TABLE IF NOT EXISTS dcr (id TEXT PRIMARY KEY, info TEXT NOT NULL, registered INTEGER NOT NULL, used INTEGER)`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS rate (ip TEXT PRIMARY KEY, hour INTEGER NOT NULL, n INTEGER NOT NULL)`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS cimd (url TEXT PRIMARY KEY, info TEXT NOT NULL, until INTEGER NOT NULL)`);
+    sql.exec(
+      `CREATE TABLE IF NOT EXISTS device (id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, ask TEXT NOT NULL, until INTEGER NOT NULL, polled INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'pending', made TEXT)`,
+    );
+  }
+
   get #sql() {
-    const sql = this.ctx.storage.sql;
-    if (!this.#ready) {
-      sql.exec(`CREATE TABLE IF NOT EXISTS dcr (id TEXT PRIMARY KEY, info TEXT NOT NULL, registered INTEGER NOT NULL, used INTEGER)`);
-      sql.exec(`CREATE TABLE IF NOT EXISTS rate (ip TEXT PRIMARY KEY, hour INTEGER NOT NULL, n INTEGER NOT NULL)`);
-      sql.exec(`CREATE TABLE IF NOT EXISTS cimd (url TEXT PRIMARY KEY, info TEXT NOT NULL, until INTEGER NOT NULL)`);
-      sql.exec(
-        `CREATE TABLE IF NOT EXISTS device (id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, ask TEXT NOT NULL, until INTEGER NOT NULL, polled INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'pending', made TEXT)`,
-      );
-      this.#ready = true;
-    }
-    return sql;
+    return this.ctx.storage.sql;
+  }
+
+  /** Counts one more request from `ip` this hour; false, counting nothing, past `limit`. Older hours' counts go. */
+  #count(ip: string, limit: number): boolean {
+    const hour = Math.floor(Date.now() / 3600_000);
+    const sql = this.#sql;
+    sql.exec(`DELETE FROM rate WHERE hour < ?`, hour);
+    const n = ((sql.exec(`SELECT n FROM rate WHERE ip = ?`, ip).toArray()[0]?.n as number | undefined) ?? 0) + 1;
+    if (n > limit) return false;
+    sql.exec(`INSERT INTO rate (ip, hour, n) VALUES (?, ?, ?) ON CONFLICT (ip) DO UPDATE SET n = excluded.n`, ip, hour, n);
+    return true;
   }
 
   /**
@@ -61,16 +73,26 @@ export class OAuthClients extends DurableObject {
     return JSON.parse(row.info as string) as ClientInfo;
   }
 
+  /**
+   * The registrations no consent page has used for IDLE_REGISTRATION_MS (the cloud's scheduled cleanup): how many, of
+   * how many in all, and deleted unless `dry`.
+   */
+  sweep(dry: boolean): { idle: number; total: number; deleted: number } {
+    const before = Date.now() - IDLE_REGISTRATION_MS;
+    const sql = this.#sql;
+    const total = sql.exec(`SELECT count(*) AS n FROM dcr`).toArray()[0]!.n as number;
+    const idle = sql.exec(`SELECT count(*) AS n FROM dcr WHERE used IS NOT NULL AND used < ?`, before).toArray()[0]!.n as number;
+    if (dry || !idle) return { idle, total, deleted: 0 };
+    sql.exec(`DELETE FROM dcr WHERE used IS NOT NULL AND used < ?`, before);
+    return { idle, total, deleted: idle };
+  }
+
   /** Registers a client for a caller at `ip`; false past OAUTH.registrationsPerHour from that IP. */
   register(info: ClientInfo, ip: string): boolean {
     const now = Date.now();
-    const hour = Math.floor(now / 3600_000);
     const sql = this.#sql;
-    sql.exec(`DELETE FROM rate WHERE hour < ?`, hour);
     sql.exec(`DELETE FROM dcr WHERE used IS NULL AND registered < ?`, now - UNUSED_REGISTRATION_MS);
-    const n = ((sql.exec(`SELECT n FROM rate WHERE ip = ?`, ip).toArray()[0]?.n as number | undefined) ?? 0) + 1;
-    if (n > OAUTH.registrationsPerHour) return false;
-    sql.exec(`INSERT INTO rate (ip, hour, n) VALUES (?, ?, ?) ON CONFLICT (ip) DO UPDATE SET n = excluded.n`, ip, hour, n);
+    if (!this.#count(ip, OAUTH.registrationsPerHour)) return false;
     sql.exec(`INSERT INTO dcr (id, info, registered, used) VALUES (?, ?, ?, NULL)`, info.client_id, JSON.stringify(info), now);
     return true;
   }
@@ -94,13 +116,9 @@ export class OAuthClients extends DurableObject {
    */
   startDevice(id: string, ask: DeviceAsk, ip: string): { userCode: string } | null {
     const now = Date.now();
-    const hour = Math.floor(now / 3600_000);
     const sql = this.#sql;
-    sql.exec(`DELETE FROM rate WHERE hour < ?`, hour);
     sql.exec(`DELETE FROM device WHERE until <= ?`, now);
-    const n = ((sql.exec(`SELECT n FROM rate WHERE ip = ?`, ip).toArray()[0]?.n as number | undefined) ?? 0) + 1;
-    if (n > OAUTH.devicesPerHour) return null;
-    sql.exec(`INSERT INTO rate (ip, hour, n) VALUES (?, ?, ?) ON CONFLICT (ip) DO UPDATE SET n = excluded.n`, ip, hour, n);
+    if (!this.#count(ip, OAUTH.devicesPerHour)) return null;
     for (;;) {
       const userCode = newUserCode();
       if (sql.exec(`SELECT 1 FROM device WHERE code = ?`, userCode).toArray().length) continue;

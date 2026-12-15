@@ -1,62 +1,72 @@
-// Cloudflare Worker for the public appOS demo (workers/dashboard/wrangler.jsonc).
+// Cloudflare Worker for appOS, for members only (APPOS_MEMBERS_ONLY; workers/dashboard/wrangler.jsonc).
 // Serves the built dashboard (dist/) from Workers static assets, with SPA
 // fallback, and adds security headers. The dev-only endpoints under
-// /__appos/ (relay, MCP, push, pack, token) don't exist here: they answer 404
+// /__appos/ (relay, MCP, push, token) don't exist here: they answer 404
 // instead of falling back to index.html.
 //
 // Sign-in: /api/auth/* is aui-auth, as the origin client
 // https://appos.assistant-ui.workers.dev (aui.json; assistant-internal
 // docs/first-party-auth.md, section 9): no registration, the Worker proves
-// its origin with AUI_ORIGIN_CLIENT_KEY, which the deploy job's worker-key
-// step registers and writes. Tokens live in host-only cookies page scripts
+// its origin with AUI_ORIGIN_CLIENT_KEY, which the monthly worker-key workflow
+// (.github/workflows/worker-key.yml) registers and writes. Tokens live in host-only cookies page scripts
 // never see. /api/cloud/* goes to the cloud worker's ShellEntry with the
 // person's access token as a bearer, so the cloud verifies who they are
 // itself. /api/cloud/app/* goes to the cloud's
-// AppEntry: app backend requests the shell relays from an app's handle.
+// AppEntry: app backend requests the shell relays from an app's handle, and
+// an app's own with its DBAT token, from its origin (app-direct.ts).
+import { DBCR_FLOW_HEADER, FLOW_COOKIE, cookieOf } from "../cloud/oauth-signin";
 import { createAuth, resolveEnvironment, tokenCookieNames, type AuiJson } from "aui-auth";
 import aui from "./aui.json";
 import { csp } from "./csp";
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { isStoreMember, isStorePath, normalize } from "./store";
-import { isProgramFile, refusal } from "./members-only";
+import { isStoreMember, isStorePath, normalize, STORE_PAGE } from "./store";
+import { isLandingFile, isProgramFile, LANDING, refusal, SIGN_IN_JS, SIGN_IN_SCRIPT } from "./members-only";
 import { parseMintPath } from "../cloud/mint-core";
 import { appFileAt, feedPath, storeCatalog, uploadsFeed, type Upload } from "./store-uploads";
-import { bundleUrl } from "./src/lib/bundle-url";
-import { readWbn } from "./src/lib/swbn/wbn";
+import { BUNDLE_BY_HASH, BUNDLE_FILES, bundleUrl } from "./src/lib/bundle-url";
+import { CLIENT_IP_HEADER } from "./src/lib/cloud-headers";
+import { FILE_KEY_HEADER } from "./src/livefile/protocol";
+import { cachedResponse, type CachedAsset } from "./src/lib/cached-asset";
 import { leaving } from "../cloud/bodies";
 import { withoutCookies } from "../cloud/cookies";
-import { innerBundle } from "./src/lib/swbn/integrity";
-import { BundleRangeError, HttpRangeSource, RangeBundle, readHead } from "./src/lib/swbn/range";
+import { cutAnswer, isDropped } from "../cloud/runner-reset";
+import { batchFiles, HttpRangeSource, RangeBundle, readHead } from "./src/lib/swbn/range";
+import { hex } from "./src/lib/swbn/digest";
 import { renewOnce, withoutBody, type RenewalStore, type TokenNames } from "./renewal";
+import { signInUnsure } from "./sign-in-state";
 import { parseGitAddress } from "./src/lib/address";
 import { parseResourcePath } from "../cloud/oauth";
 import { OAUTH_FRONT, ipKey } from "../cloud/oauth-routes";
 import { MEMBERS_ONLY } from "../cloud/auth";
 import { atprotoClientMetadata } from "../cloud/atproto-client";
+import { clientMetadata } from "./client-metadata";
+import { dbatRoute, endBrokerCookie, isDbatPath, syncBrokerCookie, type DbatCloud, type DbatDeps } from "./dbat";
+import { appPreflight, directAppOrigin, withAppCors } from "./app-direct";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
-  CLOUD?: {
+  CLOUD?: DbatCloud & {
     fetch(request: Request): Promise<Response>;
     /** The record of sign-in renewals (workers/cloud/renewals.ts, through ShellEntry): see workers/dashboard/renewal.ts. */
-    renewalGet?(id: string): Promise<string | null>;
-    renewalPut?(id: string, value: string): Promise<void>;
+    renewalGet(id: string): Promise<string | null>;
+    renewalPut(id: string, value: string): Promise<void>;
     /** An app's builds uploaded to the App Store, newest first (workers/dashboard/store-uploads.ts). */
-    storeFeed?(did: string): Promise<Upload[]>;
-    storeHeads?(dids: string[]): Promise<Record<string, Upload>>;
+    storeFeed(did: string): Promise<Upload[]>;
+    storeHeads(dids: string[]): Promise<Record<string, Upload>>;
   };
   /** The cloud's AppEntry: app backend requests from this page's handle bridge. */
   CLOUD_APP?: { fetch(request: Request): Promise<Response> };
   AUI_ENV?: string;
-  AUI_ISSUER?: string;
   /** The origin client's key (a secret the worker-key job writes). */
   AUI_ORIGIN_CLIENT_KEY?: string;
   /** More emails that see the App Store once verified, comma separated (a secret; workers/dashboard/store.ts). */
   STORE_EXTRA_MEMBERS?: string;
   /** Set: only App Store members load the shell or use the signed-in cloud routes (workers/dashboard/members-only.ts). */
   APPOS_MEMBERS_ONLY?: string;
-  /** Dynamic client registrations (POST /oauth/register) per client IP (an IPv6 /64) per minute, before the cloud. */
+  /** Dynamic client registrations and device authorizations (POST /oauth/register, /oauth/device_authorization), one count per client IP (an IPv6 /64) per minute, before the cloud. */
   REGISTER_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> };
+  /** The web shims apps run on, comma separated, `{key}` for the label: whose origins DBAT's broker serves (dbat.ts). */
+  APPOS_SANDBOXES?: string;
 }
 
 const isFilesPath = (p: string) => p === "/api/cloud/files" || p.startsWith("/api/cloud/files/");
@@ -69,7 +79,29 @@ const isStoreUploadPath = (p: string) => p.startsWith("/api/cloud/store/");
 
 /** Production signs in only once the origin client's key is in place. */
 function signInReady(env: Env) {
-  return env.AUI_ENV !== "production" || Boolean(env.AUI_ORIGIN_CLIENT_KEY);
+  return Boolean(env.AUI_ORIGIN_CLIENT_KEY);
+}
+
+/** Whether the request may change something (it has a body to pass on). */
+const isWrite = (request: Request) => request.method !== "GET" && request.method !== "HEAD";
+
+/** A new Headers with only these of the request's, where set. */
+function pickHeaders(request: Request, names: string[]): Headers {
+  const headers = new Headers();
+  for (const name of names) {
+    const v = request.headers.get(name);
+    if (v) headers.set(name, v);
+  }
+  return headers;
+}
+
+/** A WebSocket handshake's headers, passed on as they came. */
+const SOCKET_HEADERS = ["upgrade", "connection", "sec-websocket-key", "sec-websocket-version", "sec-websocket-protocol", "sec-websocket-extensions"];
+
+/** Sent by a browser: an Origin or fetch metadata, or (`cookie`) a cookie. Routes for programs refuse these. */
+function fromBrowser(request: Request, cookie = true): boolean {
+  const h = request.headers;
+  return h.get("origin") !== null || h.get("sec-fetch-site") !== null || (cookie && h.get("cookie") !== null);
 }
 
 /** App origins. */
@@ -83,7 +115,6 @@ function authFor(env: Env) {
   if (!auth) {
     const where = resolveEnvironment(aui as AuiJson, {
       AUI_ENV: env.AUI_ENV,
-      AUI_ISSUER: env.AUI_ISSUER,
       AUI_ORIGIN_CLIENT_KEY: env.AUI_ORIGIN_CLIENT_KEY,
     });
     issuer = where.issuer;
@@ -92,6 +123,9 @@ function authFor(env: Env) {
   }
   return auth;
 }
+
+/** Whether an access token verifies for this sign-in (renewal.ts trusts its expiry only then). */
+const verifyFor = (env: Env) => async (token: string) => (await authFor(env).verifier.verify(token)) !== null;
 
 /** The accounts issuer, once sign-in is set up (the CSP lets Sign out's form go there). */
 function issuerOf(env: Env): string | undefined {
@@ -113,7 +147,14 @@ type Ctx = { waitUntil(promise: Promise<unknown>): void };
  * settles. waitUntil keeps this request alive until its part is done, so a load it started always finishes.
  */
 function sessionOf(request: Request, env: Env, ctx: Ctx) {
-  const resolving = renewOnce(withoutBody(request), renewals(env), names(request, env), (r) => authFor(env).resolve(r), (r) => r.setCookies).then(({ result, setCookies }) => ({ ...result, setCookies }));
+  const resolving = renewOnce(withoutBody(request), renewals(env), names(request, env), verifyFor(env), (r) => authFor(env).resolve(r), (r) => r.setCookies).then(({ result, setCookies }) => ({
+    ...result,
+    // Only a browser's sign-in names a web session: a CLI's device login token, put in the cookie, signs nobody in.
+    session: result.session?.principal.sessionId ? result.session : null,
+    /** Resolved to someone with no web session: definitely no sign-in here, not one that couldn't be renewed. */
+    resolvedWithoutWebSession: !!result.session && !result.session.principal.sessionId,
+    setCookies,
+  }));
   ctx.waitUntil(resolving.catch(() => {}));
   return resolving;
 }
@@ -128,19 +169,23 @@ function names(request: Request, env: Env): TokenNames {
 function renewals(env: Env): RenewalStore {
   const cloud = env.CLOUD;
   return {
-    get: async (id) => (cloud?.renewalGet ? cloud.renewalGet(id) : null),
+    get: async (id) => (cloud ? cloud.renewalGet(id) : null),
     put: async (id, value) => {
-      if (cloud?.renewalPut) await cloud.renewalPut(id, value);
+      if (cloud) await cloud.renewalPut(id, value);
     },
   };
 }
 
 /** aui-auth's own routes (/api/auth/*), with renewals handled as for every other request. */
 async function authRoute(request: Request, env: Env, ctx: Ctx): Promise<Response | null> {
-  const handling = renewOnce(request, renewals(env), names(request, env), (r) => authFor(env).handle(r), (res) => res?.headers.getSetCookie() ?? []);
+  const handling = renewOnce(request, renewals(env), names(request, env), verifyFor(env), (r) => authFor(env).handle(r), (res) => res?.headers.getSetCookie() ?? []);
   ctx.waitUntil(handling.catch(() => {}));
   const { result: res, setCookies } = await handling;
   if (!res) return null;
+  // Signed out (aui-auth answered its redirect): the broker cookie's sign-in ends too, its refresh cookies with it.
+  if (env.CLOUD && request.method === "POST" && new URL(request.url).pathname === "/api/auth/logout" && res.status === 303) {
+    setCookies.push(...(await endBrokerCookie(request, env.CLOUD)));
+  }
   const set = res.headers.getSetCookie();
   if (setCookies.length === set.length && setCookies.every((c, i) => c === set[i])) return res;
   const out = new Response(res.body, res);
@@ -155,12 +200,10 @@ async function authRoute(request: Request, env: Env, ctx: Ctx): Promise<Response
 // (/apps/<dir>/ for STORE_ONLY_DIRS) answer 401 signed out and 403 to anyone
 // whose account email isn't a verified one, at @assistant-ui.com or listed in
 // STORE_EXTRA_MEMBERS (accounts' staff flag also lets in;
-// workers/dashboard/store.ts). Docs and Draw stay public: their install links and
-// update feeds predate the store, and anyone's installed copy updates from
-// them. Install links (/?install=<url>) don't go through the store.
+// workers/dashboard/store.ts). Draw stays public: its install links and
+// update feed predate the store, and anyone's installed copy updates from
+// it. Install links (/?install=<url>) don't go through the store.
 
-/** A build's old address (/api/cloud/bundles/<DID>/<hash>): it redirects to its address in the bucket (bundleUrl). */
-const BUNDLE_BY_HASH = /^\/api\/cloud\/bundles\/([^/]+)\/([0-9a-f]{128})$/;
 /**
  * Whether the path asks the cloud for the newest build (/api/cloud/bundles/<DID>/latest) of an app only the store lists.
  * Its hash opens the build, so it is for members, as its feed is; its number is for anyone (a publish script builds
@@ -175,7 +218,10 @@ function storeOnlyLatest(pathname: string): boolean {
     return false;
   }
 }
-/** Immutable build-number → hash map for /apps/<app>/<app>-<build>.swbn (capped at 256 entries). */
+/**
+ * Immutable build-number → hash map for /apps/<app>/<app>-<build>.swbn (capped at 256 entries). Feeds list builds by
+ * hash now; only a copy installed from an old feed asks by build number. Remove the route on Jan 12, 2027.
+ */
 const buildHashes = new Map<string, string>();
 
 /** Where a build is served (AUI-868): a permanent move for an address by hash, a temporary one for a name. */
@@ -184,6 +230,43 @@ function toBundle(did: string, hash: string, permanent: boolean): Response {
     status: permanent ? 301 : 302,
     headers: { Location: bundleUrl(did, hash), "Cache-Control": permanent ? "public, max-age=31536000, immutable" : "no-cache", "Access-Control-Allow-Origin": "*" },
   });
+}
+
+/**
+ * Files of a build, in one compressed response (AUI-913, range.ts BatchRead): what a sandbox lacks of a new build. Read
+ * by range from the build's public copy and checked against its signed list; text/plain, so the zone compresses it.
+ * Immutable: a build's files never change. Kept in the edge cache by URL.
+ */
+async function buildFiles(request: Request, did: string, hash: string, ctx: Ctx): Promise<Response> {
+  const cors = { "Access-Control-Allow-Origin": "*" };
+  const at = new URL(request.url).searchParams.get("at") ?? "";
+  const cache = (globalThis as unknown as { caches?: { default?: Cache } }).caches?.default;
+  const key = new Request(request.url);
+  const hit = request.method === "GET" ? await cache?.match(key).catch(() => undefined) : undefined;
+  if (hit) return hit;
+  const source = new HttpRangeSource(bundleUrl(did, hash));
+  let body: Uint8Array | undefined;
+  try {
+    const head = await readHead(source);
+    if (hex(head.list.wbn) !== hash) return Response.json({ error: "not-found" }, { status: 404, headers: cors });
+    body = await batchFiles(source, head, at);
+  } catch (e) {
+    const gone = (e as { code?: string }).code === "gone";
+    return Response.json({ error: gone ? "not-found" : "read-failed" }, { status: gone ? 404 : 502, headers: cors });
+  } finally {
+    source.stop();
+  }
+  if (!body) return Response.json({ error: "bad-files" }, { status: 400, headers: cors });
+  const res = new Response(body as BodyInit, {
+    headers: {
+      ...cors,
+      "Content-Type": "text/plain; charset=x-user-defined",
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "public, max-age=31536000, immutable",
+    },
+  });
+  if (cache) ctx.waitUntil(cache.put(key, res.clone()).catch(() => {}));
+  return request.method === "HEAD" ? new Response(null, res) : res;
 }
 
 /** A store path's answer: the file for a member, else 401 or 403. */
@@ -197,17 +280,17 @@ async function storeFile(request: Request, env: Env, ctx: Ctx): Promise<Response
       { error: "not-a-member", message: "The App Store is for verified @assistant-ui.com emails and a few listed others." },
       { status: 403 },
     );
-  } else if (request.method === "GET" && new URL(request.url).pathname === "/apps/catalog.json" && env.CLOUD?.storeHeads) {
+  } else if (request.method === "GET" && new URL(request.url).pathname === "/apps/catalog.json" && env.CLOUD) {
     // The index is an optimization. An unavailable or slow cloud still leaves the ordinary catalog and feeds.
     const cloud = env.CLOUD;
-    const latest = storeCatalog((dids) => cloud.storeHeads!(dids)).catch(() => undefined);
+    const latest = storeCatalog((dids) => cloud.storeHeads(dids)).catch(() => undefined);
     ctx.waitUntil(latest);
     const snapshot = await Promise.race([latest, new Promise<undefined>((resolve) => setTimeout(resolve, 500))]);
     res = snapshot ? Response.json(snapshot, { headers: { "Cache-Control": "private, no-store" } }) : await env.ASSETS.fetch(request);
   } else {
     res = await appFile(request, env);
   }
-  return withCookies(new Response(res.body, res), setCookies);
+  return withCookies(res, setCookies);
 }
 
 function withCookies(res: Response, cookies: string[]): Response {
@@ -217,20 +300,19 @@ function withCookies(res: Response, cookies: string[]): Response {
   return out;
 }
 
-interface CachedShellHtml {
-  body: ArrayBuffer;
-  contentType: string;
-  etag?: string;
+interface CachedShellHtml extends CachedAsset {
   linkHeader?: string;
 }
 
 // Settled shell index.html per isolate, skipping env.ASSETS.fetch() on warm SPA navigations (each deploy starts fresh isolates).
 let cachedShell: CachedShellHtml | undefined;
 
-function extractShellLinks(html: string): string | undefined {
+/** The page's own scripts and styles under `dir` (the shell's /assets/, the landing page's /about/assets/) as a Link header. */
+function extractShellLinks(html: string, dir = "/"): string | undefined {
   const links: string[] = [];
   const seen = new Set<string>();
-  for (const m of html.matchAll(/\b(?:href|src)="(\/assets\/[^"]+\.(?:css|js))"/g)) {
+  for (const m of html.matchAll(/\b(?:href|src)="(\/[^"]+\.(?:css|js))"/g)) {
+    if (!m[1]!.startsWith(`${dir}assets/`)) continue;
     const asset = m[1]!;
     if (seen.has(asset)) continue;
     seen.add(asset);
@@ -250,11 +332,13 @@ async function loadShellHtml(env: Env, url: string): Promise<CachedShellHtml | u
     if (!r.ok || !(r.headers.get("Content-Type") ?? "").startsWith("text/html")) return undefined;
     const body = await r.arrayBuffer();
     const html = new TextDecoder().decode(body);
+    const linkHeader = extractShellLinks(html);
     cachedShell = {
       body,
       contentType: r.headers.get("Content-Type") ?? "text/html; charset=utf-8",
       etag: r.headers.get("ETag") ?? undefined,
-      linkHeader: extractShellLinks(html),
+      linkHeader,
+      headers: linkHeader ? { Link: linkHeader } : undefined,
     };
     return cachedShell;
   } catch {
@@ -262,16 +346,8 @@ async function loadShellHtml(env: Env, url: string): Promise<CachedShellHtml | u
   }
 }
 
-function shellHtmlResponse(shell: CachedShellHtml, request: Request): Response {
-  const headers = new Headers({ "Content-Type": shell.contentType });
-  if (shell.etag) headers.set("ETag", shell.etag);
-  if (shell.linkHeader) headers.set("Link", shell.linkHeader);
-  if (shell.etag && request.headers.get("If-None-Match") === shell.etag) return new Response(null, { status: 304, headers });
-  headers.set("Content-Length", String(shell.body.byteLength));
-  return new Response(request.method === "HEAD" ? null : shell.body, { status: 200, headers });
-}
-
-const KNOWN_SPA_ROUTE = /^\/(?:a|f|dev|settings|accounts|share|oauth)(?:\/|$)/;
+const KNOWN_SPA_ROUTE = /^\/(?:a|f|dev|settings|accounts|oauth)(?:\/|$)/;
+const APP_TAB_SPA_ROUTE = /^\/apps\/(?:start-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/|$)/i;
 
 /**
  * An app's files under /apps/ from the App Store's uploads (workers/dashboard/store-uploads.ts): its feed, its stable bundle
@@ -281,13 +357,20 @@ const KNOWN_SPA_ROUTE = /^\/(?:a|f|dev|settings|accounts|share|oauth)(?:\/|$)/;
 async function appFile(request: Request, env: Env): Promise<Response> {
   const { pathname } = new URL(request.url);
   const clean = new URL(normalize(pathname), "https://appos.local").pathname;
-  if ((request.method === "GET" || request.method === "HEAD") && (clean === "/" || KNOWN_SPA_ROUTE.test(clean))) {
+  if (
+    (request.method === "GET" || request.method === "HEAD") &&
+    (clean === "/" ||
+      KNOWN_SPA_ROUTE.test(clean) ||
+      STORE_PAGE.test(clean) ||
+      APP_TAB_SPA_ROUTE.test(clean) ||
+      (isPageLoad(request) && Boolean(parseResourcePath(clean, ""))))
+  ) {
     const shell = await loadShellHtml(env, request.url);
-    if (shell) return shellHtmlResponse(shell, request);
+    if (shell) return cachedResponse(shell, request);
   }
-  const file = request.method === "GET" ? appFileAt(pathname) : undefined;
+  const file = request.method === "GET" || request.method === "HEAD" ? appFileAt(pathname) : undefined;
   if (!file || (file.own && !(await isAsset(env, `/apps/${file.own}/did.json`, request.url)))) return env.ASSETS.fetch(request);
-  if (!env.CLOUD?.storeFeed) return NOT_FOUND();
+  if (!env.CLOUD) return NOT_FOUND();
   let hash: string | undefined;
   if (file.kind === "build") hash = buildHashes.get(`${file.did}#${file.build}`);
   if (!hash) {
@@ -301,8 +384,7 @@ async function appFile(request: Request, env: Env): Promise<Response> {
     if (file.kind === "feed") return uploads.length ? Response.json(uploadsFeed(uploads, file.did)) : NOT_FOUND();
     const upload = file.kind === "build" ? uploads.find((u) => u.build === file.build) : uploads[0];
     if (!upload) return NOT_FOUND();
-    // A build from before CLIs went into builds has none: the committed file, until the app's next publish.
-    if (file.kind === "cli") return (await cliFile(file.did, upload.hash, file.file)) ?? env.ASSETS.fetch(request);
+    if (file.kind === "cli") return (await cliFile(file.did, upload.hash, file.file)) ?? NOT_FOUND();
     hash = upload.hash;
     if (file.kind === "build") {
       if (buildHashes.size >= 256) buildHashes.delete(buildHashes.keys().next().value!);
@@ -321,28 +403,20 @@ async function isAsset(env: Env, path: string, base: string): Promise<boolean> {
 const NOT_FOUND = () => new Response("Not found\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
 
 /**
- * An app's CLI: the file at `path` in its newest uploaded build, if it has one.
- * Read by range from the build's signed file list, so a big build is never loaded for it; a build signed before file
- * lists is read whole (those are at most 32 MB).
+ * An app's CLI: the file at `path` in its newest uploaded build, if it has one. Read by range from the build's signed
+ * file list, so a big build is never loaded for it (CLIs came into builds after file lists).
  */
 async function cliFile(did: string, hash: string, path: string): Promise<Response | undefined> {
-  const src = bundleUrl(did, hash);
-  const js = (body: Uint8Array) => new Response(body as BodyInit, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
-  const source = new HttpRangeSource(src);
+  const source = new HttpRangeSource(bundleUrl(did, hash));
   try {
     const bundle = new RangeBundle(source, await readHead(source));
     const entry = bundle.head.list.files.get(path);
-    return entry?.status === 200 ? js(await bundle.file(entry)) : undefined;
-  } catch (e) {
-    if (!(e instanceof BundleRangeError) || e.code !== "no-list") return undefined;
+    return entry?.status === 200 ? new Response((await bundle.file(entry)) as BodyInit, { headers: { "Content-Type": "text/plain; charset=utf-8" } }) : undefined;
+  } catch {
+    return undefined;
   } finally {
     source.stop();
   }
-  const res = await fetch(src);
-  if (!res.ok) return undefined;
-  const file = readWbn(innerBundle(new Uint8Array(await res.arrayBuffer()))).byPath.get(path);
-  if (!file || file.status !== 200) return undefined;
-  return js(file.body.slice());
 }
 
 /**
@@ -350,21 +424,53 @@ async function cliFile(did: string, hash: string, path: string): Promise<Respons
  * programs fetch is served to anyone, unless the path named no file and fell back to the shell's page.
  */
 async function shellFile(request: Request, env: Env, ctx: Ctx): Promise<Response> {
+  const { pathname } = new URL(request.url);
+  // The landing page at its own path, for anyone: with its own Link header, never the shell's.
+  if (pathname === LANDING && (request.method === "GET" || request.method === "HEAD")) return landingPage(request, env);
   if (!env.APPOS_MEMBERS_ONLY) return appFile(request, env);
-  if (isProgramFile(new URL(request.url).pathname)) {
+  if (isProgramFile(pathname) || isLandingFile(pathname)) {
     const res = await appFile(request, env);
     if (!(res.headers.get("Content-Type") ?? "").startsWith("text/html")) return res;
   }
   // Before the Worker has its key (a new Worker's first deploy), nobody is signed in.
-  const { session, setCookies } = signInReady(env) ? await sessionOf(request, env, ctx) : { session: null, setCookies: [] };
+  const { session, setCookies, refused = false, resolvedWithoutWebSession = false } = signInReady(env) ? await sessionOf(request, env, ctx) : { session: null, setCookies: [] };
+  // Signed out at /: the landing page, with Sign in (landing/).
+  if (!session && pathname === "/" && isPageLoad(request)) return withCookies(await landingPage(request, env), setCookies);
   const no = refusal(request, session, env.STORE_EXTRA_MEMBERS, isPageLoad(request));
-  return withCookies(no ?? (await appFile(request, env)), setCookies);
+  if (no && session) noteRefusedSignIn(request, session, env, ctx);
+  // DBAT's broker cookie (dbat.ts), next to the sign-in on this host's own pages.
+  // A sign-in that couldn't be renewed now (accounts unreachable) isn't a sign-out: its broker is left as it is.
+  const unsure = signInUnsure({ session, refused, resolvedWithoutWebSession, hasTokenCookie: hasTokenCookie(request, names(request, env)) });
+  const broker = env.CLOUD && isPageLoad(request) && signInReady(env) && !unsure ? await syncBrokerCookie(request, no ? null : dbatSession(session), env.CLOUD, extraMembers(env)) : [];
+  return withCookies(no ?? (await appFile(request, env)), [...setCookies, ...broker]);
+}
+
+/** The landing page's own page, from its build at /about/ (landing/vite.config.ts), with its own files to preload. */
+async function landingPage(request: Request, env: Env): Promise<Response> {
+  const res = await env.ASSETS.fetch(new Request(new URL(LANDING, request.url)));
+  if (!res.ok) return res;
+  const html = await res.text();
+  const headers = new Headers(res.headers);
+  const link = extractShellLinks(html, LANDING);
+  if (link) headers.set("Link", link);
+  return new Response(html, { status: 200, headers });
+}
+
+/**
+ * A sign-in refused as no member's now still reaches the cloud once, in the background: the cloud keeps what each
+ * sign-in says of membership (workers/cloud/worker.ts #person), and an agent's refresh is asked against that, so a
+ * record from when they were one must not outlive this. The cloud's /me records it, then refuses it too.
+ */
+function noteRefusedSignIn(request: Request, session: { accessToken: string }, env: Env, ctx: Ctx): void {
+  if (!env.CLOUD) return;
+  const note = new Request(new URL("/api/cloud/me", request.url), { headers: { Authorization: `Bearer ${session.accessToken}`, ...membersOnly(env) } });
+  ctx.waitUntil(env.CLOUD.fetch(note).then((r) => r.body?.cancel(), () => {}));
 }
 
 /**
  * POST /api/cloud/store/<DID>?at=&sig=: a build for a catalog app, or one over 32 MB in parts (<DID>/parts). No
  * session and no cookies go along: the cloud takes it only signed by a key the app's DID lists, with the upload signed
- * by one too (partsProof: a signed build is public), and only above the last upload. DELETE /api/cloud/store/<DID>?key=&at=&sig= takes the app out of the
+ * by one too (partsProof: a signed build is public), and only above the last upload. DELETE /api/cloud/store/<DID>?at=&sig= takes the app out of the
  * store, signed by its publisher (AppStore.remove).
  */
 async function storeUpload(request: Request, env: Env): Promise<Response> {
@@ -389,35 +495,86 @@ async function storeUpload(request: Request, env: Env): Promise<Response> {
 }
 
 /**
+ * The headers an answer app code wrote keeps at appOS's origin: what describes the body and its caching, a redirect,
+ * a WebSocket's handshake, MCP's own (a file's /mcp at its address: a session server's Mcp-Session-Id, the protocol
+ * version), and the app's own x- headers. The rest go: a browser acts on some for the whole origin
+ * (NEL and Report-To send the shell's errors to the app's publisher, Set-Login, Alt-Svc, Refresh, Link), and cookies
+ * (withoutCookies) are the shell's.
+ */
+const APP_ANSWER_HEADERS = new Set([
+  "content-type", "content-length", "content-encoding", "content-language", "content-disposition", "content-range",
+  "accept-ranges", "cache-control", "expires", "etag", "last-modified", "vary", "location", "retry-after",
+  "www-authenticate", "date", "age", "upgrade", "connection", "sec-websocket-accept", "sec-websocket-protocol",
+  "sec-websocket-extensions", "mcp-session-id", "mcp-protocol-version",
+]);
+
+function appAnswer(answer: Response): Response {
+  const res = withoutCookies(answer);
+  const drop = [...res.headers.keys()].filter((k) => !APP_ANSWER_HEADERS.has(k) && !k.startsWith("x-"));
+  if (!drop.length) return res;
+  const headers = new Headers(res.headers);
+  for (const k of drop) headers.delete(k);
+  if (res.status === 101) return new Response(null, { status: 101, headers, webSocket: res.webSocket });
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
+
+/**
+ * A request to the cloud's AppEntry. A call Cloudflare dropped on the way (workers/cloud/runner-reset.ts isDropped)
+ * answers the retryable 503 the cloud answers for one; anything else throws as it came.
+ */
+async function toCloudApp(app: NonNullable<Env["CLOUD_APP"]>, request: Request): Promise<Response> {
+  try {
+    return await app.fetch(request);
+  } catch (e) {
+    if (!isDropped(e)) throw e;
+    console.log(JSON.stringify({ src: "appos", event: "cloud-app-cut", method: request.method }));
+    return cutAnswer();
+  }
+}
+
+/** The web shims apps run on, `{key}` for the label (APPOS_SANDBOXES). */
+const sandboxesOf = (env: Env) => (env.APPOS_SANDBOXES ?? "https://{key}.apps.auiusercontent.com").split(",").map((t) => t.trim()).filter(Boolean);
+
+/**
  * /api/cloud/app/* to the cloud's AppEntry: what apps send through their
  * backend handle, relayed by this page with the app's token. Only this
- * origin's own page may send them (an app frame is another site), and
- * cookies never go along: the app token is the only credential.
+ * origin's own page may send them, and cookies never go along: the app
+ * token is the only credential. An app's own call with its DBAT token comes
+ * from the app's origin instead (app-direct.ts), and the cloud checks the
+ * token was handed to that origin.
  */
-async function appBackend(request: Request, env: Env): Promise<Response> {
+async function appBackend(request: Request, env: Env, direct: string | undefined): Promise<Response> {
   if (!env.CLOUD_APP) return Response.json({ error: "no-cloud" }, { status: 404 });
   const url = new URL(request.url);
   const origin = request.headers.get("origin");
   const site = request.headers.get("sec-fetch-site");
-  if ((origin !== null && origin !== url.origin) || (site !== null && site !== "same-origin")) {
+  if (!direct && ((origin !== null && origin !== url.origin) || (site !== null && site !== "same-origin"))) {
     return Response.json(
-      { error: "wrong-origin", message: "Only the appOS shell reaches app backends." },
+      { error: "wrong-origin", message: "Only the appOS shell, or an app with its own token, reaches app backends." },
       { status: 403, headers: { "Cache-Control": "no-store" } },
     );
   }
   const headers = new Headers(request.headers);
   headers.delete("cookie");
   const target = new URL(url.pathname.slice("/api/cloud/app".length) + url.search, "https://appos-cloud.internal");
-  const write = !["GET", "HEAD"].includes(request.method);
-  return env.CLOUD_APP.fetch(
-    new Request(target, { method: request.method, headers, body: write ? request.body : undefined, redirect: "manual" }),
-  );
+  return toCloudApp(env.CLOUD_APP, new Request(target, { method: request.method, headers, body: isWrite(request) ? request.body : undefined, redirect: "manual" }));
 }
 
 /** /api/cloud/* to the cloud, as the signed-in person (or anonymously). */
-async function cloud(request: Request, env: Env, ctx: Ctx): Promise<Response> {
+async function cloud(request: Request, env: Env, ctx: Ctx, extra: Record<string, string> = {}): Promise<Response> {
   if (!env.CLOUD) return Response.json({ error: "no-cloud" }, { status: 404 });
   const url = new URL(request.url);
+  // A build's files, as a sandbox asks for those it lacks: public, no session or cookies.
+  const files = (request.method === "GET" || request.method === "HEAD") && BUNDLE_FILES.exec(url.pathname);
+  if (files) {
+    let did: string;
+    try {
+      did = decodeURIComponent(files[1]!);
+    } catch {
+      return Response.json({ error: "bad-did" }, { status: 400 });
+    }
+    return buildFiles(request, did, files[2]!, ctx);
+  }
   // A build by hash: public, no session or cookies, served from the bucket.
   const byHash = (request.method === "GET" || request.method === "HEAD") && BUNDLE_BY_HASH.exec(url.pathname);
   if (byHash) {
@@ -427,7 +584,7 @@ async function cloud(request: Request, env: Env, ctx: Ctx): Promise<Response> {
       return Response.json({ error: "bad-did" }, { status: 400 });
     }
   }
-  const write = !["GET", "HEAD"].includes(request.method);
+  const write = isWrite(request);
   // Writes from other origins never act as the person.
   if (write && request.headers.get("origin") !== url.origin) {
     return Response.json({ error: "cross-origin" }, { status: 403 });
@@ -435,12 +592,12 @@ async function cloud(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   const { session, setCookies } = await sessionOf(request, env, ctx);
   // Bundles stay public (share links, hosts and publish scripts read them), but for the hash of a store-only app's newest build.
   const no = env.APPOS_MEMBERS_ONLY && !url.pathname.startsWith("/api/cloud/bundles/") ? refusal(request, session, env.STORE_EXTRA_MEMBERS, false) : null;
-  if (no) return withCookies(no, setCookies);
-  const headers = new Headers();
-  for (const name of ["content-type", "content-length"]) {
-    const v = request.headers.get(name);
-    if (v) headers.set(name, v);
+  if (no) {
+    if (session) noteRefusedSignIn(request, session, env, ctx);
+    return withCookies(no, setCookies);
   }
+  const headers = pickHeaders(request, ["content-type", "content-length"]);
+  for (const [k, v] of Object.entries(extra)) headers.set(k, v);
   if (session) headers.set("Authorization", `Bearer ${session.accessToken}`);
   // Built before the call: a request this Worker can't make is its own fault, not a cloud that didn't answer.
   const forward = new Request(url, { method: request.method, headers, body: write ? request.body : undefined });
@@ -456,7 +613,7 @@ async function cloud(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     const { version, build, did } = (await res.json()) as { version: string; build?: number; did: string };
     res = Response.json({ version, build, did }, { headers: { "Cache-Control": "no-store" } });
   }
-  return withCookies(new Response(res.body, res), setCookies);
+  return withCookies(res, setCookies);
 }
 
 /**
@@ -468,10 +625,9 @@ async function cloud(request: Request, env: Env, ctx: Ctx): Promise<Response> {
 async function hook(request: Request, env: Env): Promise<Response> {
   if (!env.CLOUD) return Response.json({ error: "no-cloud" }, { status: 404 });
   if (request.method !== "POST") return Response.json({ error: "method" }, { status: 405 });
-  const h = request.headers;
-  if (h.get("origin") !== null || h.get("sec-fetch-site") !== null) return Response.json({ error: "browser" }, { status: 403 });
+  if (fromBrowser(request, false)) return Response.json({ error: "browser" }, { status: 403 });
   const headers = new Headers();
-  for (const [k, v] of h) {
+  for (const [k, v] of request.headers) {
     const name = k.toLowerCase();
     if (name === "cookie" || name === "authorization" || name.startsWith("x-appos-") || name.startsWith("cf-") || name === "host") continue;
     headers.set(k, v);
@@ -479,28 +635,6 @@ async function hook(request: Request, env: Env): Promise<Response> {
   return env.CLOUD.fetch(new Request(request.url, { method: "POST", headers, body: request.body }));
 }
 
-/**
- * /api/cloud/cli/*: for a CLI signed in by device login (aui.json
- * "deviceLogin": /api/auth/device/*). Never for a browser: any Origin, fetch
- * metadata or cookie on the request refuses it, so a page can't turn the
- * person's session into a CLI token or use one.
- *
- *   POST /api/cloud/cli/token { app | url }   the CLI's accounts access token
- *     (a bearer) for an app token marked via: "cli"; the cloud verifies it.
- *   /api/cloud/cli/relay[/<id>/pull|ack]       a personal host's side of the webhook relay (workers/cloud/relay.ts)
- *   /api/cloud/cli/drive[/migrate]             the person's file tree (workers/cloud/drive.ts), as /api/cloud/drive
- *   /api/cloud/cli/workspace[/files|/agents]   the person's workspace (workers/cloud/workspace.ts), as /api/cloud/workspace
- *   GET /api/cloud/cli/path?p=<address>        the file a short address names, as /api/cloud/path
- *   /api/cloud/cli/app/<DID>/<rest>            the app's backend, as
- *     /api/cloud/app/v1/<rest> with that app token as the bearer. So one URL
- *     names a LiveWorker for a CLI: …/cli/app/<DID>/actor/<id>, and its routes
- *     sit under it. The DID in the path only says which token to ask for;
- *     the token decides which app is reached. Without a bearer: 401. The open
- *     web reaches a file at its address instead (gitAddress).
- *
- * With APPOS_MEMBERS_ONLY the cloud answers a sign-in that isn't a member's with 403 not-a-member, so no new app
- * token is made for one (an app token lasts an hour).
- */
 /** For the cloud, on a CLI's sign-in: with APPOS_MEMBERS_ONLY it lets only members through (workers/cloud/auth.ts MEMBERS_ONLY). */
 const membersOnly = (env: Env): Record<string, string> => (env.APPOS_MEMBERS_ONLY ? { [MEMBERS_ONLY]: env.STORE_EXTRA_MEMBERS ?? "" } : {});
 
@@ -515,42 +649,68 @@ async function mintFile(request: Request, env: Env): Promise<Response> {
   return env.CLOUD.fetch(new Request(new URL(`/api/cloud${url.pathname}`, url), { method: request.method }));
 }
 
+/**
+ * /api/cloud/cli/*: for a CLI signed in by device login (aui.json
+ * "deviceLogin": /api/auth/device/*). Never for a browser: any Origin, fetch
+ * metadata or cookie on the request refuses it, so a page can't turn the
+ * person's session into a CLI token or use one.
+ *
+ *   POST /api/cloud/cli/token { app | url }   the CLI's accounts access token
+ *     (a bearer) for an app token marked via: "cli"; the cloud verifies it.
+ *   /api/cloud/cli/relay[/<id>/pull|ack]       a personal host's side of the webhook relay (workers/cloud/relay.ts)
+ *   /api/cloud/cli/drive                       the person's file tree (workers/cloud/drive.ts), as /api/cloud/drive
+ *   GET /api/cloud/cli/path?p=<address>        the file a short address names, as /api/cloud/path
+ *   /api/cloud/cli/mint/*                       Mint (workers/cloud/mint.ts), as the person
+ *   /api/cloud/cli/app/<DID>/<rest>            the app's backend, as
+ *     /api/cloud/app/v1/<rest> with that app token as the bearer. So one URL
+ *     names a LiveWorker for a CLI: …/cli/app/<DID>/actor/<id>, and its routes
+ *     sit under it. The DID in the path only says which token to ask for;
+ *     the token decides which app is reached. Without a bearer: 401. The open
+ *     web reaches a file at its address instead (gitAddress).
+ *
+ * With APPOS_MEMBERS_ONLY the cloud answers a sign-in that isn't a member's with 403 not-a-member, so no new app
+ * token is made for one (an app token lasts an hour).
+ */
 async function cli(request: Request, env: Env): Promise<Response> {
   const noStore = { "Cache-Control": "no-store" };
   const url = new URL(request.url);
   const h = request.headers;
-  if (h.get("origin") !== null || h.get("sec-fetch-site") !== null || h.get("cookie") !== null) {
+  if (fromBrowser(request)) {
     return Response.json({ error: "browser", message: "This route is for CLIs signed in by device login." }, { status: 403, headers: noStore });
   }
   const auth = h.get("authorization");
-  const write = !["GET", "HEAD"].includes(request.method);
+  // A device login's token: `Bearer`, or `DPoP` with its proof (`dpop`) when the login is bound to a key, which the
+  // cloud holds it to (workers/cloud/auth.ts verifyRequest): both go on as they came.
+  const device = /^(Bearer|DPoP) /.test(auth ?? "");
+  const dpop = h.get("dpop");
+  const write = isWrite(request);
   const app = /^\/api\/cloud\/cli\/app\/([^/]+)\/(.+)$/.exec(url.pathname);
   if (app) {
     if (!env.CLOUD_APP) return Response.json({ error: "no-cloud" }, { status: 404 });
     if (!auth?.startsWith("Bearer ")) return Response.json({ error: "signed-out", message: "Send the app token as a bearer." }, { status: 401, headers: noStore });
     const target = new URL(`/v1/${app[2]}${url.search}`, "https://appos-cloud.internal");
-    return env.CLOUD_APP.fetch(new Request(target, { method: request.method, headers: new Headers(h), body: write ? request.body : undefined, redirect: "manual" }));
+    return toCloudApp(env.CLOUD_APP, new Request(target, { method: request.method, headers: new Headers(h), body: write ? request.body : undefined, redirect: "manual" }));
   }
   if (!env.CLOUD) return Response.json({ error: "no-cloud" }, { status: 404 });
   // The webhook relay's host side (workers/cloud/relay.ts), the person's file tree (workers/cloud/drive.ts), a file's address
-  // ("File paths") and their workspace (workers/cloud/workspace.ts): the owner's accounts token, as on the token route.
-  if (/^\/api\/cloud\/cli\/(relay|drive|path|workspace|mint)(\/|$)/.test(url.pathname)) {
-    if (!auth?.startsWith("Bearer ")) return Response.json({ error: "signed-out", message: "Send the device login's access token as a bearer." }, { status: 401, headers: noStore });
-    const headers = new Headers({ Authorization: auth, ...membersOnly(env) });
+  // ("File paths") and Mint: the owner's accounts token, as on the token route.
+  if (/^\/api\/cloud\/cli\/(relay|drive|path|mint)(\/|$)/.test(url.pathname)) {
+    if (!device) return Response.json({ error: "signed-out", message: "Send the device login's access token as a bearer." }, { status: 401, headers: noStore });
+    const headers = new Headers({ Authorization: auth!, ...membersOnly(env) });
+    if (dpop) headers.set("dpop", dpop);
     const type = h.get("content-type");
     if (type) headers.set("content-type", type);
     return env.CLOUD.fetch(new Request(url, { method: request.method, headers, body: write ? request.body : undefined }));
   }
   if (url.pathname !== "/api/cloud/cli/token") return Response.json({ error: "not-found" }, { status: 404, headers: noStore });
   if (request.method !== "POST") return Response.json({ error: "method" }, { status: 405, headers: noStore });
-  if (!auth?.startsWith("Bearer ")) {
+  if (!device) {
     return Response.json({ error: "signed-out", message: "Send the device login's access token as a bearer." }, { status: 401, headers: noStore });
   }
-  const headers = new Headers({ Authorization: auth, ...membersOnly(env) });
-  for (const name of ["content-type", "content-length"]) {
-    const v = h.get(name);
-    if (v) headers.set(name, v);
-  }
+  const headers = pickHeaders(request, ["content-type", "content-length"]);
+  headers.set("Authorization", auth!);
+  if (dpop) headers.set("dpop", dpop);
+  for (const [k, v] of Object.entries(membersOnly(env))) headers.set(k, v);
   return env.CLOUD.fetch(new Request(url, { method: "POST", headers, body: request.body }));
 }
 
@@ -577,50 +737,14 @@ function isPageLoad(request: Request): boolean {
  */
 async function address(request: Request, env: Env): Promise<Response> {
   if (!env.CLOUD_APP) return Response.json({ error: "no-cloud" }, { status: 404 });
-  const h = request.headers;
-  if (h.get("origin") !== null || h.get("sec-fetch-site") !== null || h.get("cookie") !== null) {
+  if (fromBrowser(request)) {
     return Response.json({ error: "browser", message: "Programs reach this address with a token; browsers open the file at it." }, { status: 403, headers: { "Cache-Control": "no-store" } });
   }
   const url = new URL(request.url);
   const headers = new Headers();
-  for (const [k, v] of h) if (!k.toLowerCase().startsWith("x-appos-")) headers.set(k, v);
-  const write = !["GET", "HEAD"].includes(request.method);
+  for (const [k, v] of request.headers) if (!k.toLowerCase().startsWith("x-appos-")) headers.set(k, v);
   const target = new URL(`/v1/at${url.pathname}${url.search}`, "https://appos-cloud.internal");
-  return env.CLOUD_APP.fetch(new Request(target, { method: request.method, headers, body: write ? request.body : undefined, redirect: "manual" }));
-}
-
-/**
- * /api/cloud/share/* (shared canvas frames, workers/cloud/share.ts): like cloud(),
- * plus WebSocket upgrades. Only this origin's page may connect, so another
- * site can't open the owner's socket with their cookies.
- */
-async function share(request: Request, env: Env, ctx: Ctx): Promise<Response> {
-  if (!env.CLOUD) return Response.json({ error: "no-cloud" }, { status: 404 });
-  const url = new URL(request.url);
-  if (request.headers.get("origin") !== url.origin) return Response.json({ error: "cross-origin" }, { status: 403 });
-  const { session, setCookies } = await sessionOf(request, env, ctx);
-  const no = env.APPOS_MEMBERS_ONLY ? refusal(request, session, env.STORE_EXTRA_MEMBERS, false) : null;
-  if (no) return withCookies(no, setCookies);
-  const headers = new Headers();
-  for (const name of ["content-type", "content-length", "upgrade", "connection", "sec-websocket-key", "sec-websocket-version", "sec-websocket-protocol", "sec-websocket-extensions"]) {
-    const v = request.headers.get(name);
-    if (v) headers.set(name, v);
-  }
-  if (session) headers.set("Authorization", `Bearer ${session.accessToken}`);
-  const write = !["GET", "HEAD"].includes(request.method);
-  const res = await env.CLOUD.fetch(new Request(url, { method: request.method, headers, body: write ? request.body : undefined }));
-  // A socket's handshake may have renewed the sign-in: its answer carries the new cookies too. Dropped, the browser
-  // would keep a refresh token accounts has already spent, and its next use (after accounts' 60-second grace) ends
-  // every appOS sign-in the person has, the CLI's and nomOS's included.
-  if (res.status === 101) return setCookies.length === 0 ? res : withSocketCookies(res, setCookies);
-  return withCookies(new Response(res.body, res), setCookies);
-}
-
-/** A WebSocket handshake's answer (101) with cookies added: the socket goes along, which `new Response(body, res)` would lose. */
-function withSocketCookies(res: Response, cookies: string[]): Response {
-  const headers = new Headers(res.headers);
-  for (const c of cookies) headers.append("Set-Cookie", c);
-  return new Response(null, { status: 101, headers, webSocket: res.webSocket });
+  return toCloudApp(env.CLOUD_APP, new Request(target, { method: request.method, headers, body: isWrite(request) ? request.body : undefined, redirect: "manual" }));
 }
 
 /**
@@ -636,16 +760,12 @@ async function files(request: Request, env: Env): Promise<Response> {
   const origin = request.headers.get("origin");
   const site = request.headers.get("sec-fetch-site");
   const upgrade = request.headers.get("upgrade")?.toLowerCase() === "websocket";
-  const write = !["GET", "HEAD"].includes(request.method);
+  const write = isWrite(request);
   if ((origin !== null && origin !== url.origin) || (site !== null && site !== "same-origin") || ((write || upgrade) && origin === null)) {
     return Response.json({ error: "cross-origin" }, { status: 403, headers: { "Cache-Control": "no-store" } });
   }
-  const headers = new Headers();
-  for (const name of ["content-type", "content-length", "x-appos-file-key", "upgrade", "connection", "sec-websocket-key", "sec-websocket-version", "sec-websocket-protocol", "sec-websocket-extensions"]) {
-    const v = request.headers.get(name);
-    if (v) headers.set(name, v);
-  }
-  headers.set("x-appos-client-ip", request.headers.get("cf-connecting-ip") ?? "unknown");
+  const headers = pickHeaders(request, ["content-type", "content-length", FILE_KEY_HEADER, ...SOCKET_HEADERS]);
+  headers.set(CLIENT_IP_HEADER, request.headers.get("cf-connecting-ip") ?? "unknown");
   return env.CLOUD.fetch(new Request(url, { method: request.method, headers, body: write ? request.body : undefined }));
 }
 
@@ -656,11 +776,7 @@ async function files(request: Request, env: Env): Promise<Response> {
 async function secrets(request: Request, env: Env): Promise<Response> {
   if (!env.CLOUD) return Response.json({ error: "no-cloud" }, { status: 404 });
   if (request.method !== "POST") return Response.json({ error: "method" }, { status: 405 });
-  const headers = new Headers();
-  for (const name of ["content-type", "content-length"]) {
-    const v = request.headers.get(name);
-    if (v) headers.set(name, v);
-  }
+  const headers = pickHeaders(request, ["content-type", "content-length"]);
   return env.CLOUD.fetch(new Request(request.url, { method: "POST", headers, body: request.body }));
 }
 
@@ -676,7 +792,7 @@ const RESOURCE_METADATA = "/.well-known/oauth-protected-resource/";
 
 /**
  * appOS as an OAuth server: its metadata, a resource's metadata (RFC 9728, the well-known path before an address),
- * and the token, registration and revocation endpoints. No session and no cookie ever go along: an agent's
+ * and the token, registration, revocation and device authorization endpoints. No session and no cookie ever go along: an agent's
  * credentials are its own (PKCE, its refresh token). Any origin may call them (CORS), as a public client's page would.
  */
 async function oauth(request: Request, env: Env): Promise<Response> {
@@ -687,44 +803,22 @@ async function oauth(request: Request, env: Env): Promise<Response> {
   const target = url.pathname.startsWith(RESOURCE_METADATA)
     ? `/api/cloud/oauth/resource?path=${encodeURIComponent(url.pathname.slice(RESOURCE_METADATA.length - 1))}`
     : OAUTH_PUBLIC[url.pathname]!;
-  const headers = new Headers();
-  for (const name of ["content-type", "content-length"]) {
-    const v = request.headers.get(name);
-    if (v) headers.set(name, v);
-  }
+  const headers = pickHeaders(request, ["content-type", "content-length"]);
   const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
-  headers.set("x-appos-client-ip", ip);
+  headers.set(CLIENT_IP_HEADER, ip);
   // The cloud serves registration, tokens and revocation only with this (workers/cloud/oauth-routes.ts OAUTH_FRONT).
   headers.set(OAUTH_FRONT, "1");
+  // Members only: an agent's refresh is asked again against today's list (workers/cloud/oauth-routes.ts membershipNow).
+  for (const [k, v] of Object.entries(membersOnly(env))) headers.set(k, v);
   // Registration takes no sign-in: counted here, per address (an IPv6 /64), before it reaches the cloud's one store.
   // So does a device authorization (RFC 8628), which keeps a code for its person to approve.
   if ((url.pathname === "/oauth/register" || url.pathname === "/oauth/device_authorization") && env.REGISTER_LIMIT && !(await env.REGISTER_LIMIT.limit({ key: ipKey(ip) })).success) {
     return Response.json({ error: "too_many_requests", error_description: "Too many requests from here; try again in a minute." }, { status: 429, headers: { ...cors, "Retry-After": "60", "Cache-Control": "no-store" } });
   }
-  const write = !["GET", "HEAD"].includes(request.method);
-  const res = await env.CLOUD.fetch(new Request(new URL(target, url.origin), { method: request.method, headers, body: write ? request.body : undefined }));
+  const res = await env.CLOUD.fetch(new Request(new URL(target, url.origin), { method: request.method, headers, body: isWrite(request) ? request.body : undefined }));
   const out = new Response(res.body, res);
   for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
   return out;
-}
-
-/**
- * This shell as an OAuth client of hosts (src/lib/live-workers/host-client.ts): its client metadata document,
- * whose URL is its client_id. Hosts fetch it to learn its name and where they may send the user back.
- */
-function clientMetadata(origin: string) {
-  return {
-    client_id: `${origin}/oauth-client.json`,
-    client_name: "appOS",
-    client_uri: origin,
-    logo_uri: `${origin}/icons/icon-192.png`,
-    redirect_uris: [`${origin}/accounts`],
-    grant_types: ["authorization_code"],
-    response_types: ["code"],
-    token_endpoint_auth_method: "none",
-    application_type: "web",
-    dpop_bound_access_tokens: true,
-  };
 }
 
 /**
@@ -747,17 +841,60 @@ export class StoreFiles extends WorkerEntrypoint<Env> {
   }
 }
 
+/** Whether the request carries the sign-in's access or refresh token cookie. */
+function hasTokenCookie(request: Request, n: TokenNames): boolean {
+  const header = request.headers.get("cookie") ?? "";
+  return header.split(";").some((p) => {
+    const name = p.slice(0, p.indexOf("=")).trim();
+    return name === n.accessToken || name === n.refreshToken;
+  });
+}
+
+/** A sign-in as DBAT needs it: its access token and its session id at accounts. */
+const dbatSession = (s: { accessToken: string; principal: { sessionId?: string | null } } | null) =>
+  s?.principal.sessionId ? { accessToken: s.accessToken, sid: s.principal.sessionId } : null;
+
+/** Members-only's extra members, for the cloud's own check of a sign-in; undefined when anyone may sign in. */
+const extraMembers = (env: Env) => (env.APPOS_MEMBERS_ONLY ? (env.STORE_EXTRA_MEMBERS ?? "") : undefined);
+
+/** DBAT's routes (dbat.ts), with this request's sign-in and the cloud's record. */
+function dbatDeps(request: Request, env: Env, ctx: Ctx, cloud: DbatCloud): DbatDeps {
+  return {
+    cloud,
+    sandboxes: sandboxesOf(env),
+    members: extraMembers(env),
+    session: async () => {
+      if (!signInReady(env)) return { session: null, setCookies: [] };
+      const { session, setCookies, refused, resolvedWithoutWebSession } = await sessionOf(request, env, ctx);
+      // Signed out is no refusal here: the sign-in page sends them to sign in.
+      const no = env.APPOS_MEMBERS_ONLY && session ? refusal(request, session, env.STORE_EXTRA_MEMBERS, isPageLoad(request)) : null;
+      // No session, yet sign-in cookies that accounts didn't refuse: it couldn't be renewed now, not signed out.
+      const unsure = signInUnsure({ session, refused, resolvedWithoutWebSession, hasTokenCookie: hasTokenCookie(request, names(request, env)) });
+      return { session: no ? null : dbatSession(session), setCookies, refusal: no, ...(unsure ? { unsure: true } : {}) };
+    },
+  };
+}
+
 export default {
   /** Every answer leaves here: whatever of the request's body nothing read is read first (workers/cloud/bodies.ts). */
   fetch: (request: Request, env: Env, ctx: Ctx): Promise<Response> => leaving(request, () => answer(request, env, ctx)),
 };
 
 async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
-  const { pathname } = new URL(request.url);
+  const requestUrl = new URL(request.url);
+  const { pathname } = requestUrl;
+  // DBAT (dbat.ts): the broker sets its own headers (any shell frames it; every other page of it, none).
+  if (isDbatPath(pathname)) {
+    const res = env.CLOUD ? await dbatRoute(request, dbatDeps(request, env, ctx, env.CLOUD)) : Response.json({ error: "no-cloud" }, { status: 404 });
+    const out = new Response(res!.body, res!);
+    out.headers.set("X-Content-Type-Options", "nosniff");
+    return out;
+  }
   let res: Response;
   // An answer app code wrote (a file's address, an app backend, a file, a hook, a CLI call), or the cloud's refusal of
   // one: never the shell's page. A browser that sends no Sec-Fetch-Site passes the routes' browser checks.
   let addressed = false;
+  let signInPage = false;
   const needsSignIn =
     pathname.startsWith("/api/auth/") ||
     // Bundles by hash are public (share links open apps for anyone).
@@ -767,17 +904,20 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     // The dashboard shows no sign-in (and apps no cloud) until then.
     res = Response.json({ error: "sign-in-not-configured" }, { status: 503 });
   } else if (pathname.startsWith("/api/cloud/app/")) {
-    // App code's answer: never a cookie at this origin (the cloud drops them too), a WebSocket's 101 included.
-    res = withoutCookies(await appBackend(request, env));
-    if (res.status === 101) return res;
+    // App code's answer: never a cookie at this origin (the cloud drops them too), a WebSocket's 101 included. An app's
+    // own call with its DBAT token (app-direct.ts): CORS for its origin, after the app's own headers were sorted.
+    if (request.method === "OPTIONS") res = appPreflight(request, sandboxesOf(env));
+    else {
+      const direct = directAppOrigin(request, sandboxesOf(env));
+      res = appAnswer(await appBackend(request, env, direct));
+      if (res.status === 101) return res;
+      if (direct) res = withAppCors(res, direct);
+    }
     addressed = true;
   } else if (pathname.startsWith("/api/auth/")) {
     res = (await authRoute(request, env, ctx)) ?? new Response("Not found\n", { status: 404 });
-  } else if (pathname === "/api/cloud/share" || pathname.startsWith("/api/cloud/share/")) {
-    res = await share(request, env, ctx);
-    if (res.status === 101) return res;
   } else if (pathname === "/api/cloud/cli" || pathname.startsWith("/api/cloud/cli/")) {
-    res = withoutCookies(await cli(request, env));
+    res = appAnswer(await cli(request, env));
     if (res.status === 101) return res;
     addressed = true;
   } else if (isHookPath(pathname)) {
@@ -788,7 +928,7 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   } else if (isStoreUploadPath(pathname)) {
     res = await storeUpload(request, env);
   } else if (isFilesPath(pathname)) {
-    res = await files(request, env);
+    res = appAnswer(await files(request, env));
     if (res.status === 101) return res;
     addressed = true;
   } else if (pathname.startsWith("/api/cloud/")) {
@@ -804,9 +944,18 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     res = iss
       ? Response.json({ resource: new URL(request.url).origin, authorization_servers: [new URL(iss).origin] }, { headers: { "Cache-Control": "public, max-age=300" } })
       : Response.json({ error: "sign-in-not-configured" }, { status: 503 });
+  } else if (request.method === "GET" && /^\/dbcr\/[^/]+\/(start|callback)$/.test(pathname)) {
+    // Host-owned sign-in (workers/cloud/oauth-signin.ts): the way to a provider's page for an app's file, and the way
+    // back with its code, which the cloud routes to the file's backend. With the session, as /api/cloud, and the flow
+    // cookie; its answers keep the cloud's own headers (a redirect, the flow cookie, a page's CSP, no referrer).
+    const flow = cookieOf(request.headers.get("cookie"), FLOW_COOKIE);
+    res = await cloud(new Request(new URL(`/api/cloud${pathname}${requestUrl.search}`, requestUrl), request), env, ctx, flow ? { [DBCR_FLOW_HEADER]: flow } : {});
+    signInPage = true;
   } else if (pathname === "/atproto-client.json") {
     // This shell as an atproto OAuth client: a person's server reads it when they connect their Atmosphere account.
     res = Response.json(atprotoClientMetadata(new URL(request.url).origin), { headers: { "Cache-Control": "public, max-age=300" } });
+  } else if (pathname === SIGN_IN_SCRIPT) {
+    res = new Response(SIGN_IN_JS, { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache" } });
   } else if (pathname === "/oauth-client.json") {
     res = Response.json(clientMetadata(new URL(request.url).origin), { headers: { "Cache-Control": "public, max-age=300" } });
   } else if (isStorePath(pathname)) {
@@ -817,7 +966,7 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     // Before files' addresses: "mint" is a reserved handle (src/lib/handles.ts), so no file is at these paths.
     res = await mintFile(request, env);
   } else if (parseGitAddress(pathname) || (parseResourcePath(pathname, "") && !isPageLoad(request))) {
-    res = withoutCookies(await address(request, env));
+    res = appAnswer(await address(request, env));
     if (res.status === 101) return res;
     addressed = true;
   } else if (pathname.startsWith("/__appos/")) {
@@ -827,18 +976,24 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     });
   } else {
     res = await shellFile(request, env, ctx);
+    // A chunk this deploy doesn't have, which the assets' page fallback answers with the page's HTML: a 404, never
+    // kept, so no browser stores the page as the chunk (src/lib/stale-chunks.ts).
+    if (pathname.startsWith("/assets/") && (res.headers.get("Content-Type") ?? "").startsWith("text/html")) {
+      res = new Response("Not found\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
+    }
   }
   const out = new Response(res.body, res);
   const h = out.headers;
   h.set("X-Content-Type-Options", "nosniff");
-  h.set("Referrer-Policy", "strict-origin-when-cross-origin");
   h.set("X-Frame-Options", "DENY");
+  if (signInPage) return out;
+  h.set("Referrer-Policy", "strict-origin-when-cross-origin");
   if (addressed) {
     // Served at appOS's own origin but written by an app: nothing in it runs, whatever its type says (the cloud sets
     // the same on an agent's answers; the shell's page CSP would let scripts from 'self' run).
     h.set("Content-Security-Policy", "sandbox; default-src 'none'");
   } else if ((h.get("Content-Type") ?? "").startsWith("text/html")) {
-    h.set("Content-Security-Policy", csp(APPS_SRC, issuerOf(env)));
+    h.set("Content-Security-Policy", csp(APPS_SRC, issuerOf(env), `${requestUrl.origin}/dbat/frame`));
     // No other site's window keeps a handle on the shell's; the popups it opens itself (a connection's sign-in) keep theirs.
     h.set("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
     h.set("Cache-Control", "no-cache");
@@ -855,19 +1010,17 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     h.set("Vary", "Cookie");
     // Members' files: no other site reads them (the cloud opens bundles to every origin).
     for (const name of ["Access-Control-Allow-Origin", "Access-Control-Expose-Headers"]) h.delete(name);
-    if (pathname.endsWith(".swbn") && res.ok) h.set("Content-Type", "application/webbundle");
   } else if (pathname.startsWith("/apps/")) {
     // Published apps' feeds, builds and DID documents (appFile). Signed
     // files, so any dashboard may fetch them; always revalidated, so an
     // upload is the release.
     h.set("Cache-Control", "no-cache");
     h.set("Access-Control-Allow-Origin", "*");
-    if (pathname.endsWith(".swbn")) h.set("Content-Type", "application/webbundle");
   } else if (pathname.startsWith("/assets/") && res.ok) {
     h.set("Cache-Control", "public, max-age=31536000, immutable");
   }
   // A publisher's CLI (any script under /apps/) is a file to download and run on Node, never one this origin runs: its
-  // script-src 'self' would take it.
-  if (/^\/apps\/.*\.[cm]?js$/.test(normalize(pathname))) h.set("Content-Type", "text/plain; charset=utf-8");
+  // script-src 'self' would take it. The shell's own page, for an open app whose page path ends in .js, stays HTML.
+  if (/^\/apps\/.*\.[cm]?js$/.test(normalize(pathname)) && !(h.get("Content-Type") ?? "").startsWith("text/html")) h.set("Content-Type", "text/plain; charset=utf-8");
   return out;
 }

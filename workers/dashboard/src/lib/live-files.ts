@@ -1,4 +1,4 @@
-// Live files: the user's files on this device (decision 19). A live file is one
+// Live files: the user's files on this device. A live file is one
 // instance of an app: a file on this device, or a LiveWorker on one of the
 // user's hosts that this device has opened. It references the app's code
 // (the signed bundle in `apps`). Home lists every file (src/lib/files.ts):
@@ -48,7 +48,7 @@ const liveFilesMemo = tabMemo("live-files", async () => (await req((await store(
 const invalidateLiveFilesCache = liveFilesMemo.invalidate;
 
 /** After live files or Home change: every shell tab's list reads afresh and onLiveFilesChanged runs. */
-export const notifyLiveFilesChanged = liveFilesMemo.notify;
+const notifyLiveFilesChanged = liveFilesMemo.notify;
 
 /** Calls `fn` whenever live files or Home change, in any shell tab. */
 export const onLiveFilesChanged = liveFilesMemo.onChange;
@@ -70,7 +70,7 @@ export async function liveFilesOf(appId: string): Promise<LiveFile[]> {
   return sortRecent((await listLiveFiles()).filter((g) => g.app === appId));
 }
 
-export function sortRecent(liveFiles: LiveFile[]): LiveFile[] {
+function sortRecent(liveFiles: LiveFile[]): LiveFile[] {
   return [...liveFiles].sort((a, b) => (b.openedAt ?? b.createdAt) - (a.openedAt ?? a.createdAt));
 }
 
@@ -118,7 +118,7 @@ export async function findOrCreateLiveFile(
     kind,
     ...(kind === "cloud" ? (opts.actors ? { actors: [...opts.actors] } : { actor: opts.actor }) : opts.link ? { link: opts.link } : {}),
     ...(kind === "local" && opts.live ? { live: { id: opts.live.id, key: opts.live.key } } : {}),
-    ...(opts.title ? { title: opts.title } : !first && opts.from === "new" ? { title: `${app.name} ${existing.length + 1}` } : {}),
+    ...(opts.title ? { title: opts.title } : !first && opts.from === "new" ? { title: nextName(app.name, existing) } : {}),
     from: opts.from,
     ...(first ? { primary: true } : {}),
     createdAt: Date.now(),
@@ -129,6 +129,14 @@ export async function findOrCreateLiveFile(
   if (liveFile.actor) await unhide(liveFile.actor);
   notifyLiveFilesChanged();
   return liveFile;
+}
+
+/** New's name for an app's next file: "<app> <n>", the first n from its count up that none of its files has. */
+function nextName(name: string, files: LiveFile[]): string {
+  const taken = new Set(files.map((g) => (g.title || name).toLowerCase()));
+  let n = files.length + 1;
+  while (taken.has(`${name} ${n}`.toLowerCase())) n++;
+  return `${name} ${n}`;
 }
 
 /** The app's live file for a LiveWorker, if this device has one. */
@@ -142,6 +150,20 @@ export async function updateLiveFile(id: string, patch: Partial<Pick<LiveFile, "
   await putLiveFile({ ...g, ...patch });
   // Home sorts by when a file was opened.
   notifyLiveFilesChanged();
+}
+
+/**
+ * A file on this device moved to a host (files.ts moveToHost): from now on it is LiveWorker `actor`, under the same
+ * id, so its app finds what its frame kept for it and moves that in. Answers the file as it is now.
+ */
+export async function moveLiveFileTo(id: string, actor: string): Promise<LiveFile | undefined> {
+  const g = await getLiveFile(id);
+  if (!g || g.kind !== "local" || g.live || g.actors) return g;
+  const { link: _link, ...rest } = g;
+  const moved: LiveFile = { ...rest, kind: "cloud", actor };
+  await putLiveFile(moved);
+  notifyLiveFilesChanged();
+  return moved;
 }
 
 /** A new file on this device. New (on Home, or appos.newLiveFile()) makes a LiveWorker instead when the app has them (src/lib/files.ts). */
@@ -160,11 +182,13 @@ export type Eraser = (app: AppSummary) => Promise<void>;
  * keeps the file and throws, so no one is told data went that didn't; otherwise
  * the app is told at its next launch (appos.onLiveFileRemoved), since live files
  * share the origin. A cloud live file leaves this device; the LiveWorker stays on
- * its host.
+ * its host. `created`: the createdAt of the file the person was asked about; a new file that took its id since (an
+ * app's first file takes the app's id) is not it, and stays.
  */
-export async function deleteLiveFile(id: string, erase: Eraser): Promise<void> {
+export async function deleteLiveFile(id: string, erase: Eraser, created?: number): Promise<void> {
   const g = await getLiveFile(id);
   if (!g) return;
+  if (created !== undefined && g.createdAt !== created) throw new Error("That file is gone, and a new one has its place. Nothing was deleted.");
   const rest = (await listLiveFiles()).filter((o) => o.app === g.app && o.id !== g.id);
   const app = (await listApps()).find((a) => a.id === g.app);
   const last = g.kind === "local" && app && !rest.some((o) => o.kind === "local");
@@ -193,14 +217,40 @@ export async function separateWorkspace(id: string, erase: Eraser): Promise<stri
   return ws.actors;
 }
 
-/** Removes an app (Apps → Remove): its files on this device, their data and its code. LiveWorkers stay on their hosts. */
-export async function removeAppWithFiles(appId: string, erase: Eraser): Promise<void> {
+/**
+ * The one confirm before removeAppWithFiles (Home's Remove, an app that can no longer open): its data on this device
+ * always goes, with any files here; files on hosts stay.
+ */
+export async function removeAppConfirm(app: { id: string; name: string }): Promise<{ title: string; text: string; action: string; local: string[] }> {
+  const files = await liveFilesOf(app.id);
+  const local = localIds(files);
+  const here = local.length;
+  const text = [
+    here === 0 ? "Its data on this device is deleted." : here === 1 ? "Its file on this device and its data are deleted." : `Its ${here} files on this device and its data are deleted.`,
+    files.length > here ? "Its files on your hosts stay there." : "",
+  ];
+  return { title: `Remove ${app.name}?`, text: text.filter(Boolean).join(" "), action: "Remove", local };
+}
+
+const localIds = (files: LiveFile[]) => files.filter((f) => f.kind === "local").map((f) => f.id).sort();
+
+/**
+ * Removes an app (Apps → Remove): its files on this device, their data and its code. LiveWorkers stay on their hosts.
+ * `confirmed`: the files on this device the confirm counted (removeAppConfirm's `local`); when they changed since (a
+ * file made in another window), nothing is removed, so the person is asked again.
+ */
+export async function removeAppWithFiles(appId: string, erase: Eraser, confirmed?: string[]): Promise<void> {
   const app = (await listApps()).find((a) => a.id === appId);
+  if (confirmed && localIds(await liveFilesOf(appId)).join("\n") !== [...confirmed].sort().join("\n")) {
+    throw Object.assign(new Error(`${app?.name ?? "The app"}'s files on this device changed since you were asked. Nothing was removed; remove it again to see what goes.`), { code: "files-changed" });
+  }
   // Its data first, once: if that fails, nothing is gone. Then its files' rows, and the note of removed files that
   // only the app itself would have read.
   if (app) {
     await erase(app).catch((e: unknown) => {
-      throw new Error(`Couldn't delete ${app.name}'s data on this device, so it wasn't removed: ${e instanceof Error ? e.message : String(e)}`);
+      // The erase's code goes with it (sandbox.ts eraseOrigin): a timeout or the sandbox's refusal.
+      const code = (e as { code?: unknown } | null)?.code;
+      throw Object.assign(new Error(`Couldn't delete ${app.name}'s data on this device, so it wasn't removed: ${e instanceof Error ? e.message : String(e)}`, { cause: e }), { code: typeof code === "string" ? code : "erase" });
     });
   }
   const ids = (await liveFilesOf(appId)).map((g) => g.id);
@@ -237,14 +287,35 @@ export async function deleteLiveWorkerLiveFiles(liveWorker: string, erase: Erase
   notifyLiveFilesChanged();
 }
 
+/** At most this many removed files wait for an app (the oldest go first): a launch hands them all over. */
+const REMOVED_MAX = 5000;
+
 async function noteRemoved(appId: string, liveFileId: string) {
   const s = await store("readwrite", META);
   const list = ((await req(s.get(REMOVED_PREFIX + appId))) as string[] | undefined) ?? [];
-  await req(s.put([...new Set([...list, liveFileId])].slice(-200), REMOVED_PREFIX + appId));
+  await req(s.put([...new Set([...list, liveFileId])].slice(-REMOVED_MAX), REMOVED_PREFIX + appId));
 }
 
-/** Live files of this app deleted since it last ran; cleared once the app has them. */
+/** Live files of this app deleted since it last ran, without clearing them (used by `<head>` `appos:hello` preflight). */
+export async function peekRemoved(appId: string): Promise<string[]> {
+  const s = await store("readonly", META);
+  return ((await req(s.get(REMOVED_PREFIX + appId))) as string[] | undefined) ?? [];
+}
+
+/** Forgets removed files the app says it deleted the data of (appos:removed-done, from an SDK that says so). */
+export async function ackRemoved(appId: string, ids: readonly string[]): Promise<void> {
+  const done = new Set(ids);
+  const s = await store("readwrite", META);
+  const list = ((await req(s.get(REMOVED_PREFIX + appId))) as string[] | undefined) ?? [];
+  const left = list.filter((id) => !done.has(id));
+  if (left.length === list.length) return;
+  if (left.length) await req(s.put(left, REMOVED_PREFIX + appId));
+  else await req(s.delete(REMOVED_PREFIX + appId));
+}
+
+/** Live files of this app deleted since it last ran; cleared once the app has them (an older SDK, which says nothing back). */
 export async function takeRemoved(appId: string): Promise<string[]> {
+  if (!(await peekRemoved(appId)).length) return [];
   const s = await store("readwrite", META);
   const list = ((await req(s.get(REMOVED_PREFIX + appId))) as string[] | undefined) ?? [];
   if (list.length) await req(s.delete(REMOVED_PREFIX + appId));

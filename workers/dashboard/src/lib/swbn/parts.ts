@@ -4,15 +4,30 @@
 import { HEAD_READ, MAX_HEAD } from "./range.ts";
 
 /** One request to the store's parts route, with this query: answers its JSON, or throws an error with the answer's `code`. */
-export type PartsSend = (method: "POST" | "PUT", query: string, body: Uint8Array | string) => Promise<any>;
+type PartsSend = (method: "POST" | "PUT", query: string, body: Uint8Array | string) => Promise<any>;
 
 /**
- * What the publisher signs to upload into the App Store, where no sign-in stands behind it: the app, the bundle's size
- * and the time (ms), with a key the DID lists. Sent as `at` and `sig` (base64url) with a bundle sent whole, and with
- * the first bytes and the end of one sent in parts; the store takes one made within PROOF_MS.
+ * What the publisher signs to upload into the App Store, where no sign-in stands behind it: the app, the bundle's size,
+ * its hash (the .wbn hash its signed list names, hex: what the store answers as `hash`) and the time (ms), with a key
+ * the DID lists. Sent as `at` and `sig` (base64url) with a bundle sent whole, and with the first bytes and the end of
+ * one sent in parts; the store takes one made within PROOF_MS, for that bundle only.
  */
-export const partsProof = (did: string, size: number, at: number) => `appos-parts:${did}:${size}:${at}`;
+export const partsProof = (did: string, size: number, hash: string, at: number) => `appos-parts:${did}:${size}:${hash}:${at}`;
 export const PROOF_MS = 5 * 60_000;
+
+/**
+ * Deprecated: the proof before it named the bundle's hash (any bundle of that size, for PROOF_MS). The store takes it
+ * until PARTS_PROOF_V1_UNTIL, a release's time for senders to update, and refuses it after; the release after that
+ * date removes it and partsProofs' fallback.
+ */
+export const partsProofV1 = (did: string, size: number, at: number) => `appos-parts:${did}:${size}:${at}`;
+export const PARTS_PROOF_V1_UNTIL = Date.UTC(2027, 0, 1);
+
+/** The texts the store takes a proof over, the current first. */
+export const partsProofs = (did: string, size: number, hash: string, at: number, now = Date.now()): string[] => [
+  partsProof(did, size, hash, at),
+  ...(now < PARTS_PROOF_V1_UNTIL ? [partsProofV1(did, size, at)] : []),
+];
 
 /** What the publisher signs to take its app out of the App Store (AppStore.remove), with the time (ms). */
 export const removalProof = (did: string, at: number) => `appos-remove:${did}:${at}`;

@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/text.ts at 67686c274f99a336fc61e2ccf7203eded88e58e4: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/text.ts at 69acaad0e8585a29173394fb6de4ea4663cbdc20: change it there, then pnpm -C packages/appos-cli sync:board.
 /** How the CLI prints a board: one line per task, a task with its steps, an event as one short sentence. */
 // ".ts", as in every file here but the tests (node-loads.test.ts): the board app loads this file as it is under Node
 // too (apps/board/src/actor/cli.ts, `board dev-server`); tsc writes ".js" (tsconfig rewriteRelativeImportExtensions).
@@ -74,10 +74,10 @@ export const projectPath = (doc: Pick<DocumentResponse, "projects">, id: string)
   for (let at = doc.projects.find((p) => p.id === id); at && names.length < 20; at = at.parent ? doc.projects.find((p) => p.id === at!.parent) : undefined) names.unshift(at.name);
   return names.join("/") || id;
 };
-export const phaseName = (phase: string) => PHASE_NAMES[phase] ?? phase;
+const phaseName = (phase: string) => PHASE_NAMES[phase] ?? phase;
 
 /** An ending's name as people read it: the wire value `dropped` is the page's Cancelled. */
-export const endingName = (kind: string) => (kind === "dropped" ? "cancelled" : kind);
+const endingName = (kind: string) => (kind === "dropped" ? "cancelled" : kind);
 
 /** The wire value for a --kind the caller typed: `cancelled` is sent as `dropped`. */
 export const endingKind = (kind: string) => (kind === "cancelled" ? "dropped" : kind);
@@ -242,7 +242,7 @@ const MARK: Record<string, string> = { open: "[ ]", doing: "[~]", outcome: "[!]"
 /** The kind's short name: `bosun.idle` → idle. */
 const kindName = (kind: string) => kind.replace(/^bosun\./, "").replace(/_/g, " ");
 /** One condition as `board bosun` and `board show` print it: its kind, the reason, since when, and its incident if alerted. `tz`: the zone its times are in (when.ts). */
-export function bosunLine(c: BosunCondition, tz?: string): string {
+function bosunLine(c: BosunCondition, tz?: string): string {
   const i = c.incident;
   const incident = i ? `  ${i.id}, ${i.pings} alert${i.pings === 1 ? "" : "s"}${i.lastAlertAt ? `, last ${when(i.lastAlertAt, tz)}` : ""}` : "  not alerted yet";
   return `${kindName(c.kind)}: ${clip(c.reason, 240)}  (since ${when(c.since, tz)})${incident}`;
@@ -379,13 +379,10 @@ export type Brief = {
 export const repeated = (b: Brief, at: string): Brief => ({ ...b, repeat: at, text: `Delivered on this machine before (first at ${when(at)}): if it was acted on then, don't act on it again. ${b.text}` });
 
 /** How much of the message a reply answers is quoted with it. */
-export const QUOTE_TEXT = 160;
+const QUOTE_TEXT = 160;
 
 /** The start of a message's text on one line, for a quote. */
-export const quoteOf = (text: string): string => {
-  const line = text.replace(/\s+/g, " ").trim();
-  return line.length > QUOTE_TEXT ? `${line.slice(0, QUOTE_TEXT - 1)}…` : line;
-};
+const quoteOf = (text: string): string => clip(text, QUOTE_TEXT);
 
 /**
  * The check of a person's words (AUI-465, the CLI's trust.ts, which this file doesn't load: the board reads it too):
@@ -422,10 +419,10 @@ export type MessageContext = {
 };
 
 /** A quoted step, as a message's line names it: its number on the task when known, and what it asked. */
-export const quotedStepText = (step: { id: string; title: string }, n?: number): string => `(about step ${n ?? step.id}: "${quoteOf(step.title)}")`;
+const quotedStepText = (step: { id: string; title: string }, n?: number): string => `(about step ${n ?? step.id}: "${quoteOf(step.title)}")`;
 
 /** What a message's mode asks of the agent, where an agent reads the message (Auto, no mode: nothing). */
-export const MODE_ASKS: Record<MessageMode, string> = {
+const MODE_ASKS: Record<MessageMode, string> = {
   listen: "(Listen mode: just listen; no suggestions, build nothing)",
   suggest: "(Suggest mode: offer ideas; build nothing)",
   build: "(Build mode: go build it)",
@@ -468,7 +465,7 @@ function messageBrief(base: Omit<Brief, "text">, data: Record<string, any>, name
   // An open question of the owner's: their words may answer it (record that) or ask about it (reply).
   const answers = m.step && n !== undefined && context.step?.open && context.step.type === "user.ask" && !data.teammate;
   const files = (m.attachments ?? []).map((a) => ({ id: a.id, name: a.name, type: a.type, size: a.size }));
-  const fileText = files.length ? `\n${files.map((f) => `[file ${f.id}: ${f.name}, ${f.type}, ${f.size} bytes]`).join("\n")}` : "";
+  const fileText = files.length ? `\n${files.map(fileLine).join("\n")}` : "";
   // The mode its author picked next to Send: how they asked to be answered, first of all.
   const ask = modeAsk(m.mode);
   const text = `${ask ? `${ask} ` : ""}${answering}${about}${spoken}${fileText}`;
@@ -685,9 +682,10 @@ function briefOf(event: BoardEvent, board: string, names: Names, context?: Messa
       return { ...base, text: clip(`The PR on ${key} changed: ${(data.fields ?? []).join(", ")}.`, 200), next: `board show ${key}` };
     case "date.moved": {
       // A wait that moved with its named date (dates.move): the agent checks it still holds.
-      const day = (t: unknown) => (typeof t === "string" && !Number.isNaN(Date.parse(t)) ? new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "?");
+      // The date's days as its owner named them (day, was); an event from before they came: its time's.
+      const day = (named: unknown, t: unknown) => (typeof named === "string" ? named : typeof t === "string" ? t.slice(0, 10) : "?");
       const name = `'${clip(String(data.date ?? ""), 60)}'`;
-      const moved = data.until === null ? `${name} is gone: ${key}'s wait stays until ${day(data.from)} as a plain date` : `${key}'s wait moved with ${name} to ${day(data.until)} (was ${day(data.from)})`;
+      const moved = data.until === null ? `${name} is gone: ${key}'s wait stays until ${day(data.was, data.from)} as a plain date` : `${key}'s wait moved with ${name} to ${day(data.day, data.until)} (was ${day(data.was, data.from)})`;
       return { ...base, text: clip(`${moved}. Is it still right? Keep it, or change it.`, 300), next: `board show ${key}` };
     }
     default:
@@ -699,9 +697,9 @@ function briefOf(event: BoardEvent, board: string, names: Names, context?: Messa
 /** A message's file as `board thread` and `board session` print it: its id (for `board attachment get`), name, type and size. */
 export const fileLine = (a: { id: string; name: string; type: string; size: number }) => `[file ${a.id}: ${a.name}, ${a.type}, ${a.size} bytes]`;
 
-/** A conversation as `board thread` prints it: each message with its id, who wrote it, when, its whole text and its files (their ids are for `board attachment get`). */
 /**
- * `checks`: each message's check by its place (AUI-465, the CLI's `board thread`): an unverified one of the owner's says
+ * A conversation as `board thread` prints it: each message with its id, who wrote it, when, its whole text and its
+ * files (their ids are for `board attachment get`). `checks`: each message's check by its place (AUI-465, the CLI's `board thread`): an unverified one of the owner's says
  * so on its line. The board's own copy of this command has none to give: what it prints is the board's word.
  */
 export function threadText(key: string, messages: Message[], doc: Pick<DocumentResponse, "members" | "agents" | "viewer">, stepNumber?: (id: string) => number | undefined, checks?: ReadonlyArray<Check | undefined>, tz?: string): string {

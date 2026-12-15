@@ -72,36 +72,20 @@ export type Place = (() => void) & { renew(ms?: number): void };
 const POLL_MS = 25;
 /** A waiter not seen looking again for this long has stopped (a request's CPU can hold every other off for 5 s). */
 const STALE_MS = 15_000;
-
-/** The clock and the wait the gate uses: the runtime's, or a test's. */
-export interface Clock {
-  now(): number;
-  sleep(ms: number): Promise<void>;
-}
-const runtime: Clock = { now: () => Date.now(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)) };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 interface Lease {
   user: string;
   until: number;
 }
 
-export class Gate {
+class Gate {
   #hold?: Lease;
   /** Who's waiting, first come first, and when each last looked. */
   #queue: { user: string; seen: number }[] = [];
 
-  constructor(
-    private limits: typeof HEAVY,
-    private clock: Clock = runtime,
-  ) {}
-
-  /** Whether a turn is held now (a lease run out isn't). */
-  get busy(): boolean {
-    return this.#held() !== undefined;
-  }
-
   #held(): Lease | undefined {
-    if (this.#hold && this.clock.now() > this.#hold.until) this.#hold = undefined;
+    if (this.#hold && Date.now() > this.#hold.until) this.#hold = undefined;
     return this.#hold;
   }
 
@@ -115,15 +99,15 @@ export class Gate {
    * if it doesn't come within `waitMs`, or `queue` others wait already, or `queuePerUser` of `user`'s requests do.
    */
   async enter(user: string): Promise<(() => void) | undefined> {
-    this.#prune(this.clock.now());
+    this.#prune(Date.now());
     if (!this.#held() && !this.#queue.length) return this.#take(user);
-    if (this.#queue.length >= this.limits.queue || this.#queue.filter((w) => w.user === user).length >= this.limits.queuePerUser) return undefined;
-    const me = { user, seen: this.clock.now() };
+    if (this.#queue.length >= HEAVY.queue || this.#queue.filter((w) => w.user === user).length >= HEAVY.queuePerUser) return undefined;
+    const me = { user, seen: Date.now() };
     this.#queue.push(me);
-    const until = me.seen + this.limits.waitMs;
+    const until = me.seen + HEAVY.waitMs;
     for (;;) {
-      await this.clock.sleep(POLL_MS);
-      const now = (me.seen = this.clock.now());
+      await sleep(POLL_MS);
+      const now = (me.seen = Date.now());
       this.#prune(now);
       if (this.#queue[0] === me && !this.#held()) {
         this.#queue.shift();
@@ -138,7 +122,7 @@ export class Gate {
   }
 
   #take(user: string): () => void {
-    const hold = { user, until: this.clock.now() + this.limits.leaseMs };
+    const hold = { user, until: Date.now() + HEAVY.leaseMs };
     this.#hold = hold;
     return () => {
       if (this.#hold === hold) this.#hold = undefined;
@@ -151,24 +135,15 @@ export class Gate {
  * can't have one yet waits up to `waitMs` (at most `waitingPerUser` of one person's requests at a time); a place
  * goes to whoever may have it first, so one person's waiting requests never hold up another's.
  */
-export class Slots {
+class Slots {
   #held = new Set<Lease>();
   /** Who's waiting, and when each last looked (one that stopped is no longer counted). */
   #waiting = new Set<{ user: string; seen: number }>();
 
-  constructor(
-    private limits: () => { most: number; perUser: number; leaseMs: number; waitMs: number; waitingPerUser: number },
-    private clock: Clock = runtime,
-  ) {}
-
-  /** How many are held now. */
-  get size(): number {
-    this.#prune();
-    return this.#held.size;
-  }
+  constructor(private limits: { most: number; perUser: number; leaseMs: number; waitMs: number; waitingPerUser: number }) {}
 
   #prune() {
-    const now = this.clock.now();
+    const now = Date.now();
     for (const l of this.#held) if (now > l.until) this.#held.delete(l);
     for (const w of this.#waiting) if (now - w.seen > STALE_MS) this.#waiting.delete(w);
   }
@@ -176,11 +151,11 @@ export class Slots {
   /** A place for `user` now, if one may be had. */
   #grab(user: string): Place | undefined {
     this.#prune();
-    const { most, perUser, leaseMs } = this.limits();
+    const { most, perUser, leaseMs } = this.limits;
     if (this.#held.size >= most || [...this.#held].filter((l) => l.user === user).length >= perUser) return undefined;
-    const lease = { user, until: this.clock.now() + leaseMs };
+    const lease = { user, until: Date.now() + leaseMs };
     this.#held.add(lease);
-    return Object.assign(() => void this.#held.delete(lease), { renew: (ms = this.limits().leaseMs) => void (lease.until = this.clock.now() + ms) });
+    return Object.assign(() => void this.#held.delete(lease), { renew: (ms = leaseMs) => void (lease.until = Date.now() + ms) });
   }
 
   /** A place for `user` now, without waiting for one; undefined if there's none. */
@@ -192,14 +167,14 @@ export class Slots {
   async take(user: string): Promise<Place | undefined> {
     const now = this.#grab(user);
     if (now) return now;
-    const { waitMs, waitingPerUser } = this.limits();
+    const { waitMs, waitingPerUser } = this.limits;
     if ([...this.#waiting].filter((w) => w.user === user).length >= waitingPerUser) return undefined;
-    const me = { user, seen: this.clock.now() };
+    const me = { user, seen: Date.now() };
     this.#waiting.add(me);
     try {
-      for (const until = me.seen + waitMs; (me.seen = this.clock.now()) < until; ) {
-        await this.clock.sleep(POLL_MS);
-        me.seen = this.clock.now();
+      for (const until = me.seen + waitMs; (me.seen = Date.now()) < until; ) {
+        await sleep(POLL_MS);
+        me.seen = Date.now();
         const got = this.#grab(user);
         if (got) return got;
       }
@@ -211,7 +186,7 @@ export class Slots {
 }
 
 /** The isolate's gate for heavy work. */
-export const heavy = new Gate(HEAVY);
+export const heavy = new Gate();
 
 /**
  * The isolate's places for pushes in hand. Each lasts as long as what's left of its push may: as each part of its body
@@ -220,38 +195,38 @@ export const heavy = new Gate(HEAVY);
  * HEAVY.idleMs + waitMs + leaseMs (70 s) of its last byte, sooner as it falls behind HEAVY.minRate, where it was held
  * HEAVY.bodyMs + waitMs + leaseMs (21 minutes) from when it was taken; and never later than that.
  */
-export const pushes = new Slots(() => ({
+export const pushes = new Slots({
   most: HEAVY.pushes,
   perUser: HEAVY.pushesPerUser,
   leaseMs: HEAVY.idleMs + HEAVY.waitMs + HEAVY.leaseMs,
   waitMs: HEAVY.waitMs,
   waitingPerUser: HEAVY.queuePerUser,
-}));
+});
 
 /**
  * The isolate's places for answers being sent as they're made (a clone's pack): each holds what was planned for it
  * (some 30 bytes an object, fetch.ts) and a few parts, and its lease is renewed each time its client reads, so long as
  * it's read at HEAVY.minRate and within HEAVY.streamMs (index.ts, sentAsMade).
  */
-export const sending = new Slots(() => ({
+export const sending = new Slots({
   most: HEAVY.streams,
   perUser: HEAVY.streamsPerUser,
   leaseMs: HEAVY.streamIdleMs,
   waitMs: HEAVY.waitMs,
   waitingPerUser: HEAVY.queuePerUser,
-}));
+});
 
 /**
  * The isolate's places for fetches' negotiations past HEAVY.negotiationSmall bytes, taken as the body passes it (never
  * waited for), and held until the answer is planned: so they hold at most a few times 8 MB at once.
  */
-export const negotiations = new Slots(() => ({
+export const negotiations = new Slots({
   most: HEAVY.negotiations,
   perUser: HEAVY.negotiationsPerUser,
   leaseMs: HEAVY.negotiationMs + 2 * HEAVY.waitMs + HEAVY.leaseMs,
   waitMs: 0,
   waitingPerUser: 0,
-}));
+});
 
 /** What a request that didn't get its turn is told. */
 export const BUSY = "CodeStorage is busy with another push or clone here: try again in a moment.";

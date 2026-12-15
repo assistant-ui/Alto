@@ -2,15 +2,12 @@
   "name": "mint-backend",
   "private": true,
   "version": "0.0.0",
-  "description": "Mint's LiveWorker (src/), which aui-build builds and apps/static-app.vite.ts bundles into the app's backend.js.",
+  "description": "Mint's LiveWorker (src/), which apps/static-app.vite.ts bundles into the app's backend.js.",
   "type": "module",
   "peerDependencies": {
     "@cloudflare/workers-types": ">=4"
   },
   "peerDependenciesMeta": {
     "@cloudflare/workers-types": { "optional": true }
-  },
-  "devDependencies": {
-    "@assistant-ui/x-buildutils": "0.0.33"
   }
 }

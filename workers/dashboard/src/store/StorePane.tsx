@@ -4,13 +4,13 @@ import { AppIcon } from "../components/AppIcon";
 import { listApps, onAppsChanged, type AppSummary } from "../lib/apps";
 import { loadCatalog, storeApp, type CatalogApp } from "../lib/catalog";
 import { openApp } from "../lib/files";
+import { loadingSeed } from "../lib/hosted";
 import { getSalt } from "../lib/origins";
 import { prioritizeApp } from "../lib/pwa";
 import { markOpenStart } from "../lib/sandbox";
 import { startStoreBoot } from "../lib/store-boot";
 import { setTabInfo } from "../lib/tabs";
-import { drawNextWindow } from "../canvas/Launcher";
-import { isStartId } from "../terminal/bridge";
+import { BUILTIN_APPS, isStartId } from "../lib/tab-ids";
 import "./store.css";
 
 
@@ -28,7 +28,7 @@ function omit<T>(o: Record<string, T>, key: string): Record<string, T> {
  * (catalog.ts storeApp). Its sandbox keeps what it checked, so it opens
  * offline from then on. An app already here opens as Apps opens it.
  */
-export function StorePane({ id, active, windowed, side }: { id: string; active: boolean; windowed?: boolean; side?: boolean }) {
+export function StorePane({ id, active, side }: { id: string; active: boolean; side?: boolean }) {
   const [catalog, setCatalog] = useState<CatalogApp[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [apps, setApps] = useState<AppSummary[]>([]);
@@ -38,11 +38,7 @@ export function StorePane({ id, active, windowed, side }: { id: string; active: 
 
   useEffect(() => {
     setTabInfo(id, {
-      name: "App Store",
-      icon: "/icons/store.svg",
-      appKey: "store",
-      origin: location.origin,
-      publisher: "appOS",
+      ...BUILTIN_APPS.store,
       title: "App Store\nApps for appOS",
     });
   }, [id]);
@@ -73,23 +69,25 @@ export function StorePane({ id, active, windowed, side }: { id: string; active: 
 
   async function open(c: CatalogApp, here: AppSummary | undefined) {
     const started = performance.now();
-    if (!here) prioritizeApp(true);
+    const resume = !here ? prioritizeApp(c.id) : undefined;
     const cancelBoot = !here ? startStoreBoot(c.id) : undefined;
     setBusy((b) => ({ ...b, [c.id]: true }));
     setFailed((f) => omit(f, c.id));
     try {
       const app = here ?? (await storeApp(c));
       const id = await openApp(app.id);
-      // A file picker is drawn by the dashboard. No sandbox will signal that it is visible.
-      if (!here && (!id || isStartId(id))) prioritizeApp(false);
-      if (!id || app.bundleId !== c.id) cancelBoot?.();
+      // The picker may stay open. Give an immediate file open priority until it appears, or up to
+      // one second after its startup bytes arrive, then let the worker finish caching offline files.
+      if (resume && isStartId(id)) {
+        const loading = loadingSeed(app.bundleHash);
+        if (loading) void loading.then(() => setTimeout(resume, 1000));
+        else resume();
+      }
+      if (app.bundleId !== c.id) cancelBoot?.();
       markOpenStart(started);
-      // On the canvas, the window opens where it is drawn.
-      drawNextWindow();
-      // Several files: Home lists them.
-      navigate(id ? `/apps/${id}` : "/");
+      navigate(`/apps/${id}`);
     } catch (e) {
-      if (!here) prioritizeApp(false);
+      resume?.();
       cancelBoot?.();
       setFailed((f) => ({ ...f, [c.id]: e instanceof Error ? e.message : String(e) }));
     } finally {
@@ -99,9 +97,9 @@ export function StorePane({ id, active, windowed, side }: { id: string; active: 
 
   return (
     <div
-      className={`app-pane store-pane${active ? " active" : ""}${windowed ? " windowed" : ""}${side ? " side" : ""}`}
+      className={`app-pane store-pane${active ? " active" : ""}${side ? " side" : ""}`}
       data-app-id={id}
-      inert={!active && !windowed}
+      inert={!active}
     >
       <div className="store">
         <h1>App Store</h1>

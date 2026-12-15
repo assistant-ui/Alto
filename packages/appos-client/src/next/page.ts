@@ -2,17 +2,21 @@
 // adapter puts first in every page's <head>. appOS serves the bundle's files
 // (GET only), so this answers what a Next server would:
 // - The sandbox's service worker hands this page every request to a route
-//   handler (the manifest's appos.server.routes). They go to the app's Web
-//   LiveWorker in the appOS cloud through the backend handle; with no cloud
-//   (signed out, or embedded by another site) the page runs the same module
-//   itself (/_appos/server.js, `export default { fetch }`).
+//   handler (the manifest's appos.server.routes). Inside appOS they go to the
+//   app's server Worker in the appOS cloud through the backend handle, and
+//   only there: signed out they answer 401 sign-in-required (the shell shows
+//   "Sign in to use this app"), and with the cloud down or absent 503
+//   cloud-unavailable. Only with no appOS shell (a tab of its own, or a
+//   site's embed through appos-host) does the page run the same module itself
+//   (/_appos/server.js, `export default { fetch }`).
 // - Requests to the Vercel AI Gateway with appOS's key, from that module
 //   running here, reach this page the same way and go to the shell's AI.
 // - The router's RSC requests (header `rsc: 1`) get the prerendered
 //   payloads, so client navigation works between static pages.
 // appos-client loads on first use: it reads the document when it starts.
+import { AI_GATEWAY_HOST, APPOS_GATEWAY_KEY, gatewayError } from "../../../../workers/dashboard/src/lib/ai-gateway.ts";
+
 const client = () => import("../index.ts");
-const aiSdk = () => import("../ai-sdk.ts");
 
 type Server = { fetch(request: Request): Promise<Response> };
 
@@ -24,64 +28,71 @@ interface Relayed {
   body?: ArrayBuffer;
 }
 
-const GATEWAY_HOST = "ai-gateway.vercel.sh";
-/** Platform answers that mean "no cloud here"; anything else is the app's own answer. */
-const NO_CLOUD = new Set(["signed-out", "unavailable", "sign-in-not-configured", "no-cloud", "no-shell"]);
+/** Platform answers that mean the cloud can't serve this app now, or here at all. */
+const CLOUD_DOWN = new Set(["unavailable", "unreachable", "timeout", "cloud-unavailable", "no-cloud", "sign-in-not-configured"]);
+const cloudUnavailable = () =>
+  Response.json({ error: "cloud-unavailable", message: "The appOS cloud can't run this app's server right now." }, { status: 503 });
+const signInRequired = () => Response.json({ error: "sign-in-required", message: "Sign in to appOS to use this app." }, { status: 401 });
 
 const SERVER_URL = "/_appos/server.js";
 let server: Promise<Server> | undefined;
 const local = () => (server ??= import(SERVER_URL).then((m: { default: Server }) => m.default));
-/** Set once this page has no cloud at all (outside appOS, or an embed); signed out is checked again each time. */
-let noCloud = false;
 
-/** A route handler request: the app's server Worker in the cloud, else the module in this page. */
+/**
+ * Whether appOS's shell runs this page. None in a tab of its own, or in a site's embed: appos-host says `site` in
+ * its hello (0.0.41 and earlier answer hello "unavailable", which onSite reads as a site). appOS's shell always
+ * answers hello, as itself (one that doesn't answer counts as the shell: its requests then fail as the cloud's).
+ */
+let shell: Promise<boolean> | undefined;
+const inShell = () =>
+  (shell ??= window.parent === window ? Promise.resolve(false) : client().then(async ({ appos }) => !(await appos.onSite())));
+
+/** A route handler request: the app's server Worker in the cloud inside appOS, else the module in this page. */
 async function serverFetch(request: Request, signal: AbortSignal): Promise<Response> {
-  if (!noCloud) {
-    const url = new URL(request.url);
-    const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.clone().arrayBuffer();
-    const { CloudError, backend } = await client();
-    try {
-      const res = await backend.fetch(`/server${url.pathname}${url.search}`, { method: request.method, headers: request.headers, body, signal });
-      const type = res.headers.get("content-type") ?? "";
-      if (res.status < 400 || !type.includes("json")) return res;
-      const code = ((await res.clone().json().catch(() => null)) as { error?: unknown } | null)?.error;
-      if (typeof code !== "string" || !NO_CLOUD.has(code)) return res;
-    } catch (e) {
-      if (signal.aborted) throw e;
-      if (!(e instanceof CloudError)) throw e;
-      noCloud = true;
-    }
+  const { CloudError, backend } = await client();
+  if (!(await inShell())) return (await local()).fetch(request);
+  const url = new URL(request.url);
+  const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.clone().arrayBuffer();
+  try {
+    const res = await backend.fetch(`/server${url.pathname}${url.search}`, { method: request.method, headers: request.headers, body, signal });
+    const type = res.headers.get("content-type") ?? "";
+    if (res.status < 400 || !type.includes("json")) return res;
+    const code = ((await res.clone().json().catch(() => null)) as { error?: unknown } | null)?.error;
+    if (code === "signed-out") return signInRequired();
+    if (typeof code === "string" && CLOUD_DOWN.has(code)) return cloudUnavailable();
+    return res;
+  } catch (e) {
+    if (signal.aborted || !(e instanceof CloudError)) throw e;
+    if (e.code === "signed-out") return signInRequired();
+    if (CLOUD_DOWN.has(e.code)) return cloudUnavailable();
+    // Any other failure (a body too big) is this request's error.
+    throw e;
   }
-  return (await local()).fetch(request);
-}
-
-function gatewayError(status: number, type: string, message: string): Response {
-  return Response.json({ error: { message, type } }, { status });
 }
 
 /** appOS's AI gateway in the page: the Vercel gateway protocol (workers/cloud/ai.ts), served by the shell's AI. */
 async function gatewayFetch(request: Request): Promise<Response> {
-  if (request.headers.get("authorization") !== "Bearer appos") {
+  if (request.headers.get("authorization") !== `Bearer ${APPOS_GATEWAY_KEY}`) {
     return gatewayError(401, "authentication_error", "appOS answers AI gateway calls made with its own key only.");
   }
   if (request.method !== "POST" || !/\/language-model$/.test(new URL(request.url).pathname)) {
     return gatewayError(404, "not_found", "appOS's AI gateway serves language models only.");
   }
   // "anthropic/claude-…" names the shell's own models; others are a hint it maps to its default.
-  const { apposModel } = await aiSdk();
-  const model = apposModel((request.headers.get("ai-language-model-id") ?? "default").replace(/^anthropic\//, ""));
-  const options = (await request.json()) as Parameters<typeof model.doStream>[0];
+  const id = (request.headers.get("ai-language-model-id") ?? "default").replace(/^anthropic\//, "");
+  // Signals and headers stay on this side; the rest is the call.
+  const { abortSignal: _signal, headers: _headers, includeRawChunks: _raw, ...options } = (await request.json()) as Record<string, unknown>;
+  const { aiCall } = await client();
+  const stream = aiCall(options, id === "default" ? undefined : id, request.signal);
   if (request.headers.get("ai-language-model-streaming") !== "true") {
     try {
-      const { content, finishReason, usage, providerMetadata, warnings } = await model.doGenerate(options);
-      return Response.json({ content, finishReason, usage, providerMetadata, warnings });
+      return Response.json(await collect(stream));
     } catch (e) {
       const err = e as { code?: string; message?: string };
       const type = err.code === "rate-limited" ? "rate_limit_exceeded" : err.code === "bad-request" ? "invalid_request_error" : "failed_dependency";
       return gatewayError(err.code === "rate-limited" ? 429 : err.code === "bad-request" ? 400 : 424, type, err.message ?? String(e));
     }
   }
-  const { stream } = await model.doStream(options);
   const enc = new TextEncoder();
   const body = stream.pipeThrough(
     new TransformStream<{ type: string; error?: unknown }, Uint8Array>({
@@ -94,6 +105,35 @@ async function gatewayFetch(request: Request): Promise<Response> {
   return new Response(body, { headers: { "content-type": "text/event-stream" } });
 }
 
+type Part = { type: string; [key: string]: unknown };
+
+/** A call's stream parts as the gateway's generate result: its content, finish and warnings. */
+async function collect(stream: ReadableStream<Part>) {
+  const content: Part[] = [];
+  const open = new Map<string, { type: "text" | "reasoning"; text: string }>();
+  let finish: Part | undefined;
+  let warnings: unknown = [];
+  const reader = stream.getReader();
+  for (let r = await reader.read(); !r.done; r = await reader.read()) {
+    const p = r.value;
+    if (p.type === "text-start" || p.type === "reasoning-start" || p.type === "text-delta" || p.type === "reasoning-delta") {
+      const type = p.type.startsWith("text") ? "text" : "reasoning";
+      let part = open.get(type + String(p.id));
+      if (!part) {
+        part = { type, text: "" };
+        open.set(type + String(p.id), part);
+        content.push(part);
+      }
+      if (typeof p.delta === "string") part.text += p.delta;
+    } else if (p.type === "stream-start") warnings = p.warnings;
+    else if (p.type === "finish") finish = p;
+    else if (p.type === "error") throw p.error;
+    else if (p.type === "tool-call" || p.type === "tool-result" || p.type === "file" || p.type === "source") content.push(p);
+  }
+  if (!finish) throw Object.assign(new Error("The model stream ended without finishing."), { code: "unavailable" });
+  return { content, finishReason: finish.finishReason, usage: finish.usage, providerMetadata: finish.providerMetadata, warnings };
+}
+
 /** Answers one request the service worker relayed, streaming the response back on its port. */
 async function answer(m: Relayed, port: MessagePort): Promise<void> {
   const abort = new AbortController();
@@ -102,7 +142,7 @@ async function answer(m: Relayed, port: MessagePort): Promise<void> {
   };
   try {
     const request = new Request(m.url, { method: m.method, headers: m.headers, body: m.body, signal: abort.signal });
-    const res = new URL(m.url).hostname === GATEWAY_HOST ? await gatewayFetch(request) : await serverFetch(request, abort.signal);
+    const res = new URL(m.url).hostname === AI_GATEWAY_HOST ? await gatewayFetch(request) : await serverFetch(request, abort.signal);
     port.postMessage({ op: "head", status: res.status, statusText: res.statusText, headers: [...res.headers] });
     if (res.body) {
       const reader = res.body.getReader();

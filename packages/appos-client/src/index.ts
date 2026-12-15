@@ -1,17 +1,19 @@
 // appos-client: what an app's frame uses to reach its LiveWorkers
-// (01-spec/08-live-workers.md), and to know its own version.
+// (apps/examples/gallery/docs/01-spec/08-live-workers.md), and to know its own version.
 //
 //   import { appos } from "@assistant-ui/appos";
 //   const { id } = await appos.liveWorkers.create("Board"); // on the user's default host
 //   const board = await appos.liveWorkers.open(id);
 //   await board.call("addStroke", stroke);              // RPC to a method of the class
 //   await board.fetch("/hello");                        // the class's fetch()
-//   const url = await appos.share(id, "viewer");        // a link that lets others join
+//   await appos.share(id);                              // appOS's Share sheet: people and links
 //
-// The backend has no URL. `fetch()` never reaches it, whatever URL it is
-// given: requests go through the backend handle (`backend.fetch`,
-// `backend.connect`), a MessagePort to the appOS shell, which adds the app's
-// token and sends them on. The app never sees a token or a key.
+// The backend has no URL of the app's own: `backend.fetch` and `backend.connect` reach it. The app's data (a file's
+// routes, its server's) goes straight from this frame to the host it reaches (callTarget: the file's host, or the
+// shell's own for the app's server), with the app's own token from that host's broker (DBAT), so appOS's shell never
+// carries it. appOS's controls (controlCall: the app's files, a file's info, people, room and upgrade, and what only
+// the shell does) go over a MessagePort to the shell, which answers or sends them on itself. `backend.token()` gives
+// the app its token, for a backend outside appOS.
 //
 // Light or dark comes from the shell too, as plain prefers-color-scheme (the
 // frame's CSS color-scheme): style with @media or light-dark(), read it with
@@ -21,9 +23,14 @@
 //   const composer = appos.embed(slot, "did:web:…:board", "/composer");   // the Board's composer, in `slot`
 //   appos.setSelection({ address, lines: [12, 14], text });               // it quotes what is selected here
 // The shown page reads it with appos.onSelection(fn).
-import { updateRequiredText, upgradeSheet } from "./update-text.ts";
+import { upgradeSheet } from "./update-text.ts";
 import { cliInstallLine } from "./cli-line.ts";
-import { LanguageModel, bindShell } from "./language-model.ts";
+import { LanguageModel } from "./language-model.ts";
+import { parentOrigin } from "./parent-origin.ts";
+import { askBroker, callTarget, controlCall, DbatError, directFetch, directHost, directSocket, hostOrigin, withConnect, type BrokerInfo, type CallTarget, type DirectBackend } from "./dbat.ts";
+import { oauthSnapshot, type OAuthClient, type OAuthState } from "./oauth.ts";
+
+export type { OAuthClient, OAuthState } from "./oauth.ts";
 
 export { LanguageModel } from "./language-model.ts";
 export type {
@@ -56,31 +63,35 @@ export class CloudError extends Error {
 
 // --- The shell, over postMessage
 
-function parentOrigin(): string | undefined {
-  if (window.parent === window) return undefined;
-  // In appOS's sandbox the page's agent (workers/sandbox/src/inject.ts) names the parent it checked: only that one, never
-  // whichever page frames this one now.
-  const checked = (window as unknown as Record<string, unknown>)["appos:parent"];
-  if (typeof checked === "string") return checked;
-  try {
-    const a = location.ancestorOrigins?.[0];
-    if (a) return a;
-  } catch {
-    /* not supported */
-  }
-  try {
-    return document.referrer ? new URL(document.referrer).origin : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** Whether a message is the shell's: from this frame's parent, on the parent's origin as parentOrigin says it. */
 function fromShell(e: MessageEvent, origin = parentOrigin()): boolean {
   return e.source === window.parent && (!origin || e.origin === origin);
 }
 
 let seq = 0;
+
+/** This app's origin proof (the sandbox's /__appos/proof): its DID and chain. */
+async function originProof(): Promise<{ did: string; chain: string }> {
+  const proof = (await fetch("/__appos/proof")
+    .then((r) => (r.ok ? r.json() : undefined))
+    .catch(() => undefined)) as { did?: string; chain?: string } | undefined;
+  if (!proof?.did || !proof.chain) throw new CloudError("no-proof", "This copy of the app isn't on an origin appOS can vouch for, so it can't prove which app it is.");
+  return { did: proof.did, chain: proof.chain };
+}
+
+/**
+ * Takes the whole tab to a sign-in's start (liveWorker.oauth's signIn: the host's /dbcr/<DID>/start). appOS adds its
+ * way back (its /dbcr/callback and which window to reopen), after asking the person; a no rejects with "declined".
+ * From the tap itself, else "needs-user-gesture". Outside appOS it goes there itself.
+ */
+async function signInRedirect(url: string): Promise<void> {
+  if (window.parent === window) {
+    location.assign(url);
+    return;
+  }
+  await ask("appos:sign-in-redirect", { url });
+}
+
 /** Asks the appOS shell; it answers only frames it opened, on their own origin. */
 function ask<T>(
   type: string,
@@ -124,13 +135,13 @@ function tell(type: string, data: Record<string, unknown>) {
 
 interface Hello {
   did: string;
+  /** The app's name, as appOS shows it: its manifest's (short_name, name), else its page's <title>. */
+  name?: string;
   /** The manifest's display version. */
   version: string;
   /** appos.build, when the app has builds: what orders versions. */
   build?: number;
-  /** SHA-512 of the app's inner .wbn, hex: the build this frame runs. */
-  hash: string;
-  /** The live file this frame runs (the wire name is still `grain`). Missing in appOS before live files. */
+  /** The live file this frame runs (the wire name is still `grain`). Missing when this frame was opened without a file. */
   grain?: LiveFile;
   /** Local live files of this app deleted since it last ran. */
   removed?: string[];
@@ -140,6 +151,10 @@ interface Hello {
   embedded?: { app: { did: string; name: string } };
   /** What is selected in that app now. */
   selection?: EmbeddedSelection | null;
+  /** A site runs this frame (appos-host's embed), not appOS (appos.onSite). */
+  site?: true;
+  /** Where the host's DBAT broker is (backend.token()): its frame name in the shell and the host's origin. */
+  dbat?: BrokerInfo;
 }
 
 /** What is selected in an app (appos.setSelection): the words, and where they are. */
@@ -155,13 +170,6 @@ export interface EmbeddedSelection extends Selection {
   app: { did: string; name: string };
 }
 
-/**
- * The file this frame runs: one instance of the app. Local live files of one
- * app share its origin's storage, so keep each one's data under its id.
- * The primary live file (the app's first) owns what the origin held before
- * live files existed. A cloud live file is a LiveWorker someone shared: open it with
- * appos.liveWorkers.open(liveFile.actor).
- */
 /** One file in appos.files.all(): where it is and what it is, never its data. */
 export interface IndexedFile {
   key: string;
@@ -189,6 +197,11 @@ export interface IndexedFile {
   folder?: string;
   /** Its address, for whoever may open it: <host>/<owner's handle>/<folders>/<name>.<ext>. */
   url?: string;
+  /**
+   * The forks of its app that the user made on this device, which it can be forked into (appos.files.fork(key, { into: did })). Only on a
+   * file its owner can fork. Absent when there is none.
+   */
+  forks?: { did: string; name: string }[];
 }
 
 /**
@@ -242,6 +255,13 @@ export interface TrashedFile {
   purgeAt: number;
 }
 
+/**
+ * The file this frame runs: one instance of the app. Local live files of one
+ * app share its origin's storage, so keep each one's data under its id.
+ * The primary live file (the app's first) owns what the origin held before
+ * live files existed. A cloud live file is a LiveWorker someone shared: open it with
+ * appos.liveWorkers.open(liveFile.actor).
+ */
 export interface LiveFile {
   id: string;
   kind: "local" | "cloud";
@@ -261,7 +281,7 @@ export interface LiveFile {
  * gives, when it has one.
  *
  * appos.files.open(address): opens one of this app's own files (an `address` from appos.files.list() or recent())
- * in its own tab, as Recent files does, once the shell finds it among this app's files the person can reach. Rejects
+ * in its own tab, as App info does, once the shell finds it among this app's files the person can reach. Rejects
  * with CloudError "no-file" for any other address: another app's file, one they can't reach, or nothing.
  */
 function openFiles(address: string): Promise<void>;
@@ -282,10 +302,166 @@ async function openFiles(arg: string | { multiple?: boolean; kind?: string } = {
 }
 
 let hello: Promise<Hello> | undefined;
+/**
+ * What this frame keeps per host its own calls reach (by CallTarget.to: a file, "server" or "site"): where that host's
+ * broker is, the app's token from it until a minute before it runs out, and the build that host runs for this app.
+ */
+interface TargetState {
+  broker?: Promise<BrokerInfo | undefined>;
+  kept?: { token: string; until: number };
+  build?: Promise<string>;
+  connect?: Promise<boolean>;
+}
+const targets = new Map<string, TargetState>();
+const stateOf = (t: CallTarget) => {
+  let st = targets.get(t.to);
+  if (!st) targets.set(t.to, (st = {}));
+  return st;
+};
+/** What names a target to the shell: the file, or the app's server; a site's calls ask nothing of a shell. */
+const targetAsk = (t: CallTarget) => ({ to: t.to });
+
+/** Where a call to `path` goes (callTarget), or "no-broker" when there is no host to go to. */
+async function targetOf(h: Hello, path: string): Promise<CallTarget> {
+  const t = callTarget(h, path, parentOrigin());
+  if (!t) throw new CloudError("no-broker", "This appOS has no host to ask for a token, or nobody is signed in.");
+  return t;
+}
+
+/**
+ * Where one of this frame's own calls goes (backend.fetch's data, backend.connect): the host of what it reaches
+ * (callTarget), never the page's word for it, with the app's token from that host and the build that host runs.
+ * Throws "no-broker" (with the Sign in sheet on the shell's own host) or "wrong-host".
+ */
+async function directBackend(h: Hello, path: string): Promise<DirectBackend> {
+  const target = await targetOf(h, path);
+  let broker = await brokerOf(h, target);
+  // A host this appOS couldn't reach (a home server the browser keeps it from, say): "Connect <host>", then once more.
+  if (!broker && (await connectedHost(h, target))) {
+    stateOf(target).broker = undefined;
+    broker = await brokerOf(h, target);
+  }
+  const to = directHost(target, broker);
+  if (!to) {
+    // The shell's own host names no broker while nobody is signed in: the same sheet as the shell's.
+    if (target.host === hostOrigin(parentOrigin()) && !h.site) explain(new CloudError("signed-out", "Sign in to appOS Cloud first.", 401), liveWorkerPathOf(path));
+    throw new CloudError("no-broker", "This appOS has no host to ask for a token, or nobody is signed in.");
+  }
+  if ("refused" in to) {
+    appos.reportError("dbat-wrong-host");
+    throw new CloudError("wrong-host", "The shell named a broker on another host than the one this call goes to, so the app doesn't send it there.");
+  }
+  const st = stateOf(target);
+  return {
+    host: to.host,
+    token: async (fresh) => (await dbatToken(fresh, target)).token,
+    build: (again) => {
+      if (again || !st.build) {
+        const asked = ask<{ hash: string }>("appos:dbat-build", { ...targetAsk(target), ...(again ? { again: true } : {}) }, 120_000).then((r) => r.hash);
+        asked.catch(() => st.build === asked && (st.build = undefined));
+        st.build = asked;
+      }
+      return st.build;
+    },
+    version: h.version,
+    ...(h.build !== undefined ? { buildNumber: h.build } : {}),
+  };
+}
+
+/**
+ * Where the broker of a target's host is: the hello's for the shell's own host (or a site's), else the shell's
+ * answer the first time the app needs it (appos:dbat-broker): a host no call needs is never looked up. Undefined
+ * when there is none.
+ */
+async function brokerOf(h: Hello, target: CallTarget): Promise<BrokerInfo | undefined> {
+  if (h.site) return h.dbat;
+  if (target.host === hostOrigin(parentOrigin()) && h.dbat) return h.dbat;
+  const st = stateOf(target);
+  const asked = (st.broker ??= ask<{ dbat?: BrokerInfo }>("appos:dbat-broker", targetAsk(target), 15_000).then(
+    (r) => r.dbat,
+    () => undefined,
+  ));
+  const info = await asked;
+  // None this time: the next call asks again (the shell remembers a host that has none).
+  if (!info && st.broker === asked) st.broker = undefined;
+  return info;
+}
+
+/** The app's token from `target`'s host (the frame's own file's when none is named: backend.token()). */
+async function dbatToken(fresh = false, target?: CallTarget): Promise<{ token: string; expires_in: number }> {
+  const h = await getHello();
+  const t = target ?? (await targetOf(h, h.grain?.actor ? `/actor/${encodeURIComponent(h.grain.actor)}/` : "/server/"));
+  const st = stateOf(t);
+  const now = Date.now();
+  if (!fresh && st.kept && st.kept.until > now) return { token: st.kept.token, expires_in: Math.floor((st.kept.until - now) / 1000) + 60 };
+  const ok = (b: BrokerInfo | undefined) => {
+    const to = b && directHost(t, b);
+    if (!to) throw new DbatError("no_broker");
+    if ("refused" in to) throw new DbatError("wrong_host");
+    return b!;
+  };
+  const proof = await originProof();
+  try {
+    // A host that wants the person first: the shell asks them to connect it, then the ask goes again.
+    const got = await withConnect(
+      async () => askBroker(ok(await brokerOf(h, t)), proof),
+      () => connectedHost(h, t),
+      async () => {
+        st.broker = undefined;
+        return askBroker(ok(await brokerOf(h, t)), proof);
+      },
+    );
+    st.kept = { token: got.token, until: Date.now() + Math.max(0, got.expires_in - 60) * 1000 };
+    return got;
+  } catch (e) {
+    if (e instanceof DbatError) throw new CloudError(e.code === "no_broker" ? "no-broker" : e.code === "wrong_host" ? "wrong-host" : e.code, e.message);
+    throw e;
+  }
+}
+
+/** For a target on another host: the shell's "Connect <host>" (appos:dbat-connect); true once that host hands out tokens. */
+async function connectedHost(h: Hello, target: CallTarget): Promise<boolean> {
+  if (h.site || target.host === hostOrigin(parentOrigin())) return false;
+  const st = stateOf(target);
+  const asked = (st.connect ??= ask<{ connected?: boolean; offline?: boolean }>("appos:dbat-connect", targetAsk(target), 15 * 60_000).then(
+    (r) => {
+      // The host is out of reach (offline, slow), not kept out: the call fails as offline, with no sheet.
+      if (r.offline === true) throw new CloudError("unreachable", `${new URL(target.host).host} can't be reached right now.`);
+      return r.connected === true;
+    },
+    (e: unknown) => {
+      if (e instanceof CloudError && e.code === "unreachable") throw e;
+      return false;
+    },
+  ));
+  try {
+    return await asked;
+  } finally {
+    if (st.connect === asked) st.connect = undefined;
+  }
+}
+
+async function readBootHello(): Promise<Hello | undefined> {
+  if (typeof window === "undefined") return undefined;
+  const w = window as unknown as Record<string, unknown>;
+  const boot = w["appos:hello"];
+  if (!boot) return undefined;
+  try {
+    delete w["appos:hello"];
+  } catch {
+    // Non-configurable.
+  }
+  const d = (await Promise.resolve(boot).catch(() => undefined)) as
+    | (Partial<Hello> & { error?: unknown; preflightSkipped?: unknown })
+    | undefined;
+  return d && typeof d.did === "string" && !d.error && !d.preflightSkipped ? (d as Hello) : undefined;
+}
+
 const getHello = () =>
-  (hello ??= ask<Hello>("appos:hello").then(
+  (hello ??= (async () => (await readBootHello()) ?? (await ask<Hello>("appos:hello", removedListeners.length ? { acks: true } : {})))().then(
     (h) => {
-      if (h.removed?.length) for (const fn of removedListeners) void fn(h.removed);
+      if (h.name && !named) appName = h.name;
+      if (h.removed?.length) void deliverRemoved(removedListeners, h.removed);
       removedSeen = h.removed ?? [];
       if (h.embedded) shownBy(h.selection ?? null);
       return h;
@@ -295,6 +471,15 @@ const getHello = () =>
 
 const removedListeners: ((ids: string[]) => void | Promise<void>)[] = [];
 let removedSeen: string[] | undefined;
+
+/**
+ * Hands removed files to the app's listeners, and once each has finished (its deletes done), tells the shell to forget
+ * them (appos:removed-done). Until then the shell keeps them, and hands them over again at the next launch.
+ */
+async function deliverRemoved(fns: readonly ((ids: string[]) => void | Promise<void>)[], ids: string[]) {
+  const done = await Promise.allSettled(fns.map(async (fn) => fn(ids)));
+  if (fns.length && done.every((r) => r.status === "fulfilled")) tell("appos:removed-done", { ids });
+}
 
 /** "0.0.1 (12)" for apps with builds, else the version. */
 const labelOf = (h: Pick<Hello, "version" | "build">) => (h.build === undefined ? h.version : `${h.version} (${h.build})`);
@@ -414,9 +599,19 @@ let current:
   | { version: string; build?: number; previousVersion?: string; upgrade?: { from: string; to: string } }
   | undefined;
 const upgradeListeners: ((from: string, to: string) => void | Promise<void>)[] = [];
+// One read per frame: two calls at once (onUpgrade calls ready() too) would read the label the first just wrote and
+// lose previousVersion. A failed read is tried again on the next call.
+let readying: Promise<NonNullable<typeof current>> | undefined;
 
-async function ready() {
-  if (current) return current;
+function ready() {
+  readying ??= readVersion().catch((e: unknown) => {
+    readying = undefined;
+    throw e;
+  });
+  return readying;
+}
+
+async function readVersion() {
   const h = await getHello();
   // Kept as a label, so a new build with the same display version still counts.
   const label = labelOf(h);
@@ -445,7 +640,7 @@ function closeSheet() {
 }
 
 /** A small modal sheet inside the app's frame. */
-export function showSheet(opts: {
+function showSheet(opts: {
   title: string;
   text: string;
   actions?: { label: string; primary?: boolean; run: () => void | Promise<void> }[];
@@ -492,7 +687,10 @@ export function showSheet(opts: {
 }
 
 // Read as the module loads, so guarded: a Next.js client component that imports it is evaluated on the server too.
+/** The app's name in the SDK's sheets: appOS's (its manifest's) once a hello answered; until then the page's title. */
 let appName = (typeof document !== "undefined" && document.title) || "this app";
+/** setName() was called: its name stays. */
+let named = false;
 
 /** The LiveWorker a backend path belongs to ("/actor/<id>"), if any. */
 const liveWorkerPathOf = (path: string) => /^\/actor\/[^/?#]+/.exec(path)?.[0];
@@ -505,29 +703,6 @@ export function explain(error: CloudError, liveWorkerPath?: string) {
         title: "Sign in to continue",
         text: `Sign in to appOS Cloud to use ${appName}'s shared data.`,
         actions: [{ label: "Sign in to appOS Cloud", primary: true, run: () => void ask("appos:sign-in").catch(() => {}) }],
-      });
-      break;
-    case "update-required":
-      // No "Not now": the app can't go on with this LiveWorker until it updates.
-      showSheet({
-        title: "Update to join",
-        text: updateRequiredText(appName, error.details),
-        dismissable: false,
-        actions: [
-          {
-            label: "Update",
-            primary: true,
-            // Without a hash the shell installs the newest build the cloud holds.
-            run: () =>
-              void ask("appos:update-from-cloud", typeof error.details.hash === "string" ? { hash: error.details.hash } : {}, 120_000).catch(
-                (e: unknown) =>
-                  showSheet({
-                    title: "Couldn't update",
-                    text: e instanceof Error && e.message ? e.message : `${appName} did not update.`,
-                  }),
-              ),
-          },
-        ],
       });
       break;
     case "upgrade-pending":
@@ -556,22 +731,18 @@ export function explain(error: CloudError, liveWorkerPath?: string) {
   }
 }
 
-// --- The backend handle: a MessagePort to the shell, never a URL
+// --- The shell's port: appOS's controls (controlCall) and what the shell hears of the app's own calls ("seen")
 
 type Wire =
   | { op: "head"; id: number; status: number; statusText: string; headers: [string, string][] }
   | { op: "chunk"; id: number; data: Uint8Array }
   | { op: "end"; id: number }
-  | { op: "error"; id: number; code: string; message: string }
-  | { op: "ws-open"; id: number; protocol: string }
-  | { op: "ws-message"; id: number; data: string | ArrayBuffer }
-  | { op: "ws-close"; id: number; code: number; reason: string; clean: boolean };
+  | { op: "error"; id: number; code: string; message: string };
 
 interface Pending {
   head?: (res: Response) => void;
   fail?: (e: Error) => void;
   stream?: ReadableStreamDefaultController<Uint8Array>;
-  socket?: BackendSocket;
 }
 
 let port: Promise<MessagePort> | undefined;
@@ -612,19 +783,8 @@ function onWire(e: MessageEvent) {
       const err = new CloudError(m.code, m.message);
       if (p.fail) p.fail(err);
       else p.stream?.error(err);
-      p.socket?._closed(1006, m.message, false);
       break;
     }
-    case "ws-open":
-      p.socket?._opened(m.protocol);
-      break;
-    case "ws-message":
-      p.socket?._message(m.data);
-      break;
-    case "ws-close":
-      pending.delete(m.id);
-      p.socket?._closed(m.code, m.reason, m.clean);
-      break;
   }
 }
 
@@ -644,7 +804,6 @@ function bridge(): Promise<MessagePort> {
         pending.delete(id);
         if (p.fail) p.fail(err);
         else p.stream?.error(err);
-        p.socket?._closed(1006, err.message, false);
       }
     });
   }
@@ -667,11 +826,29 @@ function backendPath(input: string | Request): string {
   return path;
 }
 
-async function bodyBytes(body: BodyInit | null | undefined): Promise<ArrayBuffer | undefined> {
-  if (body === null || body === undefined) return undefined;
-  const buf = await new Response(body).arrayBuffer();
-  if (buf.byteLength > MAX_BODY) throw new CloudError("too-big", "Request bodies are capped at 1 MB.", 413);
-  return buf;
+/**
+ * A body's bytes, with the type its encoding gives it (a FormData's multipart boundary, a URLSearchParams' form type,
+ * a Blob's own type): the same encoding, so the type matches the bytes. Ends early when the signal aborts.
+ */
+async function bodyBytes(
+  body: BodyInit | null | undefined,
+  signal: AbortSignal | null | undefined,
+): Promise<{ bytes?: ArrayBuffer; type?: string | null }> {
+  if (body === null || body === undefined) return {};
+  const encoded = new Response(body);
+  const read = encoded.arrayBuffer();
+  const bytes = signal
+    ? await Promise.race([
+        read,
+        new Promise<never>((_, reject) => {
+          const stop = () => reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+          if (signal.aborted) stop();
+          else signal.addEventListener("abort", stop, { once: true });
+        }),
+      ])
+    : await read;
+  if (bytes.byteLength > MAX_BODY) throw new CloudError("too-big", "Request bodies are capped at 1 MB.", 413);
+  return { bytes, type: encoded.headers.get("content-type") };
 }
 
 /**
@@ -683,17 +860,71 @@ async function bodyBytes(body: BodyInit | null | undefined): Promise<ArrayBuffer
  *   /actors                    GET: the user's LiveWorkers; POST /actors/<Class>: a new one
  *   /actor/<id>/<path>         one LiveWorker
  */
+/** The platform's headers on a direct answer, which the shell hears and the app's code doesn't (app-direct.ts exposes them). */
+const PLATFORM_HEADERS = ["x-appos-role", "x-appos-ai-refused", "x-appos-ai-since"];
+
+/**
+ * One of the app's own calls (backend.fetch's data): straight to the host it reaches (callTarget) with the app's token from it.
+ * The shell hears only what it shows the person (the access the answer says, an AI call it refused), and the same
+ * sheets show for what the person can act on. Rejects with a CloudError when there is no host to ask ("no-broker"),
+ * the host wants the person first, or the page's host isn't the file's ("wrong-host").
+ */
+async function ownCall(path: string, init: { method: string; headers: Headers; body?: ArrayBuffer; signal?: AbortSignal | null }): Promise<Response> {
+  const h = await getHello();
+  const res = await directFetch(await directBackend(h, path), path, init).catch((e: unknown) => {
+    // Signed out of the host: the same sheet as the shell's, with its Sign in.
+    if (e instanceof CloudError && e.code === "login_required" && !h.site && callTarget(h, path, parentOrigin())?.host === hostOrigin(parentOrigin())) explain(new CloudError("signed-out", e.message, 401), liveWorkerPathOf(path));
+    throw e;
+  });
+  const err = res.ok ? undefined : await errorOf(res.clone());
+  if (!h.site) {
+    void bridge()
+      .then((pt) =>
+        pt.postMessage({
+          op: "seen",
+          path,
+          status: res.status,
+          ...(err ? { error: err.code } : {}),
+          ...Object.fromEntries(PLATFORM_HEADERS.flatMap((k) => (res.headers.has(k) ? [[k, res.headers.get(k)]] : []))),
+        }),
+      )
+      .catch(() => {});
+  }
+  if (err) explain(err, liveWorkerPathOf(path));
+  if (!PLATFORM_HEADERS.some((k) => res.headers.has(k))) return res;
+  const headers = new Headers(res.headers);
+  for (const k of PLATFORM_HEADERS) headers.delete(k);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
+
 export const backend = {
-  /** Sends a request to the backend; resolves to its streamed response. */
+  /**
+   * Sends a request to the backend; resolves to its streamed response, whatever its status. The app's data (a file's
+   * own routes, /server/…, /whoami) goes straight from this app's origin to the host the file is on, with this app's
+   * own token (backend.token()), so appOS's shell never carries it; appOS's controls (/actors, /trash, a file's _info,
+   * people, room and upgrade, and what only the shell does) go through the shell. Rejects with a CloudError when there
+   * is no host to ask ("no-broker": nobody is signed in, with appOS's Sign in sheet), the host wants the person first
+   * ("login_required", "consent_required"), or the page's host isn't the file's ("wrong-host").
+   */
   async fetch(input: string | Request, init: RequestInit = {}): Promise<Response> {
     const path = backendPath(input);
     const req = typeof input === "string" ? undefined : input;
     const method = (init.method ?? req?.method ?? "GET").toUpperCase();
     const headers = new Headers(init.headers ?? req?.headers);
-    const body = await bodyBytes(init.body !== undefined ? init.body : req && !["GET", "HEAD"].includes(method) ? await req.arrayBuffer() : undefined);
     const signal = init.signal ?? req?.signal;
     signal?.throwIfAborted();
+    const encoded = await bodyBytes(
+      init.body !== undefined ? init.body : req && !["GET", "HEAD"].includes(method) ? req.body : undefined,
+      signal,
+    );
+    const body = encoded.bytes;
+    if (encoded.type && !headers.has("content-type")) headers.set("content-type", encoded.type);
+    // The app's data goes straight to its file's host with its own token: the shell never carries it. Only appOS's
+    // controls (its files, who is on one, its room and build) go through the shell.
+    if (!controlCall(path, method)) return ownCall(path, { method, headers, ...(body && method !== "GET" && method !== "HEAD" ? { body } : {}), signal });
     const pt = await bridge();
+    // Cancelled while the body was read or the bridge opened: nothing is sent. From here to the post, no await.
+    signal?.throwIfAborted();
     const id = ++nextId;
     return new Promise<Response>((resolve, reject) => {
       pending.set(id, { head: resolve, fail: reject });
@@ -719,75 +950,23 @@ export const backend = {
     });
   },
 
-  /** A WebSocket to the backend, relayed by the shell. */
-  async connect(path: string, protocols: string | string[] = []): Promise<BackendSocket> {
+  /**
+   * A WebSocket to the backend, straight from the app's origin with its own token (backend.connect): the shell never
+   * carries it. Live connections reach files in the appOS cloud; another host answers whether it takes them.
+   */
+  async connect(path: string, protocols: string | string[] = []): Promise<WebSocket> {
     const p = backendPath(path);
-    const pt = await bridge();
-    const id = ++nextId;
-    const socket = new BackendSocket(pt, id);
-    pending.set(id, { socket });
-    pt.postMessage({ op: "ws", id, path: p, protocols: typeof protocols === "string" ? [protocols] : protocols });
-    return socket;
+    const h = await getHello();
+    return directSocket(await directBackend(h, p), p, typeof protocols === "string" ? [protocols] : protocols);
   },
+
+  /** This app's own token from its file's host (backend.token): `{ token, expires_in }`. */
+  token: (): Promise<{ token: string; expires_in: number }> => dbatToken(),
+
 };
 
-/** A WebSocket-like socket over the handle: send, close, open/message/close/error events. */
-export class BackendSocket extends EventTarget {
-  static readonly CONNECTING = 0;
-  static readonly OPEN = 1;
-  static readonly CLOSING = 2;
-  static readonly CLOSED = 3;
-  readyState = 0;
-  protocol = "";
-  binaryType: "arraybuffer" = "arraybuffer";
-  onopen: ((e: Event) => void) | null = null;
-  onmessage: ((e: MessageEvent) => void) | null = null;
-  onclose: ((e: CloseEvent) => void) | null = null;
-  onerror: ((e: Event) => void) | null = null;
-  constructor(
-    private readonly port: MessagePort,
-    private readonly id: number,
-  ) {
-    super();
-  }
-  send(data: string | ArrayBuffer | ArrayBufferView) {
-    if (this.readyState !== 1) throw new DOMException("The socket is not open.", "InvalidStateError");
-    const out =
-      typeof data === "string" || data instanceof ArrayBuffer
-        ? data
-        : (data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer);
-    this.port.postMessage({ op: "ws-send", id: this.id, data: out });
-  }
-  close(code?: number, reason?: string) {
-    if (this.readyState >= 2) return;
-    this.readyState = 2;
-    this.port.postMessage({ op: "ws-close", id: this.id, code, reason });
-  }
-  #emit(e: Event) {
-    this.dispatchEvent(e);
-    const handler = (this as unknown as Record<string, ((e: Event) => void) | null>)[`on${e.type}`];
-    handler?.call(this, e);
-  }
-  /** @internal */
-  _opened(protocol: string) {
-    this.readyState = 1;
-    this.protocol = protocol;
-    this.#emit(new Event("open"));
-  }
-  /** @internal */
-  _message(data: string | ArrayBuffer) {
-    this.#emit(new MessageEvent("message", { data }));
-  }
-  /** @internal */
-  _closed(code: number, reason: string, clean: boolean) {
-    if (this.readyState === 3) return;
-    const wasOpen = this.readyState === 1 || this.readyState === 2;
-    this.readyState = 3;
-    pending.delete(this.id);
-    if (!clean && !wasOpen) this.#emit(new Event("error"));
-    this.#emit(new CloseEvent("close", { code, reason, wasClean: clean }));
-  }
-}
+/** @deprecated backend.connect answers a WebSocket, straight to the host; the shell's relay is gone. */
+export type BackendSocket = WebSocket;
 
 type Init = RequestInit & { json?: unknown };
 
@@ -819,7 +998,7 @@ function launchLinkOnce(): { actor: string; key: string } | undefined {
   return { actor: decodeURIComponent(m[1]), key: m[2] };
 }
 
-// --- LiveWorkers (01-spec/08-live-workers.md)
+// --- LiveWorkers (apps/examples/gallery/docs/01-spec/08-live-workers.md)
 //
 // An actor is one instance of a class the manifest lists in appos.actors,
 // with its own state, addressed by an id. The app asks for one; appOS puts
@@ -860,6 +1039,11 @@ export interface LiveWorkerInfo {
    * names the file by (appos.cliLine). It changes when the file is renamed or moved. None while it has none.
    */
   address?: string;
+  /**
+   * The room its blobs have (LiveWorker.blobs): `bytes` and `blobs` (how many) now, and `most`, the most bytes its
+   * host gives one file (appos.requestStorage asks for more, up to it). Null on a host that keeps no blobs.
+   */
+  storage?: { bytes: number; blobs: number; most: number } | null;
 }
 
 /** A person in a LiveWorker, to show: never an email. */
@@ -906,14 +1090,27 @@ export class LiveWorker {
     return res;
   }
 
+  /**
+   * Experimental. Where this file's sign-in to the provider `client` describes stands, as a snapshot whose shape is the
+   * next step (OAuthState): needs-client, signed-out (signIn()) or signed-in. Its actions answer the next snapshot. The
+   * calls go to the file's host from this app's origin with its own token, never through appOS's shell; the provider's
+   * code goes to the host and on to the file's backend, never to this page. Reading it is for anyone who may call the
+   * file; the actions are its owner's. Rejects with a CloudError, "unsupported" on a host without it.
+   */
+  async oauth<C extends OAuthClient>(client: C): Promise<OAuthState<C>> {
+    const def = { ...client, scopes: [...client.scopes] };
+    const call = async (op: string, input?: unknown) => {
+      const res = await backend.fetch(`${this.path}/_oauth`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op, client: def, ...(input !== undefined ? { input } : {}) }) });
+      if (res.ok) return res.json();
+      const err = (await errorOf(res)) ?? new CloudError("error", `The sign-in call failed (${res.status}).`, res.status);
+      throw err.code === "not-found" ? new CloudError("unsupported", "This file's host has no sign-in for apps.", res.status) : err;
+    };
+    return oauthSnapshot<C>({ call, redirect: signInRedirect }, await call("state"));
+  }
+
   /** Calls a method of the LiveWorker's class. Throws CloudError on failure. */
   async call<T = unknown>(method: string, ...args: unknown[]): Promise<T> {
     return (await liveWorkerJson<{ result: T }>(`${this.path}/_rpc`, { method: "POST", json: { method, args } })).result;
-  }
-
-  /** A WebSocket to the LiveWorker's fetch handler. */
-  websocket(sub = "/", protocols: string | string[] = []): Promise<BackendSocket> {
-    return backend.connect(this.path + (sub.startsWith("/") ? sub : `/${sub}`), protocols);
   }
 
   /**
@@ -933,9 +1130,17 @@ export class LiveWorker {
     const p = info.pending;
     if (info.isOwner && p && !p.denied) {
       const decide = (approve: boolean) => void liveWorkerJson(`${this.path}/_upgrade`, { method: "POST", json: { approve } }).catch(() => {});
+      // The same words as explain()'s sheet for this decision.
+      const { title, text } = upgradeSheet(appName, "upgrade-pending", "", {
+        canApprove: true,
+        running: info.running?.version,
+        runningBuild: info.running?.build,
+        requested: p.version,
+        requestedBuild: p.build,
+      });
       showSheet({
-        title: "Update this board?",
-        text: `Someone wants to update ${appName} to ${p.version}. It runs ${info.running?.version ?? "?"} now.`,
+        title,
+        text,
         dismissable: false,
         actions: [
           { label: "Deny", run: () => decide(false) },
@@ -955,8 +1160,12 @@ const liveWorkers = {
   create(name: string) {
     return liveWorkerJson<LiveWorkerEntry & { url: string; host: string }>(`/actors/${encodeURIComponent(name)}`, { method: "POST" });
   },
-  /** A connection to a LiveWorker the user holds a role in. Rejects with "not-member" otherwise. */
+  /**
+   * A connection to a LiveWorker the user holds a role in. Rejects with "not-member" otherwise. A share link that
+   * launched this app on `id` is joined first, so opening the file's actor works for someone new to it.
+   */
   async open(id: string): Promise<LiveWorker> {
+    if (launchLink && launchLink.actor === id) return (await liveWorkers.launched())!;
     const a = new LiveWorker(id);
     await a.info();
     return a;
@@ -965,46 +1174,48 @@ const liveWorkers = {
   async list(): Promise<LiveWorkerEntry[]> {
     return (await liveWorkerJson<{ actors: LiveWorkerEntry[] }>("/actors")).actors;
   },
-  /** Owner only: gives `user` a role in LiveWorker `id`. */
-  /** Owner only: gives `user` (their appOS ID) a role in LiveWorker `id`. */
-  async grant(id: string, user: string, role: "editor" | "viewer"): Promise<void> {
-    await liveWorkerJson(`${new LiveWorker(id).path}/_members`, { method: "POST", json: { user, role } });
-  },
-  /** Owner only: takes `user`'s role in LiveWorker `id` away. A share link doesn't let them back in; only grant() does. */
+  /**
+   * Owner only: takes `user`'s role in LiveWorker `id` away (a pending invite of theirs is withdrawn). A share link
+   * doesn't let them back in. Works from the app's page and its server alike: taking access away is the app's to do;
+   * adding someone is the person's, in appOS's Share sheet (`appos.share(id)`).
+   */
   async revoke(id: string, user: string): Promise<void> {
     await liveWorkerJson(`${new LiveWorker(id).path}/_members`, { method: "DELETE", json: { user } });
   },
   /**
-   * The LiveWorker a share link opened this app on, joined with the link's key
-   * (once per launch). Undefined when the app was not opened from one.
+   * The LiveWorker a share link opened this app on, once joined (the person said yes to the link in appOS, which
+   * joined it; this asks once per launch). Undefined when the app was not opened from one.
    */
   async launched(): Promise<LiveWorker | undefined> {
     const l = launchLink;
-    launchLink = undefined;
     if (!l) return undefined;
-    const a = new LiveWorker(l.actor);
-    await liveWorkerJson(`${a.path}/_join`, { method: "POST", json: { key: l.key } });
-    await a.info();
-    return a;
+    // One join for the link, however many open() it: the link is spent once the join succeeds, or once the file
+    // refuses it for good (a 4xx: revoked, expired, removed). A join that failed otherwise is tried again next time.
+    joining ??= (async () => {
+      const a = new LiveWorker(l.actor);
+      try {
+        await liveWorkerJson(`${a.path}/_join`, { method: "POST", json: { key: l.key } });
+      } catch (e) {
+        const status = (e as { status?: unknown }).status;
+        if (typeof status === "number" && status >= 400 && status < 500 && status !== 429) launchLink = undefined;
+        joining = undefined;
+        throw e;
+      }
+      launchLink = undefined;
+      await a.info();
+      return a;
+    })();
+    return joining;
   },
 };
 
 /**
- * A link that opens this app on LiveWorker `id` and gives whoever opens it `role`
- * (editor by default; viewers can share only as viewers). The app shows it
- * in its own share sheet.
+ * Shares LiveWorker `id`: opens appOS's Share sheet for it, the people on it with their role and the link each joined
+ * by, and, for its owner, inviting people and the share links (new, copy, revoke). The same sheet for every app;
+ * resolves once it is shown. `id` is one of this app's files. Call it from the person's click or key press in the app,
+ * within a few seconds of it: without one it rejects with code "needs-user-gesture" and nothing opens.
  */
-async function share(id: string, role: "editor" | "viewer" = "editor"): Promise<string> {
-  const { key } = await liveWorkerJson<{ key: string }>(`${new LiveWorker(id).path}/_invite?role=${role}`);
-  return (await ask<{ url: string }>("appos:share-link", { actor: id, key })).url;
-}
-
-/**
- * Opens appOS's Share sheet for LiveWorker `id`: the people on it with their role
- * and the link each joined by, and, for its owner, the share links (new,
- * copy, revoke). The same sheet for every app; resolves once it is shown.
- */
-async function openShare(id: string): Promise<void> {
+async function share(id: string): Promise<void> {
   await ask("appos:share-sheet", { actor: id });
 }
 
@@ -1056,7 +1267,6 @@ export class LiveText {
   readonly url: string;
   #port: MessagePort;
   #data: string | undefined;
-  #rev = 0;
   /** The newest local write the cloud hasn't confirmed. */
   #pending: string | undefined;
   #sent = 0;
@@ -1079,9 +1289,6 @@ export class LiveText {
   /** The file's text as this frame last saw it; undefined until loaded(). */
   get data(): string | undefined {
     return this.#data;
-  }
-  get rev(): number {
-    return this.#rev;
   }
   get status(): LiveTextStatus {
     return this.#status;
@@ -1142,7 +1349,6 @@ export class LiveText {
       case "welcome": {
         // A new connection: what was sent before may be lost.
         this.#sent = this.#acked = 0;
-        this.#rev = m.rev as number;
         const data = m.data as string;
         const first = this.#data === undefined;
         if (this.#pending !== undefined && this.#pending !== data) this.#put(this.#pending);
@@ -1156,11 +1362,9 @@ export class LiveText {
         break;
       }
       case "ack":
-        this.#rev = m.rev as number;
         if (++this.#acked >= this.#sent) this.#pending = undefined;
         break;
       case "data":
-        this.#rev = m.rev as number;
         // A write that reached the cloud before ours: ours replaces it.
         if (this.#pending === undefined) this.#changed(m.data as string);
         break;
@@ -1168,6 +1372,8 @@ export class LiveText {
         if (this.#status.state === "live") this.#setStatus({ state: "live", peers: m.peers as number });
         break;
       case "error":
+        // A save refused (too big, not understood) is answered too: it won't come back as an ack.
+        if ((m.code === "too-big" || m.code === "bad-message") && ++this.#acked >= this.#sent) this.#pending = undefined;
         if (m.code === "offline") this.#setStatus({ state: "offline", message: String(m.message) });
         else this.#setStatus({ state: "error", code: String(m.code), message: String(m.message) });
         break;
@@ -1207,7 +1413,7 @@ async function shareFile(data: string): Promise<{ url: string; created: boolean 
  * "clipboard" is reading the clipboard, for an app whose manifest declares "clipboard-read" (appos.permissions): once
  * granted, the app's frame may read it from its next launch, which appos.restart() brings on.
  */
-export type Capability = "ai" | "microphone" | "github" | "atproto" | "clipboard";
+export type Capability = "ai" | "microphone" | "github" | "atproto" | "clipboard" | "local-network";
 export type PermissionState = "granted" | "denied" | "prompt";
 
 /** A port to the shell for one AI call or voice session. */
@@ -1237,7 +1443,7 @@ export type StreamPart = { type: string; [k: string]: unknown };
  * call options in (prompt, tools, maxOutputTokens…; no headers or signal),
  * its stream parts out. `model` is a hint: the provider the user set up
  * decides. Errors with code "not-configured" mean no AI is set up; offer
- * appos.openSettings(). The AI SDK model on top is appos-client/ai-sdk.
+ * appos.openSettings().
  */
 export function aiCall(options: Record<string, unknown>, model?: string, signal?: AbortSignal): ReadableStream<StreamPart> {
   const port = shellPort("appos:ai");
@@ -1290,11 +1496,6 @@ export function aiCall(options: Record<string, unknown>, model?: string, signal?
   });
 }
 
-bindShell({
-  call: aiCall,
-  permission: () => permissions.query("ai"),
-  inShell: () => typeof window !== "undefined" && window.parent !== window,
-});
 
 export type VoiceEvent =
   | { event: "listening"; provider: string; onDevice: boolean; downloading?: boolean }
@@ -1349,10 +1550,10 @@ const permissions = {
   },
 };
 
-// --- Connections (01-spec/10-connections.md)
+// --- Connections (apps/examples/gallery/docs/01-spec/10-connections.md)
 //
 // The person's accounts at other services, held by appOS: GitHub and their Atmosphere account ("atproto", to publish
-// records: 01-spec/11-atproto.md), each connected once in appOS Settings, and servers they choose (an MCP server, an
+// records: apps/examples/gallery/docs/01-spec/11-atproto.md), each connected once in appOS Settings, and servers they choose (an MCP server, an
 // API), connected in appOS's own dialog when the app asks. The app sends requests without
 // credentials and appOS adds the token or key on the way out, only to the connection's own server. The app never
 // sees one. Declared in the manifest: appos.connections { github: { scopes }, atproto: { scopes }, custom: true }.
@@ -1395,7 +1596,7 @@ async function connectionFetch(id: string, url: string, init: ConnectionInit = {
     { op: "fetch", connection: id, request: { method: init.method ?? "GET", url, headers, body } },
     10 * 60_000,
   );
-  const empty = answer.status === 204 || answer.status === 304 || (init.method ?? "GET").toUpperCase() === "HEAD";
+  const empty = answer.status === 204 || answer.status === 205 || answer.status === 304 || (init.method ?? "GET").toUpperCase() === "HEAD";
   return new Response(empty ? null : answer.body, { status: answer.status, headers: answer.headers });
 }
 
@@ -1420,10 +1621,7 @@ const connections = {
   },
 };
 
-// --- GitHub: the "github" connection (01-spec/09-github.md)
-
-/** @deprecated The same as ConnectionInit. */
-export type GithubInit = ConnectionInit;
+// --- GitHub: the "github" connection (apps/examples/gallery/docs/01-spec/09-github.md)
 
 const GITHUB_API = "https://api.github.com";
 
@@ -1456,17 +1654,22 @@ async function githubPermission(owner: string, repo: string): Promise<GithubPerm
 const github = { fetch: githubFetch, permission: githubPermission };
 
 let launchLink = launchLinkOnce();
+/** The share link's join while it runs or once it has (liveWorkers.launched). */
+let joining: Promise<LiveWorker> | undefined;
 let launchedData = launchDataOnce();
 
 export const appos = {
   /** The app's backend: backend.fetch(path), backend.connect(path). No URL reaches it. */
   backend,
-  /** The app's LiveWorkers: create, open, list, grant, revoke, launched (appos.actors in the manifest). */
+  /** The app's LiveWorkers: create, open, list, revoke, launched (appos.actors in the manifest). */
   liveWorkers,
-  /** A share link to a LiveWorker for a role: share(id, "viewer"). */
+  /** Shares a LiveWorker: opens appOS's Share sheet for it, its people and links. */
   share,
-  /** appOS's Share sheet for a LiveWorker: openShare(id). */
-  openShare,
+  /**
+   * appOS's Share sheet for a LiveWorker.
+   * @deprecated The same call as appos.share(id), which stays; openShare goes in a later release.
+   */
+  openShare: share,
   /** Hears when the person's role in a LiveWorker changed, null once they lost access: onAccess(({ actor, role }) => …). */
   onAccess,
   /** { version, previousVersion }: previousVersion only on the first launch after an update. */
@@ -1486,7 +1689,11 @@ export const appos = {
    * Answers when there was nothing to apply ("none"), or the check failed.
    */
   checkForUpdate(): Promise<{ status: string; version?: string; build?: number; error?: string }> {
-    return ask("appos:check-update", {}, 120_000);
+    // The shell answers a failed check with its `error` field, which ask() rejects on: here it is an answer.
+    return ask<{ status: string; version?: string; build?: number; error?: string }>("appos:check-update", {}, 120_000).catch((e: unknown) => {
+      if (e instanceof CloudError && e.details.status === "failed") return { status: "failed", error: e.code };
+      throw e;
+    });
   },
   /**
    * What this origin ran before, on the first launch after an update (after
@@ -1515,6 +1722,8 @@ export const appos = {
    * the app to decode into its own format. The file is local and the link
    * reopens it, so fill the file only when it is new. It came from a link:
    * treat it as untrusted input.
+   * @deprecated Nothing makes file links any more (a live file's link, appos.shareFile, replaced them). It goes in the
+   * release after 0.0.24, with the shell's #d= and bare /a/<did> branches (ShareOpen, FILE_LINK_DATA, dataStartPath).
    */
   launchData() {
     const d = launchedData;
@@ -1529,7 +1738,15 @@ export const appos = {
   liveText,
   /** Moves this frame's file to the cloud as a live file; resolves to its link. */
   shareFile,
-  /** The live file this frame runs; undefined in appOS from before live files. */
+  /**
+   * The live file this frame runs; undefined when this frame was opened without a file. In an app with LiveWorkers
+   * (appos.actors) a file is a LiveWorker on the person's host: open `actor` with appos.liveWorkers.open(). appOS
+   * picks the host, and moves a file made on this device (signed out) to it the next time it opens with a host that
+   * takes it, under the same `id` (for now only for the apps and builds the shell lists in moves-in.ts; any other
+   * app's file stays on this device). So `actor` is missing while no host can (signed out, offline). A frame's own
+   * storage is only a cache (Safari wipes it at every quit): what the app kept there for `id` meanwhile, it moves
+   * into the LiveWorker when it finds both, then deletes it there.
+   */
   async liveFile(): Promise<LiveFile | undefined> {
     return (await getHello()).grain;
   },
@@ -1581,25 +1798,41 @@ export const appos = {
     },
     /**
      * The Files app only: renames a file. Names are unique in a folder by name alone; a taken one rejects with
-     * CloudError "name-taken". Resolves to the name it has now.
+     * CloudError "name-taken". Resolves to the name it has now. `from`: the name the caller showed the person; when the
+     * file is called something else now, nothing changes and it rejects with CloudError "changed".
      */
-    async rename(key: string, name: string): Promise<string> {
-      return (await ask<{ title: string }>("appos:files-do", { op: "rename", key, name }, 60_000)).title;
+    async rename(key: string, name: string, { from }: { from?: string } = {}): Promise<string> {
+      return (await ask<{ title: string }>("appos:files-do", { op: "rename", key, name, ...(from !== undefined ? { from } : {}) }, 60_000)).title;
     },
-    /** The Files app only: moves a file into a folder on its host ("" for the top). */
-    async move(key: string, folder: string): Promise<void> {
-      await ask("appos:files-do", { op: "move", key, folder }, 60_000);
+    /** The Files app only: moves a file into a folder on its host ("" for the top). `from`: as for rename(). */
+    async move(key: string, folder: string, { from }: { from?: string } = {}): Promise<void> {
+      await ask("appos:files-do", { op: "move", key, folder, ...(from !== undefined ? { from } : {}) }, 60_000);
     },
     /**
      * The Files app only: deletes a file. Its owner's goes to Trash where its host has one ("trash") and for good
      * elsewhere ("delete"); anyone else's leaves their view on this device ("remove") and stays for its owner.
+     * `expect`: what the caller showed the person. When the shell would now do something else (the file's app was
+     * installed meanwhile, say), it does nothing and rejects with CloudError "changed", whose `details.kind` is what
+     * it would do now. `at`: the file's `at` as listed; a file on this device made since under the same key (another
+     * one) stays, and it rejects with CloudError "no-file". `from`: as for rename().
      */
-    async delete(key: string): Promise<"trash" | "delete" | "remove"> {
-      return (await ask<{ kind: "trash" | "delete" | "remove" }>("appos:files-do", { op: "delete", key }, 60_000)).kind;
+    async delete(key: string, { expect, at, from }: { expect?: "trash" | "delete" | "remove"; at?: number; from?: string } = {}): Promise<"trash" | "delete" | "remove"> {
+      return (await ask<{ kind: "trash" | "delete" | "remove" }>("appos:files-do", { op: "delete", key, ...(expect ? { expect } : {}), ...(at !== undefined ? { at } : {}), ...(from !== undefined ? { from } : {}) }, 60_000)).kind;
     },
     /** The Files app only: opens the shell's Share sheet on a file (its people, roles and links). */
     async share(key: string): Promise<void> {
       await ask("appos:files-do", { op: "share", key }, 60_000);
+    },
+    /**
+     * The Files app only: forks a file, which copies it on its host. The copy has the file's data and one member, the
+     * user; the file's sign-ins and who it is shared with are never copied, and the file itself doesn't change. With no
+     * `into` the copy is a duplicate, a file of the same app. With `into` (a `did` from the file's `forks`) it belongs
+     * to that fork of the app, and appOS asks the user first, naming the fork: when they say no, this rejects with
+     * CloudError "cancelled". Only the owner of a file on the appOS cloud forks it (CloudError "forbidden",
+     * "unsupported"). Resolves to the copy's name. `from`: as for rename().
+     */
+    async fork(key: string, { into, from }: { into?: string; from?: string } = {}): Promise<string> {
+      return (await ask<{ title: string }>("appos:files-do", { op: "fork", key, ...(into !== undefined ? { into } : {}), ...(from !== undefined ? { from } : {}) }, 24 * 3600_000)).title;
     },
     /** The Files app only: the files in Trash, newest first. */
     async trash(): Promise<TrashedFile[]> {
@@ -1623,9 +1856,12 @@ export const appos = {
         throw e;
       }
     },
-    /** The Files app only: deletes every file in Trash for good. */
-    async emptyTrash(): Promise<void> {
-      await ask("appos:files-do", { op: "empty" }, 300_000);
+    /**
+     * The Files app only: deletes every file in Trash for good. `files`: the ones the caller showed (trash() entries);
+     * only those go, and none when one of them changed since (CloudError "changed").
+     */
+    async emptyTrash(files?: Pick<TrashedFile, "key" | "deleted">[]): Promise<void> {
+      await ask("appos:files-do", { op: "empty", ...(files ? { files: files.map(({ key, deleted }) => ({ key, deleted })) } : {}) }, 300_000);
     },
     /** The Files app only: a host's folders. Folders only organize; sharing is per file. */
     folders: {
@@ -1691,16 +1927,22 @@ export const appos = {
   },
   /**
    * Local live files the user deleted since the app last ran: delete their data
-   * (it shares this origin). Called once per launch with the ids.
+   * (it shares this origin). Called once per launch with the ids; return a promise that settles once they're deleted.
+   * Until it resolves (a launch closed first, or it rejects), the next launch hands the same ids again. That holds
+   * for a callback set before the app's first appOS call (at its module's top, say); the ids go to a later one once.
    */
   onLiveFileRemoved(fn: (ids: string[]) => void | Promise<void>) {
     removedListeners.push(fn);
-    if (removedSeen?.length) void fn(removedSeen);
+    if (removedSeen?.length) void deliverRemoved([fn], removedSeen);
     else void getHello().catch(() => {});
   },
-  /** Names the app in the SDK's sheets. */
+  /**
+   * Names the app in the SDK's sheets.
+   * @deprecated The sheets use the app's name from its manifest (else its page's <title>); drop the call.
+   */
   setName(name: string) {
     appName = name;
+    named = true;
   },
   /** Names the file this frame runs, as Home and the tab show it. */
   async setTitle(title: string): Promise<void> {
@@ -1708,7 +1950,7 @@ export const appos = {
   },
   /**
    * A count for the shell to show on this app's tile or tab (unread items, say); 0 clears it. A whole number,
-   * 0 or more. Nothing comes back, and a shell may show it or ignore it (appOS itself doesn't show it yet).
+   * 0 or more. Nothing comes back, and a shell may show it or ignore it (appOS itself ignores it).
    * Outside a shell it does nothing.
    */
   setBadge(count: number): void {
@@ -1732,6 +1974,16 @@ export const appos = {
   setSelection,
   /** In a page another app shows: what is selected in that app, now and as it changes. */
   onSelection,
+  /** Whether a site runs this page (appos-host's embed) rather than appOS. False in a tab of its own. */
+  async onSite(): Promise<boolean> {
+    if (window.parent === window) return false;
+    try {
+      return (await getHello()).site === true;
+    } catch (e) {
+      // appos-host up to 0.0.41 answers hello "unavailable"; appOS's shells always answer it.
+      return e instanceof CloudError && e.code === "unavailable";
+    }
+  },
   /**
    * How many CSS px of the shell's own chrome (a host page's mark, say) cover the start of the app's header, from
    * the shell's hello: pad the header's start by it. 0 when the shell says nothing (appOS itself) or outside a shell.
@@ -1784,6 +2036,37 @@ export const appos = {
     await ask("appos:open-external", { url });
   },
   /**
+   * @deprecated backend.fetch, backend.connect and backend.token() do this now: backend.fetch's data goes straight to the
+   * file's host with the app's own token. These stay one more release.
+   *
+   * Experimental. DBAT (DID-Bound App Tokens): a short token from the person's host for this app alone, which the app
+   * presents to its own backend (one outside appOS too). The host's broker, a frame the shell shows beside the app,
+   * hands it straight to this app's origin after checking it against the app's DID, so the shell never holds it.
+   *   - `token()`: `{ token, expires_in }`, a JWT whose `aud` is this app's DID, `iss` the host's origin, `sub` the
+   *     person there and `origin` this app's origin, signed with a key at the host's
+   *     `/.well-known/openid-configuration` jwks_uri. Kept until a minute before it runs out. When the broker needs a
+   *     tap (Safari, a new shell), it shows its own button and this waits for it. Rejects with a CloudError: "no-broker"
+   *     (this appOS has no host to ask, or it's signed out), "login_required", "consent_required", "wrong_origin",
+   *     "timeout".
+   */
+  dbat: {
+    /** @deprecated backend.token(). */
+    token: (): Promise<{ token: string; expires_in: number }> => dbatToken(),
+    /** @deprecated backend.fetch: the same call, straight to the file's host (appOS's controls still go through the shell). */
+    async fetch(path: string, init: RequestInit = {}): Promise<Response> {
+      const method = (init.method ?? "GET").toUpperCase();
+      const headers = new Headers(init.headers);
+      const encoded = await bodyBytes(init.body, init.signal);
+      if (encoded.type && !headers.has("content-type")) headers.set("content-type", encoded.type);
+      return ownCall(path, { method, headers, ...(encoded.bytes && method !== "GET" && method !== "HEAD" ? { body: encoded.bytes } : {}), signal: init.signal });
+    },
+    /** @deprecated backend.connect: the same socket. */
+    async connect(path: string, protocols: string | string[] = []): Promise<WebSocket> {
+      const h = await getHello();
+      return directSocket(await directBackend(h, path), path, typeof protocols === "string" ? [protocols] : protocols);
+    },
+  },
+  /**
    * Hands appOS a signed app bundle (.swbn bytes) to install: appOS asks the person in its own prompt, then installs
    * the app and opens it in a tab. Rejects with code "declined" when they say no. The app it installs is like any
    * other: its own sandbox, its own data, and its manifest's appos.network. A bundle of an installed app updates it, and
@@ -1793,15 +2076,18 @@ export const appos = {
   async install(bundle: ArrayBuffer): Promise<{ name: string; did: string }> {
     return (await ask<{ app: { name: string; did: string } }>("appos:install", { bundle }, 600_000, [bundle])).app;
   },
-  /** Opens appOS Settings (AI & voice, permissions), e.g. after a "not-configured" error. */
+  /**
+   * Opens appOS Settings (AI & voice, permissions), e.g. after a "not-configured" error. Call it from the person's
+   * click or key press in the app (a button's onClick), within a few seconds of it: without one it rejects with code
+   * "needs-user-gesture" and nothing opens, so an app can't put Settings in front of the person on its own.
+   */
   async openSettings(): Promise<void> {
     await ask("appos:open-settings");
   },
   permissions,
   /**
    * Language models through the shell (the "ai" capability), in the shape of the browser's Prompt API:
-   * `const s = await appos.LanguageModel.create(); await s.prompt("Hi")`. For the AI SDK, apposModel() from
-   * appos-client/ai-sdk.
+   * `const s = await appos.LanguageModel.create(); await s.prompt("Hi")`. The one way an app calls a model.
    */
   LanguageModel,
   /** Live transcription through the shell (the "microphone" capability). */
@@ -1811,5 +2097,12 @@ export const appos = {
   /** GitHub through appOS, as the person: the "github" connection's fetch, and permission. */
   github,
 };
+
+// appos.files's calls are what the build tools look for (files-calls.ts): this fails to compile, naming the call,
+// while a call of appos.files isn't listed there, or a listed one isn't a call.
+type FilesCall = keyof typeof appos.files;
+type ListedFilesCall = (typeof import("./files-calls.ts").FILES_CALLS)[number];
+const filesCallsListed: [Exclude<FilesCall, ListedFilesCall>, Exclude<ListedFilesCall, FilesCall>] extends [never, never] ? true : [Exclude<FilesCall, ListedFilesCall>, Exclude<ListedFilesCall, FilesCall>] = true;
+void filesCallsListed;
 
 export default appos;

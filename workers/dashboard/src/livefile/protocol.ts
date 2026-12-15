@@ -1,5 +1,5 @@
 // Live files in the appOS cloud: the wire format and the limits. Pure, so the
-// cloud worker (workers/cloud/livefile.ts), the shell and the tests share one copy.
+// cloud worker (workers/cloud/livefile.ts) and the shell share one copy.
 //
 // A live file has no owner and no account behind it. Its link is the
 // capability: https://<dashboard>/f/<id>#k=<key>. The id names the file; the
@@ -30,10 +30,10 @@ export const FILE_KEY_HEADER = "x-appos-file-key";
 /** A file's text, UTF-8: 512 KB. */
 export const MAX_FILE_BYTES = 512 * 1024;
 /** One WebSocket message: the text plus its JSON envelope and escapes. */
-export const MAX_MESSAGE_BYTES = 1024 * 1024;
+const MAX_MESSAGE_BYTES = 1024 * 1024;
 /** New files per client IP (IPv6: per /64), per hour and per day. */
-export const CREATES_PER_HOUR = 30;
-export const CREATES_PER_DAY = 200;
+const CREATES_PER_HOUR = 30;
+const CREATES_PER_DAY = 200;
 /** A file nobody opened for this long is deleted. */
 export const GC_DAYS = 90;
 export const GC_MS = GC_DAYS * 24 * 60 * 60 * 1000;
@@ -51,7 +51,7 @@ export type FileMessage =
   | { t: "peers"; peers: number }
   | { t: "error"; code: string; message: string };
 
-export type ClientMessage = { t: "put"; data: string };
+type ClientMessage = { t: "put"; data: string };
 
 export const byteLength = (s: string) => new TextEncoder().encode(s).length;
 
@@ -69,33 +69,6 @@ export function parseClientMessage(raw: string): ClientMessage | undefined {
   return undefined;
 }
 
-export function base64url(bytes: Uint8Array): string {
-  let s = "";
-  for (const b of bytes) s += String.fromCharCode(b);
-  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-export const randomToken = (n: number) => base64url(crypto.getRandomValues(new Uint8Array(n)));
-
-export async function hashKey(key: string): Promise<string> {
-  return base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key))));
-}
-
-/** Constant-time string comparison (both are hashes of the same length). */
-export function sameHash(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
-
-/** The key a WebSocket request offers in its subprotocols. */
-export function keyFromProtocols(header: string | null): string | undefined {
-  for (const p of (header ?? "").split(",").map((s) => s.trim())) {
-    if (p.startsWith(FILE_KEY_PROTOCOL)) return p.slice(FILE_KEY_PROTOCOL.length);
-  }
-  return undefined;
-}
 
 export function liveFileUrl(origin: string, id: string, key: string): string {
   return `${origin}/f/${id}#k=${key}`;

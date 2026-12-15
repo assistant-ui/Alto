@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/mcp.ts at 67686c274f99a336fc61e2ccf7203eded88e58e4: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/mcp.ts at 69acaad0e8585a29173394fb6de4ea4663cbdc20: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * `board mcp`: a stdio MCP server with the board's events for harnesses that can't follow a stream. Two read tools,
  * `events` and `tasks`; no write tools (writes go through the CLI).
@@ -7,7 +7,7 @@ import { createInterface } from "node:readline";
 import { attached, type Attached } from "./boards.ts";
 import type { Identity } from "./client.ts";
 import { cwdSession, sessionState } from "./config.ts";
-import { namedFor } from "./hooks.ts";
+import { namedFor } from "./join.ts";
 import { envSession, identityOf } from "./identity.ts";
 import { inboxClient, type InboxClient } from "./inbox.ts";
 import { newEvents } from "./stream.ts";

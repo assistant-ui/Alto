@@ -1,5 +1,5 @@
 // The shell's client for one host: a backend the user signed this
-// shell in to, like nomOS (01-spec/08-live-workers.md, "Hosts"). The shell
+// shell in to, like nomOS (apps/examples/gallery/docs/01-spec/08-live-workers.md, "Hosts"). The shell
 // registers one per account the user adds on a host (Manage accounts → Add
 // account → Custom), each with its own token and DPoP key.
 //
@@ -22,10 +22,13 @@
 //            code_challenge_methods_supported: ["S256"],
 //            dpop_signing_alg_values_supported: ["ES256"],
 //            authorization_response_iss_parameter_supported?: true,
-//            appos_always_on?: true }
+//            appos_always_on?: true, appos_local_network?: true }
 //
 // appos_always_on: the host is a server that stays up (a home server, a VPS), not a computer that sleeps; the New
 // dialog's server-or-device rule reads it (hosts.ts, isServerHost).
+// appos_local_network: the host is on the person's own network (a LAN, a tailnet), which browsers guard (Chrome's
+// Local Network Access): once the person connected it here, an app opened on one of its files gets the local network
+// delegated to its frame, so its own calls reach the host (hosts.ts, onLocalNetwork).
 //
 // Then an authorization code flow with PKCE (S256) and DPoP:
 //
@@ -87,8 +90,7 @@
 // Pure: no DOM, no IndexedDB. The shell's wiring is saved-hosts.ts.
 import { CLOUD, HOST_RE, liveWorkerId, hostLiveWorkerId, parseHostLiveWorkerId, type LiveWorkerRef } from "./model";
 import type { LiveWorkerEntry, LiveWorkerHost, LiveWorkerHostRequest, HostFile, HostedApp } from "./hosts";
-import { innerBundle, sha512 } from "../swbn/integrity";
-import { dialLimit } from "../dial";
+import { bundleHash } from "../swbn/verify";
 import type { ErrorReport } from "../error-reports";
 import { withKeepalive } from "../keepalive";
 
@@ -99,7 +101,7 @@ export const HOST_API = "/appos-host/v1";
  */
 const REPORT_PROOF_FRESH_MS = 60_000;
 /**
- * One older than this isn't sent: a new one is signed. Hosts accept a proof up to 5 minutes old (01-spec/08-live-workers.md,
+ * One older than this isn't sent: a new one is signed. Hosts accept a proof up to 5 minutes old (apps/examples/gallery/docs/01-spec/08-live-workers.md,
  * "Requests"); the 2 minutes left are for a shell whose clock runs behind the host's.
  */
 const REPORT_PROOF_USE_MS = 180_000;
@@ -107,7 +109,7 @@ const REPORT_PROOF_USE_MS = 180_000;
 export const DISCOVERY_PATH = "/.well-known/oauth-authorization-server";
 export const APP_HEADER = "x-appos-app";
 
-export interface HostConfig {
+interface HostConfig {
   /** The host's origin, https (http only for localhost or 127.0.0.1). */
   url: string;
   /** This shell's host token. */
@@ -116,7 +118,7 @@ export interface HostConfig {
   key: CryptoKeyPair;
 }
 
-export interface HostDeps {
+interface HostDeps {
   fetch?: typeof fetch;
 }
 
@@ -214,6 +216,8 @@ export interface HostSignIn {
   iss: boolean;
   /** It says it's always on (appos_always_on). */
   alwaysOn: boolean;
+  /** It says it's on the person's own network (appos_local_network). */
+  localNetwork: boolean;
 }
 
 const MAX_METADATA = 16 * 1024;
@@ -261,7 +265,7 @@ export async function discoverHost(origin: string, doFetch: typeof fetch = fetch
   if (!has(doc.response_types_supported, "code")) throw notHost("it doesn't do the authorization code flow.");
   if (!has(doc.code_challenge_methods_supported, "S256")) throw notHost("it doesn't do PKCE (S256).");
   if (!has(doc.dpop_signing_alg_values_supported, "ES256")) throw notHost("it doesn't do DPoP (ES256).");
-  return { origin, authorizationEndpoint: authorize, iss: doc.authorization_response_iss_parameter_supported === true, alwaysOn: doc.appos_always_on === true };
+  return { origin, authorizationEndpoint: authorize, iss: doc.authorization_response_iss_parameter_supported === true, alwaysOn: doc.appos_always_on === true, localNetwork: doc.appos_local_network === true };
 }
 
 /** `raw` when it is a URL on `origin` with no fragment or credentials, else undefined. */
@@ -367,16 +371,6 @@ export async function revokeHostToken(host: string, token: string, key: CryptoKe
   if (!res.ok && res.status !== 401) throw await errorOf(res);
 }
 
-const hashes = new WeakMap<ArrayBuffer, Promise<string>>();
-async function hashOf(bundle: ArrayBuffer): Promise<string> {
-  let h = hashes.get(bundle);
-  if (!h) {
-    h = sha512(innerBundle(new Uint8Array(bundle))).then((d) => [...d].map((b) => b.toString(16).padStart(2, "0")).join(""));
-    hashes.set(bundle, h);
-  }
-  return h;
-}
-
 /** One of the person's agents signed in to a host by device login. */
 export interface HostLogin {
   id: string;
@@ -396,7 +390,7 @@ const shortText = (v: unknown, max = 200): string | undefined => (typeof v === "
 const time = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined);
 
 /** A host's answer to GET /logins, checked: only well-formed logins, at most 50, each with at most 20 actions. */
-export function cleanLogins(raw: unknown): HostLogin[] {
+function cleanLogins(raw: unknown): HostLogin[] {
   const list = (raw as { logins?: unknown } | null)?.logins;
   if (!Array.isArray(list)) return [];
   const out: HostLogin[] = [];
@@ -430,6 +424,8 @@ export class LiveWorkerHostClient implements LiveWorkerHost {
   readonly id: string;
   /** What its sign-in metadata says, once read (saved-hosts.ts): a device until then. */
   alwaysOn = false;
+  /** Whether it's on the person's own network: its saved word, then its sign-in metadata's (saved-hosts.ts). */
+  localNetwork = false;
   readonly #origin: string;
   readonly #token: string;
   readonly #key: CryptoKeyPair;
@@ -461,8 +457,10 @@ export class LiveWorkerHostClient implements LiveWorkerHost {
     return ref && liveWorkerId({ host: this.id, ...ref });
   }
 
-  async create(app: HostedApp, name: string, { home = false }: { home?: boolean } = {}): Promise<{ id: string }> {
-    const res = await this.#withBundle(app, "POST", `/actors/${name}${home ? "?home" : ""}`);
+  async create(app: HostedApp, name: string, { home = false }: { home?: boolean | "if-free" } = {}): Promise<{ id: string }> {
+    let res = await this.#withBundle(app, "POST", `/actors/${name}${home ? "?home" : ""}`);
+    // "if-free" (New): a 200 is the home file there already, not a new one; a plain new file then.
+    if (home === "if-free" && res.status === 200) res = await this.#withBundle(app, "POST", `/actors/${name}`);
     if (!res.ok) throw await errorOf(res);
     const id = this.#whole(((await res.json()) as { id?: unknown }).id);
     if (!id) throw new HostError("bad-actor", "The host sent no usable live file id.");
@@ -574,7 +572,7 @@ export class LiveWorkerHostClient implements LiveWorkerHost {
 
   /** A request that runs the app's code: sends the bundle once if the host asks for it. */
   async #withBundle(app: HostedApp, method: string, path: string, req?: LiveWorkerHostRequest): Promise<Response> {
-    const hash = app.hosted ? app.hosted.hash : app.bundle ? await hashOf(app.bundle) : undefined;
+    const hash = app.hosted ? app.hosted.hash : app.bundle ? await bundleHash(app.bundle) : undefined;
     const go = () => this.#send(app, method, path, req, hash);
     let res = await go();
     if (res.status === 409 && (app.bundle || app.hosted) && hash) {
@@ -585,6 +583,13 @@ export class LiveWorkerHostClient implements LiveWorkerHost {
       }
     }
     return res;
+  }
+
+  async holdBuild(app: HostedApp, again: boolean): Promise<string> {
+    const hash = app.hosted ? app.hosted.hash : app.bundle ? await bundleHash(app.bundle) : undefined;
+    if (!hash) throw new HostError("bundle-unknown", "This app has no build to send.", 409);
+    if (again) await this.#upload(app, hash);
+    return hash;
   }
 
   #upload(app: HostedApp, hash: string): Promise<void> {
@@ -616,12 +621,7 @@ export class LiveWorkerHostClient implements LiveWorkerHost {
     const headers = this.#headers(app, await dpopProof(this.#key, method, url, this.#token), req?.headers);
     if (hash) headers.set("x-appos-client-hash", hash);
     const body = method === "GET" || method === "HEAD" ? undefined : req?.body;
-    const dial = dialLimit(req?.signal, path);
-    try {
-      return await doFetch(url, { method, headers, body, credentials: "omit", cache: "no-store", redirect: "error", signal: dial.signal });
-    } finally {
-      dial.answered();
-    }
+    return doFetch(url, { method, headers, body, credentials: "omit", cache: "no-store", redirect: "error", signal: req?.signal });
   }
 }
 
@@ -637,7 +637,7 @@ function within(url: string, prefix: string): boolean {
 }
 
 /** An http(s) URL, resolved against `base`; undefined for anything else. */
-export function webUrl(raw: unknown, base: string): string | undefined {
+function webUrl(raw: unknown, base: string): string | undefined {
   if (typeof raw !== "string") return undefined;
   try {
     const u = new URL(raw, base);

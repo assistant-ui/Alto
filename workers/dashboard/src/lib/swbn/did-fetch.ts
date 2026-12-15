@@ -2,10 +2,11 @@
 // https://plc.directory/<did>) and answers as a small JSON API would: 200 with the document, 404 when there is none, 422
 // when it is another DID's, 400 for an unsupported DID, 502 when the publisher could not be asked.
 //
-// Two places run it. The sandbox's boot page, in the browser (browserDidFetch, the default in identity.ts): it reads
-// the document straight from the publisher, with no credentials, so the sandbox's server never learns which app runs
-// (AUI-856). The publisher must send Access-Control-Allow-Origin: * (plc.directory does); one that doesn't can't be
-// read, and the app doesn't install. And appOS's cloud (workers/cloud/worker.ts), server side, for what it deploys.
+// Any browser page or worker runs it straight from the publisher (browserDidFetch, the default in identity.ts): the
+// sandbox's boot page and service worker, the dashboard, and host pages through appos-host's checkKeys. It reads the
+// document with no credentials, so no server of appOS's learns which app runs (AUI-856). The publisher must send
+// Access-Control-Allow-Origin: * (plc.directory does); one that doesn't can't be read, and the app doesn't install.
+// And appOS's cloud (workers/cloud/worker.ts), server side, for what it deploys.
 import { parseDid } from "./identity.ts";
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -20,23 +21,40 @@ function json(body: unknown, status: number): Response {
   });
 }
 
-/** Reads at most `max` bytes of a body; undefined if it is bigger. */
-export async function readCapped(res: Response, max: number): Promise<Uint8Array | undefined> {
+/**
+ * Reads at most `max` bytes of a body; undefined if it is bigger. With `ms`, a body that isn't all there by then rejects;
+ * either way the body is cancelled, so the request lets go. Pass `ms` only for a body no fetch signal already guards.
+ */
+export async function readCapped(res: Response, max: number, ms?: number): Promise<Uint8Array | undefined> {
   const declared = Number(res.headers.get("content-length"));
   if (declared > max) return undefined;
   if (!res.body) return new Uint8Array();
   const reader = res.body.getReader();
+  let late = false;
+  const timer =
+    ms === undefined
+      ? undefined
+      : setTimeout(() => {
+          late = true;
+          void reader.cancel().catch(() => {});
+        }, ms);
   const chunks: Uint8Array[] = [];
   let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.length;
-    if (size > max) {
-      await reader.cancel().catch(() => {});
-      return undefined;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      // The cancel ends the read as if the body were done: what came isn't all of it.
+      if (late) throw new Error("The body didn't come in time.");
+      if (done) break;
+      size += value.length;
+      if (size > max) {
+        await reader.cancel().catch(() => {});
+        return undefined;
+      }
+      chunks.push(value);
     }
-    chunks.push(value);
+  } finally {
+    clearTimeout(timer);
   }
   const out = new Uint8Array(size);
   let at = 0;
@@ -60,8 +78,8 @@ const JSON_TYPE = /^application\/(did\+ld\+json|did\+json|ld\+json|json)\s*(;|$)
 export async function fetchDidDocument(url: URL, fetcher: Fetch = fetch): Promise<Response> {
   const did = parseDid(url.searchParams.get("id") ?? "");
   if (!did || did.method === "key") return json({ error: "id must be a did:web or did:plc" }, 400);
+  // parseDid wrote it: https, no port.
   const target = new URL(did.url);
-  if (target.protocol !== "https:" || target.port !== "") return json({ error: "https on 443 only" }, 400);
   let res: Response;
   try {
     res = await fetcher(target.href, {
@@ -105,7 +123,7 @@ export const DID_CORS_HEADER = "Access-Control-Allow-Origin: *";
 
 /**
  * A DID document read straight from its publisher, in a browser: for a `/__appos/did?id=<did>` style request (the
- * resolvers' contract, identity.ts). No credentials, no referrer, no cache, no redirects.
+ * fetcher allowedKeys takes, identity.ts). No credentials, no referrer, no cache, no redirects.
  */
 export function browserDidFetch(u: string): Promise<Response> {
   return fetchDidDocument(new URL(u, "https://did.invalid"), (href, init) =>

@@ -1,4 +1,4 @@
-// What app code may fetch, as pure rules: the Gateway (workers/cloud/worker.ts) asks `checkEgress` before every request a
+// What app code may fetch: the Gateway (workers/cloud/worker.ts) asks `checkEgress` before every request a
 // LiveWorker or an app server sends, and sends it only when the answer is ok.
 //
 // - https on 443 only, to a hostname (never an IP literal), never appOS's own hosts or a private or special-use name;
@@ -12,13 +12,15 @@
 // redirect to a private host is checked like any other request. The check and the fetch resolve the name separately,
 // since a Worker can't pin the address it connects to, so a name that changes its answer in between (DNS rebinding)
 // is caught only when its first answer is private; Cloudflare's network doesn't route to private addresses either.
+// A host that can connect to the address it checked (nomOS, on Node) passes its own `lookup` and connects only to the
+// addresses the verdict answers, so no second answer is ever used.
+
+import { isPlatformHost, isPublicHost } from "../dashboard/src/lib/swbn/identity";
 
 export type Network = "public" | readonly string[];
 
-/** The addresses a name resolves to (A and AAAA). Throws when it can't tell. */
-type Resolve = (host: string) => Promise<string[]>;
 
-type EgressVerdict = { ok: true } | { ok: false; status: number; reason: "not-listed" | "not-https" | "platform" | "private-address" | "unresolved"; message: string };
+type EgressVerdict = { ok: true; addresses: string[] } | { ok: false; status: number; reason: "not-listed" | "not-https" | "platform" | "private-address" | "unresolved"; message: string };
 
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
@@ -100,7 +102,7 @@ function v6Blocked(g: number[]): boolean {
   if ((a & 0xff00) === 0xff00) return true; // multicast
   if (a === 0x2001 && b === 0x0db8) return true; // documentation
   if (a === 0x2001 && b === 0) return true; // Teredo
-  if (a === 0x0100 && zeroTo(4)) return true; // discard-only
+  if (a === 0x0100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return true; // 100::/64 discard-only
   return false;
 }
 
@@ -116,25 +118,22 @@ function isPrivateAddress(addr: string): boolean {
 const isIpLiteral = (host: string) => v4(host) !== undefined || v6(host) !== undefined;
 
 /**
- * Whether app code may send this request. `host` checks come first and need no network; the resolver runs only for
- * a host the rules allow. `isPublicHost` and `isPlatformHost` are appOS's name rules (workers/dashboard/src/lib/swbn/identity.ts).
+ * Whether app code may send this request. `host` checks come first and need no network; the name is looked up only for
+ * a host the rules allow (`lookup`: DNS over HTTPS unless the host passes its own), and the verdict names the addresses.
+ * `isPublicHost` and `isPlatformHost` are appOS's name rules (workers/dashboard/src/lib/swbn/identity.ts).
  */
-export async function checkEgress(
-  url: URL,
-  network: Network,
-  deps: { resolve: Resolve; isPublicHost: (host: string) => boolean; isPlatformHost: (host: string) => boolean },
-): Promise<EgressVerdict> {
+export async function checkEgress(url: URL, network: Network, lookup: (host: string) => Promise<string[]> = resolve): Promise<EgressVerdict> {
   const host = url.hostname;
   if (url.protocol !== "https:" || url.port !== "") return { ok: false, status: 403, reason: "not-https", message: `appOS: backends fetch https on port 443 only, not ${url.protocol}//${url.host}.` };
   if (network !== "public" && !network.includes(host)) {
     return { ok: false, status: 403, reason: "not-listed", message: `appOS: ${url.host} is not in this app's appos.network.` };
   }
-  if (isIpLiteral(host) || !deps.isPublicHost(host) || deps.isPlatformHost(host)) {
+  if (isIpLiteral(host) || !isPublicHost(host) || isPlatformHost(host)) {
     return { ok: false, status: 403, reason: "platform", message: `appOS: ${url.host} is an appOS or private host; backends can't fetch it.` };
   }
   let addresses: string[];
   try {
-    addresses = await deps.resolve(host);
+    addresses = await lookup(host);
   } catch {
     return { ok: false, status: 502, reason: "unresolved", message: `appOS: couldn't look up ${host}.` };
   }
@@ -142,18 +141,18 @@ export async function checkEgress(
   if (addresses.some(isPrivateAddress)) {
     return { ok: false, status: 403, reason: "private-address", message: `appOS: ${host} resolves to a private address; backends can't fetch it.` };
   }
-  return { ok: true };
+  return { ok: true, addresses };
 }
 
-/** DNS over HTTPS (RFC 8484's JSON form, as Cloudflare's resolver answers it): every A and AAAA, CNAMEs followed. */
-export function dohResolver(fetcher: typeof fetch, endpoint = "https://cloudflare-dns.com/dns-query"): Resolve {
-  const ask = async (host: string, type: "A" | "AAAA") => {
-    const res = await fetcher(`${endpoint}?name=${encodeURIComponent(host)}&type=${type}`, { headers: { accept: "application/dns-json" } });
+/** DNS over HTTPS (RFC 8484's JSON form, as Cloudflare's resolver answers it): every A and AAAA, CNAMEs followed. Throws when it can't tell. */
+async function resolve(host: string): Promise<string[]> {
+  const ask = async (type: "A" | "AAAA") => {
+    const res = await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(host)}&type=${type}`, { headers: { accept: "application/dns-json" } });
     if (!res.ok) throw new Error(`DNS answered ${res.status}`);
     const body = (await res.json()) as { Status?: number; Answer?: { type?: number; data?: string }[] };
     // NOERROR or NXDOMAIN: anything else (SERVFAIL, REFUSED) means we can't tell.
     if (body.Status !== 0 && body.Status !== 3) throw new Error(`DNS status ${body.Status}`);
     return (body.Answer ?? []).filter((r) => r.type === (type === "A" ? 1 : 28) && typeof r.data === "string").map((r) => r.data!);
   };
-  return async (host) => (await Promise.all([ask(host, "A"), ask(host, "AAAA")])).flat();
+  return (await Promise.all([ask("A"), ask("AAAA")])).flat();
 }

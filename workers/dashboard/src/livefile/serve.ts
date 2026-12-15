@@ -5,7 +5,7 @@
 // every new connection starts with a welcome that carries the file as it is,
 // so the SDK can resend a write that was lost.
 import { CloudError, liveFileInfo } from "../lib/cloud";
-import { FILE_KEY_PROTOCOL, FILE_PROTOCOL, type FileMessage } from "./protocol";
+import { FILE_KEY_PROTOCOL, FILE_PROTOCOL, MAX_FILE_BYTES, byteLength, type FileMessage } from "./protocol";
 
 export function serveLiveFile(port: MessagePort, file: { id: string; key: string }): () => void {
   let ws: WebSocket | undefined;
@@ -43,17 +43,18 @@ export function serveLiveFile(port: MessagePort, file: { id: string; key: string
       if (ws === sock) ws = undefined;
       if (closed) return;
       if (e.code === 4000) return gone();
-      if (opened || told) return again();
-      // Refused or offline: a WebSocket can't see which. The file's own route can: one it doesn't know (deleted, say
-      // after 90 days unopened, or a wrong key) answers not-found, and dialling stops. Offline: say so once, keep trying.
-      told = true;
+      if (opened) return again();
+      // Refused or offline: a WebSocket can't see which. The file's own route can, after every dial that fails before
+      // opening: one it doesn't know (deleted, say after 90 days unopened, or a wrong key) answers not-found, and
+      // dialling stops. Offline: say so once, keep trying.
       liveFileInfo(file.id, file.key).then(
         () => true,
         (err) => !(err instanceof CloudError && err.code === "not-found"),
       ).then((reachable) => {
         if (closed) return;
         if (!reachable) return gone();
-        toFrame({ t: "error", code: "offline", message: "Can't reach this file right now. Retrying…" });
+        if (!told) toFrame({ t: "error", code: "offline", message: "Can't reach this file right now. Retrying…" });
+        told = true;
         again();
       });
     };
@@ -61,7 +62,10 @@ export function serveLiveFile(port: MessagePort, file: { id: string; key: string
 
   port.onmessage = (e: MessageEvent) => {
     const m = e.data as { t?: string; data?: unknown } | null;
-    if (m?.t === "put" && typeof m.data === "string" && ws?.readyState === WebSocket.OPEN) {
+    if (m?.t === "put" && typeof m.data === "string" && byteLength(m.data) > MAX_FILE_BYTES) {
+      // The cloud would refuse it the same way: answered here, before it is sent.
+      toFrame({ t: "error", code: "too-big", message: `Files are capped at ${MAX_FILE_BYTES / 1024} KB.` });
+    } else if (m?.t === "put" && typeof m.data === "string" && ws?.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ t: "put", data: m.data }));
     } else if (m?.t === "close") {
       dispose();

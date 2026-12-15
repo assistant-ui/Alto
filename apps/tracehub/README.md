@@ -9,7 +9,7 @@ reads at the file's address with the hosted API's own routes (`backend/index.ts`
 …/commits/<sha>/traces/<id>`, `DELETE …/traces/<id>`, and `GET /t/…` and `/c/…` with `.json`.
 
 - **Who:** as on tracehub.aui.dev, a repository's traces are for people with write, maintain or admin access to it on
-  GitHub (`backend/access.ts`), asked as each caller through appOS's GitHub (`appos.github` in the manifest), among
+  GitHub (`backend/access.ts`), asked as each caller through appOS's GitHub (`appos.connections.github` in the manifest), among
   the people the file is shared with; only who uploaded a session replaces or retracts it. The page has appOS connect
   GitHub and ask for it once. Without a GitHub App there are no pull request pages, checks or attached context.
 - **The CLI:** the app serves the tracehub CLI (`appos.cli`) at
@@ -18,10 +18,11 @@ reads at the file's address with the hosted API's own routes (`backend/index.ts`
   assistant-ui/tracehub's src/ at the commit `upstream/` is copied from (it needs that checkout, `TRACEHUB_REPO`,
   default `~/code/tracehub`), with `TRACEHUB_BUNDLE` naming its version and that URL: its Git hooks run the file, and
   `tracehub upgrade` downloads it again from the app, never from npm. It keeps the sign-in above (the browser, once).
-- **TraceHub's own code:** the trace format, redaction, storage and pages are copies from assistant-ui/tracehub in
+- **TraceHub's own code:** the trace format, redaction and storage are copies from assistant-ui/tracehub in
   `apps/tracehub/upstream/` (`pnpm tracehub:sync [<commit>]`; change them there). Storage runs on the file's SQLite
-  (gzipped, in 1 MB parts) and redacts on write and read as the hosted Worker does. A trace shows in TraceHub's own
-  page, rendered here and shown in a sandboxed frame without the app's origin.
+  (gzipped, in 1 MB parts) and redacts on write and read as the hosted Worker does. A trace shows as Tracelake shows a
+  session: each of its sessions turned into ATIF (`packages/atif`, `fromTracehub`) and drawn with atif-ui, under the
+  appOS person who uploaded it. Its pages don't match tracehub.aui.dev's.
 - Install: `https://appos.assistant-ui.workers.dev/?install=/apps/tracehub/tracehub.swbn`, or Get in the App Store.
   Release: `pnpm app publish tracehub` signs the next build, with the CLI in it, with
   `~/.config/appos/keys/appos-tracehub.pem` and uploads it to the App Store.

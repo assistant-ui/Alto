@@ -9,14 +9,15 @@
 // ~/.gemini/antigravity-cli), groups their files into sessions as packages/atif's converters do, newest activity first
 // (--since: only sessions active since then), and for each file asks what the Tracelake file holds of it. A file that
 // grew from what is held (the same last 4 KB at the held length) sends only the bytes past it; one that changed
-// otherwise (a SQLite store rewritten in place) is sent again whole. The bytes go as zstd frames of up to 8 MB, each one
+// otherwise is sent again whole. A file that isn't a log (a SQLite store, rewritten in place) is sent again whole
+// whenever its bytes aren't the ones this machine last sent (~/.cache/tracelake/sent.json). The bytes go as zstd frames of up to 8 MB, each one
 // request under appOS's 1 MB cap, cut at line ends where the file is a log, and only up to its last complete line,
 // so a line the agent is still writing waits for the next run. The file refuses a frame at any offset but the end of
 // what it holds, so a run that stopped partway resumes where it stopped, and running it again sends nothing new: it
 // is safe to run on a schedule. It parses nothing: converting is the app's (packages/atif), so a converter fix needs
 // no reimport. Antigravity's files are skipped while the conversation is active (changed in the last 2 minutes).
 //
-// The sign-in is for this one file wherever its host offers that (the appOS cloud: packages/appos-cli/src/file-grant.ts
+// The sign-in is for this one file wherever its host offers that (the appOS cloud: file-grant.ts
 // and workers/cloud/oauth.ts): `tracelake login <address>` asks for the file's /api, prints the link and the
 // code to approve, and waits; the person approves on appOS's page from any device. Nothing else of theirs is reached:
 // no other file, and in this one only its /api. So an agent can sign in for its owner with no terminal and no browser.
@@ -34,9 +35,9 @@ import { closeSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, st
 import { homedir, hostname } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { constants, zstdCompressSync } from "node:zlib";
-import { converters, type Converter } from "../../../packages/atif/src/index.ts";
+import { agentFiles, type AgentFiles } from "../../../packages/atif/src/index.ts";
 import { SignedOut, auth, bearer, forgetToken, hostOf, signIn, signInAt, userName } from "../../../packages/appos-cli/src/auth.ts";
-import { FileSignedOut, fileFetch, fileHost, signInToFile, signedInToFile } from "../../../packages/appos-cli/src/file-grant.ts";
+import { FileSignedOut, fileFetch, fileHost, signInToFile, signedInToFile } from "./file-grant.ts";
 import { lookupFile } from "../../../packages/appos-cli/src/surface.ts";
 
 const USAGE = `usage:
@@ -45,15 +46,15 @@ const USAGE = `usage:
                                 this machine's sessions' new bytes, newest first`;
 
 /** The most raw bytes in one frame, and the most a frame may take compressed (appOS takes 1 MB a request). */
-export const FRAME_RAW = 8 * 1024 * 1024;
-export const FRAME_MAX = 1000 * 1024;
+const FRAME_RAW = 8 * 1024 * 1024;
+const FRAME_MAX = 1000 * 1024;
 const TAIL = 4096;
 const LEVEL = 9;
 /** An Antigravity conversation changed this recently is still running: its store waits for the next run. */
 const SETTLE_MS = 2 * 60_000;
 
 /** One file of an agent's store, as the importer sees it. */
-export interface LocalFile {
+interface LocalFile {
   agent: string;
   /** Its path in the agent's store, "/"-separated: what the file and the converters know it by. */
   path: string;
@@ -66,15 +67,16 @@ export interface LocalFile {
   main: boolean;
 }
 
-export interface Store {
+interface Store {
   agent: string;
   root: string;
 }
 
 /** The agents' stores on this machine. */
-export function stores(env = process.env, home = homedir()): Store[] {
+function stores(): Store[] {
+  const home = homedir();
   return [
-    { agent: "claude-code", root: join(env.CLAUDE_CONFIG_DIR || join(home, ".claude"), "projects") },
+    { agent: "claude-code", root: join(process.env.CLAUDE_CONFIG_DIR || join(home, ".claude"), "projects") },
     { agent: "antigravity-cli", root: join(home, ".gemini", "antigravity-cli") },
   ];
 }
@@ -95,8 +97,8 @@ function walk(dir: string, out: string[], depth = 0): string[] {
 }
 
 /** The session files in a store, by its converter. Antigravity keeps more than sessions; only its sessions' folders are walked. */
-export function find(store: Store): LocalFile[] {
-  const converter: Converter = converters[store.agent]!;
+function find(store: Store): LocalFile[] {
+  const converter: AgentFiles = agentFiles[store.agent]!;
   const top = store.agent === "antigravity-cli" ? ["conversations", "brain"].map((d) => join(store.root, d)) : [store.root];
   const out: LocalFile[] = [];
   for (const abs of top.flatMap((d) => walk(d, []))) {
@@ -115,7 +117,7 @@ export function find(store: Store): LocalFile[] {
 }
 
 /** Sessions newest first (by their files' latest change), each its main file first; only those active since `since`. */
-export function sessionsOf(files: LocalFile[], since = 0): LocalFile[][] {
+function sessionsOf(files: LocalFile[], since = 0): LocalFile[][] {
   const by = new Map<string, LocalFile[]>();
   for (const f of files) {
     const k = `${f.agent}\n${f.session}`;
@@ -145,7 +147,7 @@ function read(abs: string, start: number, length: number): Buffer {
 }
 
 /** Where a log's last complete line ends: the bytes the importer may send of it now. */
-export function completeLength(abs: string, size: number): number {
+function completeLength(abs: string, size: number): number {
   for (let end = size; end > 0; ) {
     const start = Math.max(0, end - 65536);
     const chunk = read(abs, start, end - start);
@@ -156,17 +158,74 @@ export function completeLength(abs: string, size: number): number {
   return 0;
 }
 
-export const tailHash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+/** The bytes of a file to send: a log up to its last complete line. `again` stats it anew first (it may have grown). */
+function limitOf(file: LocalFile, again = false): number {
+  if (again) {
+    try {
+      const st = statSync(file.abs);
+      file.size = st.size;
+      file.mtime = st.mtimeMs;
+    } catch {
+      // Gone since the scan: what it was then.
+    }
+  }
+  return file.log ? completeLength(file.abs, file.size) : file.size;
+}
+
+const tailHash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
+/**
+ * What this machine last sent whole of each file that isn't a log (a SQLite store, rewritten in place), by
+ * `<agent>\n<path>`: its length, modified time and SHA-256. Such a file is never appended to: an unchanged last page
+ * doesn't say its earlier ones are unchanged, so it is sent again whole unless its bytes are the ones sent.
+ */
+type Wholes = Record<string, { size: number; mtime: number; hash: string }>;
+
+/** Where Wholes are kept, for each Tracelake file and machine: ~/.cache/tracelake/sent.json (XDG_CACHE_HOME moves it). */
+const wholesFile = () => join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "tracelake", "sent.json");
+
+function readWholes(place: string): Wholes {
+  try {
+    const all = JSON.parse(readFileSync(wholesFile(), "utf8")) as Record<string, Wholes>;
+    return all[place] ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function keepWholes(place: string, wholes: Wholes) {
+  const path = wholesFile();
+  let all: Record<string, Wholes> = {};
+  try {
+    all = JSON.parse(readFileSync(path, "utf8")) as Record<string, Wholes>;
+  } catch {
+    // None yet.
+  }
+  all[place] = wholes;
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, `${JSON.stringify(all)}\n`, { mode: 0o600 });
+  } catch {
+    // Not kept: the next run sends such files again whole, which is only slower.
+  }
+}
+
+/** The SHA-256 of a file's first `limit` bytes. */
+function wholeHash(abs: string, limit: number): string {
+  const hash = createHash("sha256");
+  for (let at = 0; at < limit; at += FRAME_RAW) hash.update(read(abs, at, Math.min(FRAME_RAW, limit - at)));
+  return hash.digest("hex");
+}
 
 /** Where to start sending a file from, given what the Tracelake file holds of it: past what is held, or 0 to send it whole. */
-export function startOf(file: LocalFile, limit: number, held: { size: number; tail: string } | undefined): number {
+function startOf(file: LocalFile, limit: number, held: { size: number; tail: string } | undefined): number {
   if (!held || held.size === 0 || held.size > limit) return 0;
   const from = Math.max(0, held.size - TAIL);
   return tailHash(read(file.abs, from, held.size - from)) === held.tail ? held.size : 0;
 }
 
 /** The next frame of [start, limit): raw bytes cut at a line end where the file is a log, compressed under FRAME_MAX. */
-export function nextFrame(file: LocalFile, start: number, limit: number): { raw: number; frame: Buffer } {
+function nextFrame(file: LocalFile, start: number, limit: number): { raw: number; frame: Buffer; bytes: Uint8Array } {
   let want = Math.min(FRAME_RAW, limit - start);
   for (;;) {
     const raw = read(file.abs, start, want);
@@ -176,21 +235,21 @@ export function nextFrame(file: LocalFile, start: number, limit: number): { raw:
       if (nl !== -1) cut = nl + 1;
     }
     const frame = zstdCompressSync(raw.subarray(0, cut), { params: { [constants.ZSTD_c_compressionLevel]: LEVEL, [constants.ZSTD_c_contentSizeFlag]: 1 } });
-    if (frame.length <= FRAME_MAX || cut <= 4096) return { raw: cut, frame };
+    if (frame.length <= FRAME_MAX || cut <= 4096) return { raw: cut, frame, bytes: raw.subarray(0, cut) };
     want = Math.max(4096, Math.floor(cut / 2));
   }
 }
 
 /** What the importer asks of the Tracelake file: its routes (backend/src/index.ts). */
-export interface Remote {
+interface Remote {
   held(machine: string): Promise<{ files: { agent: string; path: string; size: number; tail: string }[]; stored: number; blobs: number }>;
   /** Answers the size held after the frame, or { offset: size held } when the file refused the offset. */
   append(machine: string, file: LocalFile, offset: number, frame: Buffer): Promise<{ size: number } | { offset: number }>;
 }
 
-export class Full extends Error {}
+class Full extends Error {}
 
-export interface Report {
+interface Report {
   sessions: number;
   files: number;
   changed: number;
@@ -214,9 +273,10 @@ function pendingRaw(files: LocalFile[], held: Map<string, { size: number }>, sin
  * Sends every file's new bytes, sessions newest first. Stops at the first refusal that says the Tracelake file is full
  * (Report.full); any other failure throws, and a rerun resumes.
  */
-export async function importAll(remote: Remote, files: LocalFile[], options: { machine: string; since?: number; now?: number; say?: (line: string) => void }): Promise<Report> {
+async function importAll(remote: Remote, files: LocalFile[], options: { machine: string; since?: number; say?: (line: string) => void; wholes?: Wholes }): Promise<Report> {
+  const wholes = options.wholes ?? {};
   const say = options.say ?? (() => {});
-  const now = options.now ?? Date.now();
+  const now = Date.now();
   const { files: heldList } = await remote.held(options.machine);
   const held = new Map(heldList.map((h) => [`${h.agent}\n${h.path}`, h]));
   const report: Report = { sessions: 0, files: 0, changed: 0, raw: 0, sent: 0, frames: 0, skipped: 0 };
@@ -229,12 +289,26 @@ export async function importAll(remote: Remote, files: LocalFile[], options: { m
         report.skipped++;
         continue;
       }
-      const limit = file.log ? completeLength(file.abs, file.size) : file.size;
-      let start = startOf(file, limit, held.get(`${file.agent}\n${file.path}`));
+      let limit = limitOf(file);
+      const was = held.get(`${file.agent}\n${file.path}`);
+      // The file holds more than this scan saw: another run sent what the file has grown by since. Look again before
+      // sending it whole, which would put the older bytes back.
+      if (was && was.size > limit) limit = limitOf(file, true);
+      let start = startOf(file, limit, was);
+      const key = `${file.agent}\n${file.path}`;
+      if (!file.log && start > 0) {
+        // Held whole and as sent (its time, else its bytes, the same): nothing to send. Otherwise all of it again.
+        const sent = wholes[key];
+        const same = start === limit && sent?.size === limit && (sent.mtime === file.mtime || sent.hash === wholeHash(file.abs, limit));
+        if (same && sent.mtime !== file.mtime) wholes[key] = { ...sent, mtime: file.mtime };
+        start = same ? limit : 0;
+      }
       if (start >= limit) continue;
       report.changed++;
+      // The bytes of a file sent whole, as sent.
+      let whole = start === 0 && !file.log ? createHash("sha256") : undefined;
       for (let guard = 0; start < limit && guard < 100_000; guard++) {
-        const { raw, frame } = nextFrame(file, start, limit);
+        const { raw, frame, bytes } = nextFrame(file, start, limit);
         let answer;
         try {
           answer = await remote.append(options.machine, file, start, frame);
@@ -248,10 +322,20 @@ export async function importAll(remote: Remote, files: LocalFile[], options: { m
         }
         if ("offset" in answer) {
           // The file holds another length than asked after (another run, or a frame it lost): go from what it holds.
-          start = startOf(file, limit, answer.offset ? { size: answer.offset, tail: await heldTail(remote, options.machine, file) } : undefined);
+          if (answer.offset > limit) limit = limitOf(file, true);
+          // A file that isn't a log goes again whole.
+          start = file.log && answer.offset ? startOf(file, limit, { size: answer.offset, tail: await heldTail(remote, options.machine, file) }) : 0;
+          if (!file.log) whole = createHash("sha256");
           continue;
         }
         start += raw;
+        whole?.update(bytes);
+        if (whole && start >= limit) {
+          wholes[key] = { size: limit, mtime: file.mtime, hash: whole.digest("hex") };
+          whole = undefined;
+        }
+        // What the file holds now, so what is still to send (pendingRaw) counts from it, a file sent again from 0 too.
+        held.set(key, { agent: file.agent, path: file.path, tail: "", ...held.get(key), size: start });
         report.frames++;
         report.raw += raw;
         report.sent += frame.length;
@@ -273,12 +357,12 @@ const projectOf = (f: LocalFile) => (f.agent === "claude-code" ? f.path.split("/
 const mb = (n: number) => `${(n / 1e6).toFixed(n < 1e7 ? 2 : 0)} MB`;
 
 /** The Tracelake file at its CLI URL, signed in as the appOS CLI is: its routes over HTTP. */
-export function remoteAt(url: string, fetcher: typeof fetch = fetch): Remote {
+function remoteAt(url: string): Remote {
   const entry = { url, name: "tracelake" };
   return remoteOver(async (path, init = {}) => {
     for (let attempt = 0; ; attempt++) {
-      const token = await bearer(entry, fetcher);
-      const res = await fetcher(`${url}${path}`, { ...init, headers: { ...(init.headers as Record<string, string>), authorization: `Bearer ${token}` } });
+      const token = await bearer(entry, fetch);
+      const res = await fetch(`${url}${path}`, { ...init, headers: { ...(init.headers as Record<string, string>), authorization: `Bearer ${token}` } });
       if (res.status === 401 && attempt === 0) {
         forgetToken(entry);
         continue;
@@ -289,7 +373,7 @@ export function remoteAt(url: string, fetcher: typeof fetch = fetch): Remote {
 }
 
 /** The file's routes over any way of calling them (`call` sends a request to one of its paths): what each answer means. */
-export function remoteOver(call: (path: string, init?: RequestInit) => Promise<Response>): Remote {
+function remoteOver(call: (path: string, init?: RequestInit) => Promise<Response>): Remote {
   const fail = async (res: Response) => {
     const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
     return new Error(`Tracelake answered ${res.status}${body.message ? `: ${body.message}` : ""}`);
@@ -313,6 +397,13 @@ export function remoteOver(call: (path: string, init?: RequestInit) => Promise<R
 
 const configFile = () => join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "tracelake", "config.json");
 
+/** The file tracelake imports into, as login keeps it (owner-only: it names where this machine's sessions go). */
+function saveConfig(config: { file: string; grant?: "file" }) {
+  const path = configFile();
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+}
+
 function die(message: string, code = 1): never {
   process.stderr.write(`${message}\n`);
   process.exit(code);
@@ -321,8 +412,8 @@ function die(message: string, code = 1): never {
 const signInFirst = (url: string) => `Not signed in to this Tracelake file. Sign in again: tracelake login ${url}`;
 
 /** The Tracelake file at `resource` (`<address>/api`), signed in to that file alone (file-grant.ts). */
-const remoteOfFile = (resource: string, fetcher: typeof fetch = fetch): Remote => {
-  const call = fileFetch(resource, fetcher);
+const remoteOfFile = (resource: string): Remote => {
+  const call = fileFetch(resource);
   return remoteOver((path, init) => call(path.replace(/^\/api/, ""), init));
 };
 
@@ -333,9 +424,9 @@ const addressIn = (url: URL) => {
 };
 
 /** `--since 14d` (days or hours ago) or a date: the time in ms. */
-export function sinceOf(text: string, now = Date.now()): number {
+function sinceOf(text: string): number {
   const m = /^(\d+)([dh])$/.exec(text);
-  if (m) return now - Number(m[1]) * (m[2] === "d" ? 86_400_000 : 3_600_000);
+  if (m) return Date.now() - Number(m[1]) * (m[2] === "d" ? 86_400_000 : 3_600_000);
   const t = Date.parse(text);
   if (!Number.isFinite(t)) die(`--since is like 14d, 12h or 2026-11-20, not ${JSON.stringify(text)}.`, 2);
   return t;
@@ -368,9 +459,7 @@ async function login(raw: string) {
   }
   const remote = remoteAt(found.url);
   await signingIn(signInAt(found.url), () => remote.held(machineName())).catch((error: unknown) => die(`That file didn't answer as a Tracelake: ${error instanceof Error ? error.message : String(error)}`));
-  const config = configFile();
-  mkdirSync(dirname(config), { recursive: true });
-  writeFileSync(config, `${JSON.stringify({ file: found.url }, null, 2)}\n`, { mode: 0o600 });
+  saveConfig({ file: found.url });
   const user = await (await auth(found.url)).whoami();
   say(`Signed in${user ? ` as ${userName(user)}` : ""}: tracelake imports into ${found.url}.`);
 }
@@ -392,9 +481,7 @@ async function loginToFile(address: string, say: (line: string) => void) {
     }
   }
   await remote.held(machineName()).catch((error: unknown) => die(`That file didn't answer as a Tracelake: ${error instanceof Error ? error.message : String(error)}`));
-  const config = configFile();
-  mkdirSync(dirname(config), { recursive: true });
-  writeFileSync(config, `${JSON.stringify({ file: resource, grant: "file" }, null, 2)}\n`, { mode: 0o600 });
+  saveConfig({ file: resource, grant: "file" });
   say(`Signed in to this file only: tracelake imports into ${address}. Run: tracelake import`);
 }
 
@@ -412,19 +499,23 @@ async function run(flags: Record<string, string>) {
   const own = grant === "file";
   const again = own ? file.replace(/\/api$/, "") : file;
   const machine = flags.machine ?? machineName();
-  const agents = flags.agent ? [flags.agent] : Object.keys(converters);
-  for (const a of agents) if (!converters[a]) die(`--agent is one of ${Object.keys(converters).join(", ")}.`, 2);
+  const agents = flags.agent ? [flags.agent] : Object.keys(agentFiles);
+  for (const a of agents) if (!agentFiles[a]) die(`--agent is one of ${Object.keys(agentFiles).join(", ")}.`, 2);
   const local = stores().filter((s) => agents.includes(s.agent)).flatMap(find);
   const started = Date.now();
   const say = (line: string) => process.stdout.write(`${line}\n`);
   const remote = own ? remoteOfFile(file) : remoteAt(file);
+  const place = `${file}\n${machine}`;
+  const wholes = readWholes(place);
   let report: Report;
   try {
-    report = await importAll(remote, local, { machine, ...(flags.since && { since: sinceOf(flags.since) }), say });
+    report = await importAll(remote, local, { machine, ...(flags.since && { since: sinceOf(flags.since) }), say, wholes });
   } catch (error) {
+    keepWholes(place, wholes);
     if (error instanceof SignedOut || error instanceof FileSignedOut) die(signInFirst(again));
     die(`Import stopped (run it again to resume): ${error instanceof Error ? error.message : String(error)}`);
   }
+  keepWholes(place, wholes);
   const { stored, blobs } = await remote.held(machine);
   say(
     `${report.sessions} sessions, ${report.files} files on ${machine}: ${report.changed} had new bytes, ${mb(report.raw)} raw sent as ${mb(report.sent)} in ${report.frames} frames, ${Math.round((Date.now() - started) / 1000)} s.` +
@@ -452,7 +543,5 @@ async function main(argv: string[]) {
   die(USAGE, 2);
 }
 
-if (import.meta.main) {
-  process.stdout.on("error", (e: NodeJS.ErrnoException) => process.exit(e.code === "EPIPE" || e.code === "ENOTCONN" ? 0 : 1));
-  await main(process.argv.slice(2));
-}
+process.stdout.on("error", (e: NodeJS.ErrnoException) => process.exit(e.code === "EPIPE" || e.code === "ENOTCONN" ? 0 : 1));
+await main(process.argv.slice(2));

@@ -1,11 +1,12 @@
 {
   "name": "Baseline",
   "short_name": "Baseline",
-  "description": "Notes in one file, live for everyone on it and for their agents. Every appOS app starts as a copy of it.",
+  "description": "Notes in one file. Live for everyone on it and for their agents. Every appOS app starts as a copy of it.",
   "start_url": "/",
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
   "appos": {
+    "apis": ["files"],
     "did": "did:web:appos.assistant-ui.workers.dev:apps:baseline",
     "extension": "baseline",
     "update": "https://appos.assistant-ui.workers.dev/apps/baseline/updates.json",

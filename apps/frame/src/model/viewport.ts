@@ -1,11 +1,11 @@
 import type { Rect, Vec, Viewport } from "./types";
 
-export const MIN_ZOOM = 0.02;
-export const MAX_ZOOM = 256;
+const MIN_ZOOM = 0.02;
+const MAX_ZOOM = 256;
 /** Zoom factor per Cmd/Ctrl +/- press. */
 export const ZOOM_STEP = 2;
 
-export function clampZoom(zoom: number): number {
+function clampZoom(zoom: number): number {
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
 }
 

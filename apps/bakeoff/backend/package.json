@@ -2,7 +2,7 @@
   "name": "bakeoff-backend",
   "private": true,
   "version": "0.0.0",
-  "description": "Bakeoff's LiveWorker (src/), which aui-build builds and apps/static-app.vite.ts bundles into the app's backend.js.",
+  "description": "Bakeoff's LiveWorker (src/), which apps/static-app.vite.ts bundles into the app's backend.js.",
   "type": "module",
   "dependencies": {
     "@assistant-ui/tap": "0.9.27",
@@ -19,7 +19,6 @@
     "@cloudflare/workers-types": { "optional": true }
   },
   "devDependencies": {
-    "@assistant-ui/x-buildutils": "0.0.33",
     "@types/react": "19.3.3"
   }
 }

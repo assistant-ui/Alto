@@ -2,21 +2,13 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { flushSync } from "react-dom";
 
 /** How long a touch must hold still to pick an icon up. */
-export const LIFT_MS = 400;
+const LIFT_MS = 400;
 const MOUSE_SLOP = 4;
 const TOUCH_SLOP = 10;
-/** Time for a dropped icon to glide into its slot. Matches the CSS. */
+/** Time for a dropped tab to glide into its place. */
 const SETTLE_MS = 180;
-/** Time for the other icons to slide to a new preview slot. Matches the CSS. */
-const SLIDE_MS = 200;
-/** With drop-into: how long the icon waits in a new slot before the others slide. */
-const SHIFT_MS = 150;
-/** How long the icon must rest over another icon's middle to drop into it. */
-export const INTO_MS = 550;
-/** The middle of an icon, as a fraction of its cell on each side of the centre. */
-const MIDDLE = 0.15;
 
-type Phase = "pending" | "lifted" | "dragging" | "settling";
+type Phase = "pending" | "lifted" | "dragging";
 
 interface Slot {
   x: number;
@@ -43,32 +35,19 @@ interface Gesture {
   to: number;
   grabX: number;
   grabY: number;
-  /** Strip mode: the strip's scrollLeft when the drag began. */
+  /** The strip's scrollLeft when the drag began. */
   scroll0: number;
   /**
    * Screen pixels per CSS pixel of the grid: not 1 inside a scaled
-   * container (a canvas window). Positions are measured on screen; moves
+   * container. Positions are measured on screen; moves
    * are set in the grid's own pixels, so they are divided by this.
    */
   scale: number;
-  /** Strip mode: the auto-scroll animation frame. */
+  /** The auto-scroll animation frame. */
   raf?: number;
-  /**
-   * Drop-into: the slot the icon is over but the others haven't slid for
-   * yet. They slide once it rests there (SHIFT_MS, while `shiftTimer` runs),
-   * or never while it's over an icon's middle. A drop lands here either way.
-   */
-  pending?: number;
-  shiftTimer?: number;
-  /** Drop-into: the icon under the dragged one's middle, and the one it will drop into. */
-  candidate?: number;
-  intoTimer?: number;
-  into?: number;
-  /** Outside `outside()`: a drop there calls onDropOutside. */
-  out?: boolean;
 }
 
-export interface ReorderOptions<T> {
+interface ReorderOptions<T> {
   items: T[];
   getId: (item: T) => string;
   /** A touch held still long enough: the icon is up, show its menu. */
@@ -77,22 +56,6 @@ export interface ReorderOptions<T> {
   onDragStart: () => void;
   /** Dropped somewhere new. Called inside flushSync, so update state here. */
   onReorder: (items: T[]) => void;
-  /**
-   * "x": a one-row strip of items with different widths (tabs). The item
-   * only moves sideways, stays inside the strip, the strip auto-scrolls near
-   * its edges, and the drop glides into place (FLIP). Default: a grid of
-   * equal cells.
-   */
-  axis?: "x";
-  /**
-   * Grid mode: resting the icon over the middle of another (INTO_MS) and
-   * dropping it there calls this instead of reordering (folders).
-   */
-  onDropInto?: (item: T, target: T) => void;
-  canDropInto?: (item: T, target: T) => boolean;
-  /** Grid mode: a drop outside this element (a folder's sheet) calls onDropOutside. */
-  outside?: () => HTMLElement | null;
-  onDropOutside?: (item: T) => void;
 }
 
 /** A move of (dx, dy) screen pixels, in the grid's own pixels. */
@@ -100,12 +63,13 @@ const shift = (s: Gesture, dx: number, dy: number) => `translate(${dx / s.scale}
 
 const reducedMotion = () =>
   typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-/** Strip mode: how close to an edge auto-scroll starts, and its top speed. */
+/** How close to an edge auto-scroll starts, and its top speed. */
 const EDGE_PX = 32;
 const SCROLL_PX = 12;
 
 /**
- * Drag-to-reorder for a grid of `<li data-id>` items.
+ * Drag-to-reorder for a one-row strip of `<li data-id>` items with different widths (the tab strip). An item moves only
+ * sideways and stays inside the strip, the strip auto-scrolls near its edges, and the drop glides into place (FLIP).
  *
  * Mouse drags start after a few pixels of movement. Touch has to hold still
  * for LIFT_MS first, so a swipe still scrolls and a tap still opens. During
@@ -168,10 +132,10 @@ export function useReorder<T>(options: ReorderOptions<T>) {
       document.documentElement.classList.add("app-reordering");
       opts.current.onDragStart();
       update(s);
-      if (opts.current.axis === "x") autoScroll(s);
+      autoScroll(s);
     }
 
-    /** Strip mode: scrolls the strip while the pointer is near an edge. */
+    /** Scrolls the strip while the pointer is near an edge. */
     function autoScroll(s: Gesture) {
       const step = () => {
         const grid = gridRef.current;
@@ -192,7 +156,7 @@ export function useReorder<T>(options: ReorderOptions<T>) {
       s.raf = requestAnimationFrame(step);
     }
 
-    /** Strip mode: x of every item when the items are laid out in `order`. */
+    /** The x of every item when the items are laid out in `order`. */
     function packed(s: Gesture, order: number[]): number[] {
       const first = s.slots[0];
       const gap = s.slots.length > 1 ? s.slots[1].x - first.x - first.w : 0;
@@ -211,7 +175,7 @@ export function useReorder<T>(options: ReorderOptions<T>) {
       return order;
     }
 
-    function updateStrip(s: Gesture) {
+    function update(s: Gesture) {
       const grid = gridRef.current!;
       const g = grid.getBoundingClientRect();
       const self = s.slots[s.from];
@@ -245,123 +209,6 @@ export function useReorder<T>(options: ReorderOptions<T>) {
           li.style.transform = dx ? shift(s, dx, 0) : "";
         });
       }
-    }
-
-    function update(s: Gesture) {
-      if (opts.current.axis === "x") return updateStrip(s);
-      const g = gridRef.current!.getBoundingClientRect();
-      const self = s.slots[s.from];
-      const left = s.x - g.left - s.grabX;
-      const top = s.y - g.top - s.grabY;
-      s.lis[s.from].style.transform = shift(s, left - self.x, top - self.y);
-
-      // Outside the folder's sheet: dropping takes it out.
-      const box = opts.current.outside?.()?.getBoundingClientRect();
-      const out = !!box && (s.x < box.left || s.x > box.right || s.y < box.top || s.y > box.bottom);
-      if (out !== !!s.out) {
-        s.out = out;
-        s.lis[s.from].classList.toggle("is-leaving", out);
-      }
-
-      // The slot nearest the icon's centre is where it would land. The same
-      // slot is shown while dragging and committed on drop, in either direction.
-      const cx = left + self.w / 2;
-      const cy = top + self.h / 2;
-      const best = nearest(s, cx, cy);
-      const o = opts.current;
-      if (!o.onDropInto) {
-        if (best !== s.to) slideTo(s, best);
-        return;
-      }
-      // Over another icon's middle: hold still to drop into it; nothing slides.
-      const shown = orderFor(s)[best];
-      const slot = s.slots[best];
-      const moved = itemAt(s, s.from);
-      const target = itemAt(s, shown);
-      const middle =
-        !out &&
-        shown !== s.from &&
-        moved !== undefined &&
-        target !== undefined &&
-        Math.abs(slot.x + slot.w / 2 - cx) < slot.w * MIDDLE &&
-        Math.abs(slot.y + slot.h / 2 - cy) < slot.h * MIDDLE &&
-        (o.canDropInto?.(moved, target) ?? true);
-      if (middle) {
-        // Nothing slides, but a drop before the hold completes still lands
-        // in this slot (a quick drag reorders).
-        cancelShift(s);
-        if (best !== s.to) s.pending = best;
-        if (s.candidate !== shown) {
-          setInto(s, undefined);
-          s.candidate = shown;
-          s.intoTimer = window.setTimeout(() => gesture.current === s && setInto(s, shown), INTO_MS);
-        }
-        return;
-      }
-      if (s.candidate !== undefined) {
-        s.candidate = undefined;
-        setInto(s, undefined);
-      }
-      // A new slot: the others slide once the icon rests there a moment, so
-      // it can reach an icon's middle before that icon moves away. Leaving a
-      // middle starts the wait again, so passing over an icon never cancels it.
-      if (best === s.to) {
-        cancelShift(s);
-      } else if (s.pending !== best || s.shiftTimer === undefined) {
-        cancelShift(s);
-        s.pending = best;
-        s.shiftTimer = window.setTimeout(() => {
-          if (gesture.current !== s || s.pending !== best) return;
-          s.shiftTimer = undefined;
-          s.pending = undefined;
-          slideTo(s, best);
-        }, SHIFT_MS);
-      }
-    }
-
-    /** Grid mode: the slot whose centre is nearest to (cx, cy). */
-    function nearest(s: Gesture, cx: number, cy: number) {
-      let best = s.to;
-      let bestDist = Infinity;
-      s.slots.forEach((slot, i) => {
-        const d = (slot.x + slot.w / 2 - cx) ** 2 + (slot.y + slot.h / 2 - cy) ** 2;
-        if (d < bestDist) {
-          bestDist = d;
-          best = i;
-        }
-      });
-      return best;
-    }
-
-    function cancelShift(s: Gesture) {
-      clearTimeout(s.shiftTimer);
-      s.shiftTimer = undefined;
-      s.pending = undefined;
-    }
-
-    /** Shows the icon in slot `to`: the others slide out of its way. */
-    function slideTo(s: Gesture, to: number) {
-      s.to = to;
-      layout(s);
-    }
-
-    /** Marks (or clears) the icon the dragged one would drop into. */
-    function setInto(s: Gesture, i: number | undefined) {
-      clearTimeout(s.intoTimer);
-      if (s.into !== undefined) s.lis[s.into]?.classList.remove("is-drop-target");
-      s.into = i;
-      if (i !== undefined) s.lis[i]?.classList.add("is-drop-target");
-    }
-
-    /** Slides every other item into its preview slot: the order `orderFor` gives. */
-    function layout(s: Gesture) {
-      orderFor(s).forEach((i, j) => {
-        if (i === s.from) return;
-        const li = s.lis[i];
-        const dx = s.slots[j].x - s.slots[i].x;
-        const dy = s.slots[j].y - s.slots[i].y;
-        li.style.transform = dx || dy ? shift(s, dx, dy) : "";
-      });
     }
 
     function onMove(e: PointerEvent) {
@@ -406,45 +253,15 @@ export function useReorder<T>(options: ReorderOptions<T>) {
       if (!s) return;
       listen(false);
       clearTimeout(s.timer);
-      clearTimeout(s.shiftTimer);
       if (s.raf) cancelAnimationFrame(s.raf);
-      if (s.phase === "dragging" && drop && opts.current.axis === "x") return flipDrop(s);
-      if (s.phase === "dragging" && drop && (s.into !== undefined || s.out)) {
-        const moved = itemAt(s, s.from);
-        const target = s.into !== undefined ? itemAt(s, s.into) : undefined;
-        setInto(s, undefined);
-        reset(s);
-        gesture.current = null;
-        if (moved !== undefined) {
-          flushSync(() => (target !== undefined ? opts.current.onDropInto?.(moved, target) : opts.current.onDropOutside?.(moved)));
-        }
-        return;
-      }
-      if (s.phase === "dragging" && drop && s.pending !== undefined) {
-        // Dropped before the others slid: they slide now, as it lands.
-        const to = s.pending;
-        cancelShift(s);
-        slideTo(s, to);
-      }
-      if (s.phase !== "dragging" || !drop) {
-        if (s.phase === "dragging") reset(s);
-        liOf(s.id)?.classList.remove("is-lifted");
-        gesture.current = null;
-        return;
-      }
-      // Glide into the slot, then commit the order.
-      s.phase = "settling";
-      const li = s.lis[s.from];
-      const self = s.slots[s.from];
-      const target = s.slots[s.to];
-      li.classList.add("is-settling");
-      li.style.transform = shift(s, target.x - self.x, target.y - self.y);
-      // Wait for the others too: they may still be sliding to the same order.
-      window.setTimeout(() => finish(s), Math.max(SETTLE_MS, SLIDE_MS));
+      if (s.phase === "dragging" && drop) return flipDrop(s);
+      if (s.phase === "dragging") reset(s);
+      liOf(s.id)?.classList.remove("is-lifted");
+      gesture.current = null;
     }
 
     /**
-     * Strip mode drop: commit the new order at once, then FLIP. Every item is
+     * A drop: commit the new order at once, then FLIP. Every item is
      * measured where it shows now (the dragged one under the pointer), the
      * DOM is reordered, each is measured again and moved back by the
      * difference, then all glide to zero. Nothing jumps whatever the widths.
@@ -478,10 +295,9 @@ export function useReorder<T>(options: ReorderOptions<T>) {
     function reset(s: Gesture) {
       gridRef.current?.classList.remove("reordering");
       document.documentElement.classList.remove("app-reordering");
-      clearTimeout(s.intoTimer);
       for (const li of s.lis) {
         li.style.transform = "";
-        li.classList.remove("is-dragging", "is-settling", "is-lifted", "is-drop-target", "is-leaving");
+        li.classList.remove("is-dragging", "is-settling", "is-lifted");
       }
     }
 
@@ -529,20 +345,15 @@ export function useReorder<T>(options: ReorderOptions<T>) {
         if (touch) gesture.current.timer = window.setTimeout(lift, LIFT_MS);
         listen(true);
       },
-      /** True once for a click that ends a lift or a drag; skip opening. */
-      consumeClick() {
-        const v = suppressClick.current;
+      /** True once for a click that ends a lift or a drag; skip opening. A keyboard click (`detail` 0) never ends one. */
+      consumeClick(detail = 1) {
+        const v = suppressClick.current && detail !== 0;
         suppressClick.current = false;
         return v;
       },
       /** A touch is down on an icon, so the native long-press menu is ours. */
       touchActive() {
         return !!gesture.current?.touch;
-      },
-      /** Dragging or settling; hold off on replacing the list. */
-      busy() {
-        const p = gesture.current?.phase;
-        return p === "dragging" || p === "settling";
       },
       dispose() {
         const s = gesture.current;
@@ -564,7 +375,7 @@ export function useReorder<T>(options: ReorderOptions<T>) {
     if (!grid) return;
     const onTouchMove = (e: TouchEvent) => {
       const p = gesture.current?.phase;
-      if (p === "lifted" || p === "dragging" || p === "settling") e.preventDefault();
+      if (p === "lifted" || p === "dragging") e.preventDefault();
     };
     grid.addEventListener("touchmove", onTouchMove, { passive: false });
     return () => grid.removeEventListener("touchmove", onTouchMove);

@@ -17,19 +17,18 @@
 //   node scripts/check-exports.mjs [<commit>] --publish=packages/appos-host   that package's pending names fail too
 //                                                          (npm-publish.yml, per package)
 import { execFileSync } from "node:child_process";
-import { posix, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { posix } from "node:path";
 import { parseSync } from "vite";
 
 /** The file of approved names, next to each published package's package.json. */
-export const APPROVED = "public-exports.json";
+const APPROVED = "public-exports.json";
 
 /**
  * The names a module exports, `export *` followed (`default` excepted, as ES modules do). `read(path)` gives a
  * repo-relative file's text, or undefined. Throws for what it can't list: a file it can't read or parse, `export =`,
  * or an `export *` from a package.
  */
-export function moduleNames(file, read, seen = new Set()) {
+function moduleNames(file, read, seen = new Set()) {
   if (seen.has(file)) return new Set();
   seen.add(file);
   const text = read(file);
@@ -90,7 +89,7 @@ function typesPath(target) {
 }
 
 /** Each published package among `packageDirs` (repo-relative folders): `{ dir, name, entries: { ".": [names], … } }`. */
-export function publishedExports(read, packageDirs) {
+function publishedExports(read, packageDirs) {
   const packages = [];
   for (const dir of packageDirs) {
     const manifest = JSON.parse(read(`${dir}/package.json`) ?? "null");
@@ -121,7 +120,7 @@ export function publishedExports(read, packageDirs) {
  * How `entries` differ from a public-exports.json's names (`{ approved, pending }`), one line each: "<entry> added:
  * <name>", "<entry> removed: <name>", or "<entry> pending, not exported: <name>". A pending name isn't a difference.
  */
-export function differences(entries, { approved, pending = {} }) {
+function differences(entries, { approved, pending = {} }) {
   const out = [];
   for (const key of [...new Set([...Object.keys(approved), ...Object.keys(pending), ...Object.keys(entries)])].sort()) {
     const now = new Set(entries[key] ?? []);
@@ -135,12 +134,12 @@ export function differences(entries, { approved, pending = {} }) {
 }
 
 /** A public-exports.json's pending names, one line each: "<entry> <name> (<where Simon decides it>)". */
-export function pendingNames({ pending = {} }) {
+function pendingNames({ pending = {} }) {
   return Object.entries(pending).flatMap(([key, names]) => Object.entries(names).map(([n, why]) => `${key} ${n} (${why})`));
 }
 
 /** A reader of the files at `commit` in the repo at `cwd`. */
-export function gitReader(cwd, commit) {
+function gitReader(cwd, commit) {
   const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 << 20 });
   const files = new Set(git("ls-tree", "-r", "--name-only", `${commit}^{commit}`).split("\n"));
   return {
@@ -154,7 +153,7 @@ export function gitReader(cwd, commit) {
  * published package's dir, that package's pending names fail too, and a dir that is none fails. Returns the lines to
  * print and whether it failed.
  */
-export function check(cwd, commit, { publish } = {}) {
+function check(cwd, commit, { publish } = {}) {
   const at = gitReader(cwd, commit);
   const lines = [];
   let failed = false;
@@ -175,7 +174,7 @@ export function check(cwd, commit, { publish } = {}) {
     const diff = differences(entries, names);
     const pending = pendingNames(names);
     const publishing = publish === dir;
-    if (!diff.length) lines.push(`check-exports: ${name}'s exported names match ${file}${pending.length ? "'s approved and pending names" : ""}.`);
+    if (!diff.length) lines.push(`check-exports: ${name}'s exported names at ${commit} match ${file}${pending.length ? "'s approved and pending names" : ""}.`);
     if (pending.length) {
       if (publishing) failed = true;
       lines.push(`check-exports: ${name} exports names that wait on Simon (pending in ${file})${publishing ? ", so it can't be published yet" : ""}:`);
@@ -187,21 +186,21 @@ export function check(cwd, commit, { publish } = {}) {
       lines.push(...diff.map((d) => `  ${d}`));
       lines.push(
         `Undo the change, or put it to Simon: a name changes only with his approval, recorded in ${file}'s approved names. ` +
-          `A helper only tests need goes in a module no exports entry re-exports.`,
+          `A name only this repo uses goes in a module no exports entry re-exports.`,
       );
     }
   }
   return { lines, failed };
 }
 
-const main = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
-if (main) {
-  const args = process.argv.slice(2);
-  const flag = args.find((a) => a.startsWith("--publish"));
-  if (flag && !flag.startsWith("--publish=")) throw new Error("--publish takes the package's dir: --publish=packages/<name>.");
-  const publish = flag?.slice("--publish=".length).replace(/\/$/, "");
-  const commit = args.find((a) => !a.startsWith("--publish")) ?? "HEAD";
-  const { lines, failed } = check(process.cwd(), commit, { publish });
-  (failed ? console.error : console.log)(lines.join("\n"));
-  process.exitCode = failed ? 1 : 0;
-}
+const args = process.argv.slice(2);
+const flag = args.find((a) => a.startsWith("--publish"));
+if (flag && !flag.startsWith("--publish=")) throw new Error("--publish takes the package's dir: --publish=packages/<name>.");
+const publish = flag?.slice("--publish=".length).replace(/\/$/, "");
+const commit = args.find((a) => !a.startsWith("--publish")) ?? "HEAD";
+const { lines, failed } = check(process.cwd(), commit, { publish });
+// It reads the commit, not the working tree: a change not committed yet isn't what it checked.
+if (commit === "HEAD" && execFileSync("git", ["status", "--porcelain", "--", "packages"], { encoding: "utf8" }).trim())
+  lines.push("check-exports: packages/ has changes not committed: this checked HEAD without them (commit, then run it again).");
+(failed ? console.error : console.log)(lines.join("\n"));
+process.exitCode = failed ? 1 : 0;

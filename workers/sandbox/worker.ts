@@ -4,37 +4,31 @@
 // index.html, the "no app here" page, which tells appOS to boot the app.
 // Once the service worker is installed it answers app paths itself.
 import { handleApi } from "./api";
-import { EMBEDDER_SOURCES, RESERVED_PREFIX, companionApp, companionOrigin } from "./src/config";
+import { cachedResponse, type CachedAsset } from "../dashboard/src/lib/cached-asset";
+import { ASSETS_PREFIX, AUTH_LABEL, AUTH_PATH, BOOT_HASH_PATH, BOOT_PATH, CLOUD_PREFIX, ERASE_PATH, EMBEDDER_SOURCES, FONTS_PREFIX, SW_PATH, companionApp, companionOrigin, movedFrom, originLabel } from "./src/config";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
 }
 
-/**
- * The old same-origin cloud path. Nothing serves it: a URL an app fetches
- * never reaches a backend.
- */
-const CLOUD_PREFIX = `${RESERVED_PREFIX}cloud/`;
-
-const SW_PATH = `${RESERVED_PREFIX}sw.js`;
-const BOOT_PATH = `${RESERVED_PREFIX}boot.html`;
-const BOOT_HASH_PATH = `${RESERVED_PREFIX}boot-hash.txt`;
-const ASSETS_PREFIX = `${RESERVED_PREFIX}assets/`;
-const FONTS_PREFIX = `${RESERVED_PREFIX}fonts/`;
 
 /**
  * A sandbox page's CSP on `origin`. Its frame-ancestors are any page that may embed an app (appOS, sites and apps,
  * @assistant-ui/appos-host; app origins are https). The boot page checks the rest itself (src/frame-policy.ts): an app
  * runs only on the origin made for its parent. A companion origin's page (src/companion.ts)
  * opens only in frames of its app, so that app's origin is its one ancestor source besides the shells above it. The
- * boot page frames the app's companion origin to erase it with the app (boot.ts), and frames nothing else.
+ * boot page frames the app's companion origin to erase it with the app (boot.ts), and the app's origin from before
+ * AUI-941 to bring its data over (src/move.ts), and nothing else; the erase page (src/erase-page.ts) frames both, to
+ * erase them.
  */
-export function pageCsp(origin: string, scriptHash?: string, boot = false): string {
+function pageCsp(origin: string, scriptHash?: string, boot = false, erase = false): string {
   const app = companionApp(origin);
   const ancestors = app ? [...EMBEDDER_SOURCES, app] : EMBEDDER_SOURCES;
   return [
     "default-src 'self'",
-    scriptHash ? `script-src 'self' ${scriptHash}` : "script-src 'self'",
+    // The boot page runs its one inline script, and nothing from this origin: the app's code is served here too, and a
+    // page of it that put a script in the boot page would speak as the boot page.
+    boot && scriptHash ? `script-src ${scriptHash}` : scriptHash ? `script-src 'self' ${scriptHash}` : "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data:",
     // The boot page reads the app's DID document from its publisher (workers/dashboard/src/lib/swbn/did-fetch.ts): no server of ours sees it.
@@ -44,14 +38,8 @@ export function pageCsp(origin: string, scriptHash?: string, boot = false): stri
     "base-uri 'none'",
     "form-action 'none'",
     `frame-ancestors ${ancestors.join(" ")}`,
-    `frame-src ${companionOrigin(origin) ?? "'none'"}`,
+    `frame-src ${[companionOrigin(origin), boot || erase ? movedFrom(origin) : undefined].filter(Boolean).join(" ") || "'none'"}`,
   ].join("; ");
-}
-
-interface CachedAsset {
-  body: ArrayBuffer;
-  contentType: string;
-  etag?: string;
 }
 
 // Only settled values live across requests: a promise made in one request can't settle in another (the runtime
@@ -79,15 +67,6 @@ async function loadCachedAsset(env: Env, pathname: string, url: string): Promise
   }
 }
 
-/** A cached asset answered as env.ASSETS would: 304 when If-None-Match matches its ETag. */
-function cachedResponse(asset: CachedAsset, request: Request): Response {
-  const headers = new Headers({ "Content-Type": asset.contentType });
-  if (asset.etag) headers.set("ETag", asset.etag);
-  if (asset.etag && request.headers.get("If-None-Match") === asset.etag) return new Response(null, { status: 304, headers });
-  headers.set("Content-Length", String(asset.body.byteLength));
-  return new Response(request.method === "HEAD" ? null : asset.body, { status: 200, headers });
-}
-
 let bootHash: string | undefined;
 async function loadBootHash(env: Env, url: string): Promise<string | undefined> {
   if (bootHash) return bootHash;
@@ -101,9 +80,43 @@ async function loadBootHash(env: Env, url: string): Promise<string | undefined> 
   }
 }
 
+/**
+ * appOS's auth proxy's CSP (src/auth-proxy.ts): its own script, framed by any app (https, or a local sandbox's
+ * `<label>.localhost`), framing nothing. It opens the developer's page as a popup, which CSP doesn't govern.
+ */
+const AUTH_CSP = [
+  "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'unsafe-inline'",
+  "connect-src 'self'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  `frame-ancestors ${[...EMBEDDER_SOURCES, "http://*.localhost:*"].join(" ")}`,
+].join("; ");
+
+const notFound = () => new Response("Not found.\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
+
+/** The auth proxy's origin answers its page and the sandbox's assets, nothing else; no other origin answers its page. */
+async function authProxy(request: Request, env: Env, pathname: string, isAuthOrigin: boolean): Promise<Response | undefined> {
+  if (!isAuthOrigin) return pathname === AUTH_PATH ? notFound() : undefined;
+  if (pathname.startsWith(ASSETS_PREFIX) || pathname.startsWith(FONTS_PREFIX)) return undefined;
+  if (pathname !== AUTH_PATH || (request.method !== "GET" && request.method !== "HEAD")) return notFound();
+  const res = await env.ASSETS.fetch(request);
+  // A browser opening the page again revalidates it: 304 is its answer too.
+  if (!res.ok && res.status !== 304) return notFound();
+  const out = new Response(res.body, res);
+  out.headers.set("Content-Security-Policy", AUTH_CSP);
+  out.headers.set("Cache-Control", "no-cache");
+  out.headers.set("X-Content-Type-Options", "nosniff");
+  out.headers.set("Referrer-Policy", "no-referrer");
+  return out;
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const { pathname } = new URL(request.url);
+    const { pathname, hostname } = new URL(request.url);
+    const auth = await authProxy(request, env, pathname, originLabel(hostname) === AUTH_LABEL);
+    if (auth) return auth;
     if (pathname === BOOT_HASH_PATH) {
       return new Response("Not found.\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" } });
     }
@@ -130,8 +143,9 @@ export default {
           (await Promise.all([loadCachedAsset(env, pathname, request.url), pathname === BOOT_PATH && loadBootHash(env, request.url)]))[0]
         : undefined;
     const res = cached ? cachedResponse(cached, request) : await env.ASSETS.fetch(request);
-    // appos-ui's fonts (vite.config.ts): a name that isn't one is a 404, never the "no app here" page in its place.
-    if (pathname.startsWith(FONTS_PREFIX) && (res.headers.get("Content-Type") ?? "").startsWith("text/html")) {
+    // The sandbox's assets and appos-ui's fonts: a name that isn't one (an old hashed name after a deploy) is a 404,
+    // never the "no app here" page in its place, cached for a year.
+    if ((pathname.startsWith(ASSETS_PREFIX) || pathname.startsWith(FONTS_PREFIX)) && (res.headers.get("Content-Type") ?? "").startsWith("text/html")) {
       return new Response("Not found.\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" } });
     }
     const out = new Response(res.body, res);
@@ -155,7 +169,7 @@ export default {
           headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Retry-After": "5" },
         });
       }
-      h.set("Content-Security-Policy", pageCsp(new URL(request.url).origin, hash, pathname === BOOT_PATH));
+      h.set("Content-Security-Policy", pageCsp(new URL(request.url).origin, hash, pathname === BOOT_PATH, pathname === ERASE_PATH));
       h.set("Cache-Control", "no-cache");
     }
     return out;

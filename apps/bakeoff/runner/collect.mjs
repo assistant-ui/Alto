@@ -1,9 +1,9 @@
 // What a run has built, and its trace, read inside a container of its own (runner.ts starts it as `node`, with no
 // network and no token, in the run's folder, with the trace's folder read-only at /trace). argv[1] is JSON: { files,
-// fileText, runText, traceText } (the limits), `final`, `start` and `traceDir` (a test's; /trace unless given). With
+// fileText, runText, traceText } (the limits), `final` and `start`. With
 // `start`, a folder that isn't a repository yet (a craft run's app/: Craft Anything keeps no git there) becomes one
 // with one empty commit, so everything in it is what came after. stdin is
-// JSON: { tree, trace }, what the run's file holds now: the tree, { <path>: [<blob id>, <characters kept>] }, and of
+// JSON: { tree, trace }, what the run's file holds now: the tree, { <path>: [<blob id>, <characters kept>, <git mode>] }, and of
 // each trace file, { <path>: [<bytes read>, <its sha1, or "" for a log>] }. It prints one JSON line:
 //
 //   { files, removed, tree, commits, more, trace }
@@ -45,7 +45,7 @@ process.on("exit", () => rmSync(scratch, { recursive: true, force: true }));
 const excludes = join(scratch, "ignore");
 writeFileSync(excludes, `${IGNORED.join("\n")}\n`);
 
-const { final, start, traceDir = "/trace", ...limits } = JSON.parse(process.argv[1]);
+const { final, start, ...limits } = JSON.parse(process.argv[1]);
 const input = JSON.parse(readFileSync(0, "utf8") || "{}");
 const known = new Map(Object.entries(input.tree ?? {}));
 const git = (args, options = {}) =>
@@ -54,18 +54,22 @@ const git = (args, options = {}) =>
 /** How many bytes of blobs one `git cat-file --batch` reads at most (one larger blob is read alone). */
 const BATCH = 32 << 20;
 /**
- * Reads these blobs ({ oid, size }), each asked for in this order, with one git process per BATCH bytes of them
- * rather than one per blob; only one batch is held at a time.
+ * Reads these blobs ({ oid, size }), asked for in about this order (paths with the same blob ask for it again), with
+ * one git process per BATCH bytes of them rather than one per blob; only one batch is held at a time. A blob not held
+ * starts the next batch, and one git doesn't answer is an error: a file is never taken for binary for want of its bytes.
  */
 const blobReader = (wanted) => {
-  let next = 0;
+  const order = [...new Map(wanted.map((w) => [w.oid, w])).values()];
+  const at = new Map(order.map((w, i) => [w.oid, i]));
   let held = new Map();
   return (oid) => {
     if (!held.has(oid)) {
       const ids = [];
-      for (let bytes = 0; next < wanted.length && (!ids.length || bytes + wanted[next].size <= BATCH); next++) {
-        ids.push(wanted[next].oid);
-        bytes += wanted[next].size;
+      let next = at.get(oid);
+      if (next === undefined) throw new Error(`collect: blob ${oid} wasn't asked for`);
+      for (let bytes = 0; next < order.length && (!ids.length || bytes + order[next].size <= BATCH); next++) {
+        ids.push(order[next].oid);
+        bytes += order[next].size;
       }
       const out = git(["cat-file", "--batch"], { input: ids.map((id) => `${id}\n`).join("") });
       held = new Map();
@@ -77,7 +81,9 @@ const blobReader = (wanted) => {
         at = eol + 1 + Number(size) + 1;
       }
     }
-    return held.get(oid);
+    const bytes = held.get(oid);
+    if (!bytes) throw new Error(`git cat-file --batch: no ${oid}`);
+    return bytes;
   };
 };
 
@@ -104,7 +110,8 @@ if (final) {
   tree = git(["write-tree"], { env, encoding: "utf8" }).trim();
 }
 
-const decoder = new TextDecoder("utf-8", { fatal: true });
+// A byte order mark stays the text's: the file is written back as it was (seed.mjs).
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const files = [];
 const now = new Map();
 let more = 0;
@@ -121,13 +128,21 @@ try {
   if (error.status !== 1) throw error;
 }
 const left = new Set(ignored.split("\0").filter(Boolean));
-const taken = [];
+const blobs = [];
 for (const [meta, path] of listed) {
-  const [, type, oid, size] = meta.split(/\s+/);
+  const [mode, type, oid, size] = meta.split(/\s+/);
   if (type !== "blob" || left.has(path)) continue; // a submodule, or ignored
-  if (taken.length >= limits.files) more++;
-  else taken.push({ path, oid, size: Number(size) });
+  blobs.push({ path, oid, size: Number(size), mode });
 }
+// Past the limit, the files the run's file holds already stay before new ones: a file added never pushes out one
+// that is still there, which would read as removed.
+if (blobs.length > limits.files) blobs.sort((a, b) => Number(!known.has(a.path)) - Number(!known.has(b.path)));
+const taken = blobs.slice(0, limits.files);
+more = blobs.length - taken.length;
+/** A file's git mode when it isn't a plain file's (100644): an executable's 100755, a link's 120000 (its text, the target). */
+const modeOf = (mode) => (mode === "100755" || mode === "120000" ? { mode } : {});
+/** The most UTF-8 bytes of one file's text, as JSON, that a send can carry under the request cap (runner.ts BATCH_BYTES). */
+const sendable = (text) => Buffer.byteLength(JSON.stringify(text)) <= limits.fileBytes;
 /** A blob's text, undefined when it isn't UTF-8 text, and its lines. */
 const read = (bytes) => {
   let text;
@@ -138,41 +153,48 @@ const read = (bytes) => {
   }
   return { text, lines: text === undefined || !text ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0) };
 };
-const changed = blobReader(taken.filter(({ path, oid }) => known.get(path)?.[0] !== oid));
+// A file is read again when it changed (its bytes, or only its mode), or when it was left out for the run's room before
+// (kept -1): it may fit now.
+const stale = (path, oid, mode) => known.get(path)?.[0] !== oid || known.get(path)[1] < 0 || (known.get(path)[2] ?? "100644") !== mode;
+const changed = blobReader(taken.filter(({ path, oid, mode }) => stale(path, oid, mode)));
 // Unchanged files kept before that no longer fit the run's room: too large now, their lines read after.
 const unfit = [];
-for (const { path, oid, size } of taken) {
+for (const { path, oid, size, mode } of taken) {
   const was = known.get(path);
-  if (was && was[0] === oid) {
+  if (!stale(path, oid, mode)) {
     if (chars + was[1] <= limits.runText) {
       // Unchanged, and kept as it was.
       now.set(path, was);
       chars += was[1];
     } else {
       // Its text is the was[1] characters kept before, so it doesn't fit now either.
-      const file = { path, size, lines: 0, skipped: "too-large" };
+      const file = { path, size, lines: 0, skipped: "too-large", oid, ...modeOf(mode) };
       files.push(file);
       unfit.push({ file, oid, size });
-      now.set(path, [oid, 0]);
+      now.set(path, [oid, -1]);
     }
     continue;
   }
   const { text, lines } = read(changed(oid));
   let kept = 0;
-  if (text === undefined) files.push({ path, size, lines, skipped: "binary" });
-  else if (text.length > limits.fileText || chars + text.length > limits.runText) files.push({ path, size, lines, skipped: "too-large" });
-  else {
+  const as = { path, size, lines, oid, ...modeOf(mode) };
+  if (text === undefined) files.push({ ...as, skipped: "binary" });
+  else if (text.length > limits.fileText || !sendable(text)) files.push({ ...as, skipped: "too-large" });
+  else if (chars + text.length > limits.runText) {
+    files.push({ ...as, skipped: "too-large" });
+    kept = -1;
+  } else {
     kept = text.length;
     chars += kept;
-    files.push({ path, size, lines, text });
+    files.push({ ...as, text });
   }
-  now.set(path, [oid, kept]);
+  now.set(path, [oid, kept, mode]);
 }
 const unchanged = blobReader(unfit);
 for (const { file, oid } of unfit) file.lines = read(unchanged(oid)).lines;
 const removed = [...known.keys()].filter((path) => !now.has(path));
 
-const TRACE = traceDir;
+const TRACE = "/trace";
 const traced = new Map(Object.entries(input.trace ?? {}));
 const trace = [];
 let traceBytes = [...traced.values()].reduce((n, [bytes]) => n + bytes, 0);

@@ -13,18 +13,52 @@
 //   rollback  promoting an older build: appOS never installs a lower build than one it ran, so Mint restamps the older
 //             build's contents as a new, higher build ("rollback of …") and promotes that.
 import { BundleBuilder, Bundle } from "wbn";
+import { mintDid, SLUG } from "./mint-did";
 import { chunkTable, CHUNKS_PREFIX } from "../dashboard/src/lib/swbn/chunks";
 import { toMultikey } from "../dashboard/src/lib/swbn/keys";
 import { manifestPath } from "../dashboard/src/lib/swbn/manifest";
+import { pathOfUrl } from "../dashboard/src/lib/swbn/wbn";
 
-/** A store's or an app's name: what its DID and its URLs carry. */
-const SLUG = /^[a-z][a-z0-9-]{0,30}[a-z0-9]$|^[a-z]$/;
 /** A deployment's id: d_ and 20 base32 characters (100 random bits). */
 export const DEPLOYMENT_ID = /^d_[a-z2-7]{20}$/;
 /** The biggest build Mint takes: the cloud's bundle cap, less room for the integrity block. */
 export const MAX_DEPLOY_BYTES = 30 * 1024 * 1024;
 /** The note on a deployment (a commit message, "first try"). */
 export const MAX_NOTE = 200;
+
+/**
+ * appOS's name and its maker's, and the marks only appOS gives, on the publisher line (workers/dashboard/src/lib/apps.ts
+ * publisherLabel): no store name is one of them or has one as a part, whatever its hyphens (app-os-team, aui-apps).
+ */
+const BRANDS = ["appos", "assistantui", "aui", "official", "verified"];
+/** Store names nobody claims, as they are: words that read as the platform's own. A store that has one keeps it. */
+const RESERVED_STORES = new Set([
+  "mint", "store", "apps", "app", "system", "admin", "root", "staff", "team", "support", "help", "security", "settings",
+  "api", "www",
+]);
+
+/**
+ * Whether `slug` reads as a brand: with its hyphens dropped it holds one anywhere (apposteam, myappos, app-os-team).
+ * A brand short enough to sit inside ordinary words (aui: gaius, sauid) counts only as a run of whole hyphen-separated
+ * parts (aui-apps).
+ */
+function brandIn(slug: string): boolean {
+  const joined = slug.replaceAll("-", "");
+  if (BRANDS.some((b) => b.length > 3 && joined.includes(b))) return true;
+  const parts = slug.split("-");
+  for (let i = 0; i < parts.length; i++) {
+    let run = "";
+    for (let j = i; j < parts.length; j++) if (BRANDS.includes((run += parts[j]))) return true;
+  }
+  return false;
+}
+
+/** Refuses a store name kept back (RESERVED_STORES), or one made of appOS's name (BRANDS). */
+export function checkClaimable(slug: string): void {
+  if (RESERVED_STORES.has(slug) || brandIn(slug.toLowerCase())) {
+    throw new MintError("reserved", `The store name ${slug} is kept for appOS.`, 409);
+  }
+}
 
 export function checkSlug(kind: "store" | "app", v: unknown): string {
   if (typeof v !== "string" || !SLUG.test(v)) {
@@ -48,8 +82,7 @@ export function mintUrls(origin: string, store: string, app: string) {
   const host = new URL(origin).host;
   const base = `${origin}/mint/${store}/${app}`;
   return {
-    did: `did:web:${host}:mint:${store}:${app}`,
-    didDocument: `${base}/did.json`,
+    did: mintDid(host, store, app),
     feed: `${base}/updates.json`,
   };
 }
@@ -87,8 +120,6 @@ export function newDeploymentId(): string {
   return `d_${[...bytes].map((b) => alphabet[b & 31]).join("")}`;
 }
 
-const pathOf = (url: string) => new URL(url, "https://bundle.invalid/").pathname;
-
 /** What restamp read from the author's manifest. */
 interface Stamped {
   wbn: Uint8Array;
@@ -112,14 +143,14 @@ export function restamp(wbn: Uint8Array, stamp: { did: string; build: number; fe
     throw new MintError("not-a-bundle", "That isn't a Web Bundle (.wbn) or a signed one (.swbn).");
   }
   const urls = bundle.urls;
-  const byPath = new Map(urls.map((u) => [pathOf(u), u]));
+  const byPath = new Map(urls.map((u) => [pathOfUrl(u), u]));
   const text = (path: string) => {
     const url = byPath.get(path);
     if (!url) return undefined;
     const res = bundle.getResponse(url);
     return res.status === 200 ? new TextDecoder().decode(res.body) : undefined;
   };
-  const primary = pathOf(bundle.primaryURL ?? "/");
+  const primary = pathOfUrl(bundle.primaryURL ?? "/");
   const html = text(primary) ?? text("/index.html");
   if (html === undefined) throw new MintError("no-index", "The bundle has no index page.");
   const manifestAt = manifestPath(html, primary);

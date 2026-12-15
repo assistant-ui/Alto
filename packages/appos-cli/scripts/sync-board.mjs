@@ -1,6 +1,6 @@
 // The Board module (`appos board …`) is the Board CLI's code: assistant-ui/board `packages/cli`, copied here at one
-// commit of the Board's main. This copies its src (but the tests, and the files each CLI has its own of: OWN), its docs
-// and its README (as docs/board-cli.md), each with the commit in its first line, and writes board.json: the commit and
+// commit of the Board's main. This copies its src (but the tests, and the files each CLI has its own of: OWN), three of its
+// docs (DOCS) and its README (as docs/board-cli.md), each with the commit in its first line, and writes board.json: the commit and
 // each copy's SHA-256. Change them in the Board, then run this. Where the two CLIs differ, the code asks
 // src/edition.ts (in the Board). The Board's CI fails while the copy isn't its main's packages/cli (--check), and
 // appOS's pre-push hook refuses a push to main while a copy was edited here (--verify).
@@ -18,15 +18,21 @@ const cli = resolve(import.meta.dirname, "..");
 const MANIFEST = join(cli, "board.json");
 
 /**
- * What the appOS CLI keeps of its own: which CLI this is (edition.ts), its sign-in (the Board copies it from here), an
- * app CLI's sign-in to one file (file-grant.ts) and how it updates itself.
+ * What the appOS CLI keeps of its own: which CLI this is (edition.ts), its sign-in (the Board copies it from here) and
+ * how it updates itself.
  */
-const OWN = new Set(["src/edition.ts", "src/auth.ts", "src/file-grant.ts", "src/self-update.ts", "src/release.ts"]);
+const OWN = new Set(["src/edition.ts", "src/auth.ts", "src/self-update.ts", "src/release.ts"]);
+
+/**
+ * The Board's docs copied here: the contract, and the two the copied code cites. Its other docs are the Board's own
+ * scripts, tests and trial notes.
+ */
+const DOCS = new Set(["docs/contract.md", "docs/codex-integration.md", "docs/antigravity-integration.md"]);
 
 /** Each copied file of the Board's packages/cli, by its path there: where it goes here. */
 function placeOf(path) {
   if (path === "README.md") return "docs/board-cli.md";
-  if (path.startsWith("docs/") && path.endsWith(".md") && !path.slice(5).includes("/")) return path;
+  if (DOCS.has(path)) return path;
   if (path.startsWith("src/") && path.endsWith(".ts") && !path.endsWith(".test.ts") && !OWN.has(path)) return path;
   return undefined;
 }

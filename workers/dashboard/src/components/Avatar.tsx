@@ -5,7 +5,7 @@ export function Avatar({ label, image, small = false, text }: { label: string; i
   const [failed, setFailed] = useState<string | null>(null);
   const src = image && failed !== image ? image : null;
   return (
-    <span className={`avatar${small ? " avatar-small" : ""}`} aria-hidden data-testid="avatar">
+    <span className={`avatar${small ? " avatar-small" : ""}`} aria-hidden>
       {src ? (
         // Google's avatars refuse requests that carry a referrer.
         <img src={src} alt="" referrerPolicy="no-referrer" onError={() => setFailed(src)} />

@@ -9,11 +9,13 @@ export interface Stroke {
   points: number[];
   /** The appOS user who drew it (set by the backend). */
   by?: string;
+  /** When the backend last heard of it, for a stroke in progress (set by the backend). */
+  at?: number;
 }
 
 export interface BoardState {
   strokes: Stroke[];
-  /** Strokes being drawn right now, by stroke id. */
+  /** Strokes being drawn right now: at most one per person, by user id. */
   live: Record<string, Stroke>;
 }
 
@@ -24,6 +26,8 @@ export type BoardCommands = {
   commit(stroke: Stroke): void;
   /** Removes the caller's last stroke. */
   undo(): void;
+  /** The owner's only: strokes of the board kept for this file before it moved to a host (move.ts). */
+  takeIn(strokes: Stroke[]): void;
   clear(): void;
 };
 
@@ -31,6 +35,17 @@ export const COLORS = ["#111111", "#e5484d", "#f76b15", "#ffc53d", "#30a46c", "#
 export const SIZES = [0.004, 0.009, 0.018];
 export const MAX_POINTS = 4000;
 export const MAX_STROKES = 5000;
+/** How far a point may be from the board's top left, in board widths, either way (validStroke). */
+export const EDGE = { min: -0.5, max: 10 };
+
+/**
+ * The stroke the backend keeps of what it was sent: only its own fields, each checked (validStroke), so nothing else
+ * the sender put in it (a 900 KB extra field) is stored or sent on. Undefined for what isn't a stroke.
+ */
+export function strokeOf(s: unknown): Stroke | undefined {
+  if (!validStroke(s)) return undefined;
+  return { id: s.id, color: s.color, size: s.size, points: [...s.points] };
+}
 
 /** True for a stroke the backend accepts. */
 export function validStroke(s: unknown): s is Stroke {
@@ -48,6 +63,6 @@ export function validStroke(s: unknown): s is Stroke {
     v.points.length >= 2 &&
     v.points.length <= MAX_POINTS &&
     v.points.length % 2 === 0 &&
-    v.points.every((n) => typeof n === "number" && Number.isFinite(n) && n >= -0.5 && n <= 10)
+    v.points.every((n) => typeof n === "number" && Number.isFinite(n) && n >= EDGE.min && n <= EDGE.max)
   );
 }

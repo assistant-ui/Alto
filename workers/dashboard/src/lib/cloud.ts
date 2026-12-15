@@ -6,19 +6,21 @@
 // /api/auth/* (aui-auth, host-only cookies the page never reads) and
 // /api/cloud/* (forwarded to the cloud with the access token). The Vite dev
 // server has neither, so a dev dashboard shows the cloud as unavailable.
-import { innerBundle } from "./swbn/integrity";
+import { bundleHash } from "./swbn/verify";
 import { uploadParts } from "./swbn/parts";
 import { startWork } from "./work";
 import { HttpRangeSource } from "./swbn/range";
 import { BUNDLE_MAX_BYTES } from "./swbn/updates";
 import { bundleUrl } from "./bundle-url";
-import type { HostFile } from "./live-workers/hosts";
+import type { AppRef, HostFile } from "./live-workers/hosts";
+import { CLOUD } from "./live-workers/model";
 import { FILE_KEY_HEADER } from "../livefile/protocol";
 import { forgetKeys } from "./kept";
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
+import { SESSION_ANSWER_MS } from "../../startup";
 
 /** How long a signed-in request waits for its answer to start before it is sent again. */
-export const SIGNED_IN_ANSWER_MS = 10_000;
+const SIGNED_IN_ANSWER_MS = 10_000;
 
 /**
  * A request that goes with the sign-in may renew it: the answer carries the new sign-in cookies, and the refresh
@@ -46,7 +48,7 @@ export async function signedInFetch(url: string, init: RequestInit = {}, answerM
   }
 }
 
-export interface AccountUser {
+interface AccountUser {
   id: string;
   email: string | null;
   name: string | null;
@@ -74,7 +76,8 @@ const userOf = (a: Account) => (a.status === "signed-in" ? a.user.id : a.status 
  * signing out says so first ({ signingOut }): until a tab reads who is signed in after it (the signing-out tab's next
  * page, once the logout cleared the cookies), the others mint no app token, since the old sign-in still works.
  */
-const accountChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("appos-account") : undefined;
+const accountChannel = globalThis.window?.apposHome?.changes ??
+  (typeof BroadcastChannel === "function" ? new BroadcastChannel("appos-account") : undefined);
 /** A sign-out under way in some tab: no app token is minted meanwhile (or for SIGN_OUT_MS at most). */
 let signingOut: ReturnType<typeof setTimeout> | undefined;
 const SIGN_OUT_MS = 60_000;
@@ -114,53 +117,58 @@ function set(next: Account) {
   for (const fn of listeners) fn();
 }
 
-/**
- * How long the sign-in read waits for its answer to start (then once more at once: signedInFetch). An app's every
- * backend call waits on it, so it is bounded: an answer that never came left a Board saying "Connecting to the
- * board…" for good (AUI-323).
- */
-export const SESSION_ANSWER_MS = 3_000;
 /** A sign-in that couldn't be read is read again by the next ask this long after. */
-export const SESSION_RETRY_MS = 3_000;
+const SESSION_RETRY_MS = 3_000;
+
+async function readAccount(): Promise<Account> {
+  try {
+    // Home started the same bounded read in index.html. A backend call can be waiting on it (AUI-323).
+    const res = await (globalThis.window?.apposHome?.session ?? signedInFetch("/api/auth/session", { cache: "no-store" }, SESSION_ANSWER_MS));
+    const type = res.headers.get("content-type") ?? "";
+    if (!res.ok || !type.includes("json")) {
+      // A server error is a moment's (a deploy); anything else means there's no sign-in here.
+      const configured = (await res.clone().json().catch(() => null))?.error !== "sign-in-not-configured";
+      return res.status >= 500 && configured ? { status: "unavailable", unreachable: true } : { status: "unavailable" };
+    }
+    const body = (await res.json()) as { user: AccountUser | null };
+    return body.user ? { status: "signed-in", user: body.user } : { status: "signed-out" };
+  } catch {
+    return { status: "unavailable", unreachable: true };
+  }
+}
 
 /** The sign-in state: read once, again on loadAccount(true), and again soon after a read that couldn't reach it. */
 export function loadAccount(force = false): Promise<Account> {
   const retry = !reading && account.status === "unavailable" && account.unreachable && Date.now() - readAt >= SESSION_RETRY_MS;
   if (loading && !force && !retry) return loading;
+  if (force || retry) delete globalThis.window?.apposHome;
   reading = true;
-  loading = (async () => {
-    try {
-      // It may renew the sign-in: an answer that never arrives is asked for again at once (signedInFetch).
-      const res = await signedInFetch("/api/auth/session", { cache: "no-store" }, SESSION_ANSWER_MS);
-      const type = res.headers.get("content-type") ?? "";
-      if (!res.ok || !type.includes("json")) {
-        // A server error is a moment's (a deploy); anything else means there's no sign-in here.
-        const configured = (await res.clone().json().catch(() => null))?.error !== "sign-in-not-configured";
-        set(res.status >= 500 && configured ? { status: "unavailable", unreachable: true } : { status: "unavailable" });
-        return account;
-      }
-      const body = (await res.json()) as { user: AccountUser | null };
-      set(body.user ? { status: "signed-in", user: body.user } : { status: "signed-out" });
-    } catch {
-      set({ status: "unavailable", unreachable: true });
-    } finally {
-      reading = false;
-      readAt = Date.now();
-    }
-    return account;
-  })();
-  return loading;
+  const run: Promise<Account> = readAccount().then((next) => {
+    // A forced read (e.g. another tab signed out) supersedes even a response already in flight.
+    if (loading !== run) return loading!;
+    reading = false;
+    readAt = Date.now();
+    set(next);
+    return next;
+  });
+  loading = run;
+  return run;
 }
 
+const subscribeAccount = (fn: () => void) => {
+  listeners.add(fn);
+  void loadAccount();
+  return () => void listeners.delete(fn);
+};
+/**
+ * The sign-in state as last read, with no wait (a page that is closing can't await before its fetch). It never reads
+ * again, not even after an unreachable read: callers that need a fresh answer use loadAccount().
+ */
+export const accountNow = () => account;
+
+/** The sign-in state, read once; a read that ends before the component subscribes is seen too. */
 export function useAccount(): Account {
-  const [, bump] = useState(0);
-  useEffect(() => {
-    const fn = () => bump((n) => n + 1);
-    listeners.add(fn);
-    void loadAccount();
-    return () => void listeners.delete(fn);
-  }, []);
-  return account;
+  return useSyncExternalStore(subscribeAccount, accountNow);
 }
 
 const RETURN_HASH = "appos:return-hash";
@@ -200,7 +208,7 @@ export function restoreReturnHash() {
  * accounts session stayed and the next sign-in went straight through.
  * POST, because link prefetching runs a GET; same-origin, which aui-auth checks.
  */
-export function signOut(doc: Pick<Document, "createElement" | "body"> = document) {
+export function signOut() {
   // The others hold their minting till this tab's next page reads the sign-in (signed out) and says so.
   holdForSignOut();
   accountChannel?.postMessage({ signingOut: true });
@@ -212,31 +220,16 @@ export function signOut(doc: Pick<Document, "createElement" | "body"> = document
   } catch {
     /* storage blocked */
   }
-  const form = doc.createElement("form");
+  const form = document.createElement("form");
   form.method = "post";
   form.action = "/api/auth/logout";
   form.hidden = true;
-  doc.body.append(form);
+  document.body.append(form);
   form.submit();
 }
 
 // --- Bundles
 
-export async function sha512Hex(bytes: Uint8Array): Promise<string> {
-  const d = await crypto.subtle.digest("SHA-512", bytes as BufferSource);
-  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-const hashes = new WeakMap<ArrayBuffer, Promise<string>>();
-/** SHA-512 of a signed bundle's inner .wbn: what the cloud and share links call its hash. */
-export function bundleHash(swbn: ArrayBuffer): Promise<string> {
-  let h = hashes.get(swbn);
-  if (!h) {
-    h = sha512Hex(innerBundle(new Uint8Array(swbn)));
-    hashes.set(swbn, h);
-  }
-  return h;
-}
 
 export class CloudError extends Error {
   constructor(
@@ -261,6 +254,7 @@ async function cloudAnswer<T>(res: Response): Promise<T> {
   return body;
 }
 
+// Keyed by app and hash, as the cloud keeps bundles: two apps can share one hash.
 const uploaded = new Set<string>();
 // A redial while the bundle is still going up waits on that upload instead of sending it again.
 const uploading = new Map<string, Promise<void>>();
@@ -294,11 +288,16 @@ async function uploadBig(base: string, url: string, hash: string): Promise<boole
   return true;
 }
 
+/** Forgets that the cloud holds this bundle: it answered bundle-unknown, so the next ensureUploaded asks it again. */
+export function forgetUploaded(did: string, hash: string): void {
+  uploaded.delete(`${did} ${hash}`);
+}
+
 /** Makes sure the cloud holds this bundle (it verifies it); uploads only if unknown. A lazy bundle is fetched only then. */
 export async function ensureUploaded(did: string, swbn: ArrayBuffer | LazyBundle): Promise<string> {
   const hash = swbn instanceof ArrayBuffer ? await bundleHash(swbn) : swbn.hash;
-  if (uploaded.has(hash)) return hash;
   const key = `${did} ${hash}`;
+  if (uploaded.has(key)) return hash;
   let pending = uploading.get(key);
   if (!pending) {
     const base = `/bundles/${encodeURIComponent(did)}`;
@@ -314,7 +313,7 @@ export async function ensureUploaded(did: string, swbn: ArrayBuffer | LazyBundle
           await cloudJson(base, { method: "POST", body, headers: { "content-type": "application/octet-stream" } });
         }
       }
-      uploaded.add(hash);
+      uploaded.add(key);
     })().finally(() => {
       uploading.delete(key);
       endWork();
@@ -347,12 +346,15 @@ export async function cloudBundleInfo(did: string, hash: string): Promise<{ vers
  * about by someone who isn't a member: the answer has no hash (workers/dashboard/worker.ts storeOnlyLatest).
  */
 export async function latestCloudBundle(did: string): Promise<{ version: string; build?: number; hash: string } | undefined> {
-  try {
-    const latest = await cloudJson<{ version: string; build?: number; hash?: string }>(`/bundles/${encodeURIComponent(did)}/latest`);
-    return latest.hash ? { ...latest, hash: latest.hash } : undefined;
-  } catch {
-    return undefined;
-  }
+  return latestCloudBundleOrThrow(did).catch(() => undefined);
+}
+
+/** latestCloudBundle, but a cloud that couldn't answer throws: undefined only when it holds no build of `did` (404). */
+export async function latestCloudBundleOrThrow(did: string): Promise<{ version: string; build?: number; hash: string } | undefined> {
+  const res = await fetch(`/api/cloud/bundles/${encodeURIComponent(did)}/latest`, { credentials: "same-origin", cache: "no-store" });
+  if (res.status === 404) return undefined;
+  const latest = await cloudAnswer<{ version: string; build?: number; hash?: string }>(res);
+  return latest.hash ? { ...latest, hash: latest.hash } : undefined;
 }
 
 // --- App tokens
@@ -370,6 +372,7 @@ function forgetTokens() {
   tokenEpoch++;
   tokens.clear();
   pendingTokens.clear();
+  dropCloudTreeCache();
 }
 
 /** An app token for `did`, minted by the cloud for the signed-in person. */
@@ -416,13 +419,73 @@ export interface CloudFolder {
   parent: string;
 }
 
+const CLOUD_TREE_TTL_MS = 5_000;
+/** A file in the person's cloud Trash, of any app (GET /actors' `trash`): `app`, where to get it on a device without it. */
+export interface CloudTrashed {
+  id: string;
+  title?: string;
+  deleted: number;
+  app: AppRef;
+}
+
+type CloudTree = { files: HostFile[]; folders: CloudFolder[]; trash: CloudTrashed[] };
+let cachedCloudTree: ({ user: string; at: number } & CloudTree) | undefined;
+let pendingCloudTree: { user: string; promise: Promise<CloudTree> } | undefined;
+
+/** Drops the short-lived `/api/cloud/actors` tree memo after a file, folder, handle, or sign-in change. */
+export function dropCloudTreeCache(): void {
+  cachedCloudTree = undefined;
+  pendingCloudTree = undefined;
+}
+
 /**
  * The signed-in person's cloud LiveWorkers of every app, each with its app (src: its newest build here), its name
- * and folder, and their folders.
+ * and folder, and their folders. Throws when it can't be read (ownCloudTree's empty tree is no answer to a lookup).
  */
-export async function cloudTree(): Promise<{ files: HostFile[]; folders: CloudFolder[] }> {
-  const { files, folders } = await cloudJson<{ files: HostFile[]; folders?: CloudFolder[] }>("/actors");
-  return { files: files.map((f) => ({ ...f, app: { ...f.app, src: new URL(f.app.src, location.origin).href } })), folders: folders ?? [] };
+export async function cloudTree(user: string): Promise<CloudTree> {
+  const copy = (t: CloudTree): CloudTree => ({ files: t.files.slice(), folders: t.folders.slice(), trash: t.trash.slice() });
+  if (cachedCloudTree?.user === user && Date.now() - cachedCloudTree.at < CLOUD_TREE_TTL_MS) return copy(cachedCloudTree);
+  if (pendingCloudTree?.user === user) return copy(await pendingCloudTree.promise);
+  let entry: { user: string; promise: Promise<CloudTree> } | undefined;
+  const promise = (async () => {
+    const { files, folders, trash } = await cloudJson<{ files: HostFile[]; folders?: CloudFolder[]; trash?: CloudTrashed[] }>("/actors");
+    const abs = <T extends { app: AppRef }>(f: T): T => ({ ...f, app: { ...f.app, src: new URL(f.app.src, location.origin).href } });
+    const out = { files: files.map(abs), folders: folders ?? [], trash: (trash ?? []).map(abs) };
+    if (pendingCloudTree === entry) cachedCloudTree = { user, at: Date.now(), ...out };
+    return out;
+  })().finally(() => {
+    if (pendingCloudTree === entry) pendingCloudTree = undefined;
+  });
+  entry = { user, promise };
+  pendingCloudTree = entry;
+  return copy(await promise);
+}
+
+/**
+ * The signed-in person's cloud tree, or an empty one (signed out, or when it can't be read just now: a lookup that must
+ * tell "not there" from "not reached" reads cloudTree instead), with each file's
+ * name, folder and address there by id, and its folders as a host's.
+ */
+export async function ownCloudTree(): Promise<{
+  signedIn: boolean;
+  files: HostFile[];
+  folders: CloudFolder[];
+  named: Map<string, Pick<HostFile, "title" | "folder" | "path">>;
+  hostFolders: (CloudFolder & { host: typeof CLOUD })[];
+  trash: CloudTrashed[];
+}> {
+  const acct = await loadAccount().catch(() => ({ status: "unavailable" as const }));
+  const signedIn = acct.status === "signed-in";
+  const none: CloudTree = { files: [], folders: [], trash: [] };
+  const { files, folders, trash } = signedIn ? await cloudTree(acct.user.id).catch(() => none) : none;
+  return {
+    signedIn,
+    files,
+    folders,
+    trash,
+    named: new Map(files.map((f) => [f.id, { title: f.title, folder: f.folder, path: f.path }])),
+    hostFolders: folders.map((f) => ({ ...f, host: CLOUD })),
+  };
 }
 
 /** The file a path names (/<handle>/<folders>/<name>), for someone who may open it. Throws CloudError "not-found". */
@@ -431,8 +494,13 @@ export function resolvePath(path: string): Promise<{ app: string; id: string; ro
 }
 
 /** One change to the person's cloud files (workers/cloud/drive.ts): rename, move, mkdir, folder, rmdir. Throws the cloud's refusal. */
-export function driveChange(op: Record<string, unknown>): Promise<{ file?: { name: string; folder: string }; folder?: CloudFolder }> {
-  return cloudJson("/drive", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(op) });
+export async function driveChange(op: Record<string, unknown>): Promise<{ file?: { name: string; folder: string }; folder?: CloudFolder }> {
+  dropCloudTreeCache();
+  try {
+    return await cloudJson("/drive", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(op) });
+  } finally {
+    dropCloudTreeCache();
+  }
 }
 
 /** The person's handle (workers/cloud/handles.ts), claimed the first time; null signed out. */
@@ -441,7 +509,9 @@ export async function myHandle(): Promise<string | null> {
 }
 
 export async function setMyHandle(handle: string): Promise<string> {
-  return (await cloudJson<{ handle: string }>("/me/handle", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ handle }) })).handle;
+  const next = (await cloudJson<{ handle: string }>("/me/handle", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ handle }) })).handle;
+  dropCloudTreeCache();
+  return next;
 }
 
 /** Who a handle names, to invite them: their id and what appOS shows of them. Throws CloudError "no-person". */
@@ -466,7 +536,7 @@ export interface FileAgent {
   used?: number;
 }
 
-/** Settings, Accounts: the person's agents in files on the appOS cloud, newest first. */
+/** The Accounts page: the person's agents in files on the appOS cloud, newest first. */
 export async function fileAgents(): Promise<FileAgent[]> {
   return (await cloudJson<{ agents: FileAgent[] }>("/oauth/agents")).agents;
 }
@@ -476,9 +546,42 @@ export async function endFileAgent(a: Pick<FileAgent, "app" | "lw" | "id">): Pro
   await cloudJson("/oauth/agents", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ app: a.app, lw: a.lw, id: a.id }) });
 }
 
-export async function notifications(): Promise<{ app: string; title: string; body?: string; at: number }[]> {
-  return (await cloudJson<{ notifications: { app: string; title: string; body?: string; at: number }[] }>("/notifications"))
-    .notifications;
+/** A notice from the cloud (workers/cloud/worker.ts Notice): `path`, a file's address, opens it when tapped. */
+export interface CloudNotice {
+  app: string;
+  title: string;
+  body?: string;
+  at: number;
+  path?: string;
+}
+
+export async function notifications(): Promise<CloudNotice[]> {
+  return (await cloudJson<{ notifications: CloudNotice[] }>("/notifications")).notifications;
+}
+
+/** A file someone shared with this person that waits on their answer (workers/cloud/worker.ts Invite). */
+export interface Invite {
+  app: string;
+  id: string;
+  role: "editor" | "viewer";
+  by: string;
+  /** The sender's handle, their verified account. */
+  byHandle?: string;
+  title?: string;
+  at: number;
+  expiresAt: number;
+}
+
+/** The shares waiting on this person's answer: none where there is no cloud. */
+export async function invites(): Promise<Invite[]> {
+  return (await cloudJson<{ invites: Invite[] }>("/invites")).invites;
+}
+
+/** Accepts (the file is theirs as the role it names) or declines (gone for both sides) one invite. */
+export async function answerInvite(i: Pick<Invite, "app" | "id">, accept: boolean): Promise<void> {
+  await cloudJson("/invites", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ app: i.app, id: i.id, accept }) });
+  // Accepted, the file is theirs now: the next /actors, Home's relist right after, must include it.
+  dropCloudTreeCache();
 }
 
 // --- Share links: /a/<app DID>/<LiveWorker id>?h=<bundle hash>#k=<invite key>
@@ -506,6 +609,8 @@ export function liveWorkerStartPath(liveWorker: string, key: string): string {
 // for <name> (or reopens it) and hands the app <data> at launch
 // (appos.launchData()). The data stays in the fragment, so no server sees it.
 
+// Dec 12 2026: file links (#d=) have no maker left. This, dataStartPath, ShareOpen's #d= and bare /a/<did> branches
+// and appos.launchData() go in the client release after 0.0.24, which deprecates launchData.
 /** What a file link's #d may carry: base64url, up to 256 KB of it. */
 export const FILE_LINK_DATA = /^#d=([A-Za-z0-9_-]{1,262144})$/;
 

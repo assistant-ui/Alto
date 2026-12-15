@@ -1,11 +1,13 @@
 // How a request through an app's backend handle names an instance, and the
 // checks that tie it to that app. Pure functions; worker.ts wires them up.
 //
-// No app origin serves these paths: an app reaches its backend only through
-// the appos-cloud handle (backend.fetch / backend.connect), a MessagePort to
-// the appOS shell. The shell adds the app's token and sends the request to
-// /api/cloud/app/* on its own origin; the dashboard worker passes it here
-// (AppEntry) without cookies. A URL an app fetches never reaches a backend.
+// No app origin serves these paths. An app reaches its backend through the
+// appos-cloud handle (backend.fetch / backend.connect), a MessagePort to the
+// appOS shell, which adds the app's token and sends the request to
+// /api/cloud/app/* on its own origin; or itself, with its own DBAT token
+// (backend.fetch; workers/dashboard/app-direct.ts), from the origin the
+// token was handed to. The dashboard worker passes it here (AppEntry) without
+// cookies. A URL an app fetches with no token of its own never reaches a backend.
 //
 //   /v1/whoami                         who the token is for
 //   /v1/actors                         GET: the caller's LiveWorkers (owned or granted)
@@ -14,18 +16,17 @@
 //   /v1/actor/cloud-<Class>-<key>/<rest>  one LiveWorker
 //   /v1/server/<rest>                  the app's appos.server module (its server Worker), as /<rest>
 // <rest> is one of the platform's own calls (_members, _profiles, _people, _links, _invite, _join, _rpc,
-// _info, _upgrade; the shell's _delete, _restore, _purge, _openweb, _agents, _storage; a CLI's _delete and _restore) or anything else, which goes to the app's fetch() as /<rest>.
+// _info, _upgrade, _oauth (the app's own sign-in, oauth-signin.ts); the shell's _delete, _restore, _purge, _openweb, _agents, _storage,
+// _fork (a copy of the file, fork.ts); a CLI's _delete and _restore) or anything else, which goes to the app's fetch() as /<rest>.
 //   /v1/at/<handle>/<folders>/<name>.git/<git's route>  git at a file's address, from the open web: no token, only if
 //                                      its owner opened it (workers/dashboard/src/lib/address.ts)
 import { labelForId } from "../dashboard/src/lib/swbn/identity";
-import { parseLiveWorkerId } from "../dashboard/src/lib/live-workers/model";
+import { CLASS_RE, KEY_RE, parseLiveWorkerId } from "../dashboard/src/lib/live-workers/model";
 /** appOS's own hosts: backends never fetch these by URL, even when listed. */
 export { isPlatformHost } from "../dashboard/src/lib/swbn/identity";
 
 export const API_PREFIX = "/v1/";
-const CLASS_RE = /^[A-Z][A-Za-z0-9_]{0,63}$/;
-const KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;
-const PLATFORM_CALLS = new Set(["_members", "_profiles", "_people", "_links", "_invite", "_join", "_rpc", "_info", "_upgrade", "_delete", "_restore", "_purge", "_openweb", "_agents", "_storage"]);
+const PLATFORM_CALLS = new Set(["_members", "_profiles", "_people", "_links", "_invite", "_join", "_rpc", "_info", "_upgrade", "_delete", "_restore", "_purge", "_openweb", "_agents", "_storage", "_oauth", "_fork"]);
 /** The WebSocket subprotocol prefix that carries the token (browsers can't set headers on WebSockets). */
 export const BEARER_PROTOCOL = "appos.bearer.";
 export const APP_PROTOCOL = "appos";
@@ -33,12 +34,13 @@ export const APP_PROTOCOL = "appos";
 /** One LiveWorker: a Durable Object per class and key. */
 export type InstanceTarget = { kind: "actor"; className: string; name: string; call?: string; path: string };
 
-export type Target =
+type Target =
   | { kind: "whoami" }
   | { kind: "actors" }
   | { kind: "trash" }
   | { kind: "create"; className: string }
   | { kind: "server"; path: string }
+  | { kind: "network" }
   | InstanceTarget;
 
 /** Parses an app path; undefined if it names nothing. */
@@ -49,6 +51,7 @@ export function parseTarget(pathname: string): Target | undefined {
   if (parts[0] === "actors" && parts.length === 1) return { kind: "actors" };
   if (parts[0] === "trash" && parts.length === 1) return { kind: "trash" };
   if (parts[0] === "actors" && parts.length === 2 && CLASS_RE.test(parts[1])) return { kind: "create", className: parts[1] };
+  if (parts[0] === "network" && parts.length === 1) return { kind: "network" };
   if (parts[0] === "server" && parts.length >= 2) return { kind: "server", path: `/${parts.slice(1).join("/")}` };
   const restOf = (from: number) => {
     const rest = parts.slice(from);
@@ -72,7 +75,7 @@ export function parseTarget(pathname: string): Target | undefined {
  * The Durable Object name of a LiveWorker. Newlines can't occur in any part. The
  * leading "room" is kept: it names stored data, so it never changes.
  */
-export function instanceName(app: string, target: InstanceTarget): string {
+export function instanceName(app: string, target: { className: string; name: string }): string {
   return ["room", app, target.className, target.name].join("\n");
 }
 

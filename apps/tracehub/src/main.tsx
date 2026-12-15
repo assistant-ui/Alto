@@ -1,16 +1,20 @@
-// TraceHub's page: one host's repositories, each repository's traces, and a trace read as tracehub.aui.dev shows it
-// (frame.ts). The host is the file's LiveWorker (backend/index.ts); the tracehub CLI uploads to the file's address.
+// TraceHub's page: one host's repositories, each repository's traces, and a trace: each of its sessions turned into
+// ATIF (packages/atif) and drawn with atif-ui, as Tracelake draws one. The host is the file's LiveWorker (backend/index.ts); the tracehub CLI uploads to the file's address.
 // The app serves that CLI (manifest appos.cli, cli/vite.config.ts), and the page shows the line that installs it.
 // Drawn with appos-ui, as nomOS and the Board are. Addresses: #/<owner>/<repo> and #/<owner>/<repo>/<trace id>.
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
+import { fromTracehub } from "atif";
+import { AtifTrace } from "atif-ui/trace";
+import { AtifTraceHeader } from "atif-ui/trace-header";
+import { AtifWaterfall } from "atif-ui/waterfall";
 import { Button, CommandLine, PANEL } from "appos-ui";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { Markdown } from "appos-ui/markdown";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
-import type { TraceDocument } from "../upstream/src/protocol/pages";
+import type { TraceDocument, TraceSession } from "../upstream/src/protocol/pages";
 import { traceDocument, type StoredTrace } from "../upstream/tracehub/src/storage/traces";
 import type { HostSummary, Person, TraceSummary } from "./api";
-import { tracePageHtml } from "./frame";
 import { gunzip } from "./gzip";
 
 const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
@@ -21,7 +25,12 @@ const place = (): Place => {
   const [owner, repo, trace] = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
   return { ...(owner && repo ? { owner, repo } : {}), ...(owner && repo && trace ? { trace } : {}) };
 };
-const usePlace = () => useSyncExternalStore((f) => (addEventListener("hashchange", f), () => removeEventListener("hashchange", f)), () => location.hash);
+// appOS's shell moves the page with pushState and a popstate, a link with a hashchange: either is a new place.
+const usePlace = () =>
+  useSyncExternalStore(
+    (f) => (addEventListener("hashchange", f), addEventListener("popstate", f), () => (removeEventListener("hashchange", f), removeEventListener("popstate", f))),
+    () => location.hash,
+  );
 const go = (...parts: string[]) => (location.hash = parts.length ? `/${parts.map(encodeURIComponent).join("/")}` : "");
 
 async function read<T>(worker: LiveWorker, path: string): Promise<T> {
@@ -92,7 +101,16 @@ function Traces({ worker, host, owner, repo }: { worker: LiveWorker; host: HostS
   const [traces, setTraces] = useState<TraceSummary[]>();
   const [problem, setProblem] = useState<string>();
   useEffect(() => {
-    read<TraceSummary[]>(worker, `/repos/${owner}/${repo}/traces`).then(setTraces, (e) => setProblem(errorText(e)));
+    let live = true;
+    setTraces(undefined);
+    setProblem(undefined);
+    read<TraceSummary[]>(worker, `/repos/${owner}/${repo}/traces`).then(
+      (t) => live && setTraces(t),
+      (e) => live && setProblem(errorText(e)),
+    );
+    return () => {
+      live = false;
+    };
   }, [worker, owner, repo]);
   if (problem) return <p className="py-6 text-destructive">{problem}</p>;
   if (!traces) return null;
@@ -126,19 +144,52 @@ async function traceOf(worker: LiveWorker, owner: string, repo: string, traceId:
   return traceDocument({ owner, repo }, traceId, sessions, new Date(latest));
 }
 
+const markdown = (text: string) => <Markdown text={text} />;
+
+/** One session of a trace: who uploaded it (an appOS person) and when, then its ATIF document. */
+function SessionView({ session, people }: { session: TraceSession; people: Person[] }) {
+  const document = useMemo(() => fromTracehub(session), [session]);
+  const person = people.find((p) => p.id === session.uploader.id);
+  return (
+    <section aria-label={session.title ?? session.name} className="flex min-w-0 flex-col gap-6 pb-8">
+      <p className={`flex items-center gap-2 text-meta ${MUTED}`}>
+        {person?.image && <img src={person.image} alt="" className="size-5 rounded-full" />}
+        <span>
+          {person?.name ?? session.uploader.name} · uploaded {when(session.uploadedAt)}
+        </span>
+      </p>
+      <AtifTraceHeader document={document} />
+      <AtifWaterfall document={document} />
+      <AtifTrace document={document} renderText={markdown} />
+    </section>
+  );
+}
+
 function Trace({ worker, host, owner, repo, trace }: { worker: LiveWorker; host: HostSummary; owner: string; repo: string; trace: string }) {
-  const [html, setHtml] = useState<string>();
+  const [doc, setDoc] = useState<TraceDocument>();
   const [problem, setProblem] = useState<string>();
   useEffect(() => {
-    setHtml(undefined);
+    // A read for a trace the page has since left is dropped: only the current one's answer shows.
+    let live = true;
+    setDoc(undefined);
+    setProblem(undefined);
     traceOf(worker, owner, repo, trace).then(
-      (doc) => (doc.sessions.length ? setHtml(tracePageHtml(owner, repo, doc, host.people)) : setProblem("Its author retracted this trace.")),
-      (e) => setProblem(errorText(e)),
+      (d) => live && (d.sessions.length ? setDoc(d) : setProblem("Its author retracted this trace.")),
+      (e) => live && setProblem(errorText(e)),
     );
-  }, [worker, host, owner, repo, trace]);
+    return () => {
+      live = false;
+    };
+  }, [worker, owner, repo, trace]);
   if (problem) return <p className="mx-auto max-w-3xl px-gutter py-6 text-destructive">{problem}</p>;
-  // allow-popups: links out (GitHub) open in a tab. No allow-same-origin: the page runs apart from the app.
-  return html ? <iframe title={`Trace ${trace}`} className="block h-full w-full border-0" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" srcDoc={html} /> : null;
+  if (!doc) return <p className={`py-10 text-center ${MUTED}`}>Reading the trace…</p>;
+  return (
+    <div className="mx-auto flex max-w-4xl min-w-0 flex-col px-gutter pt-5">
+      {doc.sessions.map((s) => (
+        <SessionView key={s.id} session={s} people={host.people} />
+      ))}
+    </div>
+  );
 }
 
 /**
@@ -159,8 +210,20 @@ function Host({ worker }: { worker: LiveWorker }) {
   const [line, setLine] = useState<string | null>();
   const [problem, setProblem] = useState<string>();
   useEffect(() => {
-    hostOf(worker).then(setHost, (e) => setProblem(errorText(e)));
-    void setupLine(worker).then(setLine);
+    // Only the latest read answers: an older one landing late changes nothing. One that works clears the last failure.
+    let latest = true;
+    hostOf(worker).then(
+      (h) => {
+        if (!latest) return;
+        setHost(h);
+        setProblem(undefined);
+      },
+      (e) => latest && setProblem(errorText(e)),
+    );
+    void setupLine(worker).then((l) => latest && setLine(l));
+    return () => {
+      latest = false;
+    };
   }, [worker, owner, repo]);
   return (
     <div className="flex h-dvh flex-col text-body">
@@ -186,10 +249,11 @@ function Host({ worker }: { worker: LiveWorker }) {
           </>
         )}
       </header>
-      {problem ? (
+      {/* A failed refresh over a host already read keeps showing it. */}
+      {problem && !host ? (
         <p className="mx-auto max-w-3xl px-gutter py-6 text-destructive">{problem}</p>
       ) : !host ? null : owner && repo && trace ? (
-        <main className="min-h-0 flex-1">
+        <main className="min-h-0 flex-1 overflow-auto">
           <Trace worker={worker} host={host} owner={owner} repo={repo} trace={trace} />
         </main>
       ) : (

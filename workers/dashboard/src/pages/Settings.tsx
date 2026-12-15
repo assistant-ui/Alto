@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { AiSpendRow } from "../components/SpendLimit";
+import { useArmed } from "../components/useArmed";
 import { loadCloudAi, onCloudAiChanged, removeCloudKey, saveCloudKey, type CloudAi } from "../lib/ai-account";
 import { useAccount } from "../lib/cloud";
 import { listApps, onAppsChanged, type AppSummary } from "../lib/apps";
@@ -13,7 +14,8 @@ import {
   type VoiceChoice,
 } from "../lib/capabilities/settings";
 import { VOICE_PROVIDERS } from "../lib/capabilities/voice";
-import { CAPABILITIES, allGrants, grantsOf, onPermissionsChanged, setGrant, type Capability, type Grants, type ProviderCapability } from "../lib/permissions";
+import { onOutboxChanged, pendingOf, type AccountCap } from "../lib/grant-outbox";
+import { CAPABILITIES, PROVIDERS, allGrants, isProvider, onPermissionsChanged, setGrant, type Capability, type Grants, type ProviderCapability } from "../lib/permissions";
 import {
   disconnect,
   finishConnect,
@@ -28,6 +30,8 @@ import {
   type SharedConnection,
 } from "../lib/connections-account";
 import { stopVoice } from "../lib/capabilities/voice";
+import { ROLES, mayHoldRole, type RoleName, type RolesState } from "../lib/roles";
+import { loadRoles, onRolesChanged, setRoleHolder, setRolesDevMode } from "../lib/roles-account";
 
 /**
  * /settings/connections: where a custom connection's own server sends the sign-in window back (appOS's Add connection
@@ -100,15 +104,14 @@ export function Settings() {
           </>
         )}
       </section>
+      <RolesSection />
       <ProviderSection
         id="github"
-        name="GitHub"
         title="GitHub"
         hint="Connect GitHub once; apps that use it ask you first, and appOS makes their GitHub calls as you. Apps never see your GitHub sign-in. Read-only unless you allow an app more."
       />
       <ProviderSection
         id="atproto"
-        name="your Atmosphere account"
         title="Atmosphere"
         hint="Connect your Atmosphere account (Bluesky and other AT Protocol apps use it) once; apps that publish to it ask you first, naming the kinds of records, and appOS publishes for them as you. Apps can't read anything in the account and never see your sign-in. The account's server ends the sign-in after two weeks; connect again then."
         handle
@@ -119,12 +122,102 @@ export function Settings() {
   );
 }
 
+/** Where Settings offers AI Gateway, appOS's own AI gateway app, when no installed app can hold the role. */
+const AI_GATEWAY_INSTALL = "/?install=/apps/aigateway/aigateway.swbn";
+
 /**
- * A provider's connection (01-spec/10-connections.md): connected once, in the appOS account. Apps that declare it then
+ * Roles (src/lib/roles.ts): for each OS role, the app that holds it for this person, changed here and nowhere else.
+ * The list offers installed apps that declare the role, and of those only the ones appOS lists for it unless developer
+ * mode is on. Signed in only: the account keeps the choice, and the cloud sends each call to the holder.
+ */
+function RolesSection() {
+  const account = useAccount();
+  const signedIn = account.status === "signed-in";
+  const [state, setState] = useState<RolesState | null>(null);
+  const [apps, setApps] = useState<AppSummary[]>([]);
+  const [error, setError] = useState<string>();
+  // A change waits as a prompt's yes does: an app can open Settings, and a click meant for the app must not land here.
+  const armed = useArmed();
+  useEffect(() => {
+    if (!signedIn) return setState(null);
+    const load = () => void loadRoles().then(setState);
+    load();
+    return onRolesChanged(load);
+  }, [signedIn]);
+  useEffect(() => {
+    const load = () => void listApps().then(setApps);
+    load();
+    return onAppsChanged(load);
+  }, []);
+  const done = (p: Promise<void>) => void p.then(() => setError(undefined), (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+  return (
+    <section aria-labelledby="roles">
+      <h2 id="roles">Roles</h2>
+      <p className="settings-hint">An app can do a job for every other app, like serving their AI calls. You pick which one here; no app can change it.</p>
+      {!signedIn ? (
+        <p className="settings-hint">Sign in to pick an app for a role. Until then appOS does each job itself.</p>
+      ) : (
+        state &&
+        (Object.keys(ROLES) as RoleName[]).map((role) => {
+          const holder = state.holders[role];
+          const declaring = apps.filter((a) => a.roles?.includes(role) && a.bundleId.startsWith("did:"));
+          const offered = declaring.filter((a) => mayHoldRole(role, a.bundleId, state.devMode));
+          const needDev = declaring.length - offered.length;
+          const shown = holder && !offered.some((a) => a.bundleId === holder) ? (apps.find((a) => a.bundleId === holder)?.name ?? "An app not installed here") : undefined;
+          return (
+            <Fragment key={role}>
+              <label className="settings-row">
+                <span>{ROLES[role].title}</span>
+                <select value={holder ?? ""} disabled={!armed} aria-label={ROLES[role].title} onChange={(e) => done(setRoleHolder(role, e.target.value || null))}>
+                  <option value="">{ROLES[role].builtIn} (built in)</option>
+                  {offered.map((a) => (
+                    <option key={a.bundleId} value={a.bundleId}>
+                      {a.name}
+                    </option>
+                  ))}
+                  {shown && <option value={holder}>{shown}</option>}
+                </select>
+              </label>
+              <p className="settings-hint">
+                {ROLES[role].hint}
+                {role === "ai-gateway" && holder ? " It keeps its own keys: your AI key and each app's daily limit here serve only while you're signed out. Each app still needs your OK to use AI." : ""}
+                {needDev > 0 ? ` ${needDev === 1 ? "One more app" : `${needDev} more apps`} can do this with developer mode on.` : ""}
+                {role === "ai-gateway" && declaring.length === 0 && (
+                  <>
+                    {" "}
+                    <a href={AI_GATEWAY_INSTALL}>Get AI Gateway</a> to use your OpenAI, Anthropic or Google keys.
+                  </>
+                )}
+              </p>
+            </Fragment>
+          );
+        })
+      )}
+      {signedIn && state && (
+        <label className="settings-row">
+          <span>Developer mode</span>
+          <input type="checkbox" checked={state.devMode} disabled={!armed} onChange={(e) => done(setRolesDevMode(e.target.checked))} aria-label="Developer mode" />
+        </label>
+      )}
+      {signedIn && state && (
+        <p className="settings-hint">Lets any app that says it can do a job hold it, not only the ones appOS picked. Turning it off gives those jobs back to appOS.</p>
+      )}
+      {error && (
+        <p className="settings-hint" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/**
+ * A provider's connection (apps/examples/gallery/docs/01-spec/10-connections.md): connected once, in the appOS account. Apps that declare it then
  * ask to use it; appOS makes their calls and they never see the sign-in. The provider sends the browser back to
  * /settings/<id>, where this finishes the sign-in.
  */
-function ProviderSection({ id, name, title, hint, handle }: { id: ProviderCapability; name: string; title: string; hint: string; /** Connect takes the account's handle. */ handle?: boolean }) {
+function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; title: string; hint: string; /** Connect takes the account's handle. */ handle?: boolean }) {
+  const { name } = PROVIDERS[id];
   const account = useAccount();
   const signedIn = account.status === "signed-in";
   const [p, setP] = useState<CloudProvider | null>(null);
@@ -153,15 +246,6 @@ function ProviderSection({ id, name, title, hint, handle }: { id: ProviderCapabi
       navigate("/settings", { replace: true });
     })();
   }, [location.pathname, location.search, signedIn, navigate, id, name]);
-  // Decisions made on another device show here too.
-  useEffect(() => {
-    if (!p) return;
-    void (async () => {
-      for (const [did, policy] of Object.entries(p.apps)) {
-        if (!(await grantsOf(did))[id]) await setGrant(did, id, policy.allowed ? "granted" : "denied", true);
-      }
-    })();
-  }, [p, id]);
   const act = (fn: () => Promise<void>) => {
     setBusy(true);
     fn().then(
@@ -181,7 +265,7 @@ function ProviderSection({ id, name, title, hint, handle }: { id: ProviderCapabi
         <div className="settings-row">
           <span className="settings-saved">
             {p.connected.avatar && <img src={p.connected.avatar} alt="" width={20} height={20} style={{ borderRadius: "50%" }} />}
-            <span data-testid={`${id}-login`}>@{p.connected.login}</span>
+            <span>@{p.connected.login}</span>
           </span>
           <button type="button" className="ghost" disabled={busy} onClick={() => act(() => disconnect(id))}>
             Disconnect
@@ -223,7 +307,7 @@ function ProviderSection({ id, name, title, hint, handle }: { id: ProviderCapabi
 }
 
 /**
- * Connections (01-spec/10-connections.md): the servers the person connected for an app in appOS's own dialog, each
+ * Connections (apps/examples/gallery/docs/01-spec/10-connections.md): the servers the person connected for an app in appOS's own dialog, each
  * with the app it is for. Remove forgets its key or sign-in at once: the app's next call through it fails.
  */
 function ConnectionsSection() {
@@ -252,6 +336,7 @@ function ConnectionsSection() {
     return onAppsChanged(load);
   }, []);
   if (!signedIn || custom.length + shared.length === 0) return null;
+  const me = account.user.id;
   const appName = (did: string) => apps.find((a) => a.bundleId === did)?.name ?? "an app no longer installed";
   const remove = (id: string) => void removeConnection(id).then(() => setError(undefined), (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   const how = { key: "a key", oauth: "a sign-in", none: "no key" } as const;
@@ -260,9 +345,10 @@ function ConnectionsSection() {
       <h2 id="connections">Connections</h2>
       <p className="settings-hint">Servers you connected for an app. appOS keeps each key or sign-in and sends it only to its own server; apps never see one.</p>
       {custom.map((c) => (
-        <div key={c.id} className="settings-row" data-testid="connection">
+        <div key={c.id} className="settings-row">
           <span>
             {c.label} <span className="settings-hint">{new URL(c.url).hostname}, {how[c.auth]}, for {appName(c.app)}</span>
+            {(c.uses || c.former) && <span className="settings-hint connection-uses">Used through its file by {usesLine(c, me)}</span>}
           </span>
           <button type="button" className="ghost" onClick={() => remove(c.id)}>
             Remove
@@ -271,7 +357,7 @@ function ConnectionsSection() {
       ))}
       {shared.length > 0 && <p className="settings-hint">Added by people you share a file with, for that file. The key or sign-in is theirs. Remove takes it off your file.</p>}
       {shared.map((c) => (
-        <div key={c.id} className="settings-row" data-testid="shared-connection">
+        <div key={c.id} className="settings-row">
           <span>
             {c.label} <span className="settings-hint">{new URL(c.url).hostname}, for a file of {appName(c.app)}, added by an editor</span>
           </span>
@@ -290,8 +376,23 @@ function ConnectionsSection() {
 }
 
 /**
- * The one AI key. Signed in, it is saved in the account (and on this device,
- * for when signed out); the account's copy shows only as its last four.
+ * Who called through a connection from its file, most calls first, then those who left it as one count:
+ * "Ana, 40 calls, last Dec 9 · you, 1 call, last Dec 11 · former members: 7 calls".
+ */
+function usesLine(c: CustomConnection, me: string): string {
+  const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const calls = (n: number) => `${n} call${n === 1 ? "" : "s"}`;
+  return [
+    ...Object.entries(c.uses ?? {})
+      .sort(([, a], [, b]) => b.calls - a.calls)
+      .map(([id, u]) => `${id === me ? "you" : (u.name ?? "a member without a name")}, ${calls(u.calls)}, last ${day(u.last)}`),
+    ...(c.former ? [`former members: ${calls(c.former)}`] : []),
+  ].join(" · ");
+}
+
+/**
+ * The one AI key. Signed in, AI calls use the account's key (shown only as its last four); a key only on this device
+ * serves nothing then, so it says so and offers to save it to the account. Signed out, the device's key serves.
  */
 function AiKeyField({ local }: { local: string | undefined }) {
   const account = useAccount();
@@ -304,6 +405,8 @@ function AiKeyField({ local }: { local: string | undefined }) {
     return onCloudAiChanged(load);
   }, [signedIn]);
   const saved = signedIn && cloud?.key.saved;
+  // Signed in, the account has no key, and this device has one: it isn't used until it is saved to the account.
+  const deviceOnly = signedIn && cloud !== null && !cloud.key.saved && !!local;
   return (
     <KeyField
       label="Anthropic API key"
@@ -314,12 +417,15 @@ function AiKeyField({ local }: { local: string | undefined }) {
         if (signedIn) await (v ? saveCloudKey(v) : removeCloudKey());
         await saveAiSettings({ anthropicKey: v });
       }}
+      action={deviceOnly ? { label: "Save to account", run: () => saveCloudKey(local!) } : undefined}
       help={
-        signedIn
-          ? saved
+        !signedIn
+          ? "On this device: it serves your apps' AI calls while you're signed out. Signed in, they use your appOS account's key."
+          : saved
             ? "In your appOS account, encrypted. Serves your apps' AI calls on every device and in the cloud."
-            : "Saved in your appOS account, encrypted. Serves your apps' AI calls on every device and in the cloud."
-          : "On this device. Sign in to keep it in your appOS account, for apps' servers in the cloud too."
+            : deviceOnly
+              ? "Only on this device, and not in use: signed in, your apps' AI calls use your appOS account's key, and it has none. Save this one to your account to use it."
+              : "Saved in your appOS account, encrypted. Serves your apps' AI calls on every device and in the cloud."
       }
     />
   );
@@ -331,6 +437,7 @@ function KeyField({
   value,
   display,
   onSave,
+  action,
   help,
 }: {
   label: string;
@@ -339,15 +446,18 @@ function KeyField({
   /** What to show for a saved value held elsewhere (the account's hint). */
   display?: string;
   onSave: (v: string | undefined) => Promise<void>;
+  /** One more step for a saved value, beside Remove (an AI key only on this device: Save to account). */
+  action?: { label: string; run: () => Promise<void> };
   help: string;
 }) {
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string>();
-  const save = (v: string | undefined) =>
-    onSave(v).then(
-      () => (setDraft(""), setError(undefined)),
+  const done = (p: Promise<void>) =>
+    p.then(
+      () => setError(undefined),
       (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
     );
+  const save = (v: string | undefined) => done(onSave(v).then(() => setDraft("")));
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const v = draft.trim();
@@ -361,6 +471,11 @@ function KeyField({
         {value || display ? (
           <span className="settings-saved">
             <code>{display ?? maskKey(value)}</code>
+            {action && (
+              <button type="button" onClick={() => void done(action.run())}>
+                {action.label}
+              </button>
+            )}
             <button type="button" className="ghost" onClick={() => void save(undefined)}>
               Remove
             </button>
@@ -394,6 +509,17 @@ const GRANT_LABEL = { granted: "Allowed", denied: "Not allowed" } as const;
 
 /** Every app's grants, revocable. Shared with App info. */
 export function GrantList({ did, appName, grants }: { did: string; appName: string; grants: Grants }) {
+  // Allow waits as a prompt's yes does: an app can open Settings, and a click meant for the app must not land on it.
+  const armed = useArmed();
+  // Signed in, a change holds at once and waits in the outbox until the account takes it: shown per grant, with why
+  // while the account refuses it (grant-outbox.ts tries again).
+  const [pending, setPending] = useState<Awaited<ReturnType<typeof pendingOf>>>({});
+  useEffect(() => {
+    const load = () => void pendingOf(did).then(setPending);
+    load();
+    return onOutboxChanged((d) => d === did && load());
+  }, [did]);
+  const change = (cap: Capability, grant: "granted" | "denied" | undefined) => void setGrant(did, cap, grant);
   const caps = Object.keys(grants) as Capability[];
   if (caps.length === 0) return <p className="settings-hint">Nothing asked for yet.</p>;
   return (
@@ -404,24 +530,34 @@ export function GrantList({ did, appName, grants }: { did: string; appName: stri
           <span>{CAPABILITIES[cap].label}</span>
           <span className="settings-saved">
             <span className="settings-hint">{GRANT_LABEL[grants[cap]!]}</span>
-            {/* The Atmosphere account's yes names the kinds of records: only its own prompt gives it (Reset, then the app asks). */}
-            {!(cap === "atproto" && grants[cap] !== "granted") && (
+            {/* A yes whose prompt has a choice (a provider's scopes, AI's daily limit) only that prompt gives: Turn off and Reset here, then the app asks. */}
+            {!((isProvider(cap) || cap === "ai") && grants[cap] !== "granted") && (
               <button
                 type="button"
                 className="ghost"
+                disabled={grants[cap] !== "granted" && !armed}
                 onClick={() => {
                   if (cap === "microphone") stopVoice(did);
-                  void setGrant(did, cap, grants[cap] === "granted" ? "denied" : "granted");
+                  change(cap, grants[cap] === "granted" ? "denied" : "granted");
                 }}
               >
                 {grants[cap] === "granted" ? "Turn off" : "Allow"}
               </button>
             )}
-            <button type="button" className="ghost" title="Ask next time" onClick={() => void setGrant(did, cap, undefined)}>
+            <button type="button" className="ghost" title="Ask next time" onClick={() => change(cap, undefined)}>
               Reset
             </button>
           </span>
         </li>
+        {pending[cap as AccountCap] && (
+          <li>
+            <p className="settings-hint" role={pending[cap as AccountCap]!.error ? "alert" : "status"}>
+              {pending[cap as AccountCap]!.error
+                ? `Not saved to your account yet: ${pending[cap as AccountCap]!.error} Trying again.`
+                : "Saving to your account…"}
+            </p>
+          </li>
+        )}
         {cap === "ai" && grants.ai === "granted" && <AiSpendRow did={did} appName={appName} />}
         </Fragment>
       ))}

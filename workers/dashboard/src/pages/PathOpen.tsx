@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router";
 import { CloudError, resolvePath, signIn, useAccount } from "../lib/cloud";
 import { cleanHandle } from "../lib/handles";
+import { splitAddress, tabAt } from "../lib/file-addresses";
+import { cleanAppPath, withParam } from "../lib/app-url";
+import { AppRoute } from "./AppView";
 
 /** Whether a path can be a file's address: a handle, then at least a name. Anything else goes home, as before. */
 function isAddress(pathname: string): boolean {
@@ -22,19 +25,25 @@ function isAddress(pathname: string): boolean {
 // a share link without a key (/a/<DID>/<id>?h=<build>): ShareOpen gets the app if this device lacks it, makes
 // the live file and opens it in a tab. The path is only an address: rename or move the file and it changes.
 export function PathOpen() {
-  const { pathname } = useLocation();
+  const { pathname, search, hash } = useLocation();
   const navigate = useNavigate();
   const account = useAccount();
   const [error, setError] = useState<string | null>(null);
-  const address = isAddress(pathname);
+  // An open cloud file's own address (src/lib/file-addresses.ts): its tab.
+  const tab = tabAt(pathname)?.id;
+  const address = !tab && isAddress(pathname);
 
   useEffect(() => {
     if (!address || account.status !== "signed-in") return;
     let dead = false;
-    resolvePath(pathname).then(
+    const { address: at, page } = splitAddress(pathname);
+    // The app's page, its query (but the shell's side) and hash: the file opens on it (ShareOpen).
+    const rest = withParam(search, "side", undefined);
+    const startPage = page || rest || hash ? cleanAppPath(`${page ?? "/"}${rest}${hash}`) : undefined;
+    resolvePath(at).then(
       (f) => {
         if (dead) return;
-        navigate(`/a/${encodeURIComponent(f.app)}/${encodeURIComponent(f.id)}${f.hash ? `?h=${f.hash}` : ""}`, { replace: true });
+        navigate(`/a/${encodeURIComponent(f.app)}/${encodeURIComponent(f.id)}${f.hash ? `?h=${f.hash}` : ""}`, { replace: true, state: { address: true, page: startPage } });
       },
       (e: unknown) => {
         if (dead) return;
@@ -44,8 +53,9 @@ export function PathOpen() {
     return () => {
       dead = true;
     };
-  }, [address, account.status, pathname, navigate]);
+  }, [address, account.status, pathname, search, hash, navigate]);
 
+  if (tab) return <AppRoute tab={tab} />;
   if (!address) return <Navigate to="/" replace />;
   if (account.status === "signed-out") {
     return (

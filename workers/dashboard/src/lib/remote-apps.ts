@@ -1,4 +1,4 @@
-// Opening an app from a URL in the dashboard (decision 17; src/lib/remote.ts
+// Opening an app from a URL in the dashboard (src/lib/remote.ts
 // for the rules). Its manifest is read straight from its server
 // (readRemoteManifest), which must send CORS; the app record has no bundle:
 // its sandbox origin's service worker serves the URL's server.
@@ -18,7 +18,7 @@ import { MAX_ICON_BYTES, iconDataUrl } from "./bundle-meta";
 import { readCapped } from "./swbn/did-fetch";
 
 /** A URL whose path ends in .swbn: a signed bundle to read by ranges, not a server. */
-export function isBundleUrl(raw: string): boolean {
+function isBundleUrl(raw: string): boolean {
   try {
     return /\.swbn$/i.test(new URL(raw.trim().includes("://") ? raw.trim() : `https://${raw.trim()}`).pathname);
   } catch {
@@ -32,8 +32,8 @@ export function isBundleUrl(raw: string): boolean {
  * for an install, before anything runs. It follows the URL: each launch reads what the URL serves now. Returns the
  * live file.
  */
-export async function openBundleUrl(raw: string): Promise<LiveFile> {
-  const url = checkUpdateUrl(raw.trim(), DEV_REMOTE_ORIGINS);
+async function openBundleUrl(raw: string): Promise<LiveFile> {
+  const url = checkUpdateUrl(raw.trim(), DEV_ORIGINS);
   if (typeof url === "string") throw new Error(`Can't open ${raw}: ${url}.`);
   const read = await readHosted(url.href);
   const app = await saveHosted(read, { kind: "url", value: url.href }, { followsUrl: true });
@@ -41,11 +41,12 @@ export async function openBundleUrl(raw: string): Promise<LiveFile> {
 }
 
 /**
- * Local servers apps from a URL may come from in the dev server, besides public https hosts
- * (VITE_APPOS_DEV_REMOTE_ORIGINS). A production build has none.
+ * Local feeds and servers the dev server also takes apps, bundles and updates from, besides public https hosts
+ * (VITE_APPOS_DEV_UPDATE_ORIGINS; none when unset). A production build has none.
  */
-export const DEV_REMOTE_ORIGINS: readonly string[] =
-  import.meta.env?.DEV ? devUpdateOrigins((import.meta.env.VITE_APPOS_DEV_REMOTE_ORIGINS as string | undefined) ?? "") : [];
+export const DEV_ORIGINS: readonly string[] = import.meta.env?.DEV
+  ? devUpdateOrigins(import.meta.env.VITE_APPOS_DEV_UPDATE_ORIGINS as string | undefined)
+  : [];
 
 /**
  * Opens the app at `raw`: its record (made or refreshed from its manifest)
@@ -53,7 +54,7 @@ export const DEV_REMOTE_ORIGINS: readonly string[] =
  */
 export async function openRemoteApp(raw: string): Promise<LiveFile> {
   if (isBundleUrl(raw)) return openBundleUrl(raw);
-  const base = normalizeAppUrl(raw, DEV_REMOTE_ORIGINS);
+  const base = normalizeAppUrl(raw, DEV_ORIGINS);
   if (typeof base !== "string") throw new Error(base.error);
   const label = await labelForUrl(base);
   const prev = await appWithBundleId(base);
@@ -116,7 +117,7 @@ function pickIcon(icons: unknown): string | undefined {
  * The name, start path and icon (a data: URL) of the app at `base`, from its page's Web App Manifest, read straight
  * from its server (AUI-889: no proxy). Throws, saying why, when the page links no manifest or it has no name.
  */
-export async function readRemoteManifest(base: string): Promise<{ name: string; start: string; icon?: string }> {
+async function readRemoteManifest(base: string): Promise<{ name: string; start: string; icon?: string }> {
   const page = await fetchOnAppServer(base, new URL(base), "text/html");
   if (!page.ok) throw new Error(`${base} answered ${page.status}.`);
   const href = manifestHref(await page.text());

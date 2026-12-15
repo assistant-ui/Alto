@@ -11,7 +11,7 @@ declare module "cloudflare:workers" {
       get<T = unknown>(key: string): T | undefined;
       put(key: string, value: unknown): void;
       delete(key: string): boolean;
-      list<T = unknown>(options?: { prefix?: string; start?: string; end?: string; limit?: number; reverse?: boolean }): Iterable<[string, T]>;
+      list<T = unknown>(options?: { prefix?: string }): Iterable<[string, T]>;
     };
     sql: SqlStorage;
     setAlarm(at: number): Promise<void>;
@@ -33,7 +33,6 @@ declare module "cloudflare:workers" {
       abort(name: string, reason: unknown): void;
       delete(name: string): void;
     };
-    blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T>;
     acceptWebSocket(ws: WebSocket, tags?: string[]): void;
     getWebSockets(tag?: string): WebSocket[];
     waitUntil(p: Promise<unknown>): void;

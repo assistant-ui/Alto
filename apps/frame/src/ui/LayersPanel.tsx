@@ -3,6 +3,7 @@ import { ancestorsOf, childrenOf, isAncestor, isContainer, reparentOps, type Doc
 import { deleteSelection } from "../state/actions";
 import { useEditor, useEditorState } from "../state/editor";
 import { Icon, type IconName } from "./icons";
+import { composing } from "appos-ui/keys";
 
 const TYPE_ICONS: Record<SceneNode["type"], IconName> = { frame: "frame", rect: "rect", ellipse: "ellipse", line: "line", path: "path", text: "text", group: "group" };
 
@@ -82,7 +83,10 @@ export function LayersPanel() {
     e.preventDefault();
     const zone = drop?.zone ?? zoneFor(e, target);
     setDrop(null);
-    const ids = dragged.current.filter((id) => id !== target.id && !isAncestor(doc, id, target.id));
+    // Only a layer dragged here moves: text dragged from a field drops nothing.
+    const layers = dragged.current;
+    dragged.current = [];
+    const ids = layers.filter((id) => id !== target.id && !isAncestor(doc, id, target.id));
     if (ids.length === 0) return;
     if (zone === "into") {
       editor.commit(reparentOps(doc, ids, target.id));
@@ -94,7 +98,7 @@ export function LayersPanel() {
   };
 
   return (
-    <div data-panel className="flex h-full min-h-0 flex-col">
+    <div className="flex h-full min-h-0 flex-col">
       <h2 className="flex h-10 shrink-0 items-center border-b border-line px-3 text-[12px] font-semibold">Layers</h2>
       {rows.length === 0 ? (
         <p className="px-3 py-3 text-[11px] text-dim">No layers yet</p>
@@ -122,6 +126,8 @@ export function LayersPanel() {
                 onDoubleClick={() => setRenaming(node.id)}
                 onKeyDown={(e) => e.target === e.currentTarget && onKeyDown(e, row, i)}
                 onDragStart={(e) => {
+                  // Text dragged out of the name field starts a drag here too: it moves no layer.
+                  if (e.target !== e.currentTarget) return void (dragged.current = []);
                   dragged.current = selected ? selection : [node.id];
                   e.dataTransfer.effectAllowed = "move";
                   e.dataTransfer.setData("text/plain", node.name);
@@ -132,7 +138,10 @@ export function LayersPanel() {
                   if (drop?.id !== node.id || drop.zone !== next) setDrop({ id: node.id, zone: next });
                 }}
                 onDrop={(e) => onDrop(e, node)}
-                onDragEnd={() => setDrop(null)}
+                onDragEnd={() => {
+                  dragged.current = [];
+                  setDrop(null);
+                }}
                 className={`group relative flex h-7 cursor-default items-center gap-1 pr-1 text-[12px] outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-mark ${
                   selected ? "bg-mark-soft" : "hover:bg-hover"
                 } ${zone === "into" ? "outline-2 -outline-offset-2 outline-mark" : ""} ${node.visible ? "" : "text-dim"}`}
@@ -171,7 +180,7 @@ export function LayersPanel() {
                     }}
                     onKeyDown={(e) => {
                       e.stopPropagation();
-                      if (e.key === "Enter") e.currentTarget.blur();
+                      if (e.key === "Enter" && !composing(e)) e.currentTarget.blur();
                       if (e.key === "Escape") {
                         e.currentTarget.value = node.name;
                         e.currentTarget.blur();

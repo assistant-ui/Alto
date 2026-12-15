@@ -1,15 +1,13 @@
-// Public keys as appOS writes them: "ed25519:<base64url>" or
-// "ecdsa-p256:<base64url>" (33-byte compressed point). Publishers may write
-// standard base64 too; everything is normalized to unpadded base64url.
+// Public keys as appOS writes them: "ed25519:<base64url>", unpadded. Publishers'
+// keys come from their DID documents (Multikey or JWK) and are written so. Only
+// Ed25519 signs bundles: a P-256 key in a document is skipped.
 
-export type KeyType = "ed25519" | "ecdsa-p256";
+export type KeyType = "ed25519";
 
 export interface PublicKey {
   type: KeyType;
   raw: Uint8Array;
 }
-
-const RAW_LENGTH: Record<KeyType, number> = { ed25519: 32, "ecdsa-p256": 33 };
 
 const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
 
@@ -50,31 +48,24 @@ export function formatKey(key: PublicKey): string {
   return `${key.type}:${toBase64Url(key.raw)}`;
 }
 
-/** Parses "ed25519:<base64>" (or "ecdsa-p256:…"). Returns undefined if invalid. */
+/** Parses a key as formatKey writes it. Returns undefined for anything else. */
 export function parseKey(text: unknown): PublicKey | undefined {
   if (typeof text !== "string") return undefined;
-  const m = /^(ed25519|ecdsa-p256):(.+)$/i.exec(text.trim());
+  const m = /^ed25519:([A-Za-z0-9_-]+)$/.exec(text);
   if (!m) return undefined;
-  const type = m[1].toLowerCase() as KeyType;
   let raw: Uint8Array;
   try {
-    raw = fromBase64(m[2]);
+    raw = fromBase64(m[1]);
   } catch {
     return undefined;
   }
-  if (raw.length !== RAW_LENGTH[type]) return undefined;
-  if (type === "ecdsa-p256" && raw[0] !== 2 && raw[0] !== 3) return undefined;
-  return { type, raw };
-}
-
-export async function sha256(bytes: Uint8Array): Promise<Uint8Array> {
-  return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as BufferSource));
+  return raw.length === 32 ? { type: "ed25519", raw } : undefined;
 }
 
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 const B58_INDEX = new Map([...B58].map((c, i) => [c, BigInt(i)]));
 
-export function base58btc(bytes: Uint8Array): string {
+function base58btc(bytes: Uint8Array): string {
   let n = bytes.reduce((acc, b) => (acc << 8n) | BigInt(b), 0n);
   let out = "";
   while (n > 0n) {
@@ -88,7 +79,7 @@ export function base58btc(bytes: Uint8Array): string {
   return out;
 }
 
-export function fromBase58btc(text: string): Uint8Array | undefined {
+function fromBase58btc(text: string): Uint8Array | undefined {
   if (text.length === 0 || text.length > 200) return undefined;
   let n = 0n;
   for (const c of text) {
@@ -110,40 +101,28 @@ export function fromBase58btc(text: string): Uint8Array | undefined {
 
 /** Multicodec prefixes for public keys in Multikey / did:key form. */
 const ED25519_PUB = [0xed, 0x01];
-const P256_PUB = [0x80, 0x24];
 
-/** "z6Mk…" (Ed25519) or "zDn…" (P-256, compressed) multibase to a key. */
+/** "z6Mk…" (Ed25519) multibase to a key. */
 export function parseMultikey(text: unknown): PublicKey | undefined {
   if (typeof text !== "string" || !text.startsWith("z")) return undefined;
   const bytes = fromBase58btc(text.slice(1));
   if (!bytes) return undefined;
   const has = (p: number[]) => p.every((x, i) => bytes[i] === x);
-  if (has(ED25519_PUB) && bytes.length === 34) return { type: "ed25519", raw: bytes.slice(2) };
-  if (has(P256_PUB) && bytes.length === 35 && (bytes[2] === 2 || bytes[2] === 3)) {
-    return { type: "ecdsa-p256", raw: bytes.slice(2) };
-  }
-  return undefined;
+  return has(ED25519_PUB) && bytes.length === 34 ? { type: "ed25519", raw: bytes.slice(2) } : undefined;
 }
 
 export function toMultikey(key: PublicKey): string {
-  const prefix = key.type === "ed25519" ? ED25519_PUB : P256_PUB;
-  return `z${base58btc(Uint8Array.from([...prefix, ...key.raw]))}`;
+  return `z${base58btc(Uint8Array.from([...ED25519_PUB, ...key.raw]))}`;
 }
 
-/** A JWK (OKP/Ed25519 or EC/P-256) to a key. */
+/** A JWK (OKP/Ed25519) to a key. */
 export function parseJwk(jwk: unknown): PublicKey | undefined {
-  const j = jwk as { kty?: string; crv?: string; x?: string; y?: string } | null;
+  const j = jwk as { kty?: string; crv?: string; x?: string } | null;
   if (!j || typeof j !== "object") return undefined;
   try {
     if (j.kty === "OKP" && j.crv === "Ed25519" && typeof j.x === "string") {
       const raw = fromBase64(j.x);
       return raw.length === 32 ? { type: "ed25519", raw } : undefined;
-    }
-    if (j.kty === "EC" && j.crv === "P-256" && typeof j.x === "string" && typeof j.y === "string") {
-      const x = fromBase64(j.x);
-      const y = fromBase64(j.y);
-      if (x.length !== 32 || y.length !== 32) return undefined;
-      return { type: "ecdsa-p256", raw: Uint8Array.from([2 + (y[31] & 1), ...x]) };
     }
   } catch {
     return undefined;

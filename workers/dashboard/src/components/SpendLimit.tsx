@@ -25,7 +25,7 @@ export function LimitPicker({ value, onChange, label = "Spend limit" }: { value:
     else onChange(c);
   };
   return (
-    <fieldset className="limit-picker" data-testid="limit-picker">
+    <fieldset className="limit-picker">
       <legend>{label}</legend>
       <div className="limit-choices" role="radiogroup" aria-label={label}>
         {LIMIT_PRESETS.map((p) => (
@@ -68,7 +68,7 @@ export function LimitPicker({ value, onChange, label = "Spend limit" }: { value:
  * The app's limit and what it spent today: from the account when signed in
  * (its key serves both paths there), else this device's meter.
  */
-export function useAiSpend(did: string): { limit: SpendLimit; spent: number } | undefined {
+function useAiSpend(did: string): { limit: SpendLimit; spent: number } | undefined {
   const account = useAccount();
   const [state, setState] = useState<{ limit: SpendLimit; spent: number }>();
   useEffect(() => {
@@ -98,7 +98,7 @@ export function AiSpendRow({ did, appName }: { did: string; appName: string }) {
   if (!spend) return null;
   return (
     <>
-      <li className="ai-spend" data-testid="ai-spend">
+      <li className="ai-spend">
         <span>
           Today <strong>{formatMicros(spend.spent)}</strong>
           <span className="settings-hint">{spend.limit === null ? " · No limit" : ` of ${formatLimit(spend.limit)}`}</span>
@@ -125,16 +125,23 @@ export function AiSpendRow({ did, appName }: { did: string; appName: string }) {
 
 function LimitEditor({ did, value, label, onDone }: { did: string; value: SpendLimit; label: string; onDone: () => void }) {
   const [draft, setDraft] = useState<SpendLimit | undefined>(value);
+  const [error, setError] = useState<string>();
   return (
     <form
       className="limit-editor"
       onSubmit={(e) => {
         e.preventDefault();
         if (draft === undefined) return;
-        void setLimit(did, draft).then(onDone);
+        // Signed in, it waits in the outbox until the account takes it; Settings shows it waiting or refused.
+        setLimit(did, draft).then(onDone, (err: unknown) => setError(err instanceof Error ? err.message : String(err)));
       }}
     >
       <LimitPicker value={value} onChange={setDraft} label={label} />
+      {error && (
+        <p className="settings-hint" role="alert">
+          {error}
+        </p>
+      )}
       <div className="permission-actions">
         <button type="button" className="ghost" onClick={onDone}>
           Cancel
@@ -155,7 +162,7 @@ export function LimitNoticeBar() {
   return raising ? (
     <RaiseDialog notice={notice} onClose={() => (setRaising(false), dismissLimitNotice())} />
   ) : (
-    <div className="ai-limit-notice" role="status" data-testid="ai-limit-notice">
+    <div className="ai-limit-notice" role="status">
       <span>{notice.appName} reached its AI spend limit for today.</span>
       <button type="button" className="ghost" onClick={dismissLimitNotice}>
         Dismiss
@@ -178,7 +185,7 @@ function RaiseDialog({ notice, onClose }: { notice: LimitNotice; onClose: () => 
   }, [value !== undefined]);
   if (value === undefined) return null;
   return (
-    <dialog ref={ref} className="app-info permission-prompt" aria-labelledby="raise-title" data-testid="raise-limit" onClose={onClose}>
+    <dialog ref={ref} className="app-info permission-prompt" aria-labelledby="raise-title" onClose={onClose}>
       <div className="app-info-head">
         <AppIcon name={notice.appName} icon={notice.icon} appKey={notice.appKey} />
         <h2 id="raise-title">{notice.appName}'s AI spend limit</h2>

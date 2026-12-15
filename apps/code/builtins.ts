@@ -1,12 +1,8 @@
-// The Code app's built-in extensions, collected from extensions/ (README, "Code"), so adding one adds a folder or
-// a file there and no line in a shared list:
-//
-//   extensions/<name>/                  one the app builds (vite.config.ts): its package.json, with `name` the folder's
-//                                       and `browser` "./extension.js", built from extension.ts; the folder's other
-//                                       files that aren't TypeScript (package.nls.json, media) ship as they are; an
-//                                       optional assets.mts names files the build writes beside them (BuiltinAssets),
-//                                       .mts so Node loads it as a module whatever the package.json says.
-//   extensions/<publisher>.<name>.json  one from Open VSX by its id: {} or { "preRelease": true }.
+// The Code app's built-in extensions, collected from extensions/ (README, "Code"), so adding one adds a folder there
+// and no line in a shared list. Each is a folder extensions/<name>/ the app builds (vite.config.ts): its package.json,
+// with `name` the folder's and `browser` "./extension.js", built from extension.ts; the folder's other files that aren't
+// TypeScript (package.nls.json, media) ship as they are; an optional assets.mts names files the build writes beside
+// them (BuiltinAssets), .mts so Node loads it as a module whatever the package.json says.
 //
 // The page gets the list as virtual:code-builtins (WorkbenchBuiltins) for the workbench's options (src/options/).
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -27,28 +23,14 @@ export interface LocalBuiltin {
   readonly proposedApi: boolean;
 }
 
-/** One from the gallery (Open VSX), as additionalBuiltinExtensions takes it (MarketplaceExtension in web.api.ts). */
-export interface GalleryBuiltin {
-  readonly id: string;
-  readonly preRelease?: boolean;
-}
-
-export interface Builtins {
-  readonly local: readonly LocalBuiltin[];
-  readonly gallery: readonly GalleryBuiltin[];
-}
-
 /** What an assets.mts exports as its default: each file's name in the extension's folder, and how to make it. */
 export type BuiltinAssets = Record<string, () => Uint8Array | string>;
 
-/** What the page needs (virtual:code-builtins): where each local one is served, the gallery's, and who gets proposed API. */
+/** What the page needs (virtual:code-builtins): where each one is served, and who gets proposed API. */
 export interface WorkbenchBuiltins {
   readonly paths: readonly string[];
-  readonly gallery: readonly GalleryBuiltin[];
   readonly proposedApi: readonly string[];
 }
-
-const GALLERY_ID = /^[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9-]*$/i;
 
 function readJson(path: string, label: string): unknown {
   try {
@@ -85,33 +67,19 @@ function local(root: string, name: string): LocalBuiltin {
   };
 }
 
-function gallery(root: string, file: string): GalleryBuiltin {
-  const label = `extensions/${file}`;
-  const id = file.slice(0, -".json".length);
-  if (!GALLERY_ID.test(id)) throw new Error(`${label}: name an Open VSX extension's file <publisher>.<name>.json.`);
-  const entry = readJson(join(root, file), label);
-  if (!isObject(entry)) throw new Error(`${label} isn't an object.`);
-  const unknown = Object.keys(entry).filter((key) => key !== "preRelease");
-  if (unknown.length) throw new Error(`${label}: only "preRelease" goes here, not ${unknown.join(", ")}.`);
-  if (entry.preRelease !== undefined && typeof entry.preRelease !== "boolean") throw new Error(`${label}: "preRelease" is true or false.`);
-  return entry.preRelease === undefined ? { id } : { id, preRelease: entry.preRelease };
+/** Every built-in in `root` (extensions/), in name order. Anything there that isn't one fails the build, naming it. */
+export function collectBuiltins(root: string): LocalBuiltin[] {
+  return readdirSync(root, { withFileTypes: true })
+    .sort((a, b) => (a.name < b.name ? -1 : 1))
+    .map((entry) => {
+      if (!entry.isDirectory()) throw new Error(`extensions/${entry.name} isn't an extension's folder.`);
+      return local(root, entry.name);
+    });
 }
 
-/** Every built-in in `root` (extensions/), in name order. A folder or file that isn't one fails the build, naming it. */
-export function collectBuiltins(root: string): Builtins {
-  const found: { local: LocalBuiltin[]; gallery: GalleryBuiltin[] } = { local: [], gallery: [] };
-  for (const entry of readdirSync(root, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
-    if (entry.isDirectory()) found.local.push(local(root, entry.name));
-    else if (entry.name.endsWith(".json")) found.gallery.push(gallery(root, entry.name));
-    else throw new Error(`extensions/${entry.name} is neither an extension's folder nor an Open VSX extension's <publisher>.<name>.json.`);
-  }
-  return found;
-}
-
-export function workbenchBuiltins({ local, gallery }: Builtins): WorkbenchBuiltins {
+export function workbenchBuiltins(local: readonly LocalBuiltin[]): WorkbenchBuiltins {
   return {
     paths: local.map((b) => `/${b.name}`),
-    gallery,
     proposedApi: local.filter((b) => b.proposedApi).map((b) => b.id),
   };
 }

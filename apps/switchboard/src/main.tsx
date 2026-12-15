@@ -5,11 +5,11 @@
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "appos-statewire/client";
-import { Button, Input } from "appos-ui";
-import { useEffect, useState, type FormEvent } from "react";
+import { Button, cn, Input, SEGMENT, SEGMENT_ON, SEGMENTS, Switch } from "appos-ui";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
-import type { Commands, ShownConnection, State } from "../backend/src/host";
+import type { Commands, ShownConnection, ShownTool, State } from "../backend/src/host";
 import type { LogEntry } from "../backend/src/store";
 
 const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
@@ -31,7 +31,7 @@ async function connect(worker: LiveWorker, url: string, label: string): Promise<
 /** Removes a connection in appOS that the file doesn't use (one it replaced or removed, or one it refused to take). The file is already right without it, so a failure shows nothing. */
 const forget = (id: string | undefined) => (id ? appos.connections.remove(id).then(() => {}, () => {}) : Promise.resolve());
 
-function Switchboard({ worker, title }: { worker: LiveWorker; title?: string }) {
+function Switchboard({ worker }: { worker: LiveWorker }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
   const { state, commands } = useStatewire<State | undefined, Commands>({ transport });
   const [problem, setProblem] = useState<string>();
@@ -47,7 +47,7 @@ function Switchboard({ worker, title }: { worker: LiveWorker; title?: string }) 
 
   return (
     <>
-      <Endpoint title={title} />
+      <Endpoint worker={worker} />
       {problem && <p className="pb-2 text-meta text-destructive">{problem}</p>}
       <section aria-label="Connections" className="pt-4">
         <h2 className={kicker}>Connections</h2>
@@ -67,18 +67,15 @@ function Switchboard({ worker, title }: { worker: LiveWorker; title?: string }) 
   );
 }
 
-/** The address agents use: this file's address plus /mcp, found among the app's files by its name. */
-function Endpoint({ title }: { title?: string }) {
+/** The address agents use: this file's address plus /mcp. */
+function Endpoint({ worker }: { worker: LiveWorker }) {
   const [address, setAddress] = useState<string>();
   useEffect(() => {
-    void appos.files
-      .recent({ limit: 20 })
-      .then((files) => {
-        const mine = files.find((f) => f.name === title && f.address.startsWith("https://")) ?? (files.length === 1 ? files[0] : undefined);
-        if (mine?.address.startsWith("https://")) setAddress(`${mine.address.replace(/\.switchboard$/, "")}/mcp`);
-      })
+    void worker
+      .info()
+      .then(({ address }) => address && setAddress(`${address}/mcp`))
       .catch(() => {});
-  }, [title]);
+  }, [worker]);
   const command = address && `claude mcp add --transport http switchboard ${address}`;
   return (
     <section aria-label="Endpoint" className="border-b py-4">
@@ -103,7 +100,8 @@ function Endpoint({ title }: { title?: string }) {
 
 function ConnectionRow({ c, worker, run, commands }: { c: ShownConnection; worker: LiveWorker; run: Run; commands: Sent }) {
   const [open, setOpen] = useState(false);
-  const status = c.status === "ok" ? `${c.tools.length} tool${c.tools.length === 1 ? "" : "s"}` : (c.error ?? "Not reached yet");
+  const off = c.tools.filter((t) => !t.on).length;
+  const status = c.status === "ok" ? `${c.tools.length} tool${c.tools.length === 1 ? "" : "s"}${off ? `, ${off} off` : ""}` : (c.error ?? "Not reached yet");
   const reconnect = async () => {
     const id = await connect(worker, c.url, c.name);
     if (!id) return;
@@ -121,7 +119,7 @@ function ConnectionRow({ c, worker, run, commands }: { c: ShownConnection; worke
       <div className="flex items-baseline gap-2">
         <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setOpen(!open)} aria-expanded={open}>
           <span className="font-medium">{c.name}</span> <span className="font-mono text-meta text-muted-foreground">{c.slug}.*</span>
-          <span className={`ml-2 text-meta ${c.status === "ok" ? "text-muted-foreground" : "text-destructive"}`}>{status}</span>
+          <span className={`ml-2 text-meta ${c.status === "ok" ? "whitespace-nowrap text-muted-foreground" : "text-destructive"}`}>{status}</span>
         </button>
         <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => void run(() => commands.refresh({ slug: c.slug }))}>
           Refresh
@@ -136,27 +134,82 @@ function ConnectionRow({ c, worker, run, commands }: { c: ShownConnection; worke
       {open && (
         <div className="mt-2 ml-1 text-meta text-muted-foreground">
           <p className="font-mono [overflow-wrap:anywhere]">{c.url}</p>
-          {c.tools.length > 0 && (
-            <ul className="mt-2">
-              {c.tools.map((t) => (
-                <li key={t.name} className="py-0.5">
-                  <span className="font-mono text-foreground">
-                    {c.slug}.{t.name}
-                  </span>
-                  {t.description && <span> {t.description}</span>}
-                </li>
-              ))}
-            </ul>
-          )}
+          {c.tools.length > 0 && <Tools c={c} run={run} commands={commands} />}
         </div>
       )}
     </article>
   );
 }
 
+const LIMITS = [
+  [null, "All tools"],
+  ["read-only", "Read-only tools"],
+] as const;
+
+/** Which of a connection's tools agents get: its limit, then each tool. The owner changes them; the file refuses anyone else. */
+function Tools({ c, run, commands }: { c: ShownConnection; run: Run; commands: Sent }) {
+  const limit = c.limit ?? null;
+  return (
+    <>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <span>Agents get</span>
+        <div role="group" aria-label={`Which of ${c.name}'s tools agents get`} className={SEGMENTS}>
+          {LIMITS.map(([value, label]) => (
+            <button
+              key={label}
+              type="button"
+              aria-pressed={limit === value}
+              className={cn(SEGMENT, limit === value && SEGMENT_ON)}
+              onClick={() => {
+                if (limit !== value) void run(() => commands.setLimit({ slug: c.slug, limit: value }));
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {limit === "read-only" && <p className="mt-1">Only the tools its server marks read-only. The server decides that mark, and appOS doesn't check it.</p>}
+      <ul className="mt-1">
+        {c.tools.map((t) => (
+          <ToolRow key={t.name} c={c} t={t} run={run} commands={commands} />
+        ))}
+      </ul>
+    </>
+  );
+}
+
+/** One tool: its name, what its server says of it, and a switch for whether agents get it. */
+function ToolRow({ c, t, run, commands }: { c: ShownConnection; t: ShownTool; run: Run; commands: Sent }) {
+  const said = [t.readOnly && "read-only", t.destructive && "destructive"].filter(Boolean).join(", ");
+  // Kept off by the connection's read-only limit, not by its own switch.
+  const held = !t.on && !t.off;
+  const name = `${c.slug}.${t.name}`;
+  return (
+    <li className="flex items-start gap-3 py-1">
+      <p className={cn("min-w-0 flex-1", !t.on && "opacity-60")}>
+        <span className="font-mono text-foreground">{name}</span>
+        {said && <span title="What the tool's server says of it. appOS doesn't check it."> ({said})</span>}
+        {held && <span> Off: not marked read-only.</span>}
+        {t.description && <span> {t.description}</span>}
+      </p>
+      <Switch
+        className="mt-0.5"
+        aria-label={`Agents get ${name}`}
+        checked={t.on}
+        disabled={held}
+        onCheckedChange={(on) => void run(() => commands.setTool({ connection: c.slug, tool: t.name, on }))}
+      />
+    </li>
+  );
+}
+
 function AddConnection({ worker, run, commands }: { worker: LiveWorker; run: Run; commands: Sent }) {
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
+  /** What the fields hold now: an add that answers clears only the words it sent, never a next one typed meanwhile. */
+  const now = useRef({ name, url });
+  now.current = { name, url };
   function add(e: FormEvent) {
     e.preventDefault();
     if (!name.trim() || !url.trim()) return;
@@ -164,8 +217,10 @@ function AddConnection({ worker, run, commands }: { worker: LiveWorker; run: Run
       const id = await connect(worker, url.trim(), name.trim());
       if (!id) return;
       const r = await commands.add({ name, url, connection: id }).catch((e) => forget(id).then(() => Promise.reject(e)));
-      setName("");
-      setUrl("");
+      if (now.current.name === name && now.current.url === url) {
+        setName("");
+        setUrl("");
+      }
       return r;
     });
   }
@@ -199,31 +254,29 @@ function LogRow({ e }: { e: LogEntry }) {
   );
 }
 
-function Page({ worker, title, problem }: { worker?: LiveWorker; title?: string; problem?: string }) {
+function Page({ worker, problem }: { worker?: LiveWorker; problem?: string }) {
   return (
     <div className="text-body">
       <header className="sticky top-0 z-10 flex h-bar items-center border-b bg-background px-gutter">
         <h1 className="text-title">Switchboard</h1>
       </header>
-      <main className="mx-auto max-w-3xl px-gutter">{worker ? <Switchboard worker={worker} title={title} /> : <p className="py-6 text-center text-muted-foreground">{problem}</p>}</main>
+      <main className="mx-auto max-w-3xl px-gutter">{worker ? <Switchboard worker={worker} /> : <p className="py-6 text-center text-muted-foreground">{problem}</p>}</main>
     </div>
   );
 }
 
 /** The file appOS opened the app on, or the person's home file. */
-async function start(): Promise<{ worker?: LiveWorker; title?: string; problem?: string }> {
+async function start(): Promise<{ worker?: LiveWorker; problem?: string }> {
   let id: string | undefined;
-  let title: string | undefined;
   try {
     const file = await appos.liveFile();
     id = file?.actor ?? (await appos.files.open({ kind: "Switchboard" }))?.ids[0];
-    title = file?.title;
   } catch (e) {
     return { problem: `Open Switchboard from appOS. (${errorText(e)})` };
   }
   if (!id) return { problem: "Open a Switchboard file from appOS's Home." };
   try {
-    return { worker: await appos.liveWorkers.open(id), title };
+    return { worker: await appos.liveWorkers.open(id) };
   } catch (e) {
     return { problem: errorText(e) };
   }

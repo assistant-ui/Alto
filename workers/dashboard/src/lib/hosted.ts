@@ -5,24 +5,23 @@
 // checked, so the app opens offline once it has run.
 //
 // What needs the whole bundle (a host that runs the app's LiveWorkers and lacks this build) gets it once, fetched from
-// the same URL and checked like an install (appBytes). A bundle signed before file lists existed can't be read by
-// range: it installs as before (installHosted answers null).
-import { appWithBundleId, notifyAppsChanged, type AppSource, type AppSummary, type InstalledApp } from "./apps";
-import { bundleHash, sha512Hex } from "./cloud";
+// the same URL and checked like an install (appBytes). A bundle signed without a file list is refused: it is signed
+// again (appos resign).
+import { appWithBundleId, fetchBundle, installBundle, listApps, manifestFields, sandboxTrust, notifyAppsChanged, updateApp, type AppSource, type AppSummary, type InstalledApp } from "./apps";
+import { bundleHash, verifyRangeHead } from "./swbn/verify";
+import { sha512Hex } from "./swbn/digest";
 import { req, store } from "./db";
 import { isStorePath } from "../../store";
-import { DEV_REMOTE_ORIGINS } from "./remote-apps";
+import { DEV_ORIGINS } from "./remote-apps";
 import { prefetchDid } from "./swbn/did-fetch";
 import { labelForId, parseDid, type Trust } from "./swbn/identity";
 import { checkUpdateUrl } from "./swbn/updates";
 import { innerBundle, isSigned, parseSignedBundle, verifySignatures } from "./swbn/integrity";
 import { readManifest, type ManifestInfo } from "./swbn/manifest";
 import { compareReleases, releaseLabel } from "./swbn/release";
-import { BundleRangeError, hex, HttpRangeSource, KeptSource, RangeBundle, readHead, sha256, type KeptPart } from "./swbn/range";
+import { HttpRangeSource, KeptSource, RangeBundle, rangeHash, readHead, type KeptPart } from "./swbn/range";
 import { supplyReact } from "./react-runtime";
-import { readBundleAt, type BundleAt } from "./read-hosted";
-import { verifyRangeHead } from "./swbn/verify";
-import { bundleUrl } from "./bundle-url";
+import { readBundleAt, readIcon, type BundleAt } from "./read-hosted";
 
 /**
  * Whether an app's sandbox can read a bundle at `url` itself: https on a public host (or a dev server's), and not in
@@ -30,7 +29,7 @@ import { bundleUrl } from "./bundle-url";
  * its public address by hash instead).
  */
 export function servedFrom(url: string): boolean {
-  const u = checkUpdateUrl(url, DEV_REMOTE_ORIGINS);
+  const u = checkUpdateUrl(url, DEV_ORIGINS);
   return typeof u !== "string" && !isStorePath(u.pathname);
 }
 
@@ -85,19 +84,21 @@ export function appBytes(app: Pick<InstalledApp, "bundleId" | "bundleUrl" | "bun
 }
 
 /** What the shell reads of a bundle at a URL before it makes the app's record (src/lib/read-hosted.ts). */
-export type HostedRead = BundleAt;
+type HostedRead = BundleAt & { startup?: Promise<BundleAt> };
 
 /**
  * Reads the signed bundle at `url` without keeping it whole (readBundleAt: one streamed GET when cold, by range for
  * the gaps), then checks the head as its sandbox checks
  * it (verifyRangeHead): every signature, appos.did, and a signer among the keys its DID lists. The sandbox checks it
- * all again (keys it pinned, rollback) before anything runs. Throws a BundleRangeError with code "no-list" for a
- * bundle signed without the list.
+ * all again (the DID's keys, rollback) before anything runs. A bundle signed without the file list is refused
+ * (readHead's "no-list").
  */
 export async function readHosted(
   url: string,
   didHint?: string,
-  { trust, defer, stored }: { trust?: Trust; defer?: boolean; stored?: StoredRanges } = {},
+  { trust, defer, stored, picker, iconOnly }: {
+    trust?: Trust; defer?: boolean; stored?: StoredRanges; picker?: AbortSignal; iconOnly?: boolean;
+  } = {},
 ): Promise<HostedRead> {
   const fetcher = prefetchDid(didHint);
   if (stored && !fitsSeed(stored)) throw new Error("Invalid update ranges.");
@@ -105,23 +106,32 @@ export async function readHosted(
     start, bytes: bytes instanceof Blob ? new Uint8Array(await bytes.arrayBuffer()) : bytes,
   })));
   // An update host may be unreachable even when the device appears online. Keep the current version usable.
-  const signal = trust && !parts ? AbortSignal.timeout(15_000) : undefined;
-  const read = await readBundleAt(url, {
-    parts, verifyStartup: defer || !!stored,
-    supply: parts ? undefined : supplyReact,
-    fetcher: signal ? (input, init) => fetch(input, { ...init, signal }) : undefined,
+  const signal = picker ?? (trust && !parts ? AbortSignal.timeout(15_000) : undefined);
+  // A file app can reach the same verification below while its startup bytes and icon are still arriving.
+  const read = await new Promise<HostedRead>((resolve, reject) => {
+    const startup = readBundleAt(url, {
+      parts, startup: defer || stored ? "required" : iconOnly ? "skip" : "prefetch",
+      supply: parts ? undefined : supplyReact,
+      fetcher: signal ? (input, init) => fetch(input, { ...init, signal }) : undefined,
+      onPicker: picker && ((meta) => resolve({ ...meta, startup })),
+    });
+    startup.then(resolve, reject);
   });
   if (!parseDid(read.did)) throw new Error(`"${read.did}" is not a supported DID (did:key, did:web or did:plc).`);
-  const label = await labelForId(read.did);
-  await verifyRangeHead(read.head, read.manifest, label, { fetcher, previous: trust?.identity });
-  if (!defer) keepSeed(read.hash, read.parts);
+  await verifyRangeHead(read.head, read.manifest, { fetcher });
+  if (!defer && !read.startup && !iconOnly) keepSeed(read.hash, read.parts);
   return read;
 }
 
 /** At most this much is kept for a sandbox to start from, and for this long. */
 const SEED_BYTES = 8 * 1024 * 1024;
 const SEED_MS = 120_000;
-const seeds = new Map<string, { parts: KeptPart[]; at: number }>();
+interface Seed {
+  parts: KeptPart[];
+  at: number;
+  loading?: { done: Promise<void>; abort: AbortController };
+}
+const seeds = new Map<string, Seed>();
 
 export type StoredRanges = { start: number; bytes: Blob | Uint8Array }[];
 
@@ -136,12 +146,48 @@ export function storeRanges(parts: KeptPart[]): StoredRanges | undefined {
   return parts.map(({ start, bytes }) => ({ start, bytes: new Blob([bytes as Uint8Array<ArrayBuffer>]) }));
 }
 
-function keepSeed(hash: string, parts: KeptPart[]) {
+function keepSeed(hash: string, parts: KeptPart[]): Seed | undefined {
   if (!fitsSeed(parts)) return;
   for (const [k, v] of seeds) if (Date.now() - v.at > SEED_MS) seeds.delete(k);
   seeds.delete(hash);
   if (seeds.size >= 2) seeds.delete(seeds.keys().next().value!);
-  seeds.set(hash, { parts, at: Date.now() });
+  const seed = { parts, at: Date.now() };
+  seeds.set(hash, seed);
+  return seed;
+}
+
+/** A late icon must still belong to the installed build. */
+function saveIcon(id: string, read: HostedRead, icon: string) {
+  return updateApp(id, { icon }, {
+    notify: true, when: (current) => !current.icon && current.bundleHash === read.hash && current.bundleId === read.did,
+  });
+}
+
+/** The picker has the verified head. Complete its seed in place, even if the first file is opening already. */
+function finishPicker(app: AppSummary, read: HostedRead, abort: AbortController) {
+  if (!read.startup) return;
+  const seed = keepSeed(read.hash, read.parts);
+  const timer = setTimeout(() => abort.abort(), 10_000);
+  const done = read.startup.then(({ parts, icon }) => {
+    if (seed && fitsSeed(parts)) seed.parts = parts;
+    if (icon) void saveIcon(app.id, read, icon).catch(() => {});
+  }, () => {
+    // Keep the head. WebKit also cancels the stream during navigation, before pagehide, when it refuses
+    // new fetches. Retry the icon only if this page paints again. Otherwise fillMissingIcons handles it.
+    const file = read.iconFile;
+    if (file) requestAnimationFrame(() => {
+      void readIcon(read.url, read.head, file).then((icon) => icon ? saveIcon(app.id, read, icon) : undefined).catch(() => {});
+    });
+  }).finally(() => {
+    clearTimeout(timer);
+    if (seed) seed.loading = undefined;
+  });
+  if (seed) seed.loading = { done, abort };
+}
+
+/** The Store can keep optional offline downloads out of an ongoing first open. */
+export function loadingSeed(hash: string | undefined): Promise<void> | undefined {
+  return hash ? seeds.get(hash)?.loading?.done : undefined;
 }
 
 export function hasSeed(hash: string | undefined): boolean {
@@ -175,11 +221,20 @@ export async function prefetchColdSeed(url: string, signal?: AbortSignal): Promi
  * The bytes the shell read of this build as it added the app, for its sandbox's first launch (appos:load-range
  * `seed`): the head and small files it would read again. Once; undefined when none are kept.
  */
-export function takeSeed(hash: string | undefined): { start: number; bytes: ArrayBuffer }[] | undefined {
-  const seed = hash ? seeds.get(hash) : undefined;
-  if (!seed) return undefined;
-  seeds.delete(hash!);
-  if (Date.now() - seed.at > SEED_MS) return undefined;
+export async function takeSeed(hash: string | undefined): Promise<{ start: number; bytes: ArrayBuffer }[] | undefined> {
+  if (!hash) return;
+  const seed = seeds.get(hash);
+  if (!seed) return;
+  // An immediate New file shares the Store install's stream. If it stalls, hand over the head and let
+  // the sandbox fetch the gaps. Ordinary cold opens never wait for a speculative download.
+  if (seed.loading) {
+    const { done, abort } = seed.loading;
+    const timer = setTimeout(() => abort.abort(), 2000);
+    await done;
+    clearTimeout(timer);
+  }
+  if (seeds.get(hash) === seed) seeds.delete(hash);
+  if (Date.now() - seed.at > SEED_MS) return;
   return seed.parts.map((p) => ({ start: p.start, bytes: p.bytes.slice().buffer as ArrayBuffer }));
 }
 
@@ -194,7 +249,7 @@ export async function saveHosted(
 ): Promise<InstalledApp> {
   const existing = updating ?? (await appWithBundleId(read.did));
   const key = await labelForId(read.did);
-  const hash = `range:${hex(await sha256(read.head.block))}`;
+  const hash = await rangeHash(read.head.block);
   // Re-read and commit in one transaction. A publisher check may have outlived a channel switch or uninstall.
   let target: IDBObjectStore | undefined;
   let prev: InstalledApp | undefined;
@@ -238,20 +293,9 @@ export async function saveHosted(
     hash,
     followsUrl: followsUrl || undefined,
     manifest: m,
-    version: m.version,
-    build: m.build,
-    // An Open by URL follows the URL, not a feed (and these keys mark the record as read: updates.ts withManifest).
-    updateUrl: followsUrl ? undefined : m.update,
-    channels: followsUrl ? undefined : m.channels,
-    home: m.home,
-    multiple: m.multiple,
-    extension: m.extension,
-    placement: m.placement,
-    permissions: m.permissions,
-    network: m.network,
-    embeddable: m.embeddable,
-    connections: m.connections,
-    github: undefined,
+    ...manifestFields(m),
+    // An Open by URL follows the URL, not a feed.
+    ...(followsUrl && { updateUrl: undefined, channels: undefined }),
     ...(prev?.bundleHash !== read.hash && { sandbox: undefined, problem: undefined }),
   };
   if (!prev) Object.assign(app, await (await import("./origins")).newPlacement(app));
@@ -260,47 +304,89 @@ export async function saveHosted(
   return app;
 }
 
+/** A build got from `url` is the app `did` names and the build `hash` names, when they are given: else the one error. */
+function mustBe(url: string, want: { did?: string; hash?: string }, got: { did: string; hash: string | undefined }): void {
+  if (want.did && got.did !== want.did) throw new Error(`${url} isn't ${want.did}.`);
+  if (want.hash && want.hash !== got.hash) throw new Error("The bundle does not match the published hash.");
+}
+
 /**
  * Adds the app whose signed bundle is at `url` as an app its host serves, without downloading it, or moves the one
  * here to that build: an app installed here from its bundle too, whose stored copy then goes (its data stays, on the
- * same origin). Null for a bundle signed without a file list, which installs whole. A build below the one here is
- * refused.
+ * same origin). A build below the one here is refused, and so is a bundle signed without a file list.
  */
 export async function installHosted(
   url: string,
   source: AppSource = { kind: "url", value: url },
   did?: string,
   { followsUrl = false, expectedHash }: { followsUrl?: boolean; expectedHash?: string } = {},
-): Promise<AppSummary | null> {
-  let read: HostedRead;
+): Promise<AppSummary> {
+  const picker = did && expectedHash && !followsUrl ? new AbortController() : undefined;
   try {
-    read = await readHosted(url, did);
+    const read = await readHosted(url, did, { picker: picker?.signal });
+    mustBe(url, { did, hash: expectedHash }, read);
+    const { bundle: _, ...summary } = await saveHosted(read, source, { followsUrl });
+    if (picker) finishPicker(summary, read, picker);
+    return summary;
   } catch (e) {
-    if (e instanceof BundleRangeError && e.code === "no-list") return null;
+    picker?.abort();
     throw e;
   }
-  if (did && read.did !== did) throw new Error(`${url} isn't ${did}.`);
-  if (expectedHash && expectedHash !== read.hash) throw new Error("The bundle does not match the published hash.");
-  const { bundle: _, ...summary } = await saveHosted(read, source, { followsUrl });
-  return summary;
 }
 
 /**
- * Moves an app its host serves to the cloud's build `hash` ("Update to join"), read by range from the cloud. Undefined
- * when that build has no signed file list: it installs whole, as before. Builds only go up.
+ * The one way an app is got from a URL: read by range where its host serves apps (installHosted), so nothing is
+ * downloaded; else downloaded whole (`download`, fetchBundle by default) and installed. Either way it must be the app
+ * `did` names and the build `hash` names, when they are given (mustBe). `fallBack`: a range
+ * read that fails is downloaded whole instead (else its error is the answer).
  */
-export async function moveToCloudBuild(app: InstalledApp, hash: string): Promise<{ version?: string; build?: number } | undefined> {
-  const url = bundleUrl(app.bundleId, hash);
-  let read: HostedRead;
-  try {
-    read = await readHosted(url, app.bundleId);
-  } catch (e) {
-    if (e instanceof BundleRangeError && e.code === "no-list") return undefined;
-    throw e;
+export async function installFrom(
+  url: string,
+  options: { did?: string; hash?: string; source?: AppSource; followsUrl?: boolean; fallBack?: boolean; download?: () => Promise<ArrayBuffer> } = {},
+): Promise<AppSummary> {
+  const { did, hash, source = { kind: "url", value: url }, followsUrl, fallBack = false, download = () => fetchBundle(url) } = options;
+  if (servedFrom(url)) {
+    const hosted = installHosted(url, source, did, { followsUrl, expectedHash: hash });
+    const got = await (fallBack ? hosted.catch(() => null) : hosted);
+    if (got) return got;
   }
-  if (read.did !== app.bundleId || read.hash !== hash) throw new Error(`The cloud's build isn't ${app.name} ${hash.slice(0, 8)}.`);
-  const got = { version: read.manifest.version ?? "0", build: read.manifest.build };
-  if (compareReleases(got, { version: app.version ?? "0", build: app.build }) <= 0) throw new Error(`${releaseLabel(got)} is not newer than the ${app.name} here.`);
-  await saveHosted(read, app.source ?? { kind: "url", value: url });
-  return { version: got.version, ...(got.build !== undefined ? { build: got.build } : {}) };
+  const bytes = await download();
+  if (did || hash) {
+    const signed = isSigned(new Uint8Array(bytes));
+    mustBe(url, { did, hash }, { did: signed ? parseSignedBundle(new Uint8Array(bytes)).webBundleId : "", hash: signed && hash ? await bundleHash(bytes) : undefined });
+  }
+  return installBundle(bytes, source);
+}
+
+/** Hosted builds confirmed to have no icon. A failed download is retried on the next start. */
+const ICON_CHECKED = "appos:icon-checked";
+
+/** If the picker closed during installation, recover the icon from the same verified build, one app at a time. */
+export async function fillMissingIcons(): Promise<void> {
+  let checked: string[] = [];
+  try {
+    const saved = JSON.parse(localStorage.getItem(ICON_CHECKED) ?? "[]");
+    if (Array.isArray(saved)) checked = saved;
+  } catch {
+    // Unreadable: read again.
+  }
+  for (const app of await listApps()) {
+    if (app.icon || !app.bundleUrl || !app.bundleHash || checked.includes(app.bundleHash) || !navigator.onLine) continue;
+    try {
+      // Only the head, HTML, manifest and icon. Don't download the app's code or displace an opening app's seed.
+      const read = await readHosted(app.bundleUrl, app.bundleId, { trust: sandboxTrust(app), iconOnly: true });
+      if (read.hash !== app.bundleHash || read.did !== app.bundleId) continue;
+      if (read.icon) await saveIcon(app.id, read, read.icon);
+      else {
+        checked = [...checked, read.hash].slice(-50);
+        try {
+          localStorage.setItem(ICON_CHECKED, JSON.stringify(checked));
+        } catch {
+          // Not kept: read again next start.
+        }
+      }
+    } catch {
+      // The host is away: the next start tries again.
+    }
+  }
 }

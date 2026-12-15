@@ -12,6 +12,6 @@ export default defineConfig({
     emptyOutDir: true,
     target: "node22",
     minify: false,
-    rollupOptions: { output: { entryFileNames: "mint.mjs", format: "es" } },
+    rolldownOptions: { output: { entryFileNames: "mint.mjs", format: "es" } },
   },
 });

@@ -5,8 +5,7 @@
 //   git     a repository on this device (v1): its files, [repo, path] → bytes.
 //           A repository on the server keeps nothing here (server.ts).
 //   drafts  changes not yet committed, so closing the tab loses nothing
-//   moves   "Move to server": a repository here waiting for the new server
-//           file that takes it in
+//   moves   unused since a file moves to the server in place (main.tsx adopt())
 import { RepoFs } from "./fs";
 
 const DB = "codestorage";
@@ -14,15 +13,13 @@ const DB = "codestorage";
 export interface RepoMeta {
   id: string;
   name: string;
-  createdAt: number;
-  updatedAt: number;
-  /** The repository is on the server (the file's LiveWorker), not here. */
-  server?: true;
   /** Moved to the server: the file that holds it now. Nothing of it is left here. */
   movedTo?: string;
+  /** v1: when an older build first offered to move it to a new file on the server. Unused now. */
+  moveAsked?: number;
 }
 
-export interface Draft {
+interface Draft {
   id: string;
   changes: [string, Uint8Array | null][];
   message: string;
@@ -80,13 +77,10 @@ export async function loadFiles(id: string): Promise<[string, Uint8Array][]> {
 /** The repository `id`'s files, saved in one transaction per flush. */
 export async function openFs(id: string): Promise<RepoFs> {
   return new RepoFs(async (puts, dels) => {
-    const t = (await db()).transaction(["git", "repos"], "readwrite");
+    const t = (await db()).transaction("git", "readwrite");
     const git = t.objectStore("git");
     for (const path of dels) git.delete([id, path]);
     for (const [path, data] of puts) git.put({ repo: id, path, data });
-    const repos = t.objectStore("repos");
-    const meta = repos.get(id) as IDBRequest<RepoMeta | undefined>;
-    meta.onsuccess = () => void (meta.result && repos.put({ ...meta.result, updatedAt: Date.now() }));
     await done(t);
     channel.postMessage({ type: "saved", id });
   }, await loadFiles(id));
@@ -100,6 +94,12 @@ export async function saveDraft(draft: Draft) {
   const s = (await db()).transaction("drafts", "readwrite").objectStore("drafts");
   if (draft.changes.length || draft.message) await req(s.put(draft));
   else await req(s.delete(draft.id));
+  channel.postMessage({ type: "draft", id: draft.id });
+}
+
+/** Whether this origin keeps a repository's files for `id` (a v1 repository on this device). */
+export async function hasRepo(id: string): Promise<boolean> {
+  return (await req((await db()).transaction("git").objectStore("git").count(range(id)))) > 0;
 }
 
 /** Deletes a repository: the person deleted its file in appOS. */
@@ -109,20 +109,4 @@ export async function deleteRepo(id: string) {
   t.objectStore("git").delete(range(id));
   t.objectStore("drafts").delete(id);
   await done(t);
-}
-
-/** "Move to server": this device's repository `from` waits for the new server file that takes it in. */
-export async function putMove(from: string) {
-  await req((await db()).transaction("moves", "readwrite").objectStore("moves").put({ from, at: Date.now() }));
-}
-
-/** The move a new, empty server file takes: the newest from the last ten minutes, gone from the list once taken. */
-export async function takeMove(): Promise<string | undefined> {
-  const t = (await db()).transaction("moves", "readwrite");
-  const s = t.objectStore("moves");
-  const all = (await req(s.getAll() as IDBRequest<{ from: string; at: number }[]>)).filter((m) => Date.now() - m.at < 600_000);
-  const pick = all.sort((a, b) => b.at - a.at)[0];
-  if (pick) s.delete(pick.from);
-  await done(t);
-  return pick?.from;
 }

@@ -4,15 +4,16 @@
 //
 //   State     { nodes: { [id]: SceneNode }, presence: { [user]: { cursor, selection, at } } }
 //   Commands  apply(ops)                    owner, editor: one batch of the model's ops, run as the page runs it
-//             presence({ cursor, selection })   anyone on the file: where they point and what they selected; answers
-//                                               who they are and whether they may change the design
+//             presence({ cursor, selection, beat? })   anyone on the file: where they point and what they selected;
+//                                               answers who they are and whether they may change the design. A beat
+//                                               (nothing changed) only says they are still there
 //
 // The document model is the page's own (apps/frame/src/model, imported as "frame/model"): apply() runs a batch through
 // the same transact() as the page's commit, so the group fits and auto layout it derives match what the sender drew,
 // and checks it with the same schema and tree rules a saved file gets. A batch that fails any check is refused whole,
 // with nothing written.
 import { resource } from "@assistant-ui/tap";
-import { canWrite, statewireFile } from "appos-statewire/server";
+import { canWrite, statewireFile, type Sql as FileSql } from "appos-statewire/server";
 import { apply, emptyDoc, parseNode, parseOps, transact, treeError, type Op, type SceneNode, type Vec } from "frame/model";
 import { StatewireReject, useStatewireCommands, useStatewireState } from "statewire/host";
 
@@ -20,20 +21,24 @@ export type Presence = { cursor: Vec | null; selection: string[]; at: number };
 export type State = { nodes: Record<string, SceneNode>; presence: Record<string, Presence> };
 export type Commands = {
   apply(ops: Op[]): { changed: number };
-  /** Answers the caller's user id, so the page can tell its own entry from the others, and whether they may apply. */
-  presence(p: { cursor: Vec | null; selection: string[] }): { user: string; writer: boolean };
+  /**
+   * Answers the caller's user id, so the page can tell its own entry from the others, and whether they may apply. With
+   * `beat` (nothing changed since the page last sent) it only keeps the entry: the person's other window, where they
+   * last did something, keeps its cursor and selection.
+   */
+  presence(p: { cursor: Vec | null; selection: string[]; beat?: boolean }): { user: string; writer: boolean };
 };
 
 /**
  * The most ops in one batch and the most nodes a file keeps: the page holds every node, and the cloud takes at most
  * 1 MB in a request.
  */
-export const MAX_OPS = 2000;
-export const MAX_NODES = 10_000;
+const MAX_OPS = 2000;
+const MAX_NODES = 10_000;
 /** The most ids one person's selection shows to the others. */
-export const MAX_SELECTION = 1000;
+const MAX_SELECTION = 1000;
 /** A presence entry nobody refreshed for this long goes at the next presence command (the page hides it sooner). */
-export const PRESENCE_TTL_MS = 60_000;
+const PRESENCE_TTL_MS = 60_000;
 
 /**
  * Past this many changed nodes, a batch replaces the state's nodes in one op. Statewire's host copies the whole map for
@@ -125,19 +130,21 @@ const FrameHost = resource((nodes: Store) => {
       }
       return { changed: Object.keys(changed).length };
     },
-    presence(p: { cursor: Vec | null; selection: string[] }) {
+    presence(p: { cursor: Vec | null; selection: string[]; beat?: boolean }) {
       const valid =
         typeof p === "object" &&
         p !== null &&
         (p.cursor === null || isPoint(p.cursor)) &&
         Array.isArray(p.selection) &&
         p.selection.length <= MAX_SELECTION &&
-        p.selection.every((id) => typeof id === "string" && id.length <= 200);
+        p.selection.every((id) => typeof id === "string" && id.length <= 200) &&
+        (p.beat === undefined || typeof p.beat === "boolean");
       if (!valid) throw invalid("Send a cursor (or null) and the selected ids.");
       const user = this.caller.auth!;
       const now = Date.now();
       for (const [id, entry] of Object.entries(state.presence)) if (now - entry.at > PRESENCE_TTL_MS) delete state.presence[id];
-      state.presence[user] = { cursor: p.cursor && { x: p.cursor.x, y: p.cursor.y }, selection: [...p.selection], at: now };
+      const kept = state.presence[user];
+      state.presence[user] = p.beat && kept ? { ...kept, at: now } : { cursor: p.cursor && { x: p.cursor.x, y: p.cursor.y }, selection: [...p.selection], at: now };
       return { user, writer: canWrite(this) };
     },
   });
@@ -148,4 +155,4 @@ const FrameHost = resource((nodes: Store) => {
  * The file's Statewire host as one fetch handler (appos-statewire's statewireFile): its state for the page at /sw.
  * Built once per LiveWorker, on its first request; `env` is the LiveWorker's.
  */
-export const frameHost = (nodes: Store, env: unknown): ((request: Request) => Promise<Response>) => statewireFile(() => FrameHost(nodes), env);
+export const frameHost = (nodes: Store, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => FrameHost(nodes), env, sql);

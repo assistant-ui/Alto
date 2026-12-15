@@ -12,7 +12,7 @@ export default defineConfig({
     target: "node22",
     minify: false,
     sourcemap: false,
-    rollupOptions: { output: { entryFileNames: "appos-host-kit.js", format: "es" } },
+    rolldownOptions: { output: { entryFileNames: "appos-host-kit.js", format: "es" } },
   },
   ssr: { noExternal: true, target: "node" },
 });

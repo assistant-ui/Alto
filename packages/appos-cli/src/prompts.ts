@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/prompts.ts at 67686c274f99a336fc61e2ccf7203eded88e58e4: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/prompts.ts at 69acaad0e8585a29173394fb6de4ea4663cbdc20: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * Every text this CLI and its boards put in front of an agent (AUI-443, AUI-468, AUI-486), each once. A board serves the
  * session's start and the hooks' words from its own build of these (apps/board/src/prompts.ts adds each board's rule and
@@ -9,19 +9,19 @@
 import type { DocumentResponse } from "./protocol.ts";
 
 /**
- * How a session hears the board: its monitor (Claude Code), an asyncRewake hook, the Stop hook as each turn ends (the
+ * How a session hears the board: its monitor (Claude Code), the Stop hook as each turn ends (the
  * Codex plugin: "mcp", for the MCP tool `events` it was first told to call), `board codex`, which puts the events into
  * the Codex thread itself (codex-wake.ts), a Claude Code channel (`board agent --channels`), or a `board stream` the agent
  * runs itself (`board skill` outside a session). The board's texts say each its own way.
  */
-export type Wake = "monitor" | "rewake" | "mcp" | "app-server" | "channel" | "stream";
+export type Wake = "monitor" | "mcp" | "app-server" | "channel" | "stream";
 
 /** One part of a text a board serves: once (from the first board that has it), or `each`, one board's own (every board's is kept). */
 export type Part = { id: string; text: string; each?: true };
 
 /** What the hooks say besides the start, each blank in braces ({key}) for the hook to fill in. */
 export type HookTexts = {
-  /** What leads the board's events a hook hands the agent (the Codex plugin's Stop, Wake). */
+  /** What leads the board's events a hook hands the agent (the Codex plugin's Stop). */
   news: string;
   /** What leads the outcomes a Stop holds the turn for, an OUTCOME line each. */
   outcomes: string;

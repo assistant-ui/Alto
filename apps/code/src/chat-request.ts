@@ -1,8 +1,7 @@
 // A chat request to the workbench's language model service as an appOS AI call (the AI SDK's LanguageModelV4 call
 // options, which appos-client's aiCall sends the shell), and the call's stream parts and errors back as the
 // workbench's. The workbench hands its own shapes to the page (patches/embedder-language-model.patch): IChatMessage
-// and IChatResponsePart in Code-OSS's contrib/chat/common/languageModels.ts. Free of the workbench at runtime so the
-// unit tests run it.
+// and IChatResponsePart in Code-OSS's contrib/chat/common/languageModels.ts.
 import type {
   LanguageModelV4CallOptions,
   LanguageModelV4FunctionTool,
@@ -16,7 +15,7 @@ import type {
 export type CallOptions = Omit<LanguageModelV4CallOptions, "abortSignal" | "headers" | "includeRawChunks">;
 
 /** A part of a workbench chat message (IChatMessagePart), as far as this reads it. */
-export type MessagePart =
+type MessagePart =
   | { type: "text"; value: string }
   | { type: "tool_use"; toolCallId: string; name: string; parameters: unknown }
   | { type: "tool_result"; toolCallId: string; value: { type: string; value?: unknown }[]; isError?: boolean }
@@ -37,7 +36,7 @@ export interface RequestOptions {
 }
 
 /** A part of the workbench's response (IChatResponsePart). */
-export type ResponsePart = { type: "text"; value: string } | { type: "tool_use"; toolCallId: string; name: string; parameters: object };
+type ResponsePart = { type: "text"; value: string } | { type: "tool_use"; toolCallId: string; name: string; parameters: object };
 
 /** ChatMessageRole's values. */
 const SYSTEM = 0;
@@ -105,7 +104,7 @@ export function fromStreamPart(part: LanguageModelV4StreamPart): ResponsePart | 
 }
 
 /** vscode.LanguageModelError's codes; "" is none. */
-export type LanguageModelErrorKind = "NotFound" | "NoPermissions" | "Blocked" | "";
+type LanguageModelErrorKind = "NotFound" | "NoPermissions" | "Blocked" | "";
 
 const ERRORS: Record<string, [LanguageModelErrorKind, string?]> = {
   "not-configured": ["NotFound", "Set up AI in appOS Settings."],

@@ -1,0 +1,16 @@
+{
+  "name": "Calendar",
+  "short_name": "Calendar",
+  "description": "Your Google Calendar, read-only. Today's and upcoming events. You sign in to Google once in Calendar; your events go from Google to your file and nowhere else.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "appos": {
+    "apis": ["files", "sign-in"],
+    "did": "did:web:appos.assistant-ui.workers.dev:apps:calendar",
+    "update": "https://appos.assistant-ui.workers.dev/apps/calendar/updates.json",
+    "home": true,
+    "actors": { "Calendar": { "main": "backend.js" } },
+    "network": ["oauth2.googleapis.com", "www.googleapis.com"]
+  }
+}

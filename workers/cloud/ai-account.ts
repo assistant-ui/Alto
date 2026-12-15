@@ -8,18 +8,13 @@
 // apiKey of a model call; no route returns it and nothing logs it.
 import { DurableObject } from "cloudflare:workers";
 import { keyHint, keysKey, openKey, sealKey } from "./ai-keys";
-import { DEFAULT_LIMIT, limitMicros, parseLimit, utcDay, type SpendLimit } from "../dashboard/src/lib/ai-spend";
+import { DEFAULT_LIMIT, fitCall, limitMicros, parseLimit, utcDay, type AiSummary, type AppPolicy, type CallCost, type SpendLimit } from "../dashboard/src/lib/ai-spend";
 
 interface AiKeyEnv {
   /** Secret: 32 random bytes, base64. Without it no key can be saved or used. */
   APPOS_AI_KEYS_SECRET?: string;
 }
 
-/** What a user decided for one app: allowed or not, and its daily limit. */
-export interface AppPolicy {
-  allowed: boolean;
-  limit: SpendLimit;
-}
 
 /** The longest a call's hold counts without its end(): past any call the gateway serves. */
 const HOLD_MS = 30 * 60_000;
@@ -30,14 +25,8 @@ interface StoredKey {
   iv: string;
   ct: string;
   hint: string;
-  at: number;
 }
 
-interface AiSummary {
-  key: { saved: boolean; hint?: string };
-  /** Per app DID: the policy (null: never asked) and today's spend in micro-dollars. */
-  apps: Record<string, { policy: AppPolicy | null; spent: number }>;
-}
 
 export class AiAccount extends DurableObject<AiKeyEnv> {
   #user(): string {
@@ -57,7 +46,7 @@ export class AiAccount extends DurableObject<AiKeyEnv> {
   async setKey(user: string, plain: string): Promise<{ hint: string }> {
     this.#bind(user);
     const sealed = await sealKey(await keysKey(this.env.APPOS_AI_KEYS_SECRET), user, plain);
-    const stored: StoredKey = { ...sealed, hint: keyHint(plain), at: Date.now() };
+    const stored: StoredKey = { ...sealed, hint: keyHint(plain) };
     this.ctx.storage.kv.put("key", stored);
     return { hint: stored.hint };
   }
@@ -70,15 +59,28 @@ export class AiAccount extends DurableObject<AiKeyEnv> {
     return this.ctx.storage.kv.get<Record<string, AppPolicy>>("policies") ?? {};
   }
 
-  /** Sets (or with null, forgets: ask again) each app's policy. */
-  setPolicies(user: string, patch: Record<string, AppPolicy | null>) {
+  /**
+   * Sets (or with null, forgets: ask again) each app's policy, as the person decided it at `at`: only where that is
+   * later than the decision held (decidedAt), so the latest decision wins whichever device sends last. Answers each
+   * app's decision as it stands after, applied or not.
+   */
+  setPolicies(user: string, patch: Record<string, AppPolicy | null>, at: number): Record<string, AppPolicy | null> {
     this.#bind(user);
     const all = this.#policies();
+    const decided = this.ctx.storage.kv.get<Record<string, number>>("decided") ?? {};
+    const out: Record<string, AppPolicy | null> = {};
     for (const [did, p] of Object.entries(patch)) {
-      if (p) all[did] = p;
-      else delete all[did];
+      const applied = at > (decided[did] ?? 0);
+      if (applied) {
+        if (p) all[did] = p;
+        else delete all[did];
+        decided[did] = at;
+      }
+      out[did] = all[did] ?? null;
     }
     this.ctx.storage.kv.put("policies", all);
+    this.ctx.storage.kv.put("decided", decided);
+    return out;
   }
 
   /** Today's spend per app (micro-dollars); a new UTC day starts empty. */
@@ -88,25 +90,31 @@ export class AiAccount extends DurableObject<AiKeyEnv> {
   }
 
   /**
-   * What each app's running calls hold against its limit (callMeter's held), till they end, or at most HOLD_MS: a call
-   * whose end() never came (its Worker died mid-stream, the end() call failed) stops counting then.
+   * What `did`'s running calls hold against its limit (callMeter's costOf, as fitted), till they end, or at most
+   * HOLD_MS: a call whose end() never came (its Worker died mid-stream, the end() call failed) stops counting then.
+   * Stored, so a restart of this object keeps them.
    */
-  #holds = new Map<string, { held: number; until: number }[]>();
-
-  /** What `did`'s running calls hold now, the lapsed ones dropped. */
-  #held(did: string): number {
+  #holds(did: string): { held: number; until: number }[] {
     const now = Date.now();
-    const live = (this.#holds.get(did) ?? []).filter((h) => h.until > now);
-    if (live.length) this.#holds.set(did, live);
-    else this.#holds.delete(did);
-    return live.reduce((n, h) => n + h.held, 0);
+    return (this.ctx.storage.kv.get<{ held: number; until: number }[]>(`holds:${did}`) ?? []).filter((h) => h.until > now);
+  }
+
+  #setHolds(did: string, holds: { held: number; until: number }[]) {
+    if (holds.length) this.ctx.storage.kv.put(`holds:${did}`, holds);
+    else this.ctx.storage.kv.delete(`holds:${did}`);
+  }
+
+  /** What `did`'s running calls hold now. */
+  #held(did: string): number {
+    return this.#holds(did).reduce((n, h) => n + h.held, 0);
   }
 
   /** An authorized call ended: its hold goes, and what it cost (micro-dollars) is added to the app's spend today. */
   end(did: string, held: number, micros: number) {
-    const holds = this.#holds.get(did) ?? [];
+    const holds = this.#holds(did);
     const i = holds.findIndex((h) => h.held === (held > 0 ? held : 0));
     if (i >= 0) holds.splice(i, 1);
+    this.#setHolds(did, holds);
     if (!(micros > 0)) return;
     const apps = this.#spend();
     apps[did] = (apps[did] ?? 0) + micros;
@@ -114,12 +122,13 @@ export class AiAccount extends DurableObject<AiKeyEnv> {
   }
 
   /**
-   * Before one of `did`'s calls, which holds `held` micro-dollars while it runs: the key to call with, or why not. A
-   * call starts only while the app's spend today and its running calls' holds are under its limit, so calls started at
-   * once can't all pass; end() releases the hold. A refusal is remembered, so the request that caused it can tell the
+   * Before one of `did`'s calls, which may cost `cost`: the key to call with, the output tokens the call may write and
+   * what it holds while it runs, or why not. A call starts only when it fits (fitCall) in what the app's limit has left
+   * after its spend today and its running calls' holds, its output cut to fit, so calls started at once can't all pass
+   * and none passes the limit; end() releases the hold. A refusal is remembered, so the request that caused it can tell the
    * shell.
    */
-  async begin(did: string, held: number): Promise<{ apiKey: string } | { refused: AiRefusal; limit?: SpendLimit }> {
+  async begin(did: string, cost: CallCost): Promise<{ apiKey: string; maxOutputTokens: number; held: number } | { refused: AiRefusal; limit?: SpendLimit }> {
     const refuse = (refused: AiRefusal, limit?: SpendLimit) => {
       this.ctx.storage.kv.put(`refused:${did}`, { refused, at: Date.now() });
       return { refused, ...(limit !== undefined ? { limit } : {}) };
@@ -129,15 +138,30 @@ export class AiAccount extends DurableObject<AiKeyEnv> {
     if (!policy.allowed) return refuse("denied");
     const stored = this.ctx.storage.kv.get<StoredKey>("key");
     if (!stored) return refuse("no-key");
-    if ((this.#spend()[did] ?? 0) + this.#held(did) >= limitMicros(policy.limit)) return refuse("over-limit", policy.limit);
+    const fit = fitCall(cost, limitMicros(policy.limit) - (this.#spend()[did] ?? 0) - this.#held(did));
+    if (!fit) return refuse("over-limit", policy.limit);
+    const { held, maxOutputTokens } = fit;
     // Held before anything awaits, so a call let in next counts it.
-    this.#holds.set(did, [...(this.#holds.get(did) ?? []), { held: held > 0 ? held : 0, until: Date.now() + HOLD_MS }]);
+    this.#setHolds(did, [...this.#holds(did), { held, until: Date.now() + HOLD_MS }]);
     try {
-      return { apiKey: await openKey(await keysKey(this.env.APPOS_AI_KEYS_SECRET), this.#user(), stored) };
+      return { apiKey: await openKey(await keysKey(this.env.APPOS_AI_KEYS_SECRET), this.#user(), stored), maxOutputTokens, held };
     } catch (e) {
       this.end(did, held, 0);
       throw e;
     }
+  }
+
+  /**
+   * For a call the person's AI gateway app serves (workers/cloud/roles.ts): only whether they allowed `did` AI, as
+   * begin() decides it before the key; the key, the limit and the spend are the gateway app's. A refusal is remembered
+   * as begin()'s is, so the shell asks.
+   */
+  grant(did: string): { ok: true } | { refused: "ask" | "denied" } {
+    const policy = this.#policies()[did];
+    const refused = !policy ? "ask" : !policy.allowed ? "denied" : undefined;
+    if (!refused) return { ok: true };
+    this.ctx.storage.kv.put(`refused:${did}`, { refused, at: Date.now() });
+    return { refused };
   }
 
   /** The app's last refusal, if it came at or after `since` (ms). */

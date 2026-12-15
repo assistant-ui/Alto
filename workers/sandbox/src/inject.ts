@@ -1,13 +1,14 @@
-import { COMPANION_PATH, RESERVED_PREFIX } from "./config";
+import { COMPANION_PATH, FRAME_TOKEN_KEY, RESERVED_PREFIX } from "./config";
 import { checkAppPath, type appPath } from "./app-path";
+import { watchSlowSpots } from "./slow-spots";
+import { watchPageReports } from "./page-reports";
 
 // A small script the service worker puts at the top of every HTML document
 // it serves. It forwards the app's console output and errors to the appOS
 // parent (for the log panel and get_app_logs) and the errors as reports for
 // the shell to file (appos:error-report), reports the current path,
 // so a dev reload can come back to the same page, moves the page to a
-// route the shell names (appos:navigate), tells the shell of ⌘/Ctrl keys the
-// app didn't take (appos:key), and says when the page first paints content
+// route the shell names (appos:navigate), and says when the page first paints content
 // (appos:painted). Light or dark isn't its: the frame's CSS
 // color-scheme is the page's prefers-color-scheme (workers/dashboard/src/lib/color-scheme.ts).
 // A second one hands the app's companion origin its bundle
@@ -18,7 +19,7 @@ import { checkAppPath, type appPath } from "./app-path";
  * `cleanPath` (its checkAppPath, as source, with the reserved prefix). The page runs in a frame only where appOS put it, before the app's own scripts:
  *   - a frame the boot page named (boot.ts markFrame) with this origin's token, kept in its sessionStorage, and the
  *     parent the boot page checked (frame-policy.ts), which must be the one this origin recorded (`parent`);
- *   - or a frame the page this origin was opened for (`parent`, the boot page's record, store.ts readParent) opened
+ *   - or a frame the page this origin was opened for (`parent`, the boot page's record, store.ts readOriginMeta) opened
  *     right at the app's page (a shell's quick open, without the boot page): the browser names that page as the
  *     frame's parent in location.ancestorOrigins (Chromium, WebKit). Never document.referrer, which the page's
  *     referrer policy empties (shells frame apps with no-referrer). Firefox has no ancestorOrigins: there a quick open
@@ -31,7 +32,7 @@ import { checkAppPath, type appPath } from "./app-path";
  * as this one. That parent is this app's own running page, never a shell, so the agent does nothing there: no logs,
  * no path, no keys, nothing from above. Only the app's top page talks to appOS.
  */
-function apposAgent(parent: string | null, cleanPath: typeof appPath) {
+function apposAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: string, slowSpots: typeof watchSlowSpots, pageReports: typeof watchPageReports) {
   if (window.parent === window) return;
   try {
     // Throws for a parent on any other origin. Checked before the frame's name, which the parent chooses.
@@ -41,7 +42,7 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath) {
   }
   let target: string | undefined;
   try {
-    const token = sessionStorage.getItem("appos:frame-token");
+    const token = sessionStorage.getItem(tokenKey);
     const named = /^appos-frame:(\S+) (\S+)$/.exec(window.name);
     // The name says which parent the boot page checked; only the one this origin recorded counts. A page the frame was
     // sent to can read the name and frame this origin's page under it, so the name alone never names the parent.
@@ -59,8 +60,8 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath) {
     // Name the frame as the boot page would, so the app's own links and reloads run too.
     if (target) {
       try {
-        let token = sessionStorage.getItem("appos:frame-token");
-        if (!token) sessionStorage.setItem("appos:frame-token", (token = crypto.randomUUID()));
+        let token = sessionStorage.getItem(tokenKey);
+        if (!token) sessionStorage.setItem(tokenKey, (token = crypto.randomUUID()));
         window.name = `appos-frame:${token} ${target}`;
       } catch {
         // Storage blocked: this page still runs; the next one asks the shell to boot the long way.
@@ -88,9 +89,36 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath) {
       // Unclonable or detached; nothing to do.
     }
   };
+  // Preflight appos:hello while stylesheets and module scripts load, without draining removed files for older SDKs.
+  try {
+    const bootHelloId = "appos:boot";
+    const bootHello = new Promise<unknown>((resolve) => {
+      const timer = setTimeout(() => {
+        window.removeEventListener("message", onHello);
+        resolve(undefined);
+      }, 5000);
+      const onHello = (e: MessageEvent) => {
+        if (e.source !== window.parent || e.origin !== target) return;
+        const d = e.data as { type?: unknown; id?: unknown } | null;
+        if (d?.type !== "appos:hello:reply" || d.id !== bootHelloId) return;
+        clearTimeout(timer);
+        window.removeEventListener("message", onHello);
+        resolve(d);
+      };
+      window.addEventListener("message", onHello);
+    });
+    Object.defineProperty(window, "appos:hello", { value: bootHello, configurable: true });
+    post({ type: "appos:hello", id: bootHelloId, preflight: true });
+  } catch {
+    // Defined already.
+  }
   const fmt = (a: unknown): string => {
     if (typeof a === "string") return a;
-    if (a instanceof Error) return a.stack || `${a.name}: ${a.message}`;
+    if (a instanceof Error) {
+      // WebKit's stack is only the frames: the error's own line goes first when the stack doesn't carry it.
+      const head = String(a);
+      return !a.stack ? head : a.stack.startsWith(head) ? a.stack : `${head}\n${a.stack}`;
+    }
     try {
       const s = JSON.stringify(a);
       return s === undefined ? String(a) : s;
@@ -106,6 +134,20 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath) {
       time: Date.now(),
       path: location.pathname,
     });
+  // Each uncaught error, rejection, console.error and .warn, Content-Security-Policy violation and resource that
+  // failed to load is also an appos:error-report for the shell to file (workers/dashboard/src/lib/error-reports.ts): a
+  // code, the error's first line clipped, the page's path. Once per code and message per page, and 50 at most: a loop
+  // can't flood. The shell names the app (the frame it came from), never this page. Another site's script's errors and
+  // a browser extension's are noise: not reported.
+  const reported = new Set<string>();
+  const report = (code: string, message: string) => {
+    message = message.split("\n", 1)[0].slice(0, 300);
+    const key = `${code} ${message}`;
+    if (reported.has(key) || reported.size >= 50) return;
+    reported.add(key);
+    post({ type: "appos:error-report", report: { code, message, route: location.pathname } });
+  };
+  // The console for the log panel and get_app_logs, every level.
   const c = console as unknown as Record<string, (...a: unknown[]) => void>;
   for (const level of ["log", "info", "warn", "error", "debug"]) {
     const original = c[level];
@@ -114,48 +156,47 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath) {
       return original.apply(this, args);
     };
   }
-  // Each uncaught error, rejection and resource that failed to load is also an appos:error-report for the shell to
-  // file (workers/dashboard/src/lib/error-reports.ts): a code, the error's first line clipped, the page's path. Once per code and
-  // message per page, and 20 at most.
-  const reported = new Set<string>();
-  const report = (code: string, message: string) => {
-    message = message.split("\n", 1)[0].slice(0, 300);
-    const key = `${code} ${message}`;
-    if (reported.has(key) || reported.size >= 20) return;
-    reported.add(key);
-    post({ type: "appos:error-report", report: { code, message, route: location.pathname } });
-  };
-  const errorText = (e: unknown) => {
-    try {
-      return e instanceof Error ? `${e.name}: ${e.message}` : String(e);
-    } catch {
-      return typeof e;
-    }
-  };
+  // The log panel's lines for what failed to load and what threw.
   window.addEventListener(
     "error",
     (e) => {
       const el = e.target as (Element & { src?: string; href?: string }) | null;
       if (el && el !== (window as unknown) && "tagName" in el) {
-        // An SVG element's href is an object, not a string.
         const url = [el.src, el.href].find((u) => typeof u === "string" && u) ?? "";
         send("error", [`Failed to load ${url || el.tagName}`]);
-        // A data: URL is its content: only its scheme.
-        report("resource", `${el.tagName.toLowerCase()} ${url.startsWith("data:") ? "data:" : url.split(/[?#]/, 1)[0]}`.trim());
         return;
       }
       const ev = e as ErrorEvent;
-      send("error", [
-        ev.error ?? `${ev.message} (${ev.filename}:${ev.lineno}:${ev.colno})`,
-      ]);
-      report("uncaught", errorText(ev.error ?? ev.message));
+      send("error", [ev.error ?? `${ev.message} (${ev.filename}:${ev.lineno}:${ev.colno})`]);
     },
     true,
   );
-  window.addEventListener("unhandledrejection", (e) => {
-    send("error", ["Unhandled rejection:", e.reason]);
-    report("rejection", errorText(e.reason));
+  window.addEventListener("unhandledrejection", (e) => send("error", ["Unhandled rejection:", e.reason]));
+  // The reports, by the rule the shell's own follow too (page-reports.ts).
+  pageReports(report);
+  // An app this page embeds (appos-host's embedApp, <AppOSApp>) that failed to load: its boot page, on an app origin
+  // beside this one, says appos:error to this page. Filed as "embed-load-failed" with the boot page's own code (a fixed
+  // word: "wrong-origin", "not-yours"...), never its message, which names URLs; each failure counts, 50 at most a page.
+  // Here, not in appos-host, so a page built with any version of it reports. The page's onError still shows it.
+  let embedFailures = 0;
+  const appHost = location.hostname.slice(location.hostname.indexOf(".") + 1);
+  window.addEventListener("message", (e) => {
+    const d = e.data as { type?: unknown; code?: unknown } | null;
+    if (!d || d.type !== "appos:error" || !e.source || e.source === window.parent || embedFailures >= 50) return;
+    let host = "";
+    try {
+      host = new URL(e.origin).hostname;
+    } catch {
+      return;
+    }
+    if (host.slice(host.indexOf(".") + 1) !== appHost) return;
+    embedFailures++;
+    const code = typeof d.code === "string" && /^[a-z0-9-]{1,40}$/.test(d.code) ? d.code : "unknown";
+    post({ type: "appos:error-report", report: { code: "embed-load-failed", message: `An embedded app failed to load (${code}).`, route: location.pathname } });
   });
+
+  // Slow spots (slow-spots.ts), as appos:perf-report for the shell to file (workers/dashboard/src/lib/perf-reports.ts).
+  slowSpots((report) => post({ type: "appos:perf-report", report }));
   const where = () =>
     post({
       type: "appos:location",
@@ -173,30 +214,47 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath) {
   }
   window.addEventListener("popstate", where);
   window.addEventListener("hashchange", where);
-  // The page's first contentful paint: the shell shows the frame then rather than at its load, when a page that builds
-  // itself in script is still blank (workers/dashboard/src/lib/sandbox.ts launch).
-  const painted = () => post({ type: "appos:painted" });
+  // The page's first contentful paint: the shell shows the frame then rather than waiting on slow subresources at
+  // window.load. Sent only once DOMContentLoaded has run so startup module scripts calling appos.delayShow() queue
+  // their appos:hold message first (workers/dashboard/src/lib/sandbox.ts launch).
+  const afterDomReady = (fn: () => void) => {
+    if (document.readyState === "loading") window.addEventListener("DOMContentLoaded", fn, { once: true });
+    else fn();
+  };
+  let paintSent = false;
+  const painted = () => {
+    if (paintSent) return;
+    paintSent = true;
+    post({ type: "appos:painted" });
+  };
   if (globalThis.PerformanceObserver?.supportedEntryTypes?.includes("paint")) {
     try {
       const paints = new PerformanceObserver((list) => {
         if (!list.getEntries().some((e) => e.name === "first-contentful-paint")) return;
         paints.disconnect();
-        painted();
+        afterDomReady(painted);
       });
       paints.observe({ type: "paint", buffered: true });
     } catch {
       // The shell has a timeout if observation fails.
     }
   } else if (typeof Element.prototype.checkVisibility === "function") {
-    // WebKit exposes paint timing on the top page but not in the app frame. After load, let visible text or a
-    // loaded image go through a rendering frame. Empty pages still get the shell's timeout and holds still apply.
-    window.addEventListener("load", () => {
+    // WebKit exposes paint timing on the top page but not in the app frame. Once DOMContentLoaded runs, let visible
+    // text or a loaded image go through a rendering frame without waiting on window.load. Empty pages still get the
+    // shell's timeout and holds still apply.
+    afterDomReady(() => {
       let frame: number | undefined;
+      let timeout: ReturnType<typeof setTimeout> | undefined;
       const schedule = () => { frame ??= requestAnimationFrame(check); };
       const changes = new MutationObserver(schedule);
+      const onWindowLoad = () => {
+        clearTimeout(timeout);
+        timeout = setTimeout(stop, 1500);
+      };
       const stop = () => {
         changes.disconnect();
         document.removeEventListener("load", schedule, true);
+        window.removeEventListener("load", onWindowLoad);
         clearTimeout(timeout);
         if (frame !== undefined) cancelAnimationFrame(frame);
       };
@@ -216,11 +274,13 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath) {
           }
         }
       };
-      const timeout = setTimeout(stop, 1500);
+      timeout = setTimeout(stop, 5000);
+      if (document.readyState === "complete") onWindowLoad();
+      else window.addEventListener("load", onWindowLoad, { once: true });
       changes.observe(document, { subtree: true, childList: true, characterData: true, attributeFilter: ["class", "style", "hidden"] });
       document.addEventListener("load", schedule, true);
       schedule();
-    }, { once: true });
+    });
   }
   // The service worker found this build gone from its host (sw.ts tellingGone): the shell moves the app to its newest.
   navigator.serviceWorker?.addEventListener("message", (e) => {
@@ -252,36 +312,12 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath) {
     window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
   });
 
-  // The shell's own shortcuts while focus is in the app: { type: "appos:key",
-  // key, code, meta, ctrl, alt, shift } for a keydown with ⌘ or Ctrl held that
-  // the app didn't take (not defaultPrevented once its own handlers ran), so
-  // a shell can act on it (back, forward, its own menus) or ignore it. Never
-  // plain typing: no key without ⌘ or Ctrl (⌥ alone types characters on a
-  // Mac), never AltGr (Ctrl+Alt types them elsewhere), never a modifier on its
-  // own, a key repeat or a key during composition. Checked a task later, so a
-  // handler the app put on window after this one has had its turn.
-  window.addEventListener("keydown", (e) => {
-    if (!e.isTrusted || e.repeat || e.isComposing || !(e.metaKey || e.ctrlKey)) return;
-    if (e.getModifierState?.("AltGraph") || ["Meta", "Control", "Alt", "Shift", "AltGraph", "OS", "Process", "Dead", "Unidentified"].includes(e.key)) return;
-    setTimeout(() => {
-      if (e.defaultPrevented) return;
-      post({ type: "appos:key", key: e.key, code: e.code, meta: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey });
-    }, 0);
-  });
-
-  // Pinch belongs to the appOS canvas when the app is a canvas window: the
-  // shell says so (appos:pinch-mode, after each appos:location). A trackpad
-  // pinch is a ctrl+wheel (Chrome) or a gesture (Safari); it is sent to the
-  // shell with where it happened, and the app never sees it. In the tabs
-  // layout the app keeps its own pinch.
-  let pinch = false;
+  // A pinch over this frame that the browser gave the shell instead (workers/dashboard/src/lib/frame-pinch.ts):
+  // the app gets it as the ctrl+wheel it would have had, at the same point.
   window.addEventListener("message", (e) => {
     if (e.source !== window.parent || e.origin !== target) return;
-    const d = e.data as { type?: unknown; forward?: unknown; x?: unknown; y?: unknown; deltaY?: unknown; deltaMode?: unknown } | null;
-    if (d && d.type === "appos:pinch-mode") pinch = d.forward === true;
-    // A pinch over this frame that the browser gave the shell instead (workers/dashboard/src/lib/frame-pinch.ts):
-    // the app gets it as the ctrl+wheel it would have had, at the same point.
-    if (d && d.type === "appos:pinch-in" && !pinch) {
+    const d = e.data as { type?: unknown; x?: unknown; y?: unknown; deltaY?: unknown; deltaMode?: unknown } | null;
+    if (d && d.type === "appos:pinch-in") {
       const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
       const x = n(d.x);
       const y = n(d.y);
@@ -300,31 +336,6 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath) {
       );
     }
   });
-  const opts = { capture: true, passive: false };
-  window.addEventListener(
-    "wheel",
-    (e) => {
-      if (!pinch || !e.ctrlKey || !e.isTrusted) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      post({ type: "appos:pinch", x: e.clientX, y: e.clientY, deltaY: e.deltaY, deltaMode: e.deltaMode });
-    },
-    opts,
-  );
-  let gestureScale = 1;
-  type Gesture = Event & { scale: number; clientX: number; clientY: number };
-  const onGesture = (e: Event) => {
-    if (!pinch) return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    const g = e as Gesture;
-    if (e.type === "gesturestart") gestureScale = 1;
-    else if (e.type === "gesturechange" && g.scale > 0) {
-      post({ type: "appos:pinch", x: g.clientX, y: g.clientY, scale: g.scale / gestureScale });
-      gestureScale = g.scale;
-    }
-  };
-  for (const t of ["gesturestart", "gesturechange", "gestureend"]) window.addEventListener(t, onGesture, opts);
 }
 
 /**
@@ -383,7 +394,7 @@ export const companionRelayScript = (app: string) => `(${companionRelay.toString
  * the companionResponder, as one inline script.
  */
 export function agentScript(parent: string | null, companion?: string): string {
-  const agent = `(${apposAgent.toString()})(${JSON.stringify(parent)}, (raw) => (${checkAppPath.toString()})(raw, ${JSON.stringify(RESERVED_PREFIX)}));`;
+  const agent = `(${apposAgent.toString()})(${JSON.stringify(parent)}, (raw) => (${checkAppPath.toString()})(raw, ${JSON.stringify(RESERVED_PREFIX)}), ${JSON.stringify(FRAME_TOKEN_KEY)}, ${watchSlowSpots.toString()}, ${watchPageReports.toString()});`;
   // After the agent, which throws on a page it stops: that page answers nobody.
   const responder = companion ? `(${companionResponder.toString()})(${JSON.stringify(companion)}, ${JSON.stringify(COMPANION_PATH)});` : "";
   return `<script>${agent}${responder}</script>`;

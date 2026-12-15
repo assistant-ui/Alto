@@ -1,4 +1,4 @@
-// @assistant-ui/appos: embed appOS apps in a website. The page is the app's shell:
+// @assistant-ui/appos-host: embed appOS apps in a website. The page is the app's shell:
 // it provides services (AI today) and sets default permissions; the app runs
 // unchanged, in appOS's sandbox, on its own origin.
 //
@@ -29,8 +29,12 @@ export {
 } from "./embed.ts";
 export { aiGateway, type AiGatewayOptions, type AiRequest, type AiService, type AiStreamPart, type SpendStore } from "./ai.ts";
 export type { SpendLimit } from "../../../workers/dashboard/src/lib/ai-spend.ts";
-export { AiError, type AiErrorCode, type AiErrorData } from "./ai-call.ts";
+export { AiError, type AiErrorCode, type AiErrorData } from "../../../workers/dashboard/src/lib/ai-call.ts";
 export type { ColorScheme, ColorSchemePreference } from "../../../workers/dashboard/src/lib/color-scheme.ts";
+// Experimental: the person's appOS host's DBAT broker on this page, for apps' own tokens (embedApp's unstable_dbat).
+export { unstable_dbatBroker, type DbatBroker, type DbatBrokerOptions } from "./dbat.ts";
+// Where an app runs for a page: its origin in the sandbox.
+export { copyOrigin } from "./copies.ts";
 // The rule every parent follows for an app whose DID may have dropped its keys (appOS, embeds, other shells such as nomOS).
 export { checkKeys, type KeysCheck } from "../../../workers/dashboard/src/lib/sandbox-frame.ts";
 // The record checkKeys takes, and the DID read it answers with: what such a shell keeps for its copy.

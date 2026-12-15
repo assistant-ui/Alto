@@ -83,7 +83,7 @@ const clipboardSchema = z.object({
   nodes: z.array(nodeSchema),
 });
 
-export type ParseResult<T> = { ok: true; value: T } | { ok: false; error: string };
+type ParseResult<T> = { ok: true; value: T } | { ok: false; error: string };
 
 function isValidIndex(key: string): boolean {
   try {
@@ -115,10 +115,6 @@ export function treeError(nodes: Record<string, SceneNode>): string | undefined 
 function zodError(error: z.ZodError): string {
   const issue = error.issues[0];
   return issue ? `${issue.path.join(".") || "document"}: ${issue.message}` : "invalid document";
-}
-
-export function serialize(doc: Doc): string {
-  return JSON.stringify(doc);
 }
 
 /** Parses and validates a saved document. Never throws. */

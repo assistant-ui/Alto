@@ -1,4 +1,4 @@
-/* The look is appOS's (packages/appos-ui): its tokens, Geist and dark class. Frame's own names below map onto them,
+/* The look is appOS's (packages/appos-ui): its tokens, Geist and its dark scheme (prefers-color-scheme). Frame's own names below map onto them,
    plus its mark (vermilion: the selection, the pressed tool, the primary action) and the cobalt of snap guides. */
 @import "appos-ui/styles.css";
 
@@ -17,9 +17,11 @@
   --guide: oklch(0.58 0.2 258);
 }
 
-.dark {
-  --mark-soft: oklch(0.32 0.07 36);
-  --guide: oklch(0.7 0.16 258);
+@media (prefers-color-scheme: dark) {
+  :root {
+    --mark-soft: oklch(0.32 0.07 36);
+    --guide: oklch(0.7 0.16 258);
+  }
 }
 
 @theme inline {

@@ -83,6 +83,7 @@ export function PropertiesPanel() {
   const field = (props: (v: number, n: SceneNode, doc: Doc) => NodeProps | Op[] | undefined) => ({
     onCommit: (v: number) => commit(each((n, d) => props(v, n, d))),
     onPreview: (v: number) => preview(each((n, d) => props(v, n, d))),
+    onCancel: () => editor.cancelPreview(),
   });
 
   const only = nodes.length === 1 ? nodes[0] : undefined;
@@ -215,7 +216,10 @@ export function PropertiesPanel() {
           />
           <button
             type="button"
-            onClick={() => void exportNodes(editor.getState().doc, selection, format)}
+            onClick={() => {
+              endTyping();
+              void exportNodes(editor.getState().doc, selection, format);
+            }}
             className="h-7 shrink-0 rounded-md bg-mark px-3 text-[11px] font-medium text-mark-foreground hover:brightness-110"
           >
             Export
@@ -226,13 +230,22 @@ export function PropertiesPanel() {
   );
 }
 
+/**
+ * Ends typing in a field (a property's, a text layer's), which keeps the focus through a button's click (useKeyboard
+ * cancels its mousedown): blurred, its onBlur commits what was typed, before the button reads or changes the document.
+ */
+function endTyping() {
+  const el = document.activeElement;
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) el.blur();
+}
+
 function withPercent(v: number | "mixed"): number | "mixed" {
   return v === "mixed" ? v : v * 100;
 }
 
 function Shell({ title, subtitle, children }: { title: string; subtitle?: string; children: React.ReactNode }) {
   return (
-    <div data-panel className="flex h-full min-h-0 flex-col">
+    <div className="flex h-full min-h-0 flex-col">
       <h2 className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-3 text-[12px] font-semibold">
         <span className="truncate">{title}</span>
         {subtitle && <span className="font-normal text-dim">{subtitle}</span>}
@@ -255,6 +268,7 @@ function PaintSection({
   onAdd: () => void;
   onChange: (update: (list: (Fill | Stroke)[]) => (Fill | Stroke)[], live?: boolean) => void;
 }) {
+  const editor = useEditor();
   const noun = kind === "fills" ? "fill" : "stroke";
   const update = (i: number, patch: Partial<Stroke>) => (l: (Fill | Stroke)[]) => l.map((p, j) => (j === i ? { ...p, ...patch } : p));
   return (
@@ -275,6 +289,7 @@ function PaintSection({
                   min={0}
                   value={paint.width}
                   onPreview={(width) => onChange(update(i, { width }), true)}
+                  onCancel={() => editor.cancelPreview()}
                   onCommit={(width) => onChange(update(i, { width }))}
                 />
               ) : (
@@ -287,11 +302,20 @@ function PaintSection({
                   decimals={0}
                   value={paint.opacity * 100}
                   onPreview={(v) => onChange(update(i, { opacity: v / 100 }), true)}
+                  onCancel={() => editor.cancelPreview()}
                   onCommit={(v) => onChange(update(i, { opacity: v / 100 }))}
                 />
               )}
             </div>
-            <IconButton icon="minus" label={`Remove ${noun} ${i + 1}`} onClick={() => onChange((l) => l.filter((_, j) => j !== i))} />
+            <IconButton
+              icon="minus"
+              label={`Remove ${noun} ${i + 1}`}
+              onClick={() => {
+                // A field being typed in (this row's or another's) commits to the paint it was on before the rows shift.
+                endTyping();
+                onChange((l) => l.filter((_, j) => j !== i));
+              }}
+            />
           </div>
         ))}
     </Section>

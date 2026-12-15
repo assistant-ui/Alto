@@ -5,7 +5,8 @@
 //   node apps/code/workbench/build.ts                     clones the tag into ~/.cache/appos/vscode-<version> (or reuses it)
 //   VSCODE_SRC=<dir> node apps/code/workbench/build.ts    an existing checkout of the tag
 //
-// The checkout is this build's own: the patches are applied to it in place (once; a patch already in is skipped).
+// The checkout is this build's own: each run puts its tracked files back as the tag has them and applies the patches
+// again, so a patch removed or edited since the last run builds as it now is.
 // Code-OSS installs and builds with the Node in its .nvmrc, run through fnm, and its pinned pnpm. The output of the
 // gulp step lands next to the checkout (<dir>/../vscode-web), as Code-OSS's build puts it.
 import { execFileSync, type ExecFileSyncOptions } from "node:child_process";
@@ -38,15 +39,12 @@ if (!existsSync(src)) {
 const head = git("rev-parse", "HEAD");
 if (head !== COMMIT) throw new Error(`${src} is at ${head}, not ${VERSION} (${COMMIT}).`);
 
+// Untracked files a patch added go too; ignored ones (node_modules, the build's output) stay.
+run("git", ["checkout", "--", "."]);
+run("git", ["clean", "-fdq"]);
 for (const patch of readdirSync(join(import.meta.dirname, "patches")).filter((f) => f.endsWith(".patch")).sort()) {
-  const file = join(import.meta.dirname, "patches", patch);
-  try {
-    execFileSync("git", ["apply", "--reverse", "--check", file], { cwd: src, stdio: "ignore" });
-    console.log(`${patch}: already applied`);
-  } catch {
-    run("git", ["apply", file]);
-    console.log(`${patch}: applied`);
-  }
+  run("git", ["apply", join(import.meta.dirname, "patches", patch)]);
+  console.log(`${patch}: applied`);
 }
 
 // Code-OSS's own Node (its preinstall refuses another major) and pnpm (packageManager in its package.json).

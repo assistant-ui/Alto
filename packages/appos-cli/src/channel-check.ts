@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/channel-check.ts at 67686c274f99a336fc61e2ccf7203eded88e58e4: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/channel-check.ts at 69acaad0e8585a29173394fb6de4ea4663cbdc20: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * Whether a `board agent --channels` session hears its boards (AUI-474). Two ways it silently didn't, in the trial
  * (AUI-455), with the session looking healthy:
@@ -16,9 +16,11 @@
  * message that never arrived, and it says why, in words the session reads, and follows the board itself.
  */
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
+import { onPath } from "./proc.ts";
+import { edition } from "./edition.ts";
 import { reinstallCommand } from "./update.ts";
 
 /** How long after the monitor starts the channel server has to be started by Claude Code (it starts with the session). */
@@ -28,19 +30,12 @@ export const DELIVERY_WAIT_MS = 10_000;
 /** How long the probe of `board channel` may take. */
 const PROBE_MS = 15_000;
 
-const executable = (file: string) => {
-  try {
-    accessSync(file, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-/** The `board` the channel plugin's `board channel` runs: the first on the PATH claude gets. */
-export function boardOnPath(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  for (const dir of (env.PATH ?? "").split(delimiter)) if (dir && executable(join(dir, "board"))) return join(dir, "board");
-  return undefined;
+/**
+ * The CLI the channel plugin's `<cli> channel` runs (channel-plugin/.claude-plugin/plugin.json: `board`, or `appos` in
+ * the appOS CLI's): the first on the PATH claude gets.
+ */
+export function cliOnPath(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return onPath(edition.cli, env);
 }
 
 /**
@@ -56,7 +51,7 @@ export function probeChannel(bin: string, env: NodeJS.ProcessEnv = process.env):
 }
 
 /** Claude Code's own folder: CLAUDE_CONFIG_DIR, else ~/.claude. */
-export const claudeConfigDir = (env: NodeJS.ProcessEnv = process.env) => env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+const claudeConfigDir = (env: NodeJS.ProcessEnv = process.env) => env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 
 /** board-channel as Claude Code installs it from this repository's marketplace (.claude-plugin/marketplace.json, AUI-491). */
 export const CHANNEL_PLUGIN_ID = "board-channel@agentbase";
@@ -110,7 +105,7 @@ export function channelInstalled(env: NodeJS.ProcessEnv = process.env): boolean 
 }
 
 /** Claude Code's file of MCP servers that failed, when it names the channel's: it skips that server without a word. */
-export function failedServerCache(env: NodeJS.ProcessEnv = process.env): string | undefined {
+function failedServerCache(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const file = join(claudeConfigDir(env), "mcp-needs-auth-cache.json");
   try {
     return readFileSync(file, "utf8").includes("board-channel") ? file : undefined;
@@ -123,17 +118,18 @@ export function failedServerCache(env: NodeJS.ProcessEnv = process.env): string 
 export function channelPreflight(env: NodeJS.ProcessEnv = process.env, probe = probeChannel): { error?: string; warning?: string } {
   const cache = failedServerCache(env);
   const warning = cache
-    ? `board agent --channels: Claude Code remembers the board channel's server as failed (${cache}) and may skip it in this session without a word. If the board's events don't come, remove its board-channel entry there.`
+    ? `${edition.cli} agent --channels: Claude Code remembers the board channel's server as failed (${cache}) and may skip it in this session without a word. If the board's events don't come, remove its board-channel entry there.`
     : undefined;
-  const bin = boardOnPath(env);
+  const cli = edition.cli;
+  const bin = cliOnPath(env);
   if (!bin)
-    return { error: `board agent --channels: the channel runs \`board channel\` from your PATH, and there's no board on it. Install the CLI again (${reinstallCommand()}), then run board agent --channels again.` };
+    return { error: `${cli} agent --channels: the channel runs \`${cli} channel\` from your PATH, and there's no ${cli} on it. Install the CLI again (${reinstallCommand()}), then run ${cli} agent --channels again.` };
   const { ok, said } = probe(bin, env);
   if (!ok)
     return {
       error: [
-        `board agent --channels: the board on your PATH (${bin}) has no channel command${said ? ` (it says: ${said})` : ""}. The channel runs that one, so the session would hear nothing, and Claude Code would skip the server after.`,
-        "Update it (board update, or pull and install the checkout it runs), then run board agent --channels again.",
+        `${cli} agent --channels: the ${cli} on your PATH (${bin}) has no channel command${said ? ` (it says: ${said})` : ""}. The channel runs that one, so the session would hear nothing, and Claude Code would skip the server after.`,
+        `Update it (${cli} update, or pull and install the checkout it runs), then run ${cli} agent --channels again.`,
       ].join("\n"),
       ...(warning && { warning }),
     };
@@ -141,7 +137,7 @@ export function channelPreflight(env: NodeJS.ProcessEnv = process.env, probe = p
 }
 
 /** What the channel server notes for its launch (ms since the epoch). */
-export type ChannelStatus = { initialized?: number; pushed?: number; delivered?: number; dropped?: number };
+type ChannelStatus = { initialized?: number; pushed?: number; delivered?: number; dropped?: number };
 
 export function readStatus(file: string): ChannelStatus {
   try {
@@ -203,7 +199,7 @@ export const DROPPED_ALLOWLISTED = [
 ].join(" ");
 
 /** What the session reads when its channel's messages were dropped, by how board agent named the channel. */
-export const droppedText = (env: NodeJS.ProcessEnv = process.env) => (env.BOARD_CHANNEL_ROUTE === "allowlist" ? DROPPED_ALLOWLISTED : DROPPED);
+const droppedText = (env: NodeJS.ProcessEnv = process.env) => (env.BOARD_CHANNEL_ROUTE === "allowlist" ? DROPPED_ALLOWLISTED : DROPPED);
 
 /**
  * What board agent says in the terminal once claude has exited (`ranMs`: how long it ran): the channel wasn't heard. A

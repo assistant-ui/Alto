@@ -4,6 +4,7 @@
 export * from "./alert-dialog";
 export * from "./button";
 export * from "./classes";
+export * from "./clipboard";
 export * from "./cn";
 export * from "./command-line";
 export * from "./dialog";
@@ -11,6 +12,7 @@ export * from "./dropdown-menu";
 export * from "./hover-preview";
 export * from "./input";
 export * from "./popover";
+export * from "./select";
 export * from "./switch";
 export * from "./textarea";
 export * from "./tooltip";

@@ -6,6 +6,7 @@
     "moduleResolution": "bundler",
     "jsx": "react-jsx",
     "strict": true,
+    "noUnusedLocals": true,
     "noEmit": true,
     "skipLibCheck": true,
     "isolatedModules": true,
@@ -20,7 +21,11 @@
     "apps/*/extensions",
     "apps/*/backend",
     "apps/*/vite.config.ts",
+    "apps/codestorage/bench",
+    "apps/code/workbench",
+    "apps/code/linux",
+    "apps/code/extensions/runner/assets.mts",
     "scripts"
   ],
-  "exclude": ["apps/riff", "packages/appos-cli"]
+  "exclude": ["apps/riff", "apps/examples", "packages/appos-cli"]
 }

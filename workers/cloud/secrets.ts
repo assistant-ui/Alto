@@ -3,14 +3,14 @@
 // with `appos secrets <dir> --key <keyfile>`, which signs them with the key
 // that signs the app's bundles:
 //
-//   POST /api/cloud/secrets/<did>   { payload, sig, key }   (base64url)
+//   POST /api/cloud/secrets/<did>   { payload, sig }   (base64url)
 //   payload: JSON { type: "appos-secrets", did, iat (ms), secrets: { NAME: value } }
-//   sig:     Ed25519 over the payload bytes; key: its raw public key
+//   sig:     over the payload bytes, by a key the DID's document lists now (signedByDid, as for an upload)
 //
-// The key must be one the DID allows now (checkIdentity, as for bundles).
-// Each upload replaces every secret, and its iat must be newer than the last.
-import { checkIdentity, labelForId } from "../dashboard/src/lib/swbn/identity";
-import { formatKey, fromBase64 } from "../dashboard/src/lib/swbn/keys";
+// A `key` beside them (CLIs before Dec 13 send their public key) is not needed and not read.
+// Each upload replaces every secret, and its iat must be newer than the last. The cloud keeps them sealed (AppStore.secrets).
+import { fromBase64 } from "../dashboard/src/lib/swbn/keys";
+import { signedByDid } from "./deploy";
 
 const SECRETS_TYPE = "appos-secrets";
 const MAX_SECRETS = 64;
@@ -37,27 +37,23 @@ export class SecretsError extends Error {
 export async function verifySecrets(
   body: unknown,
   did: string,
-  { fetcher, now = Date.now() }: { fetcher?: (url: string) => Promise<Response>; now?: number } = {},
+  { fetcher }: { fetcher?: (url: string) => Promise<Response> } = {},
 ): Promise<{ secrets: Record<string, string>; iat: number }> {
-  const b = body as { payload?: unknown; sig?: unknown; key?: unknown } | null;
-  if (typeof b?.payload !== "string" || typeof b.sig !== "string" || typeof b.key !== "string") {
-    throw new SecretsError("Send { payload, sig, key }.");
-  }
-  let payload: Uint8Array, sig: Uint8Array, raw: Uint8Array;
+  const now = Date.now();
+  const b = body as { payload?: unknown; sig?: unknown } | null;
+  if (typeof b?.payload !== "string" || typeof b.sig !== "string") throw new SecretsError("Send { payload, sig }.");
+  let payload: Uint8Array, sig: Uint8Array;
   try {
-    [payload, sig, raw] = [fromBase64(b.payload), fromBase64(b.sig), fromBase64(b.key)];
+    [payload, sig] = [fromBase64(b.payload), fromBase64(b.sig)];
   } catch {
-    throw new SecretsError("payload, sig and key are base64url.");
+    throw new SecretsError("payload and sig are base64url.");
   }
   if (payload.length > MAX_SECRETS_BYTES) throw new SecretsError(SECRETS_TOO_BIG, 413);
-  if (raw.length !== 32 || sig.length !== 64) throw new SecretsError("Not an Ed25519 signature.");
-  const key = await crypto.subtle.importKey("raw", raw as BufferSource, { name: "Ed25519" }, false, ["verify"]);
-  if (!(await crypto.subtle.verify({ name: "Ed25519" }, key, sig as BufferSource, payload as BufferSource))) {
-    throw new SecretsError("Bad signature.", 401);
-  }
+  let text: string;
   let p: { type?: unknown; did?: unknown; iat?: unknown; secrets?: unknown };
   try {
-    p = JSON.parse(new TextDecoder().decode(payload));
+    text = new TextDecoder("utf-8", { fatal: true }).decode(payload);
+    p = JSON.parse(text);
   } catch {
     throw new SecretsError("The payload is not JSON.");
   }
@@ -74,10 +70,6 @@ export async function verifySecrets(
       throw new SecretsError(`${name} must be a string of at most 8 KB.`);
     }
   }
-  try {
-    await checkIdentity(did, [formatKey({ type: "ed25519", raw })], await labelForId(did), { fetcher, now });
-  } catch (e) {
-    throw new SecretsError(e instanceof Error ? e.message : String(e), 403);
-  }
+  if (!(await signedByDid(did, text, sig, fetcher))) throw new SecretsError(`Sign the secrets with a key ${did} lists now.`, 403);
   return { secrets: Object.fromEntries(entries) as Record<string, string>, iat: p.iat };
 }

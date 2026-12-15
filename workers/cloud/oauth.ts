@@ -1,15 +1,17 @@
 // appOS as an OAuth 2.1 authorization server for agents: MCP clients, CLIs and git. Pure parts:
 // the metadata, client checks (Client ID Metadata Documents and dynamic registration), redirect URIs, PKCE, the
-// resource a token is for, and the shapes of codes and refresh tokens. workers/cloud/worker.ts wires them up; the grants
+// resource a token is for, and the shapes of codes and refresh tokens. workers/cloud/oauth-routes.ts wires them up; the grants
 // themselves live with each file (AppRunner), so revoking one is immediate.
 //
 // The issuer is the dashboard's origin (the first shell origin). A token is for one file: its `resource` is a URL at
 // the file's address or under it (…/<name>/mcp), and the token stays bound to that file and to the grant the person
 // consented to, so a rename, a revoke or losing access ends it.
-import { cleanHandle } from "../dashboard/src/lib/handles";
-import { isPublicHost } from "../dashboard/src/lib/swbn/identity";
-import { fromBase64, toBase64Url } from "../dashboard/src/lib/swbn/keys";
-import type { Role } from "../dashboard/src/lib/live-workers/model";
+import { cleanText } from "../dashboard/src/lib/shown-name.ts";
+import { randomId } from "./b64.ts";
+import { cleanHandle } from "../dashboard/src/lib/handles.ts";
+import { isPublicHost } from "../dashboard/src/lib/swbn/identity.ts";
+import { fromBase64, toBase64Url } from "../dashboard/src/lib/swbn/keys.ts";
+import type { Role } from "../dashboard/src/lib/live-workers/model.ts";
 
 export const OAUTH = {
   /** Access tokens: as long as an app token. */
@@ -47,9 +49,7 @@ export const OAUTH = {
 export const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 
 /** How an agent reaches a file, as the app sees it in x-appos-via. */
-export const VIAS = ["mcp", "cli", "git"] as const;
-export type Via = (typeof VIAS)[number];
-export const isVia = (v: unknown): v is Via => typeof v === "string" && (VIAS as readonly string[]).includes(v);
+export type Via = "mcp" | "cli" | "git";
 
 /** RFC 8414 metadata for the issuer `origin`. */
 export function serverMetadata(origin: string) {
@@ -84,7 +84,7 @@ export function resourceMetadataUrl(resource: string): string {
 
 // --- The resource: a URL at or under a file's address
 
-export interface ResourcePath {
+interface ResourcePath {
   /** The address's handle. */
   handle: string;
   /** Its decoded segments after the handle: the file's folders and name, then anything under the file. */
@@ -145,11 +145,27 @@ export function underResource(granted: readonly string[], request: readonly stri
   return granted.every((s, i) => s.toLowerCase() === request[i]!.toLowerCase());
 }
 
-/** A git resource (…/<name>.git or under it) is reached as git; anything else as what its client says. */
-export function viaFor(resource: ResourcePath, declared: unknown): Via {
-  if (isVia(declared)) return declared;
-  return resource.segments.some((s) => s.toLowerCase().endsWith(".git")) ? "git" : "mcp";
+/**
+ * How `client` says it reaches files: only appOS's own clients (APPOS_CLIENTS) say. Another client's appos_via counts
+ * for nothing, a record stored before clientFrom dropped it too: a stranger's client can't pose as appOS's CLI or git.
+ */
+export function clientVia(client: Pick<ClientInfo, "client_id">): Via | undefined {
+  return Object.hasOwn(APPOS_CLIENTS, client.client_id) ? APPOS_CLIENTS[client.client_id]!.appos_via : undefined;
 }
+
+/**
+ * How the client `clientId` reaches the resource with these path segments, as the app sees it: what one of appOS's own
+ * clients says, else a git resource (…/<name>.git or under it) as git and anything else as mcp. The one rule, for the
+ * consent routes (viaFor) and for a stored grant as it is read (agents.ts).
+ */
+export function grantVia(clientId: string, segments: readonly string[]): Via {
+  const own = clientVia({ client_id: clientId });
+  if (own) return own;
+  return segments.some((s) => s.toLowerCase().endsWith(".git")) ? "git" : "mcp";
+}
+
+/** How `client` reaches `resource`, as the app sees it (grantVia). */
+export const viaFor = (resource: ResourcePath, client: ClientInfo): Via => grantVia(client.client_id, resource.segments);
 
 // --- Roles
 
@@ -180,14 +196,14 @@ export interface ClientInfo {
    * when it runs, so a loopback redirect URI matches at any port (RFC 8252 §7.3). A web client's match exactly.
    */
   native: boolean;
-  /** appOS's extension: how this client reaches files ("mcp" when absent). */
+  /** How this client reaches files ("mcp" when absent): appOS's own clients only (viaFor). */
   appos_via?: Via;
 }
 
 /**
  * appOS's own clients, built in with fixed ids: the consent page shows them as appOS's, and Deny returns to them. Its
  * own hosts can't publish a metadata document (clientOf), and its own tools don't register themselves. The git
- * credential helper (scripts/appos.mjs) is a native client on a loopback port.
+ * credential helper (packages/appos-cli/dev/commands.mjs) is a native client on a loopback port.
  */
 export const APPOS_CLIENTS: Readonly<Record<string, ClientInfo>> = {
   "appos-git": {
@@ -200,7 +216,7 @@ export const APPOS_CLIENTS: Readonly<Record<string, ClientInfo>> = {
     appos_via: "git",
   },
   /**
-   * An app's own command-line tool (packages/appos-cli fileSignIn): it signs in to one
+   * An app's own command-line tool (apps/tracelake/cli/file-grant.ts signInToFile): it signs in to one
    * file with the device grant, so the person approves on appOS's page from any device, and an agent with no browser
    * or terminal can ask. It names the program and the machine as `device_name`, which the page shows as the CLI's own
    * words.
@@ -239,12 +255,10 @@ export function cleanUserCode(raw: unknown): string | undefined {
 export const cleanDeviceName = (v: unknown) => cleanText(v, 80);
 
 export class OAuthError extends Error {
-  constructor(
-    readonly error: string,
-    message: string,
-    readonly status = 400,
-  ) {
+  readonly error: string;
+  constructor(error: string, message: string) {
     super(message);
+    this.error = error;
   }
 }
 
@@ -271,7 +285,7 @@ const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 export const isLoopback = (u: URL) => u.protocol === "http:" && LOOPBACK.has(u.hostname);
 
 /** A redirect URI a client may register: https, or http on a loopback host; no fragment, no credentials. */
-export function checkRedirectUri(raw: unknown): string | undefined {
+function checkRedirectUri(raw: unknown): string | undefined {
   if (typeof raw !== "string" || raw.length > 2048) return undefined;
   let u: URL;
   try {
@@ -310,11 +324,6 @@ export function redirectMatches(registered: readonly string[], given: unknown, n
   });
 }
 
-const cleanText = (v: unknown, max: number) => {
-  if (typeof v !== "string") return undefined;
-  const t = v.replace(/[\u0000-\u001f\u007f​-‏‪-‮⁦-⁩]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
-  return t || undefined;
-};
 const httpsUrl = (v: unknown) => {
   if (typeof v !== "string" || v.length > 512) return undefined;
   try {
@@ -364,7 +373,6 @@ export function clientFrom(meta: unknown, kind: "cimd" | "dcr", id: string): Cli
     grant_types: grants.filter((g) => g === "authorization_code" || g === "refresh_token"),
     kind,
     native,
-    ...(isVia(m.appos_via) ? { appos_via: m.appos_via } : {}),
   };
 }
 
@@ -383,19 +391,13 @@ export const sha256B64 = async (s: string) => toBase64Url(new Uint8Array(await c
 /** A code_challenge as RFC 7636 makes them: 43 to 128 characters of [A-Za-z0-9-._~]. S256's is always 43. */
 export const isChallenge = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9_-]{43}$/.test(v);
 
-export function timingSafeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let d = 0;
-  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return d === 0;
-}
 
 // --- Codes and refresh tokens: <kind>.<file>.<grant>.<secret>
 //
 // <file> names the LiveWorker (its app's DID and id), so the token endpoint knows whose runner holds the grant; the
 // runner keeps only the secret's hash. Opaque to clients.
 
-export interface Secret {
+interface Secret {
   kind: "ac" | "rt";
   app: string;
   id: string;
@@ -403,9 +405,8 @@ export interface Secret {
   secret: string;
 }
 
-const rand = (n: number) => toBase64Url(crypto.getRandomValues(new Uint8Array(n)));
-export const newGrantId = () => rand(12);
-export const newSecret = () => rand(32);
+export const newGrantId = () => randomId(12);
+export const newSecret = () => randomId(32);
 
 export function formatSecret(s: Secret): string {
   return `${s.kind}.${toBase64Url(enc.encode(`${s.app}\n${s.id}`))}.${s.grant}.${s.secret}`;

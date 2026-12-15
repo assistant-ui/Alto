@@ -18,15 +18,19 @@
 //
 // The sign-in is the appOS CLI's (packages/appos-cli/src/auth.ts): a device login with appOS, kept in
 // ~/.config/aui/credentials, so a machine whose Board CLI is signed in is signed in here too. Mint never hands out a
-// signing key: it holds each app's and signs every build itself. MINT_HOST points it at another appOS (tests); MINT_TOKEN, an accounts access token for it,
+// signing key: it holds each app's and signs every build itself. MINT_HOST points it at another appOS (a dev server's); MINT_TOKEN, an accounts access token for it,
 // stands in for the sign-in (a CI job's).
 //
 // Built into one file with `pnpm exec vite build -c apps/mint/cli/vite.config.ts`: dist/mint.mjs. The app publishes it beside its DID
 // document (manifest appos.cli, scripts/app-publish.mjs), and its page shows the line that installs it.
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { basename, join, relative, resolve } from "node:path";
-import { deviceToken, signIn, SignedOut } from "../../../packages/appos-cli/src/auth.ts";
+import { deviceHeaders, signIn, SignedOut } from "../../../packages/appos-cli/src/auth.ts";
 import { packFiles } from "../../../workers/dashboard/src/lib/pack.ts";
+import { isBuildOutput, packPath, packWalk } from "../../../packages/appos-client/src/pack-walk.ts";
+// @ts-expect-error: plain JS, no types
+import { crashText, logFailure } from "../../../packages/appos-cli/bin/failure-log.js";
 
 const HOST = process.env.MINT_HOST || "https://appos.assistant-ui.workers.dev";
 const USAGE = `usage:
@@ -40,12 +44,26 @@ const USAGE = `usage:
   mint rollback <app>                production goes back to the build before
 add --json for the cloud's answer as it is`;
 
+/**
+ * Mint's own code, for a crash's line (failure-log.js crashText): from the repository (mint.ts run as it is), the
+ * repository, whose files it imports; installed, the one bundled file it is (dist/mint.mjs, wherever it was put).
+ */
+function ownCode(): string {
+  const self = fileURLToPath(import.meta.url);
+  return self.endsWith("/apps/mint/cli/mint.ts") ? self.slice(0, -"/apps/mint/cli/mint.ts".length) : self;
+}
+
 function die(message: string, code = 1): never {
   process.stderr.write(`${message}\n`);
+  // A failed command (1) goes in the machine's failure log (failure-log.js), by its name only; the caller's mistake (2) doesn't.
+  if (code === 1) logFailure("mint", process.argv.slice(2), "exit 1");
   process.exit(code);
 }
 
 const say = (line: string) => process.stdout.write(`${line}\n`);
+
+/** The flags that take a value; --json is the one other. */
+const VALUED = ["app", "note", "store"];
 
 function parse(argv: string[]) {
   const flags: Record<string, string | true> = {};
@@ -54,8 +72,9 @@ function parse(argv: string[]) {
     const a = argv[i]!;
     if (a === "--json") flags.json = true;
     else if (a.startsWith("--")) {
+      if (!VALUED.includes(a.slice(2))) die(`mint doesn't take ${a}.\n${USAGE}`, 2);
       const v = argv[i + 1];
-      if (v === undefined || v.startsWith("--")) die(`${a} needs a value.\n${USAGE}`);
+      if (v === undefined || v.startsWith("--")) die(`${a} needs a value.\n${USAGE}`, 2);
       flags[a.slice(2)] = v;
       i++;
     } else args.push(a);
@@ -63,21 +82,23 @@ function parse(argv: string[]) {
   return { flags, args };
 }
 
-async function token(): Promise<string> {
-  // An accounts access token from elsewhere (a CI job's, a test's), instead of this machine's sign-in.
-  if (process.env.MINT_TOKEN) return process.env.MINT_TOKEN;
+/** The sign-in's headers for one request: this machine's (DPoP-bound, deviceHeaders), or MINT_TOKEN's as a bearer. */
+async function signedIn(method: string, to: string): Promise<Record<string, string>> {
+  // An accounts access token from elsewhere (a CI job's), instead of this machine's sign-in.
+  if (process.env.MINT_TOKEN) return { authorization: `Bearer ${process.env.MINT_TOKEN}` };
   try {
-    return await deviceToken(HOST);
+    return await deviceHeaders(HOST, method, to);
   } catch (e) {
-    if (e instanceof SignedOut) die(`Not signed in to appOS. Run: mint login`);
+    if (e instanceof SignedOut) die(`Not signed in to appOS. Run: mint login`, 2);
     throw e;
   }
 }
 
 async function cloud(path: string, init: RequestInit): Promise<any> {
   const headers = new Headers(init.headers);
-  headers.set("authorization", `Bearer ${await token()}`);
-  const res = await fetch(`${HOST}/api/cloud/cli/mint/${path}`, { ...init, headers });
+  const to = `${HOST}/api/cloud/cli/mint/${path}`;
+  for (const [k, v] of Object.entries(await signedIn(init.method ?? "GET", to))) headers.set(k, v);
+  const res = await fetch(to, { ...init, headers });
   const body = (await res.json().catch(() => null)) as any;
   if (!res.ok) die(body?.message ?? `appOS answered ${res.status}.`);
   return body;
@@ -86,19 +107,9 @@ async function cloud(path: string, init: RequestInit): Promise<any> {
 const call = (op: string, input: Record<string, unknown> = {}) =>
   cloud("call", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op, input }) });
 
-/** Every file under `dir`, as packFiles takes them. */
-function filesIn(dir: string) {
-  const out: { path: string; body: Uint8Array }[] = [];
-  const walk = (d: string) => {
-    for (const name of readdirSync(d)) {
-      if (name === "node_modules" || name === ".git") continue;
-      const p = join(d, name);
-      if (statSync(p).isDirectory()) walk(p);
-      else out.push({ path: `/${relative(dir, p).split("\\").join("/")}`, body: readFileSync(p) });
-    }
-  };
-  walk(dir);
-  return out;
+/** The files under `dir` a pack takes, as packFiles takes them: packWalk's, so .env and other dot files stay out, as with appos pack. */
+function filesIn(dir: string, built: boolean) {
+  return packWalk(dir, built).map((p) => ({ path: packPath(dir, p), body: readFileSync(p) }));
 }
 
 /** The build to deploy, and the name it suggests for the app. */
@@ -110,7 +121,7 @@ function buildAt(target: string): { bytes: Uint8Array; from: string; folder: str
     if (existsSync(join(path, packed))) return { bytes: readFileSync(join(path, packed)), from: join(path, packed), folder: path };
   }
   for (const dir of [join(path, "dist"), path]) {
-    if (existsSync(join(dir, "index.html"))) return { bytes: packFiles(filesIn(dir)), from: `${dir} (packed here)`, folder: path };
+    if (existsSync(join(dir, "index.html"))) return { bytes: packFiles(filesIn(dir, isBuildOutput(dir, path))), from: `${dir} (packed here)`, folder: path };
   }
   return die(`${target} has no build: no .wbn, no dist/app.wbn, and no index.html in it or its dist/. Build your app first.`);
 }
@@ -137,6 +148,7 @@ const built = (d: { version: string; build: number }) => `${d.version} (${d.buil
 
 async function main() {
   const [command, ...rest] = process.argv.slice(2);
+  if (command === "-h" || command === "--help" || command === "help") return say(USAGE);
   const { flags, args } = parse(rest);
   const out = (answer: unknown, lines: () => void) => (flags.json ? say(JSON.stringify(answer, null, 2)) : lines());
   switch (command) {
@@ -150,7 +162,7 @@ async function main() {
     case "deploy": {
       const { bytes, from, folder } = buildAt(args[0] ?? ".");
       const app = typeof flags.app === "string" ? flags.app : appName(folder);
-      if (!app) die("Name the app: mint deploy --app <name>.");
+      if (!app) die("Name the app: mint deploy --app <name>.", 2);
       const q = new URLSearchParams({ app });
       if (typeof flags.note === "string") q.set("note", flags.note);
       if (typeof flags.store === "string") q.set("store", flags.store);
@@ -171,7 +183,7 @@ async function main() {
       });
     }
     case "deploys": {
-      if (!args[0]) die(USAGE);
+      if (!args[0]) die(USAGE, 2);
       const answer = await call("app", { app: args[0] });
       const production = answer.app.production?.id;
       return out(answer, () => {
@@ -183,7 +195,7 @@ async function main() {
     }
     case "promote":
     case "rollback": {
-      if (!args[0] || (command === "promote" && !args[1])) die(USAGE);
+      if (!args[0] || (command === "promote" && !args[1])) die(USAGE, 2);
       const answer = command === "promote" ? await call("promote", { app: args[0], deployment: args[1] }) : await call("rollback", { app: args[0] });
       const p = answer.production;
       return out(answer, () =>
@@ -195,8 +207,11 @@ async function main() {
       );
     }
     default:
-      die(USAGE, command ? 1 : 0);
+      die(USAGE, command ? 2 : 0);
   }
 }
 
-await main();
+await main().catch((error: unknown) => {
+  logFailure("mint", process.argv.slice(2), crashText(error, ownCode()));
+  throw error;
+});

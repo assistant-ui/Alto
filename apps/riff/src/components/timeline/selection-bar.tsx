@@ -14,7 +14,7 @@ export function SelectionBar({
   copied: boolean;
   error?: string;
   onCopy: () => void;
-  /** Absent where the timeline is only a demo. */
+  /** Absent in /embed, which has no export. */
   onImage?: () => void;
   onClear: () => void;
 }) {

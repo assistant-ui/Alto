@@ -30,15 +30,15 @@ const PACKS = `${GITDIR}/objects/pack`;
  * The most reading one request may be, counted as PACK_BUDGET is (src/pack.ts): about 3 s of CPU (a request has 5),
  * for a clone reads every commit and tree of the history and sends every object.
  */
-export const READ = { budget: 8192 * MB };
+export const READ_BUDGET = 8192 * MB;
 /** Pack parts kept by the isolate, for every repository it runs. */
-export const PARTS_KEPT = 16 * MB;
+const PARTS_KEPT = 16 * MB;
 /** Objects made kept by the isolate (each at most a quarter of it), for every repository it runs. */
-export const MADE_KEPT = 8 * MB;
+const MADE_KEPT = 8 * MB;
 /** The deepest chain of deltas read: chains stored before DEPTH_MAX may be deeper. */
 const CHAIN_MAX = 10_000;
 /** Rows whose type their base gives, filled in at a time, and steps of it a request (see #backfill). */
-export const TYPE_FILL = { step: 5000, steps: 20 };
+const TYPE_FILL = { step: 5000, steps: 20 };
 
 /** Reading this request asked for is more work than one request may be. `fatal`: no read takes it for "not there" (src/git.ts). */
 export class ReadTooMuch extends Error {
@@ -86,10 +86,6 @@ class Kept<V> {
   #bytes = 0;
   constructor(private max: number) {}
 
-  get bytes() {
-    return this.#bytes;
-  }
-
   get(key: string): V | undefined {
     const e = this.#map.get(key);
     if (!e) return undefined;
@@ -114,8 +110,6 @@ class Kept<V> {
 }
 const parts = new Kept<Uint8Array>(PARTS_KEPT);
 const made = new Kept<Made>(MADE_KEPT);
-/** What the isolate keeps of parts and made objects, in bytes (at most PARTS_KEPT + MADE_KEPT). */
-export const keptBytes = () => parts.bytes + made.bytes;
 let stores = 0;
 
 /** An object, made. */
@@ -125,7 +119,7 @@ export interface Made {
 }
 
 /** Where an object's entry is: its pack's id, where it starts and how long it is; its type, depth and delta's base. */
-export interface Row {
+interface Row {
   oid: string;
   pack: number;
   at: number;
@@ -159,16 +153,14 @@ export class PackObjects implements PackedObjects {
   /** Rows a base in another pack would give a type to may be left (#backfill). */
   #typesLeft = false;
   #last?: [string, Row | undefined];
-  /** The budget for reads outside any request's (a test's): `budget`, or READ's. */
-  #own: Budget;
+  /** The budget for reads outside any request's. */
+  #own = new Budget(READ_BUDGET);
 
   constructor(
     private sql: Sql,
     private fs: SqlFs,
     private transaction: <T>(fn: () => T) => T = (fn) => fn(),
-    private budget?: number,
   ) {
-    this.#own = new Budget(budget ?? READ.budget);
     sql.exec(`CREATE TABLE IF NOT EXISTS git_packs (id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL)`);
     sql.exec(
       `CREATE TABLE IF NOT EXISTS git_objects (oid BLOB PRIMARY KEY, pack INTEGER NOT NULL, at INTEGER NOT NULL, len INTEGER NOT NULL, type INTEGER, depth INTEGER NOT NULL, base BLOB) WITHOUT ROWID`,
@@ -180,11 +172,6 @@ export class PackObjects implements PackedObjects {
   /** The budget reads count against now: the running request's, else the store's own. */
   #budget(): Budget {
     return requests.getStore() ?? this.#own;
-  }
-
-  /** What's been read against the budget now. */
-  get spent(): number {
-    return this.#budget().spent;
   }
 
   /** Counts `bytes` and `objects` against the budget now, before the work. */
@@ -200,7 +187,7 @@ export class PackObjects implements PackedObjects {
 
   /** A request is done: the store's own budget starts again (each request has one of its own), and more types are filled in if some are left. */
   reset() {
-    this.#own = new Budget(this.budget ?? READ.budget);
+    this.#own = new Budget(READ_BUDGET);
     if (this.#typesLeft) this.#typesLeft = !this.#backfill();
   }
 

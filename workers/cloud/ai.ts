@@ -14,31 +14,22 @@
 //   errors: { error: { message, type } }, type as the gateway names them
 // Embedding, image and the other model kinds answer not_found.
 import { createAnthropic } from "@ai-sdk/anthropic";
-import { sanitizeAiOptions } from "../../packages/appos-host/src/ai-call";
-import { callMeter, costMicros, type AiUsage } from "../dashboard/src/lib/ai-spend";
+import { MAX_AI_REQUEST, sanitizeAiOptions, withRefusalFallback } from "../dashboard/src/lib/ai-call";
+import { AI_GATEWAY_HOST, APPOS_GATEWAY_KEY, gatewayError as gatewayAnswer } from "../dashboard/src/lib/ai-gateway";
+import { callMeter, claudeModel, DEFAULT_OUTPUT_TOKENS, fitOutput, MAX_OUTPUT_TOKENS, type CallCost } from "../dashboard/src/lib/ai-spend";
 import { readRequestCapped } from "./bodies";
 
-/** The host @ai-sdk/gateway calls by default (https://ai-gateway.vercel.sh/v4/ai). */
-const VERCEL_GATEWAY_HOST = "ai-gateway.vercel.sh";
-/**
- * The AI_GATEWAY_API_KEY appOS gives an app's server. It names no account:
- * the gateway binding already knows the app, so it is not a secret.
- */
-export const APPOS_GATEWAY_KEY = "appos";
-const DEFAULT_MODEL = "claude-haiku-5-5";
-const MAX_OUTPUT_TOKENS = 4096;
-const MAX_BODY = 4 * 1024 * 1024;
+export { APPOS_GATEWAY_KEY };
 
-/** "anthropic/claude-…" picks that Claude model (dots as dashes); any other id is a hint for the default. */
+/** "anthropic/claude-…" picks that Claude model (claudeModel); any other id is a hint for the default. */
 function modelFor(id: string | null): string {
-  const m = /^anthropic\/(claude-[a-z0-9.-]{1,60})$/.exec(id ?? "");
-  return m ? m[1].replace(/\./g, "-") : DEFAULT_MODEL;
+  return claudeModel(/^anthropic\/(.*)$/.exec(id ?? "")?.[1]);
 }
 
 /** A request for appOS's gateway: the Vercel gateway host with appOS's key. */
 export function isApposGatewayCall(request: Request): boolean {
   const url = new URL(request.url);
-  return url.hostname === VERCEL_GATEWAY_HOST && request.headers.get("authorization") === `Bearer ${APPOS_GATEWAY_KEY}`;
+  return url.hostname === AI_GATEWAY_HOST && request.headers.get("authorization") === `Bearer ${APPOS_GATEWAY_KEY}`;
 }
 
 type ErrorType =
@@ -48,9 +39,7 @@ type ErrorType =
   | "internal_server_error"
   | "failed_dependency";
 
-export function gatewayError(status: number, type: ErrorType, message: string): Response {
-  return Response.json({ error: { message, type } }, { status, headers: { "cache-control": "no-store" } });
-}
+export const gatewayError = (status: number, type: ErrorType, message: string): Response => gatewayAnswer(status, type, message);
 
 function plain(e: unknown): { message: string; status?: number } {
   const err = e as { message?: unknown; statusCode?: unknown } | undefined;
@@ -70,28 +59,26 @@ export interface Refusal {
 
 export interface CallBudget {
   /**
-   * Runs once the request parses: the provider key to call with, the call holding `held` micro-dollars against the
-   * app's limit till it ends (callMeter's held), or why not.
+   * Runs once the request parses: the provider key to call with and the output tokens the call may write, cut to what
+   * the app's limit has left (fitCall), the call holding what it may cost till it ends; or why not.
    */
-  authorize(held: number): Promise<{ apiKey: string } | Refusal>;
+  authorize(cost: CallCost): Promise<{ apiKey: string; maxOutputTokens: number } | Refusal>;
   /** Once an authorized call ends, however it ends: what it cost in micro-dollars (workers/dashboard/src/lib/ai-spend.ts). */
   end(micros: number): Promise<void>;
 }
 
-export type GatewayOptions = CallBudget;
-
-const refusalResponse = (r: Refusal) =>
+export const refusalResponse = (r: Refusal) =>
   Response.json({ error: { message: r.message, type: r.type, code: r.code } }, { status: r.status, headers: { "cache-control": "no-store" } });
 
 /** Answers one request to the gateway protocol. */
-export async function gatewayResponse(request: Request, opts: GatewayOptions): Promise<Response> {
+export async function gatewayResponse(request: Request, opts: CallBudget): Promise<Response> {
   const url = new URL(request.url);
   if (!/^\/v\d+\/ai\/language-model$/.test(url.pathname)) {
     return gatewayError(404, "not_found", `appOS's AI gateway serves language models only, not ${url.pathname}.`);
   }
   if (request.method !== "POST") return gatewayError(404, "not_found", "POST a language model call.");
   // Read only up to the cap, declared length or not.
-  const bytes = await readRequestCapped(request, MAX_BODY);
+  const bytes = await readRequestCapped(request, MAX_AI_REQUEST);
   if (!bytes) return gatewayError(413, "invalid_request_error", "The AI request is over 4 MB.");
   let raw: unknown;
   try {
@@ -112,7 +99,7 @@ export async function gatewayResponse(request: Request, opts: GatewayOptions): P
  */
 export async function modelCall(
   call: { modelId: string | null; streaming: boolean; options: unknown; signal?: AbortSignal },
-  budget: GatewayOptions,
+  budget: CallBudget,
 ): Promise<Response> {
   let options: Record<string, unknown>;
   try {
@@ -122,10 +109,13 @@ export async function modelCall(
   }
   const modelId = modelFor(call.modelId);
   const asked = Number(options.maxOutputTokens);
-  options.maxOutputTokens = Number.isFinite(asked) && asked > 0 ? Math.min(asked, MAX_OUTPUT_TOKENS) : MAX_OUTPUT_TOKENS;
+  // As asked, up to the most any model writes (the provider lowers it to this model's most); unset, the default.
+  options.maxOutputTokens = Number.isFinite(asked) && asked > 0 ? Math.min(Math.floor(asked), MAX_OUTPUT_TOKENS) : DEFAULT_OUTPUT_TOKENS;
   const meter = callMeter(options);
-  const auth = await budget.authorize(meter.held(modelId));
+  const auth = await budget.authorize(meter.costOf(modelId));
   if (!("apiKey" in auth)) return refusalResponse(auth);
+  fitOutput(options, modelId, auth.maxOutputTokens);
+  withRefusalFallback(options, modelId);
   // Charged once, however the call ends: its usage, or for one stopped or cut off, what it sent and streamed (the
   // provider bills those either way). Nothing for a call the provider refused before answering.
   let ended = false;
@@ -139,8 +129,12 @@ export async function modelCall(
   const opts = { ...options, abortSignal: call.signal } as Parameters<typeof model.doStream>[0];
   try {
     if (!call.streaming) {
-      const { content, finishReason, usage, providerMetadata, warnings } = await model.doGenerate(opts);
-      await end(costMicros(modelId, usage as AiUsage));
+      const { content, finishReason, usage, providerMetadata, warnings, response } = await model.doGenerate(opts);
+      // Priced by the meter as a stream is: at the model that answered, a fallback's attempt by attempt.
+      if (response?.modelId) meter.part({ type: "response-metadata", modelId: response.modelId });
+      for (const part of content) if (part.type === "custom") meter.part(part);
+      meter.part({ type: "finish", usage, providerMetadata });
+      await end(meter.cost(modelId));
       return Response.json({ content, finishReason, usage, providerMetadata, warnings }, { headers: { "cache-control": "no-store" } });
     }
     const { stream } = await model.doStream(opts);

@@ -13,9 +13,11 @@
 // connection of that user.
 //
 // Storage. This object began as GithubAccount, so GitHub's rows keep their first names: "token", "who", "policies",
-// "states". Another provider's are "<provider>:token" and so on (#key). Custom connections are one row, "custom";
-// their sign-ins in progress, "custom-states". The class is still bound as GithubAccount (workers/cloud/worker.ts).
-import { DurableObject } from "cloudflare:workers";
+// "states". Another provider's are "<provider>:token" and so on (#key). Each custom connection is a row of its own,
+// "custom-row:<id>" (they were one value, "custom", which the constructor moves: a value has a size limit, and a
+// refresh rewrote them all); their sign-ins in progress, "custom-states". The class is still bound as GithubAccount (workers/cloud/worker.ts).
+import { randomId } from "./b64";
+import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { keysKey, openKey, sealKey } from "./ai-keys";
 import {
   CONNECT_TTL_MS,
@@ -33,7 +35,6 @@ import {
   grantedScopes,
   needsRefresh,
   parseCustomUrl,
-  randomId,
   withCredential,
   type ConnectionInfo,
   type ConnectionResult,
@@ -43,62 +44,21 @@ import {
   type SessionStore,
   type Tokens,
   type Who,
+  type ConnectionPolicy,
+  type ConnectionsSummary,
+  type ConnectionUse,
+  type CustomSummary,
+  type ProviderSummary,
+  type SharedSummary,
 } from "./connections";
-import { checkEgress, dohResolver } from "./egress";
+import { checkEgress } from "./egress";
 import { PROVIDERS, providerOf } from "./providers";
-import { isPlatformHost, isPublicHost } from "../dashboard/src/lib/swbn/identity";
 import type { ConnectionsInfo } from "../dashboard/src/lib/swbn/manifest";
 
-export interface ConnectionsEnv {
+interface ConnectionsEnv {
   APPOS_AI_KEYS_SECRET?: string;
-  APPOS_ENV?: string;
   /** Each provider's own: its OAuth client's id and secret (Worker secrets). */
   [name: string]: unknown;
-}
-
-/** What a user decided for one app at one provider: allowed or not, and the scopes they allowed. */
-export interface ConnectionPolicy {
-  allowed: boolean;
-  scopes: string[];
-}
-
-export interface ProviderSummary {
-  /** appOS can sign people in there: it has its OAuth client, or the provider needs none. */
-  configured: boolean;
-  /** Who the user is connected as; null when not connected. */
-  connected: (Who & { at: number }) | null;
-  /** Per app DID: the user's decision. */
-  apps: Record<string, ConnectionPolicy>;
-  /** GitHub: where to install appOS's GitHub App on an account or organization, for its private repositories. */
-  install?: string;
-}
-
-/** A custom connection as Settings shows it: never its key or tokens. */
-export interface CustomSummary {
-  id: string;
-  label: string;
-  url: string;
-  /** How it signs in: a key the person typed, a sign-in at the server (MCP's OAuth), or nothing. */
-  auth: "none" | "key" | "oauth";
-  /** The app it was added for, and the file whose LiveWorker may use it, if one. */
-  app: string;
-  liveWorker?: string;
-  at: number;
-}
-
-/**
- * A custom connection someone else added for a file of this person's: the file's owner sees it in Settings and can
- * take it off the file. The credential is the other person's, in their account.
- */
-export interface SharedSummary {
-  id: string;
-  label: string;
-  url: string;
-  app: string;
-  liveWorker: string;
-  /** Who added it (a user id). */
-  by: string;
-  at: number;
 }
 
 /** How long a server gets to answer one token's revocation. */
@@ -107,20 +67,18 @@ const REVOKE_MS = 10_000;
 /** The most connections of other people's an account lists for its files. */
 const MAX_SHARED = 1000;
 
-export interface ConnectionsSummary {
-  providers: Record<string, ProviderSummary>;
-  custom: CustomSummary[];
-  /** Connections other people added for files this person owns. */
-  shared: SharedSummary[];
-}
+/** The most people one connection's uses name: a file's member limit. The one whose last call is oldest goes first. */
+const MAX_USERS = 100;
 
 /** What one call of an app's carries besides the request. */
-export interface Caller {
+interface Caller {
   app: string;
   /** What the app's signed manifest declares (appos.connections). */
   declared: ConnectionsInfo | undefined;
   /** The file whose LiveWorker calls; absent for the app's page, which uses its own person's connections. */
   liveWorker?: string;
+  /** With liveWorker: the person whose request the call is for, counted on a custom connection's uses (#noteUse). */
+  by?: { id: string; name?: string };
 }
 
 /** A custom connection to add: for an app, and for one of its files when a LiveWorker is to use it. */
@@ -133,13 +91,15 @@ export interface CustomInput {
 
 type Refused = { refused: RefusalCode; message: string };
 
+/** A custom connection's own row: "custom-row:<id>". */
+const CUSTOM_ROW = "custom-row:";
+
 interface Sealed {
   iv: string;
   ct: string;
 }
 
 interface CustomRow extends CustomSummary {
-  host: string;
   /** auth "key": the key. auth "oauth": an OAuthSecret as JSON. */
   secret?: Sealed;
 }
@@ -169,6 +129,17 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
   /** Each provider's sign-in (workers/cloud/connections.ts ProviderSession), over this account's rows. */
   #sessions = new Map<string, ProviderSession>();
 
+  constructor(ctx: DurableObjectState, env: ConnectionsEnv) {
+    super(ctx, env);
+    // Custom connections were one value, "custom", until Dec 13, 2026: an account holding it moves it to rows when it
+    // starts. Delete this once no account can hold it.
+    const old = ctx.storage.kv.get<Record<string, CustomRow>>("custom");
+    if (old) {
+      for (const r of Object.values(old)) ctx.storage.kv.put(CUSTOM_ROW + r.id, r);
+      ctx.storage.kv.delete("custom");
+    }
+  }
+
   get #kv() {
     return this.ctx.storage.kv;
   }
@@ -180,7 +151,7 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
   }
 
   /** A provider's row: GitHub's keep the names they had before there were other providers. */
-  #key(provider: string, name: "token" | "who" | "policies" | "states") {
+  #key(provider: string, name: "token" | "who" | "policies" | "states" | "decided") {
     return provider === "github" ? name : `${provider}:${name}`;
   }
 
@@ -241,10 +212,18 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     };
   }
 
+  /**
+   * Everything here for Settings. A file's custom connection carries its uses as stored: the shell route passes each
+   * through membersOnly with the file's members now, so someone who left shows only in `former`.
+   */
   summary(): ConnectionsSummary {
     return {
       providers: Object.fromEntries(Object.values(PROVIDERS).map((p) => [p.id, this.#providerSummary(p)])),
-      custom: Object.values(this.#custom()).map(({ secret: _s, host: _h, ...shown }) => shown),
+      custom: this.#custom().map(({ secret: _s, ...shown }) => {
+        const uses = this.#kv.get<Record<string, ConnectionUse>>(`uses:${shown.id}`);
+        const former = this.#kv.get<number>(`former:${shown.id}`);
+        return { ...shown, ...(uses ? { uses } : {}), ...(former ? { former } : {}) };
+      }),
       shared: Object.values(this.#shared()),
     };
   }
@@ -306,17 +285,29 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     return { revoked };
   }
 
-  /** Sets (or with null, forgets: ask again) each app's decision at a provider. */
-  setPolicies(user: string, provider: string, patch: Record<string, ConnectionPolicy | null>) {
+  /**
+   * Sets (or with null, forgets: ask again) each app's decision at a provider, as the person made it at `at`: only
+   * where that is later than the one held, as AiAccount setPolicies. Answers each app's decision as it stands after.
+   */
+  setPolicies(user: string, provider: string, patch: Record<string, ConnectionPolicy | null>, at: number): Record<string, ConnectionPolicy | null> {
     this.#bind(user);
     const p = providerOf(provider);
-    if (!p) return;
+    if (!p) return {};
     const all = this.#policies(p);
+    const decided = this.#kv.get<Record<string, number>>(this.#key(p.id, "decided")) ?? {};
+    const out: Record<string, ConnectionPolicy | null> = {};
     for (const [did, policy] of Object.entries(patch)) {
-      if (policy) all[did] = { allowed: policy.allowed, scopes: p.scopesOf(policy.scopes) };
-      else delete all[did];
+      const applied = at > (decided[did] ?? 0);
+      if (applied) {
+        if (policy) all[did] = { allowed: policy.allowed, scopes: p.scopesOf(policy.scopes) };
+        else delete all[did];
+        decided[did] = at;
+      }
+      out[did] = all[did] ?? null;
     }
     this.#kv.put(this.#key(p.id, "policies"), all);
+    this.#kv.put(this.#key(p.id, "decided"), decided);
+    return out;
   }
 
   async #callProvider(p: Provider, caller: Caller, request: unknown): Promise<ConnectionResult> {
@@ -340,8 +331,17 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
 
   // --- Custom connections
 
-  #custom() {
-    return this.#kv.get<Record<string, CustomRow>>("custom") ?? {};
+  /** Every custom connection, in the order they were added (their `at`): Settings and connections.list() show it so. */
+  #custom(): CustomRow[] {
+    return [...this.#kv.list<CustomRow>({ prefix: CUSTOM_ROW })].map(([, row]) => row).sort((a, b) => a.at - b.at);
+  }
+  #customRow(id: string): CustomRow | undefined {
+    return this.#kv.get<CustomRow>(CUSTOM_ROW + id);
+  }
+  /** Writes one custom connection; undefined removes it. */
+  #putCustom(id: string, row: CustomRow | undefined) {
+    if (row) this.#kv.put(CUSTOM_ROW + id, row);
+    else this.#kv.delete(CUSTOM_ROW + id);
   }
 
   /**
@@ -351,7 +351,7 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
    */
   async #egress(url: URL, init: RequestInit): Promise<Response> {
     if (url.protocol !== "https:" || url.port !== "") throw customRefusal("host", "Connections reach https servers on port 443 only.");
-    const verdict = await checkEgress(url, "public", { resolve: dohResolver((input, i) => fetch(input, i)), isPublicHost, isPlatformHost });
+    const verdict = await checkEgress(url, "public");
     if (!verdict.ok) throw customRefusal("host", verdict.message);
     return fetch(url, { ...init, redirect: "manual" });
   }
@@ -363,7 +363,7 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     if (!this.env.APPOS_AI_KEYS_SECRET) throw customRefusal("not-configured");
     const url = parseCustomUrl(input.url);
     if (!url) throw customRefusal("bad-request", "A connection's address is an https URL, such as https://mcp.example.com/mcp.");
-    if (Object.keys(this.#custom()).length >= MAX_CUSTOM) throw customRefusal("bad-request", `An account keeps at most ${MAX_CUSTOM} connections. Remove one in Settings.`);
+    if (this.#custom().length >= MAX_CUSTOM) throw customRefusal("bad-request", `An account keeps at most ${MAX_CUSTOM} connections. Remove one in Settings.`);
     return { url };
   }
 
@@ -373,20 +373,19 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
       id,
       label: labelOf(input.label, url),
       url: url.href,
-      host: url.hostname,
       auth,
       app: input.app,
       ...(input.liveWorker ? { liveWorker: input.liveWorker } : {}),
       at: Date.now(),
       ...(secret !== undefined ? { secret: await this.#seal(`${CUSTOM}:${id}`, secret) } : {}),
     };
-    this.#kv.put("custom", { ...this.#custom(), [id]: row });
-    const { secret: _s, host: _h, ...shown } = row;
+    this.#putCustom(id, row);
+    const { secret: _s, ...shown } = row;
     return shown;
   }
 
   /** Whether the server at `url` signs people in itself (MCP's OAuth), so appOS's dialog offers that before a key. */
-  async probeCustom(url: string): Promise<{ oauth: boolean } | Refused> {
+  async probeCustom(url: string): Promise<{ oauth: boolean; signIn?: string } | Refused> {
     try {
       const parsed = parseCustomUrl(url);
       if (!parsed) throw customRefusal("bad-request", "A connection's address is an https URL.");
@@ -395,7 +394,11 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
         if (e instanceof Refusal) throw e;
         return undefined;
       });
-      return { oauth: !!info?.authorizationServerMetadata?.authorization_endpoint };
+      const endpoint = info?.authorizationServerMetadata?.authorization_endpoint;
+      // Where the person will sign in, which the dialog names: the server picks its authorization server, which may
+      // be another service's.
+      const signIn = typeof endpoint === "string" && URL.canParse(endpoint) ? new URL(endpoint).hostname : undefined;
+      return { oauth: !!signIn, ...(signIn ? { signIn } : {}) };
     } catch (e) {
       return asRefused(e);
     }
@@ -420,7 +423,7 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
    * appOS there as a public client for this one connection, and answers the authorize URL with a PKCE challenge and
    * a state only this user's finishCustom() accepts, once, for 10 minutes.
    */
-  async startCustom(user: string, input: CustomInput, redirectUri: string): Promise<{ url: string } | Refused> {
+  async startCustom(user: string, input: CustomInput, redirectUri: string, signIn?: string): Promise<{ url: string } | Refused> {
     this.#bind(user);
     try {
       const { url } = this.#checkInput(input);
@@ -435,9 +438,11 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
       }
       const metadata = info.authorizationServerMetadata;
       if (!metadata?.authorization_endpoint) throw customRefusal("bad-request", `${url.hostname} offers no sign-in. Use a key instead.`);
-      // The resource the token is for: the server's own name for itself, when it is this server.
+      // The resource the token is for, always (RFC 8707): the server's own name for itself when it is this server, else
+      // its address. An authorization server the app's server names may be another service's: without it, that
+      // service's token for its own API would go to the app's server.
       const named = info.resourceMetadata?.resource;
-      const resource = typeof named === "string" && URL.canParse(named) && new URL(named).origin === url.origin ? named : undefined;
+      const resource = typeof named === "string" && URL.canParse(named) && new URL(named).origin === url.origin ? named : url.href;
       let client;
       try {
         client = await sdk.registerClient(info.authorizationServerUrl, {
@@ -450,11 +455,13 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
         throw customRefusal("unavailable", `${url.hostname} didn't register appOS for a sign-in: ${e instanceof Error ? e.message.slice(0, 200) : "no answer"}. Use a key instead.`);
       }
       const state = randomId(24);
-      const { authorizationUrl, codeVerifier } = await sdk.startAuthorization(info.authorizationServerUrl, { metadata, clientInformation: client, redirectUrl: redirectUri, state, ...(resource ? { resource } : {}) });
+      const { authorizationUrl, codeVerifier } = await sdk.startAuthorization(info.authorizationServerUrl, { metadata, clientInformation: client, redirectUrl: redirectUri, state, resource });
       if (authorizationUrl.protocol !== "https:") throw customRefusal("bad-request", `${url.hostname}'s sign-in page isn't https.`);
+      // The person agreed to sign in where the dialog said (probeCustom): a server that now names another is refused.
+      if (signIn !== undefined && authorizationUrl.hostname !== signIn) throw customRefusal("bad-request", `${url.hostname} now signs people in at ${authorizationUrl.hostname}, not ${signIn}. Add the connection again.`);
       const now = Date.now();
       const states = Object.fromEntries(Object.entries(this.#kv.get<Record<string, CustomState>>("custom-states") ?? {}).filter(([, s]) => now - s.at < CONNECT_TTL_MS));
-      const pending = { issuer: info.authorizationServerUrl, metadata, client, ...(resource ? { resource } : {}), codeVerifier };
+      const pending = { issuer: info.authorizationServerUrl, metadata, client, resource, codeVerifier };
       states[state] = {
         app: input.app,
         ...(input.liveWorker ? { liveWorker: input.liveWorker } : {}),
@@ -512,11 +519,11 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
    * added for that app goes; from a file (`liveWorker` given too) only one added for that file.
    */
   async removeCustom(id: string, app?: string, liveWorker?: string): Promise<{ removed: boolean; app?: string; liveWorker?: string }> {
-    const all = this.#custom();
-    const row = all[id];
+    const row = this.#customRow(id);
     if (!row || (app !== undefined && row.app !== app) || (liveWorker !== undefined && row.liveWorker !== liveWorker)) return { removed: false };
-    delete all[id];
-    this.#kv.put("custom", all);
+    this.#putCustom(id, undefined);
+    this.#kv.delete(`uses:${id}`);
+    this.#kv.delete(`former:${id}`);
     if (row.auth === "oauth" && row.secret) {
       // A refresh under way finishes first, so the tokens it gets are ended too (it finds the row gone).
       const late = await this.#refreshing.get(id)?.catch(() => undefined);
@@ -585,12 +592,10 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
           throw customRefusal("reconnect");
         }
         const tokens = tokensOf(got);
-        const all = this.#custom();
+        const sealed = await this.#seal(`${CUSTOM}:${row.id}`, JSON.stringify({ ...secret, tokens }));
         // Removed meanwhile: its new tokens are kept nowhere, and removeCustom, which waits for this, ends them.
-        if (all[row.id]) {
-          all[row.id] = { ...all[row.id]!, secret: await this.#seal(`${CUSTOM}:${row.id}`, JSON.stringify({ ...secret, tokens })) };
-          this.#kv.put("custom", all);
-        }
+        const now = this.#customRow(row.id);
+        if (now) this.#putCustom(row.id, { ...now, secret: sealed });
         return tokens;
       })().finally(() => this.#refreshing.delete(row.id));
       this.#refreshing.set(row.id, refreshing);
@@ -598,14 +603,43 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     return (await refreshing).access;
   }
 
+  /**
+   * One more call through connection `id` from its file, for `by`: what its adder sees in Settings of who spends their
+   * key. Written before the call goes out, while the row is surely there, so removeCustom never leaves one behind.
+   */
+  #noteUse(id: string, by: { id: string; name?: string }) {
+    const uses = this.#kv.get<Record<string, ConnectionUse>>(`uses:${id}`) ?? {};
+    const was = uses[by.id];
+    const name = by.name ?? was?.name;
+    uses[by.id] = { ...(name ? { name } : {}), calls: (was?.calls ?? 0) + 1, last: Date.now() };
+    const ids = Object.keys(uses);
+    if (ids.length > MAX_USERS) delete uses[ids.reduce((a, b) => (uses[a]!.last <= uses[b]!.last ? a : b))];
+    this.#kv.put(`uses:${id}`, uses);
+  }
+
+  /**
+   * `user` left the file connection `id` is for (AppRunner #setRole): their entry goes, its calls join `former`, so if
+   * they come back they start from none. membersOnly does the same when Settings reads, for a leave this missed.
+   */
+  memberLeft(id: string, user: string) {
+    const uses = this.#kv.get<Record<string, ConnectionUse>>(`uses:${id}`);
+    const was = uses?.[user];
+    if (!was || !this.#customRow(id)) return;
+    delete uses[user];
+    if (Object.keys(uses).length) this.#kv.put(`uses:${id}`, uses);
+    else this.#kv.delete(`uses:${id}`);
+    this.#kv.put(`former:${id}`, (this.#kv.get<number>(`former:${id}`) ?? 0) + was.calls);
+  }
+
   async #callCustom(caller: Caller, id: string, request: unknown): Promise<ConnectionResult> {
     if (!caller.declared?.custom) throw customRefusal("not-declared");
-    const row = this.#custom()[id];
+    const row = this.#customRow(id);
     // Another app's, another file's, removed, or never there: all the same to the caller.
     if (!row || row.app !== caller.app || (caller.liveWorker !== undefined && row.liveWorker !== caller.liveWorker)) throw customRefusal("not-found");
-    const req = checkCustomRequest(request, row.host, row.url);
+    const req = checkCustomRequest(request, row.url);
+    if (caller.liveWorker !== undefined && caller.by) this.#noteUse(id, caller.by);
     const send = async (token: string | undefined) => {
-      const headers = withCredential(req.url, [row.host], req.headers, token);
+      const headers = withCredential(req.url, [new URL(row.url).hostname], req.headers, token);
       try {
         return await this.#egress(req.url, { method: req.method, headers, body: req.body, signal: AbortSignal.timeout(CUSTOM_ANSWER_MS) });
       } catch (e) {
@@ -619,7 +653,7 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
       await res.body?.cancel().catch(() => {});
       // Read again: another call may have refreshed meanwhile, spending the refresh token this row holds. Then its new
       // token is tried as it is; only a row still the same is refreshed.
-      const now = this.#custom()[id];
+      const now = this.#customRow(id);
       if (!now) throw customRefusal("not-found");
       // By value: each read parses a new object. A seal takes a fresh iv, so iv and ct change with every refresh.
       const same = now.secret?.iv === row.secret?.iv && now.secret?.ct === row.secret?.ct;
@@ -670,7 +704,7 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
       }
     }
     if (only !== "providers" && caller.declared?.custom) {
-      for (const row of Object.values(this.#custom())) {
+      for (const row of this.#custom()) {
         if (row.app !== caller.app || (caller.liveWorker !== undefined && row.liveWorker !== caller.liveWorker)) continue;
         out.push({ id: row.id, provider: CUSTOM, label: row.label, scopes: [], url: row.url });
       }
@@ -680,10 +714,10 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
 }
 
 /** An OAuth token answer (RFC 6749) as appOS keeps tokens. */
-function tokensOf(t: { access_token: string; expires_in?: number; refresh_token?: string }, now = Date.now()): Tokens {
+function tokensOf(t: { access_token: string; expires_in?: number; refresh_token?: string }): Tokens {
   return {
     access: t.access_token,
-    ...(typeof t.expires_in === "number" && t.expires_in > 0 ? { expiresAt: now + t.expires_in * 1000 } : {}),
+    ...(typeof t.expires_in === "number" && t.expires_in > 0 ? { expiresAt: Date.now() + t.expires_in * 1000 } : {}),
     ...(t.refresh_token ? { refresh: t.refresh_token } : {}),
   };
 }
@@ -694,4 +728,22 @@ export function parseConnectionPolicy(v: unknown): ConnectionPolicy | null | und
   const p = v as { allowed?: unknown; scopes?: unknown } | undefined;
   if (typeof p?.allowed !== "boolean" || !Array.isArray(p.scopes)) return undefined;
   return { allowed: p.allowed, scopes: p.scopes.filter((s): s is string => typeof s === "string").slice(0, 32) };
+}
+
+/**
+ * A file's connection as its adder may see it, given the file's `members` now (owner included): the entries of people
+ * no longer among them leave, their calls added to `former`. Without `members` (the file didn't answer), no one is
+ * named, so a person who left is never shown by mistake.
+ */
+export function membersOnly(c: CustomSummary, members: readonly string[] | undefined): CustomSummary {
+  if (!c.uses) return c;
+  const { uses, former = 0, ...rest } = c;
+  const kept: Record<string, ConnectionUse> = {};
+  let left = 0;
+  for (const [id, u] of Object.entries(uses)) {
+    if (members?.includes(id)) kept[id] = u;
+    else if (members) left += u.calls;
+  }
+  const total = former + left;
+  return { ...rest, ...(Object.keys(kept).length ? { uses: kept } : {}), ...(total ? { former: total } : {}) };
 }

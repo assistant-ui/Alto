@@ -5,8 +5,8 @@
 //
 //   harvest "<text>" [--card <KEY>]   post it; prints the item's id
 //   harvest - [--card <KEY>]          the text from stdin (a log, a diff)
-//   harvest list [--status <s>] [--card <KEY>] [--since <when>] [--changed-since <when>] [--json]
-//   harvest show <id> [--json]        one item, its whole text and its mark
+//   harvest list [--status <s>] [--source review|error|perf] [--card <KEY>] [--since <when>] [--changed-since <when>] [--json]
+//   harvest show <id> [--json]        one item, its whole text, its mark and its history
 //   harvest mark <id> <status> [--note "<why>"] [--link <url|KEY>]... [--until <when>]
 //   harvest login <link>              the file to post to (its link from Share in appOS, or its address), signed in
 //
@@ -18,8 +18,9 @@
 // CLI URL).
 // Each post carries what it can find: the agent's session id, --card, the git repository, commit and folder it runs
 // in. A post's text is one quoted argument (or stdin): a bare first word that reads like a command (`harvest show h_x`)
-// is refused, not posted; after `--` everything is text. --since, --changed-since and --until go to Harvest as typed
-// (30m, 2h, 3d, 1w or a date), and Harvest's own checks and words answer them.
+// is refused, not posted; after `--` everything is text. --until goes to Harvest as typed (30m, 2h, 3d, 1w or a
+// date), as do --since and --changed-since, but for 30m, 2h, 3d or 1w, which go as the one time they mean when the list
+// starts (every page has the same cutoff); Harvest's own checks and words answer them.
 //
 // Installed as one file: `pnpm exec vite build -c apps/harvest/cli/vite.config.ts` builds dist/harvest.mjs (vite.config.ts), then
 // `npm i -g "$(npm pack ./apps/harvest/cli | tail -1)"`.
@@ -32,20 +33,25 @@ import { SignedOut, auth, hostOf, signIn, signInAt, userName } from "../../../pa
 import { connect, type McpFile } from "../../../packages/appos-cli/src/mcp-app.ts";
 import pkg from "./package.json" with { type: "json" };
 import { lookupFile } from "../../../packages/appos-cli/src/surface.ts";
+import { MAX_BYTES, SOURCES, STATES, type Listed } from "../backend/src/items.ts";
 
-const MAX_BYTES = 1024 * 1024;
 /** Who calls Harvest's MCP server: this CLI, its version put in at its build (vite inlines package.json). */
 const CALLER = { name: "harvest", version: pkg.version };
-const STATUSES = "new in-progress snoozed park kill fixed invalid needs-owner";
+const STATUSES = STATES.join(" ");
 const COMMANDS = ["list", "show", "mark", "login"];
+/** Harvest's app (apps/harvest/manifest.json): the one app `harvest login` takes a file of. */
+const HARVEST_APP = "did:web:appos.assistant-ui.workers.dev:apps:harvest";
 const ID = /^[A-Za-z0-9_-]{6,64}$/;
 const USAGE = `usage:
   harvest "<text>" [--card <KEY>]   post it (quoted); prints the item's id
   harvest - [--card <KEY>]          the text from stdin
-  harvest list [--status <s>] [--card <KEY>] [--since <2h|3d|date>] [--changed-since <when>] [--json]
-                                    items, newest first, with their whole text;
-                                    --changed-since: only those whose status changed since
-  harvest show <id> [--json]        one item, with its whole text and its mark
+  harvest list [--status <s>] [--source <source>] [--card <KEY>] [--since <2h|3d|date>] [--changed-since <when>] [--json]
+                                    items, newest first, each with its whole text;
+                                    --source: review (findings, and every item from
+                                    before sources), error or perf (error cases and
+                                    slow-frame groups); --changed-since: only those
+                                    whose status changed since
+  harvest show <id> [--json]        one item, with its whole text, its mark and its history
   harvest mark <id> <status> [--note "<why>"] [--link <url|KEY>]... [--until <2h|3d|date>]
                                     triage one: every status but in-progress needs
                                     a --note; fixed also needs a --link (up to 3);
@@ -53,9 +59,9 @@ const USAGE = `usage:
                                     marked again; snoozed needs --until, when it comes back
   harvest login <link>              sign in, and post to the Harvest file at this link
                                     (Share in appOS, Copy link)
-statuses: ${STATUSES}`;
+statuses: ${STATUSES}
+sources: ${SOURCES.join(" ")}`;
 
-type Listed = { id: string; created: string; status: string; card?: string; text: string; size: number; note?: string; links?: string[]; until?: string };
 type Result = { content?: { type: string; text?: string }[]; structuredContent?: Record<string, unknown>; isError?: boolean };
 
 const configFile = () => join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "harvest", "config.json");
@@ -134,7 +140,8 @@ function repoName(): string | undefined {
 }
 
 /** Where this post comes from, as far as it can tell. */
-function provenance(env = process.env) {
+function provenance() {
+  const env = process.env;
   const run = env.CLAUDE_CODE_SESSION_ID || env.CLAUDE_SESSION_ID || env.CODEX_THREAD_ID || env.BOARD_SESSION;
   const inGit = git(["rev-parse", "--is-inside-work-tree"]) === "true";
   return { run, repo: inGit ? repoName() : undefined, commit: inGit ? git(["rev-parse", "HEAD"]) : undefined, cwd: process.cwd() };
@@ -149,27 +156,85 @@ async function readStdin(): Promise<string> {
 /** Characters as Harvest counts them (code points). */
 const chars = (s: string) => [...s].length;
 
+/** A time to the minute, in UTC, as Harvest keeps its own: a lastSeen posted with another offset is the same instant. */
+const minute = (iso: string) => {
+  const t = Date.parse(iso);
+  return (Number.isNaN(t) ? iso : new Date(t).toISOString()).slice(0, 16).replace("T", " ");
+};
+
+/** --since and --changed-since 30m, 2h, 3d or 1w as one time, so every page of a listing has the same cutoff. A date goes as typed. */
+const UNITS = { m: 60e3, h: 3600e3, d: 86400e3, w: 604800e3 } as const;
+const cutoff = (when: string | undefined, now: number) => {
+  const rel = when === undefined ? null : /^(\d+)([mhdw])$/.exec(when.trim());
+  return rel ? new Date(now - Number(rel[1]) * UNITS[rel[2] as keyof typeof UNITS]).toISOString() : when;
+};
+
 function print(items: Listed[]) {
   const indent = (s: string) => s.replace(/\s+$/, "").replace(/^/gm, "  ");
   for (const i of items) {
-    const head = [i.id, i.status, i.until && `until ${i.until.slice(0, 16).replace("T", " ")}`, i.card, i.created.slice(0, 16).replace("T", " ")].filter(Boolean).join("  ");
+    // An item from before sources has none: it reads as review.
+    const source = i.source ?? "review";
+    const f = i.facts;
+    const head = [i.id, i.status, source !== "review" && source, i.key, f?.severity, i.until && `until ${minute(i.until)}`, i.card, minute(i.created)].filter(Boolean).join("  ");
+    const facts = f ? `\n  [${[f.count !== undefined && `×${f.count}`, f.p95 !== undefined && `p95 ${f.p95} ms`, f.lastSeen && `last seen ${minute(f.lastSeen)}`, f.route, f.app, f.show].filter(Boolean).join(" · ")}]` : "";
+    const back = i.cameBack ? `\n  [came back ${i.cameBack.times === 1 ? "once" : `${i.cameBack.times} times`}, last ${minute(i.cameBack.last)}]` : "";
     const cut = chars(i.text) < i.size ? `\n  [… cut: ${i.size} characters in all]` : "";
     const mark = i.note || i.links ? `\n  -> ${i.status}:${i.note ? ` ${i.note}` : ""}${i.links ? ` (${i.links.join(", ")})` : ""}` : "";
-    process.stdout.write(`${head}\n${indent(i.text)}${cut}${mark}\n\n`);
+    const history = i.history?.length ? `\n  history:\n${i.history.map((s) => `    ${minute(s.at)}  ${s.what}${s.state && s.what !== "posted" ? ` ${s.state}` : ""}${s.by ? ` (${s.by})` : ""}${s.note ? `: ${s.note}` : ""}`).join("\n")}` : "";
+    process.stdout.write(`${head}${facts}${back}\n${indent(i.text)}${cut}${mark}${history}\n\n`);
   }
 }
 
-/** Every item of a listing, page by page (each page's next, passed as before). */
+/** Every item of a listing, page by page (each page's next, passed as before), each with its whole text. */
 const listAll = (query: Record<string, unknown>) =>
   withHarvest(async (client) => {
     const items: Listed[] = [];
     for (let before: number | undefined; ; ) {
       const page = (await call(client, "list", { ...query, before })) as { items: Listed[]; next?: number };
       items.push(...page.items);
-      if (page.next === undefined) return items;
+      if (page.next === undefined) break;
       before = page.next;
     }
+    // A long one comes cut in a list: its whole text read as show reads it. Only the text: the row stays the one the
+    // query chose (an item parked since is still the row listed as new), and a text replaced since stays cut.
+    return Promise.all(
+      items.map(async (i) => {
+        if ([...i.text].length >= i.size) return i;
+        const whole = await wholeOf(client, i.id);
+        return whole && whole.size === i.size && whole.updated === i.updated ? { ...i, text: whole.text } : i;
+      }),
+    );
   });
+
+/**
+ * One item with its whole text: an item too long for one answer comes cut, so the rest is read `from` where it stopped.
+ * A post under its key that replaces the text meanwhile (another size, or updated) starts the read again, a few times.
+ */
+async function wholeOf(client: Client, id: string): Promise<Listed | undefined> {
+  const read = async (from?: number) => ((await call(client, "list", { id, from })) as { items: Listed[] }).items[0];
+  const same = (a: Listed, b: Listed) => a.size === b.size && a.updated === b.updated;
+  for (let tries = 0; tries < 3; tries++) {
+    const item = await read();
+    if (!item) return undefined;
+    let changed = false;
+    // size and from count characters as SQLite does: code points.
+    for (let got = [...item.text].length; got < item.size; ) {
+      const rest = await read(got);
+      if (rest && !same(rest, item)) {
+        changed = true;
+        break;
+      }
+      const more = rest ? [...rest.text].length : 0;
+      if (!more) break;
+      item.text += rest!.text;
+      got += more;
+    }
+    if (!changed) return item;
+  }
+  die(`${id} kept changing while it was read: try again.`);
+}
+
+const showOne = (id: string) => withHarvest((client) => wholeOf(client, id));
 
 /**
  * `harvest login <link>`: the file at the link (its CLI URL, its page's URL, or its address, looked up as you), signed
@@ -189,12 +254,15 @@ async function login(raw: string) {
       return work();
     }
   };
-  let found: { url: string };
+  let found: { url: string; app: string };
   try {
     found = await signingIn(hostOf(raw), () => lookupFile(raw));
   } catch (error) {
     die(error instanceof Error ? error.message : String(error), error instanceof SignedOut ? 1 : 2);
   }
+  // Only a Harvest file: the machine's failure logs go where this points, so a file of another app (one whose tools
+  // are named the same) never takes them.
+  if (found.app !== HARVEST_APP) die(`That file isn't a Harvest: it is ${found.app.slice(0, 200)}'s.`, 2);
   const file = asFile(found.url);
   const client = await signingIn(signInAt(found.url), () => connect(file, CALLER)).catch((error: unknown) => die(`Couldn't reach Harvest: ${error instanceof Error ? error.message : String(error)}`));
   try {
@@ -227,7 +295,7 @@ async function main(argv: string[]) {
     const [flag, inline] = a.startsWith("--") ? a.slice(2).split(/=(.*)/s) : [];
     if (flag === "json") flags.json = true;
     else if (flag === "link") flags.link.push(inline ?? value(++i));
-    else if (flag && ["card", "status", "since", "changed-since", "note", "until"].includes(flag)) flags[flag] = inline ?? value(++i);
+    else if (flag && ["card", "status", "source", "since", "changed-since", "note", "until"].includes(flag)) flags[flag] = inline ?? value(++i);
     else if (a === "-h" || a === "--help" || a === "help") return void process.stdout.write(`${USAGE}\n`);
     else if (a.startsWith("--")) die(`harvest doesn't take ${a}.\n${USAGE}`, 2);
     else words.push(a);
@@ -240,8 +308,9 @@ async function main(argv: string[]) {
   const str = (f: string) => flags[f] as string | undefined;
   const json = flags.json === true;
   if (command === "list" && words.length === 1) {
-    only("status", "card", "since", "changed-since", "json");
-    const items = await listAll({ status: str("status"), card: str("card"), since: str("since"), changedSince: str("changed-since") });
+    only("status", "source", "card", "since", "changed-since", "json");
+    const now = Date.now();
+    const items = await listAll({ status: str("status"), source: str("source"), card: str("card"), since: cutoff(str("since"), now), changedSince: cutoff(str("changed-since"), now) });
     if (json) return void process.stdout.write(`${JSON.stringify(items, null, 2)}\n`);
     if (!items.length) return void process.stderr.write("No items.\n");
     return print(items);
@@ -250,7 +319,7 @@ async function main(argv: string[]) {
     only("json");
     const id = words[1]!;
     if (!ID.test(id)) die(`${id} isn't an item's id (h_…).`, 2);
-    const [item] = await listAll({ id });
+    const item = await showOne(id);
     if (!item) die(`No item ${id} in this Harvest.`);
     if (json) return void process.stdout.write(`${JSON.stringify(item, null, 2)}\n`);
     return print([item]);
@@ -272,7 +341,9 @@ async function main(argv: string[]) {
   only("card");
   const text = words.length === 1 && words[0] === "-" ? await readStdin() : words.join(" ");
   if (!text.trim()) die(USAGE, 2);
-  if (Buffer.byteLength(text) > MAX_BYTES) die("That is over 1 MB: Harvest keeps up to 1 MB an item. Send less (the end of a log, say).");
+  // The request as a whole is capped at 1 MB, and in JSON a quote, a backslash or a newline takes two bytes.
+  if (Buffer.byteLength(JSON.stringify(text)) + 16 * 1024 > MAX_BYTES) die("That is over 1 MB as sent (in JSON a quote, a backslash or a newline counts twice): Harvest keeps up to 1 MB an item. Send less (the end of a log, say).");
+  if (text.includes("\0")) die("That has a NUL character (a -z log?), which Harvest can't keep: send it with newlines instead (git diff --numstat without -z).");
   const posted = await withHarvest((client) => call(client, "post", { text, card: str("card"), ...provenance() }));
   process.stdout.write(`${String(posted.id)}\n`);
 }

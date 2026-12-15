@@ -1,18 +1,8 @@
-@import "tailwindcss";
-
-@custom-variant dark (@media (prefers-color-scheme: dark));
+/* PR Summaries' look is appOS's (packages/appos-ui): its tokens, Geist and base layer. Kept here: the canvas the page
+   sits on, the code colors pr-summary's review blocks draw with, and the .md rules of its vendored Markdown. */
+@import "appos-ui/styles.css";
 
 @theme inline {
-  --font-sans: ui-sans-serif, system-ui, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
-  --color-brand: var(--brand);
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-border: var(--border);
-  --color-ring: var(--ring);
   --color-code-keyword: var(--code-keyword);
   --color-code-type: var(--code-type);
   --color-code-fn: var(--code-fn);
@@ -25,17 +15,8 @@
 }
 
 :root {
-  --brand: oklch(0.51 0.23 279);
-  --background: oklch(1 0 0);
   --canvas: oklch(0.985 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.52 0 0);
-  --border: oklch(0.92 0 0);
-  --ring: oklch(0.708 0 0);
 
-  --code-fg: var(--foreground);
   --code-keyword: oklch(54.1% 0.281 293.009);
   --code-type: oklch(51.1% 0.096 186.391);
   --code-fn: oklch(54.6% 0.245 262.881);
@@ -49,15 +30,7 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --brand: oklch(0.7 0.16 281);
-    --background: oklch(0.178 0.002 280);
     --canvas: oklch(0.155 0.002 280);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0.002 280);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --border: oklch(1 0 0 / 10%);
-    --ring: oklch(0.556 0 0);
 
     --code-keyword: oklch(81.1% 0.111 293.571);
     --code-type: oklch(85.5% 0.138 181.071);
@@ -67,19 +40,15 @@
   }
 }
 
-html {
-  color-scheme: light dark;
-}
-body {
-  margin: 0;
-  background: var(--canvas);
-  color: var(--foreground);
-  font-family: var(--font-sans);
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
+@layer base {
+  body {
+    background: var(--canvas);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
 }
 
-/* Markdown: GitHub's rendered PR body on the left, the summary on the right. */
+/* Markdown: the summary. */
 .md {
   font-size: 14px;
   line-height: 1.6;
@@ -211,27 +180,3 @@ body {
   margin-bottom: 0.5em;
 }
 
-@keyframes shimmer {
-  from {
-    background-position: 100% 0;
-  }
-  to {
-    background-position: -100% 0;
-  }
-}
-.skeleton {
-  border-radius: 6px;
-  background: linear-gradient(
-    90deg,
-    color-mix(in oklab, var(--foreground) 5%, transparent) 25%,
-    color-mix(in oklab, var(--foreground) 10%, transparent) 50%,
-    color-mix(in oklab, var(--foreground) 5%, transparent) 75%
-  );
-  background-size: 200% 100%;
-  animation: shimmer 1.6s linear infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .skeleton {
-    animation: none;
-  }
-}

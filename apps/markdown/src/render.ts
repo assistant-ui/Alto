@@ -17,6 +17,8 @@ const slug = (text: string) =>
     .replace(/^-+|-+$/g, "") || "section";
 
 export function render(source: string): string {
+  /** The ids given so far, and the next suffix to try for each base. */
+  const used = new Set<string>();
   const ids = new Map<string, number>();
   const md = new Marked({
     gfm: true,
@@ -27,9 +29,13 @@ export function render(source: string): string {
       heading({ tokens, depth }) {
         const inner = this.parser.parseInline(tokens);
         const base = slug(inner);
-        const n = ids.get(base) ?? 0;
-        ids.set(base, n + 1);
-        const id = n ? `${base}-${n}` : base;
+        // Every id is taken once: "Plan", "Plan 1", "Plan" are plan, plan-1, plan-2.
+        let id = base;
+        for (let n = ids.get(base) ?? 1; used.has(id); n++) {
+          id = `${base}-${n}`;
+          ids.set(base, n + 1);
+        }
+        used.add(id);
         return `<h${depth} id="${id}">${inner}</h${depth}>\n`;
       },
       link({ href, title, tokens }) {

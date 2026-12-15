@@ -21,13 +21,23 @@ export function VocabularyDialog({
   onClose: () => void;
 }) {
   const [text, setText] = useState("");
+  /** The list the text started from: another window may save a newer one while this is open. */
+  const [base, setBase] = useState<readonly string[]>([]);
   const [state, setState] = useState<{ saving: boolean; error?: string }>({ saving: false });
   useEffect(() => {
     if (open) {
       setText(terms.join("\n"));
+      setBase(terms);
       setState({ saving: false });
     }
   }, [open]);
+  // Saved elsewhere while open: an untouched text shows the new list; an edited one keeps its edits (save merges them).
+  useEffect(() => {
+    if (open && terms.join("\n") !== base.join("\n") && text === base.join("\n")) {
+      setText(terms.join("\n"));
+      setBase(terms);
+    }
+  }, [terms]);
 
   const lines = parse(text);
   const tooLong = lines.filter((line) => line.length > MAX_VOCABULARY_TERM_LENGTH);
@@ -40,7 +50,10 @@ export function VocabularyDialog({
 
   const save = () => {
     setState({ saving: true });
-    onSave(lines).then(onClose, (error: unknown) => setState({ saving: false, error: error instanceof Error ? error.message : String(error) }));
+    // The edits made here onto the list as it is now, so another window's change since the dialog opened stays.
+    const removed = new Set(base.filter((t) => !lines.includes(t)));
+    const merged = terms.join("\n") === base.join("\n") ? lines : [...terms.filter((t) => !removed.has(t)), ...lines.filter((l) => !base.includes(l) && !terms.includes(l))];
+    onSave(merged).then(onClose, (error: unknown) => setState({ saving: false, error: error instanceof Error ? error.message : String(error) }));
   };
 
   return (

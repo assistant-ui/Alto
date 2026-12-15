@@ -1,5 +1,168 @@
 # @assistant-ui/appos-host
 
+## Unreleased
+
+- `unstable_dbatBroker` takes `onAllowNeeded(needed)`: given, the page shows the broker's frame itself while it waits for
+  a tap for storage access (its button now says "Allow"); without it the broker shows its bar at the foot of the page.
+- Breaking: `onKeysChanged` is gone from `embedApp` and `loadApp`, with the `keys-changed` error and the takeover that
+  erased a copy to accept new keys. No app's keys are pinned any more: a `did:web` or `did:plc` app runs when a key its
+  document lists now signed it, so a publisher's new key is simply accepted, with the copy's data kept. A `did:key`
+  app is its one key. Trust your page kept from before (with `pinnedKeys`) still opens; the extra fields are ignored.
+- An app gets `unstable_dbat`'s broker only once the broker's page has loaded and answered: a broker frame that never
+  loads isn't handed to apps (their token asks fail with `no-broker` instead of waiting on it).
+- A `did:plc` app is signed by the one Ed25519 key `<did>#appos` in its document's `verificationMethod` (plc.directory
+  writes no `assertionMethod`), as the spec says; without it the app is refused because the document has no Ed25519
+  key at `#appos`. A `did:web` still lists its keys in `assertionMethod`.
+- A copy runs no build below the `minimumBuild` its app's DID document sets on its `AppOSUpdates` entry, read from the
+  publisher (never from your page): opening one below it fails with code `below-floor`, and a copy running when the
+  floor rises stops until it gets a newer build.
+- `unstable_dbatBroker({ host, clientId, redirectUri, onSignInRequired?, onReady? })` (experimental) and `embedApp`'s
+  `unstable_dbat`: the person's appOS host's DBAT broker on your page, so each app you embed gets a token of its own
+  from it (`appos.dbat.token()` in @assistant-ui/appos), which your page never holds. The page reads the host's
+  `/.well-known/openid-configuration`, frames its broker once (hidden until it needs a tap, then a bar at the foot of
+  the page), names your site to it by `clientId` (your client metadata document, on your origin, listing
+  `redirectUri`), and tells each app where it is. When the host needs the person to sign in or to let your site open
+  their apps, `onSignInRequired` asks you to show a button for `signIn()`, which goes to the host's page top-level.
+
+## 0.0.49
+
+- The sandbox opens apps only on their whole 52-character labels: a page on appos-host 0.0.47 or older no longer
+  opens its apps until it updates.
+- `copyOrigin(app, { parent?, sandbox?, salt? })`: the origin an app runs on in a frame of the page at `parent` (this
+  page's by default), as `embedApp` puts it there, so a page or another shell that needs it stops computing the label
+  itself. `app` as `embedApp`'s `src` names it: a signed app's DID, an unsigned bundle's URL, or `{ remote }` for an app
+  from a URL. Only a signed app takes `salt`.
+- `embedApp` with a `salt` now runs an unsigned bundle (.wbn) unsalted, on its URL's origin for this page, as the
+  sandbox expects; it threw before.
+
+## 0.0.48
+
+- Every copy's label is now the whole SHA-256, 52 base32 characters instead of its first 26 (130 bits): a verifier
+  accepts any chain, so two salted labels could be made to collide in about 2^65 hashes, and one app pass as another.
+  **Every copy moves to a new origin, and its data comes along:** the new origin's boot page asks the old one once,
+  which hands the app's IndexedDB, localStorage and private files only to that app's new origin. A copy's trust record
+  is read from its old origin's until it has its own. `ownSandbox` reads 52-character labels.
+
+- Offline reopening keeps working for a copy the page sent whole from a URL that can change (one the sandbox can't
+  read), and after `stageApp({ apply: true })`: the page remembers the stored copy's hash for both, so an open without
+  the network asks the sandbox for the build it holds instead of reading the URL by range.
+
+## 0.0.47
+
+- A salted copy's label is now two hashes, a chain from the page's origin and the app's key, then the app's id on that
+  chain (identity.ts labelInChain), so the app can prove which app it is to a service it signs in to without naming
+  your page: the sandbox answers `/__appos/proof` with `{ did, chain }` on a salted origin. **Salted copies move to new
+  origins and start fresh there: data in a copy from before stays on its old origin.** Copies without a salt don't
+  change.
+- The app's frame gets `allow-popups-to-escape-sandbox` and `allow-storage-access-by-user-activation`, for a
+  developer's sign-in popup and its frame's own cookie.
+
+## 0.0.46
+
+- The loader marks a host as read whole only when the sandbox couldn't read its URL while this page, online, then read
+  the same build there itself; the mark lasts a week, a range read that works clears it, and it never keeps the copy
+  the sandbox holds from opening offline. (0.0.45 set it on any error without a code, offline included, and then
+  skipped that copy for good.)
+- A bundle this page sent whole opens offline as the sandbox stored it (appos:open by its stored hash), not by range.
+
+## 0.0.45
+
+- `range: false` is gone from `loadApp`'s `bundle`: the loader already reads a bundle whole when the sandbox can't read
+  its URL, and now remembers that host, so the next open reads it whole at once instead of by range first. A whole
+  bundle from a URL of one build (`hash`) opens directly next time, as a ranged one does.
+
+## 0.0.44
+
+- `@assistant-ui/appos-host/loader`: `loadApp(iframe, options)`, the loader alone, for a page that is an app's whole
+  shell and answers its requests itself (README, "Your own shell"). `embedApp` is now `loadApp` plus its answers, and
+  behaves as before.
+- `loadApp` takes a start `path`, a `hash` that pins a URL of one build (only it runs, and a new build's URL takes its
+  place in this page's record), and `range: false` for a host the sandbox can't read: the page reads it whole, sends its
+  bytes, and still opens it directly next time.
+- The boot page's wait (`bootTimeoutMs`) counts only time the page is in view, and `bootTries` loads it again before it
+  counts as not answering.
+
+## 0.0.43
+
+- An embed's hello answer names the app (the bundle's manifest name, else its title), for the SDK's sheets.
+- Bundles are verified with Ed25519 keys only: a signature by an ECDSA P-256 key (`ecdsaP256SHA256PublicKey`), and a
+  P-256 key in a DID document, are refused. No publisher signs with P-256.
+- `LoadedBundle` (what `loadBundle` answers) drops `key`, which nothing read since the origin label came from the page's
+  origin (0.0.14); `loadBundle` stays.
+- `VerifiedIdentity` drops `offline`, `handle` and `sources`, which nothing read: a publisher that can't be reached is
+  always a `publisher-unavailable` error (before, with a kept identity, an answer marked offline that every caller
+  turned away), `handle` was never set, and `sources` was never read. An identity without `sources` is accepted.
+
+## 0.0.42
+
+- The embed sends the sandbox the build it means to run (`bundleHash` with `appos:open`): the sandbox opens its stored
+  copy only when that copy is this build, so a copy an old build left in the app's own storage can't outlive an update
+  or its key's revocation.
+- What the embed keeps of a copy's trust (its keys, its highest release) comes from its own reading of the bundle it
+  sent, never from what the app's frame answers. `stageBundle` likewise answers the release read from the bytes given.
+- An embed's boot that a restart, a key revoke or an empty direct open starts again supersedes the one in flight: the
+  older one stops at its next step instead of also setting the bundle and opening the frame.
+- An embed answers the app's hello, so `appos.ready()`, `appos.liveFile()` and `appos.markSpace()` resolve as their
+  docs say (no file, 0) instead of rejecting "unavailable"; the app can tell it runs on a site with `appos.onSite()`.
+- The boot commands no longer carry `ack`: the sandbox always waits for `appos:loaded:reply`.
+
+## 0.0.41
+
+- An AI call that stops early (the app aborts, or the port closes) cancels a ReadableStream its service returned, so
+  a service that doesn't watch its signal stops its model call too.
+- The guide is the package's README, so npm shows it.
+
+## 0.0.40
+
+- A bundle's CBOR maps tell keys apart by their encoded bytes: two different array or map keys are no longer refused
+  as duplicates, an array key holding a bigint is read (it threw a TypeError), and text keys that differ only by a
+  leading byte order mark are two keys.
+
+## 0.0.39
+
+- An image's estimate is Anthropic's own: one token per 28x28-pixel patch (⌈width / 28⌉ × ⌈height / 28⌉), after
+  the downscale to the model's tier (Claude 4.7 and later: 2,576 px long edge and 4,784 tokens; other models: 1,568
+  and 1,568), as platform.claude.com's vision pages give it. 0.0.38's width × height / 750 under-counted small and
+  thin images (an 8x2576 image: 28 tokens, not 92). A model the meter doesn't know is counted at the high tier.
+
+## 0.0.38
+
+- An image is estimated by its size (width times height over 750, which isn't Anthropic's formula: 0.0.39 corrects it), and
+  only where the provider reads one: an inline image file part of a message, or a file item of a tool result's
+  content. Anything else counts by its length, so text labeled as an image (type "image" in a tool result's JSON, or
+  a file whose bytes aren't a PNG, JPEG, GIF or WebP) no longer gets past the limit when the app stops the call
+  before its usage.
+
+## 0.0.37
+
+- A call's held estimate counts each image as at most 4,784 tokens (Anthropic's largest image), not by its base64
+  length: since 0.0.36 one photo put a Haiku 5.5 call over the long-prompt threshold, held at 5x. A finish's reported
+  usage still prices the call.
+
+## 0.0.36
+
+- A Haiku 5.5 call whose prompt (all its input tokens, cache reads and writes too) is over 100,000 tokens is priced at
+  Anthropic's long-prompt rate: $0.50 in, $2.50 out, $0.05 cache reads, $0.625 cache writes per million tokens.
+
+## 0.0.35
+
+- A model the price table doesn't know (or an id in another form, such as Bedrock's) is held and charged at the
+  dearest known rate on every field: since 0.0.34 that is Opus 4 and 4.1's $15/$75, where it stayed at $10/$50.
+
+## 0.0.34
+
+- An AI call that Anthropic's server-side fallback served is priced attempt by attempt, each at its own model, and
+  reported at the model that answered: a fallback that took over mid-answer was priced as the model that declined,
+  and the declined attempts Anthropic bills were left out.
+- Cache reads are priced at each model's own rate: Fable 5.2 and Mythos 5.2 $0.20/MTok, Fable 5.1 and Mythos 5.1
+  $0.25, Opus 5.5 $0.20, Sonnet 5.5 $0.10 (each was priced 2 to 4 times too high). Opus 4 and 4.1 are priced at
+  $15/$75 (they were priced at $5/$25).
+
+## 0.0.33
+
+- An AI call's finish part carries the cost its limit is charged (providerMetadata.appos.costUsd): a call cut off
+  upstream reported $0 though it was charged.
+
 ## 0.0.32
 
 - The built-in permission dialog shows the app's name as appOS's own questions do: on one line, at most 40

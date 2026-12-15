@@ -16,7 +16,7 @@ export interface WbnResponse {
   length: number;
 }
 
-export interface WbnExchange extends WbnResponse {
+interface WbnExchange extends WbnResponse {
   /** Zero-copy view of the response payload inside the .wbn buffer. */
   body: Uint8Array;
 }
@@ -85,4 +85,17 @@ export function readWbn(wbn: Uint8Array): WbnReader {
   }
   const primary = section("primary")?.value;
   return { primary: typeof primary === "string" ? pathOfUrl(primary) : undefined, responses: out, byPath };
+}
+
+/** The path a .wbn opens on: its primary URL's, else "/" when it has one, else "/index.html". */
+export function primaryPath({ primary, byPath }: Pick<ReturnType<typeof readWbn>, "primary" | "byPath">): string {
+  return primary ?? (byPath.has("/") ? "/" : "/index.html");
+}
+
+/** A reader of a .wbn's text files by path (those answered 200), for findManifest and its kin. */
+export function wbnText({ byPath }: Pick<ReturnType<typeof readWbn>, "byPath">): (path: string) => string | undefined {
+  return (path) => {
+    const res = byPath.get(path);
+    return res?.status === 200 ? new TextDecoder().decode(res.body) : undefined;
+  };
 }

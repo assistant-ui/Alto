@@ -1,0 +1,18 @@
+{
+  "name": "aigateway-backend",
+  "private": true,
+  "version": "0.0.0",
+  "description": "AI Gateway's LiveWorker (src/), which apps/static-app.vite.ts bundles into the app's backend.js.",
+  "type": "module",
+  "dependencies": {
+    "@ai-sdk/anthropic": "4.0.118",
+    "@ai-sdk/google": "4.0.136",
+    "@ai-sdk/openai": "4.0.132"
+  },
+  "peerDependencies": {
+    "@cloudflare/workers-types": ">=4"
+  },
+  "peerDependenciesMeta": {
+    "@cloudflare/workers-types": { "optional": true }
+  }
+}

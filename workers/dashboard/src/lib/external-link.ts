@@ -9,9 +9,9 @@
 /**
  * The URL to open: https, or http on a loopback host. Anything else (javascript:, data:, blob:, file:) is refused, and
  * so is the shell's own origin: an app sending the person to appOS's pages (an install link, say) would be appOS
- * acting on the app's word.
+ * acting on the app's word. In an embed the shell is the host site, and the same holds for its pages.
  */
-export function externalUrl(value: unknown): string | undefined {
+function externalUrl(value: unknown): string | undefined {
   if (typeof value !== "string" || value.length > 8192) return undefined;
   let url: URL;
   try {
@@ -26,9 +26,9 @@ export function externalUrl(value: unknown): string | undefined {
 }
 
 /** Opens `url` as a fresh top-level page: no opener, no referrer. Returns false when the URL was refused. */
-export function openExternal(value: unknown, open: typeof window.open = window.open.bind(window)): boolean {
+export function openExternal(value: unknown): boolean {
   const url = externalUrl(value);
   if (!url) return false;
-  open(url, "_blank", "noopener,noreferrer");
+  window.open(url, "_blank", "noopener,noreferrer");
   return true;
 }

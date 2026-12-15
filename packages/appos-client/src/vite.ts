@@ -13,19 +13,19 @@
 // build writes and `vite` (dev) serves (default-manifest.ts says what it
 // holds). An app with a server names it (`server`), as withAppOS finds a
 // Next app's route handlers: the build bundles it into _appos/server.js and
-// declares it in the manifest. Imports carry .ts so Node can run this file
+// declares it in the manifest. The build also lists the appOS APIs the app's
+// code calls in the manifest's appos.apis (apis.ts). Imports carry .ts so Node can run this file
 // with type stripping.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Plugin, ResolvedConfig } from "vite";
 import { manifestPath } from "../../../workers/dashboard/src/lib/swbn/manifest.ts";
-import { defaultManifest, linksManifest } from "./default-manifest.ts";
+import { ApiUses } from "./apis.ts";
+import { SERVER_MAIN, declareServer, defaultManifest } from "./default-manifest.ts";
 import { pack } from "./pack.ts";
 import { startupInput } from "./startup.ts";
 
-/** Where the app's server goes in the bundle, as the Next.js adapter puts it. */
-const SERVER_MAIN = "_appos/server.js";
 /** The page side that runs the server where appOS has no cloud for it: next/page.ts, or the published next-page.js. */
 const PAGE_RUNTIME = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./next/page.ts" : "./next-page.js", import.meta.url));
 const PAGE_ID = "virtual:appos-page";
@@ -85,17 +85,21 @@ export function appos({ out, manifest: writeManifest = true, server }: AppOSPlug
   let written = false;
   // The manifest this build writes, when index.html (as the build read it) and public/ have none.
   let generated: string | undefined;
+  // The appOS APIs the app's modules call, for the manifest's appos.apis.
+  let uses: ApiUses | undefined;
   /**
    * What index.html (`html`) is missing: undefined when it links a manifest (the author's link wins) or with
    * manifest: false; else the link to add, to public/'s manifest.webmanifest or manifest.json, or to `source`, the
    * manifest written for an app without one.
    */
   const manifestFor = (html: string): { href: string; source?: string } | undefined => {
-    if (!writeManifest || linksManifest(html)) return undefined;
+    if (!writeManifest || manifestPath(html, "/index.html")) return undefined;
     const pub = config.publicDir;
     const own = pub ? ["manifest.webmanifest", "manifest.json"].find((f) => existsSync(join(pub, f))) : undefined;
     if (own) return { href: `${config.base}${own}` };
-    return { href: `${config.base}manifest.webmanifest`, source: `${JSON.stringify(defaultManifest(config.root, html, "App"), null, 2)}\n` };
+    // Named for the <title> the page will have: Vite replaces %ENV_NAME% after this hook reads it.
+    const expanded = html.replace(/%(\S+?)%/g, (text, name: string) => (Object.hasOwn(config.env, name) ? String(config.env[name]) : text));
+    return { href: `${config.base}manifest.webmanifest`, source: `${JSON.stringify(defaultManifest(config.root, expanded, "App"), null, 2)}\n` };
   };
   return {
     name: "appos",
@@ -109,6 +113,10 @@ export function appos({ out, manifest: writeManifest = true, server }: AppOSPlug
     },
     configResolved(resolved) {
       config = resolved;
+      // A bundle is its app's whole origin: its files sit at the root, so a page built for a subfolder loads nothing.
+      if (resolved.command === "build" && !["/", "./", ""].includes(resolved.base)) {
+        throw new Error(`appos(): base is ${JSON.stringify(resolved.base)}, but an appOS bundle serves the app from its root. Set base to "/" or "./" (or leave it out).`);
+      }
     },
     resolveId(id) {
       return server && id === PAGE_ID ? `\0${PAGE_ID}` : undefined;
@@ -143,6 +151,15 @@ export function appos({ out, manifest: writeManifest = true, server }: AppOSPlug
     buildStart() {
       written = false;
       generated = undefined;
+      uses = new ApiUses(config.root);
+    },
+    // The source as the app wrote it, before other plugins change it.
+    transform: {
+      order: "pre",
+      handler(code, id) {
+        uses?.scan(code, id);
+        return undefined;
+      },
     },
     generateBundle(_options, bundle) {
       const input = startupInput(bundle);
@@ -161,6 +178,10 @@ export function appos({ out, manifest: writeManifest = true, server }: AppOSPlug
       // As Vite empties build.outDir: only a folder inside the root, and only when the bundle goes there.
       if (inside(dir, target) && inside(root, dir) && emptyBundleDir !== false) rmSync(dir, { recursive: true, force: true });
       if (server) await buildServer(config, server, outDir);
+      // The APIs the code calls, in the manifest's appos.apis: what it adds, said.
+      const manifestFile = linkedManifest(outDir);
+      const said = manifestFile && uses?.declare(manifestFile, outDir);
+      if (said) config.logger.warn(`appos: ${said}`);
       const r = await pack({ dir: outDir, out: target });
       config.logger.info(`appos: packed ${relative(root, outDir) || "."} into ${relative(root, r.out)} (${r.files} files, ${Math.round(r.size / 1024)} KB)`);
     },
@@ -191,14 +212,18 @@ async function buildServer(config: ResolvedConfig, server: { main: string; route
       copyPublicDir: false,
       minify: config.build.minify,
       lib: { entry, formats: ["es"], fileName: () => "server.js" },
-      rollupOptions: { output: { codeSplitting: false } },
+      rolldownOptions: { output: { codeSplitting: false } },
     },
   });
-  const html = readFileSync(join(outDir, "index.html"), "utf8");
-  const linked = manifestPath(html, "/index.html");
-  const manifestFile = linked && join(outDir, linked);
-  if (!manifestFile || !existsSync(manifestFile)) throw new Error("appos(): an app with a server needs a web app manifest, to declare it in.");
-  const manifest = JSON.parse(readFileSync(manifestFile, "utf8"));
-  manifest.appos = { ...manifest.appos, server: { main: SERVER_MAIN, routes: [...server.routes] } };
-  writeFileSync(manifestFile, JSON.stringify(manifest));
+  const manifestFile = linkedManifest(outDir);
+  if (!manifestFile) throw new Error("appos(): an app with a server needs a web app manifest, to declare it in.");
+  declareServer(manifestFile, [...server.routes]);
+}
+
+/** The manifest the built index.html links, in `outDir`; undefined when it links none the build has. */
+function linkedManifest(outDir: string): string | undefined {
+  const index = join(outDir, "index.html");
+  const linked = existsSync(index) ? manifestPath(readFileSync(index, "utf8"), "/index.html") : undefined;
+  const file = linked && join(outDir, linked);
+  return file && existsSync(file) ? file : undefined;
 }

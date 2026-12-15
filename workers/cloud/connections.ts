@@ -2,7 +2,7 @@
 // and used by apps that never see a credential. There are two kinds:
 //
 // - a provider's (workers/cloud/providers.ts): connected once in Settings, with scopes an app declares and the person allows.
-//   GitHub (workers/cloud/github.ts) is one OAuth client registered appOS-wide (clientSession); an Atmosphere account
+//   GitHub (workers/cloud/github.ts) is one OAuth client registered appOS-wide (githubSession); an Atmosphere account
 //   (workers/cloud/atproto.ts) is on a server of the person's own. The account sees one shape for both: ProviderSession.
 // - a custom one: a server the person chose (an MCP server, an API), with a key they typed into appOS's own dialog or
 //   a sign-in appOS ran there itself (MCP's OAuth: a public PKCE client, so there is no secret to register).
@@ -86,7 +86,7 @@ export const MAX_CUSTOM_PER_FILE = 50;
 export const MAX_LABEL_CHARS = 60;
 export const MAX_KEY_CHARS = 4096;
 
-/** The words a custom connection's refusals go out with. A provider has its own (workers/cloud/github.ts). */
+/** The words a custom connection's refusals go out with. A provider has its own (PROVIDER_REFUSALS). */
 export const CUSTOM_REFUSALS: Record<RefusalCode, string> = {
   "bad-request": "That isn't a request appOS sends for a connection.",
   "not-configured": "This appOS can't keep connections yet.",
@@ -101,6 +101,43 @@ export const CUSTOM_REFUSALS: Record<RefusalCode, string> = {
   "no-caller": "env.appos.connections works for the person a request comes from, while it runs: there is none here (a schedule, a webhook, the open web).",
   "not-found": "No such connection for this app here: it was never added for it, or the person removed it.",
   host: "A connection's requests go only to its own server.",
+};
+
+/**
+ * The words a provider's refusals go out with: what the person or the app can do about it. The cloud's provider calls
+ * (workers/cloud/github.ts, atproto.ts) and the shell's own refusals (workers/dashboard/src/lib/sandbox.ts) send them.
+ */
+export const PROVIDER_REFUSALS: Record<"github" | "atproto", Record<RefusalCode, string>> = {
+  github: {
+    "bad-request": "That isn't a GitHub API request appOS sends.",
+    "not-configured": "GitHub isn't set up on this appOS yet.",
+    "not-connected": "Connect GitHub in appOS Settings first.",
+    "not-declared": "This app doesn't declare appos.connections.github in its manifest, so appOS makes no GitHub calls for it.",
+    ask: "The user hasn't allowed this app to use their GitHub yet. Ask with appos.permissions.request(\"github\").",
+    denied: "GitHub is turned off for this app. The user can reset it in appOS Settings, and the app asks again.",
+    scope: "This app may only read from GitHub: the user allowed it read access, or it declares only \"read\".",
+    reconnect: "GitHub no longer accepts appOS's sign-in for this user. Connect GitHub again in appOS Settings.",
+    "too-large": `GitHub's answer is over ${MAX_ANSWER >> 20} MB.`,
+    unavailable: "GitHub didn't answer. Try again.",
+    "no-caller": "env.appos.github calls GitHub as the person a request comes from, while it runs: there is none here (a schedule, a webhook, the open web).",
+    "not-found": "GitHub is the connection \"github\".",
+    host: "GitHub's token goes only to api.github.com.",
+  },
+  atproto: {
+    "bad-request": "That isn't a request appOS sends to an Atmosphere account.",
+    "not-configured": "Atmosphere accounts connect on appOS's own https pages only.",
+    "not-connected": "Connect your Atmosphere account in appOS Settings first.",
+    "not-declared": "This app doesn't declare appos.connections.atproto in its manifest, so appOS publishes nothing for it.",
+    ask: 'The user hasn\'t allowed this app to publish to their Atmosphere account yet. Ask with appos.permissions.request("atproto").',
+    denied: "The Atmosphere account is turned off for this app. The user can reset it in appOS Settings, and the app asks again.",
+    scope: "appOS only publishes for apps: createRecord, putRecord and deleteRecord, in a collection the app declares and the user allowed.",
+    reconnect: "The Atmosphere account no longer accepts appOS's sign-in. Connect it again in appOS Settings.",
+    "too-large": `The answer is over ${MAX_ANSWER >> 20} MB.`,
+    unavailable: "The Atmosphere account's server didn't answer. Try again.",
+    "no-caller": "env.appos.connections publishes as the person a request comes from, while it runs: there is none here (a schedule, a webhook, the open web).",
+    "not-found": 'The Atmosphere account is the connection "atproto".',
+    host: "The Atmosphere account's requests go only to its own server: connections.list() names it (url).",
+  },
 };
 
 export const customRefusal = (code: RefusalCode, message = CUSTOM_REFUSALS[code]) => new Refusal(code, message);
@@ -158,15 +195,14 @@ function underAddress(url: URL, address: string): boolean {
   return url.pathname.startsWith(base.pathname.slice(0, base.pathname.lastIndexOf("/") + 1));
 }
 
-/** The request as appOS sends it for a custom connection at `address` (its host `host`); else a refusal. */
-export function checkCustomRequest(req: unknown, host: string, address: string): { method: string; url: URL; headers: Headers; body: string | null } {
+/** The request as appOS sends it for a custom connection at `address`; else a refusal. */
+export function checkCustomRequest(req: unknown, address: string): { method: string; url: URL; headers: Headers; body: string | null } {
   const r = req as ConnectionRequest | null;
   if (!r || typeof r !== "object" || typeof r.url !== "string") throw customRefusal("bad-request", "Send { method, url, headers?, body? }.");
   const method = (typeof r.method === "string" ? r.method : "GET").toUpperCase();
   if (!METHODS.has(method)) throw customRefusal("bad-request", `appOS doesn't send ${method} for a connection.`);
   const url = parseCustomUrl(r.url);
   if (!url) throw customRefusal("bad-request", "url is a full https URL on the connection's server.");
-  if (url.hostname !== host) throw customRefusal("host", `This connection's requests go only to ${host}.`);
   if (!underAddress(url, address)) {
     const base = new URL(address);
     throw customRefusal("host", `This connection's requests go only under ${base.origin}${base.pathname.slice(0, base.pathname.lastIndexOf("/") + 1)}.`);
@@ -234,24 +270,16 @@ export interface Tokens {
 }
 
 /** Whether access should be refreshed before a call. */
-export const needsRefresh = (t: Tokens, now = Date.now()) => t.expiresAt !== undefined && t.expiresAt - now < REFRESH_EARLY_MS;
-
-/** Where a provider's web and API are: the real ones, or a test's mock. */
-export interface Bases {
-  api: string;
-  web: string;
-}
+export const needsRefresh = (t: Tokens) => t.expiresAt !== undefined && t.expiresAt - Date.now() < REFRESH_EARLY_MS;
 
 /** appOS's own OAuth client at a provider: its id and secret are Worker secrets. */
 export interface OAuthApp {
   clientId: string;
   clientSecret: string;
-  bases: Bases;
-  fetch?: typeof fetch;
 }
 
 /** What the provider's Worker secrets are read from. */
-type ProviderEnv = Record<string, unknown>;
+export type ProviderEnv = Record<string, unknown>;
 
 /** Who a sign-in is, as the account keeps it for Settings and for each call's check. */
 export interface Who {
@@ -319,101 +347,78 @@ export interface Provider {
   extras?(env: ProviderEnv): Record<string, string>;
 }
 
-/** A service where appOS has its own registered OAuth client and keeps bearer tokens: what clientSession signs in with. */
-export interface ClientSpec {
-  label: string;
-  /** Where its token may go: the hosts of its API. Nothing else ever gets it (withCredential). */
-  hosts: readonly string[];
-  refusals: Record<RefusalCode, string>;
-  /** appOS's OAuth client there, or undefined while this cloud has none. */
-  app(env: ProviderEnv): OAuthApp | undefined;
-  authorizeUrl(app: OAuthApp, redirectUri: string, state: string): string;
-  exchangeCode(app: OAuthApp, code: string, redirectUri: string): Promise<Tokens>;
-  refreshTokens(app: OAuthApp, refresh: string): Promise<Tokens>;
-  /** Ends the person's authorization of appOS's client there. Best effort. */
-  revoke(app: OAuthApp, access: string): Promise<boolean>;
-  /** Who the token signs in as. */
-  whoIs(app: OAuthApp, access: string): Promise<Who>;
-}
-
-export const randomId = (bytes: number) =>
-  btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(bytes))))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-
-/**
- * A person's sign-in at a service appOS has its own OAuth client at (GitHub): the tokens in the "token" row, renewed
- * near their end, one renewal at a time, and joined to a request in withCredential alone.
- */
-export function clientSession(c: ClientSpec, store: SessionStore, env: ProviderEnv): ProviderSession | undefined {
-  const app = c.app(env);
-  if (!app) return undefined;
-  const refuse = (code: RefusalCode) => new Refusal(code, c.refusals[code]);
-  const pending = async () => {
-    const now = Date.now();
-    const all = JSON.parse((await store.get("states")) ?? "{}") as Record<string, { at: number; redirectUri: string }>;
-    return Object.fromEntries(Object.entries(all).filter(([, s]) => now - s.at < CONNECT_TTL_MS));
-  };
-  let refreshing: Promise<Tokens> | undefined;
-  /** A token to call with now, refreshed first when it is near its end. */
-  const access = async () => {
-    const t = JSON.parse((await store.get("token")) ?? "null") as Tokens | null;
-    if (!t) throw refuse("not-connected");
-    if (!needsRefresh(t)) return t.access;
-    if (!t.refresh || (t.refreshExpiresAt !== undefined && t.refreshExpiresAt < Date.now())) throw refuse("reconnect");
-    refreshing ??= c
-      .refreshTokens(app, t.refresh)
-      .then(async (next) => {
-        await store.put("token", JSON.stringify(next));
-        return next;
-      })
-      .finally(() => (refreshing = undefined));
-    return (await refreshing).access;
-  };
-  return {
-    async start(redirectUri) {
-      const state = randomId(24);
-      await store.put("states", JSON.stringify({ ...(await pending()), [state]: { at: Date.now(), redirectUri } }));
-      return c.authorizeUrl(app, redirectUri, state);
-    },
-    async finish(query) {
-      const states = await pending();
-      const s = states[query.get("state") ?? ""];
-      delete states[query.get("state") ?? ""];
-      await store.put("states", JSON.stringify(states));
-      if (!s) throw new Refusal("bad-request", `That ${c.label} sign-in expired or isn't this account's. Connect again.`);
-      const tokens = await c.exchangeCode(app, query.get("code") ?? "", s.redirectUri);
-      const who = await c.whoIs(app, tokens.access);
-      // A sign-in as someone else replaces the last one; its authorization stays at the provider until they revoke it there.
-      await store.put("token", JSON.stringify(tokens));
-      return { login: who.login, id: who.id, ...(who.avatar ? { avatar: who.avatar } : {}) };
-    },
-    async send(req) {
-      const headers = withCredential(req.url, c.hosts, req.headers, await access());
-      let res: Response;
-      try {
-        // The request's own URL, or the same path on a test's mock.
-        res = await fetch(`${app.bases.api}${req.url.pathname}${req.url.search}`, { method: req.method, headers, body: req.body, redirect: "manual" });
-      } catch {
-        throw refuse("unavailable");
-      }
-      // The provider's 401 means the sign-in is gone: the user connects again.
-      if (res.status === 401) {
-        await res.body?.cancel().catch(() => {});
-        throw refuse("reconnect");
-      }
-      return res;
-    },
-    async end() {
-      const t = JSON.parse((await store.get("token").catch(() => undefined)) ?? "null") as Tokens | null;
-      return t ? c.revoke(app, t.access) : false;
-    },
-  };
-}
-
 /** The scopes a call runs with: what the app declares and the person allowed it, both. */
 export function grantedScopes(declared: readonly string[] | undefined, allowed: readonly string[] | undefined): string[] {
   if (!declared?.length || !allowed?.length) return [];
   return declared.filter((s) => allowed.includes(s));
+}
+
+// --- What the account answers the shell (workers/cloud/connections-account.ts summary(); the shell reads it as is)
+
+/** What a user decided for one app at one provider: allowed or not, and the scopes they allowed. */
+export interface ConnectionPolicy {
+  allowed: boolean;
+  scopes: string[];
+}
+
+export interface ProviderSummary {
+  /** appOS can sign people in there: it has its OAuth client, or the provider needs none. */
+  configured: boolean;
+  /** Who the user is connected as; null when not connected. */
+  connected: (Who & { at: number }) | null;
+  /** Per app DID: the user's decision. */
+  apps: Record<string, ConnectionPolicy>;
+  /** GitHub: where to install appOS's GitHub App on an account or organization, for its private repositories. */
+  install?: string;
+}
+
+/** A custom connection as Settings shows it: never its key or tokens. */
+export interface CustomSummary {
+  id: string;
+  label: string;
+  url: string;
+  /** How it signs in: a key the person typed, a sign-in at the server (MCP's OAuth), or nothing. */
+  auth: "none" | "key" | "oauth";
+  /** The app it was added for, and the file whose LiveWorker may use it, if one. */
+  app: string;
+  liveWorker?: string;
+  at: number;
+  /**
+   * One added for a file: who of its members now has called through it from there, by user id (#noteUse). Only its
+   * adder sees this. Someone who left the file is in it no more: their calls count in `former`, and nothing else of them.
+   */
+  uses?: Record<string, ConnectionUse>;
+  /** The calls through it from people who have since left its file, all together. */
+  former?: number;
+}
+
+/** One person's calls through a connection someone added for a file they write to. */
+export interface ConnectionUse {
+  /** Their name in the file when they last called, if they have one. */
+  name?: string;
+  calls: number;
+  /** Their last call (epoch ms). */
+  last: number;
+}
+
+/**
+ * A custom connection someone else added for a file of this person's: the file's owner sees it in Settings and can
+ * take it off the file. The credential is the other person's, in their account.
+ */
+export interface SharedSummary {
+  id: string;
+  label: string;
+  url: string;
+  app: string;
+  liveWorker: string;
+  /** Who added it (a user id). */
+  by: string;
+  at: number;
+}
+
+export interface ConnectionsSummary {
+  providers: Record<string, ProviderSummary>;
+  custom: CustomSummary[];
+  /** Connections other people added for files this person owns. */
+  shared: SharedSummary[];
 }

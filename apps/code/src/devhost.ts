@@ -25,7 +25,7 @@ export interface DevHost {
  * dev host's language model reaches appOS's AI through a port this page serves. `takeRun` gives the next dev host a
  * command to run, once.
  */
-export function devHostCommands(notify: (event: DevHostEvent) => unknown, takeRun: () => string | undefined = () => undefined) {
+export function devHostCommands(notify: (event: DevHostEvent) => unknown, takeRun: () => string | undefined) {
   let frame: HTMLIFrameElement | undefined;
   // The bridge of the dev host now running: a reload (a new hello) or a close stops the one before, and its calls.
   let stopBridge: (() => void) | undefined;
@@ -49,12 +49,14 @@ export function devHostCommands(notify: (event: DevHostEvent) => unknown, takeRu
   const show = () => frame?.parentElement?.removeAttribute("hidden");
   const button = (text: string, title: string, onclick: () => void) => Object.assign(document.createElement("button"), { textContent: text, title, onclick });
   const open = (extension: string) => {
-    if (frame) {
-      show();
-      return frame.contentWindow?.location.reload();
-    }
     const url = new URL("/", location.href);
     url.searchParams.set(PARAM, extension);
+    // A launch while one runs loads it again, on this launch's extension.
+    if (frame) {
+      show();
+      frame.src = url.href;
+      return;
+    }
     const pane = document.createElement("section");
     pane.className = "dev-host";
     // The frame's own prefers-color-scheme is its element's color-scheme, kept as this page's (scheme.ts).
@@ -99,9 +101,6 @@ function forwardConsole() {
   }
 }
 
-/** How long a framed page waits for the Code page around it to answer its hello. */
-const HELLO_MS = 5_000;
-
 /** Whether the frame around this page is of its own origin (a dev host's is: the Code page). */
 function sameOriginParent(): boolean {
   try {
@@ -116,11 +115,9 @@ export async function devHostOf(): Promise<DevHost | undefined> {
   const extension = new URL(location.href).searchParams.get(PARAM);
   if (!extension || window.parent === window || !sameOriginParent()) return undefined;
   return new Promise<DevHost | undefined>((resolve) => {
-    // Only the Code page's own devHostCommands answers; framed by anything else, this is a plain workbench.
-    const timer = setTimeout(() => resolve(undefined), HELLO_MS);
+    // A same-origin parent is the Code page, whose devHostCommands answers.
     window.addEventListener("message", (event: MessageEvent<{ type?: string; run?: string }>) => {
       if (event.source !== window.parent || event.data?.type !== "devhost:bridge") return;
-      clearTimeout(timer);
       forwardConsole();
       resolve({ extension, bridge: event.ports[0], run: event.data.run });
     });

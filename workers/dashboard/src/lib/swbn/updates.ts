@@ -1,15 +1,16 @@
-// OS-level app updates: the formats and the rules, with no DOM or network,
-// so the dashboard, the sandbox worker and the tests share them.
+// OS-level app updates: the formats and the rules, with no DOM, so the
+// dashboard and the sandbox worker share them. fetchPublished reads a feed or
+// bundle straight from its publisher.
 //
 // A signed app names its update manifest in its own web app manifest:
 //   "appos": { "did": "did:web:…", "update": "https://…/updates.json" }
 // The update manifest (as in Chrome's Isolated Web Apps, plus builds):
 //   { "versions": [ { "version": "2.3.1", "build": 42, "src": "https://…/app-2.3.1-42.swbn" } ] }
 // `src` may be relative to the updates.json URL. appOS picks the highest
-// build above the installed one (release.ts; entries without a build, from
-// apps published before builds, order by version). Where a file was fetched
+// build above the installed one (release.ts; an entry without a build is
+// build 0). Where a file was fetched
 // from says nothing about trust: the bundle still has to pass the sandbox's
-// install checks (signature, the DID's keys, key pins, label, a higher build).
+// install checks (signature, the DID's keys, label, a higher build).
 //
 // Channels are just more feeds: appos.channels { "beta": "…/updates-beta.json" }.
 // Promoting a build means listing the same signed entry in another feed.
@@ -19,7 +20,7 @@ import { DEFAULT_CHANNEL } from "./manifest.ts";
 import { compareReleases, parseBuild, releaseError, type Release } from "./release.ts";
 
 export interface UpdateEntry {
-  /** Display version; orders entries only when there is no build. */
+  /** Display version only. */
   version: string;
   /** appos.build of the bundle; what orders entries. */
   build?: number;
@@ -35,16 +36,16 @@ export interface UpdateEntry {
 export class UpdateError extends Error {}
 
 /**
- * Local update feeds for development, such as Riff's feed served on the
- * Mac mini (pnpm feed:serve). Only a dev dashboard (import.meta.env.DEV)
+ * Local update feeds for development. A dev dashboard (import.meta.env.DEV)
  * reads them, in the browser, from VITE_APPOS_DEV_UPDATE_ORIGINS
- * (comma-separated origins); production builds never do. The sandbox reads
- * no feeds (AUI-856).
+ * (comma-separated origins; none when unset), and a sandbox on *.localhost
+ * takes the same list for the bundles and apps it may load from a URL
+ * (workers/sandbox/src/range.ts); production builds never do. The sandbox
+ * reads no feeds.
  */
-export const DEFAULT_DEV_UPDATE_ORIGINS = ["https://mac-mini.taile68139.ts.net:10061", "http://127.0.0.1:10061"];
 
 export function devUpdateOrigins(value: string | undefined): string[] {
-  if (value === undefined) return DEFAULT_DEV_UPDATE_ORIGINS;
+  if (value === undefined) return [];
   const out: string[] = [];
   for (const part of value.split(",")) {
     try {
@@ -58,13 +59,13 @@ export function devUpdateOrigins(value: string | undefined): string[] {
 }
 
 /** Most entries an update manifest may list. */
-export const MAX_ENTRIES = 1000;
-/** Size caps the fetch proxy enforces. */
+const MAX_ENTRIES = 1000;
+/** Size caps fetchPublished enforces. */
 export const MANIFEST_MAX_BYTES = 256 * 1024;
 export const BUNDLE_MAX_BYTES = 32 * 1024 * 1024;
 
 /** The header an update feed's or bundle's host must send for a browser to read it (AUI-856: no proxy). */
-export const UPDATE_CORS_HEADER = "Access-Control-Allow-Origin: *";
+const UPDATE_CORS_HEADER = "Access-Control-Allow-Origin: *";
 
 const PUBLISHED = {
   manifest: { max: MANIFEST_MAX_BYTES, timeout: 10_000, label: "256 KB" },
@@ -74,9 +75,9 @@ const PUBLISHED = {
 /**
  * An update manifest or bundle read straight from its publisher, in the browser: no credentials, no referrer, no
  * cache, no redirects, a size cap and a timeout. The host must send UPDATE_CORS_HEADER. There is no proxy (AUI-856):
- * a proxy any page may use is one anyone may use. Rejects with a message that says what is wrong.
+ * a proxy any page may use is one anyone may use. Resolves with its bytes; rejects with a message that says what is wrong.
  */
-export async function fetchPublished(url: URL, type: "manifest" | "bundle"): Promise<Response> {
+export async function fetchPublished(url: URL, type: "manifest" | "bundle"): Promise<Uint8Array> {
   const limit = PUBLISHED[type];
   let res: Response;
   try {
@@ -99,7 +100,7 @@ export async function fetchPublished(url: URL, type: "manifest" | "bundle"): Pro
       throw new Error(`${url.href} timed out or broke off.`);
     });
     if (!bytes) throw new Error(`${type === "manifest" ? "The update manifest" : "The bundle"} is over ${limit.label}.`);
-    return new Response(bytes as BodyInit, { headers: { "Content-Type": type === "manifest" ? "application/json" : "application/octet-stream" } });
+    return bytes;
   } finally {
     await res.body?.cancel().catch(() => {});
   }
@@ -111,9 +112,8 @@ export async function fetchPublished(url: URL, type: "manifest" | "bundle"): Pro
  * special-use names). Returns the URL, or an error message.
  *
  * `devOrigins` are local origins a dev build also accepts, any scheme and
- * port: a dev dashboard's feeds (devUpdateOrigins), or the local sandbox's
- * bundles at a URL (VITE_APPOS_DEV_REMOTE_ORIGINS). Deployed builds pass
- * none.
+ * port: devUpdateOrigins, for a dev dashboard and a local sandbox. Deployed
+ * builds pass none.
  */
 export function checkUpdateUrl(raw: unknown, devOrigins: readonly string[] = []): URL | string {
   if (typeof raw !== "string" || raw.length === 0) return "no URL";
@@ -138,8 +138,8 @@ export function checkUpdateUrl(raw: unknown, devOrigins: readonly string[] = [])
 
 /**
  * Parses an update manifest fetched from `base`. Skipped: entries whose
- * release is unreadable (a build that is not a positive integer, or, with
- * no build, a version that is not like 1.2.3) and entries whose src is not
+ * release is unreadable (a build that is not a positive integer, or a
+ * version that isn't display text) and entries whose src is not
  * a public https URL. Anything that is not `{ versions: [...] }` throws.
  */
 export function parseUpdateManifest(json: unknown, base: string, devOrigins: readonly string[] = []): UpdateEntry[] {
@@ -175,13 +175,13 @@ export function parseUpdateManifest(json: unknown, base: string, devOrigins: rea
 }
 
 /**
- * The highest entry above `current`, if any, by build (release.ts has the
- * ordering, apps without builds included). Ties keep the first listed.
+ * The highest entry above `current`, if any, by build (release.ts); with no `current`, the highest
+ * entry. Ties keep the first listed.
  */
 export function pickUpdate(entries: UpdateEntry[], current: Release | undefined): UpdateEntry | undefined {
   let best: UpdateEntry | undefined;
   for (const e of entries) {
-    if (compareReleases(e, current ?? {}) <= 0) continue;
+    if (current && compareReleases(e, current) <= 0) continue;
     if (!best || compareReleases(e, best) > 0) best = e;
   }
   return best;

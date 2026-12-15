@@ -4,7 +4,7 @@
 // extension host's worker, on the app's companion origin: the page makes its store calls (src/store-bridge.ts), over
 // the port it gives this extension (src/options/store-port.ts).
 import * as vscode from "vscode";
-import { findMatches, fuzzyMatches, type Position, textOf } from "./search";
+import { findMatches, fuzzyMatches, type Glob, inSearch, type Position, textOf } from "./search";
 import { READY_COMMAND, SCHEME, StoreError } from "../../src/store";
 import { storeOverPort } from "../../src/store-bridge";
 import { terminalsOverPort } from "../../src/terminal";
@@ -16,18 +16,21 @@ const NEW_TERMINAL_COMMAND = "workspaceFs.newLinuxTerminal";
 export function activate(context: vscode.ExtensionContext) {
   const changed = new vscode.EventEmitter<vscode.FileChangeEvent[]>();
   const fire = (type: vscode.FileChangeType, ...uris: vscode.Uri[]) => changed.fire(uris.map((uri) => ({ type, uri })));
+  // The page gives every window this port, the Extension Development Host's too (src/options/store-port.ts).
   const port = context.messagePassingProtocol;
+  if (!port) throw new Error("workspace-fs has no port to the page.");
   // The terminal's Linux changes files on the page (src/terminal-fs.ts), which tells this provider so it can report them.
-  const store = port && storeOverPort(port, (type, path) => fire(type, vscode.Uri.from({ scheme: SCHEME, path })));
-  const terminals = port && terminalsOverPort(port);
+  const store = storeOverPort(port, (type, path) => fire(type, vscode.Uri.from({ scheme: SCHEME, path })));
+  const terminals = terminalsOverPort(port);
   /** Runs a store call, with its errors as the FileSystemErrors the workbench understands. */
-  const run = async <T>(uri: vscode.Uri, fn: (s: NonNullable<typeof store>) => Promise<T>): Promise<T> => {
-    // A workbench started without the page's port (README, "Code") can't reach the workspace.
-    if (!store) throw vscode.FileSystemError.Unavailable(uri);
+  const run = async <T>(uri: vscode.Uri, fn: (s: typeof store) => Promise<T>): Promise<T> => {
     try {
       return await fn(store);
     } catch (error) {
-      throw error instanceof StoreError ? vscode.FileSystemError[error.code](error.path === uri.path ? uri : uri.with({ path: error.path })) : error;
+      if (!(error instanceof StoreError)) throw error;
+      const at = error.path === uri.path ? uri : uri.with({ path: error.path });
+      // A folder not empty has no factory of its own.
+      throw error.code === "NotEmpty" ? new vscode.FileSystemError(`${at.path} is not empty.`) : vscode.FileSystemError[error.code](at);
     }
   };
 
@@ -49,8 +52,8 @@ export function activate(context: vscode.ExtensionContext) {
       const created = await run(uri, (s) => s.call("writeFile", uri.path, content, options));
       fire(created ? vscode.FileChangeType.Created : vscode.FileChangeType.Changed, uri);
     },
-    delete: async (uri) => {
-      await run(uri, (s) => s.call("remove", uri.path));
+    delete: async (uri, options) => {
+      await run(uri, (s) => s.call("remove", uri.path, { recursive: options.recursive }));
       fire(vscode.FileChangeType.Deleted, uri);
     },
     rename: async (from, to, options) => {
@@ -59,14 +62,15 @@ export function activate(context: vscode.ExtensionContext) {
       fire(vscode.FileChangeType.Created, to);
     },
   };
-  // Search goes through every file under each folder searched (Quick Open by path only, never reading files); the
-  // workbench applies the include and exclude globs.
+  // Search goes through every file under each folder searched (Quick Open by path only, never reading files), less
+  // those its include and exclude globs leave out.
   const fileSearch: vscode.FileSearchProvider2 = {
     async provideFileSearchResults(pattern, options, token) {
       const found: vscode.Uri[] = [];
-      for (const { folder } of options.folderOptions) {
+      for (const { folder, includes, excludes } of options.folderOptions) {
         for (const path of await run(folder, (s) => s.call("pathsUnder", folder.path))) {
           if (found.length >= options.maxResults || token.isCancellationRequested) return found;
+          if (!inSearch(path, folder.path, includes, excludes as Glob[])) continue;
           if (fuzzyMatches(pattern, path.slice(folder.path.length + 1))) found.push(folder.with({ path }));
         }
       }
@@ -77,10 +81,11 @@ export function activate(context: vscode.ExtensionContext) {
   const textSearch: vscode.TextSearchProvider2 = {
     async provideTextSearchResults(query, options, progress, token) {
       let count = 0;
-      for (const { folder } of options.folderOptions) {
+      for (const { folder, includes, excludes, encoding } of options.folderOptions) {
         for (const [path, entry] of await run(folder, (s) => s.call("filesUnder", folder.path))) {
           if (token.isCancellationRequested) return {};
-          const text = options.maxFileSize && entry.size > options.maxFileSize ? undefined : textOf(entry.data);
+          if (!inSearch(path, folder.path, includes, excludes as Glob[])) continue;
+          const text = options.maxFileSize && entry.size > options.maxFileSize ? undefined : textOf(entry.data, encoding);
           if (text === undefined) continue;
           const uri = folder.with({ path });
           for (const m of findMatches(text, query)) {
@@ -94,7 +99,7 @@ export function activate(context: vscode.ExtensionContext) {
   };
 
   // Linux (src/terminal.ts): each terminal relays its keys, output, size and close to a shell on the page.
-  const linux = (open: NonNullable<typeof terminals>["open"]): vscode.ExtensionTerminalOptions => {
+  const linux = (open: typeof terminals["open"]): vscode.ExtensionTerminalOptions => {
     const output = new vscode.EventEmitter<string>();
     const exit = new vscode.EventEmitter<number | void>();
     let shell: ReturnType<typeof open> | undefined;
@@ -115,12 +120,12 @@ export function activate(context: vscode.ExtensionContext) {
 
   context.subscriptions.push(
     changed,
-    { dispose: () => store?.dispose() },
-    { dispose: () => terminals?.dispose() },
-    vscode.window.registerTerminalProfileProvider(TERMINAL_PROFILE, { provideTerminalProfile: () => terminals && new vscode.TerminalProfile(linux(terminals.open)) }),
+    store,
+    terminals,
+    vscode.window.registerTerminalProfileProvider(TERMINAL_PROFILE, { provideTerminalProfile: () => new vscode.TerminalProfile(linux(terminals.open)) }),
     // With no process host on the web the workbench never opens the default profile itself: its Ctrl+` only shows the
     // panel, and New Terminal asks which profile. This command (package.json binds those keys to it) opens Linux.
-    vscode.commands.registerCommand(NEW_TERMINAL_COMMAND, () => terminals && vscode.window.createTerminal(linux(terminals.open)).show()),
+    vscode.commands.registerCommand(NEW_TERMINAL_COMMAND, () => vscode.window.createTerminal(linux(terminals.open)).show()),
     vscode.workspace.registerFileSystemProvider(SCHEME, provider, { isCaseSensitive: true }),
     vscode.workspace.registerFileSearchProvider2(SCHEME, fileSearch),
     vscode.workspace.registerTextSearchProvider2(SCHEME, textSearch),

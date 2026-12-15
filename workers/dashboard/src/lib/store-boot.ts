@@ -2,11 +2,12 @@
 // lookup (never the worker: this frame may still be dropped). It receives neither app bytes nor a connection to the shell until launch() takes it.
 import type { InstalledApp } from "./apps";
 import { writeFragment } from "./fragment";
+import { BOOT_PATH } from "../../../sandbox/src/config";
 import { getSalt, runsOn } from "./origins";
 import { frameAllowFor } from "./permissions";
 import { sandboxOrigin } from "./sandbox";
 import { createSandboxFrame, type SandboxFrame, type SandboxFrameOptions } from "./sandbox-frame";
-import { copyKey, labelInKeyed } from "./swbn/identity";
+import { chainOf, copyKey, labelInChain } from "./swbn/identity";
 
 export interface StoreBoot {
   iframe: HTMLIFrameElement;
@@ -33,7 +34,7 @@ export function startStoreBoot(did: string): () => void {
   }
   void (async () => {
     const key = await copyKey(await getSalt(), did);
-    const label = await labelInKeyed(did, location.origin, key);
+    const label = await labelInChain(did, await chainOf(location.origin, key));
     if (waiting.get(did) !== item) return;
     const origin = sandboxOrigin(label);
     if (new URL(origin).hostname.split(".")[0] !== label) return cancel();
@@ -62,7 +63,7 @@ export function startStoreBoot(did: string): () => void {
       },
     };
     frame.setOrigin(origin);
-    frame.openBoot(`${origin}/__appos/boot.html${writeFragment({ k: key })}`, { allow: frameAllowFor(undefined, {}) });
+    frame.openBoot(`${origin}${BOOT_PATH}${writeFragment({ k: key })}`, { allow: frameAllowFor(undefined, {}) });
     document.body.append(iframe);
   })().catch(cancel);
   return cancel;

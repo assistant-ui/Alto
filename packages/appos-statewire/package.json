@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     "./server": "./src/server.ts",
-    "./client": "./src/client.ts"
+    "./client": "./src/client.ts",
+    "./slug": "./src/slug.ts"
   },
   "dependencies": {
     "@assistant-ui/appos": "workspace:*"

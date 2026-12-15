@@ -3,7 +3,7 @@
 // camera (pan and zoom around the pointer), which frames are on screen, and
 // the pins. Ported from nomOS's first Lightbox (life-hub docs/specs/lightbox.md).
 
-export type Device = "desktop" | "phone";
+type Device = "desktop" | "phone";
 export type Scheme = "light" | "dark";
 
 /** A device's frame, in CSS pixels: a 1440×900 Mac window and a 390×844 iPhone. */
@@ -15,7 +15,7 @@ const ALL_DEVICES: Device[] = ["desktop", "phone"];
 const ALL_SCHEMES: Scheme[] = ["light", "dark"];
 
 /** One scene: a page of the source (relative to it) in one state. */
-export interface Scene {
+interface Scene {
   id: string;
   surface: string;
   title: string;
@@ -72,7 +72,7 @@ export function frameSrc(source: string, scene: Scene, device: Device, scheme: S
 }
 
 /** A frame: a scene on one device in one scheme. */
-export interface Frame {
+interface Frame {
   id: string;
   scene: Scene;
   device: Device;
@@ -84,7 +84,7 @@ export interface Frame {
 export const frameId = (scene: string, device: Device, scheme: Scheme) => `${scene}@${device}-${scheme}`;
 
 /** Each scene on each of its devices, in the schemes asked for that it has; a scene with none of them keeps its own. */
-export function framesFor(scenes: Scene[], schemes: Scheme[]): Frame[] {
+function framesFor(scenes: Scene[], schemes: Scheme[]): Frame[] {
   const of = (scene: Scene, want: Scheme[]) =>
     want
       .filter((s) => !scene.schemes || scene.schemes.includes(s))
@@ -95,7 +95,7 @@ export function framesFor(scenes: Scene[], schemes: Scheme[]): Frame[] {
   });
 }
 
-export interface Rect {
+interface Rect {
   x: number;
   y: number;
   width: number;
@@ -158,10 +158,10 @@ export interface Camera {
   y: number;
   zoom: number;
 }
-export const ZOOM = { min: 0.02, max: 4 };
+const ZOOM = { min: 0.02, max: 4 };
 const clampZoom = (z: number) => Math.min(ZOOM.max, Math.max(ZOOM.min, z));
 
-export const toCanvas = (c: Camera, sx: number, sy: number) => ({ x: c.x + sx / c.zoom, y: c.y + sy / c.zoom });
+const toCanvas = (c: Camera, sx: number, sy: number) => ({ x: c.x + sx / c.zoom, y: c.y + sy / c.zoom });
 
 /** Zooms by `factor`, keeping the canvas point under (sx, sy) where it is. */
 export function zoomAt(c: Camera, sx: number, sy: number, factor: number): Camera {
@@ -275,9 +275,10 @@ export function pinsByScene(scenes: Scene[], pins: PinState[]): { scene: Scene; 
 /** A new pin's id: the source dedupes on it, so a retry is harmless. */
 export const newPinId = () => `lbx_${Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("")}`;
 
-/** A point on a frame's box on screen, in the frame's own pixels. */
+/** A point on a frame's box on screen, in the frame's own pixels: the pixel it falls in, so always one of the page's. */
 export function framePoint(box: { left: number; top: number; width: number; height: number }, frame: { width: number; height: number }, clientX: number, clientY: number) {
-  return { x: Math.round(((clientX - box.left) / box.width) * frame.width), y: Math.round(((clientY - box.top) / box.height) * frame.height) };
+  const pixel = (at: number, size: number) => Math.min(size - 1, Math.max(0, Math.floor(at * size)));
+  return { x: pixel((clientX - box.left) / box.width, frame.width), y: pixel((clientY - box.top) / box.height, frame.height) };
 }
 
 /** A source URL as typed: http(s) only, ending in "/" (a lightbox.json URL means its folder). */

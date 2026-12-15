@@ -21,6 +21,11 @@ export interface BlobObjects {
   put(name: string, bytes: Uint8Array): Promise<void>;
   get(name: string): Promise<Uint8Array | null>;
   delete(names: string[]): Promise<void>;
+  /**
+   * Optional: moves bytes kept in an older layout, given every blob the index holds. Blobs runs it before its first
+   * use of the store, and again on the next use if it threw.
+   */
+  migrate?(blobs: { key: string; parts: number; size: number }[]): Promise<void>;
 }
 
 export const BLOB_LIMITS = {
@@ -135,6 +140,17 @@ export class Blobs {
     return run;
   }
 
+  /** The store's migrate, once it has run without throwing. */
+  #migrated?: Promise<void>;
+  #ready(): Promise<void> {
+    if (!this.#objects.migrate) return Promise.resolve();
+    this.#migrated ??= this.#objects.migrate(this.#exec(`SELECT key, parts, size FROM blobs`) as { key: string; parts: number; size: number }[]).catch((e) => {
+      this.#migrated = undefined;
+      throw e;
+    });
+    return this.#migrated;
+  }
+
   #row(key: string): BlobInfo | null {
     const r = this.#exec(`SELECT key, size, type, parts, at FROM blobs WHERE key = ?`, key)[0];
     return r ? { key: r.key as string, size: r.size as number, type: r.type as string, parts: r.parts as number, at: r.at as number } : null;
@@ -144,14 +160,18 @@ export class Blobs {
    * Writes a blob's first part, or with `append` its next one. Without `append` an existing blob of that key is
    * replaced. Each part is at most 1 MB; the parts of one blob at most 1 GB.
    */
-  async put(key: unknown, bytes: Uint8Array, options: { type?: unknown; append?: unknown } = {}): Promise<BlobInfo> {
+  async put(key: unknown, data: unknown, options: { type?: unknown; append?: unknown } = {}): Promise<BlobInfo> {
     if (typeof key !== "string" || !BLOB_KEY.test(key)) throw new BlobError("bad-key", "A blob's key is 1 to 128 letters, digits, dots, dashes or underscores.");
+    // Checked here, as the app's isolate sent it, before anything is copied or made of it: the app's own check runs
+    // with globals it can replace.
+    const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : data;
     if (!(bytes instanceof Uint8Array)) throw new BlobError("bad-part", "blobs.put(key, bytes): bytes is a Uint8Array or an ArrayBuffer.");
     if (bytes.byteLength > BLOB_LIMITS.partBytes) throw new BlobError("too-big", "One put is at most 1 MB; append the rest in further parts.");
     return this.#serial(key, () => this.#put(key, bytes, options));
   }
 
   async #put(key: string, bytes: Uint8Array, options: { type?: unknown; append?: unknown }): Promise<BlobInfo> {
+    await this.#ready();
     const existing = this.#row(key);
     const append = options.append === true;
     if (append && !existing) throw new BlobError("no-blob", "Nothing to append to: write the first part without append.");
@@ -185,6 +205,7 @@ export class Blobs {
     if (typeof key !== "string" || typeof n !== "number" || !Number.isInteger(n) || n < 0) return null;
     const info = this.#row(key);
     if (!info || n >= info.parts) return null;
+    await this.#ready();
     return this.#objects.get(`${key}/${n}`);
   }
 
@@ -194,6 +215,7 @@ export class Blobs {
   }
 
   async #delete(key: string): Promise<boolean> {
+    await this.#ready();
     const info = this.#row(key);
     if (!info) return false;
     this.#exec(`DELETE FROM blobs WHERE key = ?`, key);
@@ -218,8 +240,28 @@ export class Blobs {
     return rows.map((r) => ({ key: r.key as string, size: r.size as number, type: r.type as string, parts: r.parts as number, at: r.at as number }));
   }
 
+  /**
+   * A fork's copy (AppRunner platformForkBlobs): one part's bytes as they are in the file forked from, then the blob's
+   * row once every part is there. The host's own calls, never the app's: nothing is checked against the room, which
+   * the fork has from that file too.
+   */
+  async adoptPart(key: string, part: number, bytes: Uint8Array): Promise<void> {
+    await this.#ready();
+    await this.#objects.put(`${key}/${part}`, bytes);
+  }
+  adopt(info: BlobInfo): void {
+    if (this.#row(info.key)) return;
+    this.#exec(`INSERT INTO blobs (key, size, type, parts, at) VALUES (?, ?, ?, ?, ?)`, info.key, info.size, info.type, info.parts, info.at);
+    this.#addToTotals(info.size, 1);
+  }
+  /** Drops parts written for a blob that never got its row (its original went while it was copied). */
+  async dropParts(key: string, parts: number): Promise<void> {
+    if (!this.#row(key) && parts > 0) await this.#objects.delete(Array.from({ length: parts }, (_, i) => `${key}/${i}`));
+  }
+
   /** Deletes every blob and its room (the LiveWorker was deleted for good). */
   async clear(): Promise<void> {
+    await this.#ready();
     const all = this.#exec(`SELECT key, parts FROM blobs`) as { key: string; parts: number }[];
     this.#exec(`DELETE FROM blobs`);
     this.#exec(`UPDATE blob_totals SET bytes = 0, count = 0`);

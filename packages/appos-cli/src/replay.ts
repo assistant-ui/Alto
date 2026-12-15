@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/replay.ts at 67686c274f99a336fc61e2ccf7203eded88e58e4: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/replay.ts at 69acaad0e8585a29173394fb6de4ea4663cbdc20: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * Restarts and catch-up (appOS docs/appos-cli.md, "Restarts and catch-up"; the appOS CLI only, edition.ts). A restart is a session's stream starting again
  * after it stopped (a resumed session, the CLI or Claude Code crashing, the machine sleeping), and every restart
@@ -20,11 +20,11 @@ import { join } from "node:path";
 import { configDir, readJson, writeJson } from "./config.ts";
 
 export const REPLAY_MS = 30_000;
-export const REPLAY_MAX = 10;
+const REPLAY_MAX = 10;
 export const ALIVE_MS = 10_000;
 export const MISSED_MAX = 20;
-export const RECAP_MAX = 2000;
-export const RECAPS_KEPT_MS = 7 * 24 * 3600_000;
+const RECAP_MAX = 2000;
+const RECAPS_KEPT_MS = 7 * 24 * 3600_000;
 /** Logs of sessions long gone go too. */
 const LOGS_KEPT_MS = 7 * 24 * 3600_000;
 
@@ -45,7 +45,7 @@ export function span(ms: number): string {
   return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
 }
 
-export type Restart = {
+type Restart = {
   /** When the old stream stopped: its last sign of life. */
   stoppedAt: number;
   /** The block to print first: its opening line, then each line marked. Empty when it printed nothing in its last REPLAY_MS. */
@@ -102,22 +102,22 @@ const pruneIn = (dir: string, keptMs: number, now: number) => {
 const pruneLogs = (now: number) => pruneIn(logDir(), LOGS_KEPT_MS, now);
 
 /** Where recaps go: `~/.cache/appos/recaps` (XDG_CACHE_HOME moves it). */
-export const recapDir = (env: NodeJS.ProcessEnv = process.env) => join(env.XDG_CACHE_HOME || join(homedir(), ".cache"), "appos", "recaps");
+const recapDir = (env: NodeJS.ProcessEnv = process.env) => join(env.XDG_CACHE_HOME || join(homedir(), ".cache"), "appos", "recaps");
 
 /** A recap's one line, in place of the events it holds. */
 export const recapLine = (downMs: number, count: number, path: string) =>
   `Your stream was down ${span(downMs)} and ${count} events came in. What you missed: ${path}. Read it, then run "appos inbox" to check you're caught up.`;
 
 /**
- * Writes the recap: how long the stream was down, what still waits, then each missed event's stream line by board,
- * oldest first, at most RECAP_MAX in all (past that, a count per board). Its path.
+ * Writes the recap of one board's lane: how long the stream was down, what still waits, then each missed event's
+ * stream line, oldest first, at most RECAP_MAX (past that, a count). Its path.
  */
-export function writeRecap(session: string, recap: { downMs: number; waiting: string[]; missed: { board: string; line: string }[] }, now = Date.now()): string {
+export function writeRecap(session: string, recap: { downMs: number; waiting: string[]; board: string; missed: string[] }, now = Date.now()): string {
   const dir = recapDir();
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   pruneIn(dir, RECAPS_KEPT_MS, now);
-  const path = join(dir, `${safe(session)}-${new Date(now).toISOString().replace(/[:.]/g, "-")}.md`);
-  const boards = [...new Set(recap.missed.map((m) => m.board))];
+  // The board in the name: each board's lane writes its own recap, and two can in the same millisecond.
+  const path = join(dir, `${safe(session)}-${safe(recap.board)}-${new Date(now).toISOString().replace(/[:.]/g, "-")}.md`);
   const shown = recap.missed.slice(0, RECAP_MAX);
   const out = [
     `# What you missed`,
@@ -128,11 +128,7 @@ export function writeRecap(session: string, recap: { downMs: number; waiting: st
     "",
     ...(recap.waiting.length ? recap.waiting : ["Nothing (appos inbox says what waits now)."]),
     "",
-    ...boards.flatMap((board) => {
-      const lines = shown.filter((m) => m.board === board).map((m) => m.line);
-      const all = recap.missed.filter((m) => m.board === board).length;
-      return [`## ${board}, oldest first`, "", ...lines, ...(all > lines.length ? [`… and ${all - lines.length} more on ${board}.`] : []), ""];
-    }),
+    ...(recap.missed.length ? [`## ${recap.board}, oldest first`, "", ...shown, ...(recap.missed.length > shown.length ? [`… and ${recap.missed.length - shown.length} more on ${recap.board}.`] : []), ""] : []),
   ];
   writeFileSync(path, `${out.join("\n")}\n`, { mode: 0o600 });
   return path;

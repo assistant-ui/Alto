@@ -1,16 +1,4 @@
 /* A file-based app's start page (StartPane.tsx). */
-.start-pane {
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-.start {
-  width: 100%;
-  max-width: 640px;
-  margin: 0 auto;
-  padding: 32px 16px calc(32px + var(--safe-bottom));
-}
-
 .start-head {
   --icon: 48px;
   display: flex;

@@ -11,13 +11,14 @@ pnpm sandbox    # the app sandbox on :10032, <key>.localhost:10032 per app
 Make an app with `pnpm app:new <name>`, run it with `pnpm app dev <name>`, ship it with `pnpm app publish <name>`.
 
 ```
-apps/       the App Store's apps (and the Desktop prototype)
+apps/       the App Store's apps
 packages/   the libraries: appos-client (@assistant-ui/appos), appos-host (@assistant-ui/appos-host), appos-cli,
-            appos-statewire, appos-ui, atif, atif-ui and host-kit (the Node host kit nomOS vendors)
+            appos-land (pnpm land, the Board's too), appos-statewire, appos-ui, atif, atif-ui and host-kit (the Node
+            host kit nomOS vendors)
 workers/    the Cloudflare Workers: dashboard (appos, the page and its API), cloud (appos-cloud),
             sandbox (appos-sandbox, the apps' origins) and app-os (a redirect to appos)
 scripts/    the repo's tooling: the appos signing CLI, app tooling, deploys
 ```
 
-Each app and package says more in its own README or GUIDE.md. Example apps and the docs for app authors are
-assistant-ui/appos-examples (https://appos-examples.assistant-ui.workers.dev).
+Most apps and packages say more in their own README; the rest in the comments at the top of their code. Example apps and the docs for app authors are
+apps/examples, the gallery at https://appos-examples.assistant-ui.workers.dev.

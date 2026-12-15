@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/protocol.ts at 67686c274f99a336fc61e2ccf7203eded88e58e4: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/protocol.ts at 69acaad0e8585a29173394fb6de4ea4663cbdc20: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * The parts of the `board` protocol this client reads and writes (the target schema: tasks, steps, agents, events,
  * commands, refusals). Only target-schema shapes: nothing here reads the older card shape.
@@ -12,8 +12,6 @@ export const BOARD_PROTOCOL = { name: "board", version: "2026-11-22" } as const;
  */
 export const CLI_CONTRACT = 1;
 
-export const PREFIX_PATTERN = /^[A-Z][A-Z0-9]{1,9}$/;
-export const RESERVED_PREFIXES = ["OB", "EV", "DL", "ER"];
 export const TASK_KEY_PATTERN = /^[A-Z][A-Z0-9]{1,9}-\d+$/;
 /** Task keys in running text, for any prefix. */
 export const TASK_KEYS_IN_TEXT = /\b[A-Z][A-Z0-9]{1,9}-\d+\b/g;
@@ -109,7 +107,7 @@ export type DocumentResponse = BoardDocument & { viewer: { member: MemberId; rol
 export type LogEntry = { seq: number; at: Time; by: By; type: string; step?: string; via?: string; data: Record<string, unknown> };
 export type MessageForward = { by: MemberId; agent: AgentId; at: Time; text?: string };
 /** `sig`: its author's device signature (signing.ts), as the board handed it over: nothing until trust.ts checks it. */
-export type Message = { id: string; task: string; by: By; at: Time; kind: string; text: string; replyTo?: string; dictated?: true; attachments?: { id: string; name: string; type: string; size: number }[]; forwarded?: MessageForward[]; placed?: { at: Time; agent?: string }; step?: { id: string; title: string }; mode?: MessageMode; redacted?: Time; edited?: Time; sig?: unknown };
+export type Message = { id: string; task: string; by: By; at: Time; kind: string; text: string; replyTo?: string; dictated?: true; attachments?: { id: string; name: string; type: string; size: number }[]; forwarded?: MessageForward[]; placed?: { at: Time; agent?: string }; step?: { id: string; title: string }; mode?: MessageMode; redacted?: Time; edited?: Time; deleted?: Time; sig?: unknown };
 /** A member's device as a board lists it (`GET devices`): what its page registered. Never trusted as it is (trust.ts). */
 export type BoardDevice = { id: string; key: string; name: string; at: Time; pairedAt?: Time };
 /** How a message's author asked to be answered, picked next to Send (absent: Auto, the agent decides). */
@@ -127,7 +125,7 @@ export type Refusal = { code: string; status: number; message: string; data?: Re
 export type CommandResult<T = unknown> = { value: T; undoToken?: string };
 
 /** An agent with no heartbeat for this long shows as offline. */
-export const OFFLINE_MS = 150_000;
+const OFFLINE_MS = 150_000;
 /** After this long without a heartbeat the board gives the agent up and its tasks need a decision. */
 export const DANGLING_MS = 15 * 60_000;
 

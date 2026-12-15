@@ -3,4 +3,4 @@
 // signed and published with `pnpm app publish files` (scripts/app-publish.mjs).
 import { staticApp } from "../static-app.vite.ts";
 
-export default staticApp(import.meta.dirname, "files", 10067);
+export default staticApp(import.meta.dirname, 10067);

@@ -8,7 +8,7 @@
 // signed out.
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 
-export const RENEWAL_KEEP_MS = 60 * 60 * 1000;
+const RENEWAL_KEEP_MS = 60 * 60 * 1000;
 /** Rows past this many are dropped oldest first (a row is ~200 bytes; a browser renews every ~10 minutes at most). */
 const MAX_ROWS = 200_000;
 

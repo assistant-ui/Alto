@@ -2,15 +2,13 @@
   "name": "atif",
   "private": true,
   "version": "0.0.1",
-  "description": "Converters from coding agents' own trace files (Claude Code, Antigravity CLI) to ATIF v2.0 (Harbor's Agent Trajectory Interchange Format, RFC 0004 draft), typed with atif-ui's ATIF types. Tracelake and Bakeoff read with it; any app may.",
+  "description": "Converters from coding agents' own trace files (Claude Code, Antigravity CLI) and TraceHub's uploads to ATIF v2.0 (Harbor's Agent Trajectory Interchange Format, RFC 0004 draft), typed with atif-ui's ATIF types. Tracelake, Bakeoff and TraceHub read with it; any app may.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts",
-    "./atif": "./src/atif.ts",
-    "./claude-code": "./src/claude-code.ts",
-    "./antigravity": "./src/antigravity.ts"
+    ".": "./src/index.ts"
   },
   "dependencies": {
+    "appos-ui": "workspace:*",
     "atif-ui": "workspace:*"
   }
 }

@@ -23,16 +23,15 @@ const buttonVariants = cva(
       },
       size: {
         default:
-          "h-8 gap-1.5 px-2.5 pointer-coarse:h-control has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
-        xs: "h-6 pointer-coarse:h-control gap-1 rounded-control px-2 text-xs in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
-        sm: "h-control gap-1 rounded-control px-2.5 text-meta in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
-        lg: "h-9 gap-1.5 px-2.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
+          "h-8 gap-1.5 px-2.5 pointer-coarse:h-control",
+        xs: "h-6 pointer-coarse:h-control gap-1 rounded-control px-2 text-xs [&_svg:not([class*='size-'])]:size-3",
+        sm: "h-control gap-1 rounded-control px-2.5 text-meta [&_svg:not([class*='size-'])]:size-3.5",
+        lg: "h-9 gap-1.5 px-2.5",
         icon: "size-8 pointer-coarse:size-control",
         "icon-xs":
-          "size-6 rounded-control in-data-[slot=button-group]:rounded-lg pointer-coarse:size-control [&_svg:not([class*='size-'])]:size-3",
+          "size-6 rounded-control pointer-coarse:size-control [&_svg:not([class*='size-'])]:size-3",
         "icon-sm":
-          "size-control rounded-control in-data-[slot=button-group]:rounded-lg",
-        "icon-lg": "size-9",
+          "size-control rounded-control",
       },
     },
     defaultVariants: {
@@ -65,4 +64,4 @@ function Button({
   )
 }
 
-export { Button, buttonVariants }
+export { Button }

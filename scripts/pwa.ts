@@ -21,23 +21,22 @@ function walk(dir: string): string[] {
 }
 
 /** The service worker's source for a build: its precache list and version. */
-export function serviceWorker(bundle: OutputBundle, publicDir: string): string {
+function serviceWorker(bundle: OutputBundle, publicDir: string): string {
   // workers/dashboard/public/apps/ holds the published apps' DID documents and icons and the
   // catalog: served, never precached, and no reason for a shell update.
   const publicFiles = walk(publicDir)
     .map((f) => relative(publicDir, f).split(sep).join("/"))
     .filter((f) => !f.startsWith("apps/"));
   const built = Object.keys(bundle).filter((f) => f !== "index.html" && !f.endsWith(".map"));
-  // Vite links the entry, its CSS and static module preloads from index.html.
-  // Keep lazy chunks out of the first install, regardless of their generated names.
+  // Install what index.html links first. Other chunks, icons, fonts and canvas textures wait for the page to go quiet.
   const index = bundle["index.html"]?.source;
   if (!index) throw new Error("Missing dashboard index.html");
   const html = typeof index === "string" ? index : new TextDecoder().decode(index);
-  const precache = ["/", ...publicFiles.map((f) => "/" + f).sort()];
+  const precache = ["/"];
   const lazy: string[] = [];
-  for (const f of built.sort()) {
+  for (const f of [...publicFiles, ...built].sort()) {
     const path = "/" + f;
-    (path.startsWith("/assets/") && !html.includes(path) ? lazy : precache).push(path);
+    (html.includes(path) ? precache : lazy).push(path);
   }
   // Changes whenever anything precached does: the hashed names, index.html
   // (its asset links), the public files' contents and the worker itself.

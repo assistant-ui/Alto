@@ -1,10 +1,12 @@
 // An open file's URL in the shell: /apps/<file id>, then the page its app is on, so the address bar shows that page
 // (Bakeoff's run 3: /apps/<id>/runs/3) and a copied link, a reload or back and forward land on it. The app's root is the file's own URL, /apps/<id>, which also means "the file, on whatever page it
-// shows". The query is the app's, except `side`, the shell's own (src/lib/windows.ts). Pure.
+// shows". A cloud file shows its own address instead (src/lib/file-addresses.ts). The query is the app's, except `side`,
+// the shell's own (src/lib/windows.ts).
 //
 // The path comes from the app's page (appos:location) or from a URL anyone can write, so both ways it goes through the
 // sandbox's one check (workers/sandbox/src/app-path.ts), and appOS's own launch fragments stay out of the address bar.
 import { appPath } from "../../../sandbox/src/app-path";
+import { fileAddress, tabAt } from "./file-addresses";
 
 const BASE = "https://app.invalid";
 
@@ -33,7 +35,10 @@ export function withParam(search: string, name: string, value: string | undefine
 /** The shell's URL for file `id` on the app's page `path` (a cleaned one), with the shell's `side` param if open. */
 export function appUrl(id: string, path: string, side?: string): string {
   const url = new URL(path, BASE);
-  return `/apps/${id}${url.pathname === "/" ? "" : url.pathname}${withParam(url.search, "side", side)}${url.hash}`;
+  // A cloud file: its own address, the page after "/-" (src/lib/file-addresses.ts).
+  const address = fileAddress(id);
+  const base = address ? `${address}${url.pathname === "/" ? "" : "/-"}` : `/apps/${id}`;
+  return `${base}${url.pathname === "/" ? "" : url.pathname}${withParam(url.search, "side", side)}${url.hash}`;
 }
 
 /**
@@ -41,9 +46,9 @@ export function appUrl(id: string, path: string, side?: string): string {
  * not an open file's URL, or a path that doesn't pass cleanAppPath.
  */
 export function appPathIn(pathname: string, search: string, hash: string): string | undefined {
-  const m = /^\/apps\/[^/]+(\/.*)?$/.exec(pathname);
-  if (!m) return undefined;
+  const at = tabAt(pathname);
+  if (!at) return undefined;
   const rest = withParam(search, "side", undefined);
-  if (!m[1] && !rest && !hash) return undefined;
-  return cleanAppPath(`${m[1] ?? "/"}${rest}${hash}`);
+  if (!at.page && !rest && !hash) return undefined;
+  return cleanAppPath(`${at.page ?? "/"}${rest}${hash}`);
 }

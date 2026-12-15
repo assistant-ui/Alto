@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { getLayoutMode } from "../canvas/layoutMode";
-import { isBuiltinId } from "../terminal/bridge";
+import { isBuiltinId } from "./tab-ids";
 import { markOpenStart } from "./sandbox";
 import { isAwake } from "./tabs";
 
@@ -10,7 +9,7 @@ import { isAwake } from "./tabs";
 // slow cold open is never a dead click; an error goes on at once, to say so. A press on what opens a file (pointerdown)
 // starts its frame early, and the click's open takes that same frame; a press no open follows drops it after DROP_MS,
 // or at once when the browser cancels it (a touch that scrolls). The frame is the open's, run by the same AppPane and
-// launch(): what a preload starts is what an open would, checks and all. Tabs layout only: the canvas opens at once.
+// launch(): what a preload starts is what an open would, checks and all.
 
 /** How long an open waits for its app to paint before its tab shows with the loading state. */
 const SLOW_MS = 1000;
@@ -44,9 +43,9 @@ export function useOpenings(): string[] {
   return useSyncExternalStore(subscribe, () => ids, () => ids);
 }
 
-/** Whether opening `id` waits for its app: an app's file whose frame isn't awake yet, in the tabs layout. */
+/** Whether opening `id` waits for its app: an app's file whose frame isn't awake yet. */
 function waits(id: string): boolean {
-  return getLayoutMode() === "tabs" && !isBuiltinId(id) && !isAwake(id);
+  return !isBuiltinId(id) && !isAwake(id);
 }
 
 function drop(id: string) {
@@ -73,7 +72,7 @@ export function cancelPreload(id: string) {
 
 /**
  * Opens file `id`: `go` (the navigation to its tab) runs once its app is ready, or SLOW_MS from now. A file that
- * doesn't wait (its frame is already awake, a built-in, the canvas) goes at once. One open at a time: an earlier one
+ * doesn't wait (its frame is already awake, a built-in) goes at once. One open at a time: an earlier one
  * still waiting is dropped.
  */
 export function openWhenReady(id: string, go: () => void) {
@@ -124,8 +123,8 @@ export function opened(id: string) {
   changed();
 }
 
-/** The person went elsewhere while `id` waited: it doesn't open. */
-function abandon(id: string) {
+/** The person went elsewhere while `id` waited (or closed its tab): it doesn't open. */
+export function abandon(id: string) {
   const o = openings.get(id);
   if (!o) return;
   o.go = undefined;

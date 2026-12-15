@@ -12,7 +12,14 @@ export const RELAY_LIMITS = {
   perMinute: 120,
   /** The longest a pull waits for a delivery. */
   waitS: 25,
+  /** A relay nobody pulled for this long is gone: its URL answers 404. */
+  idleMs: 30 * 86400_000,
+  /** The relays one account has at once; past it POST /cli/relay answers 429. */
+  perAccount: 100,
 } as const;
+
+/** The relay a pull went to expired (nobody pulled it for RELAY_LIMITS.idleMs): register a new one. */
+export class RelayExpired extends Error {}
 
 export interface RelayDelivery {
   seq: number;
@@ -38,6 +45,7 @@ export function relayClient(options: { cloud: string; token: () => Promise<strin
   };
   const once = async (relay: { pull: string }, onDelivery: (d: RelayDelivery) => Promise<unknown>, waitS: number = RELAY_LIMITS.waitS, signal?: AbortSignal): Promise<number> => {
     const res = await call(`${relay.pull}?wait=${waitS}`, { signal });
+    if (res.status === 410) throw new RelayExpired("The relay expired: nobody pulled it for 30 days.");
     if (!res.ok) throw new Error(`The relay answered ${res.status}.`);
     const { deliveries } = (await res.json()) as { deliveries: { seq: number; at: number; headers: [string, string][]; body: string }[] };
     let handled = 0;
@@ -57,24 +65,59 @@ export function relayClient(options: { cloud: string; token: () => Promise<strin
     }
     return handled;
   };
+  const register = async (): Promise<{ id: string; url: string; pull: string }> => {
+    const res = await call(`${cloud}/api/cloud/cli/relay`, { method: "POST" });
+    if (!res.ok) throw new Error(`The cloud refused a relay (${res.status}).`);
+    return (await res.json()) as { id: string; url: string; pull: string };
+  };
+  const remove = async (relay: { id: string }): Promise<void> => {
+    await call(`${cloud}/api/cloud/cli/relay/${relay.id}`, { method: "DELETE" });
+  };
   return {
     /** A new relay. `url` is public; `pull` and `id` are the host's own. */
-    async register(): Promise<{ id: string; url: string; pull: string }> {
-      const res = await call(`${cloud}/api/cloud/cli/relay`, { method: "POST" });
-      if (!res.ok) throw new Error(`The cloud refused a relay (${res.status}).`);
-      return (await res.json()) as { id: string; url: string; pull: string };
-    },
+    register,
     /** One round: waits for deliveries, hands each over in order, acknowledges what was handled. Returns how many. */
     once,
-    /** Pulls until `signal` aborts (the pull in flight and a backoff end with it), backing off after an error. */
-    async run(relay: { pull: string }, onDelivery: (d: RelayDelivery) => Promise<unknown>, signal?: AbortSignal): Promise<void> {
+    /**
+     * Pulls until `signal` aborts (the pull in flight and a backoff end with it), backing off after an error. A relay
+     * that expired (a host that was off for 30 days) is replaced: run registers a new one, hands it to `onReplaced` (keep
+     * it, as register's answer: its `url` is the LiveWorker's webhookUrl now, which the app must give its senders again),
+     * and pulls from it. Without `onReplaced`, run ends there, as nothing could reach the new URL.
+     */
+    async run(
+      relay: { pull: string },
+      onDelivery: (d: RelayDelivery) => Promise<unknown>,
+      signal?: AbortSignal,
+      onReplaced?: (relay: { id: string; url: string; pull: string }) => void | Promise<void>,
+    ): Promise<void> {
       let wait = 1000;
+      /** The relay made for an expired one, until onReplaced has kept it. */
+      let replacing: { id: string; url: string; pull: string } | undefined;
       while (!signal?.aborted) {
         try {
           await once(relay, onDelivery, RELAY_LIMITS.waitS, signal);
           wait = 1000;
-        } catch {
-          if (signal?.aborted) return;
+        } catch (e) {
+          if (signal?.aborted) break;
+          if (e instanceof RelayExpired) {
+            if (!onReplaced) return;
+            const made = (replacing ??= await register().catch(() => undefined));
+            // Stopped meanwhile: the new relay is nobody's, so it goes (below).
+            if (signal?.aborted) break;
+            if (made) {
+              // A save that fails (throwing or rejecting) keeps the new relay, backs off and hands it over again; the
+              // old one stays expired.
+              const saved = await Promise.resolve()
+                .then(() => onReplaced(made))
+                .then(() => true, () => false);
+              if (saved) {
+                replacing = undefined;
+                relay = made;
+                wait = 1000;
+                continue;
+              }
+            }
+          }
           await new Promise<void>((r) => {
             const done = () => {
               clearTimeout(timer);
@@ -87,9 +130,9 @@ export function relayClient(options: { cloud: string; token: () => Promise<strin
           wait = Math.min(wait * 2, 60_000);
         }
       }
+      // Stopped before onReplaced kept the new relay (in a pull, a backoff or a save): it goes.
+      if (replacing) await remove(replacing).catch(() => {});
     },
-    async remove(relay: { id: string }): Promise<void> {
-      await call(`${cloud}/api/cloud/cli/relay/${relay.id}`, { method: "DELETE" });
-    },
+    remove,
   };
 }

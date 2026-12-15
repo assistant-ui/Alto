@@ -1,7 +1,7 @@
 import { findManifestAt } from "./swbn/boot-manifest.ts";
-import { pathOfUrl, readWbn, type WbnResponse } from "./swbn/wbn.ts";
+import { pathOfUrl, readWbn, wbnText, type WbnResponse } from "./swbn/wbn.ts";
 
-export interface BundleMeta {
+interface BundleMeta {
   /** Manifest name, else the primary document's <title>. */
   name?: string;
   /** The app icon as a data: URL. */
@@ -92,11 +92,8 @@ export function bundleMeta<T extends WbnResponse>(
  * Throws if the bytes are not a Web Bundle.
  */
 export function readBundleMeta(bytes: Uint8Array): BundleMeta {
-  const { primary, byPath } = readWbn(bytes);
-  const { name, icon } = bundleMeta((path) => {
-    const file = byPath.get(path);
-    return file?.status === 200 ? new TextDecoder().decode(file.body) : undefined;
-  }, byPath, primary ?? "/");
+  const read = readWbn(bytes);
+  const { name, icon } = bundleMeta(wbnText(read), read.byPath, read.primary ?? "/");
   return { name, icon: icon && iconDataUrl(icon.type, icon.file.body) };
 }
 

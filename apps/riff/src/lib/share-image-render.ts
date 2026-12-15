@@ -1,8 +1,8 @@
 /** Paints the share image (see share-image.ts) on a canvas in the browser. */
 import { type FontWeight, type ImageLayout, type ImageMeta, type LayoutOptions, type Measure, type OutlineSection, PAGE, canvasScale, layoutShareImage } from "./share-image.ts";
 
-export const FONT_FAMILY = `"Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
-export const font = (size: number, weight: FontWeight) => `${weight} ${size}px ${FONT_FAMILY}`;
+const FONT_FAMILY = `"Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+const font = (size: number, weight: FontWeight) => `${weight} ${size}px ${FONT_FAMILY}`;
 
 /** Lucide's audio-lines bars (the app's icon) on a 24-unit grid: x, then the top and bottom of each bar. */
 const MARK_BARS = [
@@ -15,7 +15,7 @@ const MARK_BARS = [
 ] as const;
 
 /** Paints a layout on a 2D context already scaled to page pixels. */
-export function paintShareImage(ctx: CanvasRenderingContext2D, layout: ImageLayout) {
+function paintShareImage(ctx: CanvasRenderingContext2D, layout: ImageLayout) {
   ctx.fillStyle = PAGE.background;
   ctx.fillRect(0, 0, layout.width, layout.height);
   ctx.textBaseline = "alphabetic";
@@ -76,7 +76,7 @@ export function paintShareImage(ctx: CanvasRenderingContext2D, layout: ImageLayo
 }
 
 /** Waits for the app font at the weights the image uses, so the first export isn't set in a fallback. */
-export async function loadShareFonts() {
+async function loadShareFonts() {
   if (typeof document === "undefined" || !document.fonts) return;
   const weights: FontWeight[] = [400, 600];
   await Promise.race([

@@ -19,7 +19,7 @@
 // and tries the write again, because each key registered and never written
 // moves the one in service closer to being dropped.
 //
-// An origin client (`--client https://riff.assistant-ui.com`, docs/first-party-auth.md
+// An origin client (`--client https://riff.assistant-ui.com`, assistant-internal docs/first-party-auth.md
 // section 9) registers at /api/auth/origin-client/key instead, against the
 // Worker rule accounts holds for that origin, and sends the Worker's
 // Cloudflare id so a Worker recreated under the same name is refused. Its

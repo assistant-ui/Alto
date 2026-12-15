@@ -13,6 +13,6 @@ export default defineConfig({
     emptyOutDir: true,
     target: "node22",
     minify: false,
-    rollupOptions: { output: { entryFileNames: "bakeoff-runner.mjs", format: "es" } },
+    rolldownOptions: { output: { entryFileNames: "bakeoff-runner.mjs", format: "es" } },
   },
 });

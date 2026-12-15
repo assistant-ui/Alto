@@ -20,7 +20,7 @@ import { ZOOM_STEP } from "../model";
 import type { Editor, Tool } from "../state/editor";
 import { finishPen, selectTool, startTextEdit } from "./tools";
 
-export const TOOL_KEYS: Record<string, Tool> = { v: "move", f: "frame", r: "rect", o: "ellipse", l: "line", p: "pen", t: "text", h: "hand" };
+const TOOL_KEYS: Record<string, Tool> = { v: "move", f: "frame", r: "rect", o: "ellipse", l: "line", p: "pen", t: "text", h: "hand" };
 
 const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 

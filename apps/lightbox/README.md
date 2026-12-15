@@ -4,8 +4,9 @@ Lightbox (`apps/lightbox`, in the App Store) lays out every screen of an
 app as live frames on one canvas, by surface, on a desktop and a phone, light
 and dark, and pins feedback anywhere (C, then click). Its files are scene
 sources: a URL that serves `lightbox.json` (`{ name, scenes: [{ id, surface,
-title, page, phoneQuery?, devices?, schemes? }], feedback?, pins? }`, URLs
-relative to it) and the pages. A page answers `{ type: "lightbox:inspect",
+title, page, phoneQuery?, devices?, schemes?, note? }], feedback?, pins? }`,
+URLs relative to it; a scene's `note` is its frame's tooltip) and the pages.
+Double-click a frame to use it, Esc to leave it. A page answers `{ type: "lightbox:inspect",
 id, x, y }` from its parent with `{ type: "lightbox:inspected", id, element,
 crop }` (a PNG data URL), since the app can't read another origin's DOM. A
 pin is `POST feedback { pin, crop }`; `GET pins` lists them with a state and

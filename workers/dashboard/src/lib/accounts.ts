@@ -25,7 +25,7 @@ export interface ShellAccount {
 }
 
 /** The signed-in accounts, the appOS Cloud first, then hosts in the order they were added. */
-export function accountsOf(cloud: Account, saved: SavedHosts | null): ShellAccount[] {
+function accountsOf(cloud: Account, saved: SavedHosts | null): ShellAccount[] {
   const out: ShellAccount[] = [];
   if (cloud.status === "signed-in") {
     const u = cloud.user;
@@ -52,7 +52,7 @@ export function accountsOf(cloud: Account, saved: SavedHosts | null): ShellAccou
 }
 
 /** The saved hosts, kept current; null until loaded. */
-export function useSavedHosts(): SavedHosts | null {
+function useSavedHosts(): SavedHosts | null {
   const [saved, setSaved] = useState<SavedHosts | null>(null);
   useEffect(() => {
     const load = () => void loadHosts().then(setSaved);

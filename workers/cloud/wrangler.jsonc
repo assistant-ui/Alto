@@ -1,7 +1,7 @@
 // appOS cloud: runs the backends signed app bundles carry.
-// No routes and no workers.dev: only the sandbox worker (AppEntry) and the
-// dashboard worker (ShellEntry) reach it, over service bindings.
-// Deploy before the sandbox and the dashboard: pnpm cloud:deploy.
+// No routes and no workers.dev: only the dashboard worker reaches it, over service bindings to AppEntry (CLOUD_APP)
+// and ShellEntry (CLOUD); routing.ts says which requests go where.
+// Deploy before the dashboard: pnpm cloud:deploy.
 {
   "name": "appos-cloud",
   "main": "worker.ts",
@@ -20,7 +20,10 @@
     { "tag": "v8", "new_sqlite_classes": ["OAuthClients"] },
     { "tag": "v9", "new_sqlite_classes": ["Workspace"] },
     { "tag": "v10", "new_sqlite_classes": ["GithubAccount"] },
-    { "tag": "v11", "new_sqlite_classes": ["MintStore"] }
+    { "tag": "v11", "new_sqlite_classes": ["MintStore"] },
+    // Shared canvas frames went with appOS Desktop: their rooms are deleted.
+    { "tag": "v12", "deleted_classes": ["ShareRoom"] },
+    { "tag": "v13", "new_sqlite_classes": ["DbatStore"] }
   ],
   "worker_loaders": [{ "binding": "LOADER" }],
   // Blob storage for actors (env.appos.blobs, workers/cloud/blobs.ts): each actor's files under a prefix of its own.
@@ -31,22 +34,27 @@
     { "binding": "BUNDLES", "bucket_name": "appos-bundles" }
   ],
   "vars": {
-    "APPOS_ENV": "production",
     "AUI_ISSUER": "https://accounts.assistant-ui.com",
     // The dashboard's origin client: its tokens name its origin as audience.
     "AUI_AUDIENCE": "https://appos.assistant-ui.workers.dev",
-    // The only page that may send app backend requests (an app's handle,
-    // relayed by the shell). App origins have no path to AppEntry.
+    // The cloud's own client at accounts (accounts-membership.ts): its key, AUI_CLIENT_KEY, is a secret the
+    // worker-key workflow (.github/workflows/worker-key.yml) registers and writes.
+    "ACCOUNTS_CLIENT_ID": "appos-cloud",
+    // The page that relays app backend requests (an app's handle) with an app token, and the issuer of DBAT tokens.
+    // An app origin reaches AppEntry only with its own DBAT token (workers/dashboard/app-direct.ts).
     // The first is the address the cloud writes into the URLs it makes (files' addresses, webhooks, CLI URLs).
     "APPOS_SHELL_ORIGINS": "https://appos.assistant-ui.workers.dev",
     // Store-only app folders, read through STORE_FILES, never publicly: on appos, or on app-os (a redirect to appos since
     // AUI-853), which Riff 0.0.7+ and PR Summaries builds name as their feed.
     "APPOS_STORE_ORIGIN": "https://appos.assistant-ui.workers.dev https://app-os.assistant-ui.workers.dev",
-    // Mint (workers/cloud/mint.ts): its public files and its apps' DIDs on the address programs fetch, the page its links
-    // open, and the one app that may call it from a LiveWorker.
-    "MINT_ORIGIN": "https://appos.assistant-ui.workers.dev",
-    "MINT_APP": "did:web:appos.assistant-ui.workers.dev:apps:mint"
+    // Mint (workers/cloud/mint.ts): the one app that may call it from a LiveWorker. Its files and DIDs are on the
+    // first shell origin.
+    "MINT_APP": "did:web:appos.assistant-ui.workers.dev:apps:mint",
+    // The scheduled cleanup's OAuth registrations (worker.ts scheduled): "dry" counts them in the log, "delete" deletes.
+    "OAUTH_RETENTION": "delete"
   },
+  // The cleanup, hourly (worker.ts scheduled).
+  "triggers": { "crons": ["23 * * * *"] },
   // Store-only app folders (feeds, bundles) are read through the dashboard's StoreFiles entrypoint.
   "services": [{ "binding": "STORE_FILES", "service": "appos", "entrypoint": "StoreFiles" }],
   "observability": { "enabled": true, "head_sampling_rate": 1 }

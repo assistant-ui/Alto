@@ -5,7 +5,7 @@ import type { Doc, FrameNode, Op } from "./types";
 
 const EPSILON = 1e-6;
 
-export interface TransactResult {
+interface TransactResult {
   doc: Doc;
   /**
    * Everything that was applied, derived layout ops included. A shared file sends only the batch it was given: its host
@@ -16,7 +16,7 @@ export interface TransactResult {
 }
 
 /** Positions for the children of an auto layout frame, in order along its direction. */
-export function layoutFrameOps(doc: Doc, frame: FrameNode): Op[] {
+function layoutFrameOps(doc: Doc, frame: FrameNode): Op[] {
   if (frame.layoutDirection === "none") return [];
   const horizontal = frame.layoutDirection === "horizontal";
   const ops: Op[] = [];
@@ -37,7 +37,7 @@ export function layoutFrameOps(doc: Doc, frame: FrameNode): Op[] {
  * Keeps a group's box equal to its children's bounds without moving anything on
  * screen, or deletes the group when it has no children left.
  */
-export function fitGroupOps(doc: Doc, groupId: string): Op[] {
+function fitGroupOps(doc: Doc, groupId: string): Op[] {
   const group = doc.nodes[groupId];
   if (group?.type !== "group") return [];
   const children = childrenOf(doc, groupId);

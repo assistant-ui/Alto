@@ -8,18 +8,18 @@ import { CloudError } from "@assistant-ui/appos";
 import type { CallOptions } from "./chat-request";
 import { type Call, shellCall } from "./language-model";
 
-export type BridgeRequest = { type: "chat"; id: number; options: CallOptions; model?: string } | { type: "cancel"; id: number };
-export interface BridgeError {
+type BridgeRequest = { type: "chat"; id: number; options: CallOptions; model?: string } | { type: "cancel"; id: number };
+interface BridgeError {
   code: string;
   message: string;
 }
-export type BridgeReply = { id: number; part: LanguageModelV4StreamPart } | { id: number; done: true } | { id: number; error: BridgeError };
+type BridgeReply = { id: number; part: LanguageModelV4StreamPart } | { id: number; done: true } | { id: number; error: BridgeError };
 
 const bridgeError = (error: unknown): BridgeError =>
   error instanceof CloudError ? { code: error.code, message: error.message } : { code: "error", message: error instanceof Error ? error.message : String(error) };
 
 /** Answers the requests that come in on `port` with appOS AI calls (shellCall), until the port closes. */
-export function serveAppOSBridge(port: MessagePort): () => void {
+function serveAppOSBridge(port: MessagePort): () => void {
   const calls = new Map<number, AbortController>();
   const reply = (message: BridgeReply) => port.postMessage(message);
   port.onmessage = async ({ data }: MessageEvent<BridgeRequest>) => {

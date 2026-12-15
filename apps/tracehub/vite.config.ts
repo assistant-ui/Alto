@@ -3,4 +3,4 @@
 // (scripts/app-publish.mjs). TraceHub's own code is in upstream/ (`pnpm tracehub:sync`).
 import { staticApp } from "../static-app.vite.ts";
 
-export default staticApp(import.meta.dirname, "tracehub", 10063, { backend: "backend/index.ts" });
+export default staticApp(import.meta.dirname, 10073, { backend: "backend/index.ts" });

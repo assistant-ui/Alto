@@ -10,7 +10,6 @@
       "ConnectionInit",
       "EmbeddedSelection",
       "FileIndex",
-      "GithubInit",
       "GithubPermission",
       "IndexedFile",
       "IndexedFolder",
@@ -41,17 +40,12 @@
       "appos",
       "backend",
       "default",
-      "explain",
-      "showSheet"
-    ],
-    "./ai-sdk": [
-      "apposModel"
+      "explain"
     ],
     "./next": [
       "AppOSNextOptions",
       "default",
-      "withAppOS",
-      "writeApp"
+      "withAppOS"
     ],
     "./pack": [
       "PackOptions",
@@ -63,5 +57,10 @@
       "appos"
     ]
   },
-  "pending": {}
+  "pending": {
+    ".": {
+      "OAuthClient": "AUI-942: host-owned sign-in, liveWorker.oauth (experimental), via nom",
+      "OAuthState": "AUI-942: host-owned sign-in, liveWorker.oauth (experimental), via nom"
+    }
+  }
 }

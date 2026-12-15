@@ -20,7 +20,7 @@ const constants = { O_RDONLY: 0, O_WRONLY: 1, O_RDWR: 2, O_CREAT: 64, O_EXCL: 12
 const fail = (code: string, path?: string) => Object.assign(new Error(path ? `${code}: ${path}` : code), { code });
 
 /** Installs the `fs` esbuild reads on the global scope, empty; `use` gives it the files for the next build. */
-export function installWasmFs(scope: object = globalThis): { use(files: Files): void } {
+export function installWasmFs(): { use(files: Files): void } {
   let files: Files = new Map();
   let dirs = new Map<string, Set<string>>();
   const open = new Map<number, { path: string; position: number }>();
@@ -91,7 +91,7 @@ export function installWasmFs(scope: object = globalThis): { use(files: Files): 
       pipeRead = read;
     },
   });
-  Object.assign(scope, { fs });
+  Object.assign(globalThis, { fs });
 
   return {
     use(next) {

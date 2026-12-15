@@ -6,7 +6,8 @@
 import type { AtifTrajectoriesDocument, DocumentMeta, FinalMetrics, Session, SessionRecord, StepMetrics, TrajectoryWithSteps } from "atif-ui/atif";
 
 /** The draft this package follows: RFC 0004 at this commit of its pull request (Dec 5, 2026), the one atif-ui's types
- * follow. A sync of atif-ui that moves the draft moves this with it. */
+ * follow. packages/atif-ui/sync.mjs doesn't touch this file: when a sync moves atif-ui to another revision, a person
+ * moves this one by hand. */
 export const RFC = {
   rfc: "0004",
   url: "https://github.com/harbor-framework/harbor/pull/4134",
@@ -21,9 +22,12 @@ export function documentMeta(converter: string): DocumentMeta {
   return { schema_version: "ATIF-v2.0", document_type: "trajectories", extensions: { [NAMESPACE]: { converter, atif_rfc: { ...RFC } } } };
 }
 
+/** A trajectory that would read as running, with no step for this long, reads as "interrupted" (finish). */
+const INTERRUPTED_MS = 6 * 3600_000;
+
 /**
  * Phase 3 of the draft's consolidation for one trajectory whose steps are final: step ids 1..N, start and end time,
- * step count, the rollup of the steps' metrics, and a status from the last step when none was set.
+ * the rollup of the steps' metrics, and a status from the last step when none was set.
  */
 export function finish(t: TrajectoryWithSteps, reported?: FinalMetrics): TrajectoryWithSteps {
   t.steps.forEach((s, i) => (s.step_id = i + 1));
@@ -34,8 +38,6 @@ export function finish(t: TrajectoryWithSteps, reported?: FinalMetrics): Traject
     tr.start_time = sorted[0]![1];
     tr.end_time = sorted[sorted.length - 1]![1];
   }
-  tr.step_count = t.steps.length;
-  if (t.steps.length) tr.first_step_id = 1;
   const fm: FinalMetrics = { total_steps: t.steps.length };
   const sum = (key: keyof StepMetrics, into: keyof FinalMetrics) => {
     const values = t.steps.map((s) => s.metrics?.[key]).filter((v): v is number => typeof v === "number");
@@ -46,35 +48,31 @@ export function finish(t: TrajectoryWithSteps, reported?: FinalMetrics): Traject
   sum("cache_read_tokens", "total_cache_read_tokens");
   sum("cache_write_tokens", "total_cache_write_tokens");
   sum("reasoning_tokens", "total_reasoning_tokens");
-  fm.total_llm_calls = t.steps.filter((s) => s.metrics || (s.source === "agent" && (s.content?.some((c) => c.type !== "action") || s.stop_reason))).length;
   if (sorted.length) fm.total_duration_ms = sorted[sorted.length - 1]![0] - sorted[0]![0];
   tr.final_metrics = { ...fm, ...reported };
   if (!tr.status) {
-    const last = t.steps[t.steps.length - 1];
-    const reason = last?.source === "agent" ? last.stop_reason : undefined;
+    // From the last user or agent step: a system step after the reply (a note, a local command) leaves it as it was.
+    const last = [...t.steps].reverse().find((s) => s.source === "agent" || s.source === "user");
+    // An agent step that ended in an error failed, whatever stop reason it was written with.
+    const reason = last?.source === "agent" ? (last.error ? "errored" : last.stop_reason) : undefined;
     tr.status = reason === "completed" || reason === "cancelled" || reason === "context_limit" ? reason : reason && ["max_tokens", "errored", "timed_out", "refused"].includes(reason) ? "failed" : "running";
+    // Still running with nothing new for INTERRUPTED_MS: the agent was stopped (killed, cut off), not working.
+    if (tr.status === "running" && sorted.length && Date.now() - sorted[sorted.length - 1]![0] > INTERRUPTED_MS) tr.status = "interrupted";
   }
   return t;
 }
 
 /**
- * Lineage the draft derives across a document's trajectories: each one's ancestors, depth and direct children, and
- * the step of its parent that started it (the step holding parent_action_id).
+ * The step of a trajectory's parent that started it (the step holding parent_action_id): the one piece of the draft's
+ * lineage a reader can't work out from parent_trajectory_id alone (atif-ui's atifLineage derives ancestors, depth and
+ * children itself).
  */
 export function link(doc: AtifTrajectoriesDocument): AtifTrajectoriesDocument {
   const byId = new Map(doc.trajectories.map((t) => [t.trajectory_id, t]));
   for (const t of doc.trajectories) {
-    const ancestors: string[] = [];
-    for (let p = t.trajectory.parent_trajectory_id; p && byId.has(p) && !ancestors.includes(p); p = byId.get(p)!.trajectory.parent_trajectory_id) ancestors.unshift(p);
-    t.trajectory.ancestor_trajectory_ids = ancestors;
-    t.trajectory.trajectory_depth = ancestors.length;
     const parent = t.trajectory.parent_trajectory_id ? byId.get(t.trajectory.parent_trajectory_id) : undefined;
     const at = parent && t.trajectory.parent_action_id ? parent.steps.find((s) => s.actions?.some((a) => a.action_id === t.trajectory.parent_action_id)) : undefined;
     if (at) t.trajectory.parent_step_id = at.step_id;
-  }
-  for (const t of doc.trajectories) {
-    const children = doc.trajectories.filter((c) => c.trajectory.parent_trajectory_id === t.trajectory_id).sort((a, b) => (a.trajectory.start_time ?? "").localeCompare(b.trajectory.start_time ?? ""));
-    if (children.length) t.trajectory.child_trajectory_ids = children.map((c) => c.trajectory_id);
   }
   return doc;
 }
@@ -83,12 +81,14 @@ export function link(doc: AtifTrajectoriesDocument): AtifTrajectoriesDocument {
 export function sessionOf(session_id: string, title: string | undefined, trajectories: TrajectoryWithSteps[], reported?: FinalMetrics): SessionRecord {
   const all = trajectories.filter((t) => t.session_id === session_id);
   const fm: FinalMetrics = {};
-  for (const key of ["total_input_tokens", "total_output_tokens", "total_cache_read_tokens", "total_cache_write_tokens", "total_reasoning_tokens", "total_steps", "total_llm_calls"] as const) {
+  for (const key of ["total_input_tokens", "total_output_tokens", "total_cache_read_tokens", "total_cache_write_tokens", "total_reasoning_tokens", "total_steps"] as const) {
     const values = all.map((t) => t.trajectory.final_metrics?.[key]).filter((v): v is number => typeof v === "number");
     if (values.length) fm[key] = values.reduce((a, b) => a + b, 0);
   }
-  const starts = all.map((t) => t.trajectory.start_time).filter((x): x is string => !!x).sort();
-  const ends = all.map((t) => t.trajectory.end_time).filter((x): x is string => !!x).sort();
+  // By instant, not by string: trajectories can write their times at different UTC offsets.
+  const byTime = (xs: (string | undefined)[]) => xs.filter((x): x is string => !!x && Number.isFinite(Date.parse(x))).sort((a, b) => Date.parse(a) - Date.parse(b));
+  const starts = byTime(all.map((t) => t.trajectory.start_time));
+  const ends = byTime(all.map((t) => t.trajectory.end_time));
   const session: Session = { ...(title && { title }), ...(starts[0] && { start_time: starts[0] }), ...(ends.length && { end_time: ends[ends.length - 1] }) };
   if (session.start_time && session.end_time) fm.total_duration_ms = Date.parse(session.end_time) - Date.parse(session.start_time);
   session.final_metrics = { ...fm, ...reported };
@@ -124,6 +124,24 @@ export interface FileSummary {
 
 export const emptySummary = (): FileSummary => ({ usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, models: {}, open: [], lines: 0 });
 
+/**
+ * A timestamp as one instant spelled one way (ISO 8601 in UTC, with milliseconds), so its text sorts as its time does:
+ * agents write offsets and precisions that don't ("18:00:00+01:00" is before "17:01:00Z"). Undefined when not a time.
+ */
+export function isoTime(at: string | undefined): string | undefined {
+  const t = at === undefined ? NaN : Date.parse(at);
+  return Number.isFinite(t) ? new Date(t).toISOString() : undefined;
+}
+
+/** Widens a summary's first and last to take in a line's timestamp. */
+export function stretchTimes(s: FileSummary, at: string | undefined) {
+  const iso = isoTime(at);
+  if (!iso) return;
+  // Kept ones may predate isoTime, so they are read as times too.
+  if (!s.first || iso < (isoTime(s.first) ?? s.first)) s.first = iso;
+  if (!s.last || iso > (isoTime(s.last) ?? s.last)) s.last = iso;
+}
+
 /** A summary's usage with its open messages counted in. */
 export function usageOf(s: FileSummary): Usage {
   const u = { ...s.usage };
@@ -153,19 +171,23 @@ export interface FileRole {
   log: boolean;
 }
 
-/** An agent's converter: how its files group into sessions, the summary of a file, and a session's ATIF document. */
-export interface Converter {
+/**
+ * What a converter knows of an agent's files without converting any: how they group into sessions, and the summary of
+ * a log. Apart from Converter so a program that only sorts and indexes files (Tracelake's CLI and backend) carries no
+ * converter.
+ */
+export interface AgentFiles {
   /** The agent's name in ATIF (agent.name) and in Tracelake. */
   agent: string;
   /** The file at this path of the agent's store (relative, "/"-separated), or undefined when it isn't a session's. */
   roleOf(path: string): FileRole | undefined;
   /** Folds one line of a log file into its summary. */
   summarize(summary: FileSummary, line: string): void;
-  /** A session's files (path in the store, their bytes as text), in any number: the document of what's there. */
-  convert(files: ReadonlyMap<string, string>, options?: ConvertOptions): AtifTrajectoriesDocument;
 }
 
-export interface ConvertOptions {
-  /** How a line becomes a value: JSON.parse unless given (the loss report passes one that watches what is read). */
-  parse?: (line: string) => unknown;
+/** An agent's converter: its files (AgentFiles), and a session's ATIF document. */
+export interface Converter extends AgentFiles {
+  /** A session's files (path in the store, their bytes as text), in any number: the document of what's there. */
+  convert(files: ReadonlyMap<string, string>): AtifTrajectoriesDocument;
 }
+

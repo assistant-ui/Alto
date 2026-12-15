@@ -4,17 +4,16 @@
 // Chrome 158). The app gets it as a ctrl+wheel inside (appos:pinch-in,
 // workers/sandbox/src/inject.ts) and the page doesn't zoom. The listener also makes
 // the pinch cancelable here: without a blocking wheel listener, Chrome zooms
-// the whole page. Used by appOS's app frames (src/lib/sandbox.ts) and
-// @assistant-ui/appos's embeds (packages/appos-host/src/embed.ts).
+// the whole page. Used by createSandboxFrame (src/lib/sandbox-frame.ts), so by
+// appOS's app frames and @assistant-ui/appos-host's embeds.
 
 /**
  * Hands ctrl+wheel on `iframe` to the app at `origin`, at the same point in
- * the frame's own pixels. `skip` leaves the pinch to the page (the canvas
- * layout zooms the canvas). Returns the cleanup.
+ * the frame's own pixels. Returns the cleanup.
  */
-export function forwardFramePinch(iframe: HTMLIFrameElement, origin: string, skip?: () => boolean): () => void {
+export function forwardFramePinch(iframe: HTMLIFrameElement, origin: string): () => void {
   const onWheel = (e: WheelEvent) => {
-    if (!e.ctrlKey || skip?.()) return;
+    if (!e.ctrlKey) return;
     e.preventDefault();
     const r = iframe.getBoundingClientRect();
     const k = iframe.offsetWidth ? r.width / iframe.offsetWidth : 1;

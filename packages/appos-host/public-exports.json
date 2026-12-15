@@ -12,6 +12,8 @@
       "ColorScheme",
       "ColorSchemePreference",
       "DEFAULT_SANDBOX",
+      "DbatBroker",
+      "DbatBrokerOptions",
       "Embed",
       "EmbedError",
       "EmbedOptions",
@@ -32,10 +34,25 @@
       "VerifiedIdentity",
       "aiGateway",
       "checkKeys",
+      "copyOrigin",
       "embedApp",
       "keepSalt",
       "loadBundle",
-      "stageApp"
+      "stageApp",
+      "unstable_dbatBroker"
+    ],
+    "./loader": [
+      "AppSource",
+      "BundleUrl",
+      "EmbedError",
+      "EmbeddedApp",
+      "LoadOptions",
+      "LoadedApp",
+      "LoadedBundle",
+      "RemoteSrc",
+      "TrustStore",
+      "loadApp",
+      "loadBundle"
     ],
     "./react": [
       "AppOSApp",
@@ -51,6 +68,5 @@
       "aiResponse",
       "readErrorReports"
     ]
-  },
-  "pending": {}
+  }
 }

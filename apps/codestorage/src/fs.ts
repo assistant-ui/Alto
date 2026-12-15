@@ -6,14 +6,14 @@
 
 import { checkNewRef } from "./refs";
 
-export type Save = (puts: Map<string, Uint8Array>, dels: Set<string>) => Promise<void>;
+type Save = (puts: Map<string, Uint8Array>, dels: Set<string>) => Promise<void>;
 
-const fail = (code: string, path: string) => Object.assign(new Error(`${code}: ${path}`), { code });
-const clean = (p: string) => (`/${p}`.replace(/\/+/g, "/").replace(/\/$/, "") || "/");
+export const fail = (code: string, path: string) => Object.assign(new Error(`${code}: ${path}`), { code });
+export const clean = (p: string) => (`/${p}`.replace(/\/+/g, "/").replace(/\/$/, "") || "/");
 const parentOf = (p: string) => p.slice(0, p.lastIndexOf("/")) || "/";
-const utf8 = (opts: unknown) => opts === "utf8" || (opts as { encoding?: string } | undefined)?.encoding === "utf8";
+export const utf8 = (opts: unknown) => opts === "utf8" || (opts as { encoding?: string } | undefined)?.encoding === "utf8";
 
-function stats(type: "file" | "dir", size: number) {
+export function stats(type: "file" | "dir", size: number) {
   return {
     type,
     mode: type === "file" ? 0o100644 : 0o40000,
@@ -48,17 +48,6 @@ export class RepoFs {
     this.files.clear();
     this.dirs = new Set(["/"]);
     for (const [path, data] of files) this.put(clean(path), data);
-  }
-
-  /** Every file, for tests and export. */
-  entries(): [string, Uint8Array][] {
-    return [...this.files];
-  }
-
-  get size() {
-    let n = 0;
-    for (const d of this.files.values()) n += d.byteLength;
-    return n;
   }
 
   /** Saves what changed since the last flush. */
@@ -114,9 +103,8 @@ export class RepoFs {
       if (!this.files.delete(path)) throw fail("ENOENT", path);
       this.puts.delete(path);
       this.dels.add(path);
-      // A ref's folders go with its last ref, as on the server (sqlfs.ts keeps folders only while files are in
-      // them), so a deleted a/b leaves room for a branch a.
-      for (let d = parentOf(path); /^\/git\/refs\/(heads|tags)\/./.test(d) && ![...this.files.keys()].some((f) => f.startsWith(`${d}/`)); d = parentOf(d)) this.dirs.delete(d);
+      // A file's parents exist while it does, as on the server (sqlfs.ts): a deleted a/b leaves room for a branch a.
+      for (let d = parentOf(path); d !== "/" && ![...this.files.keys()].some((f) => f.startsWith(`${d}/`)); d = parentOf(d)) this.dirs.delete(d);
     },
     readdir: async (p: string) => {
       const path = clean(p);
@@ -126,6 +114,9 @@ export class RepoFs {
     },
     mkdir: async (p: string) => {
       const path = clean(p);
+      // A ref folder under a ref (main/x for main/x/y): isomorphic-git makes the folder after the write fails, so the
+      // clash is named here too, not as ENOENT.
+      checkNewRef(path, { isFile: (f) => this.files.has(f), hasFilesUnder: () => false });
       if (this.files.has(path) || this.dirs.has(path)) throw fail("EEXIST", path);
       if (!this.dirs.has(parentOf(path))) throw fail("ENOENT", path);
       this.dirs.add(path);

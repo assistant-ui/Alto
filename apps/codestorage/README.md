@@ -20,8 +20,8 @@ in 1 MB parts (`backend/sqlfs.ts`), written through isomorphic-git
   push is receive-pack, its pack stored as it came, refs moved by
   compare-and-swap in one transaction (`backend/smart-http.ts`). Bodies
   are read with a cap, gunzipped as they stream (`backend/body.ts`): a push
-  up to 12 MB, or 24 MB one at a time (what storing and indexing its pack fits
-  in a Worker's 128 MB; past it, refused in git's words), a fetch's
+  up to 99 MB, its pack streamed into storage as it comes (past it, refused
+  in git's words), a fetch's
   negotiation and the app's own calls up to 8 MB, an upload part 1 MB; past
   it, 413, so a small gzip bomb stops at the cap. A pushed file may be up to
   100 MB: past 16 MB it's hashed as it inflates, never held whole, and clones
@@ -51,14 +51,20 @@ in 1 MB parts (`backend/sqlfs.ts`), written through isomorphic-git
   contributors); folders with breadcrumbs; files with line numbers,
   highlighting, Raw, Copy and their history; edits, uploads and deletes
   collected as changes, one commit. Commits by day, with diffs. Branches.
-  Insights: commits over time, contributors, languages (`src/insights.ts`).
+  Insights: commits over time, contributors, languages (`src/insights.tsx`).
   Clone (the URL with Copy, Make clonable, tokens), Repositories. The read
   queries behind these (each row's last commit, a path's history, activity,
   languages) are in `src/git.ts` and run on the server. Uploads past the 1 MB a request
   through appOS carries go up in parts. A file from v1 keeps its repository
-  on this device (IndexedDB, `src/store.ts`) and offers Move to server: a new
-  file on the server takes in its history (a bundle, uploaded in parts), name
-  and draft, and the old file empties.
+  on this device (IndexedDB, `src/store.ts`, only a cache: Safari wipes it at
+  every quit). Opened signed in, appOS moves the file itself to the person's host
+  (same id) and, if they own it and it's empty, takes in
+  its history (a bundle, uploaded in parts) and name, reads it back
+  (`src/move.ts`), and only then the copy here goes, again on each open until
+  that's done; signed out, it stays here. A move that fails keeps
+  it here and reports `move-to-server-failed` with only the step that failed
+  (`send`, `read-back`, `mismatch-branch-count`, `mismatch-commit`,
+  `mismatch-default-branch`, `finish`). The v1 path goes Jan 12, 2027.
 - Install: `https://appos.assistant-ui.workers.dev/?install=/apps/codestorage/codestorage.swbn`.
   Release: `pnpm app publish codestorage` signs the next build with
   `~/.config/appos/keys/appos-codestorage.pem` (nomOS secret `APPOS_CODESTORAGE_KEY`)

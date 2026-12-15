@@ -5,7 +5,7 @@
 // extension as F5 does and runs one of its commands there.
 import { seedOf, writeSeed } from "./store";
 
-export interface Seed {
+interface Seed {
   name: string;
   /** Paths relative to the workspace, "/"-separated. */
   files: Map<string, Uint8Array>;
@@ -27,7 +27,7 @@ const CONTROL = /[\u0000-\u001f\u007f]/;
 const isSegment = (s: string) => s !== "" && s !== "." && s !== ".." && !s.includes("/") && !s.includes("\\") && !CONTROL.test(s);
 
 /** The seed in a code:seed message, { error } for one that doesn't check out, null for any other message. */
-export function readSeed(data: unknown): Seed | { error: string } | null {
+function readSeed(data: unknown): Seed | { error: string } | null {
   if (typeof data !== "object" || data === null || (data as { type?: unknown }).type !== "code:seed") return null;
   const { version, name, files, open = [], run } = data as { version?: unknown; name?: unknown; files?: unknown; open?: unknown; run?: unknown };
   if (version !== 1) return { error: `Seed version ${String(version)} isn't supported; send version 1.` };
@@ -83,7 +83,7 @@ export async function seedHash(files: Map<string, Uint8Array>): Promise<string> 
 }
 
 /** Writes the seed into its workspace, unless that workspace already holds this same seed (maybe edited since). */
-export async function applySeed(db: IDBDatabase, seed: Seed): Promise<"written" | "kept"> {
+async function applySeed(db: IDBDatabase, seed: Seed): Promise<"written" | "kept"> {
   const hash = await seedHash(seed.files);
   if ((await seedOf(db, seed.name)) === hash) return "kept";
   await writeSeed(db, seed.name, seed.files, hash);
@@ -91,7 +91,7 @@ export async function applySeed(db: IDBDatabase, seed: Seed): Promise<"written" 
 }
 
 /** What the embedded editor does with the workspace it's given (main.ts). */
-export interface EmbedHost {
+interface EmbedHost {
   /** Opens the workbench on the workspace folder, with `open` (paths in it) open. */
   start(folder: string, open?: string[]): Promise<void>;
   /** Once the workspace is open: starts debugging as F5 does and runs `command` in the Extension Development Host. */
@@ -121,7 +121,7 @@ export async function serveEmbed(db: IDBDatabase, folder: string | null, host: E
       if (folder && result === "written") return host.reopen();
       if (!folder) await host.start(seed.name, seed.open);
       host.post({ type: "code:seeded" });
-      if (seed.run) await host.run(seed.run);
+      if (!folder && seed.run) await host.run(seed.run);
     } catch (error) {
       console.error("[code] seed failed", error);
       host.post({ type: "code:seed-failed", message: error instanceof Error ? error.message : String(error) });

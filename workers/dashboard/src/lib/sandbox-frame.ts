@@ -5,14 +5,22 @@
 // Shared by dashboard and @assistant-ui/appos-host, so it imports only from lightweight local/swbn helpers.
 import { watchColorScheme, type ColorSchemePreference } from "./color-scheme.ts";
 import { openExternal } from "./external-link.ts";
+import { OPEN_PATH, WARM_PATH } from "../../../sandbox/src/config.ts";
 import { forwardFramePinch } from "./frame-pinch.ts";
-import { hex, HttpRangeSource, KeptSource, readHead, sha256, verifyHead, type RangeHead } from "./swbn/range.ts";
-import { checkIdentity, IdentityError, KEYS_RECHECK_MS, labelForId, type Trust, type VerifiedIdentity } from "./swbn/identity.ts";
+import { HttpRangeSource, KeptSource, rangeHash as rangeHashOf, readHead, verifyHead } from "./swbn/range.ts";
+import { hex } from "./swbn/digest.ts";
+import { checkIdentity, IdentityError, KEYS_RECHECK_MS, type Trust, type VerifiedIdentity } from "./swbn/identity.ts";
 
-/** The iframe's sandbox flags: shared by appOS app frames, hidden boot frames, and @assistant-ui/appos-host embeds. */
-export const SANDBOX_FLAGS = "allow-scripts allow-same-origin allow-forms allow-popups allow-downloads";
+/**
+ * The iframe's sandbox flags: shared by appOS app frames, hidden boot frames, and @assistant-ui/appos-host embeds.
+ * `allow-downloads`: an app hands the person a file (a link with `download`), e.g. a file kept in its blob storage.
+ * `allow-popups-to-escape-sandbox`: a sign-in popup (a developer's own page, opened from the auth proxy's button in the
+ * app) runs as that site does anywhere. `allow-storage-access-by-user-activation`: a developer's frame in the app may
+ * ask for its own cookies on a click (the redirect sign-in, AUI-917). Sandbox flags pass down to every frame inside.
+ */
+const SANDBOX_FLAGS = "allow-scripts allow-same-origin allow-forms allow-popups allow-downloads allow-popups-to-escape-sandbox allow-storage-access-by-user-activation";
 
-export type FramePost = (msg: unknown, transfer?: Transferable[]) => void;
+type FramePost = (msg: unknown, transfer?: Transferable[]) => void;
 
 export interface BootLoadedData {
   hash?: string;
@@ -32,7 +40,7 @@ export interface BootLoadedData {
  */
 export function directOpenUrl(origin: string, bundleHash: string, path: string, keys: readonly string[] = []): string {
   const key = keys.map((k) => `&key=${encodeURIComponent(k)}`).join("");
-  return `${origin}/__appos/open?bundle=${encodeURIComponent(bundleHash)}&path=${encodeURIComponent(path)}${key}`;
+  return `${origin}${OPEN_PATH}?bundle=${encodeURIComponent(bundleHash)}&path=${encodeURIComponent(path)}${key}`;
 }
 
 const warmedOrigins = new Set<string>();
@@ -66,7 +74,7 @@ export function warmSandboxOrigin(keepOrigin: string): void {
   const timer = setTimeout(cleanup, 5_000);
   iframe.addEventListener("load", cleanup, { once: true });
   iframe.addEventListener("error", cleanup, { once: true });
-  iframe.src = `${keepOrigin}/__appos/warm`;
+  iframe.src = `${keepOrigin}${WARM_PATH}`;
   root.append(iframe);
 }
 
@@ -89,10 +97,6 @@ const BOOT_STATES: Record<string, readonly DocState[]> = {
 export interface SandboxFrameOptions {
   /** Initial color scheme preference for the frame's CSS color-scheme. Default "system". */
   colorScheme?: ColorSchemePreference;
-  /** When true, trackpad pinches over the frame aren't forwarded into it (dashboard canvas mode). */
-  pinchBlocked?: () => boolean;
-  /** Preserve the iframe's original `allow` attribute and restore it on dispose(). */
-  restoreAllow?: boolean;
   /** Boot page has loaded and announced appos:ready; send the open/load command now. */
   onBootReady: (post: FramePost) => void;
   /** Boot page asked for the whole bundle bytes (appos:need-bundle). */
@@ -110,6 +114,8 @@ export interface SandboxFrameOptions {
   /** Counts an app-triggered shell action (appos:open-external): false refuses it as "rate-limited", with `rateLimited`. */
   mayAct?: () => boolean;
   rateLimited?: string;
+  /** Opens the link an app asks for (appos:open-external): true when it opened. Default openExternal (external-link.ts). */
+  openExternal?: (url: unknown) => boolean;
   /** All app-level messages from this frame's origin (after boot messages and appos:open-external). */
   onMessage?: (type: string, data: Record<string, unknown>, event: MessageEvent, post: FramePost) => void;
 }
@@ -143,7 +149,6 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
   let expectAppLoad = false;
   let disposed = false;
 
-  const ownAllow = iframe.allow;
   iframe.setAttribute("sandbox", SANDBOX_FLAGS);
   iframe.referrerPolicy = "no-referrer";
 
@@ -253,8 +258,8 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
       // Synchronous, so the tap that sent it still counts as a gesture (external-link.ts).
       const id = typeof data.id === "string" ? data.id : "";
       if (options.mayAct?.() === false) post({ type: "appos:open-external:reply", id, error: "rate-limited", message: options.rateLimited ?? "Too many requests at once." });
-      else if (openExternal(data.url)) post({ type: "appos:open-external:reply", id });
-      else post({ type: "appos:open-external:reply", id, error: "bad-request", message: "Only https links off appOS's own origin can be opened." });
+      else if ((options.openExternal ?? openExternal)(data.url)) post({ type: "appos:open-external:reply", id });
+      else post({ type: "appos:open-external:reply", id, error: "bad-request", message: "Only https links off this page's own origin can be opened." });
       return;
     }
 
@@ -272,7 +277,7 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
       if (disposed || next === origin) return;
       origin = next;
       offPinch();
-      offPinch = origin ? forwardFramePinch(iframe, origin, () => options.pinchBlocked?.() ?? false) : () => {};
+      offPinch = origin ? forwardFramePinch(iframe, origin) : () => {};
     },
     setColorScheme(next) {
       if (disposed || next === preference) return;
@@ -315,12 +320,11 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
       offPinch();
       window.removeEventListener("message", onMessage);
       iframe.removeEventListener("load", onLoad);
-      if (options.restoreAllow) iframe.allow = ownAllow;
     },
   };
 }
 
-export interface HiddenBootOptions {
+interface HiddenBootOptions {
   timeoutMs?: number;
   onOther?: (data: Record<string, unknown>) => void;
   makeError?: (code: string, message: string) => Error;
@@ -341,7 +345,8 @@ export function hiddenBootFrame(
 ): { done: Promise<Record<string, unknown>>; cancel: () => void } {
   const origin = new URL(url).origin;
   const timeoutMs = options.timeoutMs ?? DEFAULT_HIDDEN_TIMEOUT_MS;
-  const makeError = options.makeError ?? ((_code: string, message: string) => new Error(message));
+  // By default an error keeps the frame's code: "no-sandbox" (no answer in time), "cancelled", or the sandbox's own.
+  const makeError = options.makeError ?? ((code: string, message: string) => Object.assign(new Error(message), { code }));
   const iframe = document.createElement("iframe");
   let cancel = () => {};
   const done = new Promise<Record<string, unknown>>((resolve, reject) => {
@@ -391,9 +396,6 @@ export function hiddenBootFrame(
   return { done, cancel };
 }
 
-export type HostedHeadCheck =
-  | { status: "same" | "offline" }
-  | { status: "changed"; head: RangeHead; did: string; hash: string; rangeHash: string };
 
 /**
  * Offline-first background check for a URL-hosted signed bundle: reads only the 64 KiB head range and checks whether
@@ -403,17 +405,16 @@ export type HostedHeadCheck =
 export async function checkHostedHead(
   url: string,
   expected: { did: string; hash?: string; rangeHash?: string },
-  options?: { signal?: AbortSignal; fetcher?: typeof fetch },
-): Promise<HostedHeadCheck> {
+  options?: { signal?: AbortSignal },
+): Promise<{ status: "same" | "offline" | "changed" }> {
   if (typeof navigator !== "undefined" && !navigator.onLine) return { status: "offline" };
   try {
-    const baseFetch = options?.fetcher ?? fetch;
-    const fetcher: typeof fetch = (input, init) => baseFetch(input, { ...init, signal: options?.signal ?? init?.signal });
+    const fetcher: typeof fetch = (input, init) => fetch(input, { ...init, signal: options?.signal ?? init?.signal });
     const http = new HttpRangeSource(url, fetcher);
     const head = await readHead(new KeptSource(http)).finally(() => http.stop());
     const did = head.signed.webBundleId;
     const hash = hex(head.list.wbn);
-    const rangeHash = `range:${hex(await sha256(head.block))}`;
+    const rangeHash = await rangeHashOf(head.block);
     const sameDid = did === expected.did;
     const sameHash =
       (expected.hash === undefined || hash === expected.hash) &&
@@ -421,7 +422,7 @@ export async function checkHostedHead(
     if (sameDid && sameHash) return { status: "same" };
     // Only report a newer/changed build if its head signature checks out, so a broken origin never wipes local cache.
     await verifyHead(head);
-    return { status: "changed", head, did, hash, rangeHash };
+    return { status: "changed" };
   } catch {
     return { status: "offline" };
   }
@@ -440,8 +441,8 @@ export async function checkKeys(trust: Trust | undefined): Promise<KeysCheck> {
   const age = Date.now() - identity.verifiedAt;
   if (age >= 0 && age < KEYS_RECHECK_MS) return { revoked: false };
   try {
-    const next = await checkIdentity(identity.id, identity.signers, await labelForId(identity.id), { previous: identity });
-    return { revoked: false, ...(next.offline ? {} : { identity: next }) };
+    const next = await checkIdentity(identity.id, identity.signers);
+    return { revoked: false, identity: next };
   } catch (error) {
     return error instanceof IdentityError ? { revoked: true, message: error.message } : { revoked: false };
   }
@@ -459,7 +460,7 @@ export function watchKeys(trust: Trust | undefined, changed: (next: Trust, revok
     const result = await checkKeys(current);
     checking = false;
     if (stopped || (!result.revoked && !result.identity)) return;
-    // Keep the pins. An open after a confirmed revocation must check with the publisher even if now offline.
+    // An open after a confirmed revocation must check with the publisher even if now offline.
     current = { ...current, identity: result.revoked ? { ...current.identity!, verifiedAt: 0 } : result.identity };
     if (result.revoked) stop();
     changed(current, result.revoked);
@@ -476,26 +477,29 @@ export function watchKeys(trust: Trust | undefined, changed: (next: Trust, revok
 }
 
 const sameKeys = (a: VerifiedIdentity, b: VerifiedIdentity) =>
-  a.id === b.id && [a.signers, a.keys, a.pinnedKeys].every((list, i) => {
-    const other = [b.signers, b.keys, b.pinnedKeys][i]!;
+  a.id === b.id && [a.signers, a.keys].every((list, i) => {
+    const other = [b.signers, b.keys][i]!;
     return list.length === other.length && list.every((k, j) => k === other[j]);
   });
 
 /**
  * The trust to keep from a boot page's answer (AUI-888). The boot page shares its origin with the app's code, which
  * can answer in its place, so its identity goes in only as the parent's own read of the DID confirms it (checkIdentity
- * against the keys the parent pinned, at the parent's clock); an answer for another DID, or one the parent can't
+ * against the keys the DID lists now, at the parent's clock); an answer for another DID, or one the parent can't
  * confirm, keeps what the parent had. The same keys as kept confirm nothing new: the kept read (and its time) stays,
- * and the parent's own checks (watchKeys) renew it. `takeover`: the person chose to accept the app's new keys.
+ * and the parent's own checks (watchKeys) renew it.
  */
-export async function confirmTrust(did: string, kept: Trust | undefined, answered: Trust | undefined, takeover: boolean): Promise<Trust | undefined> {
+export async function confirmTrust(did: string, kept: Trust | undefined, answered: Trust | undefined): Promise<Trust | undefined> {
   const said = answered?.identity;
   const known = kept?.identity;
   if (!answered || !said || said.id !== did) return kept;
-  if (known && !takeover && sameKeys(known, said)) return { ...answered, identity: known };
+  // Only the identity, read here: nothing else the answer says is kept (its `highest` is the app's word; the parent's
+  // own stays).
+  const highest = kept?.highest ? { highest: kept.highest } : {};
+  if (known && sameKeys(known, said)) return { ...highest, identity: known };
   try {
-    const own = await checkIdentity(did, said.signers, await labelForId(did), { previous: known, takeover });
-    return own.offline ? kept : { ...answered, identity: own };
+    const own = await checkIdentity(did, said.signers);
+    return { ...highest, identity: own };
   } catch {
     return kept;
   }

@@ -9,9 +9,6 @@ export interface Uri {
   readonly scheme: string;
   readonly path: string;
 }
-export interface Listenable<T> {
-  (listener: (e: T) => unknown): { dispose(): void };
-}
 export interface WorkbenchApi {
   create(element: HTMLElement, options: Options): { dispose(): void };
   URI: {
@@ -19,12 +16,11 @@ export interface WorkbenchApi {
     parse(value: string): Uri;
     joinPath(base: Uri, ...paths: string[]): Uri;
   };
-  Emitter: new <T>() => { readonly event: Listenable<T>; fire(value: T): void };
   commands: { executeCommand(id: string, ...args: unknown[]): Promise<unknown> };
 }
 
 /** What a window's options depend on. */
-export interface OptionContext {
+interface OptionContext {
   readonly vscode: WorkbenchApi;
   readonly db: IDBDatabase;
   /** The workspace folder the window opens; none for the runner's Extension Development Host. */
@@ -35,7 +31,7 @@ export interface OptionContext {
   readonly takeRun: () => string | undefined;
 }
 
-export type Options = Record<string, unknown>;
+type Options = Record<string, unknown>;
 export type OptionModule = (context: OptionContext) => Options;
 
 const isPlain = (value: unknown): value is Options =>
@@ -46,7 +42,7 @@ const isPlain = (value: unknown): value is Options =>
  * set merges when it can: arrays concatenate, Maps and plain objects join, key by key. Two parts setting the same
  * key to anything else, at any depth, is a mistake, which throws naming the option. An undefined option is left out.
  */
-export function mergeOptions(parts: readonly Options[], at = ""): Options {
+function mergeOptions(parts: readonly Options[], at = ""): Options {
   const merged: Options = {};
   for (const part of parts) {
     for (const [key, value] of Object.entries(part)) {

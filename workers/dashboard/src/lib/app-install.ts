@@ -1,6 +1,6 @@
 // appos.install(bundle): an app hands appOS a signed bundle it made or holds (Bakeoff's Play: an app an agent built), and
 // appOS asks the person, in its own prompt, whether to install and open it. The bytes come from the frame, so no URL is
-// needed: nothing in a file can be fetched by a browser (decision 18), so
+// needed: nothing in a file can be fetched by a browser, so
 // an install link (?install=<url>) can't name a bundle a LiveWorker keeps.
 //
 // The installed app is any other app: its own sandbox origin from its DID, its manifest's appos.network for its
@@ -13,15 +13,15 @@
 // person, and the asking app hears "declined" once they close that, as after a no, so it can't learn from the answer
 // or its timing whether an app is installed or on which release.
 import { shownName } from "./shown-name";
-import { installBundle, listApps, sha256Hex, verifySigned, type AppSummary, type InstalledApp } from "./apps";
+import { sha256Hex } from "./swbn/digest";
+import { installBundle, listApps, verifySigned, type AppSummary, type InstalledApp } from "./apps";
 import { readBundleMeta } from "./bundle-meta";
 import { CloudError } from "./cloud";
 import { isSigned } from "./swbn/integrity";
 import { type ManifestInfo } from "./swbn/manifest";
+import { BUNDLE_MAX_BYTES } from "./swbn/updates";
 import { compareReleases, releaseLabel } from "./swbn/release";
-
-/** The largest bundle an app may hand over: the cloud's own cap on a bundle. */
-export const MAX_INSTALL_BYTES = 32 * 1024 * 1024;
+import { promptQueue } from "./prompt-queue";
 
 export interface InstallPrompt {
   id: number;
@@ -41,33 +41,19 @@ export interface InstallPrompt {
   answer: (install: boolean) => void;
 }
 
-let queue: InstallPrompt[] = [];
-let seq = 0;
-const listeners = new Set<() => void>();
-
-export const currentInstallPrompt = (): InstallPrompt | undefined => queue[0];
-
-export function onInstallPrompts(fn: () => void): () => void {
-  listeners.add(fn);
-  return () => listeners.delete(fn);
-}
-
+const prompts = promptQueue<InstallPrompt>();
+export const currentInstallPrompt = prompts.current;
+export const onInstallPrompts = prompts.on;
 /** The prompt's answer; called by PermissionPrompts. Dismissed is a no. */
-export function answerInstallPrompt(id: number, install: boolean) {
-  const p = queue.find((q) => q.id === id);
-  if (!p) return;
-  queue = queue.filter((q) => q.id !== id);
-  p.answer(install);
-  listeners.forEach((fn) => fn());
-}
+export const answerInstallPrompt = prompts.answer;
 
 /**
  * What a bundle says it is, and what it would do to the app installed with its DID, read before anything is installed.
  * Throws CloudError for anything that isn't a bundle signed by a key its DID lists.
  */
-export async function describeBundle(bytes: unknown): Promise<Omit<InstallPrompt, "id" | "appName" | "icon" | "appKey" | "answer">> {
+async function describeBundle(bytes: unknown): Promise<Omit<InstallPrompt, "id" | "appName" | "icon" | "appKey" | "answer">> {
   if (!(bytes instanceof ArrayBuffer)) throw new CloudError("bad-request", "install(bundle) takes the bundle's bytes (an ArrayBuffer).");
-  if (bytes.byteLength > MAX_INSTALL_BYTES) throw new CloudError("too-big", "Bundles are at most 32 MB.");
+  if (bytes.byteLength > BUNDLE_MAX_BYTES) throw new CloudError("too-big", "Bundles are at most 32 MB.");
   const input = new Uint8Array(bytes);
   if (!isSigned(input)) throw new CloudError("unsigned", "Only signed bundles (.swbn) can be installed this way.");
   let did: string, name: string, manifest: ManifestInfo;
@@ -98,10 +84,7 @@ export async function describeBundle(bytes: unknown): Promise<Omit<InstallPrompt
  */
 export async function requestInstall(asker: Pick<InstalledApp, "name" | "icon" | "key">, bytes: unknown): Promise<AppSummary> {
   const what = await describeBundle(bytes);
-  const install = await new Promise<boolean>((resolve) => {
-    queue.push({ id: ++seq, appName: shownName(asker.name), icon: asker.icon, appKey: asker.key, ...what, name: shownName(what.name), ...(what.installed ? { installed: { ...what.installed, name: shownName(what.installed.name) } } : {}), answer: resolve });
-    listeners.forEach((fn) => fn());
-  });
+  const [install] = await prompts.ask({ appName: shownName(asker.name), icon: asker.icon, appKey: asker.key, ...what, name: shownName(what.name), ...(what.installed ? { installed: { ...what.installed, name: shownName(what.installed.name) } } : {}) });
   if (!install || what.installed?.kind === "current") throw new CloudError("declined", `${what.name} wasn't installed.`);
   const same = what.installed?.kind === "open" && (await listApps()).find((a) => a.bundleId === what.did);
   return same || installBundle(bytes as ArrayBuffer, { kind: "file", value: `${what.name}.swbn` });

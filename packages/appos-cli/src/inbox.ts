@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/inbox.ts at 67686c274f99a336fc61e2ccf7203eded88e58e4: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/inbox.ts at 69acaad0e8585a29173394fb6de4ea4663cbdc20: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * A person's own Inbox (apps/board/src/actor/inbox.ts): one actor of class `Inbox` per person, in the Board app beside
  * their boards. What they write goes there first; their agent places each entry on a task of the attached board it
@@ -31,9 +31,9 @@ export type InboxFile = { id: string; name: string; type: string; size: number }
  * `replyTo`: the Inbox message it follows up (written in that message's view on the page): it goes where that one goes.
  */
 export type InboxEntry = { id: string; text: string; at: number; source: string; from?: { board: string; task?: string }; files?: InboxFile[]; mode?: MessageMode; replyTo?: string; placement?: InboxPlacement };
-export type InboxInfo = { kind: string; protocol: string; head: number; unplaced: number };
+type InboxInfo = { kind: string; protocol: string; head: number; unplaced: number };
 
-export const INBOX_SOURCES = ["typed", "phone", "pebble", "voice", "slack", "board", "cli"] as const;
+const INBOX_SOURCES = ["typed", "phone", "pebble", "voice", "slack", "board", "cli"] as const;
 
 /** The Inbox over HTTP: the same requests, sign-in and retries as a board's, under `/api/inbox/`. */
 export class InboxClient extends BoardClient {
@@ -55,7 +55,10 @@ export function inboxClient(identity: Identity): InboxClient | undefined {
   return entry && new InboxClient(entry, identity);
 }
 
-/** The id the board's copy of an entry has: one per entry, so placing it again posts nothing new. */
+/**
+ * The id the board's copy of an entry has: one per entry, so placing it again posts nothing new. Placed again after a
+ * Move back (its copy deleted), the board puts the copy back under the same id, where it now goes.
+ */
 export const copyId = (entry: Pick<InboxEntry, "id">) => `m_${entry.id}`.slice(0, 80);
 
 /** A source a caller typed, checked here (the Inbox refuses others too). */

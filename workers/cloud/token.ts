@@ -1,24 +1,27 @@
-// App tokens: what an app's frame shows the cloud to act as its user.
+// App tokens: what the cloud acts on for an app's user.
 //
 // The dashboard (shell) asks the cloud for one with the person's
-// assistant-ui access token; the cloud signs it with its platform key and
-// the shell hands it to the app over postMessage. Apps never see the
-// assistant-ui token or any key.
+// assistant-ui access token, and the cloud signs it with its platform key.
+// The shell keeps it and adds it itself to each request the app's frame sends
+// through it (workers/dashboard/src/lib/backend.ts): the frame never sees it,
+// nor the assistant-ui token or any key. A CLI signed in by device login gets
+// its own (via: "cli").
 //
 //   header  { alg: "EdDSA", typ: "appos-app+jwt", kid }
 //   payload { iss: "appos-cloud", sub: <user id>, aud: <app DID>,
-//             lbl: <origin label of the app DID>, scope: "instances",
-//             iat, exp (iat + 1 h), jti,
+//             lbl: <origin label of the app DID>, iat, exp (iat + 1 h),
 //             name?, img? (the person's profile, for env.appos.profiles()),
 //             via? ("cli": minted for a CLI's device login, workers/cloud/worker.ts) }
 //
-// A token is good only for its app's own origin: the cloud checks lbl
-// against the label of the host the request arrived on (routing.ts).
-import { toBase64Url, fromBase64 } from "../dashboard/src/lib/swbn/keys";
+// The cloud checks that lbl is the label of the app the token names (aud),
+// and that a browser's request comes from a shell origin, a CLI's from no
+// browser at all (routing.ts checkShell).
+import { cleanText } from "../dashboard/src/lib/shown-name.ts";
+import { toBase64Url, fromBase64 } from "../dashboard/src/lib/swbn/keys.ts";
+import { OAUTH } from "./oauth.ts";
 
 export const TOKEN_ISSUER = "appos-cloud";
-export const TOKEN_TYPE = "appos-app+jwt";
-export const TOKEN_SCOPE = "instances";
+const TOKEN_TYPE = "appos-app+jwt";
 export const TOKEN_LIFETIME_S = 60 * 60;
 /** Clock skew allowed on iat/exp. */
 const SKEW_S = 60;
@@ -28,10 +31,8 @@ export interface AppTokenClaims {
   sub: string;
   aud: string;
   lbl: string;
-  scope: string;
   iat: number;
   exp: number;
-  jti: string;
   /** The person's display name and avatar URL, as accounts had them when the token was minted. */
   name?: string;
   img?: string;
@@ -42,11 +43,7 @@ export interface AppTokenClaims {
 }
 
 /** A display name as the cloud keeps it: control characters out, spaces collapsed, at most 100 characters; undefined when empty. */
-export function cleanName(v: unknown): string | undefined {
-  if (typeof v !== "string") return undefined;
-  const t = v.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 100);
-  return t || undefined;
-}
+export const cleanName = (v: unknown): string | undefined => cleanText(v, 100);
 
 /** An avatar URL as the cloud keeps it: https, at most 512 characters. */
 export function cleanImage(v: unknown): string | undefined {
@@ -85,24 +82,17 @@ export async function mintAppToken(
   claims: { sub: string; aud: string; lbl: string; name?: string; img?: string; via?: "cli"; sid?: string },
   now = Date.now(),
 ): Promise<{ token: string; claims: AppTokenClaims }> {
-  const iat = Math.floor(now / 1000);
-  const full: AppTokenClaims = {
+  const payload = {
     iss: TOKEN_ISSUER,
     sub: claims.sub,
     aud: claims.aud,
     lbl: claims.lbl,
-    scope: TOKEN_SCOPE,
-    iat,
-    exp: iat + TOKEN_LIFETIME_S,
-    jti: toBase64Url(crypto.getRandomValues(new Uint8Array(12))),
     ...(cleanName(claims.name) ? { name: cleanName(claims.name) } : {}),
     ...(cleanImage(claims.img) ? { img: cleanImage(claims.img) } : {}),
     ...(claims.via === "cli" ? { via: "cli" as const } : {}),
     ...(typeof claims.sid === "string" ? { sid: claims.sid } : {}),
   };
-  const input = `${json({ alg: "EdDSA", typ: TOKEN_TYPE, kid: key.kid })}.${json(full)}`;
-  const sig = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, key.privateKey, enc.encode(input)));
-  return { token: `${input}.${toBase64Url(sig)}`, claims: full };
+  return signWithPlatformKey(key, TOKEN_TYPE, payload, TOKEN_LIFETIME_S, now);
 }
 
 export class TokenError extends Error {
@@ -110,44 +100,22 @@ export class TokenError extends Error {
 }
 
 /**
- * Verifies an app token's signature, type, issuer, scope and lifetime.
- * Says nothing about which origin it may be used from; the caller checks
- * `lbl` against the request's host and `aud` against the app it names.
+ * Verifies an app token's signature, type, issuer and lifetime.
+ * Says nothing about where it may be used from: the caller checks that `lbl`
+ * is `aud`'s label, and that the request comes from a shell origin or no
+ * browser (routing.ts checkShell). `lbl` is the app's sandbox label, which
+ * #server builds the server's host from.
  */
 export async function verifyAppToken(
   token: string,
   keys: VerifyingKey[],
   now = Date.now(),
 ): Promise<AppTokenClaims> {
-  const parts = token.split(".");
-  if (parts.length !== 3 || token.length > 4096) throw new TokenError("malformed token");
-  const header = parseJson(parts[0]) as { alg?: unknown; typ?: unknown; kid?: unknown } | undefined;
-  if (!header || header.alg !== "EdDSA" || header.typ !== TOKEN_TYPE) throw new TokenError("wrong token type");
-  const key = keys.find((k) => k.kid === header.kid);
-  if (!key) throw new TokenError("unknown signing key");
-  let sig: Uint8Array;
-  try {
-    sig = fromBase64(parts[2]);
-  } catch {
-    throw new TokenError("malformed signature");
-  }
-  const ok = await crypto.subtle.verify(
-    { name: "Ed25519" },
-    key.publicKey,
-    sig as BufferSource,
-    enc.encode(`${parts[0]}.${parts[1]}`),
-  );
-  if (!ok) throw new TokenError("bad signature");
-  const c = parseJson(parts[1]) as Partial<AppTokenClaims> | undefined;
-  if (!c || c.iss !== TOKEN_ISSUER || c.scope !== TOKEN_SCOPE) throw new TokenError("wrong issuer or scope");
+  const c = (await verifyPlatformJwt(token, keys, TOKEN_TYPE, TOKEN_LIFETIME_S, now)) as Partial<AppTokenClaims>;
+  if (c.iss !== TOKEN_ISSUER) throw new TokenError("wrong issuer");
   if (typeof c.sub !== "string" || !c.sub || typeof c.aud !== "string" || typeof c.lbl !== "string") {
     throw new TokenError("missing claims");
   }
-  if (typeof c.exp !== "number" || typeof c.iat !== "number") throw new TokenError("missing lifetime");
-  const t = Math.floor(now / 1000);
-  if (c.exp + SKEW_S < t) throw new TokenError("token expired");
-  if (c.iat - SKEW_S > t) throw new TokenError("token from the future");
-  if (c.exp - c.iat > TOKEN_LIFETIME_S) throw new TokenError("token lives too long");
   if (c.via !== undefined && c.via !== "cli") throw new TokenError("unknown token kind");
   if (c.sid !== undefined && typeof c.sid !== "string") throw new TokenError("malformed login");
   return { ...(c as AppTokenClaims), name: cleanName(c.name), img: cleanImage(c.img) };
@@ -174,17 +142,16 @@ export async function importVerifyingKey(kid: string, jwk: JsonWebKey): Promise<
 
 /** A file token: an agent's access to one file, for its person, through the grant they consented to. */
 export const FILE_TOKEN_TYPE = "appos-file+jwt";
-/** An authorization request the consent page holds while its person decides (workers/cloud/oauth.ts). */
+/** An authorization request the consent page holds while its person decides (workers/cloud/oauth-routes.ts). */
 export const AUTHZ_REQUEST_TYPE = "appos-authz+jwt";
 
-export interface FileTokenClaims {
+interface FileTokenClaims {
   /** The issuer: the dashboard's origin. */
   iss: string;
   sub: string;
   /** The resource the client named: the file's address, or a URL under it. */
   aud: string;
   client_id: string;
-  via: "mcp" | "cli" | "git";
   /** The role it was issued with: the person's role then, capped by their grant. Each request caps it again. */
   role: "owner" | "editor" | "viewer";
   /** The file: its app's DID and its LiveWorker id. */
@@ -198,15 +165,26 @@ export interface FileTokenClaims {
 }
 
 /** Signs `payload` (with iat, exp = iat + lifetimeS and a jti added) as a JWT of type `typ` with the platform key. */
-export async function signPlatformJwt<T extends object>(
+export function signPlatformJwt<T extends object>(
   key: SigningKey,
   typ: string,
   payload: T,
   lifetimeS: number,
   now = Date.now(),
-): Promise<{ token: string; claims: T & { iat: number; exp: number; jti: string } }> {
+): Promise<{ token: string; claims: T & { jti: string; iat: number; exp: number } }> {
+  return signWithPlatformKey(key, typ, { ...payload, jti: toBase64Url(crypto.getRandomValues(new Uint8Array(12))) }, lifetimeS, now);
+}
+
+/** signPlatformJwt without the jti: an app token's (mintAppToken), which no one reads one of. */
+async function signWithPlatformKey<T extends object>(
+  key: SigningKey,
+  typ: string,
+  payload: T,
+  lifetimeS: number,
+  now: number,
+): Promise<{ token: string; claims: T & { iat: number; exp: number } }> {
   const iat = Math.floor(now / 1000);
-  const claims = { ...payload, iat, exp: iat + lifetimeS, jti: toBase64Url(crypto.getRandomValues(new Uint8Array(12))) };
+  const claims = { ...payload, iat, exp: iat + lifetimeS };
   const input = `${json({ alg: "EdDSA", typ, kid: key.kid })}.${json(claims)}`;
   const sig = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, key.privateKey, enc.encode(input)));
   return { token: `${input}.${toBase64Url(sig)}`, claims };
@@ -255,46 +233,13 @@ export async function verifyPlatformJwt(
   return c as Record<string, unknown> & { iat: number; exp: number };
 }
 
-/** A file token's claims, verified, with every field the right shape; throws TokenError otherwise. */
-export async function verifyFileToken(token: string, keys: VerifyingKey[], maxLifetimeS: number, now = Date.now()): Promise<FileTokenClaims> {
-  const c = await verifyPlatformJwt(token, keys, FILE_TOKEN_TYPE, maxLifetimeS, now);
+/** A file token's claims, verified (an access token's lifetime at most), every field the right shape; throws TokenError otherwise. */
+export async function verifyFileToken(token: string, key: VerifyingKey): Promise<FileTokenClaims> {
+  const c = await verifyPlatformJwt(token, [key], FILE_TOKEN_TYPE, OAUTH.accessS);
   const str = (k: string) => typeof c[k] === "string" && (c[k] as string).length > 0;
   if (!["iss", "sub", "aud", "client_id", "app", "lw", "gid", "jti"].every(str)) throw new TokenError("missing claims");
-  if (c.via !== "mcp" && c.via !== "cli" && c.via !== "git") throw new TokenError("unknown token kind");
   if (c.role !== "owner" && c.role !== "editor" && c.role !== "viewer") throw new TokenError("unknown role");
   return c as unknown as FileTokenClaims;
-}
-
-/**
- * A workspace token: an agent's access to its person's workspace MCP server
- * (<handle>/mcp), through the workspace grant they consented to. Its own type, so it never passes as a file token,
- * nor a file token as it.
- */
-export const WORKSPACE_TOKEN_TYPE = "appos-workspace+jwt";
-
-export interface WorkspaceTokenClaims {
-  /** The issuer: the dashboard's origin. */
-  iss: string;
-  /** The person, whose workspace it is. */
-  sub: string;
-  /** The workspace's resource: <origin>/<handle>, or <origin>/<handle>/mcp. */
-  aud: string;
-  client_id: string;
-  via: "mcp" | "cli";
-  /** The workspace grant it came from (the person's Workspace); revoking that ends it. */
-  gid: string;
-  iat: number;
-  exp: number;
-  jti: string;
-}
-
-/** A workspace token's claims, verified, with every field the right shape; throws TokenError otherwise. */
-export async function verifyWorkspaceToken(token: string, keys: VerifyingKey[], maxLifetimeS: number, now = Date.now()): Promise<WorkspaceTokenClaims> {
-  const c = await verifyPlatformJwt(token, keys, WORKSPACE_TOKEN_TYPE, maxLifetimeS, now);
-  const str = (k: string) => typeof c[k] === "string" && (c[k] as string).length > 0;
-  if (!["iss", "sub", "aud", "client_id", "gid", "jti"].every(str)) throw new TokenError("missing claims");
-  if (c.via !== "mcp" && c.via !== "cli") throw new TokenError("unknown token kind");
-  return c as unknown as WorkspaceTokenClaims;
 }
 
 // --- appOS's tokens where an app could read them
@@ -313,7 +258,7 @@ const BASE64_PIECE = /^[A-Za-z0-9+/_-]{16,}={0,2}$/;
  * semicolons): `Basic <base64 of user:password>`, `Basic <base64 of x:Bearer <token>>`, base64url, a tab for the
  * space, two headers joined with a comma.
  */
-export function jwtsIn(text: string): string[] {
+function jwtsIn(text: string): string[] {
   if (text.length > 64 * 1024) text = text.slice(0, 64 * 1024);
   const out = [...text.matchAll(JWT_SHAPE)].map((m) => m[0]);
   for (const piece of text.split(/[\s,;]+/)) {
@@ -332,11 +277,11 @@ export function jwtsIn(text: string): string[] {
 
 /**
  * Whether `jwt` is one of appOS's tokens or an accounts one, unverified: its header's type starts with "appos-"
- * (app, file, workspace and authorization tokens), or its payload's issuer is one of `issuers` or under one that is a
+ * (app, file and authorization tokens, and the workspace tokens it once signed, which are refused like any), or its payload's issuer is one of `issuers` or under one that is a
  * URL (accounts' own `at+jwt` access tokens, which a device-login CLI holds, name `<accounts>/api/auth`; anything this
  * deployment signs). An app's own JWTs pass.
  */
-export function isPlatformJwt(jwt: string, issuers: ReadonlySet<string>): boolean {
+function isPlatformJwt(jwt: string, issuers: ReadonlySet<string>): boolean {
   const parts = jwt.split(".");
   if (parts.length !== 3) return false;
   const header = parseJson(parts[0]!) as { typ?: unknown } | undefined;

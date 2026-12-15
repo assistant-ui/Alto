@@ -1,11 +1,9 @@
-// The "ai" capability: language models for apps (appos.LanguageModel and apposModel in appos-client).
+// The "ai" capability: language models for apps (appos.LanguageModel in appos-client).
 //
 // The app sends AI SDK language-model call options (LanguageModelV4:
 // prompt, tools, maxOutputTokens, providerOptions…) over a MessagePort and
-// gets the model's stream parts back. The shell picks the provider, adds the
-// credentials and makes the call; the app never sees a key. Providers are a
-// registry: today the user's own Anthropic key; a hosted gateway, a local
-// model or (later) an app that serves "ai" register the same way.
+// gets the model's stream parts back. The shell picks the model, adds the
+// credentials and makes the call; the app never sees a key.
 //
 // Signed in, the account serves every call (src/lib/ai-account.ts): the
 // cloud holds the key, enforces each app's daily spend limit and meters it.
@@ -16,9 +14,9 @@ import { loadAiSettings } from "./settings";
 import { loadAccount } from "../cloud";
 import { cloudModel } from "../ai-account";
 import { addLocalSpend, limitOf, localSpent } from "../ai-budget";
-import { callMeter, holdSpend, limitMicros, overLimitMessage, withCost } from "../ai-spend";
+import { callMeter, claudeModel, DEFAULT_MODEL, fitOutput, holdSpend, limitMicros, overLimitMessage, withCost } from "../ai-spend";
 // The same option rules as every @assistant-ui/appos-host shell.
-import { AiError, sanitizeAiOptions } from "../../../../../packages/appos-host/src/ai-call";
+import { plainAiError, plainPart, portSender, sanitizeAiOptions, withRefusalFallback } from "../ai-call";
 
 /** A model the shell can call: the AI SDK's LanguageModelV4, loosely typed. */
 export interface ShellModel {
@@ -27,56 +25,25 @@ export interface ShellModel {
   doStream(options: Record<string, unknown>): PromiseLike<{ stream: ReadableStream<Record<string, unknown>> }>;
 }
 
-export interface AiProvider {
-  id: string;
-  label: string;
-  /** Null when it can serve calls, else why not (shown to the app). */
-  unavailable(): Promise<string | null>;
-  /** `hint` is the model the app asked for; a provider may map it to its own. */
-  model(hint: string | undefined): Promise<ShellModel>;
+/** The model for a call signed out: Anthropic's, with the key on this device. */
+async function keyModel(hint: string | undefined): Promise<ShellModel> {
+  const key = (await loadAiSettings()).anthropicKey;
+  if (!key) throw new CapabilityError("not-configured", "Set up AI in appOS Settings.");
+  const { createAnthropic } = await import("@ai-sdk/anthropic");
+  const provider = createAnthropic({
+    apiKey: key,
+    // Calls go from the shell's page straight to Anthropic.
+    headers: { "anthropic-dangerous-direct-browser-access": "true" },
+  });
+  return provider(claudeModel(hint)) as unknown as ShellModel;
 }
 
-const DEFAULT_MODEL = "claude-haiku-5-5";
-
-const anthropic: AiProvider = {
-  id: "anthropic-key",
-  label: "Anthropic (your key)",
-  async unavailable() {
-    return (await loadAiSettings()).anthropicKey ? null : "No Anthropic key is set.";
-  },
-  async model(hint) {
-    const key = (await loadAiSettings()).anthropicKey;
-    if (!key) throw new CapabilityError("not-configured", "Set up AI in appOS Settings.");
-    const { createAnthropic } = await import("@ai-sdk/anthropic");
-    const provider = createAnthropic({
-      apiKey: key,
-      // Calls go from the shell's page straight to Anthropic.
-      headers: { "anthropic-dangerous-direct-browser-access": "true" },
-    });
-    return provider(hint && /^claude-[a-z0-9.-]{1,60}$/.test(hint) ? hint : DEFAULT_MODEL) as unknown as ShellModel;
-  },
-};
-
-/** In order of preference; the first available one serves a call. */
-export const AI_PROVIDERS: AiProvider[] = [anthropic];
-
-async function pickProvider(): Promise<AiProvider> {
-  for (const p of AI_PROVIDERS) if (!(await p.unavailable())) return p;
-  throw new CapabilityError("not-configured", "Set up AI in appOS Settings.");
-}
-
-/** Errors as plain data: the AI SDK's carry functions and responses. */
+/** Errors as plain data: the AI SDK's carry functions and responses. Anthropic's 401, 429 and 400 by their codes. */
 function plainError(e: unknown): { code: string; message: string } {
-  if (e instanceof CapabilityError || e instanceof AiError) return { code: e.code, message: e.message };
-  const err = e as { statusCode?: number; message?: string; name?: string };
-  if (err?.statusCode === 401) return { code: "not-configured", message: "The AI provider refused the key. Check it in appOS Settings." };
-  return { code: "provider", message: String(err?.message ?? e).slice(0, 2000) };
-}
-
-function plainPart(part: Record<string, unknown>): Record<string, unknown> | undefined {
-  if (part.type === "raw") return undefined;
-  if (part.type === "error") return { type: "error", error: plainError(part.error) };
-  return part;
+  const status = (e as { statusCode?: unknown } | undefined)?.statusCode;
+  if (status === 401) return { code: "not-configured", message: "The AI provider refused the key. Check it in appOS Settings." };
+  const { code, message } = plainAiError(e);
+  return { code: status === 429 ? "rate-limited" : status === 400 ? "bad-request" : code, message };
 }
 
 export interface AiHooks {
@@ -88,27 +55,34 @@ export interface AiHooks {
   onOverLimit?: () => void;
   /** Keeps the calling tab awake while a stream is running. */
   hold?: () => () => void;
+  /** The call is over (answered, failed or aborted). */
+  ended?: () => void;
 }
 
 /**
  * A model for this app's call: the account's when signed in, else this device's key, with the call's end, which
- * charges what it cost (`answered`: the provider may have billed it). Signed out, a call starts only while the app is
+ * charges what it cost (`answered`: the provider may have billed it): the meter's cost, at the model that answered
+ * (a fallback's too) once the stream named one, as the app is told (withCost). Signed out, a call starts only while the app is
  * under its limit, counting what its running calls hold.
  */
 async function modelFor(
   did: string,
   hint: string | undefined,
   meter: ReturnType<typeof callMeter>,
+  options: Record<string, unknown>,
 ): Promise<{ model: ShellModel; end?: (answered: boolean) => void }> {
   if ((await loadAccount()).status === "signed-in") return { model: cloudModel(did, hint) };
   const limit = await limitOf(did);
-  const model = await (await pickProvider()).model(hint);
+  const model = await keyModel(hint);
   const id = model.modelId ?? DEFAULT_MODEL;
   const spent = await localSpent(did);
-  // From the read to the hold, nothing awaits: two calls can't both pass on the same total. The hold is priced at the
-  // model the shell calls (id), whatever the app hinted.
-  const release = holdSpend(did, spent, limitMicros(limit), meter.held(id));
-  if (!release) throw new CapabilityError("over-limit", overLimitMessage(limit));
+  // From the read to the hold, nothing awaits: two calls can't both pass on the same total. The hold is what the call
+  // may cost at the model the shell calls (id), whatever the app hinted, its output cut to what the limit has left.
+  const held = holdSpend(did, spent, limitMicros(limit), meter.costOf(id));
+  if (!held) throw new CapabilityError("over-limit", overLimitMessage(limit));
+  const { release } = held;
+  fitOutput(options, id, held.maxOutputTokens);
+  withRefusalFallback(options, id);
   let ended = false;
   return {
     model,
@@ -127,16 +101,10 @@ async function modelFor(
  * { done } or { error }, out. { abort } from the app stops it. `allowed`
  * runs the permission check (and prompt) first.
  */
-export function serveAi(port: MessagePort, did: string, { allowed, onNotConfigured, onOverLimit, hold }: AiHooks): () => void {
+export function serveAi(port: MessagePort, did: string, { allowed, onNotConfigured, onOverLimit, hold, ended }: AiHooks): () => void {
   const abort = new AbortController();
   let releaseHold: (() => void) | undefined;
-  const send = (m: unknown) => {
-    try {
-      port.postMessage(m);
-    } catch {
-      port.postMessage(JSON.parse(JSON.stringify(m)));
-    }
-  };
+  const send = portSender(port);
   port.onmessage = async (e: MessageEvent) => {
     const msg = e.data as { op?: string; options?: unknown; model?: unknown };
     if (msg?.op === "abort") return abort.abort();
@@ -146,21 +114,21 @@ export function serveAi(port: MessagePort, did: string, { allowed, onNotConfigur
       if (!(await allowed())) throw new CapabilityError("denied", "AI is turned off for this app. Turn it on in appOS Settings.");
       const options = sanitizeAiOptions(msg.options);
       const meter = callMeter(options);
-      const { model, end } = await modelFor(did, typeof msg.model === "string" ? msg.model : undefined, meter);
+      const { model, end } = await modelFor(did, typeof msg.model === "string" ? msg.model : undefined, meter, options);
       // Charged once the model answered, or the call was stopped after it went out: either may have been billed.
       let answered = false;
+      // The model called, else the app's: what prices the call for the app until the stream names the one that
+      // answered (callMeter).
+      const called = model.modelId ?? (typeof msg.model === "string" ? msg.model : undefined);
       try {
         const { stream } = await model.doStream({ ...options, abortSignal: abort.signal });
         answered = true;
         const reader = stream.getReader();
-        // The model that answered (response-metadata), else the provider's or the app's, prices the call for the app.
-        let served = model.modelId ?? (typeof msg.model === "string" ? msg.model : undefined);
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
           meter.part(value as { type: string });
-          if (value.type === "response-metadata" && typeof value.modelId === "string") served = value.modelId;
-          const p = plainPart(withCost(value as { type: string }, served));
+          const p = plainPart(withCost(value as { type: string }, meter, called), plainError);
           if (p) send({ part: p });
         }
       } finally {
@@ -177,6 +145,7 @@ export function serveAi(port: MessagePort, did: string, { allowed, onNotConfigur
       doneHold?.();
       if (releaseHold === doneHold) releaseHold = undefined;
       port.close();
+      ended?.();
     }
   };
   port.start();

@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useNavigate } from "react-router";
 import { Avatar } from "../components/Avatar";
 import { CLOUD_NAME, useAccounts, type ShellAccount } from "../lib/accounts";
 import { endFileAgent, fileAgents, myHandle, setMyHandle, signIn, signOut, type FileAgent } from "../lib/cloud";
 import { CLOUD } from "../lib/live-workers/model";
-import { addHost, endHostLogin, finishAddHost, hostLogins, removeHost, setDefaultHost, type SavedHost } from "../lib/live-workers/saved-hosts";
+import { addHost, endHostLogin, finishAddHost, hostLogins, removeHost, setDefaultHost } from "../lib/live-workers/saved-hosts";
 import type { HostLogin } from "../lib/live-workers/host-client";
-import { AGENT_SCOPES } from "../lib/agent-scopes";
+import { AGENT_SCOPES, AGENT_VIA } from "../lib/agent-scopes";
+import { takeConnectReturn } from "../lib/dbat";
 
 /** A host's answer to Add account → Custom, read once at load (it's in the URL). */
-let answer: Promise<SavedHost | undefined> | undefined;
+let answer: ReturnType<typeof finishAddHost> | undefined;
 
 /**
  * Manage accounts: every account this shell is signed in to, on the appOS
@@ -19,9 +21,19 @@ export function Accounts() {
   const { accounts, cloud, saved } = useAccounts();
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string>();
+  const navigate = useNavigate();
   useEffect(() => {
     answer ??= finishAddHost(location.search);
-    answer.catch((e: unknown) => setError(e instanceof Error ? e.message : String(e))).finally(() => (answer = undefined));
+    answer
+      .then(
+        // Added from a file's link: back to it. Back from a host's sign-in (Connect): back to the page it left.
+        (added) => {
+          const then = added ? added.then : takeConnectReturn();
+          if (then) navigate(then, { replace: true });
+        },
+        (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
+      )
+      .finally(() => (answer = undefined));
   }, []);
   const ready = saved !== null && cloud.status !== "loading";
   return (
@@ -37,7 +49,7 @@ export function Accounts() {
       )}
       {ready &&
         (accounts.length === 0 ? (
-          <div className="accounts-empty" data-testid="accounts-empty">
+          <div className="accounts-empty">
             <p className="accounts-empty-title">No accounts yet</p>
             <p className="settings-hint">Add one to keep your files on a server and open them on every device.</p>
           </div>
@@ -66,7 +78,7 @@ function AccountRow({ account: a, isDefault }: { account: ShellAccount; isDefaul
     <li className="account-row" aria-label={`${a.label} on ${a.hostLabel}`}>
       <Avatar label={a.label} image={a.image} />
       <div className="account-row-who">
-        <p className="account-name" data-testid="account-name">
+        <p className="account-name">
           {a.label}
         </p>
         <p className="account-row-host">
@@ -80,7 +92,7 @@ function AccountRow({ account: a, isDefault }: { account: ShellAccount; isDefaul
         {a.id && (
           <p className="account-id">
             <span className="account-label">appOS ID</span>
-            <code data-testid="appos-id">{a.id}</code>
+            <code>{a.id}</code>
             <button className="ghost" onClick={() => void navigator.clipboard.writeText(a.id!).then(() => setCopied(true))}>
               {copied ? "Copied" : "Copy"}
             </button>
@@ -102,7 +114,7 @@ function AccountRow({ account: a, isDefault }: { account: ShellAccount; isDefaul
 }
 
 /** What a host login may do, in words: its actions (AGENT_SCOPES), or the one app an app login is for. */
-export function loginReach(l: Pick<HostLogin, "app" | "scopes">): string {
+function loginReach(l: Pick<HostLogin, "app" | "scopes">): string {
   if (l.scopes?.length) return l.scopes.map((s) => (AGENT_SCOPES as Record<string, string>)[s] ?? s).join("; ");
   return l.app ? `Its app ${l.app.split(":").pop()}` : "Nothing";
 }
@@ -115,7 +127,7 @@ function AgentSignIns({ host }: { host: string }) {
   useEffect(() => void load(), [host]);
   if (!logins.length && !error) return null;
   return (
-    <div className="account-agents" data-testid="agent-sign-ins">
+    <div className="account-agents">
       <p className="account-label">Agents signed in here</p>
       {error && <p className="accounts-error">{error}</p>}
       <ul aria-label={`Agents signed in to ${host}`}>
@@ -147,7 +159,6 @@ function AgentSignIns({ host }: { host: string }) {
   );
 }
 
-const VIA: Record<FileAgent["via"], string> = { mcp: "MCP", cli: "command line", git: "git" };
 
 /**
  * The person's agents in their files on the appOS cloud: each one a program or agent they let into one
@@ -161,7 +172,7 @@ function CloudAgents() {
   useEffect(() => void load(), []);
   if (!agents.length && !error) return null;
   return (
-    <div className="account-agents" data-testid="file-agents">
+    <div className="account-agents">
       <p className="account-label">Agents in your files</p>
       {error && <p className="accounts-error">{error}</p>}
       <ul aria-label="Agents in your files">
@@ -170,7 +181,7 @@ function CloudAgents() {
             <div>
               <p className="account-agent-name">{g.device ?? g.name}</p>
               <p className="settings-hint">
-                In <strong>{g.file}</strong> as {g.role}, by {VIA[g.via]}
+                In <strong>{g.file}</strong> as {g.role}, by {AGENT_VIA[g.via]}
               </p>
               <p className="settings-hint">
                 Since {new Date(g.at).toLocaleString()}
@@ -222,7 +233,7 @@ function HandleRow() {
         </form>
       ) : (
         <>
-          <code data-testid="appos-handle">@{handle}</code>
+          <code>@{handle}</code>
           <button type="button" className="ghost" onClick={() => setEditing(true)}>
             Change
           </button>

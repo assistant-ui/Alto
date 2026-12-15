@@ -61,12 +61,12 @@ export interface FrameNode extends BaseNode, Painted {
   clipsContent: boolean;
 }
 
-export interface RectNode extends BaseNode, Painted {
+interface RectNode extends BaseNode, Painted {
   type: "rect";
   cornerRadius: number;
 }
 
-export interface EllipseNode extends BaseNode, Painted {
+interface EllipseNode extends BaseNode, Painted {
   type: "ellipse";
 }
 
@@ -75,7 +75,7 @@ export interface LineNode extends BaseNode, Painted {
   type: "line";
 }
 
-export interface PathNode extends BaseNode, Painted {
+interface PathNode extends BaseNode, Painted {
   type: "path";
   points: PathPoint[];
   closed: boolean;
@@ -90,7 +90,7 @@ export interface TextNode extends BaseNode, Painted {
   align: TextAlign;
 }
 
-export interface GroupNode extends BaseNode {
+interface GroupNode extends BaseNode {
   type: "group";
 }
 

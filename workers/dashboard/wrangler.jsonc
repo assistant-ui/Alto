@@ -12,12 +12,9 @@
     "binding": "ASSETS",
     // Every request goes through worker.ts so it can set headers.
     "run_worker_first": true,
-    // Client-side routes (/dev, /docs/...) get index.html.
+    // Client-side routes (/dev, /settings, ...) get index.html.
     "not_found_handling": "single-page-application"
   },
-  // Sign-in through assistant-ui accounts (aui-auth, client "appos"; see
-  // aui.json), and /api/cloud/* to the cloud worker's ShellEntry.
-  "compatibility_flags": ["nodejs_compat"],
   // APPOS_MEMBERS_ONLY: the page, its code and the signed-in cloud routes are for members (workers/dashboard/members-only.ts),
   // and so is a CLI's sign-in: a verified @assistant-ui.com email, accounts staff, or a verified email the
   // STORE_EXTRA_MEMBERS secret lists (`wrangler secret put STORE_EXTRA_MEMBERS -c workers/dashboard/wrangler.jsonc --env=""`).
@@ -27,7 +24,8 @@
     { "binding": "CLOUD", "service": "appos-cloud", "entrypoint": "ShellEntry" },
     { "binding": "CLOUD_APP", "service": "appos-cloud", "entrypoint": "AppEntry" }
   ],
-  // OAuth dynamic client registration (POST /oauth/register), per client IP: before the cloud's own per-hour count.
+  // OAuth dynamic client registration and device authorization (POST /oauth/register, /oauth/device_authorization), one
+  // count per client IP: before the cloud's own per-hour count.
   "ratelimits": [{ "name": "REGISTER_LIMIT", "namespace_id": "4170201", "simple": { "limit": 20, "period": 60 } }],
   "observability": { "enabled": true }
 }

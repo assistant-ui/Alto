@@ -63,7 +63,7 @@ const EXTENSIONS: Record<string, string> = {
 const NAMES: Record<string, string> = { dockerfile: "dockerfile", makefile: "makefile", gemfile: "ruby", rakefile: "ruby" };
 
 /** The grammar for a file, by its name; undefined for plain text. */
-export function languageOf(path: string): string | undefined {
+function languageOf(path: string): string | undefined {
   const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
   if (NAMES[name]) return NAMES[name];
   const dot = name.lastIndexOf(".");
@@ -79,14 +79,14 @@ export function highlight(text: string, path: string): Promise<string | undefine
 
 /**
  * A fence's names that are neither a grammar nor a file extension, as people write them (a terminal's `console` or
- * `shell`, `python3`, `node`), as highlight.js's own aliases mostly have them. A shell session (prompts and output)
- * reads as bash: its commands color, its output mostly stays plain.
+ * `shell`, `python3`, `node`), as highlight.js's own aliases mostly have them; file extensions (`sh`, `py`, `ts`) come
+ * from EXTENSIONS. A shell session (prompts and output) reads as bash: its commands color, its output mostly stays plain.
  */
 const FENCE_NAMES: Record<string, string> = {
-  shell: "bash", console: "bash", shellscript: "bash", terminal: "bash", zsh: "bash", sh: "bash",
-  python3: "python", py3: "python", py: "python",
-  node: "javascript", js: "javascript", ts: "typescript",
-  golang: "go", json5: "json", yml: "yaml", toml: "ini", html: "xml", docker: "dockerfile", make: "makefile", "c++": "cpp", "c#": "csharp", cs: "csharp", rb: "ruby", rs: "rust", kt: "kotlin",
+  shell: "bash", console: "bash", shellscript: "bash", terminal: "bash",
+  python3: "python", py3: "python",
+  node: "javascript",
+  golang: "go", json5: "json", docker: "dockerfile", make: "makefile", "c++": "cpp", "c#": "csharp",
 };
 
 /** The grammar for a fenced code block's language ("ts", "typescript", "sh", "console", "python3"…); undefined for none. */

@@ -8,8 +8,9 @@ import { defineConfig, type Plugin } from "vite";
 const root = import.meta.dirname;
 
 /**
- * Bakes the SHA-256 of each file the boot page needs (boot.html, /__appos/assets/, /__appos/fonts/) and of index.html, as the main
- * sandbox build left them in the output folder, into the worker as __APPOS_BOOT_DIGESTS__: it serves a cached copy
+ * Bakes the SHA-256 of each file the boot cache may serve (boot.html and /__appos/fonts/) and of the "no app here" page
+ * (index.html and its scripts under /__appos/assets/, which a companion origin keeps), as the main sandbox build left
+ * them in the output folder, into the worker as __APPOS_BOOT_DIGESTS__: it serves a cached copy
  * only if it still matches (sw.ts, serveBootFile). Run after `vite build -c workers/sandbox/vite.config.ts`.
  */
 function bootDigests(): Plugin {

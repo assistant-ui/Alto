@@ -6,13 +6,34 @@
 //   - the appOS cloud: assistant-ui accounts (accountsAuth; the dashboard's aui-auth serves the routes);
 //   - a personal host (a Mac): its one account (singleUserAuth below), with no accounts service at all.
 // Nothing above this file knows which one it is.
-import { createVerifier } from "aui-auth/verify";
+import { randomId } from "./b64";
+import { createMemoryReplayStore, createVerifier, type Principal } from "aui-auth/verify";
 import { parseDid } from "../dashboard/src/lib/swbn/identity";
-import { fromBase64, toBase64Url } from "../dashboard/src/lib/swbn/keys";
-import { cleanImage, cleanName } from "./token";
-import { handleFrom } from "./handles";
+import { cleanImage, cleanName, generatePlatformKey, importSigningKey, importVerifyingKey, signPlatformJwt, verifyPlatformJwt } from "./token";
+import { DEVICE_GRANT, newUserCode, sha256B64 } from "./oauth";
+import { cleanText } from "../dashboard/src/lib/shown-name";
+import { handleFrom } from "../dashboard/src/lib/handles";
+import { readRequestCapped } from "./bodies";
 import { isMember } from "../dashboard/store";
 import { AGENT_SCOPES, agentScopes, type AgentScope } from "../dashboard/src/lib/agent-scopes";
+import { json } from "./answers";
+
+/** What isMember (workers/dashboard/store.ts) reads of a sign-in. */
+export interface Membership {
+  staff: boolean;
+  email: string | null;
+  emailVerified: boolean;
+  /** The ids of the accounts orgs the sign-in names: who is in the owner's org (handles.ts sameOrg). */
+  orgs?: string[];
+}
+
+const memberships = new WeakMap<Person, Membership>();
+
+/**
+ * What member() reads of an accounts sign-in, as it said it: the cloud keeps it (handles.ts Directory noteMembership)
+ * so an agent's refresh, which has no sign-in, asks the same question again (memberNow). Never shown or sent anywhere.
+ */
+export const membershipOf = (p: Person): Membership | undefined => memberships.get(p);
 
 /** A person as a host knows them: an opaque id, and what to show. Never an email. */
 export interface Person {
@@ -26,6 +47,11 @@ export interface Person {
    * sign-ins say; the email stays in here.
    */
   member?(extraMembers: string): boolean;
+  /**
+   * A browser's sign-in: accounts' token names its web session (sid). A device login's (a CLI's) names none. Only
+   * accounts' sign-ins say.
+   */
+  web?: boolean;
 }
 
 /** On a CLI's request while appOS is for members only: the extra members' emails (the dashboard's STORE_EXTRA_MEMBERS). */
@@ -38,27 +64,42 @@ export interface AuthAdapter {
   /** The person an access token names, or null for a token that isn't good here. */
   verify(accessToken: string): Promise<Person | null>;
   /**
+   * The person a request's `Authorization` names, `Bearer` or `DPoP`: a token bound to a DPoP key (`cnf.jkt`) stands
+   * only with a proof from that key for this very request, so a copied one is no use. An unbound token stands as a
+   * bearer, as old CLIs' logins are. The cloud verifies its sign-ins only this way (sharedVerify); an adapter without
+   * it (a personal host's) is never given to sharedVerify.
+   */
+  verifyRequest?(request: Request): Promise<Person | null>;
+  /**
    * The provider's own routes (under /api/auth/): device login for CLIs, userinfo, keys. Null for a path that
    * isn't the provider's. A host whose routes are served elsewhere (the cloud's dashboard) leaves it out.
    */
   handle?(request: Request): Promise<Response | null>;
 }
 
+/** The DPoP proofs this isolate has seen, shared by every adapter it makes (sharedVerify), so each is good once. */
+const dpopReplay = createMemoryReplayStore();
+
 /** assistant-ui accounts: access tokens for this host's audience, verified against accounts' key set. */
-export function accountsAuth(config: { issuer: string; audience: string | string[] }): AuthAdapter {
-  const verifier = createVerifier(config);
+export function accountsAuth(config: { issuer: string; audience: string | string[] }): RequestAdapter {
+  const verifier = createVerifier({ ...config, dpopReplay });
+  const person = (p: Principal | null): Person | null => {
+    if (!p || p.kind !== "user" || p.actor) return null;
+    const person: Person = {
+      id: p.sub,
+      ...(cleanName(p.name) ? { name: cleanName(p.name) } : {}),
+      ...(cleanImage(p.picture) ? { image: cleanImage(p.picture) } : {}),
+      ...(p.email ? { handle: handleFrom(p.email) } : {}),
+      web: !!p.sessionId,
+      member: (extraMembers) => isMember({ staff: p.staff, email: p.email, emailVerified: p.claims.email_verified === true }, extraMembers),
+    };
+    memberships.set(person, { staff: !!p.staff, email: p.email ?? null, emailVerified: p.claims.email_verified === true, orgs: p.orgs.map((o) => o.id).slice(0, 50) });
+    return person;
+  };
   return {
-    async verify(token) {
-      const p = await verifier.verify(token);
-      if (!p || p.kind !== "user" || p.actor) return null;
-      return {
-        id: p.sub,
-        ...(cleanName(p.name) ? { name: cleanName(p.name) } : {}),
-        ...(cleanImage(p.picture) ? { image: cleanImage(p.picture) } : {}),
-        ...(p.email ? { handle: handleFrom(p.email) } : {}),
-        member: (extraMembers) => isMember({ staff: p.staff, email: p.email, emailVerified: p.claims.email_verified === true }, extraMembers),
-      };
-    },
+    // A bound token never stands on its own: verify refuses it.
+    verify: async (token) => person(await verifier.verify(token)),
+    verifyRequest: async (request) => person(await verifier.verifyRequest(request)),
   };
 }
 
@@ -66,17 +107,20 @@ export function accountsAuth(config: { issuer: string; audience: string | string
 export class SignInUnavailable extends Error {}
 
 /**
- * One adapter shared between requests, safely. A verifier shares one in-flight load of the issuer's keys between
+ * The person a request's `Authorization` names (AuthAdapter.verifyRequest), through one adapter shared between
+ * requests, safely. A verifier shares one in-flight load of the issuer's keys between
  * requests; on Workers, a request that ends while it loads leaves the others on a promise that never settles, and
  * the verifier never loads again. So `keep` (ctx.waitUntil) holds the calling request until its verify is done,
  * and a verify that throws is tried once more on a new adapter, which replaces the shared one once it answered.
  * Throws SignInUnavailable when that fails too.
  */
-export function sharedVerify(make: () => AuthAdapter, onRetry?: (error: string) => void) {
-  let shared: AuthAdapter | undefined;
-  return async (token: string, keep: (promise: Promise<unknown>) => void): Promise<Person | null> => {
-    const verify = (adapter: AuthAdapter) => {
-      const verifying = adapter.verify(token);
+type RequestAdapter = AuthAdapter & Required<Pick<AuthAdapter, "verifyRequest">>;
+
+export function sharedVerify(make: () => RequestAdapter, onRetry?: (error: string) => void) {
+  let shared: RequestAdapter | undefined;
+  return async (request: Request, keep: (promise: Promise<unknown>) => void): Promise<Person | null> => {
+    const verify = (adapter: RequestAdapter) => {
+      const verifying = adapter.verifyRequest(request);
       keep(verifying.catch(() => {}));
       return verifying;
     };
@@ -167,13 +211,7 @@ export interface SingleUserAuth extends AuthAdapter {
 const ACCESS_S = 600;
 const REFRESH_S = 30 * 86400;
 const DEVICE_S = 600;
-const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 const LOGIN_ID = /^[A-Za-z0-9_-]{16}$/;
-const enc = new TextEncoder();
-const b64 = (v: unknown) => toBase64Url(enc.encode(JSON.stringify(v)));
-const rand = (n: number) => toBase64Url(crypto.getRandomValues(new Uint8Array(n)));
-const sha = async (s: string) => toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(s))));
-const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 const oauthError = (status: number, error: string) => json({ error, error_description: error }, status);
 
 type Grant = { agent: string; app: string } | { agent: string; scopes: AgentScope[] };
@@ -208,15 +246,12 @@ export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
     (keys ??= (async () => {
       let saved = await store.get<{ kid: string; privateJwk: JsonWebKey; publicJwk: JsonWebKey }>("auth:key");
       if (!saved) {
-        const pair = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
-        const publicJwk = (await crypto.subtle.exportKey("jwk", pair.publicKey)) as JsonWebKey;
-        saved = { kid: (await sha(publicJwk.x!)).slice(0, 16), privateJwk: (await crypto.subtle.exportKey("jwk", pair.privateKey)) as JsonWebKey, publicJwk };
+        saved = await generatePlatformKey();
         await store.put("auth:key", saved);
       }
       return {
-        kid: saved.kid,
-        privateKey: await crypto.subtle.importKey("jwk", saved.privateJwk, { name: "Ed25519" }, false, ["sign"]),
-        publicKey: await crypto.subtle.importKey("jwk", saved.publicJwk, { name: "Ed25519" }, false, ["verify"]),
+        ...(await importSigningKey(saved.kid, saved.privateJwk)),
+        publicKey: (await importVerifyingKey(saved.kid, saved.publicJwk)).publicKey,
         jwk: saved.publicJwk,
       };
     })().catch((e) => {
@@ -229,8 +264,6 @@ export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
   const kept = async () => live((await store.get<Record<string, Kept>>("auth:logins")) ?? {});
 
   async function accessToken(login: string, scopes: AgentScope[] = []): Promise<string> {
-    const k = await key();
-    const iat = Math.floor(now() / 1000);
     const u = options.user;
     const payload = {
       iss: issuer,
@@ -242,42 +275,31 @@ export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
       sid: login,
       ...(cleanName(u.name) ? { name: cleanName(u.name) } : {}),
       ...(cleanImage(u.image) ? { picture: cleanImage(u.image) } : {}),
-      iat,
-      exp: iat + ACCESS_S,
-      jti: rand(12),
     };
-    const input = `${b64({ alg: "EdDSA", typ: "at+jwt", kid: k.kid })}.${b64(payload)}`;
-    const sig = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, k.privateKey, enc.encode(input)));
-    return `${input}.${toBase64Url(sig)}`;
+    return (await signPlatformJwt(await key(), "at+jwt", payload, ACCESS_S, now())).token;
   }
 
   /** A new refresh token for a login (a new one, or the one a spent refresh token belonged to), and an access token. */
   async function issue(login: Omit<Login, "expiresAt">) {
-    const refresh = rand(32);
+    const refresh = randomId(32);
     const all = await kept();
-    all[login.id] = { ...login, refresh: await sha(refresh), expiresAt: now() + REFRESH_S * 1000 };
+    all[login.id] = { ...login, refresh: await sha256B64(refresh), expiresAt: now() + REFRESH_S * 1000 };
     await store.put("auth:logins", all);
     return json({ access_token: await accessToken(login.id, login.scopes), refresh_token: refresh, token_type: "Bearer", expires_in: ACCESS_S });
   }
 
   /** The login a refresh token is the current one of, with its id. */
   const byRefresh = async (token: string) => {
-    const hash = await sha(token);
+    const hash = await sha256B64(token);
     return Object.values(await kept()).find((l) => l.refresh === hash);
   };
 
   async function verify(token: string): Promise<(Person & { login: Login }) | null> {
-    const parts = token.split(".");
-    if (parts.length !== 3 || token.length > 4096) return null;
     try {
-      const header = JSON.parse(new TextDecoder().decode(fromBase64(parts[0]!))) as { alg?: string; typ?: string; kid?: string };
-      const k = await key();
-      if (header.alg !== "EdDSA" || header.typ !== "at+jwt" || header.kid !== k.kid) return null;
-      const ok = await crypto.subtle.verify({ name: "Ed25519" }, k.publicKey, fromBase64(parts[2]!) as BufferSource, enc.encode(`${parts[0]}.${parts[1]}`));
-      if (!ok) return null;
-      const c = JSON.parse(new TextDecoder().decode(fromBase64(parts[1]!))) as { iss?: string; aud?: string; sub?: string; exp?: number; sid?: unknown };
-      const t = Math.floor(now() / 1000);
-      if (c.iss !== issuer || c.aud !== origin || c.sub !== options.user.id || typeof c.exp !== "number" || c.exp + 30 < t) return null;
+      const t = now();
+      const c = await verifyPlatformJwt(token, [await key()], "at+jwt", ACCESS_S, t);
+      // 30 seconds' skew past exp, not the platform's 60.
+      if (c.iss !== issuer || c.aud !== origin || c.sub !== options.user.id || c.exp + 30 < Math.floor(t / 1000)) return null;
       // A login that ended (revoked, or its refresh token expired) ends its access tokens too.
       const login = typeof c.sid === "string" && LOGIN_ID.test(c.sid) ? (await kept())[c.sid] : undefined;
       if (!login) return null;
@@ -287,12 +309,6 @@ export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
       return null;
     }
   }
-
-  const userCode = () => {
-    const letters = "BCDFGHJKLMNPQRSTVWXZ";
-    const pick = (n: number) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => letters[b % letters.length]).join("");
-    return `${pick(4)}-${pick(4)}`;
-  };
 
   return {
     verify,
@@ -353,20 +369,22 @@ export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
       if (request.method !== "POST") return oauthError(405, "method_not_allowed");
       // Never from a page: a site can't start or finish a device login through someone's browser.
       if (request.headers.get("origin") !== null && request.headers.get("origin") !== origin) return oauthError(403, "cross_origin");
-      const form = new URLSearchParams(await request.text());
+      const body = await readRequestCapped(request, 16 * 1024).catch(() => undefined);
+      if (!body) return oauthError(413, "invalid_request");
+      const form = new URLSearchParams(new TextDecoder().decode(body));
       if (path === "/device/code") {
         const all = await devices();
         if (Object.keys(all).length >= 20) return oauthError(429, "slow_down");
-        const deviceCode = rand(32);
-        const code = userCode();
-        const deviceName = form.get("device_name")?.trim().slice(0, 64) || undefined;
+        const deviceCode = randomId(32);
+        const code = newUserCode();
+        const deviceName = cleanText(form.get("device_name"), 64);
         // The app the CLI signs in for, as RFC 8707 names a token's resource; a CLI from before names the host's origin.
         const resource = form.get("resource") ?? "";
         const app = resource.length <= 512 && parseDid(resource) ? resource : undefined;
         // Host actions instead of an app (AGENT_SCOPES): one this host doesn't know, or both at once, is refused.
         const scopes = agentScopes(form.get("scope"));
         if (!scopes || (scopes.length && app)) return oauthError(400, "invalid_scope");
-        all[await sha(deviceCode)] = { userCode: code, ...(deviceName ? { deviceName } : {}), ...(app ? { app } : {}), ...(scopes.length ? { scopes } : {}), expiresAt: now() + DEVICE_S * 1000 };
+        all[await sha256B64(deviceCode)] = { userCode: code, ...(deviceName ? { deviceName } : {}), ...(app ? { app } : {}), ...(scopes.length ? { scopes } : {}), expiresAt: now() + DEVICE_S * 1000 };
         await store.put("auth:devices", all);
         const page = options.verificationUri ?? `${origin}/device`;
         return json({ device_code: deviceCode, user_code: code, verification_uri: page, verification_uri_complete: `${page}?user_code=${code}`, expires_in: DEVICE_S, interval: 2 });
@@ -375,13 +393,13 @@ export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
         const grant = form.get("grant_type");
         if (grant === DEVICE_GRANT) {
           const all = await devices();
-          const id = await sha(form.get("device_code") ?? "");
+          const id = await sha256B64(form.get("device_code") ?? "");
           const d = all[id];
           if (!d) return oauthError(400, "expired_token");
           if (!d.approved) return oauthError(400, "authorization_pending");
           delete all[id];
           await store.put("auth:devices", all);
-          return issue({ id: rand(12), ...d.approved, ...(d.deviceName ? { device: d.deviceName } : {}), at: now() });
+          return issue({ id: randomId(12), ...d.approved, ...(d.deviceName ? { device: d.deviceName } : {}), at: now() });
         }
         if (grant === "refresh_token") {
           const login = await byRefresh(form.get("refresh_token") ?? "");

@@ -1,0 +1,25 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/did/v1",
+    "https://w3id.org/security/multikey/v1"
+  ],
+  "id": "did:web:appos.assistant-ui.workers.dev:apps:aigateway",
+  "verificationMethod": [
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:aigateway#appos",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:apps:aigateway",
+      "publicKeyMultibase": "z6MkmCDz4YJAUsGDgFn1QnhbgyYgiRLud13YfmHpKnkTyF4h"
+    }
+  ],
+  "assertionMethod": [
+    "did:web:appos.assistant-ui.workers.dev:apps:aigateway#appos"
+  ],
+  "service": [
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:aigateway#updates",
+      "type": "AppOSUpdates",
+      "serviceEndpoint": "https://appos.assistant-ui.workers.dev/apps/aigateway/updates.json"
+    }
+  ]
+}

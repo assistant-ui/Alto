@@ -20,9 +20,3 @@
 .markdown kbd {
   @apply rounded-md border border-b-2 px-1.5 py-px font-mono text-meta;
 }
-.markdown .task {
-  @apply mr-1.5 align-[-1px] accent-foreground;
-}
-.markdown li:has(> .task) {
-  @apply -ml-5 list-none;
-}

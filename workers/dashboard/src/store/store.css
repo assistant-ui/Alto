@@ -1,16 +1,4 @@
 /* The built-in App Store (StorePane.tsx). */
-.store-pane {
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-.store {
-  width: 100%;
-  max-width: 640px;
-  margin: 0 auto;
-  padding: 32px 16px calc(32px + var(--safe-bottom));
-}
-
 .store h1 {
   margin: 0 0 16px;
   font-size: 22px;

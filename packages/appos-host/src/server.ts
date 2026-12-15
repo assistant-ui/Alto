@@ -10,7 +10,7 @@
 //   return aiResponse(await request.json(), { model: () => anthropic("claude-haiku-5-5"), signal: request.signal });
 //
 // Imports carry .ts so Node can run this file with type stripping.
-import { AiError, plainAiError, plainPart, sanitizeAiOptions, type AiErrorData, type AiStreamPart } from "./ai-call.ts";
+import { AiError, plainAiError, plainPart, sanitizeAiOptions, type AiErrorData, type AiStreamPart } from "../../../workers/dashboard/src/lib/ai-call.ts";
 
 export { AiError, type AiErrorData };
 /**
@@ -58,7 +58,8 @@ export async function aiResponse(body: unknown, { model, signal, headers }: AiRe
   const encoder = new TextEncoder();
   const line = (m: unknown) => encoder.encode(`${JSON.stringify(m)}\n`);
   const abort = new AbortController();
-  signal?.addEventListener("abort", () => abort.abort(), { once: true });
+  if (signal?.aborted) abort.abort();
+  else signal?.addEventListener("abort", () => abort.abort(), { once: true });
   let reader: ReadableStreamDefaultReader<unknown> | undefined;
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {

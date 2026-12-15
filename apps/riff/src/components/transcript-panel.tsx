@@ -1,7 +1,7 @@
 import { Check, ScrollText, Sparkles, X } from "lucide-react";
 import { motion } from "motion/react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
-import { type AgentRun, type ModelCall, type Segment, speakerLabel } from "@shared/protocol";
+import { type AgentRun, type ModelCall, type Segment, speakerLabel, type Utterance } from "@shared/protocol";
 import { useStickToBottom } from "@/hooks/use-stick-to-bottom";
 import { Button, Tooltip, TooltipContent, TooltipTrigger } from "appos-ui";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
@@ -14,7 +14,6 @@ import { cn } from "@/lib/utils";
 const speakerColor = ["text-sky-600 dark:text-sky-400", "text-violet-600 dark:text-violet-400", "text-amber-600 dark:text-amber-400", "text-emerald-600 dark:text-emerald-400"];
 
 const runStatusLabel: Record<AgentRun["status"], string> = {
-  queued: "Waiting",
   running: "Reading…",
   done: "Done",
   error: "Error",
@@ -27,8 +26,8 @@ const totalCost = (calls: ModelCall[]) =>
 /** A transcript line: its time on the left, who said what on the right. */
 const LINE = "grid grid-cols-[3.25rem_1fr] gap-x-2 px-4 py-1 text-sm";
 
-/** The run that read a line, numbered in session order. */
-type LineRun = { run: AgentRun; n: number };
+/** A transcript line picked to scroll to; `done` once the panel has. */
+export type Jump = TranscriptTarget & { n: number; done?: boolean };
 
 /**
  * The transcript with a marker at the point the agent has caught up to; lines below it are still waiting to be read.
@@ -41,19 +40,22 @@ export function TranscriptPanel({
   runs,
   speakerName,
   jump,
+  onJumped,
   iconRef,
   iconHidden,
   actions,
 }: {
   transcript: readonly Segment[];
   /** The words being spoken right now, shown last until they are finalized. */
-  partial: Segment | null;
+  partial: Utterance | null;
   /** How many transcript lines the agent has taken in. */
   processed: number;
   runs: AgentRun[];
   speakerName: string;
   /** A line to scroll to and flash, picked elsewhere; `n` changes on every pick. */
-  jump: (TranscriptTarget & { n: number }) | null;
+  jump: Jump | null;
+  /** Called once `jump` has been scrolled to, so the panel opening again later doesn't scroll back to it. */
+  onJumped: () => void;
   /** The title's icon, which App flies in from the floating toggle; hidden while it is in flight. */
   iconRef: React.Ref<HTMLSpanElement>;
   iconHidden: boolean;
@@ -66,33 +68,34 @@ export function TranscriptPanel({
   const caughtUp = Math.min(processed, transcript.length);
   const reading = runs.some((run) => run.status === "running");
 
-  // A run read the lines from where the previous run stopped up to its own `upTo`; runs from before that was
-  // recorded have no range and are left out.
+  // An updater run that succeeded records the lines it read; failed runs and reorganize passes read none.
   const lineRuns = useMemo(() => {
-    const byLine: (LineRun | undefined)[] = [];
-    let from = 0;
-    runs.forEach((run, i) => {
-      if (run.upTo === undefined) return;
-      for (let line = from; line < Math.min(run.upTo, transcript.length); line++) byLine[line] = { run, n: i + 1 };
-      from = Math.max(from, run.upTo);
-    });
+    const byLine: (AgentRun | undefined)[] = [];
+    for (const run of runs) {
+      if (run.from === undefined || run.upTo === undefined) continue;
+      for (let line = run.from; line < Math.min(run.upTo, transcript.length); line++) byLine[line] = run;
+    }
     return byLine;
   }, [runs, transcript.length]);
 
   const { ref, onScroll } = useStickToBottom<HTMLDivElement>(`${transcript.length}:${caughtUp}:${partial?.text.length ?? 0}`);
   const waiting = transcript.length - caughtUp;
 
-  const [flashed, setFlashed] = useState<number | null>(null);
+  const [flashed, setFlashed] = useState<{ index: number; n: number } | null>(null);
   useEffect(() => {
-    if (!jump) return;
+    if (!jump || jump.done) return;
+    onJumped();
     const index = lineFor(transcript, jump);
     if (index === -1) return;
     ref.current?.querySelector(`[data-line="${index}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
-    setFlashed(index);
-    const timer = setTimeout(() => setFlashed(null), 2500);
-    return () => clearTimeout(timer);
+    setFlashed({ index, n: jump.n });
     // Only a new pick scrolls; the transcript growing afterwards must not pull the view back.
   }, [jump?.n]);
+  useEffect(() => {
+    if (!flashed) return;
+    const timer = setTimeout(() => setFlashed(null), 2500);
+    return () => clearTimeout(timer);
+  }, [flashed]);
 
   return (
     // Fills the transcript sidebar, which slides in and out at its full width.
@@ -131,8 +134,8 @@ export function TranscriptPanel({
                     pending={i >= caughtUp}
                     speakerName={speakerName}
                     lineRun={lineRun}
-                    highlighted={!!lineRun && lineRun.run.id === hoveredRun}
-                    flashed={i === flashed}
+                    highlighted={!!lineRun && lineRun.id === hoveredRun}
+                    flashed={i === flashed?.index}
                     onHover={setHoveredRun}
                   />
                   {i === caughtUp - 1 && <AgentMarker reading={reading} waiting={waiting} />}
@@ -172,7 +175,7 @@ function Line({
   newSpeaker: boolean;
   pending: boolean;
   speakerName: string;
-  lineRun: LineRun | undefined;
+  lineRun: AgentRun | undefined;
   /** Another line read by the same run is hovered. */
   highlighted: boolean;
   /** Just jumped to from the subject map. */
@@ -180,7 +183,7 @@ function Line({
   onHover: (runId: string | null) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const edited = !!lineRun && lineRun.run.edits.some((e) => e.ok);
+  const edited = !!lineRun && lineRun.edits.some((e) => e.ok);
 
   const row = (
     <div
@@ -192,7 +195,7 @@ function Line({
         (highlighted || open) && "bg-muted/60",
         flashed && "bg-amber-400/25 duration-700",
       )}
-      onPointerEnter={(event) => event.pointerType === "mouse" && lineRun && onHover(lineRun.run.id)}
+      onPointerEnter={(event) => event.pointerType === "mouse" && lineRun && onHover(lineRun.id)}
       onPointerLeave={(event) => event.pointerType === "mouse" && onHover(null)}
       // Hover cards don't open on touch, so a tap toggles it.
       onClick={() => lineRun && setOpen((o) => !o)}
@@ -219,23 +222,24 @@ function Line({
     <HoverCard open={open} onOpenChange={setOpen} openDelay={250} closeDelay={150}>
       <HoverCardTrigger asChild>{row}</HoverCardTrigger>
       <HoverCardContent side="left" align="start" sideOffset={8} collisionPadding={12} className="w-80 max-w-[calc(100vw-24px)] p-3">
-        <RunDetails {...lineRun} />
+        <RunDetails run={lineRun} />
       </HoverCardContent>
     </HoverCard>
   );
 }
 
 /** What one run did: its edits to the map, its thinking when there was any, and what it cost. */
-function RunDetails({ run, n }: LineRun) {
-  const calls = run.calls ?? [];
+function RunDetails({ run }: { run: AgentRun }) {
+  const calls = run.calls;
   const cost = totalCost(calls);
   const applied = run.edits.filter((e) => e.ok).length;
   return (
     <div className="space-y-2.5 text-xs">
       <div className="flex items-center gap-2">
-        <span className="text-sm font-medium">Run {n}</span>
+        <span className="text-sm font-medium">Run {run.n}</span>
         <span className="text-muted-foreground">
           {run.status !== "done" ? runStatusLabel[run.status] : applied > 0 ? `${applied} edit${applied === 1 ? "" : "s"}` : "No change"}
+          {run.tries && run.tries > 1 && ` · try ${run.tries}`}
         </span>
         <span className="ml-auto text-muted-foreground tabular-nums">
           {cost !== undefined && formatCost(cost)}

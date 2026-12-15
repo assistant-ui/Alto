@@ -1,5 +1,5 @@
 // The Share sheet: one for every app's cloud files (Home's file menu, the Files
-// app's Share, or the app's appos.openShare(id)). Everyone on the file sees who
+// app's Share, or the app's appos.share(id)). Everyone on the file sees who
 // is on it; its owner also invites people by handle or appOS ID, changes their
 // role or removes them, and picks who the file's link lets in. Sharing is per
 // file: there are no shared folders. It also lists the agents (MCP clients,
@@ -7,18 +7,19 @@
 // the owner sees and revokes all of them, anyone else their own. The cloud
 // enforces all of it (workers/cloud/acl.ts, workers/cloud/agents.ts); this only shows it. Menus are the sheet's own, inside the
 // dialog, so they sit above it and the keyboard reaches them.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { getApp } from "../lib/apps";
 import { backendApp, shareCall, type BackendApp } from "../lib/backend";
 import { personByHandle, shareLink } from "../lib/cloud";
 import { appHash } from "../lib/hosted";
 import { liveFilesOf, liveFileTitle } from "../lib/live-files";
-import { parseLiveWorkerId } from "../lib/live-workers/model";
-import { accessChange, initials, linkAccess, linkToCopy, type LinkAccess, type LinkRole, type ShareLinkRow } from "../lib/share-access";
+import { parseLiveWorkerId, type GrantRole, type Role } from "../lib/live-workers/model";
+import { accessChange, initials, linkAccess, linkToCopy, type LinkAccess, type ShareLinkRow } from "../lib/share-access";
+import { AGENT_VIA, type AgentVia } from "../lib/agent-scopes";
 import { Avatar } from "./Avatar";
 import { useSheet } from "./HomeSheets";
+import { Menu } from "./Menu";
 
-type Role = "owner" | LinkRole;
 interface Person {
   id: string;
   role: Role | null;
@@ -32,19 +33,19 @@ interface Agent {
   user: string;
   name: string;
   kind: "cimd" | "dcr" | "appos";
-  via: "mcp" | "cli" | "git";
+  via: AgentVia;
   resource: string;
   at: number;
   used?: number;
-  /** It reaches this file through its person's workspace (<handle>/mcp). */
-  workspace?: true;
 }
 interface State {
   isOwner: boolean;
   me: string;
   agents: Agent[];
   owner: string;
-  roles: Record<string, LinkRole>;
+  roles: Record<string, GrantRole>;
+  /** People invited who haven't answered (no access yet): the owner's view only. */
+  invited: Record<string, { role: GrantRole; expiresAt: number; handle?: string; name?: string }>;
   people: Person[];
   links: ShareLinkRow[];
   url: (key: string) => string;
@@ -60,7 +61,6 @@ const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "s
 /** "since 5:40" today, "since Nov 26" before. */
 const since = (t: number) =>
   `since ${new Date(t).toDateString() === new Date().toDateString() ? new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : day(t)}`;
-const VIA: Record<Agent["via"], string> = { mcp: "MCP", cli: "CLI", git: "Git" };
 
 function accessHint(access: LinkAccess, link: ShareLinkRow | undefined): string {
   if (access === "none") return "No link. Only the people above can open it.";
@@ -76,7 +76,7 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [who, setWho] = useState("");
-  const [inviteRole, setInviteRole] = useState<LinkRole>("editor");
+  const [inviteRole, setInviteRole] = useState<GrantRole>("editor");
   const [inviteError, setInviteError] = useState("");
   const [manual, setManual] = useState("");
   // The one open menu, by its id: Escape closes it, not the sheet.
@@ -92,12 +92,12 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
     const [hash, info, members, people, agents] = await Promise.all([
       appHash(app),
       shareCall<{ isOwner: boolean; me?: string; roles: string[] }>(b, liveWorker, "_info"),
-      shareCall<{ owner: string; roles: Record<string, LinkRole> }>(b, liveWorker, "_members"),
+      shareCall<{ owner: string; roles: Record<string, GrantRole>; invited?: State["invited"] }>(b, liveWorker, "_members"),
       shareCall<{ people: Person[] }>(b, liveWorker, "_people"),
       cloud ? shareCall<{ agents: Agent[] }>(b, liveWorker, "_agents").then((r) => r.agents, () => []) : Promise.resolve([]),
     ]);
     const links = info.isOwner ? (await shareCall<{ links: ShareLinkRow[] }>(b, liveWorker, "_links")).links : [];
-    // Opened by an app (appos.openShare): the file's name as this device knows it.
+    // Opened by an app (appos.share): the file's name as this device knows it.
     if (!given) setTitle(liveFileTitle((await liveFilesOf(appId)).find((g) => g.actor === liveWorker) ?? {}, app));
     setState({
       isOwner: info.isOwner,
@@ -105,6 +105,7 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
       agents,
       owner: members.owner,
       roles: members.roles,
+      invited: members.invited ?? {},
       people: people.people,
       links,
       url: (key) => shareLink(app.bundleId, liveWorker, hash, key),
@@ -171,11 +172,12 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
       const name = found.name ?? (found.handle ? `@${found.handle}` : found.id);
       if (found.id === state.owner) throw new Error(`${name} owns this file.`);
       const had = state.roles[found.id];
-      await shareCall(backendApp(app), liveWorker, "_members", "POST", { user: found.id, role: inviteRole });
+      const r = await shareCall<{ pending?: string }>(backendApp(app), liveWorker, "_members", "POST", { user: found.id, role: inviteRole });
       await load();
       setWho("");
       const as = inviteRole === "editor" ? "an editor" : "a viewer";
-      setNote(had ? `${name} is ${as} now.` : `Added ${name} as ${as}.`);
+      // Someone with no link to the owner yet is invited: no access until they accept in their Home.
+      setNote(r.pending ? `Invited ${name} as ${as}. They get access once they accept.` : had ? `${name} is ${as} now.` : `Added ${name} as ${as}.`);
     } catch (err) {
       setInviteError((err as Error).message);
     } finally {
@@ -184,7 +186,7 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
     }
   }
 
-  const setRole = (id: string, role: LinkRole) =>
+  const setRole = (id: string, role: GrantRole) =>
     void run(async (b) => {
       await shareCall(b, liveWorker, "_members", "POST", { user: id, role });
       return `${nameOf(id)} is ${role === "editor" ? "an editor" : "a viewer"} now.`;
@@ -194,6 +196,13 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
     void run(async (b) => {
       const r = await shareCall<{ rotated?: { id: string } }>(b, liveWorker, "_members", "DELETE", { user: id });
       return r.rotated ? `Removed ${nameOf(id)}. The links they could rejoin by were replaced.` : `Removed ${nameOf(id)}.`;
+    });
+
+  /** Withdraws an invite not yet answered: gone from their Home too. */
+  const withdraw = (id: string, name: string) =>
+    void run(async (b) => {
+      await shareCall(b, liveWorker, "_members", "DELETE", { user: id });
+      return `Withdrew ${name}'s invite.`;
     });
 
   const setAccess = (next: LinkAccess) =>
@@ -314,6 +323,29 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
               );
             })}
           </ul>
+          {Object.keys(state.invited).length > 0 && (
+            <ul className="sharing-people" aria-label="Invited">
+              {Object.entries(state.invited).map(([id, i]) => {
+                const name = i.name ?? (i.handle ? `@${i.handle}` : id);
+                return (
+                  <li key={id} data-invited={id}>
+                    <Avatar label={name} text={initials(i.name ?? i.handle ?? id)} />
+                    <span className="sharing-who">
+                      <span className="sharing-name">{name}</span>
+                      <small>
+                        Invited (pending) as {ROLE[i.role]} · until {day(i.expiresAt)}
+                      </small>
+                    </span>
+                    {state.isOwner && (
+                      <button type="button" className="sharing-secondary" disabled={busy} onClick={() => withdraw(id, name)} aria-label={`Withdraw ${name}'s invite`}>
+                        Withdraw
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
           {!state.isOwner && <p className="sharing-quiet">Only the owner changes who has access.</p>}
         </section>
       )}
@@ -327,8 +359,7 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
                 <span className="sharing-who">
                   <span className="sharing-name">{a.name}</span>
                   <small>
-                    {VIA[a.via]}
-                    {a.workspace ? " through a workspace" : ""} · {since(a.at)}
+                    {AGENT_VIA[a.via]} · {since(a.at)}
                     {a.user !== state.me ? ` · ${nameOf(a.user)}'s` : ""}
                     {a.kind === "dcr" ? " · unverified" : ""}
                   </small>
@@ -399,7 +430,7 @@ interface Choice<T extends string> {
   separator?: boolean;
 }
 
-/** A button that opens a menu of choices, rendered inside the sheet next to it. Arrow keys move, Escape closes. */
+/** A button that opens a menu of choices (the shell's Menu), inside the sheet next to it. */
 function MenuButton<T extends string>({
   id,
   open,
@@ -449,128 +480,29 @@ function MenuButton<T extends string>({
         <Glyph kind="chevron" />
       </button>
       {isOpen && (
-        <MenuPopup
-          name={name}
-          trigger={trigger}
+        <Menu
+          label={name}
+          anchor={trigger.current}
           align={align}
-          value={value}
-          choices={choices}
-          onClose={(refocus) => {
-            setOpen(null);
-            if (refocus) trigger.current?.focus();
-          }}
-          onPick={onPick}
+          onClose={() => setOpen(null)}
+          items={choices.map((c) => ({
+            label: c.label,
+            danger: c.danger,
+            separator: c.separator,
+            checked: c.check ? c.value === value : undefined,
+            run: () => {
+              if (!c.check || c.value !== value) onPick(c.value);
+            },
+          }))}
         />
       )}
     </>
   );
 }
 
-function MenuPopup<T extends string>({
-  name,
-  trigger,
-  align,
-  value,
-  choices,
-  onClose,
-  onPick,
-}: {
-  name: string;
-  trigger: RefObject<HTMLButtonElement | null>;
-  align: "start" | "end";
-  value: string;
-  choices: Choice<T>[];
-  onClose: (refocus: boolean) => void;
-  onPick: (value: T) => void;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  const items = () => [...(ref.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-
-  // Under its button (above when there's no room), kept on screen, before it shows; the current choice takes focus.
-  useLayoutEffect(() => {
-    const el = ref.current!;
-    const t = trigger.current!.getBoundingClientRect();
-    const m = el.getBoundingClientRect();
-    const below = t.bottom + 4;
-    el.style.left = `${Math.max(8, Math.min(align === "end" ? t.right - m.width : t.left, innerWidth - m.width - 8))}px`;
-    el.style.top = `${below + m.height > innerHeight - 8 && t.top - 4 - m.height >= 8 ? t.top - 4 - m.height : below}px`;
-    el.dataset.placed = "";
-    (el.querySelector<HTMLButtonElement>('[aria-checked="true"]') ?? items()[0])?.focus();
-  }, [trigger, align]);
-
-  // A press elsewhere, a scroll or a resize closes it.
-  useEffect(() => {
-    const away = (e: Event) => {
-      const t = e.target as Node;
-      if (!ref.current?.contains(t) && !trigger.current?.contains(t)) closeRef.current(false);
-    };
-    const moved = (e: Event) => {
-      if (!ref.current?.contains(e.target as Node)) closeRef.current(false);
-    };
-    const resized = () => closeRef.current(false);
-    document.addEventListener("pointerdown", away, true);
-    document.addEventListener("scroll", moved, true);
-    window.addEventListener("resize", resized);
-    window.addEventListener("blur", resized);
-    return () => {
-      document.removeEventListener("pointerdown", away, true);
-      document.removeEventListener("scroll", moved, true);
-      window.removeEventListener("resize", resized);
-      window.removeEventListener("blur", resized);
-    };
-  }, [trigger]);
-
-  return (
-    <div
-      ref={ref}
-      className="menu sharing-menu"
-      role="menu"
-      aria-label={name}
-      onKeyDown={(e) => {
-        const list = items();
-        const i = list.indexOf(document.activeElement as HTMLButtonElement);
-        const go = (n: number) => (e.preventDefault(), list[(n + list.length) % list.length]?.focus());
-        if (e.key === "ArrowDown") go(i + 1);
-        else if (e.key === "ArrowUp") go(i - 1);
-        else if (e.key === "Home") go(0);
-        else if (e.key === "End") go(list.length - 1);
-        else if (e.key === "Escape" || e.key === "Tab") {
-          e.preventDefault();
-          e.stopPropagation();
-          onClose(true);
-        }
-      }}
-    >
-      {choices.map((c) => (
-        <div key={c.value} role="none">
-          {c.separator && <hr />}
-          <button
-            type="button"
-            role={c.check ? "menuitemradio" : "menuitem"}
-            aria-checked={c.check ? c.value === value : undefined}
-            className={c.danger ? "danger" : undefined}
-            tabIndex={-1}
-            onClick={() => {
-              onClose(true);
-              if (!c.check || c.value !== value) onPick(c.value);
-            }}
-          >
-            <span className="sharing-check" aria-hidden>
-              {c.check && c.value === value && <Glyph kind="check" />}
-            </span>
-            {c.label}
-          </button>
-        </div>
-      ))}
-    </div>
-  );
-}
 
 const GLYPHS = {
   chevron: <path d="M7 10l5 5 5-5" />,
-  check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
   lock: (
     <>
       <rect x="5" y="11" width="14" height="9" rx="2" />

@@ -1,4 +1,5 @@
 // The small pieces CodeStorage's pages share: avatars, times and counts.
+import { ago } from "appos-ui/ago";
 
 function hash(text: string): number {
   let h = 0;
@@ -20,27 +21,6 @@ export function Avatar({ name, email, size = 20 }: { name: string; email: string
       {initials}
     </span>
   );
-}
-
-const RELATIVE = typeof Intl !== "undefined" ? new Intl.RelativeTimeFormat("en", { numeric: "auto" }) : undefined;
-
-const UNITS: [Intl.RelativeTimeFormatUnit, number, number][] = [
-  ["minute", 60, 3600],
-  ["hour", 3600, 86400],
-  ["day", 86400, 7 * 86400],
-  ["week", 7 * 86400, 30 * 86400],
-  ["month", 30 * 86400, 365 * 86400],
-  ["year", 365 * 86400, Infinity],
-];
-
-/** "3 days ago", "last week", "yesterday": how long ago `ms` was. */
-export function ago(ms: number, now = Date.now()): string {
-  const s = Math.round((ms - now) / 1000);
-  const a = Math.abs(s);
-  if (a < 45) return "just now";
-  const [unit, size] = UNITS.find(([, , below]) => a < below)!;
-  const n = Math.round(s / size) || Math.sign(s) || -1;
-  return RELATIVE ? RELATIVE.format(n, unit) : `${Math.abs(n)} ${unit}s ago`;
 }
 
 export const fullDate = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });

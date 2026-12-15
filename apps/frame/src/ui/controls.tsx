@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
+import { composing } from "appos-ui/keys";
+import { Select } from "appos-ui";
 
 export function IconButton({
   icon,
@@ -49,8 +51,8 @@ function format(value: number | "mixed", decimals: number): string {
 }
 
 /**
- * A compact number input. Enter or blur commits; arrow keys step (Shift = 10);
- * dragging the label scrubs, previewing until release.
+ * A compact number input. Enter or blur commits what was typed, Escape drops it; arrow keys step (Shift = 10);
+ * dragging the label scrubs, previewing until release (`onCancel` ends a preview that commits nothing).
  */
 export function NumberField({
   label,
@@ -58,6 +60,7 @@ export function NumberField({
   value,
   onCommit,
   onPreview,
+  onCancel,
   min,
   max,
   decimals = 2,
@@ -69,6 +72,7 @@ export function NumberField({
   value: number | "mixed";
   onCommit: (value: number) => void;
   onPreview?: (value: number) => void;
+  onCancel?: () => void;
   min?: number;
   max?: number;
   decimals?: number;
@@ -77,11 +81,20 @@ export function NumberField({
 }) {
   // While focused the input holds a draft; otherwise it always shows the live value.
   const [draft, setDraft] = useState<string | null>(null);
+  // The text the field showed when focused (or after an arrow step): leaving it unchanged commits nothing, so a click in
+  // and out doesn't round the value to what is shown.
+  const shown = useRef("");
+  const cancelled = useRef(false);
   const clamp = (v: number) => Math.min(max ?? Infinity, Math.max(min ?? -Infinity, v));
   const commitDraft = () => {
-    const parsed = Number.parseFloat(draft ?? "");
+    const typed = draft ?? "";
     setDraft(null);
-    if (Number.isFinite(parsed) && parsed !== value) onCommit(clamp(parsed));
+    if (cancelled.current) {
+      cancelled.current = false;
+      return;
+    }
+    const parsed = Number.parseFloat(typed);
+    if (typed !== shown.current && Number.isFinite(parsed) && parsed !== value) onCommit(clamp(parsed));
   };
 
   const scrub = (e: React.PointerEvent<HTMLSpanElement>) => {
@@ -96,13 +109,16 @@ export function NumberField({
       latest = clamp(Math.round(start + (ev.clientX - startX) * (ev.shiftKey ? 10 : 1)));
       onPreview?.(latest);
     };
-    const onUp = () => {
+    const onUp = (ev: PointerEvent) => {
       target.removeEventListener("pointermove", onMove);
       target.removeEventListener("pointerup", onUp);
-      if (latest !== start) onCommit(latest);
+      target.removeEventListener("pointercancel", onUp);
+      if (ev.type === "pointerup" && latest !== start) onCommit(latest);
+      else onCancel?.();
     };
     target.addEventListener("pointermove", onMove);
     target.addEventListener("pointerup", onUp);
+    target.addEventListener("pointercancel", onUp);
   };
 
   return (
@@ -118,20 +134,22 @@ export function NumberField({
         placeholder={value === "mixed" ? "Mixed" : undefined}
         onChange={(e) => setDraft(e.target.value)}
         onFocus={(e) => {
-          setDraft(format(value, decimals));
+          shown.current = format(value, decimals);
+          setDraft(shown.current);
           e.currentTarget.select();
         }}
         onBlur={commitDraft}
         onKeyDown={(e) => {
-          if (e.key === "Enter") e.currentTarget.blur();
+          if (e.key === "Enter" && !composing(e)) e.currentTarget.blur();
           if (e.key === "Escape") {
-            setDraft(format(value, decimals));
+            cancelled.current = true;
             e.currentTarget.blur();
           }
           if ((e.key === "ArrowUp" || e.key === "ArrowDown") && value !== "mixed") {
             e.preventDefault();
             const next = clamp(value + (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1));
-            setDraft(format(next, decimals));
+            shown.current = format(next, decimals);
+            setDraft(shown.current);
             onCommit(next);
           }
         }}
@@ -142,11 +160,18 @@ export function NumberField({
   );
 }
 
-/** A native color picker whose live changes preview and whose final pick commits once. */
+/**
+ * A native color picker whose live changes preview and whose final pick commits once. It stays the same input through a
+ * pick: its preview changes `color`, and an input made anew for it would leave the pick's final change on the old one.
+ */
 export function ColorSwatch({ label, color, onPreview, onCommit }: { label: string; color: string; onPreview: (color: string) => void; onCommit: (color: string) => void }) {
   const ref = useRef<HTMLInputElement>(null);
   const handlers = useRef({ onPreview, onCommit });
   handlers.current = { onPreview, onCommit };
+  // A color from elsewhere (an undo, the hex field, someone else) shows in it.
+  useEffect(() => {
+    if (ref.current && ref.current.value !== color.toLowerCase()) ref.current.value = color;
+  }, [color]);
   useEffect(() => {
     const input = ref.current;
     if (!input) return;
@@ -165,7 +190,6 @@ export function ColorSwatch({ label, color, onPreview, onCommit }: { label: stri
       type="color"
       aria-label={label}
       defaultValue={color}
-      key={color}
       className="size-5 shrink-0 cursor-pointer rounded-sm border border-line bg-transparent p-0 [&::-moz-color-swatch]:rounded-sm [&::-moz-color-swatch]:border-0 [&::-webkit-color-swatch]:rounded-sm [&::-webkit-color-swatch]:border-0 [&::-webkit-color-swatch-wrapper]:p-0"
     />
   );
@@ -191,7 +215,7 @@ export function HexField({ label, color, onCommit }: { label: string; color: str
       }}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
-      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+      onKeyDown={(e) => e.key === "Enter" && !composing(e) && e.currentTarget.blur()}
       className="h-7 w-full min-w-0 rounded-md bg-transparent px-1.5 font-mono text-[11px] uppercase outline-none hover:outline hover:outline-line focus-visible:outline-2 focus-visible:outline-mark"
     />
   );
@@ -199,14 +223,16 @@ export function HexField({ label, color, onCommit }: { label: string; color: str
 
 export function SelectField<T extends string | number>({ label, value, options, onChange }: { label: string; value: T | "mixed"; options: { value: T; label: string }[]; onChange: (value: T) => void }) {
   return (
-    <select
+    // The panel's field look (as NumberField's and HexField's) on appOS's select, which brings the chevron and the list.
+    <Select
+      size="sm"
       aria-label={label}
       value={value === "mixed" ? "" : String(value)}
       onChange={(e) => {
         const option = options.find((o) => String(o.value) === e.target.value);
         if (option) onChange(option.value);
       }}
-      className="h-7 w-full min-w-0 rounded-md bg-field px-1.5 text-[11px] text-fg outline-none hover:outline hover:outline-line focus-visible:outline-2 focus-visible:outline-mark"
+      className="w-full rounded-md border-0 bg-field pl-1.5 text-[11px] text-fg hover:bg-field hover:outline hover:outline-line open:bg-field focus-visible:ring-0 focus-visible:outline-2 focus-visible:outline-mark"
     >
       {value === "mixed" && <option value="">Mixed</option>}
       {options.map((o) => (
@@ -214,7 +240,7 @@ export function SelectField<T extends string | number>({ label, value, options, 
           {o.label}
         </option>
       ))}
-    </select>
+    </Select>
   );
 }
 

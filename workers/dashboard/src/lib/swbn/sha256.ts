@@ -1,6 +1,6 @@
 // SHA-256 without WebCrypto, for code that must stay synchronous: pack.ts
 // writes big files' chunk tables (range.ts) while it builds a bundle, in the
-// browser and in Node alike. Checked against node:crypto in the tests.
+// browser and in Node alike.
 
 const K = Uint32Array.from([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01,

@@ -2,18 +2,21 @@
 // runs before it stores a bundle (workers/dashboard/src/lib/swbn/verify.ts), then reads the
 // backend out of the verified bytes. Nothing reaches the Worker Loader that
 // did not pass here.
-import { RESOLVERS, checkIdentity, labelForId, parseDid, type VerifiedIdentity } from "../dashboard/src/lib/swbn/identity";
+import { sha256Hex } from "../dashboard/src/lib/swbn/digest";
+import { allowedKeys, checkIdentity, labelForId, parseDid, type VerifiedIdentity } from "../dashboard/src/lib/swbn/identity";
 import { parseSignedBundle, verifyOne } from "../dashboard/src/lib/swbn/integrity";
 import { parseKey } from "../dashboard/src/lib/swbn/keys";
-import { manifestInfo, readBundleFile, type BackendInfo, type ConnectionsInfo, type GithubInfo, type OpenWebInfo, type ServerInfo } from "../dashboard/src/lib/swbn/manifest";
-import { BundleRangeError, hex, RangeBundle, rangeManifest, readHead, truncated, verifyHead, type RangeHead, type RangeSource } from "../dashboard/src/lib/swbn/range";
-import { asRelease, compareReleases, parseVersion, type Release } from "../dashboard/src/lib/swbn/release";
+import { manifestInfo, type Api, type BackendInfo, type Heritage, type ConnectionsInfo, type OpenWebInfo, type ServerInfo } from "../dashboard/src/lib/swbn/manifest";
+import type { RoleName } from "../dashboard/src/lib/roles";
+import { BundleRangeError, RangeBundle, rangeManifest, readHead, truncated, verifyHead, type RangeHead, type RangeSource } from "../dashboard/src/lib/swbn/range";
+import { hex } from "../dashboard/src/lib/swbn/digest";
+import { asRelease, compareReleases, type Release } from "../dashboard/src/lib/swbn/release";
 import { verifyBundle, verifyRangeHead, VerifyError, type VerifiedBundle } from "../dashboard/src/lib/swbn/verify";
+import { pathOfUrl, readWbn } from "../dashboard/src/lib/swbn/wbn";
+import { BUNDLE_MAX_BYTES } from "../dashboard/src/lib/swbn/updates";
 
 /** A backend module is one bundled ES module; this is its cap. */
-export const MAX_BACKEND_BYTES = 4 * 1024 * 1024;
-/** The cap on a signed bundle sent whole, in one request, and checked in memory (same as updates). */
-export const MAX_BUNDLE_BYTES = 32 * 1024 * 1024;
+const MAX_BACKEND_BYTES = 4 * 1024 * 1024;
 /**
  * The cap on a signed bundle sent in parts (verifyDeployRange): it is never held whole, so this is only what a store
  * is willing to keep of one build.
@@ -34,11 +37,8 @@ export interface Deployed {
   build?: number;
   /** appos.minimumBuild: no server below it runs once this build is stored (AppStore.serverCode). */
   minimumBuild?: number;
-  /**
-   * The highest release this instance ever ran (never goes down). Records
-   * from before builds hold a bare version string; read with asRelease.
-   */
-  highest: Release | string;
+  /** The highest release this instance ever ran (never goes down). */
+  highest: Release;
   identity: VerifiedIdentity;
   /** appos.actors, if the app has LiveWorkers. */
   backend?: BackendInfo;
@@ -46,22 +46,30 @@ export interface Deployed {
   server?: ServerInfo & { codeHash: string };
   /** appos.update of this version: the feed the host reads for upgrades. */
   update?: string;
+  /** appos.heritage: the apps this one says it was forked from. Credit only; a file's fork into it also asks its owner (AppRunner #forkCall). */
+  heritage?: Heritage[];
   /** appos.network: the hosts listed, or "public" (any public host): workers/cloud/egress.ts. */
   network: "public" | string[];
+  /**
+   * appos.apis: the appOS APIs the build may use (workers/dashboard/src/lib/swbn/manifest.ts APIS); its server's model
+   * calls are refused without "ai" (Gateway). Absent for a manifest without the field, and for a build kept before it:
+   * every API.
+   */
+  apis?: Api[];
   /** appos.openWeb: its files' owners may open one to the open web, with this largest body. */
   openWeb?: OpenWebInfo;
   /** appos.mcp: each file serves MCP at its address + /mcp, the LiveWorker's onMcp. */
   mcp?: true;
   /** appos.storage: its files' owners may give a file more room for blobs. */
   storage?: true;
-  /** appos.home: the app has a home file (01-spec/01-app-files.md, "Home files"), its first class's. Kit 17; a build kept before reads as none. */
+  /** appos.home: the app has a home file (apps/examples/gallery/docs/01-spec/01-app-files.md, "Home files"), its first class's. Kit 17; a build kept before reads as none. */
   home?: true;
   /** appos.embeddable: the pages of the app other apps may show inside theirs (appos.embed), by path (workers/dashboard/src/lib/embeds.ts). */
   embeddable?: string[];
-  /** appos.connections: what the build uses through env.appos.connections (workers/cloud/connections.ts, 01-spec/10-connections.md). */
+  /** appos.connections: what the build uses through env.appos.connections (workers/cloud/connections.ts, apps/examples/gallery/docs/01-spec/10-connections.md). */
   connections?: ConnectionsInfo;
-  /** A build deployed before appos.connections kept its GitHub declaration here; read both with connectionsOf. */
-  github?: GithubInfo;
+  /** appos.roles: the OS roles the build can fill (workers/dashboard/src/lib/roles.ts). */
+  roles?: RoleName[];
   /** SHA-256 of the LiveWorkers' module text, hex; checked again before it runs ("" without LiveWorkers). */
   codeHash: string;
   deployedAt: number;
@@ -87,18 +95,18 @@ export class DeployError extends Error {
   }
 }
 
-export async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const d = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
-  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
 
 /**
- * Verifies a signed bundle for deployment over `previous` (the deployed
- * version, if any): integrity block and every signature, appos.did ===
- * webBundleId, label(DID), the DID's current keys with the deployed keys
- * pinned (no takeover in the cloud), and a version not lower than the
- * highest deployed. The bundle must declare well-formed appos.actors or
- * appos.server whose main module exists.
+ * Verifies a signed bundle for deployment: integrity block and every
+ * signature, appos.did === webBundleId, label(DID) and the DID's current
+ * keys. The bundle must declare well-formed appos.actors or appos.server
+ * whose main module exists (unless `frontendOnly`).
+ *
+ * With `previous` (a personal host's one deployed build, through
+ * packages/host-kit) the version may not be lower than the highest deployed. The cloud's AppStore passes none:
+ * it keeps every build of a DID by hash, so the DID's keys now decide, and
+ * a LiveWorker moves to a build only when the DID lists a key that signed
+ * it and its release is higher (AppRunner #upgradeTo).
  */
 export async function verifyDeploy(
   bytes: Uint8Array,
@@ -114,7 +122,7 @@ export async function verifyDeploy(
     frontendOnly?: boolean;
   } = {},
 ): Promise<DeployResult> {
-  if (bytes.length > MAX_BUNDLE_BYTES) throw new DeployError("The bundle is over 32 MB: send it in parts.", "too-big", 413);
+  if (bytes.length > BUNDLE_MAX_BYTES) throw new DeployError("The bundle is over 32 MB: send it in parts.", "too-big", 413);
   let did: string;
   try {
     did = parseSignedBundle(bytes).webBundleId;
@@ -130,8 +138,7 @@ export async function verifyDeploy(
   }
   let verified;
   try {
-    verified = await verifyBundle(bytes, label, {
-      previous: previous?.identity,
+    verified = await verifyBundle(bytes, {
       highest: previous?.highest,
       fetcher,
     });
@@ -139,12 +146,17 @@ export async function verifyDeploy(
     const code = e instanceof VerifyError ? e.code : ((e as { code?: string }).code ?? "verify");
     throw new DeployError(e instanceof Error ? e.message : String(e), code, code === "rollback" ? 409 : 400);
   }
-  const file = (main: string) => readBundleFile(verified.inner, `/${main}`);
+  // One read of the .wbn for every file the record needs.
+  const { byPath } = readWbn(verified.inner);
+  const file = (main: string) => {
+    const res = byPath.get(pathOfUrl(`/${main}`));
+    return res?.status === 200 ? res.body : undefined;
+  };
   return { ...(await deployed(did, label, verified, async (main) => file(main)?.length, async (main) => file(main)!, now, frontendOnly)), swbn: bytes };
 }
 
 /** A big file's SHA-512 from byte `from` on, read as a stream: how a store hashes a bundle it never holds whole. */
-export type HashFrom = (from: number) => Promise<Uint8Array>;
+type HashFrom = (from: number) => Promise<Uint8Array>;
 
 /**
  * verifyDeploy for a bundle a store holds but never reads whole (one sent in parts): the same checks, by ranges. Its
@@ -156,13 +168,14 @@ export type HashFrom = (from: number) => Promise<Uint8Array>;
 export async function verifyDeployRange(
   source: RangeSource,
   hash: HashFrom,
-  { fetcher, now = Date.now(), frontendOnly = false }: { fetcher?: (url: string) => Promise<Response>; now?: number; frontendOnly?: boolean } = {},
+  { fetcher, frontendOnly = false }: { fetcher?: (url: string) => Promise<Response>; frontendOnly?: boolean } = {},
 ): Promise<Omit<DeployResult, "swbn">> {
+  const now = Date.now();
   const { head, did, label } = await deployHead(source);
   const bundle = new RangeBundle(source, head);
   let verified;
   try {
-    verified = await verifyRangeHead(head, manifestInfo(await rangeManifest(bundle)), label, { fetcher });
+    verified = await verifyRangeHead(head, manifestInfo(await rangeManifest(bundle)), { fetcher });
   } catch (e) {
     const code = e instanceof VerifyError || e instanceof BundleRangeError ? e.code : ((e as { code?: string }).code ?? "verify");
     throw new DeployError(e instanceof Error ? e.message : String(e), code);
@@ -176,7 +189,7 @@ export async function verifyDeployRange(
 }
 
 /** A bundle's head read by ranges, with the DID it is signed as and that DID's label. Signatures are not checked here. */
-export async function deployHead(source: RangeSource): Promise<{ head: RangeHead; did: string; label: string }> {
+async function deployHead(source: RangeSource): Promise<{ head: RangeHead; did: string; label: string }> {
   let head: RangeHead;
   try {
     head = await readHead(source);
@@ -205,22 +218,18 @@ export async function deployHead(source: RangeSource): Promise<{ head: RangeHead
 export async function verifyPartsHead(
   source: RangeSource,
   fetcher?: (url: string) => Promise<Response>,
-  proof?: { text: string; signature: Uint8Array },
+  proof?: { texts: (hash: string) => string[]; signature: Uint8Array },
 ): Promise<{ did: string; hash: string; build?: number }> {
-  const { head, did, label } = await deployHead(source);
+  const { head, did } = await deployHead(source);
   let keys: string[];
   try {
-    ({ keys } = await checkIdentity(did, await verifyHead(head), label, { fetcher }));
+    ({ keys } = await checkIdentity(did, await verifyHead(head), { fetcher }));
   } catch (e) {
     throw new DeployError(e instanceof Error ? e.message : String(e), (e as { code?: string }).code ?? "verify");
   }
   if (proof) {
-    const data = new TextEncoder().encode(proof.text);
     let held = false;
-    for (const k of keys) {
-      const key = parseKey(k);
-      if (key && (await verifyOne(key, proof.signature, data))) held = true;
-    }
+    for (const text of proof.texts(hex(head.list.wbn))) if ((held = await signedByOne(keys, text, proof.signature))) break;
     if (!held) throw new DeployError(`Sign the upload with a key ${did} lists (pnpm app publish does).`, "no-proof", 403);
   }
   return { did, hash: hex(head.list.wbn), build: head.list.build };
@@ -234,8 +243,12 @@ export async function verifyPartsHead(
 export async function signedByDid(did: string, text: string, signature: Uint8Array, fetcher?: (url: string) => Promise<Response>): Promise<boolean> {
   const id = parseDid(did);
   if (!id || !signature.length) return false;
-  const { keys, reached } = await RESOLVERS[id.method].resolveAllowedKeys(id, fetcher);
-  if (!reached) return false;
+  const { keys, reached } = await allowedKeys(id, fetcher);
+  return reached && signedByOne(keys, text, signature);
+}
+
+/** Whether `signature` over `text` is by one of `keys`. */
+async function signedByOne(keys: string[], text: string, signature: Uint8Array): Promise<boolean> {
   const data = new TextEncoder().encode(text);
   for (const k of keys) {
     const key = parseKey(k);
@@ -276,21 +289,23 @@ async function deployed(
       did,
       label,
       bundleHash: verified.bundleHash,
-      version: verified.version,
-      ...(verified.build !== undefined ? { build: verified.build } : {}),
+      ...verified.release,
       ...(manifest.minimumBuild !== undefined ? { minimumBuild: manifest.minimumBuild } : {}),
       highest: verified.highest,
       identity: verified.identity,
       ...(manifest.backend ? { backend: manifest.backend } : {}),
       ...(manifest.server && server ? { server: { ...manifest.server, codeHash: await sha256Hex(server.file) } } : {}),
       ...(manifest.update ? { update: manifest.update } : {}),
+      ...(manifest.heritage ? { heritage: manifest.heritage } : {}),
       ...(manifest.openWeb ? { openWeb: manifest.openWeb } : {}),
       ...(manifest.mcp ? { mcp: true as const } : {}),
       ...(manifest.storage ? { storage: true as const } : {}),
       ...(manifest.home ? { home: true as const } : {}),
       ...(manifest.embeddable ? { embeddable: manifest.embeddable } : {}),
       ...(manifest.connections ? { connections: manifest.connections } : {}),
+      ...(manifest.roles ? { roles: manifest.roles } : {}),
       network: manifest.network ?? [],
+      ...(manifest.apis ? { apis: manifest.apis } : {}),
       codeHash: liveWorkers ? await sha256Hex(liveWorkers.file) : "",
       deployedAt: now,
     },
@@ -306,15 +321,5 @@ export const storedDeployed = (record: Deployed): Deployed =>
 /** A deployed record's own release. */
 export const releaseOf = (d: Pick<Deployed, "version" | "build">): Release => ({ version: d.version, build: d.build });
 
-/**
- * a < b by build (release.ts). Without builds, versions that don't parse
- * never compare lower, as before.
- */
-export function releaseLess(a: Release | string | undefined, b: Release | string | undefined): boolean {
-  const x = asRelease(a);
-  const y = asRelease(b);
-  if (x.build === undefined && y.build === undefined) {
-    if (!parseVersion(x.version ?? "0") || !parseVersion(y.version ?? "0")) return false;
-  }
-  return compareReleases(x, y) < 0;
-}
+/** a < b by build (release.ts); a record kept from before builds (a bare version string among them) reads as build 0. */
+export const releaseLess = (a: Release | undefined, b: Release | undefined): boolean => compareReleases(asRelease(a), asRelease(b)) < 0;

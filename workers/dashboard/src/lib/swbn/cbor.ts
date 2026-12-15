@@ -26,10 +26,17 @@ export interface CborItem {
 
 const MAX_DEPTH = 16;
 
-export class CborError extends Error {}
+export class CborError extends Error {
+  /** The data ended before the item did: more bytes might parse. */
+  readonly truncated: boolean;
+  constructor(message: string, truncated = false) {
+    super(message);
+    this.truncated = truncated;
+  }
+}
 
 function head(bytes: Uint8Array, at: number): { major: number; arg: bigint; next: number } {
-  if (at >= bytes.length) throw new CborError("CBOR: unexpected end of data");
+  if (at >= bytes.length) throw new CborError("CBOR: unexpected end of data", true);
   const first = bytes[at];
   const major = first >> 5;
   const info = first & 31;
@@ -40,7 +47,7 @@ function head(bytes: Uint8Array, at: number): { major: number; arg: bigint; next
       info === 31 ? "CBOR: indefinite lengths are not allowed" : "CBOR: reserved additional info",
     );
   }
-  if (at + 1 + size > bytes.length) throw new CborError("CBOR: unexpected end of data");
+  if (at + 1 + size > bytes.length) throw new CborError("CBOR: unexpected end of data", true);
   let arg = 0n;
   for (let i = 0; i < size; i++) arg = (arg << 8n) | BigInt(bytes[at + 1 + i]);
   // Shortest form only: a value that fits a smaller encoding must use it.
@@ -50,15 +57,8 @@ function head(bytes: Uint8Array, at: number): { major: number; arg: bigint; next
 }
 
 function length(arg: bigint, bytes: Uint8Array, at: number): number {
-  if (arg > BigInt(bytes.length - at)) throw new CborError("CBOR: length runs past the end");
+  if (arg > BigInt(bytes.length - at)) throw new CborError("CBOR: length runs past the end", true);
   return Number(arg);
-}
-
-function keyId(v: CborValue): string {
-  if (typeof v === "string") return `s:${v}`;
-  if (typeof v === "number" || typeof v === "bigint") return `n:${v}`;
-  if (v instanceof Uint8Array) return `b:${[...v].join(",")}`;
-  return `o:${JSON.stringify(v)}`;
 }
 
 function readItem(bytes: Uint8Array, at: number, depth: number): CborItem {
@@ -79,7 +79,7 @@ function readItem(bytes: Uint8Array, at: number, depth: number): CborItem {
       const len = length(arg, bytes, next);
       let text: string;
       try {
-        text = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(next, next + len));
+        text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes.subarray(next, next + len));
       } catch {
         throw new CborError("CBOR: text is not valid UTF-8");
       }
@@ -105,7 +105,8 @@ function readItem(bytes: Uint8Array, at: number, depth: number): CborItem {
       for (let i = 0; i < count; i++) {
         const k = readItem(bytes, pos, depth + 1);
         const v = readItem(bytes, k.end, depth + 1);
-        const id = keyId(k.value);
+        // A key is its encoding: shortest form only, so two keys are equal exactly when their bytes are.
+        const id = bytes.subarray(k.start, k.end).join(",");
         if (seen.has(id)) throw new CborError("CBOR: duplicate map key");
         seen.add(id);
         map.set(k.value, v.value);

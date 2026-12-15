@@ -3,18 +3,18 @@
 // builds the page that starts it and its built-in extensions (extensions/, collected by builtins.ts), each into
 // <name>/ next to the page: extension.ts as extension.js, CommonJS, which is how the extension host loads a web
 // extension, with `vscode` its own; the folder's other files as they are; and the files its assets.mts makes.
-// It puts the terminal's Linux in linux/ (appos-client/linux/vite, from linux.json), and finishes the workbench's
+// It puts the terminal's Linux in linux/ (linux/vite.ts, from linux.json), and finishes the workbench's
 // extension host page (workbench/extension-host-page.ts).
 import { readFileSync, writeFileSync } from "node:fs";
 import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { build, type InlineConfig, type Plugin } from "vite";
-import { linux } from "@assistant-ui/appos/linux/vite";
+import { linux } from "./linux/vite.ts";
 import { staticApp } from "../static-app.vite.ts";
 import { type BuiltinAssets, collectBuiltins, type LocalBuiltin, workbenchBuiltins } from "./builtins.ts";
 import { EXTENSION_HOST_PAGE, extensionHostPage } from "./workbench/extension-host-page.ts";
 
-const config = staticApp(import.meta.dirname, "code", 10063);
+const config = staticApp(import.meta.dirname, 10063);
 const dist = config.build?.outDir ?? resolve(import.meta.dirname, "dist");
 const builtins = collectBuiltins(resolve(import.meta.dirname, "extensions"));
 
@@ -29,7 +29,7 @@ const extension = (builtin: LocalBuiltin, write: boolean): InlineConfig => ({
     copyPublicDir: false,
     target: "es2022",
     lib: { entry: builtin.entry, formats: ["cjs"], fileName: () => "extension.js" },
-    rollupOptions: { external: ["vscode"] },
+    rolldownOptions: { external: ["vscode"] },
   },
 });
 
@@ -51,7 +51,7 @@ function builtinExtensions(): Plugin {
     name: "code-builtin-extensions",
     apply: "build",
     async closeBundle() {
-      for (const builtin of builtins.local) {
+      for (const builtin of builtins) {
         const out = resolve(dist, builtin.name);
         for (const file of builtin.files) {
           await mkdir(dirname(join(out, file)), { recursive: true });
@@ -67,13 +67,13 @@ function builtinExtensions(): Plugin {
   };
 }
 
-/** `pnpm code:dev` serves each extension's folder, building its extension.js and making its assets on each request. */
+/** `pnpm app dev code` serves each extension's folder, building its extension.js and making its assets on each request. */
 function builtinExtensionsDev(): Plugin {
   return {
     name: "code-builtin-extensions-dev",
     apply: "serve",
     configureServer(server) {
-      for (const builtin of builtins.local) {
+      for (const builtin of builtins) {
         server.middlewares.use(`/${builtin.name}/`, async (req, res, next) => {
           const file = (req.url ?? "").split("?")[0].slice(1);
           if (file === "extension.js") {

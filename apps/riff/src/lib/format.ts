@@ -1,3 +1,4 @@
+/** Seconds as m:ss, or h:mm:ss past an hour. */
 export function formatOffset(seconds: number) {
   const s = Math.max(0, Math.floor(seconds));
   const m = Math.floor(s / 60);

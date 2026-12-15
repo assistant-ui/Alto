@@ -1,5 +1,5 @@
-// A copy of assistant-ui/tracehub src/protocol/sessionRef.ts at 4be5677064a68aa5585bcb4e0f47f839a73616ab: change it there, then pnpm tracehub:sync.
-export const AGENTS = ["claude", "codex", "opencode"] as const;
+// A copy of assistant-ui/tracehub src/protocol/sessionRef.ts at e5ddbad8f94445b78a6d579c72264dc815c64c68: change it there, then pnpm tracehub:sync.
+export const AGENTS = ["claude", "codex", "opencode", "antigravity"] as const;
 export type Agent = (typeof AGENTS)[number];
 
 export interface SessionRef {

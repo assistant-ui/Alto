@@ -1,24 +1,8 @@
-// The theme: light or dark as appOS is (scheme.ts), following it as it changes, with `window.autoDetectColorScheme`
-// (settings.ts).
-import type { Listenable, OptionModule } from "../options";
-import { onSchemeChange, scheme } from "../scheme";
+// The theme: light or dark as appOS is (scheme.ts) at the start; with `window.autoDetectColorScheme` (settings.ts) the
+// workbench follows the page's prefers-color-scheme itself as it changes.
+import type { OptionModule } from "../options";
+import { scheme } from "../scheme";
 
-type ThemeOptions = {
-  initialColorTheme: { themeType: "light" | "dark" };
-  /** Added by patches/host-color-scheme.patch. */
-  hostColorScheme: { readonly dark: boolean; readonly onDidChange: Listenable<void> };
-};
+type ThemeOptions = { initialColorTheme: { themeType: "light" | "dark" } };
 
-export default (({ vscode }): ThemeOptions => {
-  const schemeChanged = new vscode.Emitter<void>();
-  onSchemeChange(() => schemeChanged.fire());
-  return {
-    initialColorTheme: { themeType: scheme() },
-    hostColorScheme: {
-      get dark() {
-        return scheme() === "dark";
-      },
-      onDidChange: schemeChanged.event,
-    },
-  };
-}) satisfies OptionModule;
+export default ((): ThemeOptions => ({ initialColorTheme: { themeType: scheme() } })) satisfies OptionModule;

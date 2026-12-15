@@ -6,7 +6,7 @@
  * What a sign-in asks the person's server for: who they are ("atproto"), and writing records in their repo. Never
  * rpc (calls to other services as the person: feeds, DMs), blob, account or identity.
  */
-export const ATPROTO_SCOPE = "atproto repo:*";
+const ATPROTO_SCOPE = "atproto repo:*";
 
 /** The client at one shell origin: a public client (no key), sent back to that origin's Settings. */
 export function atprotoClientMetadata(origin: string) {

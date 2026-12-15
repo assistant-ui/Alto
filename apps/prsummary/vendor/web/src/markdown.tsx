@@ -4,25 +4,13 @@ import { useMemo } from "react";
 import { isReviewBlockLang, type ReviewBlockLang } from "../../src/review-blocks";
 import { cn } from "./lib/utils";
 import { ReviewBlockView } from "./review-blocks";
+import { sanitizer } from "./sanitize";
 
-DOMPurify.addHook("afterSanitizeAttributes", (node) => {
-  if (node.tagName === "A" && node.getAttribute("href")) {
-    node.setAttribute("target", "_blank");
-    node.setAttribute("rel", "noopener noreferrer");
-  }
-});
-
-const clean = (html: string) => DOMPurify.sanitize(html, { FORBID_TAGS: ["style", "form", "button", "textarea", "select"], ADD_ATTR: ["target"] });
-
-/** HTML that GitHub already rendered (the PR body), sanitized again here. */
-export function Html({ html, className }: { html: string; className?: string }) {
-  const safe = useMemo(() => clean(html), [html]);
-  return <div className={cn("md", className)} dangerouslySetInnerHTML={{ __html: safe }} />;
-}
+const clean = sanitizer(DOMPurify);
 
 type Part = { kind: "md"; tokens: Token[] } | { kind: "block"; lang: ReviewBlockLang; body: string };
 
-/** Markdown with the summary's ```nomos-api-diff and ```nomos-diagram blocks drawn as components. */
+/** Markdown with the summary's ```nomos-api-diff blocks drawn as components. */
 export function Markdown({ text, className }: { text: string; className?: string }) {
   const parts = useMemo(() => {
     const tokens = marked.lexer(text, { gfm: true });

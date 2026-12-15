@@ -1,0 +1,94 @@
+/* The look is appOS's (packages/appos-ui): nomOS's and the Board's tokens, type and components. */
+@import "appos-ui/styles.css";
+
+/*
+ * A slide: 16:9, its type sized to its own width (cqw), so a thumbnail, the editor's preview and the full frame show
+ * the same slide at three sizes. The Markdown in it is appos-ui's .prose, set in ems here: .prose's own sizes are
+ * pixels for reading, and these rules are outside its layer, so they win.
+ */
+.slide {
+  container-type: size;
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  overflow: hidden;
+  background: var(--background);
+  color: var(--foreground);
+}
+.slide-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding: 7cqh 7cqw;
+}
+.slide .prose {
+  font-size: 2.6cqw;
+  line-height: 1.45;
+}
+.slide .prose > * + * {
+  margin-top: 0.6em;
+}
+.slide .prose :is(h1, h2, h3, h4, h5, h6) {
+  padding-top: 0;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.015em;
+}
+.slide .prose h1 {
+  font-size: 2.1em;
+}
+.slide .prose h2 {
+  font-size: 1.6em;
+}
+.slide .prose h3 {
+  font-size: 1.2em;
+}
+.slide .prose :is(h4, h5, h6) {
+  font-size: 1em;
+}
+.slide .prose :is(ul, ol) {
+  padding-left: 1.2em;
+}
+.slide .prose :is(li + li, li > ul, li > ol) {
+  margin-top: 0.25em;
+}
+.slide .prose pre {
+  font-size: 0.68em;
+  line-height: 1.5;
+  padding: 0.7em 0.9em;
+  border-radius: 0.6em;
+}
+.slide .prose blockquote {
+  padding: 0.4em 0.8em;
+  border-radius: 0.6em;
+}
+.slide .prose table {
+  font-size: 0.8em;
+  line-height: 1.4;
+}
+.slide .prose :is(th, td) {
+  padding: 0.35em 0.6em;
+}
+.slide .prose img {
+  max-height: 55cqh;
+  border-radius: 0.4em;
+}
+.slide .prose hr {
+  margin-block: 1em;
+}
+
+/* A title slide (deck.ts, isTitle): an h1 and a line or two under it, in the middle. */
+.slide-title .slide-body {
+  justify-content: center;
+  text-align: center;
+}
+.slide-title .prose h1 {
+  font-size: 2.6em;
+}
+.slide-title .prose p {
+  color: var(--muted-foreground);
+}
+
+/* Presenting: the largest 16:9 box the frame holds, black around it. */
+.present-box {
+  width: min(100vw, calc(100dvh * 16 / 9));
+}

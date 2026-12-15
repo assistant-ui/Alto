@@ -41,7 +41,7 @@ export function Peers({ peers, names, onCursor }: { peers: Peer[]; names: Readon
         if (!peer.cursor) return null;
         const p = worldToScreen(viewport, peer.cursor);
         return (
-          <div key={peer.user} data-peer-cursor={peer.user} className="absolute top-0 left-0" style={{ transform: `translate(${p.x}px, ${p.y}px)` }}>
+          <div key={peer.user} className="absolute top-0 left-0" style={{ transform: `translate(${p.x}px, ${p.y}px)` }}>
             <svg width="12" height="18" className="block">
               <path d="M0.5 0.5 L0.5 14 L4 10.5 L7 17 L9.5 16 L6.5 9.5 L11.5 9.5 Z" fill={peer.color} stroke="white" />
             </svg>

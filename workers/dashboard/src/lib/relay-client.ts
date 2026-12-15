@@ -8,8 +8,6 @@ import { callTool, type ToolImpl } from "./tools";
 
 const BASE = "/__appos/relay";
 
-export type RelayStatus = "off" | "connecting" | "connected";
-
 interface PushEvent {
   id: string;
   slot: string;
@@ -23,13 +21,7 @@ interface CallEvent {
 
 export function connectRelay(
   tools: Record<string, ToolImpl>,
-  {
-    onStatus,
-    onInstalled,
-  }: {
-    onStatus?: (s: RelayStatus) => void;
-    onInstalled?: (name: string, updated: boolean) => void;
-  } = {},
+  { onInstalled }: { onInstalled?: (name: string, updated: boolean) => void } = {},
 ): () => void {
   let closed = false;
   let source: EventSource | undefined;
@@ -67,23 +59,14 @@ export function connectRelay(
   };
 
   // Production builds have no relay: don't ask for a token at all.
-  if (!import.meta.env.DEV) {
-    onStatus?.("off");
-    return () => {};
-  }
+  if (!import.meta.env.DEV) return () => {};
 
   (async () => {
-    onStatus?.("connecting");
     const res = await fetch(`${BASE}/token`).catch(() => undefined);
-    if (!res?.ok || closed) {
-      onStatus?.("off");
-      return;
-    }
+    if (!res?.ok || closed) return;
     token = ((await res.json()) as { token: string }).token;
     if (closed) return;
     source = new EventSource(`${BASE}/events?token=${encodeURIComponent(token)}`);
-    source.addEventListener("open", () => onStatus?.("connected"));
-    source.addEventListener("error", () => onStatus?.("connecting"));
     source.addEventListener("push", (e) => void onPush(e as MessageEvent));
     source.addEventListener("call", (e) => void onCall(e as MessageEvent));
     // `appos dev` pushed a new build (installed by the newest tab): open

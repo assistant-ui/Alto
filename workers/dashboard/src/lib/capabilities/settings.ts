@@ -2,8 +2,7 @@
 // in the shell's IndexedDB (the dashboard origin), never in an app's origin,
 // a bundle or a log line. Apps never read them: the shell makes the calls.
 //
-// A stopgap until appOS has a credential vault (appOS#3): in Desktop builds
-// these belong in the OS keychain (Electron safeStorage).
+// A stopgap until appOS has a credential vault (appOS#3).
 import { META, req, store } from "../db";
 
 export type VoiceChoice = "device" | "elevenlabs";

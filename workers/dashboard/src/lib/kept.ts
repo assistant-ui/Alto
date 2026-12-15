@@ -13,6 +13,9 @@
 //
 // Per app (its id), in the order its messages came, on this device only: nothing of it goes to the cloud.
 //
+// A private contract with the Board (its apps/board/src/ui/keep-frame.ts is the page's side), so appos-client has no
+// call for it, and this header is its description. It becomes an SDK function when a second app needs it.
+//
 // The page's device key (`appos:keep-key`, AUI-512; the Board's key that signs its owner's words for their agent),
 // apart from the rest:
 //
@@ -25,20 +28,20 @@
 // Kept this way, a shell that later signs for every app with a device key of its own can take
 // this one as it: the same key, so the device needs no new pairing.
 
-export const MAX_KEY = 256;
+const MAX_KEY = 256;
 /** The longest string kept (characters). */
-export const MAX_CHARS = 1024 * 1024;
+const MAX_CHARS = 1024 * 1024;
 /** The largest file kept (bytes), and an app's files together. */
-export const MAX_FILE_BYTES = 10 * 1024 * 1024;
-export const MAX_FILES_BYTES = 50 * 1024 * 1024;
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_FILES_BYTES = 50 * 1024 * 1024;
 /** The most keys an app keeps. */
-export const MAX_KEYS = 500;
+const MAX_KEYS = 500;
 /** The most keys one ask names. */
-export const MAX_ASK = 50;
+const MAX_ASK = 50;
 
-export type Kept = { value: string | Blob; size: number; at: number };
+type Kept = { value: string | Blob; size: number; at: number };
 
-export type KeptKey = { privateKey: CryptoKey; publicKey: CryptoKey; at: number };
+type KeptKey = { privateKey: CryptoKey; publicKey: CryptoKey; at: number };
 
 const DB = "appos-kept";
 const STORE = "kept";
@@ -164,7 +167,7 @@ export function forgetKept(appId: string): Promise<void> {
 }
 
 /** A key pair as the Board's page makes its device key: ECDSA P-256, the private key unextractable and for signing. */
-export function isDeviceKey(v: unknown): v is CryptoKeyPair {
+function isDeviceKey(v: unknown): v is CryptoKeyPair {
   if (typeof CryptoKey === "undefined" || !v || typeof v !== "object") return false;
   const { privateKey: k, publicKey: p } = v as Partial<CryptoKeyPair>;
   const p256 = (key: CryptoKey) => key.algorithm.name === "ECDSA" && (key.algorithm as EcKeyAlgorithm).namedCurve === "P-256";

@@ -1,4 +1,4 @@
-// An app's own files (01-spec/01-app-files.md, "List and Recent"): appos.files.list(), recent() and
+// An app's own files (apps/examples/gallery/docs/01-spec/01-app-files.md, "List and Recent"): appos.files.list(), recent() and
 // open(address). An app may list the files of its own type (its DID) that the person can reach, on every host and
 // this device, and only what they are: name, folder, host, when it changed and was opened here, whether it is
 // shared, and its address. Never their data, and never a LiveWorker's id or a live file's id: the shell opens one,
@@ -7,29 +7,14 @@
 // apps' files reach an app only through the shell's Open and New dialogs (src/lib/picker.ts).
 import type { AppSummary, InstalledApp } from "./apps";
 import { backendApp, listLiveWorkers } from "./backend";
-import { cloudTree, loadAccount } from "./cloud";
+import { ownCloudTree } from "./cloud";
+import type { AppFile } from "../../../../packages/appos-client/src/index.ts";
 import { fileUrl, homeFiles, hostLabel, type HomeFile, type HostFolder, type HostName } from "./files";
 import { hiddenLiveWorkers, liveFilesOf, type LiveFile } from "./live-files";
 import type { LiveWorkerEntry } from "./live-workers/hosts";
 import { CLOUD } from "./live-workers/model";
-import { base64url } from "../share/protocol";
+import { toBase64Url } from "./swbn/keys";
 
-/** One of the app's files, as appos.files.list() and recent() answer: what it is and where, never its data. */
-export interface AppFile {
-  name: string;
-  /** Its folder's path on its host ("Work/Plans"); "" at the top, and for a file someone shared with the person. */
-  folder: string;
-  /** Where it is, as people read it: "appOS cloud", "This device" or a host's name. */
-  host: string;
-  /** When it last changed, to the minute, when its host keeps that (the appOS cloud does). */
-  updatedAt?: number;
-  /** When the person last opened it on this device. */
-  openedAt?: number;
-  /** Someone besides its owner is in it, it is someone else's, or it is shared by link. */
-  shared: boolean;
-  /** What appos.files.open() takes: its address, or a stand-in while it has none (see standIn). */
-  address: string;
-}
 
 /** An app file and the Home file it is, which never leaves the shell. */
 export interface Own {
@@ -41,13 +26,13 @@ export interface Own {
  * A file without an address yet (on another host, or on this device): a stand-in only open() takes, made from its
  * app and its id (the same on every device for a LiveWorker), but not the id: nothing opens it but the shell.
  */
-export async function standIn(did: string, key: string): Promise<string> {
+async function standIn(did: string, key: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${did}\n${key}`));
-  return `appos:file:${base64url(new Uint8Array(digest).slice(0, 16))}`;
+  return `appos:file:${toBase64Url(new Uint8Array(digest).slice(0, 16))}`;
 }
 
 /** A folder's path from its host's top ("Work/Plans"), "" at the top or for a folder it doesn't know. */
-export function folderPath(folders: readonly HostFolder[], id: string | undefined, host = CLOUD): string {
+function folderPath(folders: readonly HostFolder[], id: string | undefined, host = CLOUD): string {
   const byId = new Map(folders.filter((f) => f.host === host).map((f) => [f.id, f]));
   const names: string[] = [];
   for (let at = id, n = 0; at && n < 64; n++) {
@@ -63,7 +48,7 @@ export function folderPath(folders: readonly HostFolder[], id: string | undefine
  * The app's files the person can reach, from its Home files (appHomeFiles): its type (DID), and on a host only those a
  * host lists for them (a LiveWorker this device only remembers may be gone or no longer shared). No workspaces.
  */
-export async function ownFiles(did: string, files: readonly HomeFile[], folders: readonly HostFolder[], origin: string): Promise<Own[]> {
+async function ownFiles(did: string, files: readonly HomeFile[], folders: readonly HostFolder[], origin: string): Promise<Own[]> {
   const reachable = files.filter((f) => f.app.bundleId === did && !f.workspace && !f.install && (!f.liveWorker || f.role !== undefined));
   return Promise.all(
     reachable.map(async (f) => ({
@@ -94,7 +79,7 @@ export function listOwn(own: readonly Own[], folder?: string): AppFile[] {
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }) || a.host.localeCompare(b.host));
 }
 
-export const RECENT_LIMIT = { default: 10, max: 50 };
+const RECENT_LIMIT = { default: 10, max: 50 };
 
 /** appos.files.recent(): those opened on this device, newest first, at most `limit`. */
 export function recentOwn(own: readonly Own[], limit: unknown = RECENT_LIMIT.default): AppFile[] {
@@ -107,7 +92,7 @@ export function recentOwn(own: readonly Own[], limit: unknown = RECENT_LIMIT.def
 }
 
 /** How many files an app's start page lists under Recent. */
-export const START_RECENT = 8;
+const START_RECENT = 8;
 
 /**
  * An app's start page (src/start): Recent, the files opened on this device, newest first, at most START_RECENT; and
@@ -131,7 +116,7 @@ export function ownAt(own: readonly Own[], address: unknown): HomeFile | undefin
  * One app's files as Home lists them, but each on its own: a workspace (a file on this device naming several) doesn't
  * stand in for the files it names here.
  */
-export function appHomeFiles(
+function appHomeFiles(
   app: AppSummary,
   liveFiles: readonly LiveFile[],
   liveWorkers: LiveWorkerEntry[],
@@ -148,10 +133,7 @@ export async function loadOwnFiles(app: InstalledApp): Promise<Own[]> {
     liveFilesOf(app.id),
     hiddenLiveWorkers(),
     // Each cloud file's name, folder and address there, and the person's folders.
-    loadAccount()
-      .then((a) => (a.status === "signed-in" ? cloudTree() : { files: [], folders: [] }))
-      .catch(() => ({ files: [], folders: [] })),
+    ownCloudTree(),
   ]);
-  const named = new Map(tree.files.map((f) => [f.id, { title: f.title, folder: f.folder, path: f.path }]));
-  return ownFiles(app.bundleId, appHomeFiles(app, liveFiles, liveWorkers, hidden, named), tree.folders.map((f) => ({ ...f, host: CLOUD })), location.origin);
+  return ownFiles(app.bundleId, appHomeFiles(app, liveFiles, liveWorkers, hidden, tree.named), tree.hostFolders, location.origin);
 }

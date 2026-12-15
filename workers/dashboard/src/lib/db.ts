@@ -5,9 +5,8 @@
 //   v4  live files the user's files: app instances that reference app code in `apps`
 //   v5  liveFiles  v4's `grains`, renamed (the LiveFile rename): its records move over; in meta,
 //       "grains-removed:<app>" keys become "live-files-removed:<app>" and "actor-hosts" becomes "hosts"
-// Apps from v1/v2 hold unsigned bundles; apps.ts signs them on first read.
 
-export const DB_NAME = "appos";
+const DB_NAME = "appos";
 export const APPS = "apps";
 export const META = "meta";
 export const KEYS = "keys";
@@ -22,6 +21,27 @@ export function req<T>(r: IDBRequest<T>): Promise<T> {
     r.onsuccess = () => resolve(r.result);
     r.onerror = () => reject(r.error);
   });
+}
+
+/**
+ * A write's request, resolved once its transaction commits. A request's success isn't the write: the browser can still
+ * abort the transaction after it (a full storage quota), and nothing is kept.
+ */
+export function committed<T>(r: IDBRequest<T>): Promise<T> {
+  return done(r.transaction!).then(() => r.result);
+}
+
+/** Resolves when the transaction commits; rejects with a message people can read when it aborts. */
+export function done(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.addEventListener("complete", () => resolve());
+    tx.addEventListener("abort", () => reject(notSaved(tx.error)));
+  });
+}
+
+function notSaved(error: DOMException | null): Error {
+  if (error?.name === "QuotaExceededError") return new Error("Not saved: this device's storage is full");
+  return new Error(error?.message ? `Not saved: ${error.message}` : "Not saved");
 }
 
 let dbPromise: Promise<IDBDatabase> | undefined;
@@ -49,7 +69,10 @@ export function db(): Promise<IDBDatabase> {
   return dbPromise;
 }
 
-/** v4 → v5, inside the upgrade: the `grains` store's records into `liveFiles`, then the store goes; meta's old keys move. */
+/**
+ * v4 → v5, inside the upgrade: the `grains` store's records into `liveFiles`, then the store goes; meta's old keys move.
+ * Remove Jan 12, 2027, with the `oldVersion >= 4` branch: a browser still at v4 then starts with no local files.
+ */
 function migrateToV5(d: IDBDatabase, tx: IDBTransaction, files: IDBObjectStore) {
   const grains = tx.objectStore("grains");
   grains.openCursor().onsuccess = (e) => {

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { AppIcon } from "../components/AppIcon";
-import { ago } from "../components/HomeSheets";
-import { getApp, onAppsChanged, publisherLabel, type InstalledApp } from "../lib/apps";
+import { ago } from "appos-ui/ago";
+import { getApp, onAppsChanged, type InstalledApp } from "../lib/apps";
 import { loadOwnFiles, startLists, type Own } from "../lib/app-files";
 import { useAccount } from "../lib/cloud";
 import { DEVICE, hostLabel, liveFileForLiveWorker, newFromDialog, openHomeFile } from "../lib/files";
@@ -13,9 +13,8 @@ import { markOpenStart } from "../lib/sandbox";
 import { appManifest } from "../lib/hosted";
 import { closeTab, replaceTab, setTabInfo } from "../lib/tabs";
 import { renameScreen } from "../lib/windows";
-import { moveWindow } from "../canvas/store";
-import { activeAppId } from "../pages/AppView";
-import { startAppId } from "../terminal/bridge";
+import { tabAt } from "../lib/file-addresses";
+import { startAppId } from "../lib/tab-ids";
 import "./start.css";
 
 /** All files gets a filter past this many. */
@@ -30,12 +29,12 @@ async function newPlace(app: InstalledApp): Promise<string> {
 }
 
 /**
- * A file-based app's start page (01-spec/01-app-files.md, "Apps and files"): what the app opens on from Home, Apps or
- * the canvas launcher when none of its files is open. The shell draws it, so apps need nothing: the app, New file and
+ * A file-based app's start page (apps/examples/gallery/docs/01-spec/01-app-files.md, "Apps and files"): what the app opens on from Home or Apps
+ * when none of its files is open. The shell draws it, so apps need nothing: the app, New file and
  * Open… (the shell's dialogs), the files opened on this device, and every file of the app on every host and here,
  * its home file first. Picking or making one turns this tab into the file, in its place.
  */
-export function StartPane({ id, active, windowed, side }: { id: string; active: boolean; windowed?: boolean; side?: boolean }) {
+export function StartPane({ id, active, side }: { id: string; active: boolean; side?: boolean }) {
   const appId = startAppId(id);
   const [app, setApp] = useState<InstalledApp | null | undefined>(undefined);
   const [own, setOwn] = useState<Own[] | undefined>(undefined);
@@ -45,7 +44,7 @@ export function StartPane({ id, active, windowed, side }: { id: string; active: 
   const [where, setWhere] = useState<string | undefined>(undefined);
   const [filter, setFilter] = useState("");
   const [relist, setRelist] = useState(0);
-  const account = useAccount().status;
+  const account = useAccount();
   const navigate = useNavigate();
   const pane = useRef<HTMLDivElement>(null);
 
@@ -61,13 +60,13 @@ export function StartPane({ id, active, windowed, side }: { id: string; active: 
       name: app.name,
       icon: app.icon,
       appKey: app.key,
-      origin: location.origin,
-      publisher: publisherLabel(app).text,
       title: `${app.name}\nPick a file, or make one`,
     });
   }, [id, app]);
 
-  // The app's files, again when files here, the hosts or the sign-in change.
+  // A late Store icon changes the record, but the same build still lists the same files.
+  const build = app?.bundleHash ?? app;
+  const user = account.status === "signed-in" ? account.user.id : account.status;
   useEffect(() => {
     if (!app) return;
     let run = 0;
@@ -91,7 +90,7 @@ export function StartPane({ id, active, windowed, side }: { id: string; active: 
       offFiles();
       offHosts();
     };
-  }, [app, account, relist]);
+  }, [app?.id, app?.bundleUrl, build, user, relist]);
 
   const description = useMemo(() => (app ? appManifest(app).description : undefined), [app]);
   const { recent, all } = useMemo(() => startLists(own ?? []), [own]);
@@ -107,13 +106,12 @@ export function StartPane({ id, active, windowed, side }: { id: string; active: 
     (pane.current?.querySelector<HTMLElement>(".start-row[data-home]") ?? pane.current?.querySelector<HTMLElement>(".start-row"))?.focus({ preventScroll: true });
   }, [active, own, busy]);
 
-  /** This tab becomes the file, where it is: its tab, its canvas window, the side window, the URL. */
+  /** This tab becomes the file, where it is: its tab, the side window, the URL. */
   const become = (file: string) => {
     markOpenStart();
-    moveWindow(id, file);
     renameScreen(id, file);
     replaceTab(id, file);
-    if (activeAppId(window.location.pathname) === id) navigate(`/apps/${file}`, { replace: true });
+    if (tabAt(window.location.pathname)?.id === id) navigate(`/apps/${file}`, { replace: true });
   };
 
   const run = (open: () => Promise<string | null>) => {
@@ -160,7 +158,7 @@ export function StartPane({ id, active, windowed, side }: { id: string; active: 
   );
 
   return (
-    <div ref={pane} className={`app-pane start-pane${active ? " active" : ""}${windowed ? " windowed" : ""}${side ? " side" : ""}`} data-app-id={id} inert={!active && !windowed} onKeyDown={onKeyDown}>
+    <div ref={pane} className={`app-pane start-pane${active ? " active" : ""}${side ? " side" : ""}`} data-app-id={id} inert={!active} onKeyDown={onKeyDown}>
       {app === null ? (
         <div className="app-message">
           <p>This app is no longer here.</p>

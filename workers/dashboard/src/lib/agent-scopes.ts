@@ -24,3 +24,7 @@ export function agentScopes(scope: string | null | undefined): AgentScope[] | nu
   if ([...asked].some((s) => !isAgentScope(s))) return null;
   return (Object.keys(AGENT_SCOPES) as AgentScope[]).filter((s) => asked.has(s));
 }
+
+/** How an agent reaches a file, in words (Accounts, a file's Share sheet). */
+export const AGENT_VIA = { mcp: "MCP", cli: "CLI", git: "git" } as const;
+export type AgentVia = keyof typeof AGENT_VIA;

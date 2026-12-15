@@ -1,12 +1,12 @@
 /**
- * `appos`: the appOS CLI's front door (docs/appos-cli.md). The commands every app shares are the CLI's own; an app's
+ * `appos`: the appOS CLI's front door (README.md). The commands every app shares are the CLI's own; an app's
  * commands go by the app's command name: `appos board …` is the Board's, its built-in module (cli.ts, the Board CLI's
  * commands as they were), which the `board` shim also runs (setup.ts); `appos <command> …` of a file attached here on
  * MCP calls its tools (surface.ts, mcp-app.ts).
  *
  * The first command on a machine that ran the Board CLI copies its config folder (setup.ts migrateConfig).
  */
-import { Usage } from "./args.ts";
+import { Usage, flag, has, parseArgs } from "./args.ts";
 import { SignedOut } from "./auth.ts";
 import { main as board } from "./cli.ts";
 import { runMcp } from "./mcp-app.ts";
@@ -15,16 +15,15 @@ import { attached } from "./boards.ts";
 import { commandOf, files, isBoard, lookupFile, saveFiles, surfaceOf, type FileEntry } from "./surface.ts";
 import { migrateConfig, setup, setupDone } from "./setup.ts";
 import { CLI_VERSION } from "./update.ts";
-import { HOST_HELP, HostRefused, hostCommand } from "./host.ts";
-import { DRIVE_HELP, DriveRefused, driveCommand } from "./drive.ts";
-import { DEV_COMMANDS, runDevTool } from "./dev-tool.ts";
+import { HOST_HELP, Refused, hostCommand, type Out } from "./host.ts";
+import { DRIVE_HELP, driveCommand } from "./drive.ts";
+import { DEV_COMMANDS, DEV_HELP, runDevTool } from "./dev-tool.ts";
 
-type Out = { out: (text: string) => void; err: (text: string) => void };
 const std: Out = { out: (text) => void process.stdout.write(`${text}\n`), err: (text) => void process.stderr.write(`${text}\n`) };
 
 /**
- * The CLI's own commands, the same for every app: each runs as the Board module runs it today, since the Board is the
- * one app with events, hooks and a sign-in of its own here (docs/appos-cli.md, section 10, steps 5 to 8 move them out).
+ * The CLI's own commands, the same for every app: each runs in the Board module (cli.ts, the Board CLI's copy), since
+ * the Board is the one app with events, hooks and a sign-in of its own here; edition.ts says which CLI it runs in.
  */
 export const OWN = new Set([
   "login",
@@ -46,15 +45,14 @@ export const OWN = new Set([
   "agent",
   "channel",
   "update",
-  "dev-server",
 ]);
 
 /** The apps' commands this CLI has built in. */
-export const APPS = new Set(["board"]);
+const APPS = new Set(["board"]);
 
-export const HELP = `appos: the appOS CLI. One install attaches a coding agent (Claude Code) to appOS apps, the Board first.
+export const HELP = `appos: the appOS CLI. One install attaches a coding agent (Claude Code, Codex or Antigravity) to appOS apps, the Board first.
 
-  appos attach <url|address> [--as <name>] [--on-demand]
+  appos attach <url|address> [--as <name>]
                                   Attach a file (its URL or its address in appOS) here, signing you in when needed.
                                   A board goes to the Board's commands; a file of an app with an MCP server runs as
                                   its app's name (--as: another), its tools as appos <name> <tool> --<arg> <value>.
@@ -76,20 +74,20 @@ ${HOST_HELP}
 ${DRIVE_HELP}
   appos stream                    The attached files' events, as the plugin's monitor runs it.
   appos events | ping | hook <Event> | skill | connect | rename '<name>' | leave
-  appos pair <code> | devices     The devices whose signed words this machine trusts (~/.config/appos/devices.json).
-  appos agent [<claude arguments>]
-                                  Claude Code with the appos plugin, for that run.
+  appos pair <code> | devices     The devices whose signed words this machine trusts (harness-launcher's list,
+                                  /etc/harness-launcher/paired-keys.json).
+  appos agent [--claude | --codex | --antigravity] [<agent arguments>]
+                                  A coding agent on the board: Claude Code with the appos plugin for that run, Codex or
+                                  Antigravity's CLI (in a terminal with no flag, it asks which).
   appos update                    Install the appOS CLI the appOS site serves, when it is a newer signed release. The
                                   CLI does this itself at most once an hour; APPOS_AUTO_UPDATE=0 turns that off.
-  appos push | dev | sign | pack | publish | promote | prune | keygen | origin | secrets | git-setup …
-                                  The developer commands: appOS's scripts/appos.mjs (the checkout's when run in one,
-                                  else the copy this install ships), as node scripts/appos.mjs runs them.
+  ${DEV_HELP}
   appos version | help
 
 Config: ~/.config/appos (APPOS_CONFIG_DIR). The first command copies a Board CLI's ~/.config/board here.`;
 
 /**
- * `--re <item>` on any command (docs/appos-cli.md, "Handled"): the agent inbox's item the command handles, sent as the
+ * `--re <item>` on any command: the agent inbox's item the command handles, sent as the
  * `appos-re` header on its writes (client.ts). Taken out here, so no command sees it as its own flag.
  */
 export function takeRe(argv: string[]): { argv: string[]; re?: string } {
@@ -166,7 +164,7 @@ export async function appos(given: string[], io: Out = std): Promise<number> {
       return 1;
     }
   } catch (error) {
-    if (error instanceof Usage || error instanceof SignedOut || error instanceof HostRefused || error instanceof DriveRefused) {
+    if (error instanceof Usage || error instanceof SignedOut || error instanceof Refused) {
       io.err(error.message);
       return 2;
     }
@@ -182,15 +180,14 @@ export async function appos(given: string[], io: Out = std): Promise<number> {
 
 /** After an attach that worked, the first one here sets up Claude Code and the board command. */
 async function afterAttach(code: number, io: Out, command = "attach"): Promise<number> {
-  // APPOS_NO_SETUP=1: not, for a test or a script.
-  if (command === "attach" && code === 0 && !setupDone() && process.env.APPOS_NO_SETUP !== "1") {
+  if (command === "attach" && code === 0 && !setupDone()) {
     const { notes } = await setup();
     for (const note of notes) io.out(note);
   }
   return code;
 }
 
-/** Names the CLI keeps for itself: never a file's command (docs/appos-cli.md, "Names"). */
+/** Names the CLI keeps for itself: never a file's command. */
 const TAKEN = new Set([...OWN, ...APPS, ...DEV_COMMANDS, "host", "hosts", "drive", "help", "version", "setup", "files", "update", "inbox", "dismiss", "pair"]);
 
 /**
@@ -198,11 +195,11 @@ const TAKEN = new Set([...OWN, ...APPS, ...DEV_COMMANDS, "host", "hosts", "drive
  * command. A board, or a URL this can't tell is anything else: undefined, and the Board module attaches it as before.
  */
 async function attachFile(argv: string[], io: Out): Promise<number | undefined> {
-  const url = argv.find((a) => !a.startsWith("--") && argv[argv.indexOf(a) - 1] !== "--as");
+  const parsed = parseArgs(argv);
+  const url = parsed._[0];
   if (!url || !/^https?:\/\//.test(url)) return undefined;
-  const as = argv[argv.indexOf("--as") + 1];
-  const named = argv.includes("--as") ? as : undefined;
-  if (argv.includes("--as") && (!as || as.startsWith("--"))) throw new Usage("--as takes a name: appos attach <url> --as <name>.");
+  const named = flag(parsed, "as");
+  if (has(parsed, "as") && !named) throw new Usage("--as takes a name: appos attach <url> --as <name>.");
   // Signed out of the file's host (on a personal host, for its app): the Board module's sign-in (appos login <url>), then
   // once more.
   const signedIn = async <T>(at: string, work: () => Promise<T>): Promise<T> => {
@@ -222,8 +219,11 @@ async function attachFile(argv: string[], io: Out): Promise<number | undefined> 
   if (!found || isBoard(found.app)) return undefined;
   const surface = await signedIn(found.url, () => surfaceOf(found.url));
   if (!surface) throw new Usage(`That file's app serves no agent surface (GET <file>/agent): nothing for an agent to attach to.`);
-  if (surface.surface === "cli" && surface.command === "board") return undefined;
-  const command = named ?? (surface.surface === "cli" ? surface.command : undefined) ?? commandOf(found.app);
+  if (surface.surface === "cli") {
+    if (surface.command === "board") return undefined;
+    throw new Usage(`That file's app serves commands of its own, which this CLI doesn't run yet (only the Board's).`);
+  }
+  const command = named ?? commandOf(found.app);
   if (!command) throw new Usage(`That file's app has no name to run it by here: attach it with --as <name>.`);
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(command)) throw new Usage(`${JSON.stringify(command).slice(0, 40)} isn't a name: lowercase letters, digits and dashes, starting with a letter.`);
   const all = files();
@@ -234,12 +234,11 @@ async function attachFile(argv: string[], io: Out): Promise<number | undefined> 
     app: found.app,
     command,
     surface: surface.surface,
-    endpoint: surface.surface === "mcp" ? surface.mcp : surface.cli,
-    follow: argv.includes("--on-demand") ? "on-demand" : "always",
+    endpoint: surface.mcp,
     attachedAt: all[command]?.attachedAt ?? Date.now(),
   };
   saveFiles({ ...all, [command]: entry });
-  io.out(`Attached it as ${command}${entry.follow === "on-demand" ? " (on demand)" : ""}. Its tools: appos ${command} --help`);
+  io.out(`Attached it as ${command}. Its tools: appos ${command} --help`);
   return 0;
 }
 
@@ -247,6 +246,6 @@ function listFiles(argv: string[], io: Out): number {
   const all = Object.values(files());
   if (argv.includes("--json")) io.out(JSON.stringify({ files: all }));
   else if (!all.length) io.out("No files attached here but boards (appos board boards lists those).");
-  else for (const f of all) io.out(`${f.command}  ${f.surface}  ${f.follow}  ${f.url}`);
+  else for (const f of all) io.out(`${f.command}  ${f.surface}  ${f.url}`);
   return 0;
 }

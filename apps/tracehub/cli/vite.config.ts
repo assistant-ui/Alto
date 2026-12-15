@@ -52,6 +52,6 @@ export default defineConfig({
     emptyOutDir: true,
     target: "node22",
     minify: false,
-    rollupOptions: { output: { entryFileNames: "tracehub.mjs", format: "es" } },
+    rolldownOptions: { output: { entryFileNames: "tracehub.mjs", format: "es" } },
   },
 });

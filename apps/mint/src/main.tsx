@@ -4,14 +4,15 @@
 // from the mint CLI, whose line the page shows. Drawn with appos-ui: quiet, no spinners, nothing moves.
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
-import { Button, CommandLine, Input } from "appos-ui";
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { copyText, Button, CommandLine, Input } from "appos-ui";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 
-type Links = { bundle: string; open: string };
-type Deployment = { id: string; app: string; build: number; version: string; hash: string; created: number; by: string; note?: string; rollbackOf?: string; links: Links };
-type Promotion = { deployment: string; build: number; at: number; by: string };
-type App = { slug: string; name: string; description?: string; did: string; feed: string; created: number; production: (Deployment & { promoted: number }) | null; deployments: number };
+import type { Links, MintApp as App } from "../../../workers/cloud/mint";
+import type { Deployment as Deployed, Promotion } from "../../../workers/cloud/mint-core";
+
+// The cloud's answers (workers/cloud/mint.ts).
+type Deployment = Deployed & { links: Links };
 type Store = { slug: string; created: number; catalog: string };
 
 const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
@@ -28,10 +29,13 @@ function Copy({ text, label }: { text: string; label: string }) {
       variant="ghost"
       size="sm"
       onClick={() =>
-        void navigator.clipboard.writeText(text).then(() => {
-          setDone(true);
-          setTimeout(() => setDone(false), 1500);
-        })
+        void copyText(text).then(
+          () => {
+            setDone(true);
+            setTimeout(() => setDone(false), 1500);
+          },
+          () => {},
+        )
       }
     >
       {done ? "Copied" : label}
@@ -112,16 +116,27 @@ function AppDetail({ worker, slug, onBack }: { worker: LiveWorker; slug: string;
   const mint = useMint(worker);
   const [data, setData] = useState<{ app: App; deployments: Deployment[]; promotions: Promotion[] }>();
   const [problem, setProblem] = useState<string>();
-  const load = useCallback(() => mint<{ app: App; deployments: Deployment[]; promotions: Promotion[] }>("app", { app: slug }).then(setData, (e) => setProblem(errorText(e))), [mint, slug]);
+  // Promote twice, and the first one's answers can come last: only the newest read and the newest action are shown.
+  const reads = useRef(0);
+  const ops = useRef(0);
+  const load = useCallback(() => {
+    const n = ++reads.current;
+    return mint<{ app: App; deployments: Deployment[]; promotions: Promotion[] }>("app", { app: slug }).then(
+      (d) => void (n === reads.current && setData(d)),
+      (e) => void (n === reads.current && setProblem(errorText(e))),
+    );
+  }, [mint, slug]);
   useEffect(() => void load(), [load]);
 
   async function run(op: string, input: Record<string, unknown>) {
+    const n = ++ops.current;
     try {
       await mint(op, input);
+      if (n !== ops.current) return;
       setProblem(undefined);
       await load();
     } catch (e) {
-      setProblem(errorText(e));
+      if (n === ops.current) setProblem(errorText(e));
     }
   }
 
@@ -171,6 +186,11 @@ function AppDetail({ worker, slug, onBack }: { worker: LiveWorker; slug: string;
           )}
         </article>
       ))}
+      {data && data.app.deployments > data.deployments.length && (
+        <p className="pt-2 text-meta text-muted-foreground">
+          Only the newest 100 of {data.app.deployments} deploys show here{data.deployments.length > 100 ? ", with production after them" : ""}.
+        </p>
+      )}
       {data && (
         <p className="pt-4 text-meta text-muted-foreground">
           Everyone who has {data.app.name} gets production on their next update check. A link opens that one build; anyone with it can open it. Promoting an

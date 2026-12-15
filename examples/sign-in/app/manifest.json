@@ -1,0 +1,8 @@
+{
+  "name": "Sign-in Demo",
+  "short_name": "Sign-in Demo",
+  "description": "Signs in to a developer's own service through appOS's auth proxy.",
+  "start_url": "/",
+  "display": "standalone",
+  "appos": {}
+}

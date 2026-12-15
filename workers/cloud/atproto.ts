@@ -1,5 +1,5 @@
 // The person's Atmosphere account (an AT Protocol account, such as Bluesky's), a provider of appOS's connections
-// (workers/cloud/connections.ts, 01-spec/11-atproto.md). An app publishes through it: it adds, changes and deletes records
+// (workers/cloud/connections.ts, apps/examples/gallery/docs/01-spec/11-atproto.md). An app publishes through it: it adds, changes and deletes records
 // of the collections it declares, in the person's own repo. Nothing else on their server is in reach of an app: no
 // reads, no DMs, no account or identity changes, no calls passed on to other services.
 //
@@ -25,23 +25,9 @@ import {
 } from "@atcute/identity-resolver";
 import { parseAtproto } from "../dashboard/src/lib/swbn/manifest";
 import { atprotoClientMetadata } from "./atproto-client";
-import { CONNECT_TTL_MS, MAX_ANSWER, MAX_REQUEST_BODY, Refusal, type CheckedRequest, type ProviderSession, type Provider, type RefusalCode, type SessionStore, type Who } from "./connections";
+import { CONNECT_TTL_MS, MAX_REQUEST_BODY, PROVIDER_REFUSALS, Refusal, type CheckedRequest, type ProviderSession, type Provider, type RefusalCode, type SessionStore, type Who } from "./connections";
 
-const REFUSALS: Record<RefusalCode, string> = {
-  "bad-request": "That isn't a request appOS sends to an Atmosphere account.",
-  "not-configured": "Atmosphere accounts connect on appOS's own https pages only.",
-  "not-connected": "Connect your Atmosphere account in appOS Settings first.",
-  "not-declared": "This app doesn't declare appos.connections.atproto in its manifest, so appOS publishes nothing for it.",
-  ask: 'The user hasn\'t allowed this app to publish to their Atmosphere account yet. Ask with appos.permissions.request("atproto"), or they allow it in appOS Settings.',
-  denied: "The Atmosphere account is turned off for this app. The user can turn it on in appOS Settings.",
-  scope: "appOS only publishes for apps: createRecord, putRecord and deleteRecord, in a collection the app declares and the user allowed.",
-  reconnect: "The Atmosphere account no longer accepts appOS's sign-in. Connect it again in appOS Settings.",
-  "too-large": `The answer is over ${MAX_ANSWER >> 20} MB.`,
-  unavailable: "The Atmosphere account's server didn't answer. Try again.",
-  "no-caller": "env.appos.connections publishes as the person a request comes from, while it runs: there is none here (a schedule, a webhook, the open web).",
-  "not-found": 'The Atmosphere account is the connection "atproto".',
-  host: "The Atmosphere account's requests go only to its own server: connections.list() names it (url).",
-};
+const REFUSALS = PROVIDER_REFUSALS.atproto;
 
 const refusal = (code: RefusalCode, message = REFUSALS[code]) => new Refusal(code, message);
 
@@ -54,7 +40,7 @@ const ANSWER_HEADERS = ["content-type", "ratelimit-limit", "ratelimit-remaining"
  * createRecord, putRecord or deleteRecord for one of those collections. appOS names the repo itself, the person's
  * own, and sends the body it read, not the app's text, so the server sees exactly what was checked.
  */
-export function checkRequest(req: unknown, scopes: readonly string[], who: Who): CheckedRequest {
+function checkRequest(req: unknown, scopes: readonly string[], who: Who): CheckedRequest {
   const r = req as { method?: unknown; url?: unknown; body?: unknown } | null;
   if (!r || typeof r !== "object" || typeof r.url !== "string" || r.url.length > 2048 || !URL.canParse(r.url)) throw refusal("bad-request", "Send { method, url, body }: url is a full https URL on the Atmosphere account's server.");
   const url = new URL(r.url);

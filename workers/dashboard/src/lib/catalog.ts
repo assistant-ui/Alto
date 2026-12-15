@@ -11,19 +11,17 @@
 // store only while the catalog loads (useStoreAccess).
 
 import { useEffect, useState } from "react";
-import { fetchBundle, installBundle, type AppSummary } from "./apps";
+import type { AppSummary } from "./apps";
 import { useAccount } from "./cloud";
-import { installHosted, servedFrom } from "./hosted";
+import { installFrom, installHosted, servedFrom } from "./hosted";
 import { getSalt } from "./origins";
-import { DEV_REMOTE_ORIGINS } from "./remote-apps";
+import { DEV_ORIGINS } from "./remote-apps";
 import { parseDid } from "./swbn/identity";
 import { bundleUrl } from "./bundle-url";
-import { parseSignedBundle } from "./swbn/integrity";
-import { sha512Hex } from "./swbn/verify";
-import { parseUpdateManifest, pickUpdate } from "./swbn/updates";
-import { rememberStoreCheck, type StoreCheck } from "./updates";
+import { parseUpdateManifest, pickUpdate, type UpdateEntry } from "./swbn/updates";
+import { storeChecked } from "./updates";
 
-export const CATALOG_URL = "/apps/catalog.json";
+const CATALOG_URL = "/apps/catalog.json";
 
 export interface CatalogApp {
   /** The app's DID: what an installed copy's bundleId must equal. */
@@ -40,6 +38,12 @@ export interface CatalogApp {
   latest?: StoreCheck;
   /** The newest signed bundle (.swbn), absolute. */
   bundle: string;
+}
+
+/** A feed read: the newest build it listed, and when (0: unknown, as after a redirect). */
+interface StoreCheck {
+  entry: UpdateEntry;
+  checked: number;
 }
 
 const MAX_APPS = 200;
@@ -62,7 +66,7 @@ function url(v: unknown, base: string): string | undefined {
  * Entries without a valid DID, a name or a bundle, or with a DID listed
  * twice, are skipped; a file that isn't a catalog throws.
  */
-export function parseCatalog(json: unknown, base: string): CatalogApp[] {
+function parseCatalog(json: unknown, base: string): CatalogApp[] {
   const apps = (json as { apps?: unknown } | null)?.apps;
   if (!json || typeof json !== "object" || !Array.isArray(apps)) throw new Error('The catalog is not { "apps": [...] }.');
   const out: CatalogApp[] = [];
@@ -77,7 +81,7 @@ export function parseCatalog(json: unknown, base: string): CatalogApp[] {
     seen.add(id);
     const icon = url(e.icon, base);
     const feed = url(e.feed, base);
-    const entry = feed && e.latest ? parseUpdateManifest({ versions: [e.latest] }, feed)[0] : undefined;
+    const entry = feed && e.latest ? parseUpdateManifest({ versions: [e.latest] }, feed, DEV_ORIGINS)[0] : undefined;
     out.push({
       id,
       name,
@@ -85,16 +89,19 @@ export function parseCatalog(json: unknown, base: string): CatalogApp[] {
       ...(icon ? { icon } : {}),
       publisher: str(e.publisher, 100) ?? id,
       ...(feed ? { feed } : {}),
-      ...(feed && entry?.hash && entry.src === bundleUrl(id, entry.hash) ? { latest: { feed, entry, checked: Date.now() } } : {}),
+      ...(feed && entry?.hash && entry.src === bundleUrl(id, entry.hash) ? { latest: { entry, checked: Date.now() } } : {}),
       bundle,
     });
   }
   return out;
 }
 
-export async function loadCatalog(href = CATALOG_URL): Promise<CatalogApp[]> {
-  const abs = new URL(href, location.href).href;
-  const res = await fetch(abs, { cache: "no-cache", credentials: "same-origin" });
+export async function loadCatalog(): Promise<CatalogApp[]> {
+  const abs = new URL(CATALOG_URL, location.href).href;
+  // A direct Store navigation starts this request in index.html. A later visit or retry always makes its own.
+  const initial = window.apposCatalog;
+  delete window.apposCatalog;
+  const res = await (initial ?? fetch(abs, { cache: "no-cache" }));
   if (res.status === 401) throw new Error("Sign in to appOS Cloud with your assistant-ui account to see the App Store.");
   if (res.status === 403) throw new Error("The App Store is for verified @assistant-ui.com emails and a few listed others.");
   if (!res.ok) throw new Error(`Could not load the App Store (${res.status}).`);
@@ -107,8 +114,8 @@ async function newestBuild(c: CatalogApp): Promise<StoreCheck | undefined> {
   try {
     const res = await fetch(c.feed, { cache: "no-cache", credentials: "same-origin" });
     if (!res.ok) return undefined;
-    const entry = pickUpdate(parseUpdateManifest(await res.json(), c.feed, DEV_REMOTE_ORIGINS), undefined);
-    if (entry) return { feed: c.feed, entry, checked: res.redirected ? 0 : Date.now() };
+    const entry = pickUpdate(parseUpdateManifest(await res.json(), c.feed, DEV_ORIGINS), undefined);
+    if (entry) return { entry, checked: res.redirected ? 0 : Date.now() };
   } catch {
     return undefined;
   }
@@ -118,7 +125,8 @@ async function newestBuild(c: CatalogApp): Promise<StoreCheck | undefined> {
  * The App Store's Open: the app, served by the store's host (src/lib/hosted.ts), so nothing is downloaded. It is the
  * newest build the app's feed lists, which then updates it like any app; with no feed, the catalog's bundle, followed
  * as it changes. A members-only app's feed lists its builds at their public address by hash (workers/dashboard/store-uploads.ts
- * uploadsFeed), so it opens the same way. Downloaded and installed whole only where the build has no signed file list.
+ * uploadsFeed), so it opens the same way. Downloaded and installed whole only when the build is on a host that
+ * doesn't serve apps (servedFrom).
  */
 export async function storeApp(c: CatalogApp): Promise<AppSummary> {
   // A first install can recover its origin salt while the feed and bundle load. newPlacement awaits the same read.
@@ -129,29 +137,26 @@ export async function storeApp(c: CatalogApp): Promise<AppSummary> {
     // A pruned or stale hint falls back to the feed. No record is written before checking the expected hash.
     const hosted = await installHosted(src, { kind: "url", value: src }, c.id, { expectedHash: hash }).catch(() => null);
     if (hosted) {
-      rememberStoreCheck(hosted.id, hint);
+      await storeChecked(hosted.id, hint.entry, hint.checked);
       return hosted;
     }
   }
   const build = await newestBuild(c);
   const src = build?.entry.src ?? c.bundle;
-  const hosted = servedFrom(src) ? await installHosted(src, { kind: "url", value: src }, c.id, { followsUrl: !build, expectedHash: build?.entry.hash }) : null;
-  if (hosted && build) rememberStoreCheck(hosted.id, build);
-  if (hosted) return hosted;
-  const bytes = await fetchBundle(src);
-  const signed = parseSignedBundle(new Uint8Array(bytes));
-  if (signed.webBundleId !== c.id || (build?.entry.hash && build.entry.hash !== await sha512Hex(signed.bundle))) {
-    throw new Error("The bundle does not match the Store listing.");
-  }
-  return installBundle(bytes, { kind: "url", value: src });
+  const app = await installFrom(src, { did: c.id, hash: build?.entry.hash, followsUrl: !build });
+  if (build && servedFrom(src)) await storeChecked(app.id, build.entry, build.checked);
+  return app;
 }
 
 let access: { key: string; open: Promise<boolean> } | undefined;
 
 /** Whether this person may open the App Store: the catalog loads. Checked once per sign-in state. */
-export function storeAccess(key: string): Promise<boolean> {
+function storeAccess(key: string): Promise<boolean> {
   if (access?.key !== key) {
-    const open = fetch(new URL(CATALOG_URL, location.href), { method: "HEAD", cache: "no-cache", credentials: "same-origin" }).then(
+    // Only the session Home started can use its access check. A session refresh drops both (cloud.ts).
+    const initial = window.apposHome?.store;
+    delete window.apposHome;
+    const open = initial ?? fetch(new URL(CATALOG_URL, location.href), { method: "HEAD", cache: "no-cache", credentials: "same-origin" }).then(
       (res) => res.ok,
       () => false,
     );

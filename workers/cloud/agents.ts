@@ -5,14 +5,9 @@
 //
 // Every change hashes what it needs first and then reads and writes the grant with no await in between, so two
 // requests on the same Durable Object never interleave inside one (the runtime runs synchronous code to completion).
-//
-// A grant can also come from the person's workspace: attaching a file to an agent
-// connected to their workspace links a grant here (`workspace`, that workspace grant's id) with no code and no refresh
-// token. No token is ever issued for it; only the workspace's own forward, which names the workspace grant, may use it
-// (check), and it lives until the workspace, the Share sheet or the person losing their role ends it. The same class
-// keeps the workspace's own grants, in the person's Workspace.
+import { timingSafeEqual } from "./b64";
 import type { Role } from "../dashboard/src/lib/live-workers/model";
-import { OAUTH, capRole, newGrantId, newSecret, sha256B64, timingSafeEqual, type ClientKind, type Via } from "./oauth";
+import { OAUTH, grantVia, capRole, newGrantId, newSecret, sha256B64, type ClientKind, type Via } from "./oauth";
 
 export interface AgentGrant {
   id: string;
@@ -45,24 +40,32 @@ export interface AgentGrant {
    * (OAuth 2.1 §4.3.1). At most OAUTH.spentRefresh (the oldest go; a client refreshing hourly keeps 30 days).
    */
   spent?: { hash: string; until: number }[];
-  /**
-   * Linked from the person's workspace: the id of the workspace grant whose agent reaches this file through
-   * <handle>/mcp. Such a grant has no code and no refresh token, and is usable only through that workspace grant.
-   */
-  workspace?: string;
 }
 
 /** What a client may see of a grant, and the Share sheet shows: no secrets. */
-export type AgentView = Pick<AgentGrant, "id" | "user" | "client" | "name" | "kind" | "via" | "role" | "resource" | "device" | "at" | "used"> & {
-  /** It reaches the file through its person's workspace. */
-  workspace?: true;
-};
+export type AgentView = Pick<AgentGrant, "id" | "user" | "client" | "name" | "kind" | "via" | "role" | "resource" | "device" | "at" | "used">;
 
 export interface Kv {
   get<T>(key: string): T | undefined;
   put(key: string, value: unknown): void;
   delete(key: string): boolean;
   list<T>(options: { prefix: string }): Iterable<[string, T]>;
+}
+
+/**
+ * A stored grant as it is read, with the via its client and resource give (oauth.ts grantVia), whatever via it was
+ * stored with: a grant made before 8e99f945 kept a via its client declared, and loses it here. No migration rewrites
+ * stored rows; a grant's own next write (check() noting its last use, a redeem, a refresh) stores the corrected via.
+ */
+function asRead(g: AgentGrant): AgentGrant {
+  let segments: string[] = [];
+  try {
+    segments = new URL(g.resource).pathname.split("/").filter(Boolean).map((s) => decodeURIComponent(s));
+  } catch {
+    // Not a URL: no segments, so not a git resource.
+  }
+  const via = grantVia(g.client, segments);
+  return g.via === via ? g : { ...g, via };
 }
 
 export type Refusal = { error: string; description: string; revoked?: AgentGrant };
@@ -73,40 +76,42 @@ const BAD_CODE = { error: "invalid_grant", description: "This authorization code
 const BAD_REFRESH = { error: "invalid_grant", description: "This refresh token is not valid." } as const;
 
 export class AgentGrants {
-  constructor(
-    private readonly kv: Kv,
-    private readonly now: () => number = Date.now,
-  ) {}
+  constructor(private readonly kv: Kv) {}
 
   #all(): AgentGrant[] {
-    return [...this.kv.list<AgentGrant>({ prefix: PREFIX })].map(([, g]) => g);
+    return [...this.kv.list<AgentGrant>({ prefix: PREFIX })].map(([, g]) => asRead(g));
+  }
+  /** Room for one more grant of `user`'s: every grant that no longer lives goes, and their least recently used over OAUTH.grantsPerUser. */
+  #makeRoom(user: string): AgentGrant[] {
+    const all = this.#all();
+    const evicted = all.filter((g) => !this.#live(g));
+    const mine = all.filter((g) => g.user === user && this.#live(g)).sort((a, b) => (a.used ?? a.at) - (b.used ?? b.at));
+    evicted.push(...mine.slice(0, Math.max(0, mine.length - OAUTH.grantsPerUser + 1)));
+    for (const g of evicted) this.kv.delete(PREFIX + g.id);
+    return evicted;
   }
   #put(g: AgentGrant) {
     this.kv.put(PREFIX + g.id, g);
   }
 
-  /**
-   * A grant whose code was redeemed and whose refresh token (or, without one, last access token) can still live. A
-   * workspace's linked grant lives until it is revoked.
-   */
+  /** A grant whose code was redeemed and whose refresh token can still live, or whose code can still be redeemed. */
   #live(g: AgentGrant): boolean {
-    if (g.workspace !== undefined) return true;
-    const t = this.now();
+    const t = Date.now();
     if (g.codeUsed === undefined) return g.code !== undefined && g.code.expiresAt > t;
-    if (g.refresh) return g.refresh.expiresAt > t;
-    return (g.used ?? g.at) + OAUTH.accessS * 1000 > t;
+    return g.refresh !== undefined && g.refresh.expiresAt > t;
   }
 
   /** Every live grant, as the Share sheet shows them. */
   list(): AgentView[] {
     return this.#all()
-      .filter((g) => (g.codeUsed !== undefined || g.workspace !== undefined) && this.#live(g))
+      .filter((g) => g.codeUsed !== undefined && this.#live(g))
       .sort((a, b) => a.at - b.at)
       .map(view);
   }
 
   get(id: string): AgentGrant | undefined {
-    return typeof id === "string" && /^[A-Za-z0-9_-]{16}$/.test(id) ? this.kv.get<AgentGrant>(PREFIX + id) : undefined;
+    const g = typeof id === "string" && /^[A-Za-z0-9_-]{16}$/.test(id) ? this.kv.get<AgentGrant>(PREFIX + id) : undefined;
+    return g && asRead(g);
   }
 
   /**
@@ -122,41 +127,15 @@ export class AgentGrants {
     const secret = "deviceCode" in input ? "" : newSecret();
     const hash = "deviceCode" in input ? input.deviceCode.hash : await sha256B64(secret);
     // From here on, no await: read, decide, write.
-    const all = this.#all();
-    const evicted = all.filter((g) => !this.#live(g));
-    const mine = all.filter((g) => g.user === input.user && this.#live(g)).sort((a, b) => (a.used ?? a.at) - (b.used ?? b.at));
-    evicted.push(...mine.slice(0, Math.max(0, mine.length - OAUTH.grantsPerUser + 1)));
-    for (const g of evicted) this.kv.delete(PREFIX + g.id);
+    const evicted = this.#makeRoom(input.user);
     if ("deviceCode" in input) {
       const { deviceCode, ...rest } = input;
-      this.#put({ ...rest, id, at: this.now(), code: { hash, challenge: "", redirect: "", expiresAt: deviceCode.expiresAt, device: true } });
+      this.#put({ ...rest, id, at: Date.now(), code: { hash, challenge: "", redirect: "", expiresAt: deviceCode.expiresAt, device: true } });
     } else {
       const { challenge, redirect, ...rest } = input;
-      this.#put({ ...rest, id, at: this.now(), code: { hash, challenge, redirect, expiresAt: this.now() + OAUTH.codeS * 1000 } });
+      this.#put({ ...rest, id, at: Date.now(), code: { hash, challenge, redirect, expiresAt: Date.now() + OAUTH.codeS * 1000 } });
     }
     return { grant: id, secret, evicted };
-  }
-
-  /**
-   * The person attached this file to an agent connected to their workspace (workspace grant `workspace`): a linked
-   * grant for that agent, with their role here now. The same workspace grant again gets the one it has, with the role
-   * brought up to date. As consent, it makes room (`evicted`).
-   */
-  link(input: Pick<AgentGrant, "user" | "client" | "name" | "kind" | "role" | "resource"> & { workspace: string }): { grant: AgentGrant; evicted: AgentGrant[] } {
-    const all = this.#all();
-    const had = all.find((g) => g.workspace === input.workspace && g.user === input.user && g.client === input.client);
-    if (had) {
-      const next: AgentGrant = { ...had, role: input.role, resource: input.resource, name: input.name };
-      this.#put(next);
-      return { grant: next, evicted: [] };
-    }
-    const evicted = all.filter((g) => !this.#live(g));
-    const mine = all.filter((g) => g.user === input.user && this.#live(g)).sort((a, b) => (a.used ?? a.at) - (b.used ?? b.at));
-    evicted.push(...mine.slice(0, Math.max(0, mine.length - OAUTH.grantsPerUser + 1)));
-    for (const g of evicted) this.kv.delete(PREFIX + g.id);
-    const grant: AgentGrant = { ...input, id: newGrantId(), via: "mcp", at: this.now() };
-    this.#put(grant);
-    return { grant, evicted };
   }
 
   /**
@@ -178,7 +157,7 @@ export class AgentGrants {
       if (g.codeUsed !== undefined && timingSafeEqual(g.codeUsed, hash)) return { ...BAD_CODE, revoked: this.#revoke(g.id) };
       return BAD_CODE;
     }
-    if (!timingSafeEqual(g.code.hash, hash) || g.code.expiresAt <= this.now()) return BAD_CODE;
+    if (!timingSafeEqual(g.code.hash, hash) || g.code.expiresAt <= Date.now()) return BAD_CODE;
     if (g.client !== input.client) return { error: "invalid_grant", description: "This code was issued to another client." };
     // A device code only through the device grant, and an authorization code never through it.
     if (g.code.device !== input.device) return BAD_CODE;
@@ -189,10 +168,18 @@ export class AgentGrants {
     if (input.resource !== undefined && input.resource !== g.resource) return { error: "invalid_target", description: "resource is not the one consented to." };
     const role = input.roleOf(g.user);
     if (role === null) return { error: "invalid_grant", description: "You no longer have access to this file.", revoked: this.#revoke(g.id) };
-    const next: AgentGrant = { ...g, codeUsed: g.code.hash, used: this.now(), refresh: { hash: refreshHash, expiresAt: this.now() + OAUTH.refreshS * 1000 } };
+    const next: AgentGrant = { ...g, codeUsed: g.code.hash, used: Date.now(), refresh: { hash: refreshHash, expiresAt: Date.now() + OAUTH.refreshS * 1000 } };
     delete next.code;
     this.#put(next);
     return { grant: next, role: capRole(g.role, role), refresh };
+  }
+
+  /** Whose grant `id` is, for its current refresh token `secret` and its `client`; it changes nothing. */
+  async userOf(id: string, secret: string, client: string): Promise<string | undefined> {
+    const hash = await sha256B64(secret);
+    const g = this.get(id);
+    if (!g?.refresh || g.client !== client || g.refresh.expiresAt <= Date.now() || !timingSafeEqual(g.refresh.hash, hash)) return undefined;
+    return g.user;
   }
 
   /** The refresh_token grant: rotates the refresh token. Any one rotated out, presented again, revokes the grant. */
@@ -207,12 +194,12 @@ export class AgentGrants {
       if (this.#spent(g, hash)) return { ...BAD_REFRESH, revoked: this.#revoke(g.id) };
       return BAD_REFRESH;
     }
-    if (g.refresh.expiresAt <= this.now()) return BAD_REFRESH;
+    if (g.refresh.expiresAt <= Date.now()) return BAD_REFRESH;
     if (g.client !== input.client) return { error: "invalid_grant", description: "This refresh token was issued to another client." };
     if (input.resource !== undefined && input.resource !== g.resource) return { error: "invalid_target", description: "resource is not the one consented to." };
     const role = input.roleOf(g.user);
     if (role === null) return { error: "invalid_grant", description: "You no longer have access to this file.", revoked: this.#revoke(g.id) };
-    const t = this.now();
+    const t = Date.now();
     const spent = [...(g.spent ?? []).filter((s) => s.until > t), { hash: g.refresh.hash, until: g.refresh.expiresAt }].slice(-OAUTH.spentRefresh);
     const next: AgentGrant = { ...g, used: t, refresh: { hash: refreshHash, expiresAt: t + OAUTH.refreshS * 1000 }, spent };
     this.#put(next);
@@ -221,21 +208,18 @@ export class AgentGrants {
 
   /** Whether `hash` is one of the grant's refresh tokens rotated out (and not yet past when it would have expired). */
   #spent(g: AgentGrant, hash: string): boolean {
-    const t = this.now();
+    const t = Date.now();
     return (g.spent ?? []).some((s) => s.until > t && timingSafeEqual(s.hash, hash));
   }
 
   /**
    * Whether a token of grant `id` may be used now by `user` through `client` for `resource` (its aud): the grant is
-   * redeemed, still lives, and is that person's, that client's, for that resource. `workspace`: the request is the
-   * workspace's forward for that workspace grant, and only a grant linked from it passes; without it, a linked grant
-   * never does. Notes the use (at most once a minute).
+   * redeemed, still lives, and is that person's, that client's, for that resource. Notes the use (at most once a minute).
    */
-  check(id: string, user: string, client: string, resource: string, workspace?: string): AgentGrant | undefined {
+  check(id: string, user: string, client: string, resource: string): AgentGrant | undefined {
     const g = this.get(id);
-    if (!g || g.user !== user || g.client !== client || g.resource !== resource || !this.#live(g)) return undefined;
-    if (g.workspace !== workspace || (workspace === undefined && g.codeUsed === undefined)) return undefined;
-    if ((g.used ?? 0) < this.now() - 60_000) this.#put({ ...g, used: this.now() });
+    if (!g || g.user !== user || g.client !== client || g.resource !== resource || g.codeUsed === undefined || !this.#live(g)) return undefined;
+    if ((g.used ?? 0) < Date.now() - 60_000) this.#put({ ...g, used: Date.now() });
     return g;
   }
 
@@ -265,15 +249,16 @@ export class AgentGrants {
     return gone;
   }
 
+  /** Deletes a grant, and returns it as read (asRead), so what logs the revoke names the via the rule gives. */
   #revoke(id: string): AgentGrant | undefined {
     const g = this.kv.get<AgentGrant>(PREFIX + id);
     if (!g) return undefined;
     this.kv.delete(PREFIX + id);
-    return g;
+    return asRead(g);
   }
 }
 
-export function view(g: AgentGrant): AgentView {
+function view(g: AgentGrant): AgentView {
   return {
     id: g.id,
     user: g.user,
@@ -286,6 +271,5 @@ export function view(g: AgentGrant): AgentView {
     ...(g.device !== undefined ? { device: g.device } : {}),
     at: g.at,
     ...(g.used !== undefined ? { used: g.used } : {}),
-    ...(g.workspace !== undefined ? { workspace: true as const } : {}),
   };
 }

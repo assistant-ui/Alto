@@ -12,6 +12,6 @@ export default defineConfig({
     emptyOutDir: true,
     target: "node22",
     minify: false,
-    rollupOptions: { output: { entryFileNames: "tracelake.mjs", format: "es" } },
+    rolldownOptions: { output: { entryFileNames: "tracelake.mjs", format: "es" } },
   },
 });

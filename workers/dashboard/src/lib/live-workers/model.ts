@@ -1,5 +1,5 @@
-// LiveWorkers (docs: 01-spec/08-live-workers.md): ids and roles.
-// Pure; the cloud worker, the shell and the tests share it.
+// LiveWorkers (docs: apps/examples/gallery/docs/01-spec/08-live-workers.md): ids and roles.
+// Pure; the cloud worker and the shell share it.
 //
 // A LiveWorker id names its host, its class and its key:
 // "cloud-Board-<key>", "home.example.com-Board-<key>". The host is "cloud"
@@ -24,9 +24,9 @@ export const CLOUD = "cloud";
 /** "cloud", or a host's name: a lowercase DNS name, maybe with a port. */
 export const HOST_RE = /^(?=.{1,259}$)[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/;
 export const CLASS_RE = /^[A-Z][A-Za-z0-9_]{0,63}$/;
-const KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;
+export const KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;
 /** The longest id: host, class and key with their two dashes. */
-export const MAX_LIVE_WORKER_ID = 259 + 1 + 64 + 1 + 64;
+const MAX_LIVE_WORKER_ID = 259 + 1 + 64 + 1 + 64;
 
 export interface LiveWorkerRef {
   /** The host it runs on: "cloud", or a host's name ("home.example.com"). */
@@ -63,13 +63,6 @@ export function parseHostLiveWorkerId(id: unknown): Omit<LiveWorkerRef, "host"> 
   return i > 0 && CLASS_RE.test(ref.name) && KEY_RE.test(ref.key) ? ref : undefined;
 }
 
-/** What a request to a LiveWorker carries: platform-issued, never from the app. */
-export interface Claims {
-  app: string;
-  user: string;
-  roles: Role[];
-}
-
 /** Who holds what in one LiveWorker: the owner, plus grants. */
 export interface Grants {
   owner: string;
@@ -89,13 +82,14 @@ export function rolesOf(g: Grants, user: string): Role[] {
   return r ? [r] : [];
 }
 
+// Plain fields, no parameter properties: Node runs this file as it is (workers/cloud/oauth-signin.test.ts).
 export class GrantError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-    readonly status = 400,
-  ) {
+  readonly code: string;
+  readonly status: number;
+  constructor(code: string, message: string, status = 400) {
     super(message);
+    this.code = code;
+    this.status = status;
   }
 }
 
@@ -118,7 +112,7 @@ export function applyGrant(g: Grants, by: string, user: unknown, role: unknown, 
   return { owner: g.owner, grants };
 }
 
-// --- Trash (01-spec/08-live-workers.md, "Delete"): a deleted cloud LiveWorker waits 30 days, then goes for good.
+// --- Trash (apps/examples/gallery/docs/01-spec/08-live-workers.md, "Delete"): a deleted cloud LiveWorker waits 30 days, then goes for good.
 
 export const TRASH_DAYS = 30;
 const DAY = 86400_000;

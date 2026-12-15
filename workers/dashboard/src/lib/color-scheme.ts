@@ -12,14 +12,14 @@ export type ColorScheme = "light" | "dark";
 /** What a shell asks for: a scheme, or "system" to follow its own page. */
 export type ColorSchemePreference = ColorScheme | "system";
 
-export function isColorScheme(value: unknown): value is ColorScheme {
+function isColorScheme(value: unknown): value is ColorScheme {
   return value === "light" || value === "dark";
 }
 
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 
 /** "system" as this page sees it now: its own prefers-color-scheme. */
-export function resolveColorScheme(preference: ColorSchemePreference | undefined): ColorScheme {
+function resolveColorScheme(preference: ColorSchemePreference | undefined): ColorScheme {
   if (isColorScheme(preference)) return preference;
   return typeof matchMedia === "function" && matchMedia(DARK_QUERY).matches ? "dark" : "light";
 }

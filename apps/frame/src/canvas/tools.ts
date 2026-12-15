@@ -1,4 +1,4 @@
-import { boundsOfPoints, invert, IDENTITY, makeNode, nextName, samplePath, topIndex, transformPoint, worldMatrix, type Matrix, type PathPoint, type SceneNode, type TextNode, type Vec } from "../model";
+import { ancestorsOf, boundsOfPoints, invert, IDENTITY, makeNode, newId, nextName, placementIn, samplePath, topIndex, transformPoint, worldMatrix, type Matrix, type PathPoint, type SceneNode, type TextNode, type Vec } from "../model";
 import type { Editor, Tool } from "../state/editor";
 import { measureText } from "./measure";
 
@@ -26,13 +26,18 @@ export function finishPen(editor: Editor, closed: boolean) {
 
 export function selectTool(editor: Editor, tool: Tool) {
   if (editor.getState().pen) finishPen(editor, false);
+  // The toolbar's buttons keep the focus (useKeyboard cancels their mousedown), so the text box is blurred here: its
+  // onBlur commits what was typed, which the editor's state doesn't hold yet.
+  if (editor.getState().textEdit) (document.activeElement as HTMLElement | null)?.blur();
   commitTextEdit(editor);
   editor.setTool(tool);
 }
 
 /** Starts editing a text node; a new one (not yet in the document) is created when the edit commits. */
 export function startTextEdit(editor: Editor, node: TextNode, isNew: boolean) {
-  editor.set({ textEdit: { node, isNew }, selection: isNew ? [] : [node.id] });
+  const { doc } = editor.getState();
+  const place = isNew ? undefined : { world: worldMatrix(doc, node), ancestors: ancestorsOf(doc, node.id).map((a) => a.id) };
+  editor.set({ textEdit: { node, isNew, place }, selection: isNew ? [] : [node.id] });
 }
 
 /** A new text node at a world point, inside the frame there. */
@@ -43,13 +48,31 @@ export function newTextNode(editor: Editor, world: Vec, parentId: string | null)
   return node as TextNode;
 }
 
-/** Saves the text being edited (sized to fit), or removes it when emptied. */
+/**
+ * Saves the text being edited (sized to fit), or removes it when emptied. Sized by the layer as it is now: someone else
+ * may have changed its font while this was typed. A layer someone else deleted meanwhile comes back as a new one with
+ * the text, and the page says so: what was typed isn't lost.
+ */
 export function commitTextEdit(editor: Editor, content?: string) {
-  const { textEdit } = editor.getState();
+  const { textEdit, doc } = editor.getState();
   if (!textEdit) return;
   editor.set({ textEdit: null });
   const text = content ?? textEdit.node.content;
-  const { node, isNew } = textEdit;
+  const { isNew } = textEdit;
+  const current = doc.nodes[textEdit.node.id] as TextNode | undefined;
+  if (!isNew && !current) {
+    if (!text.trim() || text === textEdit.node.content) return;
+    // In its own frame where it was in it, even if the frame moved; that frame gone with it, where it was on screen, in
+    // the nearest of its frames still there.
+    const own = textEdit.node.parentId;
+    const parentId = own !== null && doc.nodes[own] ? own : (textEdit.place?.ancestors.find((id) => doc.nodes[id]) ?? null);
+    const at = parentId !== own && textEdit.place ? placementIn(doc, textEdit.node, parentId, textEdit.place.world) : {};
+    const node = { ...textEdit.node, ...at, id: newId(), parentId, index: topIndex(doc, parentId), content: text, ...measureText({ ...textEdit.node, content: text }) };
+    editor.commit([{ type: "create", node }], [node.id]);
+    editor.set({ notice: "Someone else deleted that text layer while you wrote in it. Your text is kept as a new layer." });
+    return;
+  }
+  const node = isNew ? textEdit.node : (current as TextNode);
   const size = measureText({ ...node, content: text });
   if (isNew) {
     if (text.trim()) editor.commit([{ type: "create", node: { ...node, content: text, name: text.slice(0, 40), ...size } }], [node.id]);
@@ -60,5 +83,5 @@ export function commitTextEdit(editor: Editor, content?: string) {
     editor.commit([{ type: "delete", id: node.id }], []);
     return;
   }
-  if (text !== node.content) editor.commit([{ type: "set", id: node.id, props: { content: text, ...size } }]);
+  if (text !== textEdit.node.content) editor.commit([{ type: "set", id: node.id, props: { content: text, ...size } }]);
 }

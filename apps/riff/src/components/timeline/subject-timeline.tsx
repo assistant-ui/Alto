@@ -1,7 +1,7 @@
 import { type CSSProperties, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Segment } from "@shared/protocol";
-import { copyText } from "@/lib/clipboard";
+import { copyText } from "appos-ui/clipboard";
 import { pointsAsMarkdown } from "@/lib/export";
 import { formatOffset } from "@/lib/format";
 import { buildLanes, type LaneRow } from "@/lib/lanes";

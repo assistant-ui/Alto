@@ -2,6 +2,7 @@ import { useEffect, type RefObject } from "react";
 import {
   ancestorsOf,
   apply,
+  changesOnly,
   childrenOf,
   constrainAngle,
   frameAt,
@@ -45,7 +46,7 @@ import {
   type Viewport,
 } from "../model";
 import { selectionBounds } from "../state/actions";
-import type { Editor } from "../state/editor";
+import type { Editor, EditorState } from "../state/editor";
 import { HANDLES, normalizeRect, resizeBox, selectionFrame, type HandleId, type SelectionFrame } from "./handles";
 import { finishPen, newTextNode, startTextEdit, worldToParent } from "./tools";
 
@@ -55,10 +56,10 @@ const DRAG_THRESHOLD_PX = 3;
 const PEN_CLOSE_PX = 8;
 const DOUBLE_CLICK_MS = 400;
 /** Shift snaps rotation to 15° steps and lines and pen segments to 45°. */
-export const ROTATE_STEP = 15;
-export const ANGLE_STEP = 45;
+const ROTATE_STEP = 15;
+const ANGLE_STEP = 45;
 /** Size of a shape made by clicking without dragging. */
-export const CLICK_SIZE = 100;
+const CLICK_SIZE = 100;
 /** Zoom per wheel pixel with Ctrl/Cmd held or a trackpad pinch. */
 const WHEEL_ZOOM_SPEED = 0.01;
 
@@ -67,14 +68,18 @@ type DrawType = Exclude<NodeType, "path" | "text" | "group">;
 type Gesture =
   | { kind: "pan"; startScreen: Vec; startViewport: Viewport }
   | { kind: "pinch"; startDistance: number; startMid: Vec; startViewport: Viewport }
-  | { kind: "marquee"; startWorld: Vec; base: string[] }
-  | { kind: "move"; startScreen: Vec; startWorld: Vec; startDoc: Doc; ids: string[]; clickedId: string; bounds: Rect; targets: Rect[]; moved: boolean; ops: Op[]; drop: string | null }
+  | { kind: "marquee"; startWorld: Vec; base: string[]; selectionBefore: string[] }
+  | { kind: "move"; selectionBefore: string[]; startScreen: Vec; startWorld: Vec; startDoc: Doc; ids: string[]; clickedId: string; bounds: Rect; targets: Rect[]; moved: boolean; ops: Op[]; drop: string | null }
   | { kind: "resize"; handle: HandleId; frame: SelectionFrame; ids: string[]; startDoc: Doc; targets: Rect[]; ops: Op[] }
   | { kind: "line-end"; end: "start" | "end"; node: LineNode; startDoc: Doc; ops: Op[] }
   | { kind: "rotate"; pivot: Vec; startAngle: number; baseRotation: number; ids: string[]; startDoc: Doc; ops: Op[] }
   | { kind: "draw"; type: DrawType; startScreen: Vec; startWorld: Vec; toParent: Matrix; node: SceneNode; startDoc: Doc; moved: boolean }
   | { kind: "text"; world: Vec; parentId: string | null }
-  | { kind: "pen-handle"; anchor: Vec; startScreen: Vec };
+  | { kind: "pen-handle"; anchor: Vec; startScreen: Vec; penBefore: EditorState["pen"] }
+  /** On the path's first point: the path closes when the pointer lifts, so a pinch that begins here saves nothing. */
+  | { kind: "pen-close" }
+  /** A press that changed the selection (or opened a text) and moves nothing: it only holds what to put back. */
+  | { kind: "select"; selectionBefore: string[]; openedText: boolean };
 
 interface GestureEvent extends UIEvent {
   scale: number;
@@ -118,9 +123,17 @@ export function useCanvasInput(editor: Editor, ref: RefObject<HTMLDivElement | n
     const toWorld = (p: Vec) => screenToWorld(editor.getState().viewport, p);
     const threshold = () => SNAP_THRESHOLD_PX / editor.getState().viewport.zoom;
 
+    /**
+     * Drops the gesture and puts back what its pointer-down changed (a pen point, the selection): a second finger turns
+     * a touch into a pinch, and the first finger's tool must leave no trace. Nothing is committed before pointer-up.
+     */
     function cancelGesture() {
-      if (gesture?.kind === "marquee") editor.set({ marquee: null });
+      const g = gesture;
       gesture = null;
+      if (g?.kind === "marquee") editor.set({ marquee: null, selection: g.selectionBefore });
+      if (g?.kind === "move" || g?.kind === "select") editor.select(g.selectionBefore);
+      if (g?.kind === "select" && g.openedText) editor.set({ textEdit: null });
+      if (g?.kind === "pen-handle") editor.set({ pen: g.penBefore });
       editor.cancelPreview();
     }
 
@@ -155,24 +168,29 @@ export function useCanvasInput(editor: Editor, ref: RefObject<HTMLDivElement | n
       const hit = labelId ? doc.nodes[labelId] : hitTest(doc, world, HIT_TOLERANCE_PX / viewport.zoom);
       if (!hit) {
         if (!e.shiftKey) editor.select([]);
-        gesture = { kind: "marquee", startWorld: world, base: e.shiftKey ? selection : [] };
+        gesture = { kind: "marquee", startWorld: world, base: e.shiftKey ? selection : [], selectionBefore: selection };
         return;
       }
       const picked = selectionTarget(doc, hit, selection, isDouble);
-      if (isDouble && picked.type === "text") return startTextEdit(editor, picked, false);
+      // Every path below leaves a gesture holding the selection as it was, so a pinch can put it back.
+      const still = (openedText = false) => void (gesture = { kind: "select", selectionBefore: selection, openedText });
+      if (isDouble && picked.type === "text") {
+        startTextEdit(editor, picked, false);
+        return still(true);
+      }
       let next = selection;
       if (e.shiftKey) {
         next = selection.includes(picked.id) ? selection.filter((id) => id !== picked.id) : [...selection, picked.id];
         editor.select(next);
-        if (!next.includes(picked.id)) return;
+        if (!next.includes(picked.id)) return still();
       } else if (!selection.includes(picked.id)) {
         next = [picked.id];
         editor.select(next);
       }
       const ids = topLevelIds(doc, next).filter((id) => !doc.nodes[id]?.locked);
       const bounds = selectionBounds(doc, ids);
-      if (!bounds) return;
-      gesture = { kind: "move", startScreen: screen, startWorld: world, startDoc: doc, ids, clickedId: picked.id, bounds, targets: snapTargets(doc, ids), moved: false, ops: [], drop: null };
+      if (!bounds) return still();
+      gesture = { kind: "move", selectionBefore: selection, startScreen: screen, startWorld: world, startDoc: doc, ids, clickedId: picked.id, bounds, targets: snapTargets(doc, ids), moved: false, ops: [], drop: null };
     }
 
     function pointerDownPen(e: PointerEvent, screen: Vec) {
@@ -180,11 +198,14 @@ export function useCanvasInput(editor: Editor, ref: RefObject<HTMLDivElement | n
       const world = toWorld(screen);
       const current = pen ?? { points: [], parentId: frameAt(doc, world, new Set())?.id ?? null, cursor: world };
       const first = current.points[0];
-      if (first && current.points.length >= 2 && distance(worldToScreen(viewport, first), screen) < PEN_CLOSE_PX) return finishPen(editor, true);
+      if (first && current.points.length >= 2 && distance(worldToScreen(viewport, first), screen) < PEN_CLOSE_PX) {
+        gesture = { kind: "pen-close" };
+        return;
+      }
       const last = current.points.at(-1);
       const p = e.shiftKey && last ? constrainAngle(last, world, ANGLE_STEP) : world;
       editor.set({ pen: { ...current, points: [...current.points, { x: p.x, y: p.y }], cursor: p } });
-      gesture = { kind: "pen-handle", anchor: p, startScreen: screen };
+      gesture = { kind: "pen-handle", anchor: p, startScreen: screen, penBefore: pen };
     }
 
     function onPointerDown(e: PointerEvent) {
@@ -281,9 +302,10 @@ export function useCanvasInput(editor: Editor, ref: RefObject<HTMLDivElement | n
       const moved = apply(g.startDoc, g.ops).doc;
       const target = g.drop ? moved.nodes[g.drop] : undefined;
       const isLayout = target?.type === "frame" && target.layoutDirection !== "none";
-      const leaving = g.ids.filter((id) => owningFrame(moved, id) !== g.drop || isLayout);
+      // In an auto layout frame its direct children are reordered by the drop; a group's child stays in its group.
+      const leaving = g.ids.filter((id) => owningFrame(moved, id) !== g.drop || (isLayout && moved.nodes[id]?.parentId === g.drop));
       const position = isLayout && target ? layoutPosition(moved, target, toWorld(screen), new Set(g.ids)) : undefined;
-      editor.commit([...g.ops, ...(leaving.length ? reparentOps(moved, leaving, g.drop, position) : [])]);
+      editor.commit([...changesOnly(g.startDoc, g.ops), ...(leaving.length ? reparentOps(moved, leaving, g.drop, position) : [])]);
     }
 
     function updateResize(g: Extract<Gesture, { kind: "resize" }>, e: PointerEvent, world: Vec) {
@@ -424,7 +446,9 @@ export function useCanvasInput(editor: Editor, ref: RefObject<HTMLDivElement | n
         case "resize":
         case "line-end":
         case "rotate":
-          editor.commit(g.ops);
+          // Only what the gesture changed from where it began: a prop it didn't (the height, for a width drag) may
+          // have been changed by someone else meanwhile, and sent as it was it would undo that.
+          editor.commit(changesOnly(g.startDoc, g.ops));
           return;
         case "draw": {
           const node = g.moved ? g.node : drawnNode(g, e, toWorld(screen));
@@ -435,6 +459,9 @@ export function useCanvasInput(editor: Editor, ref: RefObject<HTMLDivElement | n
         case "text":
           startTextEdit(editor, newTextNode(editor, g.world, g.parentId), true);
           return;
+        case "pen-close":
+          return finishPen(editor, true);
+        case "select":
         case "pen-handle":
         case "pan":
           return;
@@ -462,13 +489,15 @@ export function useCanvasInput(editor: Editor, ref: RefObject<HTMLDivElement | n
       editor.setViewport({ ...v, x: v.x - e.deltaX * scale, y: v.y - e.deltaY * scale });
     }
 
-    // Safari reports trackpad pinches as gesture events instead of ctrl+wheel.
+    // Safari reports trackpad pinches as gesture events instead of ctrl+wheel. On a touch screen it sends them too,
+    // alongside the two touch pointers that already pinch, so those are left to the pointers.
     function onGestureStart(e: Event) {
       e.preventDefault();
       gestureStartZoom = editor.getState().viewport.zoom;
     }
     function onGestureChange(e: Event) {
       e.preventDefault();
+      if (touches.size > 1) return;
       const ge = e as GestureEvent;
       editor.setViewport(zoomAround(editor.getState().viewport, local(ge), gestureStartZoom * ge.scale));
     }

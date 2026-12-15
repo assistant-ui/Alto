@@ -1,0 +1,3 @@
+node_modules/
+# What `npm run build` writes: the app's bundle, dist/app.wbn.
+dist/

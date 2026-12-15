@@ -2,13 +2,14 @@
 // can hold several live links at once (apps' own appos.share() keeps a standing one per role), so the sheet shows
 // the broadest live one and changes only what the choice needs: viewer links stay live under "can edit".
 
-export type LinkRole = "editor" | "viewer";
+import type { GrantRole } from "./live-workers/model";
+
 /** "none": only people added; else anyone with the link joins with that role. */
-export type LinkAccess = "none" | LinkRole;
+export type LinkAccess = "none" | GrantRole;
 
 export interface ShareLinkRow {
   id: string;
-  role: LinkRole;
+  role: GrantRole;
   at: number;
   expiresAt: number | null;
   state: "live" | "revoked" | "expired";
@@ -36,7 +37,7 @@ export function linkToCopy(links: ShareLinkRow[], access: LinkAccess): ShareLink
  * "none" revokes every live link (people already added keep their role); "viewer" revokes the editor links;
  * "editor" revokes nothing, since a viewer link gives less than the choice says.
  */
-export function accessChange(links: ShareLinkRow[], next: LinkAccess): { revoke: string[]; make?: LinkRole } {
+export function accessChange(links: ShareLinkRow[], next: LinkAccess): { revoke: string[]; make?: GrantRole } {
   const now = live(links);
   const revoke = now.filter((l) => next === "none" || (next === "viewer" && l.role === "editor")).map((l) => l.id);
   const make = next !== "none" && !now.some((l) => l.role === next) ? next : undefined;

@@ -1,6 +1,6 @@
 {
   "name": "@assistant-ui/appos",
-  "version": "0.0.21",
+  "version": "0.0.34",
   "description": "The appOS SDK for apps (capabilities, the backend handle, LiveWorkers, share links, versions) and the build tools that make an app a bundle: appos() for Vite (./vite), the Next.js adapter (./next), pack() (./pack)",
   "license": "MIT",
   "repository": {
@@ -10,29 +10,23 @@
   },
   "type": "module",
   "bin": {
-    "appos-pack": "./dist/appos-pack.js"
+    "appos-pack": "./src/pack-cli.ts"
   },
-  "files": [
-    "dist"
-  ],
+  "files": ["dist", "CHANGELOG.md"],
   "exports": {
     ".": "./src/index.ts",
-    "./ai-sdk": "./src/ai-sdk.ts",
     "./vite": "./src/vite.ts",
     "./next": "./src/next/adapter.ts",
-    "./pack": "./src/pack.ts",
-    "./linux": "./src/linux/index.ts",
-    "./linux/vite": "./src/linux/vite.ts"
+    "./pack": "./src/pack.ts"
   },
   "publishConfig": {
+    "bin": {
+      "appos-pack": "./dist/appos-pack.js"
+    },
     "exports": {
       ".": {
         "types": "./dist/types/packages/appos-client/src/index.d.ts",
         "default": "./dist/index.js"
-      },
-      "./ai-sdk": {
-        "types": "./dist/types/packages/appos-client/src/ai-sdk.d.ts",
-        "default": "./dist/ai-sdk.js"
       },
       "./vite": {
         "types": "./dist/types/packages/appos-client/src/vite.d.ts",
@@ -52,18 +46,10 @@
     "esbuild-wasm": "0.28.2",
     "wbn": "0.0.10"
   },
-  "devDependencies": {
-    "@ai-sdk/provider": "4.0.40",
-    "unkernel": "0.3.0-261130-3ef745b"
-  },
   "peerDependencies": {
-    "@ai-sdk/provider": "^4.0.0",
     "vite": "^8.0.0"
   },
   "peerDependenciesMeta": {
-    "@ai-sdk/provider": {
-      "optional": true
-    },
     "vite": {
       "optional": true
     }

@@ -5,7 +5,7 @@
 // fetches, which this count can't see, so the embed resends a refused one itself (packages/appos-host/src/embed.ts).
 
 /** The page's keepalive budget: body bytes in flight together. */
-export const KEEPALIVE_BYTES = 64 * 1024;
+const KEEPALIVE_BYTES = 64 * 1024;
 
 /** What this page's keepalive requests sent through withKeepalive carry now. */
 let inFlight = 0;

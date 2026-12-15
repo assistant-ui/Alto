@@ -6,14 +6,14 @@ import type { Pty } from "unkernel";
 import type { Protocol } from "./store-bridge";
 
 /** A shell on its own pty. */
-export type Shell = Pick<Pty, "output" | "write" | "resize" | "close" | "ended">;
+type Shell = Pick<Pty, "output" | "write" | "resize" | "close" | "ended">;
 /** Starts a shell `cols` by `rows`, telling the person what takes a while through `status`. */
 export type Spawn = (size: { cols: number; rows: number }, status: (text: string) => void) => Promise<Shell>;
 
 type RequestBody = { op: "open"; cols: number; rows: number } | { op: "input"; data: string } | { op: "resize"; cols: number; rows: number } | { op: "close" };
 type ReplyBody = { op: "output"; data: string } | { op: "exit"; code?: number };
-export type TerminalRequest = { type: "terminal"; id: string } & RequestBody;
-export type TerminalReply = { type: "terminal"; id: string } & ReplyBody;
+type TerminalRequest = { type: "terminal"; id: string } & RequestBody;
+type TerminalReply = { type: "terminal"; id: string } & ReplyBody;
 
 /** Answers the terminals the extension opens on `port` (the page's end), each a shell from `spawn`. */
 export function serveTerminals(port: MessagePort, spawn: Spawn): void {
@@ -58,7 +58,7 @@ export function serveTerminals(port: MessagePort, spawn: Spawn): void {
 }
 
 /** What a terminal hears from its shell. */
-export interface TerminalEvents {
+interface TerminalEvents {
   output(data: string): void;
   /** The shell ended, with its exit status if it exited. */
   exit(code: number | undefined): void;

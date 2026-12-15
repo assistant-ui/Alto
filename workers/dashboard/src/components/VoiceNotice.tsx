@@ -15,7 +15,7 @@ export function VoiceNotice() {
     window.dispatchEvent(new CustomEvent(OPEN_SETTINGS));
   };
   return (
-    <div className="voice-notice" role="status" data-testid="voice-notice">
+    <div className="voice-notice" role="status">
       <span>{notice}</span>
       <button type="button" onClick={open}>
         Open Settings

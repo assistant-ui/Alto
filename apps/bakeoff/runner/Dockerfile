@@ -37,7 +37,7 @@ RUN set -eu; \
   tar -xzf /tmp/craft.tar.gz -C /tmp "craft-anything-0.6.1-linux-$arch/bin/craft-anything-cli"; \
   install -m 755 "/tmp/craft-anything-0.6.1-linux-$arch/bin/craft-anything-cli" /usr/local/bin/craft-anything-cli; \
   rm -rf /tmp/craft.tar.gz "/tmp/craft-anything-0.6.1-linux-$arch"
-# The packer appOS's CLI uses (workers/dashboard/src/lib/pack.ts in its kit, which a convert run mounts at /appos; runner.ts links the
+# The packer appOS's CLI uses (workers/dashboard/src/lib/pack.ts in its kit, which a convert run mounts at /appos; kit.ts links the
 # kit's node_modules here).
 RUN npm install -g wbn@0.0.10 && npm cache clean --force
 # The agent's commits, unless it names itself; the runner's own commit names "Bakeoff runner" (collect.mjs).

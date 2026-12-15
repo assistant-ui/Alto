@@ -6,7 +6,7 @@
 // Only what an error is, never what people wrote: a code, the error's message clipped, the route's path.
 //
 // The wire, to a host (POST <host>/appos-host/v1/error-reports, x-appos-app: <DID>) and to the cloud
-// (POST /api/cloud/error-reports, with "app" in the body):
+// (POST /api/cloud/error-reports, with "app" and the app's "version" the shell ran in the body):
 //   { reports: [{ code, message, route?, count }] }   at most MAX_REPORTS → 202 { kept }
 //
 // Pure: the cloud worker reads the wire with readErrorReports; the shell's sending is error-filing.ts.
@@ -25,6 +25,8 @@ export interface ErrorReport {
 export interface ErrorDest {
   host: string;
   app: string;
+  /** The app's version the shell ran (its signed manifest's), for the cloud's log. */
+  version?: string;
 }
 
 export const SHELL_APP = "appos-shell";
@@ -40,9 +42,9 @@ const URL_APP_RE = /^https?:\/\/[a-z0-9.-]+(?::\d{1,5})?#[a-z2-7]{52}$/;
 export const isReportApp = (app: unknown): app is string =>
   typeof app === "string" && (app === SHELL_APP || URL_APP_RE.test(app) || !!parseDid(app));
 export const MAX_REPORTS = 20;
-export const MAX_CODE = 60;
-export const MAX_MESSAGE = 300;
-export const MAX_ROUTE = 200;
+const MAX_CODE = 60;
+const MAX_MESSAGE = 300;
+const MAX_ROUTE = 200;
 /**
  * A request's body at most, in bytes as sent (the cloud refuses a bigger one): the shell splits a batch to fit, since
  * fields are clipped by characters and a control character is sent as 6 bytes, a non-ASCII one as 2 to 4.
@@ -63,7 +65,7 @@ const routeOf = (v: unknown): string | undefined => {
  * A page's report as the shell files it: a plain object with a string `code` (lower-cased, anything outside
  * [a-z0-9/_-] made "-"), its `message`'s first line and `route`'s path, clipped. Other fields stay in the page's log.
  */
-export function cleanReport(raw: unknown): Omit<ErrorReport, "count"> | undefined {
+function cleanReport(raw: unknown): Omit<ErrorReport, "count"> | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const r = raw as Record<string, unknown>;
   if (typeof r.code !== "string") return undefined;
@@ -105,11 +107,11 @@ export function readErrorReports(body: unknown): ErrorReport[] | undefined {
 }
 
 /** A new report's wait before it goes, with any others that came meanwhile. */
-export const FIRST_MS = 5_000;
+const FIRST_MS = 5_000;
 /** Repeats of a report sent already go as a count, at most this often. */
-export const REPEAT_MS = 60_000;
+const REPEAT_MS = 60_000;
 /** Distinct reports one tab files; past it, new ones aren't. */
-export const MAX_KEPT = 500;
+const MAX_KEPT = 500;
 
 /**
  * Files reports, each app's code and message once: the first within FIRST_MS, batched by where it goes; repeats
@@ -139,14 +141,14 @@ export function errorFiler(send: (dest: ErrorDest, reports: ErrorReport[]) => Pr
     const byDest = new Map<string, { dest: ErrorDest; entries: Entry[] }>();
     for (const e of seen.values()) {
       if (!e.pending || waits(e, closing, now)) continue;
-      const key = `${e.dest.host}\n${e.dest.app}`;
+      const key = `${e.dest.host}\n${e.dest.app}\n${e.dest.version ?? ""}`;
       const batch = byDest.get(key) ?? { dest: e.dest, entries: [] };
       batch.entries.push(e);
       byDest.set(key, batch);
     }
     const out: { dest: ErrorDest; entries: Entry[] }[] = [];
     for (const { dest, entries } of byDest.values()) {
-      const empty = bytesOf({ app: dest.app, reports: [] });
+      const empty = bytesOf({ app: dest.app, version: dest.version, reports: [] });
       let req: Entry[] = [];
       /** The bytes of req's reports, each with a comma: the body is empty + size - 1. */
       let size = 0;
@@ -184,7 +186,7 @@ export function errorFiler(send: (dest: ErrorDest, reports: ErrorReport[]) => Pr
   const file = (dest: ErrorDest, raw: unknown) => {
     const report = cleanReport(raw);
     if (!report) return;
-    const key = JSON.stringify([dest.host, dest.app, report.code, report.message]);
+    const key = JSON.stringify([dest.host, dest.app, dest.version, report.code, report.message]);
     const now = Date.now();
     const e = seen.get(key);
     if (e) {

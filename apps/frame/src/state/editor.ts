@@ -1,13 +1,17 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
 import {
+  changesOnly,
   emptyHistory,
+  keepingPlace,
   record,
   redo,
   transact,
+  treeError,
   undo,
   type Doc,
   type Guide,
   type History,
+  type Matrix,
   type Op,
   type PathPoint,
   type Rect,
@@ -21,14 +25,19 @@ export const VIEW_ONLY = "You can view this design. Only its owner and editors c
 
 export type Tool = "move" | "frame" | "rect" | "ellipse" | "line" | "pen" | "text" | "hand";
 
-export interface TextEdit {
+interface TextEdit {
   node: TextNode;
   /** Not in the document yet: committing creates it, an empty commit drops it. */
   isNew: boolean;
+  /**
+   * Where the layer was on screen when the edit began, and its frames from the nearest out: a layer someone deletes
+   * meanwhile comes back there, in the nearest of them still there (commitTextEdit).
+   */
+  place?: { world: Matrix; ancestors: string[] };
 }
 
 /** A path being drawn with the pen, in world coordinates. */
-export interface PenState {
+interface PenState {
   points: PathPoint[];
   parentId: string | null;
   /** Pointer position, for the segment preview. */
@@ -63,7 +72,7 @@ export interface EditorState {
 type Listener = () => void;
 
 /** Where a shared file's editor sends each batch that changed its document (sync.ts). */
-export type Send = (ops: readonly Op[]) => void;
+type Send = (ops: readonly Op[]) => void;
 
 /**
  * Editor state outside React. Every document change of its own goes through `commit` or a history step, and each
@@ -122,12 +131,20 @@ export class Editor {
       return;
     }
     const result = transact(this.state.doc, ops);
+    // A batch that would break the tree (a node under a parent that is gone) is refused, as the shared file's host
+    // refuses it: saved, it would keep the file from opening.
+    const broken = treeError(result.doc.nodes);
+    if (broken) {
+      this.set({ ...cleared, notice: "That change wasn't made: it would leave a layer without its frame." });
+      return;
+    }
     if (result.ops.length === 0) {
       this.set({ ...cleared, selection: existing(this.state.doc, selection) });
       return;
     }
-    this.set({ ...cleared, doc: result.doc, history: record(this.state.history, result.inverse), selection: existing(result.doc, selection) });
-    this.send?.(ops);
+    const before = this.state.doc;
+    this.set({ ...cleared, doc: result.doc, history: record(this.state.history, keepingPlace(before, result.doc, result.inverse)), selection: existing(result.doc, selection) });
+    this.send?.(changesOnly(before, ops));
   }
 
   /**
@@ -159,7 +176,15 @@ export class Editor {
 
   private step(result: ReturnType<typeof undo>) {
     if (!result || this.state.readOnly) return;
-    this.set({ doc: result.doc, history: result.history, preview: null, selection: existing(result.doc, this.state.selection) });
+    const { nodes } = result.doc;
+    const gone = (parentId: string | null) => parentId !== null && !nodes[parentId];
+    // A pen path or a text being written whose frame the step removed ends here, with nothing made.
+    const { pen, textEdit } = this.state;
+    const ends = {
+      ...(pen && gone(pen.parentId) ? { pen: null, tool: "move" as const } : {}),
+      ...(textEdit && (gone(textEdit.node.parentId) || (!textEdit.isNew && !nodes[textEdit.node.id])) ? { textEdit: null } : {}),
+    };
+    this.set({ doc: result.doc, history: result.history, preview: null, selection: existing(result.doc, this.state.selection), ...ends });
     this.send?.(result.ops);
   }
 

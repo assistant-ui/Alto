@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { AppIcon } from "./AppIcon";
-import { ago } from "./HomeSheets";
+import { useSheet } from "./HomeSheets";
+import { ago } from "appos-ui/ago";
 import { appFileName, bundleless, downloadApp, publisherLabel, sourceLabel, type AppSummary } from "../lib/apps";
 import { fileLocation, type HomeFile } from "../lib/files";
-import { getApp } from "../lib/apps";
+import { getApp, type InstalledApp } from "../lib/apps";
 import { setOpenWeb } from "../lib/open-web";
 import { setStorage } from "../lib/storage";
 import { gb } from "../../../cloud/blobs";
@@ -12,7 +13,7 @@ import { runsOn } from "../lib/origins";
 import { releaseLabel } from "../lib/swbn/release";
 import { GrantList, useGrants } from "../pages/Settings";
 import type { UpdateMode } from "../lib/swbn/updates";
-import type { FramePermission } from "../lib/swbn/manifest";
+import { heritageLine, type FramePermission } from "../lib/swbn/manifest";
 import {
   channelOptions,
   checkForUpdate,
@@ -26,114 +27,85 @@ import {
   updateStatus,
 } from "../lib/updates";
 
-export function formatSize(bytes: number) {
+function formatSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 /** A file's line under its name: where it is stored, its size when known, and when it was last opened. */
-export function fileMeta(f: Pick<HomeFile, "host" | "role" | "liveFile" | "workspace" | "size" | "at">): string {
+function fileMeta(f: Pick<HomeFile, "host" | "role" | "liveFile" | "workspace" | "size" | "at">): string {
   return [fileLocation(f), f.size !== undefined && formatSize(f.size), f.at !== undefined && ago(f.at)].filter(Boolean).join(" · ");
 }
 
-/** A file open to the web: says so, and its owner closes it here. */
-function OpenWebRow({ app, file }: { app: AppSummary; file: HomeFile }) {
-  const [state, setState] = useState<"open" | "closing" | "closed" | string>("open");
-  if (state === "closed") return null;
-  const close = async () => {
-    setState("closing");
-    try {
-      const full = await getApp(app.id);
-      if (!full || !file.liveWorker) throw new Error("This app isn't on this device.");
-      await setOpenWeb(full, file.liveWorker, false);
-      setState("closed");
-    } catch (e) {
-      setState(e instanceof Error ? e.message : String(e));
-    }
-  };
-  return (
-    <div className="file-open-web">
-      <span>{state === "open" || state === "closing" ? "Open to the web" : `Couldn't close it: ${state}`}</span>
-      <button type="button" className="ghost" disabled={state === "closing"} onClick={() => void close()} aria-label={`Close ${file.title} to the web`}>
-        Close
-      </button>
-    </div>
-  );
-}
-
 /**
- * A file its owner gave more room for its files: says how much, and its owner takes it back here. Nothing is deleted; the app can't add more until it is under 1 GB again.
+ * A row under a file its owner can undo something on here: what is on now (`on`), and one button that runs `undo` on
+ * the file's LiveWorker. Gone once it ran; its error replaces the words.
  */
-function StorageRow({ app, file, bytes }: { app: AppSummary; file: HomeFile; bytes: number }) {
-  const [state, setState] = useState<"given" | "taking" | "taken" | string>("given");
-  if (state === "taken") return null;
-  const takeBack = async () => {
-    setState("taking");
+function OwnerRow({ app, file, on, button, label, failed, undo }: {
+  app: AppSummary;
+  file: HomeFile;
+  on: string;
+  button: string;
+  label: string;
+  failed: string;
+  undo: (full: InstalledApp, liveWorker: string) => Promise<unknown>;
+}) {
+  const [state, setState] = useState<{ busy?: true; done?: true; error?: string }>({});
+  if (state.done) return null;
+  const run = async () => {
+    setState({ busy: true });
     try {
       const full = await getApp(app.id);
       if (!full || !file.liveWorker) throw new Error("This app isn't on this device.");
-      await setStorage(full, file.liveWorker, 0);
-      setState("taken");
+      await undo(full, file.liveWorker);
+      setState({ done: true });
     } catch (e) {
-      setState(e instanceof Error ? e.message : String(e));
+      setState({ error: e instanceof Error ? e.message : String(e) });
     }
   };
   return (
     <div className="file-open-web">
-      <span>{state === "given" || state === "taking" ? `Room for ${gb(bytes)} of files` : `Couldn't take it back: ${state}`}</span>
-      <button type="button" className="ghost" disabled={state === "taking"} onClick={() => void takeBack()} aria-label={`Take back ${file.title}'s extra room`}>
-        Take back
+      <span>{state.error === undefined ? on : `${failed}: ${state.error}`}</span>
+      <button type="button" className="ghost" disabled={state.busy} onClick={() => void run()} aria-label={label}>
+        {button}
       </button>
     </div>
   );
 }
 
-/** App info's Files: what Home's file list was, per app (decision 26). */
-export interface AppFilesProps {
+/** App info's Files: what Home's file list was, per app. */
+interface AppFilesProps {
   files: HomeFile[];
   onOpen: (f: HomeFile) => void;
   onNew: () => void;
 }
 
-export function AppInfo({ app, onClose, files }: { app: AppSummary; onClose: () => void; files?: AppFilesProps }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
-  }, []);
+export function AppInfo({ app, onClose, files }: { app: AppSummary; onClose: () => void; files: AppFilesProps }) {
+  const sheet = useSheet(onClose);
   const origin = sandboxOrigin(runsOn(app));
   const publisher = publisherLabel(app);
   const identity = app.sandbox?.identity;
+  const heritage = heritageLine(app.heritage ?? app.manifest?.heritage);
   return (
-    <dialog
-      ref={ref}
-      className="app-info"
-      aria-labelledby="app-info-title"
-      onClose={onClose}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) ref.current?.close();
-      }}
-    >
+    <dialog {...sheet} className="app-info" aria-labelledby="app-info-title">
       <div className="app-info-head">
         <AppIcon name={app.name} icon={app.icon} appKey={app.key} />
         <div>
           <h2 id="app-info-title">{app.name}</h2>
           <p className={`app-publisher${publisher.verified ? " verified" : ""}`}>{publisher.text}</p>
+          {/* A fork's credit (appos.heritage): what its own manifest says, so never with a check mark. */}
+          {heritage && <p className="app-publisher" data-heritage>{heritage}</p>}
         </div>
       </div>
       {publisher.unsigned && (
-        <p className="notice" data-testid="unsigned-note">
+        <p className="notice">
           No publisher signature. appOS signed it on this device so it can run in its own sandbox.
         </p>
       )}
       {app.problem && (
         <p className="error app-info-problem" role="alert">
           {app.problem}
-        </p>
-      )}
-      {identity?.keysChanged && (
-        <p className="notice" role="status">
-          Keys changed: {app.bundleId} now lists different signing keys than when you installed it.
         </p>
       )}
       <dl>
@@ -158,7 +130,7 @@ export function AppInfo({ app, onClose, files }: { app: AppSummary; onClose: () 
         {(app.version || app.build !== undefined) && (
           <>
             <dt>Version</dt>
-            <dd data-testid="app-version">{releaseLabel(app)}</dd>
+            <dd>{releaseLabel(app)}</dd>
           </>
         )}
         <dt>{app.remote ? "URL" : "DID"}</dt>
@@ -168,7 +140,7 @@ export function AppInfo({ app, onClose, files }: { app: AppSummary; onClose: () 
           </code>
         </dd>
       </dl>
-      {files && <AppFiles app={app} {...files} />}
+      <AppFiles app={app} {...files} />
       {takesUpdates(app) && <AppUpdates app={app} />}
       <AppPermissions did={app.bundleId} name={app.name} declared={app.permissions} network={app.network} />
       <form method="dialog" className="app-info-actions">
@@ -205,8 +177,13 @@ function AppFiles({ app, files, onOpen, onNew }: { app: AppSummary } & AppFilesP
                 <span className="file-title">{f.title}</span>
                 <span className="file-meta">{fileMeta(f)}</span>
               </button>
-              {f.openWeb && f.role === "owner" && <OpenWebRow app={app} file={f} />}
-              {f.storage !== undefined && f.role === "owner" && <StorageRow app={app} file={f} bytes={f.storage} />}
+              {f.openWeb && f.role === "owner" && (
+                <OwnerRow app={app} file={f} on="Open to the web" button="Close" label={`Close ${f.title} to the web`} failed="Couldn't close it" undo={(full, id) => setOpenWeb(full, id, false)} />
+              )}
+              {/* More room for its files: taking it back deletes nothing; the app can't add more until it is under 1 GB again. */}
+              {f.storage !== undefined && f.role === "owner" && (
+                <OwnerRow app={app} file={f} on={`Room for ${gb(f.storage)} of files`} button="Take back" label={`Take back ${f.title}'s extra room`} failed="Couldn't take it back" undo={(full, id) => setStorage(full, id, 0)} />
+              )}
             </li>
           ))}
         </ul>
@@ -236,7 +213,7 @@ function AppPermissions({ did, name, declared, network }: { did: string; name: s
       ) : null}
       {reaches ? (
         <ul className="grant-list" aria-label="Internet">
-          <li data-testid="app-network">
+          <li>
             <span>{network === "public" ? "Any public website" : "Websites"}</span>
             <span className="settings-hint">{networkDetail(network)}</span>
           </li>
@@ -247,7 +224,7 @@ function AppPermissions({ did, name, declared, network }: { did: string; name: s
 }
 
 /** appos.network as App info says it: what the app's backend may reach in the cloud (workers/cloud/egress.ts). */
-export function networkDetail(network: "public" | string[]): string {
+function networkDetail(network: "public" | string[]): string {
   return network === "public"
     ? "Declared by the app. Its backend can reach any public website over https, never a private network or appOS itself."
     : `Declared by the app. Its backend can reach ${network.join(", ")} over https.`;
@@ -293,12 +270,11 @@ function AppUpdates({ app }: { app: AppSummary }) {
       <p
         className={`app-updates-status${u?.lastError && !u.available && !u.pending ? " error" : ""}`}
         role="status"
-        data-testid="update-status"
       >
         {updateStatus(app)}
       </p>
       {u?.updated && (
-        <p className="app-updates-last" data-testid="update-last">
+        <p className="app-updates-last">
           Updated to {releaseLabel(u.updated)}
           {u.updated.from || u.updated.fromBuild !== undefined
             ? ` from ${releaseLabel({ version: u.updated.from, build: u.updated.fromBuild })}`

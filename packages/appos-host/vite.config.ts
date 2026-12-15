@@ -10,7 +10,7 @@ const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 export default defineConfig({
   logLevel: "warn",
   publicDir: false,
-  // Production JSX even under NODE_ENV=test (the dist test builds it too).
+  // Production JSX whatever NODE_ENV is.
   oxc: { jsx: { runtime: "automatic", development: false } },
   build: {
     outDir: here("./dist"),
@@ -20,6 +20,8 @@ export default defineConfig({
     lib: {
       entry: {
         index: here("./src/index.ts"),
+        // loadApp: the loader alone, for a page that is an app's whole shell (it answers the app itself).
+        loader: here("./src/loader.ts"),
         // <AppOSApp>: React stays out of index's modules, so a site without React can use embedApp.
         react: here("./src/react.ts"),
         server: here("./src/server.ts"),
@@ -27,7 +29,7 @@ export default defineConfig({
       formats: ["es"],
     },
     rolldownOptions: {
-      external: [/^node:/, /^react(\/|$)/, "wbn"],
+      external: [/^react(\/|$)/],
       output: { chunkFileNames: "chunks/[name].js" },
     },
   },

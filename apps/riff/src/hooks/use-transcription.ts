@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { appos, type VoiceEvent } from "@assistant-ui/appos";
-import type { Segment } from "@shared/protocol";
+import type { Utterance } from "@shared/protocol";
 
 export type TranscriptionStatus = "idle" | "connecting" | "listening" | "error";
 
@@ -11,8 +11,8 @@ export type TranscriptionStatus = "idle" | "connecting" | "listening" | "error";
  * resumes it, so segment times keep counting up.
  */
 export function useTranscription(
-  onSegments: (segments: Segment[]) => void,
-  onPartial: (partial: Segment | null) => void,
+  onSegments: (segments: Utterance[]) => void,
+  onPartial: (partial: Utterance | null) => void,
   /** Words to listen for; the ElevenLabs provider takes them, on-device recognition ignores them. */
   vocabulary: readonly string[] = [],
 ) {

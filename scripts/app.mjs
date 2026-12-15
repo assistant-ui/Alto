@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 // pnpm app dev <name> [args]      the app's dev server: its own package.json's dev script where it has one (Riff),
 //                                 else Vite on apps/<name>/vite.config.ts. Args go to it (--port 5199).
-// pnpm app publish <name> [args]  a release: apps/<name>/publish.mjs where the app has its own (Riff), else
-//                                 scripts/app-publish.mjs <name>. Args go to it (pnpm app publish riff --minor).
-// pnpm app publish --changed      a release of every app whose build differs from the App Store's newest (--if-changed;
-//                                 Riff's --release too), one after another; an app the Store has no build of is left.
+// pnpm app publish <name> [args]  a release: scripts/app-publish.mjs <name>. Args go to it (pnpm app publish riff --first).
+// pnpm app publish --changed      a release of every app whose build differs from the App Store's newest (--if-changed),
+//                                 one after another; an app the Store has no build of is left.
 //                                 Exits 1 when any failed, after trying the rest. --check only lists them; --skip <a,b>
 //                                 leaves those apps out (Code, where its workbench isn't built: apps/code/README.md).
 //
@@ -24,11 +23,8 @@ function die(message) {
 
 if (command !== "dev" && command !== "publish") die("pnpm app dev <name> or pnpm app publish <name> (new apps: pnpm app:new <name>).");
 
-/** How `pnpm app publish <name> …` runs: the app's own publish.mjs (Riff), else scripts/app-publish.mjs. */
-const publishRun = (name, args) => {
-  const own = join(repo, "apps", name, "publish.mjs");
-  return existsSync(own) ? [process.execPath, [own, ...args]] : [process.execPath, [join(repo, "scripts/app-publish.mjs"), name, ...args]];
-};
+/** How `pnpm app publish <name> …` runs. */
+const publishRun = (name, args) => [process.execPath, [join(repo, "scripts/app-publish.mjs"), name, ...args]];
 
 if (command === "publish" && name === "--changed") {
   const skip = (args.includes("--skip") ? args[args.indexOf("--skip") + 1] ?? "" : "").split(",");
@@ -43,8 +39,7 @@ if (command === "publish" && name === "--changed") {
   });
   const failed = [];
   for (const dir of store) {
-    const own = existsSync(join(repo, "apps", dir, "publish.mjs"));
-    const [cmd, argv] = publishRun(dir, [...(own ? ["--release"] : []), args.includes("--check") ? "--check" : "--if-changed"]);
+    const [cmd, argv] = publishRun(dir, [args.includes("--check") ? "--check" : "--if-changed"]);
     const { status, signal } = spawnSync(cmd, argv, { cwd: repo, stdio: "inherit" });
     if (status !== 0) failed.push(`${dir} (${signal ?? `exit ${status}`})`);
   }

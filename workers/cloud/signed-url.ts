@@ -1,3 +1,4 @@
+import { toBase64Url } from "../dashboard/src/lib/swbn/keys";
 // Signed URLs: an app's LiveWorker asks for a URL of one path under its own file's
 // address (env.appos.signUrl), and the edge lets GET and HEAD of exactly that path through until it expires, with no
 // sign-in: for a program that can't sign in, such as `npm i '<signed URL of <address>/pkg.tgz>'`.
@@ -9,13 +10,12 @@
 /** The query parameter: `appos-sig=<expiry, epoch seconds>.<the grant's at, epoch ms>.<HMAC-SHA256, base64url>`. */
 export const SIG_PARAM = "appos-sig";
 /** A URL's lifetime when the app names none, and the most it may ask for. */
-export const SIGNED_URL_DEFAULT_S = 15 * 60;
-export const SIGNED_URL_MAX_S = 60 * 60;
+const SIGNED_URL_DEFAULT_S = 15 * 60;
+const SIGNED_URL_MAX_S = 60 * 60;
 /** How far a signature's expiry may be past the longest lifetime when it is checked: clocks differ a little. */
 const SKEW_S = 60;
 
 const enc = new TextEncoder();
-const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 function fromB64url(s: string): Uint8Array | undefined {
   if (!/^[A-Za-z0-9_-]+$/.test(s)) return undefined;
   try {
@@ -66,7 +66,7 @@ const message = (origin: string, app: string, liveWorker: string, path: string, 
   enc.encode(`appos-signed-url/v2\n${origin}\n${app}\n${liveWorker}\n${path}\n${grant}\n${exp}`);
 
 /** Where a signature is good: the deployment's origin, the file's app and LiveWorker id, and a canonical path. */
-export interface SignedTarget {
+interface SignedTarget {
   origin: string;
   app: string;
   liveWorker: string;
@@ -79,34 +79,49 @@ export interface SignedTarget {
  */
 export async function signPath(key: CryptoKey, t: SignedTarget, grant: number, exp: number): Promise<string> {
   const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, message(t.origin, t.app, t.liveWorker, t.path, grant, exp) as BufferSource));
-  return `${exp}.${grant}.${b64url(mac)}`;
+  return `${exp}.${grant}.${toBase64Url(mac)}`;
 }
 
 /** The expiry and grant a signature names, and its MAC, or undefined for a value that isn't one. */
-export function parseSig(value: string): { exp: number; grant: number; mac: Uint8Array } | undefined {
+function parseSig(value: string): { exp: number; grant: number; mac: Uint8Array } | undefined {
   const m = /^([1-9][0-9]{0,11})\.([1-9][0-9]{0,14})\.([A-Za-z0-9_-]{43})$/.exec(value);
   const mac = m ? fromB64url(m[3]!) : undefined;
   // One spelling per MAC: unused low bits set in the last character are another spelling of the same bytes.
-  return m && mac?.length === 32 && b64url(mac) === m[3] ? { exp: Number(m[1]), grant: Number(m[2]), mac } : undefined;
+  return m && mac?.length === 32 && toBase64Url(mac) === m[3] ? { exp: Number(m[1]), grant: Number(m[2]), mac } : undefined;
 }
 
 /**
  * Whether `value` signs this path of this file now: well formed, not expired, not further off than the longest
  * lifetime (whatever was signed), and the HMAC verifies (WebCrypto's verify, which compares in constant time) over
- * the grant it names. Whether that grant still stands is the file's runner's to check.
+ * the grant it names. Answers the expiry and grant it names; undefined when it doesn't sign it. Whether that grant
+ * still stands is the file's runner's to check.
  */
-export async function checkSig(key: CryptoKey, value: string, t: SignedTarget, now = Date.now()): Promise<boolean> {
+export async function checkSig(key: CryptoKey, value: string, t: SignedTarget): Promise<{ exp: number; grant: number } | undefined> {
+  const now = Date.now();
   const sig = parseSig(value);
-  if (!sig || sig.exp * 1000 <= now || sig.exp * 1000 > now + (SIGNED_URL_MAX_S + SKEW_S) * 1000) return false;
-  return crypto.subtle.verify("HMAC", key, sig.mac as BufferSource, message(t.origin, t.app, t.liveWorker, t.path, sig.grant, sig.exp) as BufferSource);
+  if (!sig || sig.exp * 1000 <= now || sig.exp * 1000 > now + (SIGNED_URL_MAX_S + SKEW_S) * 1000) return undefined;
+  const ok = await crypto.subtle.verify("HMAC", key, sig.mac as BufferSource, message(t.origin, t.app, t.liveWorker, t.path, sig.grant, sig.exp) as BufferSource);
+  return ok ? { exp: sig.exp, grant: sig.grant } : undefined;
 }
 
 /**
- * Headers an app's answer at a signed URL never carries: cookies and the platform's own; those a CDN or a proxy would
+ * Headers an app's answer at a signed URL never carries (its cookies go in AppEntry's withoutCookies, as every app answer's
+ * do): the platform's own; those a CDN or a proxy would
  * cache it by past its expiry; those that act on the client beyond this one answer (clearing its site data, a refresh
  * to elsewhere, preloads); and CORS, so no page elsewhere reads it.
  */
-const SIGNED_DROPPED = new Set(["set-cookie", "cdn-cache-control", "cloudflare-cdn-cache-control", "surrogate-control", "expires", "clear-site-data", "refresh", "link"]);
+const SIGNED_DROPPED = new Set(["cdn-cache-control", "cloudflare-cdn-cache-control", "surrogate-control", "expires", "clear-site-data", "refresh", "link"]);
+
+/**
+ * An app's answer as the cloud sends it on: never cached, never sniffed, and (`sandbox`) nothing a browser runs. `out`
+ * is a copy the caller made, changed in place.
+ */
+export function sealAnswer(out: Response, sandbox = false): Response {
+  out.headers.set("Cache-Control", "no-store");
+  out.headers.set("X-Content-Type-Options", "nosniff");
+  if (sandbox) out.headers.set("Content-Security-Policy", "sandbox; default-src 'none'");
+  return out;
+}
 
 /** The app's answer at a signed URL as it goes out: without SIGNED_DROPPED, x-appos-* or CORS; no-store, nosniff, sandboxed. */
 export function signedAnswer(res: Response): Response {
@@ -115,10 +130,7 @@ export function signedAnswer(res: Response): Response {
     const name = k.toLowerCase();
     if (SIGNED_DROPPED.has(name) || name.startsWith("x-appos-") || name.startsWith("access-control-")) out.headers.delete(k);
   }
-  out.headers.set("Cache-Control", "no-store");
-  out.headers.set("X-Content-Type-Options", "nosniff");
-  out.headers.set("Content-Security-Policy", "sandbox; default-src 'none'");
-  return out;
+  return sealAnswer(out, true);
 }
 
 /** The lifetime an app asked for, in seconds: the default when it names none; undefined when it is out of range. */
