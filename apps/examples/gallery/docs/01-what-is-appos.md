@@ -26,7 +26,7 @@ A file lives on a host you pick: appOS Cloud, a host you run yourself (like a Ma
 
 Apps never ask for your API keys. Instead, they ask appOS for a **capability**, such as a language model, voice transcription or the microphone, by type, never by provider.
 
-You set up your provider once in appOS, approve each app once, and set a daily spend limit per app. Keys stay in the shell; the app only sees the results. A website can be an app's shell too: it [embeds the app](03-embed-an-app.md) and answers its calls with its own services.
+You set up your provider once in appOS, approve each app once, and set a daily spend limit per app. Apps that call AI never see your keys, only the results. A website can be an app's shell too: it [embeds the app](03-embed-an-app.md) and answers its calls with its own services.
 
 ## Built for people and their agents
 

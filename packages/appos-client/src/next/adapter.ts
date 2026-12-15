@@ -39,7 +39,8 @@
 // - The appOS APIs the app's source calls go in the manifest's appos.apis
 //   (../apis.ts): the build reads the app's own files, never node_modules.
 // - Dynamic pages, server actions, middleware and image optimization have no
-//   server here: the build warns, and `next/image` is built unoptimized.
+//   server here: the build warns about dynamic pages and middleware, and
+//   `next/image` is built unoptimized.
 // - The folder is then packed into an unsigned .wbn, as appos() packs a Vite
 //   build: withAppOS's `out`, relative to the project folder ("[hash]" works
 //   as in pack()), `dist/app.wbn` by default.

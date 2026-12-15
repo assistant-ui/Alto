@@ -12,13 +12,13 @@
 ```
 
 - The app manifest lists the app's LiveWorkers: a name and the module that implements it.
-- A LiveWorker is one instance of that class with its own state, addressed by an id. To the user it is a file: Home lists the LiveWorkers on every host ([App files](01-app-files.md)).
+- A LiveWorker is one instance of that class with its own state, addressed by an id. To the user it is a file: the Files app lists the LiveWorkers on every host ([App files](01-app-files.md)).
 - The app asks to create a LiveWorker. The shell puts it on the user's default host: the appOS cloud, or another backend they signed in to.
 - The app code is the same wherever the LiveWorker runs, and only uses web standards.
 - One authoritative LiveWorker per file. Clients talk to it; it orders every change.
 - An app can be a viewer over several LiveWorkers at once, e.g. a private board and a team board.
 - Auth lives outside the app. The platform assigns roles and claims; the app decides what each claim may do.
-- Sharing is an API: the app gets a link and designs its own share sheet.
+- Sharing is appOS's: the app calls `appos.share(id)` and appOS shows its Share sheet.
 
 ## Declare them
 
@@ -47,7 +47,7 @@ const mine = await appos.liveWorkers.list(); // [{ id, name, role, url, home? }]
 - An id on a host the shell isn't signed in to fails with `no-host`.
 - Only `create` makes a LiveWorker. An id that names none is `no-actor`.
 - `url` opens the app on the LiveWorker, for anyone who holds a role in it.
-- A connection has `call(method, ...args)`, `fetch(path)`, `websocket(path)` and `info()`.
+- A connection has `call(method, ...args)`, `fetch(path)`, `info()`, `profiles()` (cloud files only) and the experimental `oauth(client)`. For a WebSocket, use ``backend.connect(`${connection.path}/<path>`)``.
 - Open several ids to view several LiveWorkers at once.
 
 ## Hosts
@@ -59,7 +59,7 @@ A host is a backend the shell is signed in to. The shell holds one account per h
 - The shell can be signed in to many hosts at once, each with its own token. Each file names its host, so it opens with that host's account; an app never picks or sees an account.
 - Not yet: live sockets to LiveWorkers on other hosts, sharing them.
 - Later: Trash on other hosts. Their deletes are for good for now.
-- No separate places per host: Home and `list()` span them all.
+- No separate places per host: the Files app and `list()` span them all.
 - Hosts on this device are optional, and not built yet. They'd come with a warning: no sharing, and the data goes with the device.
 
 ### Other hosts
@@ -130,7 +130,7 @@ Every host, the cloud too, hands each app a short token of its own, so an app's 
 
 ## Delete
 
-- Home deletes files, not apps: the calls below are the shell's. An app frame that sends them gets 403.
+- appOS deletes files, not apps: the calls below are the shell's. An app frame that sends them gets 403.
 - Only the owner deletes. Anyone else gets 403 `forbidden`.
 - `POST /actor/<id>/_delete` (`{ title? }`): in the cloud, the LiveWorker goes to Trash. Nobody reaches it, no list shows it, it is no one's home file any more, and its schedules wait until it is restored.
 - `GET /trash`: the owner's Trash, `[{ id, name, title?, deleted }]`. 30 days after `deleted` it goes for good.
@@ -221,7 +221,7 @@ import { statewireFile } from "appos-statewire/server";
 
 export class Notes extends DurableObject {
   onMcp(request) {
-    this.host ??= statewireFile(() => NotesHost(this), this.env); // or any MCP server library's fetch handler
+    this.host ??= statewireFile(() => NotesHost(this), this.env, this.ctx.storage.sql); // or any MCP server library's fetch handler
     return this.host(request);
   }
 }
@@ -232,7 +232,6 @@ export class Notes extends DurableObject {
 - appOS does the rest: the agent signs in to that one file (the 401 and the metadata MCP clients read), the token is checked for that file, bodies are capped at 1 MB, and `onMcp` runs with the person in `env.appos.caller()`. The app never sees a token.
 - `/mcp` reaches `onMcp`, never `fetch()`, and only with someone signed in. A build without `mcp` has no `/mcp`. The platform keeps that segment in every spelling (`/MCP`, `/mcp/x`): `fetch()` never sees it, and an agent's token for `…/mcp` reaches `/mcp` alone.
 - `GET <file>/agent`, with a token for the file, answers `{ "surface": "mcp", "mcp": "<file address>/mcp" }`.
-- A person's workspace (`https://…/<handle>/mcp`) serves the tools of every file they attach to an agent, as `<file>.<tool>`. Each call reaches `onMcp` the same way, with the same caller: nothing for the app to do ([Your workspace](05-agents.md#your-workspace-over-mcp)).
 
 ## From a CLI
 

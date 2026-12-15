@@ -6,4 +6,4 @@ An unchanged Next.js app builds into an appOS app: wrap [next.config.ts](app/nex
 
 - Prerendered pages and static files become files in the bundle.
 - Route handlers (`app/src/app/api/hello/route.ts`) become the app's server. Inside appOS, signed in, they run in the appOS cloud; embedded on a site like this one, they run in the app's own page, on its own origin. Either way `fetch("/api/hello")` reaches them unchanged.
-- Not yet: dynamic rendering, server actions and middleware. The build warns about each.
+- Not yet: dynamic rendering, server actions and middleware. The build warns about dynamic pages and middleware.

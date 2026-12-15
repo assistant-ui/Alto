@@ -1,5 +1,5 @@
-// The File format page: the specification of the web app bundle, the file an appOS app ships as. Where it
-// carries over, it matches appOS today: identity and origin labels (src/lib/swbn/identity.ts), keys
+// The File format page: the specification of the web app bundle, the file appOS apps are moving to (today they
+// ship as .wbn and .swbn). Where it carries over, it matches appOS today: identity and origin labels (src/lib/swbn/identity.ts), keys
 // (keys.ts), builds (release.ts), the manifest (manifest.ts) and the boot page's checks (sandbox/src/boot.ts).
 import type { ReactNode } from "react";
 
@@ -27,6 +27,10 @@ export default function FileFormat() {
   return (
     <article className="doc">
       <h1>{FILE_FORMAT.title}</h1>
+      <p className="doc-note">
+        This is the format appOS is moving to. Today <code>appos-pack</code> and the build plugins write{" "}
+        <code>.wbn</code>, signed bundles are <code>.swbn</code>, and nothing reads <code>{ext}</code> yet.
+      </p>
       <p>
         An appOS app ships as a <dfn>{name}</dfn> (<code>{ext}</code>): one signed header that names the app, its build
         and every file with its hash, followed by the files' bytes. The same signed header is delivered two ways, both
@@ -36,8 +40,8 @@ export default function FileFormat() {
         against its hash before it is used.
       </p>
       <p className="doc-note">
-        It replaces the Signed Web Bundles (<code>.swbn</code>) appOS read before: their signature covers a hash of the
-        whole file, so nothing could be checked until all of it was read. Here the signature covers an index of
+        It will replace the Signed Web Bundles (<code>.swbn</code>) appOS reads today: their signature covers a hash of
+        the whole file, so nothing can be checked until all of it is read. Here the signature covers an index of
         hashes, so any part can be verified alone.
       </p>
       <p>
@@ -166,7 +170,8 @@ signature  = [ key: tstr, alg: tstr, sig: bstr ]`}</Code>
         Each signature signs the head's first 12 bytes (the magic and the format version) followed by the header's H
         bytes. Nothing else: not the lengths, not the other signatures, not the body. A reader must verify every
         signature, and refuse the bundle if one fails, if a key's type doesn't match its <code>alg</code>, or if an{" "}
-        <code>alg</code> is unknown. Both algorithms are WebCrypto's, so the sandbox verifies in the browser.
+        <code>alg</code> is unknown. Both algorithms are WebCrypto's, so the sandbox verifies in the browser. appOS
+        verifies only <code>ed25519</code> today.
       </p>
 
       <h2>Verifying</h2>
@@ -301,9 +306,9 @@ signature  = [ key: tstr, alg: tstr, sig: bstr ]`}</Code>
 
       <h2>Loading one in appOS</h2>
       <p>
-        A load instruction reaches the app's sandbox origin as a message to its boot page, or in the URL fragment it
-        opens with. It names the bundle one of three ways, and the boot page runs every check above before it stores
-        or serves a byte; then the service worker serves each request from the index, checking every read.
+        A load instruction will reach the app's sandbox origin as a message to its boot page, or in the URL fragment it
+        opens with. It will name the bundle one of three ways, and the boot page will run every check above before it
+        stores or serves a byte; then the service worker will serve each request from the index, checking every read.
       </p>
       <Table
         head={["Field", "Type", "Meaning"]}

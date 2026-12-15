@@ -30,19 +30,9 @@ claude mcp add --transport http appos "$APPOS_URL/__appos/mcp" \
   --header "Authorization: Bearer $APPOS_TOKEN"
 ```
 
-## Your workspace over MCP
+## A file over MCP
 
-One MCP server for all the files you give an agent, at your handle: `https://appos.assistant-ui.workers.dev/<handle>/mcp`.
-
-```sh
-claude mcp add --transport http appos https://appos.assistant-ui.workers.dev/<handle>/mcp
-```
-
-- The agent signs in through appOS the first time, and you allow it once, for your workspace. It reaches none of your files.
-- Files attached to an agent before attaching was removed show their tools as `<file>.<tool>`, such as `friction.post` for a Harvest file named Friction. `list_files`, `describe` and `call` reach them by name, for clients that would rather not load every tool.
-- Every call runs in that file as you, with your role there when you allowed the agent, or your role now if that's lower. Each file's Share sheet lists the agent; revoke it there to take that file away.
-- Each tool's description starts with the file it comes from (`[friction] From the file "Friction" (Harvest) in your workspace.`). A file writes the rest.
-- `GET https://…/<handle>/agent` tells a CLI where the server is: `{ "surface": "mcp", "mcp": "…/<handle>/mcp" }`.
+Each file with `"mcp": true` is its own MCP server at its address plus `/mcp` ([MCP](08-live-workers.md#mcp)). Add it to an agent with `claude mcp add --transport http <name> <file address>/mcp`.
 
 ## Push a folder or bundle
 

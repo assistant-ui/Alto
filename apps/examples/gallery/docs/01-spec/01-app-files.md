@@ -90,7 +90,7 @@ await appos.files.open(mine[0].address); // opens it in its own tab
 
 - `appos.multiple: true` in the manifest: the app opens several files at once. Its picker picks several.
 - Picking several saves a workspace: a small file on this device that names the LiveWorkers, on any hosts. No app code.
-- Home shows the workspace instead of its files. Opening it opens the app with them all: `appos.liveFile().actors`. The app merges them.
+- The Files app shows the workspace instead of its files. Opening it opens the app with them all: `appos.liveFile().actors`. The app merges them.
 - Single-file apps are unchanged.
 - Later: workspaces on a host, so they reach your other devices.
 
@@ -136,9 +136,7 @@ An app doesn't have to be a bundle. "Open by URL…" in Home's Add menu takes th
 
 What works, and the limits:
 
-- **Files from its server.** Each path on the app's origin is fetched from the same path on its server, through the sandbox's proxy: GET only, https on port 443 to a public host, 10 MB per file, 20 s, redirects only on that server.
-- **Web app files only.** HTML, JavaScript, CSS, JSON (manifests too), wasm, images and fonts. Other types (video, audio, plain text, archives, downloads) get 415; serve them from your server's own URL with CORS.
-- **Rate limits.** About 120 requests a minute from one visitor to one app server, and 600 a minute to one app server from everyone. Over that, requests get 429 for up to a minute.
+- **Files from its server.** Each path on the app's origin is read from the same path on its server, straight from the browser: GET only, https on port 443 to a public host, redirects only on that server. The server must send `Access-Control-Allow-Origin: *` on every file, its manifest and icon included.
 - **No cookies.** None are sent to the server, and none it sets are kept. Sign-in that relies on the server's cookies doesn't work.
 - **API calls** to relative URLs only work for GET. Call your API at its full `https://` URL, with CORS, for anything else.
 - **No appOS cloud backend.** Backends come only with signed bundles.
@@ -196,7 +194,7 @@ An app can show a page of another app inside its own: the Board's composer in Bl
 
 ```js
 // In the app that shows it: a box for it, and what is selected here.
-const composer = appos.embed(slot, "did:web:appos.assistant-ui.workers.dev:apps:board", "/composer");
+const composer = appos.embed(slot, "did:web:assistant-ui.com:apps:board", "/composer");
 appos.setSelection({ address, lines: [12, 14], text });   // or null
 composer.remove();
 

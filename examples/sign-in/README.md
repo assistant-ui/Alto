@@ -59,9 +59,9 @@ What it proves: the code on that origin is `did`'s. What it doesn't say: which p
 
 ## Sign in without a popup (the fallback)
 
-1. "Sign in by redirect": the app keeps a PKCE secret, and asks the host to take the tab to the developer's
-   `/start` with the challenge. The host adds where to come back to (appOS no longer offers this to apps: they
-   sign in with `liveWorker.oauth`, below), from the person's tap, offered when the proxy answers `blocked`.
+1. "Sign in by redirect": on the person's tap, the app keeps a PKCE secret and asks the host to take the tab to the
+   developer's `/start` with the challenge. The host adds where to come back to. The demo enables this button once the
+   app has its proof. appOS itself no longer offers a host redirect to apps: they sign in with `liveWorker.oauth` (below).
 2. `/start` is a page on the developer's site, top-level, naming the app: "Continue to Dummy IdP" is the person's one
    real click there, so browsers don't take the site for a bounce tracker.
 3. The IdP signs the person in and sends the code to the developer's `/back`, which keeps it in its own cookie

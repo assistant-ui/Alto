@@ -36,10 +36,10 @@ appOS keeps the web's answer. Every app runs in the browser's sandbox, on an ori
 
 ## What changes
 
-- **Apps outlive their developers.** The file keeps working after the company behind it stops.
+- **Apps can outlive their developers.** If the company behind an app stops, you can fork it and keep using it.
 - **You share an app like a document.** Send the file or a link, and it runs.
 - **You can change it.** A bundle is the web's own HTML, CSS and JavaScript. You or your agent can edit it and run your own copy.
-- **Your data stays yours.** It sits on a host you picked. Move it or delete it without asking anyone.
+- **Your data stays yours.** It sits on a host you picked. Delete it without asking anyone.
 
 ## What it isn't
 

@@ -62,7 +62,7 @@ As for every provider ([Connections](10-connections.md#errors)): `not-connected`
 
 ## Connecting
 
-Settings → Atmosphere:
+Settings → Connections → Atmosphere:
 
 - The person types their handle. appOS finds their server from it and sends them there to sign in; the server sends them back to Settings. Their password never passes through appOS.
 - It shows who it is connected as. **Disconnect** ends the sign-in at the server and forgets it.

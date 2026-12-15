@@ -38,5 +38,4 @@ Optional on both sides: an app or a shell that leaves them out works as before.
 - **Dashboard**: `:10031` (`pnpm dev`), with the dev relay for `appos push` and MCP.
 - **Sandbox**: `:10032` (`pnpm sandbox`). On localhost each app gets `<key>.localhost:10032`; on the tailnet all apps share `:10032`.
 - **Other ports**: `VITE_APPOS_SANDBOX_PORT` for the dashboard.
-- **Local app servers**: apps from a URL may also come from the origins in `VITE_APPOS_DEV_REMOTE_ORIGINS` (comma-separated, http allowed; empty by default), for a dev dashboard and the local sandbox. The deployed sandbox takes only public https hosts.
-- **Local update feeds**: a dev dashboard also reads updates, in the browser, from the origins in `VITE_APPOS_DEV_UPDATE_ORIGINS` (comma-separated, any port; `https://mac-mini.taile68139.ts.net:10061` and `http://127.0.0.1:10061` by default), which must send `Access-Control-Allow-Origin: *` like any feed. A production build ignores it. The sandbox fetches no feeds.
+- **Local app servers and feeds**: a dev dashboard and a sandbox on `*.localhost` also take apps from a URL and bundles from the origins in `VITE_APPOS_DEV_UPDATE_ORIGINS` (comma-separated, http allowed, any port; none by default), and the dashboard reads update feeds from them. Each must send `Access-Control-Allow-Origin: *`. A production build ignores it.
