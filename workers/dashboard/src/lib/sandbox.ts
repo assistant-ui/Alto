@@ -34,6 +34,7 @@ import { PROVIDER_REFUSALS } from "../../../cloud/connections";
 import { askToConnect, askToRaiseLimit, askToSetUpAi, frameAllowFor, grantsOf, isCapability, isProvider, mayAsk, PROVIDERS, refreshAccountGrants, requestPermission } from "./permissions";
 import { declares, notDeclared, type Api } from "./swbn/manifest";
 import { CapabilityError } from "./capabilities/errors";
+import { mayAct, RATE_LIMITED, SHELL_ACTIONS } from "./shell-actions";
 import { ConnectionError, connectionCall, connectionList, loadCloudProvider, removeConnection, requestConnection } from "./connections-account";
 import { serveAi } from "./capabilities/ai";
 import { identitySummary } from "./swbn/verify";
@@ -74,37 +75,6 @@ export const openSettings = (pane: SettingsPane = "ai") => void window.dispatchE
 export const OPEN_SHARE = "appos:open-share";
 /** Asks the shell to show a cloud file's History sheet: detail { appId, liveWorker, title } (Layout listens). */
 export const OPEN_HISTORY = "appos:open-history";
-
-/**
- * Requests that act on the shell where the person sees it: a tab, a dialog, a prompt, a page or a sign-in. An app gets
- * SHELL_ACTIONS_MAX of them in any SHELL_ACTION_WINDOW_MS, across all its frames; more are refused ("rate-limited"),
- * so an app can't bury the person in them. appos:open-settings, appos:connections' add and appos:open-external
- * (sandbox-frame.ts) count too; reads, quiet requests and the Files app's own (files-open-in, files-do) don't.
- */
-const SHELL_ACTIONS = new Set([
-  "appos:new-grain",
-  "appos:open-grain",
-  "appos:files-open",
-  "appos:files-new",
-  "appos:files-open-address",
-  "appos:open-web",
-  "appos:install",
-  "appos:storage",
-  "appos:share-sheet",
-  "appos:sign-in",
-]);
-const SHELL_ACTIONS_MAX = 5;
-const SHELL_ACTION_WINDOW_MS = 10_000;
-const shellActionTimes = new Map<string, number[]>();
-
-/** Counts one of the app's shell actions: false (refuse it) when it has had SHELL_ACTIONS_MAX in the window. */
-function mayAct(appId: string, now = Date.now()): boolean {
-  const recent = (shellActionTimes.get(appId) ?? []).filter((t) => now - t < SHELL_ACTION_WINDOW_MS);
-  const ok = recent.length < SHELL_ACTIONS_MAX;
-  if (ok) recent.push(now);
-  shellActionTimes.set(appId, recent);
-  return ok;
-}
 
 const NEEDS_GESTURE = "Settings opens only from the person's click or key press in the app, within a few seconds of it.";
 const NEEDS_REDIRECT_GESTURE = "A sign-in takes the tab only from the person's click or key press in the app.";
@@ -151,8 +121,6 @@ function mustDeclare<E extends Error>(app: Pick<InstalledApp, "apis">, api: Api 
 
 /** How long an app's hello waits for its file to move to a host; the SDK gives the whole hello 20 s. */
 const MOVE_WAIT_MS = 10_000;
-
-const RATE_LIMITED = `Too many requests to appOS at once: at most ${SHELL_ACTIONS_MAX} every ${SHELL_ACTION_WINDOW_MS / 1000} seconds.`;
 
 /** What the appos-client SDK in an app's frame asks its shell. `embed`: the frame is a page another app shows. */
 async function cloudRequest(

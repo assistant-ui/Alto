@@ -128,7 +128,7 @@ body {
   box-shadow: 0 0 0 2px var(--muted);
 }
 
-/* New and the avatar, last in the header (src/components/HeaderMenus.tsx), and their menus. */
+/* New (a link) and the avatar, last in the header (src/components/HeaderMenus.tsx), and the avatar's menu. */
 .header-menus {
   flex: none;
   margin-left: auto;
@@ -138,7 +138,7 @@ body {
   gap: 8px;
 }
 
-button.ghost.header-new {
+a.ghost.header-new {
   height: 30px;
   gap: 6px;
   border-color: var(--border);
@@ -146,7 +146,7 @@ button.ghost.header-new {
   color: var(--fg);
 }
 
-button.ghost.header-new[aria-expanded="true"] {
+a.ghost.header-new[aria-current="page"] {
   background: var(--subtle);
 }
 
@@ -436,7 +436,7 @@ button.ghost.header-new[aria-expanded="true"] {
     max-width: 96px;
   }
   /* New is its plus alone. */
-  button.ghost.header-new {
+  a.ghost.header-new {
     width: 30px;
     padding: 0;
     justify-content: center;

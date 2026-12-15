@@ -135,7 +135,7 @@ export function homeFiles(
   }
   // A workspace's LiveWorkers show as the workspace.
   const inWorkspace = new Set(liveFiles.filter((g) => g.actors && byId.has(g.app)).flatMap((g) => g.actors!));
-  // Removed from Home here, or in the cloud's Trash.
+  // Removed from Files here, or in the cloud's Trash.
   return [...out.values()].filter((f) => !f.liveWorker || (!inWorkspace.has(f.liveWorker) && !hidden.has(f.liveWorker))).sort((a, b) => (b.at ?? 0) - (a.at ?? 0) || a.title.localeCompare(b.title) || a.key.localeCompare(b.key));
 }
 
@@ -236,7 +236,7 @@ export async function installRef(ref: AppRef): Promise<AppSummary> {
 
 // --- Delete (apps/examples/gallery/docs/01-spec/01-app-files.md, "Delete")
 
-/** What Delete does to a file: "trash" (the cloud), "delete" (for good: another host, this device), or "remove" (only from Home here). */
+/** What Delete does to a file: "trash" (the cloud), "delete" (for good: another host, this device), or "remove" (only from Files here). */
 export function deleteKind(f: HomeFile): "trash" | "delete" | "remove" {
   if (!f.liveWorker || f.workspace) return "delete";
   // Its app isn't here to delete it with.
@@ -310,7 +310,7 @@ async function trashApp(t: TrashFile): Promise<InstalledApp> {
   return app;
 }
 
-/** Restore: back on Home, with its title. */
+/** Restore: back in Files, with its title. */
 export async function restoreFile(t: TrashFile): Promise<void> {
   const app = await trashApp(t);
   await liveWorkerCall(backendApp(app), t.key, "_restore");
@@ -505,7 +505,7 @@ export function fileIndex(files: HomeFile[], savedHosts: string[], folders: Host
 
 /**
  * Every file, as Home lists them: this device's live files and every host's LiveWorkers, without Trash and what was
- * removed from Home; with the hosts' folders and Trash.
+ * removed from Files; with the hosts' folders and Trash.
  */
 export async function loadFileTree(): Promise<{ files: HomeFile[]; folders: HostFolder[]; trash: TrashFile[] }> {
   const [apps, liveFiles, hidden, all] = await Promise.all([listApps(), listLiveFiles(), hiddenLiveWorkers(), listAllLiveWorkers()]);

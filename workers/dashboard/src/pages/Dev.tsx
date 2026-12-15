@@ -1,5 +1,5 @@
 import { newPlacement } from "../lib/origins";
-import { installFiles } from "../components/DropToInstall";
+import { useAppFilePicker } from "../components/DropToInstall";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import type { InstalledApp } from "../lib/apps";
@@ -18,37 +18,18 @@ import {
   type DevAppSummary,
 } from "../lib/dev-apps";
 import { clearLogs, getLogs, onLogs, pushLog, type LogEntry } from "../lib/logs";
-import { isIos } from "../lib/pwa";
 import { launch } from "../lib/sandbox";
 import { promoteDevApp } from "../lib/tools";
 
-/**
- * iOS greys out files whose type it doesn't know when `accept` lists custom
- * extensions, so there the picker takes any file and installFromFile checks
- * the extension.
- */
-const IOS = isIos();
-
 /** Picks a .swbn or .wbn and installs it like a drop (for phones, mainly). */
 function UploadApp() {
-  const input = useRef<HTMLInputElement>(null);
+  const appFile = useAppFilePicker();
   return (
     <div className="dev-upload">
-      <button type="button" onClick={() => input.current?.click()}>
+      <button type="button" onClick={appFile.pick}>
         Upload app file
       </button>
-      <input
-        ref={input}
-        type="file"
-        accept={IOS ? "" : ".swbn,.wbn"}
-        aria-label="App file to install"
-        hidden
-        onChange={(e) => {
-          const files = [...(e.target.files ?? [])];
-          e.target.value = "";
-          installFiles(files);
-        }}
-      />
+      {appFile.input}
     </div>
   );
 }

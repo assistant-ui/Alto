@@ -159,9 +159,9 @@ const { allowed, bytes } = await appos.requestStorage(8 * 1024 ** 3); // room fo
 ## Share
 
 - The owner grants roles by appOS ID (in the account menu), or shares a link ([LiveWorkers](08-live-workers.md#share)).
-- A share link opens the LiveWorker as a file, in a tab, for anyone: no install step. It is on Home from then on. Its invite key stays in the `#` part of the link. The app reads it from `appos.liveFile().actor` ([App files](01-app-files.md)).
+- A share link opens the LiveWorker as a file, in a tab, for anyone: no install step. It is in the Files app from then on. Its invite key stays in the `#` part of the link. The app reads it from `appos.liveFile().actor` ([App files](01-app-files.md)).
 - New (in an app's file list, or `appos.newLiveFile()`) makes a LiveWorker on the default host. Signed out, with no other host, it makes a file on this device.
-- Only the owner deletes a LiveWorker. It goes to Trash for 30 days, off every member's list, then for good. Members remove it from their Home instead ([App files](01-app-files.md)).
+- Only the owner deletes a LiveWorker. It goes to Trash for 30 days, off every member's list, then for good. Members remove it from their Files instead ([App files](01-app-files.md)).
 
 ## Sync with Statewire
 

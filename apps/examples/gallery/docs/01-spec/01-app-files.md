@@ -10,7 +10,7 @@ There is no install step. An app is code; its data is in files. Home shows your 
 - **Decision (Dec 7):** a file-based app opens on a start page where you pick or make a file (AUI-744). This replaces "no sheet in between" for apps with `appos.extension`.
 - **A file is a LiveWorker** on one of your hosts ([LiveWorkers](08-live-workers.md)), or a file on this device. The **Files app** (in Home's dock) lists them from every host the shell is signed in to.
 - **Open a file** and its app opens on it, in a tab.
-- **Files from other devices**: a host lists every file with its app (`GET /files` on a host, `/api/cloud/actors` in the cloud: `{ did, name?, src }`, `src` the app's `.swbn` or update feed). Home shows them even when the app isn't on this device yet; opening one gets the app from `src` (only if it is that DID), then opens the file. Until then, its menu has only **Remove from Home**.
+- **Files from other devices**: a host lists every file with its app (`GET /files` on a host, `/api/cloud/actors` in the cloud: `{ did, name?, src }`, `src` the app's `.swbn` or update feed). The Files app shows them even when the app isn't on this device yet; opening one gets the app from `src` (only if it is that DID), then opens the file. Until then, its menu has only **Remove from Files**.
 - **Open an app** (from Home, Apps, the canvas launcher, the App Store or an install link):
   - A **file-based app** (one with `appos.extension`) goes to its tab when one of its files is open. Otherwise it opens its **start page** in a new tab. The shell draws the page, so apps need no code for it.
   - The start page shows the app's icon, name and description (the manifest's `description`). Under them are **New file** and **Open…**, the shell's dialogs ([Open and New](#open-and-new)).
@@ -21,13 +21,13 @@ There is no install step. An app is code; its data is in files. Home shows your 
   - **Any other app** opens on its home file, if it has one. Otherwise it opens the file or workspace you used last (opening or switching to its tab counts), or a new one.
   - A file opened from the Files app, App info, a link or a reload opens directly, with no start page.
 - **App info** (an app's menu) lists the app's files: name, where each is stored (this device, the appOS cloud or a host, shared with you or by link), its size when the host reports it (the appOS cloud does), and when you last opened it. Open one, or New.
-- **Open** a share link, or a `.swbn` opened with appOS, and it just runs, in a tab. Its file is on Home from then on.
+- **Open** a share link, or a `.swbn` opened with appOS, and it just runs, in a tab. Its file is in the Files app from then on.
 - **Apps load from where they are published.** An app from a URL (the App Store, an install link, Open by URL, a share link, a file from another device) is read from its URL file by file, by HTTP Range requests, each file checked against the bundle's signed list; nothing is downloaded or stored whole. "Installed" means the app is in your apps, remembered with its URL and its own origin. Its updates are what its URL or feed serves, checked the same way, never older than a build that ran. Offline, it opens once it has run on this device, with the files it read then; a file it never read says that you're offline. Only a bundle with no URL (dragged, `appos push`, `appos.install`) or one signed before signed file lists is stored whole, and such an app moves to its URL, giving up the stored copy and keeping its data, as soon as it is installed or updated from one. Saving apps whole for offline use is for desktop shells, later.
 - **Drag** a `.swbn` onto appOS to get the app. An unsigned `.wbn` works too: it is signed on this device and becomes an app of your own. From a URL: `/?install=<url-of-bundle>` (the URL must allow cross-origin requests).
 - **From another app**: `await appos.install(bundle)` hands appOS a signed bundle's bytes, an `ArrayBuffer` of up to 32 MB that the call takes over. appOS asks in its own prompt, "Install <name> from <app>?". Install and open installs it and opens it in a tab, and the call answers `{ name, did }`; Cancel rejects with CloudError `declined`. Unsigned bundles are refused (`unsigned`). The new app is like any other: its own sandbox, its own data. Bakeoff's Play installs an app an agent built this way.
 - **Delete** a file: right-click it, long-press it on a phone, or press Delete on it. One confirm, Cancel first.
   - A file you own on a host is deleted there, for everyone who has access. In the appOS cloud it goes to **Trash** for 30 days (Home's dock → Trash, or Files → the host → Trash: Restore, Delete forever, Empty Trash), then for good. On other hosts it goes now.
-  - A file shared with you can't be deleted: **Remove from Home** hides it on this device. Opening it again brings it back.
+  - A file shared with you can't be deleted: **Remove from Files** hides it on this device. Opening it again brings it back.
   - A file on this device goes with its data. A workspace goes alone: its files stay.
   - A home file can be deleted. The next file New makes of the app on that host is its home file again (an app without `appos.extension` makes it the next time it opens).
   - A host that refuses (not the owner, offline) leaves the file, with its error under it. A file on a host the shell isn't signed in to says "Sign in to <host> to delete".
@@ -45,7 +45,7 @@ There is no install step. An app is code; its data is in files. Home shows your 
 - `appos.home: true`: the app has one home file per user, named after the app.
 - A file-based home app opens on its start page, its home file first, one key away (above). An app without `appos.extension`, opened from Apps or an install link, opens on its home file: the default host's, else the one another host has. If no host has one yet, the shell makes it on the default host (`appos.liveWorkers.create` of the first LiveWorker class, marked as home).
 - **New** makes the app's home file on the host picked there when that host has none of it yet (a file of its first LiveWorker class); on a host that has one, New makes an ordinary file. So a home file can live on any host the user picks: opened from Apps, the default host's comes first, else the one another host has.
-- A home file is an ordinary file. It is on Home like any other, and the app can still make more files.
+- A home file is an ordinary file. It is in the Files app like any other, and the app can still make more files.
 - Without the flag, an app opens its last-used file, or a new one, as above.
 - Later: an app that opts in shows its home file from every host in one view.
 
@@ -65,7 +65,7 @@ await appos.newLiveFile(); // the New dialog, then the file opens in its own tab
 - **New** takes a name (the app's name to start, selected, with the app's extension after it for show), a folder, and Create. **New folder** makes one there and goes in. The app's files there show dimmed. The cloud names the file uniquely in that folder ("Plan (2)" when "Plan" is taken). A host without folders or names yet lists its files at the top and names new ones after their app. `appos.newLiveFile()` goes through it for apps with LiveWorkers, then opens the file in its own tab; apps without LiveWorkers, or with no host to make one on, get a file on this device as before.
 - `appos.placement: "server"` in the manifest says the app's files work best on an always-on server (a git server, an MCP server); with no placement there's no preference. When New is on a device, it says so (agents reach the file only while that device is awake, and services like ChatGPT can't reach it at all) and offers **Create on server**, the default, which makes the file on your first server host instead, and **Create here anyway**. A server is the appOS cloud or a host that says it's always on in its sign-in metadata (`appos_always_on`, workers/dashboard/src/lib/live-workers/host-client.ts). Any other host is a device.
 - The Files app's **New file** uses the same dialog at the folder it shows, with the app to pick too; the file opens in that app.
-- A file's name is its name on its host (the cloud's Drive), else what its LiveWorker's `title()` method answers, else its title on Home, else the app's name.
+- A file's name is its name on its host (the cloud's Drive), else what its LiveWorker's `title()` method answers, else its title in the Files app, else the app's name.
 - The app gets only what the user picked or made there. `appos.liveWorkers.list()` still lists the app's own files.
 
 ### List and Recent
@@ -132,7 +132,7 @@ An app doesn't have to be a bundle. "Open by URL…" in Home's Add menu takes th
 
 - Its origin is `<label>.apps.auiusercontent.com`, where the label is the hash of its URL (origin and folder path, like `https://example.com/app/`) and the origin of the page it runs in (appOS's). Its identity is that URL, shown as "Hosted by example.com".
 - There is no signature. appOS serves whatever that server serves now. There are no updates to install and nothing to download.
-- Its files are on Home like any other.
+- Its files are in the Files app like any other.
 
 What works, and the limits:
 

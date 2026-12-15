@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { NavLink, useNavigate } from "react-router";
 import { notifications, signIn, signOut, type CloudNotice } from "../lib/cloud";
 import { useAccounts } from "../lib/accounts";
 import { appWithBundleId } from "../lib/apps";
@@ -11,48 +11,25 @@ import { Avatar } from "./Avatar";
 import { Menu } from "./Menu";
 import { SHOW_IOS_HINT } from "./PwaPrompts";
 
-/** Last in the header, across from appOS's tab: New, and the person's avatar with its menu. */
+/** Last in the header, across from appOS's tab: New (a link to Dev), and the person's avatar with its menu. */
 export function HeaderMenus() {
   return (
     <div className="header-menus">
-      <NewMenu />
+      <NewLink />
       <AccountMenu />
     </div>
   );
 }
 
-/** New: Dev (the person's own apps, and new ones). Adding an app someone else made is Home's Add. */
-function NewMenu() {
-  const navigate = useNavigate();
-  const button = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
-
+/** New: a link to Dev, where the person makes an app and works on their own. Adding one someone else made is Home's Add. */
+function NewLink() {
   return (
-    <div>
-      <button
-        ref={button}
-        className="ghost header-new"
-        aria-label="New"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-      >
-        <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden>
-          <path d="M6 1.5v9M1.5 6h9" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-        </svg>
-        <span>New</span>
-      </button>
-      {open && (
-        <Menu
-          label="New"
-          anchor={button.current}
-          align="end"
-          className="header-menu"
-          onClose={() => setOpen(false)}
-          items={[{ label: "Dev", run: () => navigate("/dev") }]}
-        />
-      )}
-    </div>
+    <NavLink to="/dev" className="ghost header-new" aria-label="New">
+      <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden>
+        <path d="M6 1.5v9M1.5 6h9" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+      <span>New</span>
+    </NavLink>
   );
 }
 
