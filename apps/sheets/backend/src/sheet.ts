@@ -1,0 +1,948 @@
+// Sheets' one module for the page and the LiveWorker: a sheet's cells, the changes made to them, and what its formulas
+// compute. The page draws what evaluate() gives and the LiveWorker answers agents with it, so both see the same values.
+//
+//   A cell     { input, bold?, format? }   input is what was typed: 12, hello, =SUM(A1:A3); a leading ' keeps it text
+//   A sheet    { "B3": cell, … }           by address, only the cells with something in them
+//   A change   { input?, bold?, format? }  what changes in one cell: the fields left out stay as they are
+//
+// Formulas: numbers, "text", TRUE and FALSE; references (B3, $B$3), ranges (A1:B9, A:A, A2:A); + - * / ^ (power),
+// & (joins text), = <> < > <= >=, a % after a number; and SUM, AVERAGE, MIN, MAX, COUNT, IF, ROUND, CONCAT. Errors
+// show in the cell: #REF! (a reference off the sheet, or a circular one), #DIV/0!, #NAME? (an unknown function or
+// name), #VALUE! (text where a number goes), #NUM!, #N/A (the wrong number of arguments) and #ERROR! (a formula that
+// can't be read). Each comes with a sentence saying why.
+
+/** The sheet's size: rows 1 to 1000, columns A to Z. */
+export const MAX_ROWS = 1000;
+export const MAX_COLS = 26;
+/** The longest input one cell takes, and all the cells' inputs together, in characters. */
+export const MAX_INPUT = 5000;
+export const MAX_CHARS = 1_000_000;
+/** A column's width, in CSS pixels. */
+export const DEFAULT_WIDTH = 100;
+export const MIN_WIDTH = 32;
+export const MAX_WIDTH = 800;
+
+export const FORMATS = ["number", "percent", "currency"] as const;
+export type Format = (typeof FORMATS)[number];
+export type Cell = { input: string; bold?: true; format?: Format };
+export type Cells = Record<string, Cell>;
+export type Change = { input?: string; bold?: boolean; format?: Format | null };
+export type Changes = Record<string, Change>;
+
+// --- Addresses ---------------------------------------------------------------------------------------------------
+
+/** A column's letters from its index: 0 is A, 25 is Z, 26 is AA. */
+export function colName(c: number): string {
+  let name = "";
+  for (let n = c + 1; n > 0; n = Math.floor((n - 1) / 26)) name = String.fromCharCode(65 + ((n - 1) % 26)) + name;
+  return name;
+}
+
+/** A column's index from its letters, any case. */
+export function colIndex(letters: string): number {
+  let n = 0;
+  for (const ch of letters.toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n - 1;
+}
+
+/** A cell's address from its row and column (both from 0): addr(2, 1) is B3. */
+export const addr = (r: number, c: number) => `${colName(c)}${r + 1}`;
+
+/** Row and column (from 0) of an address on the sheet (B3, b3, $B$3); undefined for one that isn't, or is off it. */
+export function parseAddr(text: string): { r: number; c: number } | undefined {
+  const m = /^\$?([A-Za-z]{1,3})\$?(\d{1,7})$/.exec(text.trim());
+  if (!m) return undefined;
+  const r = Number(m[2]) - 1;
+  const c = colIndex(m[1]!);
+  return r >= 0 && r < MAX_ROWS && c < MAX_COLS ? { r, c } : undefined;
+}
+
+/** A rectangle of cells, its rows and columns from 0, first to last inclusive. */
+export type Range = { r1: number; c1: number; r2: number; c2: number };
+
+export const SHEET: Range = { r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: MAX_COLS - 1 };
+
+export const inRange = (g: Range, r: number, c: number) => r >= g.r1 && r <= g.r2 && c >= g.c1 && c <= g.c2;
+
+/** The range from one corner to the other, either way round. */
+export const span = (a: { r: number; c: number }, b: { r: number; c: number }): Range => ({
+  r1: Math.min(a.r, b.r),
+  c1: Math.min(a.c, b.c),
+  r2: Math.max(a.r, b.r),
+  c2: Math.max(a.c, b.c),
+});
+
+/**
+ * A range as people write it: B3, A1:C9, whole columns (A:C), whole rows (2:5), any case. Undefined for text that
+ * isn't one, or reaches off the sheet.
+ */
+export function parseRange(text: string): Range | undefined {
+  const t = text.trim().replaceAll("$", "");
+  const rows = /^(\d{1,7}):(\d{1,7})$/.exec(t);
+  if (rows) {
+    const [a, b] = [Number(rows[1]) - 1, Number(rows[2]) - 1];
+    return a >= 0 && b >= 0 && a < MAX_ROWS && b < MAX_ROWS ? { r1: Math.min(a, b), c1: 0, r2: Math.max(a, b), c2: MAX_COLS - 1 } : undefined;
+  }
+  const cols = /^([A-Za-z]{1,3}):([A-Za-z]{1,3})$/.exec(t);
+  if (cols) {
+    const [a, b] = [colIndex(cols[1]!), colIndex(cols[2]!)];
+    return a < MAX_COLS && b < MAX_COLS ? { r1: 0, c1: Math.min(a, b), r2: MAX_ROWS - 1, c2: Math.max(a, b) } : undefined;
+  }
+  const [from, to = from, more] = t.split(":");
+  if (more !== undefined || from === undefined) return undefined;
+  const a = parseAddr(from);
+  const b = parseAddr(to);
+  return a && b ? span(a, b) : undefined;
+}
+
+/** How people write a range: B3, A1:C9, A:C, 2:5. */
+export function rangeText(g: Range): string {
+  if (g.r1 === 0 && g.r2 === MAX_ROWS - 1) return `${colName(g.c1)}:${colName(g.c2)}`;
+  if (g.c1 === 0 && g.c2 === MAX_COLS - 1) return `${g.r1 + 1}:${g.r2 + 1}`;
+  const a = addr(g.r1, g.c1);
+  return g.r1 === g.r2 && g.c1 === g.c2 ? a : `${a}:${addr(g.r2, g.c2)}`;
+}
+
+/** The smallest range that holds every one of these cells' addresses; undefined for none. */
+export function bounds(keys: Iterable<string>): Range | undefined {
+  let g: Range | undefined;
+  for (const key of keys) {
+    const p = parseAddr(key);
+    if (!p) continue;
+    g = g ? span({ r: Math.min(g.r1, p.r), c: Math.min(g.c1, p.c) }, { r: Math.max(g.r2, p.r), c: Math.max(g.c2, p.c) }) : span(p, p);
+  }
+  return g;
+}
+
+// --- Changes -----------------------------------------------------------------------------------------------------
+
+/** The cell a change leaves, or undefined when it leaves nothing (no input, no bold, no format). */
+export function merged(cell: Cell | undefined, change: Change): Cell | undefined {
+  const input = change.input ?? cell?.input ?? "";
+  const bold = change.bold ?? cell?.bold ?? false;
+  const format = change.format === undefined ? cell?.format : (change.format ?? undefined);
+  if (!input && !bold && !format) return undefined;
+  return { input, ...(bold && { bold: true as const }), ...(format && { format }) };
+}
+
+export const sameCell = (a: Cell | undefined | null, b: Cell | undefined | null) =>
+  (a?.input ?? "") === (b?.input ?? "") && !!a?.bold === !!b?.bold && (a?.format ?? null) === (b?.format ?? null);
+
+/** The change that makes a cell exactly `cell` (none: empty). */
+export const asChange = (cell: Cell | undefined | null): Change => ({ input: cell?.input ?? "", bold: !!cell?.bold, format: cell?.format ?? null });
+
+/**
+ * `raw` as changes, or every problem with it. A change is { input?, bold?, format? }; agents may write a cell as its
+ * input alone: a string, a number, true or false, or null for none. Checked against `cells`, the sheet it goes on, for
+ * the limit on all the inputs together.
+ */
+export function checkChanges(cells: Cells, raw: unknown): { changes: Changes; problems: string[] } {
+  const changes: Changes = {};
+  const problems: string[] = [];
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return { changes, problems: ['Send the cells as an object by address: { "A1": "Name", "B2": "=SUM(B3:B9)" }.'] };
+  }
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const p = parseAddr(key);
+    if (!p) {
+      problems.push(`${JSON.stringify(key)} isn't a cell on the sheet: write an address from A1 to ${addr(MAX_ROWS - 1, MAX_COLS - 1)}.`);
+      continue;
+    }
+    const at = addr(p.r, p.c);
+    let change: Change;
+    if (value === null) change = { input: "" };
+    else if (typeof value === "string") change = { input: value };
+    else if (typeof value === "number") {
+      if (!Number.isFinite(value)) {
+        problems.push(`${at}: ${value} isn't a number a cell holds.`);
+        continue;
+      }
+      change = { input: String(value) };
+    } else if (typeof value === "boolean") change = { input: value ? "TRUE" : "FALSE" };
+    else if (typeof value === "object" && !Array.isArray(value)) {
+      const v = value as Record<string, unknown>;
+      change = {};
+      const extra = Object.keys(v).filter((k) => k !== "input" && k !== "bold" && k !== "format");
+      if (extra.length) problems.push(`${at}: a cell has input, bold and format, not ${extra.map((k) => JSON.stringify(k)).join(", ")}.`);
+      if (v.input !== undefined) {
+        if (typeof v.input === "string") change.input = v.input;
+        else if (v.input === null) change.input = "";
+        else if (typeof v.input === "number" && Number.isFinite(v.input)) change.input = String(v.input);
+        else problems.push(`${at}: input is text, such as "12" or "=A1*2".`);
+      }
+      if (v.bold !== undefined) {
+        if (typeof v.bold === "boolean") change.bold = v.bold;
+        else problems.push(`${at}: bold is true or false.`);
+      }
+      if (v.format !== undefined) {
+        if (v.format === null || FORMATS.includes(v.format as Format)) change.format = v.format as Format | null;
+        else problems.push(`${at}: format is ${FORMATS.map((f) => `"${f}"`).join(", ")} or null, not ${JSON.stringify(v.format)}.`);
+      }
+    } else {
+      problems.push(`${at}: write a cell as its input (text, a number, true or false) or as { input, bold, format }.`);
+      continue;
+    }
+    if (change.input !== undefined && change.input.length > MAX_INPUT) problems.push(`${at}: a cell holds at most ${MAX_INPUT} characters; this is ${change.input.length}.`);
+    changes[at] = { ...changes[at], ...change };
+  }
+  let total = 0;
+  for (const [key, cell] of Object.entries(cells)) total += (changes[key]?.input ?? cell.input).length;
+  for (const [key, change] of Object.entries(changes)) if (!cells[key]) total += change.input?.length ?? 0;
+  if (total > MAX_CHARS) problems.push(`A sheet holds at most ${MAX_CHARS} characters in all its cells; this would make it ${total}. Clear some cells first.`);
+  return { changes, problems };
+}
+
+/**
+ * Makes `changes` on `cells` (in place: the LiveWorker's state, or the page's draft of it) and answers the cells
+ * that changed, as they are now (null: emptied).
+ */
+export function applyChanges(cells: Cells, changes: Changes): Record<string, Cell | null> {
+  const changed: Record<string, Cell | null> = {};
+  for (const [key, change] of Object.entries(changes)) {
+    const was = cells[key];
+    const next = merged(was, change);
+    if (sameCell(was, next)) continue;
+    if (next) cells[key] = next;
+    else delete cells[key];
+    changed[key] = next ?? null;
+  }
+  return changed;
+}
+
+/** The changes that empty every cell in `g`: input, bold and format. */
+export function clearing(cells: Cells, g: Range): Changes {
+  const changes: Changes = {};
+  for (const key of Object.keys(cells)) {
+    const p = parseAddr(key);
+    if (p && inRange(g, p.r, p.c)) changes[key] = asChange(null);
+  }
+  return changes;
+}
+
+// --- Values ------------------------------------------------------------------------------------------------------
+
+export type ErrorCode = "#REF!" | "#DIV/0!" | "#NAME?" | "#VALUE!" | "#NUM!" | "#N/A" | "#ERROR!";
+const ERROR_CODES: readonly string[] = ["#REF!", "#DIV/0!", "#NAME?", "#VALUE!", "#NUM!", "#N/A", "#ERROR!"];
+
+/** A cell's error: its code, as the cell shows it, and why. */
+export class SheetError {
+  readonly code: ErrorCode;
+  readonly message: string;
+
+  constructor(code: ErrorCode, message: string) {
+    this.code = code;
+    this.message = message;
+  }
+}
+
+/** What a cell holds once computed: a number, text, TRUE or FALSE, nothing (null) or an error. */
+export type Value = number | string | boolean | null | SheetError;
+
+/** A number as people type it: 12, -1.5, 1,234.5, 1e3, 12%, $5. Undefined for text that isn't one. */
+export function parseNumber(text: string): number | undefined {
+  const m = /^([+-]?)(\$?)(\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)([eE][+-]?\d+)?(%?)$/.exec(text.trim());
+  if (!m) return undefined;
+  let n = Number(m[3]!.replaceAll(",", "") + (m[4] ?? ""));
+  if (m[5]) n /= 100;
+  if (m[1] === "-") n = -n;
+  return Number.isFinite(n) ? n : undefined;
+}
+
+/** What a cell that isn't a formula holds: its input read as a number, TRUE or FALSE, or text. */
+export function literal(input: string): Value {
+  if (input === "") return null;
+  if (input.startsWith("'")) return input.slice(1);
+  const n = parseNumber(input);
+  if (n !== undefined) return n;
+  const word = input.trim().toUpperCase();
+  return word === "TRUE" ? true : word === "FALSE" ? false : input;
+}
+
+export const isFormula = (input: string) => input.length > 1 && input.startsWith("=");
+
+/** A number as a formula's result shows with no format: at most 10 significant digits, no trailing zeros. */
+export function general(n: number): string {
+  if (Number.isInteger(n) && Math.abs(n) < 1e15) return String(n);
+  return String(Number(n.toPrecision(10)));
+}
+
+function grouped(n: number, digits: number): string {
+  const [whole, part] = Math.abs(n).toFixed(digits).split(".");
+  const text = `${whole!.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${part ? `.${part}` : ""}`;
+  return n < 0 && /[1-9]/.test(text) ? `-${text}` : text;
+}
+
+/** A number in a format: 1,234.50 (number), 12.50% (percent), $1,234.50 (currency). */
+export function formatNumber(n: number, format: Format): string {
+  if (format === "percent") return `${grouped(n * 100, 2)}%`;
+  if (format === "currency") {
+    const text = grouped(n, 2);
+    return text.startsWith("-") ? `-$${text.slice(1)}` : `$${text}`;
+  }
+  return grouped(n, 2);
+}
+
+/** A value as text, as & and CONCAT join it. */
+export function textOf(v: Exclude<Value, SheetError>): string {
+  return v === null ? "" : typeof v === "number" ? general(v) : typeof v === "boolean" ? (v ? "TRUE" : "FALSE") : v;
+}
+
+/** What a cell shows: its value in its format; a cell that isn't a formula shows its number as it was typed. */
+export function display(cell: Cell | undefined, value: Value): string {
+  if (value instanceof SheetError) return value.code;
+  if (typeof value === "number") {
+    if (cell?.format) return formatNumber(value, cell.format);
+    return cell && !isFormula(cell.input) ? cell.input.trim() : general(value);
+  }
+  return textOf(value);
+}
+
+// --- Formulas: reading -------------------------------------------------------------------------------------------
+
+/** One end of a reference as written: its row or column may be left out (A:A, A2:A), and either may be fixed with $. */
+type End = { r?: number; c: number; ar: boolean; ac: boolean };
+
+type Token =
+  | { t: "num"; v: number; s: number; e: number }
+  | { t: "str"; v: string; s: number; e: number }
+  | { t: "err"; v: ErrorCode; s: number; e: number }
+  | { t: "ref"; a: End; b?: End; s: number; e: number }
+  | { t: "name"; v: string; s: number; e: number }
+  | { t: "op"; v: string; s: number; e: number };
+
+class ReadError extends Error {}
+
+const CELL_REF = /^(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})/;
+const COL_REF = /^(\$?)([A-Za-z]{1,3})(?![A-Za-z0-9_(.$])/;
+const OPS = ["<=", ">=", "<>", "+", "-", "*", "/", "^", "&", "=", "<", ">", "%", "(", ")", ","];
+
+function end(m: RegExpExecArray, withRow: boolean): End {
+  return { c: colIndex(m[2]!), ac: m[1] === "$", ...(withRow ? { r: Number(m[4]) - 1, ar: m[3] === "$" } : { ar: false }) };
+}
+
+/** A formula's tokens, from after its =. Each knows where it is in the text (s to e), for shift() to rewrite it. */
+function tokenize(src: string): Token[] {
+  const out: Token[] = [];
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i]!;
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    const rest = src.slice(i);
+    const num = /^(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?/.exec(rest);
+    if (num) {
+      out.push({ t: "num", v: Number(num[0]), s: i, e: i + num[0].length });
+      i += num[0].length;
+      continue;
+    }
+    if (ch === '"') {
+      let j = i + 1;
+      let v = "";
+      for (;;) {
+        if (j >= src.length) throw new ReadError("A text in quotes isn't closed: add its closing \".");
+        if (src[j] === '"') {
+          if (src[j + 1] === '"') {
+            v += '"';
+            j += 2;
+            continue;
+          }
+          break;
+        }
+        v += src[j++];
+      }
+      out.push({ t: "str", v, s: i, e: j + 1 });
+      i = j + 1;
+      continue;
+    }
+    if (ch === "#") {
+      const code = ERROR_CODES.find((c) => rest.toUpperCase().startsWith(c));
+      if (!code) throw new ReadError(`${rest.slice(0, 8)} isn't an error code.`);
+      out.push({ t: "err", v: code as ErrorCode, s: i, e: i + code.length });
+      i += code.length;
+      continue;
+    }
+    if (/[A-Za-z$_]/.test(ch)) {
+      // A reference: B3, $B$3, B3:C9, A:C, A2:A. A name followed by ( is a function, even LOG10 (a cell, as letters
+      // and digits).
+      const cell = CELL_REF.exec(rest);
+      const col = cell ? undefined : COL_REF.exec(rest);
+      const first = cell ?? col;
+      if (first) {
+        const after = rest.slice(first[0].length);
+        const colon = /^\s*:\s*/.exec(after);
+        if (colon) {
+          const tail = after.slice(colon[0].length);
+          const cell2 = CELL_REF.exec(tail);
+          const col2 = cell2 ? undefined : COL_REF.exec(tail);
+          const second = cell2 ?? col2;
+          // A:A2 isn't a range: a whole column runs to a whole column; a cell, to a cell or a whole column (A2:A).
+          if (second && !/^[A-Za-z0-9_(.]/.test(tail.slice(second[0].length)) && !(col && cell2)) {
+            const length = first[0].length + colon[0].length + second[0].length;
+            out.push({ t: "ref", a: end(first, !!cell), b: end(second, !!cell2), s: i, e: i + length });
+            i += length;
+            continue;
+          }
+        }
+        if (cell && !/^[A-Za-z0-9_(.]/.test(after)) {
+          out.push({ t: "ref", a: end(cell, true), s: i, e: i + cell[0].length });
+          i += cell[0].length;
+          continue;
+        }
+      }
+      const name = /^[A-Za-z_][A-Za-z0-9_.]*/.exec(rest);
+      if (name) {
+        out.push({ t: "name", v: name[0], s: i, e: i + name[0].length });
+        i += name[0].length;
+        continue;
+      }
+    }
+    const op = OPS.find((o) => rest.startsWith(o));
+    if (!op) throw new ReadError(`${ch} can't go in a formula there.`);
+    out.push({ t: "op", v: op, s: i, e: i + op.length });
+    i += op.length;
+  }
+  return out;
+}
+
+type Node =
+  | { k: "num"; v: number }
+  | { k: "str"; v: string }
+  | { k: "bool"; v: boolean }
+  | { k: "err"; v: SheetError }
+  | { k: "name"; v: string }
+  | { k: "ref"; r: number; c: number }
+  | { k: "range"; g: Range }
+  | { k: "neg"; x: Node }
+  | { k: "pct"; x: Node }
+  | { k: "bin"; op: string; a: Node; b: Node }
+  | { k: "call"; name: string; args: Node[] };
+
+/** How tightly each operator binds (Excel's order): comparisons, &, + -, * /, ^; then a leading - and a trailing %. */
+const BINARY: Record<string, number> = { "=": 1, "<>": 1, "<": 1, ">": 1, "<=": 1, ">=": 1, "&": 2, "+": 3, "-": 3, "*": 4, "/": 4, "^": 5 };
+const PREFIX = 6;
+const POSTFIX = 7;
+
+function refNode(t: Extract<Token, { t: "ref" }>): Node {
+  if (!t.b) return { k: "ref", r: t.a.r!, c: t.a.c };
+  const r1 = t.a.r ?? 0;
+  const r2 = t.b.r ?? MAX_ROWS - 1;
+  return { k: "range", g: { r1: Math.min(r1, r2), c1: Math.min(t.a.c, t.b.c), r2: Math.max(r1, r2), c2: Math.max(t.a.c, t.b.c) } };
+}
+
+function parse(src: string): Node {
+  const toks = tokenize(src);
+  let i = 0;
+  const peek = () => toks[i];
+  const isOp = (v: string) => toks[i]?.t === "op" && (toks[i] as { v: string }).v === v;
+  const where = () => (toks[i] ? `at “${src.slice(toks[i]!.s, toks[i]!.e)}”` : "at its end");
+
+  function expr(min: number): Node {
+    let left = prefix();
+    for (;;) {
+      const t = peek();
+      if (t?.t !== "op") break;
+      if (t.v === "%") {
+        if (POSTFIX < min) break;
+        i++;
+        left = { k: "pct", x: left };
+        continue;
+      }
+      const bp = BINARY[t.v];
+      if (bp === undefined || bp < min) break;
+      i++;
+      left = { k: "bin", op: t.v, a: left, b: expr(bp + 1) };
+    }
+    return left;
+  }
+
+  function prefix(): Node {
+    const t = toks[i++];
+    if (!t) throw new ReadError("The formula ends too soon.");
+    switch (t.t) {
+      case "num":
+        return { k: "num", v: t.v };
+      case "str":
+        return { k: "str", v: t.v };
+      case "err":
+        return { k: "err", v: new SheetError(t.v, t.v === "#REF!" ? "A reference here was to a cell that's no longer on the sheet." : `The formula holds ${t.v}.`) };
+      case "ref":
+        return refNode(t);
+      case "name": {
+        if (isOp("(")) {
+          i++;
+          const args: Node[] = [];
+          if (isOp(")")) i++;
+          else {
+            for (;;) {
+              args.push(expr(0));
+              if (isOp(",")) {
+                i++;
+                continue;
+              }
+              if (isOp(")")) {
+                i++;
+                break;
+              }
+              throw new ReadError(`${t.v.toUpperCase()}( needs a , or ) ${where()}.`);
+            }
+          }
+          return { k: "call", name: t.v.toUpperCase(), args };
+        }
+        const word = t.v.toUpperCase();
+        return word === "TRUE" ? { k: "bool", v: true } : word === "FALSE" ? { k: "bool", v: false } : { k: "name", v: t.v };
+      }
+      case "op":
+        if (t.v === "-") return { k: "neg", x: expr(PREFIX) };
+        if (t.v === "+") return expr(PREFIX);
+        if (t.v === "(") {
+          const inner = expr(0);
+          if (!isOp(")")) throw new ReadError(`A ( isn't closed: add a ) ${where()}.`);
+          i++;
+          return inner;
+        }
+    }
+    i--;
+    throw new ReadError(`Something is missing ${where()}.`);
+  }
+
+  if (!toks.length) throw new ReadError("The formula is empty.");
+  const node = expr(0);
+  if (i < toks.length) throw new ReadError(`Something is out of place ${where()}.`);
+  return node;
+}
+
+/** Formulas as read, by their text: the same text reads the same wherever it is (its references are where it says). */
+const parsed = new Map<string, Node | ReadError>();
+
+function read(input: string): Node | ReadError {
+  let node = parsed.get(input);
+  if (!node) {
+    try {
+      node = parse(input.slice(1));
+    } catch (e) {
+      if (!(e instanceof ReadError)) throw e;
+      node = e;
+    }
+    if (parsed.size >= 10_000) parsed.clear();
+    parsed.set(input, node);
+  }
+  return node;
+}
+
+/**
+ * The formula `input` moved by `dr` rows and `dc` columns, as a copy pastes it or a sort moves it: each reference
+ * moves with it, except a part fixed with $. One moved off the sheet becomes #REF!. Anything else comes back as it is.
+ */
+export function shift(input: string, dr: number, dc: number): string {
+  if (!isFormula(input) || (!dr && !dc)) return input;
+  let toks: Token[];
+  try {
+    toks = tokenize(input.slice(1));
+  } catch {
+    return input;
+  }
+  const src = input.slice(1);
+  let out = "";
+  let at = 0;
+  const move = (e: End): string | undefined => {
+    const c = e.ac ? e.c : e.c + dc;
+    const r = e.r === undefined ? undefined : e.ar ? e.r : e.r + dr;
+    if (c < 0 || c >= MAX_COLS || (r !== undefined && (r < 0 || r >= MAX_ROWS))) return undefined;
+    return `${e.ac ? "$" : ""}${colName(c)}${r === undefined ? "" : `${e.ar ? "$" : ""}${r + 1}`}`;
+  };
+  for (const t of toks) {
+    if (t.t !== "ref") continue;
+    const a = move(t.a);
+    const b = t.b && move(t.b);
+    out += src.slice(at, t.s) + (a === undefined || (t.b && b === undefined) ? "#REF!" : t.b ? `${a}:${b}` : a);
+    at = t.e;
+  }
+  return `=${out}${src.slice(at)}`;
+}
+
+// --- Formulas: computing -----------------------------------------------------------------------------------------
+
+/** Where the sheet's cells are, row by row: the rows in order, and each row's columns in order. */
+class Rows {
+  readonly rows: number[];
+  readonly cols = new Map<number, number[]>();
+
+  constructor(keys: Iterable<string>) {
+    for (const key of keys) {
+      const p = parseAddr(key);
+      if (!p) continue;
+      const row = this.cols.get(p.r);
+      if (row) row.push(p.c);
+      else this.cols.set(p.r, [p.c]);
+    }
+    this.rows = [...this.cols.keys()].sort((a, b) => a - b);
+    for (const row of this.cols.values()) row.sort((a, b) => a - b);
+  }
+
+  /** The cells there are in `g`, row by row: a whole column costs only the cells it has. */
+  *in(g: Range): Generator<[number, number]> {
+    let lo = 0;
+    let hi = this.rows.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.rows[mid]! < g.r1) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i = lo; i < this.rows.length && this.rows[i]! <= g.r2; i++) {
+      const r = this.rows[i]!;
+      for (const c of this.cols.get(r)!) if (c >= g.c1 && c <= g.c2) yield [r, c];
+    }
+  }
+}
+
+const offSheet = (r: number, c: number) => new SheetError("#REF!", `${colName(c)}${r + 1} is off the sheet: it has rows 1 to ${MAX_ROWS} and columns A to ${colName(MAX_COLS - 1)}.`);
+
+/** Text read as a number for arithmetic (Excel's rule: "3" is 3), or #VALUE!. */
+function toNumber(v: Value): number | SheetError {
+  if (v instanceof SheetError || typeof v === "number") return v;
+  if (v === null) return 0;
+  if (typeof v === "boolean") return v ? 1 : 0;
+  if (v.trim() === "") return 0;
+  return parseNumber(v) ?? new SheetError("#VALUE!", `“${v.length > 20 ? `${v.slice(0, 20)}…` : v}” is text, where a number goes.`);
+}
+
+function toBool(v: Value): boolean | SheetError {
+  if (v instanceof SheetError || typeof v === "boolean") return v;
+  if (v === null) return false;
+  if (typeof v === "number") return v !== 0;
+  const word = v.trim().toUpperCase();
+  if (word === "TRUE") return true;
+  if (word === "FALSE") return false;
+  return new SheetError("#VALUE!", `“${v}” is text, where TRUE or FALSE goes.`);
+}
+
+/** Comparison as spreadsheets do it: numbers before text before TRUE and FALSE; text case aside; nothing as 0 or "". */
+function compare(a: Exclude<Value, SheetError>, b: Exclude<Value, SheetError>): number {
+  const blank = (other: Exclude<Value, SheetError>) => (typeof other === "string" ? "" : typeof other === "boolean" ? false : 0);
+  const x = a === null ? blank(b) : a;
+  const y = b === null ? blank(a) : b;
+  const rank = (v: number | string | boolean) => (typeof v === "number" ? 0 : typeof v === "string" ? 1 : 2);
+  if (rank(x) !== rank(y)) return rank(x) - rank(y);
+  if (typeof x === "string") {
+    const [p, q] = [x.toLowerCase(), (y as string).toLowerCase()];
+    return p < q ? -1 : p > q ? 1 : 0;
+  }
+  return Number(x) - Number(y);
+}
+
+/** Rounds half away from zero, by decimal digits as written (1.005 to 2 places is 1.01). */
+function round(n: number, digits: number): number {
+  if (!Number.isFinite(n) || Math.abs(n) >= 1e15) return n;
+  const d = Math.trunc(digits);
+  const abs = Math.abs(n);
+  // Shifting the decimal point in the text, not by multiplying, keeps 1.005 from reading as 1.00499….
+  const shifted = String(abs).includes("e") ? Math.round(abs * 10 ** d) : Math.round(Number(`${abs}e${d}`));
+  const back = String(shifted).includes("e") ? shifted / 10 ** d : Number(`${shifted}e${-d}`);
+  return Math.sign(n) * back || 0;
+}
+
+const ARITY: Record<string, [number, number]> = {
+  SUM: [1, 255],
+  AVERAGE: [1, 255],
+  MIN: [1, 255],
+  MAX: [1, 255],
+  COUNT: [1, 255],
+  IF: [2, 3],
+  ROUND: [1, 2],
+  CONCAT: [1, 255],
+  CONCATENATE: [1, 255],
+};
+
+/** A sheet's computed values: every cell's, by address (nothing for an empty one). */
+export type Values = (key: string) => Value;
+
+/**
+ * Computes every formula on the sheet, each once, each after the ones it reads (an order found first, so a long
+ * chain of formulas needs no deep recursion). Formulas that read each other in a circle are #REF!, and so is
+ * whatever reads them.
+ */
+export function evaluate(cells: Cells): Values {
+  const formulas = Object.keys(cells).filter((k) => isFormula(cells[k]!.input));
+  const all = new Rows(Object.keys(cells));
+  const withFormulas = new Rows(formulas);
+  const values = new Map<string, Value>();
+  const literals = new Map<string, Value>();
+
+  const valueAt = (r: number, c: number): Value => {
+    if (r < 0 || r >= MAX_ROWS || c < 0 || c >= MAX_COLS) return offSheet(r, c);
+    const key = addr(r, c);
+    const cell = cells[key];
+    if (!cell) return null;
+    if (isFormula(cell.input)) return values.get(key) ?? null;
+    let v = literals.get(key);
+    if (v === undefined) literals.set(key, (v = literal(cell.input)));
+    return v;
+  };
+
+  /** The formulas `key`'s formula reads, for the order. */
+  const reads = (key: string): string[] => {
+    const node = read(cells[key]!.input);
+    if (node instanceof ReadError) return [];
+    const out = new Set<string>();
+    const walk = (n: Node) => {
+      switch (n.k) {
+        case "ref": {
+          const k = n.r < MAX_ROWS && n.c < MAX_COLS && n.r >= 0 ? addr(n.r, n.c) : undefined;
+          if (k && cells[k] && isFormula(cells[k].input)) out.add(k);
+          return;
+        }
+        case "range":
+          for (const [r, c] of withFormulas.in(n.g)) out.add(addr(r, c));
+          return;
+        case "neg":
+        case "pct":
+          return walk(n.x);
+        case "bin":
+          walk(n.a);
+          return walk(n.b);
+        case "call":
+          return n.args.forEach(walk);
+      }
+    };
+    walk(node);
+    return [...out];
+  };
+
+  for (const group of circles(formulas, reads)) {
+    if (group.length > 1 || reads(group[0]!).includes(group[0]!)) {
+      const names = group.length > 1 ? `${group.slice(0, 4).join(", ")}${group.length > 4 ? "…" : ""} read each other` : `${group[0]} reads itself`;
+      for (const key of group) values.set(key, new SheetError("#REF!", `Circular reference: ${names}.`));
+      continue;
+    }
+    const key = group[0]!;
+    const node = read(cells[key]!.input);
+    const v = node instanceof ReadError ? new SheetError("#ERROR!", node.message) : scalar(node, valueAt, all);
+    values.set(key, v === null ? 0 : v);
+  }
+  return (key: string) => {
+    const p = parseAddr(key);
+    return p ? valueAt(p.r, p.c) : null;
+  };
+}
+
+/**
+ * The formulas in groups that read each other (Tarjan's strongly connected components, without recursion), each
+ * group after every group it reads.
+ */
+function circles(keys: string[], reads: (key: string) => string[]): string[][] {
+  const index = new Map<string, number>();
+  const low = new Map<string, number>();
+  const stack: string[] = [];
+  const onStack = new Set<string>();
+  const out: string[][] = [];
+  let next = 0;
+  const visit = (v: string) => {
+    index.set(v, next);
+    low.set(v, next++);
+    stack.push(v);
+    onStack.add(v);
+  };
+  for (const start of keys) {
+    if (index.has(start)) continue;
+    visit(start);
+    const work: { v: string; deps: string[]; i: number }[] = [{ v: start, deps: reads(start), i: 0 }];
+    while (work.length) {
+      const top = work[work.length - 1]!;
+      if (top.i < top.deps.length) {
+        const w = top.deps[top.i++]!;
+        if (!index.has(w)) {
+          visit(w);
+          work.push({ v: w, deps: reads(w), i: 0 });
+        } else if (onStack.has(w)) low.set(top.v, Math.min(low.get(top.v)!, index.get(w)!));
+        continue;
+      }
+      work.pop();
+      const parent = work[work.length - 1];
+      if (parent) low.set(parent.v, Math.min(low.get(parent.v)!, low.get(top.v)!));
+      if (low.get(top.v) === index.get(top.v)) {
+        const group: string[] = [];
+        let w: string;
+        do {
+          w = stack.pop()!;
+          onStack.delete(w);
+          group.push(w);
+        } while (w !== top.v);
+        out.push(group.reverse());
+      }
+    }
+  }
+  return out;
+}
+
+/** One value from a node: a range of one cell is that cell; a bigger one has no single value. */
+function scalar(n: Node, at: (r: number, c: number) => Value, rows: Rows): Value {
+  switch (n.k) {
+    case "num":
+    case "str":
+    case "bool":
+      return n.v;
+    case "err":
+      return n.v;
+    case "name":
+      return new SheetError("#NAME?", `${n.v} isn't a function or a name a formula knows. Put text in quotes: "${n.v}".`);
+    case "ref":
+      return at(n.r, n.c);
+    case "range":
+      if (n.g.r2 >= MAX_ROWS || n.g.c2 >= MAX_COLS || n.g.r1 < 0) return offSheet(Math.max(n.g.r1, n.g.r2), Math.max(n.g.c1, n.g.c2));
+      if (n.g.r1 === n.g.r2 && n.g.c1 === n.g.c2) return at(n.g.r1, n.g.c1);
+      return new SheetError("#VALUE!", `${rangeText(n.g)} is a range, where one value goes. Add it up with SUM(${rangeText(n.g)}), say.`);
+    case "neg": {
+      const v = toNumber(scalar(n.x, at, rows));
+      return v instanceof SheetError ? v : -v;
+    }
+    case "pct": {
+      const v = toNumber(scalar(n.x, at, rows));
+      return v instanceof SheetError ? v : v / 100;
+    }
+    case "bin":
+      return binary(n.op, scalar(n.a, at, rows), scalar(n.b, at, rows));
+    case "call":
+      return call(n.name, n.args, at, rows);
+  }
+}
+
+function binary(op: string, a: Value, b: Value): Value {
+  if (a instanceof SheetError) return a;
+  if (b instanceof SheetError) return b;
+  if (op === "&") return textOf(a) + textOf(b);
+  if (BINARY[op] === 1) {
+    const d = compare(a, b);
+    return op === "=" ? d === 0 : op === "<>" ? d !== 0 : op === "<" ? d < 0 : op === ">" ? d > 0 : op === "<=" ? d <= 0 : d >= 0;
+  }
+  const x = toNumber(a);
+  if (x instanceof SheetError) return x;
+  const y = toNumber(b);
+  if (y instanceof SheetError) return y;
+  if (op === "/" && y === 0) return new SheetError("#DIV/0!", "Division by zero.");
+  const v = op === "+" ? x + y : op === "-" ? x - y : op === "*" ? x * y : op === "/" ? x / y : x ** y;
+  if (op === "^" && x === 0 && y < 0) return new SheetError("#DIV/0!", "0 to a negative power divides by zero.");
+  return Number.isFinite(v) ? v : new SheetError("#NUM!", "The result is too big, or not a number.");
+}
+
+/**
+ * The values of an aggregate's arguments: a reference's (a cell, a range) as they are, row by row, its empty cells
+ * left out; any other argument's, as computed.
+ */
+function* argValues(args: Node[], at: (r: number, c: number) => Value, rows: Rows): Generator<{ v: Value; ref: boolean }> {
+  for (const n of args) {
+    if (n.k === "range") {
+      if (n.g.r1 < 0 || n.g.r2 >= MAX_ROWS || n.g.c2 >= MAX_COLS) yield { v: offSheet(n.g.r1 < 0 ? n.g.r1 : n.g.r2, n.g.c2), ref: true };
+      else for (const [r, c] of rows.in(n.g)) yield { v: at(r, c), ref: true };
+    } else if (n.k === "ref") yield { v: at(n.r, n.c), ref: true };
+    else yield { v: scalar(n, at, rows), ref: false };
+  }
+}
+
+/**
+ * The numbers an aggregate (SUM, AVERAGE, MIN, MAX) takes: from a reference, only its numbers (its text and TRUE or
+ * FALSE are left out); any other argument read as a number. The first error is the answer.
+ */
+function numbers(args: Node[], at: (r: number, c: number) => Value, rows: Rows): number[] | SheetError {
+  const out: number[] = [];
+  for (const { v, ref } of argValues(args, at, rows)) {
+    if (v instanceof SheetError) return v;
+    if (ref) {
+      if (typeof v === "number") out.push(v);
+      continue;
+    }
+    const n = toNumber(v);
+    if (n instanceof SheetError) return n;
+    out.push(n);
+  }
+  return out;
+}
+
+function call(name: string, args: Node[], at: (r: number, c: number) => Value, rows: Rows): Value {
+  const arity = ARITY[name];
+  if (!arity) return new SheetError("#NAME?", `There's no function ${name}. Sheets has ${Object.keys(ARITY).filter((f) => f !== "CONCATENATE").join(", ")}.`);
+  if (args.length < arity[0] || args.length > arity[1]) {
+    const want = arity[0] === arity[1] ? `${arity[0]}` : arity[1] === 255 ? `at least ${arity[0]}` : `${arity[0]} or ${arity[1]}`;
+    return new SheetError("#N/A", `${name} takes ${want} argument${want === "1" ? "" : "s"}, not ${args.length}.`);
+  }
+  switch (name) {
+    case "SUM":
+    case "AVERAGE":
+    case "MIN":
+    case "MAX": {
+      const ns = numbers(args, at, rows);
+      if (ns instanceof SheetError) return ns;
+      if (name === "SUM") return ns.reduce((s, n) => s + n, 0);
+      if (name === "AVERAGE") return ns.length ? ns.reduce((s, n) => s + n, 0) / ns.length : new SheetError("#DIV/0!", "AVERAGE has no numbers to average.");
+      if (!ns.length) return 0;
+      return name === "MIN" ? Math.min(...ns) : Math.max(...ns);
+    }
+    case "COUNT": {
+      let count = 0;
+      for (const { v, ref } of argValues(args, at, rows)) {
+        if (typeof v === "number" || (!ref && typeof v === "boolean") || (!ref && typeof v === "string" && parseNumber(v) !== undefined)) count++;
+      }
+      return count;
+    }
+    case "IF": {
+      const test = toBool(scalar(args[0]!, at, rows));
+      if (test instanceof SheetError) return test;
+      const branch = test ? args[1] : args[2];
+      return branch ? scalar(branch, at, rows) : false;
+    }
+    case "ROUND": {
+      const n = toNumber(scalar(args[0]!, at, rows));
+      if (n instanceof SheetError) return n;
+      const d = args[1] ? toNumber(scalar(args[1], at, rows)) : 0;
+      if (d instanceof SheetError) return d;
+      return round(n, d);
+    }
+    default: {
+      let text = "";
+      for (const { v } of argValues(args, at, rows)) {
+        if (v instanceof SheetError) return v;
+        text += textOf(v);
+      }
+      return text;
+    }
+  }
+}
+
+// --- Sorting -----------------------------------------------------------------------------------------------------
+
+/**
+ * The changes that sort the rows of `g` by column `col` (its computed values): numbers, then text (case aside), then
+ * TRUE and FALSE, then errors, smallest first or, `descending`, largest first; empty cells last either way. Rows that
+ * tie keep their order. A formula moves with its row, its references moved as a paste moves them.
+ */
+export function sorting(cells: Cells, g: Range, col: number, descending = false): Changes {
+  const values = evaluate(cells);
+  const rank = (v: Value) => (v === null || v === "" ? 4 : v instanceof SheetError ? 3 : typeof v === "boolean" ? 2 : typeof v === "string" ? 1 : 0);
+  const rows = Array.from({ length: g.r2 - g.r1 + 1 }, (_, i) => g.r1 + i);
+  const key = new Map(rows.map((r) => [r, values(addr(r, col))]));
+  const order = [...rows].sort((a, b) => {
+    const [x, y] = [key.get(a)!, key.get(b)!];
+    const [rx, ry] = [rank(x), rank(y)];
+    if (rx === 4 || ry === 4) return rx - ry;
+    const d = rx !== ry ? rx - ry : rx === 3 ? 0 : compare(x as Exclude<Value, SheetError>, y as Exclude<Value, SheetError>);
+    return descending ? -d : d;
+  });
+  const changes: Changes = {};
+  order.forEach((from, i) => {
+    const to = g.r1 + i;
+    if (from === to) return;
+    for (let c = g.c1; c <= g.c2; c++) {
+      const cell = cells[addr(from, c)];
+      const moved = cell && { ...cell, input: shift(cell.input, to - from, 0) };
+      if (!sameCell(cells[addr(to, c)], moved)) changes[addr(to, c)] = asChange(moved);
+    }
+  });
+  return changes;
+}
+
+/** The rows and columns that hold something: from A1 to the last of each. Undefined for an empty sheet. */
+export function used(cells: Cells): Range | undefined {
+  const g = bounds(Object.keys(cells));
+  return g && { r1: 0, c1: 0, r2: g.r2, c2: g.c2 };
+}

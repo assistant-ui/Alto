@@ -1,0 +1,29 @@
+{
+  "name": "Sheets",
+  "short_name": "Sheets",
+  "description": "Spreadsheets, one per file. Live for everyone on it and for their agents.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ],
+  "appos": {
+    "apis": [
+      "files"
+    ],
+    "did": "did:web:appos.assistant-ui.workers.dev:apps:sheets",
+    "extension": "sheets",
+    "update": "https://appos.assistant-ui.workers.dev/apps/sheets/updates.json",
+    "home": true,
+    "actors": {
+      "Sheets": {
+        "main": "backend.js"
+      }
+    },
+    "mcp": true
+  }
+}
