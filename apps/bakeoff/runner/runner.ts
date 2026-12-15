@@ -430,6 +430,8 @@ const LIMITED = ["timeout", "-s", "KILL", String(SCRIPT_MS / 1000), "setpriv", "
 const SCRIPT_GRACE_MS = 30_000;
 /** How much of a helper's stderr is kept, from its end, for a failure to say. */
 const HELPER_ERRORS = 4096;
+/** How long a helper's pipes stay open past its exit, for the last of what it printed. */
+const HELPER_DRAIN_MS = 1_000;
 
 /**
  * Runs one of the runner's helpers (a script on a run's folder) without holding up the process: its stdout, given
@@ -455,8 +457,10 @@ export function helper(command: string, args: string[], input: string, options: 
     child.stderr.on("data", (chunk: Buffer) => (errors = Buffer.concat([errors, chunk]).subarray(-HELPER_ERRORS)));
     child.stdin.on("error", () => {}); // It exited before reading it all: its exit says why.
     child.on("error", (error) => (clearTimeout(timer), reject(error)));
+    // A process it left running (a git filter's) keeps its pipes open, and "close" waits for them: they're cut a
+    // moment after it exits.
+    child.on("exit", () => (clearTimeout(timer), setTimeout(() => (child.stdout.destroy(), child.stderr.destroy()), HELPER_DRAIN_MS)));
     child.on("close", (code, signal) => {
-      clearTimeout(timer);
       if (code === 0 && !failed) return resolve(Buffer.concat(out).toString("utf8"));
       reject(new Error(failed ?? (errors.toString("utf8").trim().split("\n").slice(-3).join(" ") || `It exited with ${code ?? signal}.`)));
     });

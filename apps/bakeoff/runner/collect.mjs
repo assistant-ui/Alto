@@ -48,8 +48,10 @@ writeFileSync(excludes, `${IGNORED.join("\n")}\n`);
 const { final, start, ...limits } = JSON.parse(process.argv[1]);
 const input = JSON.parse(readFileSync(0, "utf8") || "{}");
 const known = new Map(Object.entries(input.tree ?? {}));
+// git's stderr is collect's own: a process a filter leaves running holds the runner's pipe, which the runner cuts once
+// collect exits, not a pipe of collect's that it would wait on.
 const git = (args, options = {}) =>
-  execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", `core.excludesFile=${excludes}`, ...args], { maxBuffer: 1 << 30, ...options });
+  execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", `core.excludesFile=${excludes}`, ...args], { maxBuffer: 1 << 30, stdio: ["pipe", "pipe", "inherit"], ...options });
 
 /** How many bytes of blobs one `git cat-file --batch` reads at most (one larger blob is read alone). */
 const BATCH = 32 << 20;

@@ -69,7 +69,7 @@ a sign-in of its own:
 
 ```sh
 for n in 1 2; do
-  docker run -d --name bakeoff-cloud-$n --restart unless-stopped --cap-add NET_ADMIN --cap-add SYS_RESOURCE --oom-score-adj -1000 --memory 2g --pids-limit 2500 --shm-size 64m --tmpfs /tmp:size=512m --tmpfs /var/tmp:size=512m --sysctl net.ipv6.conf.all.disable_ipv6=1 --sysctl kernel.shm_rmid_forced=1 --log-opt max-size=50m --log-opt max-file=3 -e BAKEOFF_RUNNER_NAME=appos-cloud-$n -e BAKEOFF_RUN_UID=$((2000 + n)) -e ANTHROPIC_API_KEY -e ANTHROPIC_BASE_URL -e BAKEOFF_RUN_MINUTES -e BAKEOFF_RUN_TOKENS -e BAKEOFF_MIN_FREE_MB -v bakeoff-cloud-$n:/data bakeoff-cloud-runner --kind cloud <the Bakeoff file's CLI URL>
+  docker run -d --name bakeoff-cloud-$n --restart unless-stopped --cap-add NET_ADMIN --cap-add SYS_RESOURCE --oom-score-adj -1000 --memory 2g --pids-limit 2500 --tmpfs /dev/shm:size=64m,nr_inodes=4096 --tmpfs /tmp:size=512m,nr_inodes=65536 --tmpfs /var/tmp:size=512m,nr_inodes=65536 --sysctl net.ipv6.conf.all.disable_ipv6=1 --sysctl kernel.shm_rmid_forced=1 --log-opt max-size=50m --log-opt max-file=3 -e BAKEOFF_RUNNER_NAME=appos-cloud-$n -e BAKEOFF_RUN_UID=$((2000 + n)) -e ANTHROPIC_API_KEY -e ANTHROPIC_BASE_URL -e BAKEOFF_RUN_MINUTES -e BAKEOFF_RUN_TOKENS -e BAKEOFF_MIN_FREE_MB -v bakeoff-cloud-$n:/data bakeoff-cloud-runner --kind cloud <the Bakeoff file's CLI URL>
 done
 ```
 
@@ -77,14 +77,23 @@ On its first start each signs in as the appOS CLI does: `docker logs bakeoff-clo
 approve, and the sign-in stays in its own `bakeoff-cloud-1` volume. `BAKEOFF_RUNNER_NAME` must stay the same across
 restarts (a claim fails the runs its name left running) and differ between containers. So must `BAKEOFF_RUN_UID`
 (2000 to 59999), the uid the container's run user takes, which no other container or user on the host may have: the
-kernel counts a uid's processes and other limits across the host, so runs sharing one would share them. `--memory 2g` and `--pids-limit
-2500` are a start for one run, a Chromium and a Claude Code and at most 2,048 processes (cloud.ts caps the run user);
-check `docker stats` on the first runs. The runner stays out of the kernel's way (`--oom-score-adj -1000`) and puts the
-run behind it, which `SYS_RESOURCE` lets it make stick. Leave out `--cpus`: a quota throttles the runner along with the
-run that used it up. `--shm-size 64m` and the sized tmpfs keep a run from parking memory or filling the disk in the
-folders it shares with the runner (the image's Chromium doesn't use /dev/shm). Run folders are on the container's own
-disk: put `/var/lib/bakeoff` on a volume of its own, sized for a run, so a run can't fill the host's; the runner claims
-nothing while less than `BAKEOFF_MIN_FREE_MB` (2,048) is free there, and stops a run that takes it below that.
+kernel counts a uid's processes and other limits across the host, so runs sharing one would share them. `--memory 2g`
+and `--pids-limit 2500` are a start for one run, a Chromium and a Claude Code and at most 2,048 processes (cloud.ts caps
+the run user); check `docker stats` on the first runs. Each run can hold about 3,250 of the host's connection-tracking
+entries (its burst of 250, then 25 a second for the 2 minutes a connection may wait), so keep the containers times
+3,250 well under the host's `net.netfilter.nf_conntrack_max`. The runner stays out of the kernel's way
+(`--oom-score-adj -1000`) and puts the run behind it, which `SYS_RESOURCE` lets it make stick. Leave out `--cpus`: a
+quota throttles the runner along with the run that used it up. The sized tmpfs at /dev/shm, /tmp and /var/tmp, the
+only folders a run shares with the runner and can write, keep it from parking memory or filling the disk there (the
+image's Chromium doesn't use /dev/shm); their inode caps (`nr_inodes`) keep it from taking the host's kernel memory
+with empty files, which no container limit counts, and the runner won't start without them. Run folders are on the
+container's own disk: put `/var/lib/bakeoff` on a volume of its own, sized for a run, so a run can't fill the host's;
+the runner claims nothing while less than `BAKEOFF_MIN_FREE_MB` (2,048) is free there, and stops a run that takes it
+below that.
+
+What's left: the containers share the host's kernel, so a run can still press on what the kernel holds for the whole
+host (its memory, its tables, its locks) past the limits above. Before appOS Cloud runs crafts for anyone, run each
+runner in a microVM (Firecracker or Kata Containers, say), with a kernel of its own.
 
 In the App Store. Release: `pnpm app publish bakeoff` (key `~/.config/appos/keys/appos-bakeoff.pem`) uploads it.
 Install: `https://appos.assistant-ui.workers.dev/?install=/apps/bakeoff/bakeoff.swbn`.

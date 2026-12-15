@@ -59,7 +59,8 @@ WORKDIR /work
 # appOS Cloud's runner, built from this folder after the runner's own build (vite.config.ts). Its firewall is set once,
 # as it starts, for the whole container; then the runner runs as root, keeping its appOS sign-in in /data (a volume
 # only root can read), and each run's Craft Anything, one at a time, as the run user bakeoff in a folder under
-# /var/lib/bakeoff. bakeoff's uid here is a placeholder: firewall.sh gives it the container's own, BAKEOFF_RUN_UID.
+# /var/lib/bakeoff. bakeoff's uid here, 1999, is a placeholder below the uids the runner takes: firewall.sh gives it
+# the container's own, BAKEOFF_RUN_UID, and a runner started without firewall.sh finds it unchanged and won't start.
 FROM sandbox AS cloud
 COPY dist/bakeoff-runner.mjs firewall.sh /opt/bakeoff/
 # The run shares /dev/shm with the runner, and its pages count against the container's memory (README keeps it small):
@@ -67,9 +68,10 @@ COPY dist/bakeoff-runner.mjs firewall.sh /opt/bakeoff/
 RUN echo 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --disable-dev-shm-usage"' > /etc/chromium.d/bakeoff-no-dev-shm
 ENV XDG_CONFIG_HOME=/data/config BAKEOFF_HOME=/var/lib/bakeoff
 # tini is the container's first process: it reaps what a run leaves behind when its processes are killed, which
-# the runner (a child of it) can't, so they don't pile up as zombies.
+# the runner (a child of it) can't, so they don't pile up as zombies. /run/lock is on the container's writable layer,
+# the host's disk, so the run can't write there: the folders it can are tmpfs the README caps.
 RUN apt-get update && apt-get install -y --no-install-recommends tini && rm -rf /var/lib/apt/lists/* \
-  && mkdir -m 700 /data && mkdir -p /var/lib/bakeoff \
-  && useradd --no-create-home --shell /usr/sbin/nologin --uid 2001 bakeoff
+  && mkdir -m 700 /data && mkdir -p /var/lib/bakeoff && chmod 755 /run/lock \
+  && useradd --no-create-home --shell /usr/sbin/nologin --uid 1999 bakeoff
 VOLUME /data
 ENTRYPOINT ["/usr/bin/tini", "--", "/bin/bash", "-c", "bash /opt/bakeoff/firewall.sh && exec node /opt/bakeoff/bakeoff-runner.mjs \"$@\"", "bakeoff-runner"]

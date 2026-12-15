@@ -6,8 +6,8 @@
 // and its appOS sign-in in a folder only root can read; a run's Craft Anything and the runner's scripts on it run as the
 // image's run user, behind the runner for CPU and memory and capped in processes (RUN_USER, BEHIND, CAPPED), so the
 // run can't read the runner's environment or starve it. When a run ends, whatever the run user still runs is killed,
-// and what it left in SysV IPC, /tmp, /var/tmp, /dev/shm, /run/lock and /dev/mqueue is removed before the next claim;
-// if anything of it won't go, the runner exits, and the container restarts clean.
+// and what it left in SysV IPC, /tmp, /var/tmp, /dev/shm, /dev/mqueue and the run folders is removed before the next
+// claim; if anything of it won't go, the runner exits, and the container restarts clean.
 //
 // assistant-ui is the party running Claude here, so Claude Code is paid from an API key (ANTHROPIC_API_KEY, or a
 // gateway at ANTHROPIC_BASE_URL), never a person's subscription: the runner won't start with CLAUDE_CODE_OAUTH_TOKEN
@@ -17,7 +17,7 @@
 // anything else fails at once, saying why. The key's Console workspace spend limit (or a gateway's own) is the one past
 // which nothing on this host can spend.
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, chownSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, chownSync, mkdirSync, readFileSync, readdirSync, rmSync, statfsSync } from "node:fs";
 import { join } from "node:path";
 import { LIMITS, type Run } from "../backend/src/store.ts";
 import collect from "./collect.mjs?raw";
@@ -101,6 +101,12 @@ const AS_RUN = ["setpriv", `--reuid=${RUN_USER}`, `--regid=${RUN_USER}`, "--init
 const BEHIND = ["-n", "10", "choom", "-n", "1000", "--"];
 /** Kills every process of the run user. */
 const killAll = () => void spawnSync("prlimit", [...CAPPED, ...AS_RUN, "kill", "-KILL", "-1"], { stdio: "ignore", env: bare() });
+/**
+ * The tmpfs folders every user can write, and the most inodes each may hold (the README's nr_inodes): an empty file
+ * there costs no bytes, but kernel memory that no limit of the container's holds. (The run can't write /run/lock,
+ * Dockerfile; /dev/mqueue is held by the kernel's own queue limits.)
+ */
+const SHARED = { "/tmp": 65_536, "/var/tmp": 65_536, "/dev/shm": 4_096 };
 /** Whether a process (not a zombie) still runs as `uid`, really or in effect. */
 const runsAs = (uid: number) =>
   readdirSync("/proc")
@@ -121,6 +127,11 @@ const runsAs = (uid: number) =>
  */
 const asRun = (args: string[], cwd: string, home: string, input = ""): Promise<string> =>
   helper("nice", [...BEHIND, "prlimit", ...CAPPED, ...AS_RUN, "node", "--input-type=module", "-e", ...args], input, { cwd, env: { ...bare(), HOME: home, TMPDIR: join(home, "..", ".tmp") }, timeoutMs: SCRIPT_MS });
+/**
+ * asRun once the run is stopped (reading and signing what it built): nothing of the run user outlives it, a process a
+ * git filter left included.
+ */
+const asRunStopped = (...args: Parameters<typeof asRun>) => asRun(...args).finally(killAll);
 
 /**
  * The sandbox in appOS Cloud's container: Craft Anything as the run user on the run's folder, with `env` (what Claude
@@ -145,8 +156,8 @@ function processSandbox(run: Run, dir: string, env: Record<string, string>): San
     },
     work: dir,
     run: (source, args) => asRun([source, JSON.stringify(args)], dir, home),
-    built: async () => JSON.parse(await asRun([collect, collectArgs(true, true)], app, home, "{}")) as Built,
-    sign: async (file, id, name, redact) => uploadApp(file, id, await asRun([sign, JSON.stringify({ craft: name, work: app, kit: await ensureKit({ docs: false }), max: LIMITS.app })], dir, home), redact),
+    built: async () => JSON.parse(await asRunStopped([collect, collectArgs(true, true)], app, home, "{}")) as Built,
+    sign: async (file, id, name, redact) => uploadApp(file, id, await asRunStopped([sign, JSON.stringify({ craft: name, work: app, kit: await ensureKit({ docs: false }), max: LIMITS.app })], dir, home), redact),
     // Whatever the run left running (a preview server, a browser) goes.
     stop: killAll,
   };
@@ -157,8 +168,9 @@ const CLEAN_MS = 30_000;
 
 /**
  * Clears what a run left before the next claim: no process of the run user (killed again while one is, for up to
- * CLEAN_MS), none of its SysV shared memory, semaphores or message queues, and none of its files in the folders every
- * user can write. If a process won't go, the runner exits, and its container restarts clean.
+ * CLEAN_MS), none of its SysV shared memory, semaphores or message queues, none of its files in the folders every
+ * user can write, and no run folder (one run at a time: any left is stale, and readable by the next run). If a process
+ * won't go, the runner exits, and its container restarts clean.
  */
 export async function cleanUp(): Promise<void> {
   const { uid } = idsOf(RUN_USER);
@@ -170,7 +182,9 @@ export async function cleanUp(): Promise<void> {
     killAll();
   }
   spawnSync("prlimit", [...CAPPED, ...AS_RUN, "ipcrm", "--all"], { stdio: "ignore", env: bare() });
-  await new Promise((resolve) => execFile("find", ["/tmp", "/var/tmp", "/dev/shm", "/run/lock", "/dev/mqueue", "-xdev", "-user", String(uid), "-delete"], { env: bare() }, resolve));
+  await new Promise((resolve) => execFile("find", [...Object.keys(SHARED), "/dev/mqueue", "-xdev", "-user", String(uid), "-delete"], { env: bare() }, resolve));
+  rmSync(RUNS, { recursive: true, force: true });
+  mkdirSync(RUNS, { recursive: true });
 }
 
 /** A script that tries to lower its own oom_score_adj: "lowered" if it could. */
@@ -178,14 +192,18 @@ const LOWER = `import { writeFileSync } from "node:fs";
 try { writeFileSync("/proc/self/oom_score_adj", "0"); process.stdout.write("lowered"); } catch { process.stdout.write("kept"); }`;
 
 /**
- * Starts the runner clean: the run user at `runUid` (firewall.sh set it), no run folders a restarted container kept,
- * nothing of the run user left, and the run held behind the runner (it can't lower its oom_score_adj: the runner needs
- * CAP_SYS_RESOURCE for that, README). Throws if not.
+ * Starts the runner clean: the run user at `runUid` (firewall.sh set it), the shared folders' inodes capped, nothing of
+ * the run user left (a restarted container's run folders included), and the run held behind the runner (it can't lower
+ * its oom_score_adj: the runner needs CAP_SYS_RESOURCE for that, README). Throws if not.
  */
 export async function startClean(runUid: number): Promise<void> {
   if (idsOf(RUN_USER).uid !== runUid) throw new Error(`appOS Cloud's run user isn't at BAKEOFF_RUN_UID (${runUid}): start the runner with its image's entrypoint, whose firewall.sh sets it.`);
-  rmSync(RUNS, { recursive: true, force: true });
-  mkdirSync(RUNS, { recursive: true });
+  // statfs counts a tmpfs without a cap as 0 inodes, and one at the kernel's default as half the host's memory pages.
+  const uncapped = Object.entries(SHARED).filter(([dir, most]) => {
+    const { files } = statfsSync(dir);
+    return files === 0 || files > most;
+  });
+  if (uncapped.length) throw new Error(`appOS Cloud's runner needs ${uncapped.map(([dir, most]) => `${dir} at nr_inodes=${most}`).join(", ")} or fewer (README): an empty file there takes the host's memory, which no limit of the container's holds.`);
   await cleanUp();
   if ((await asRun([LOWER], "/", "/tmp")) !== "kept") throw new Error("appOS Cloud's runner can't keep a run behind it on this host: the run can lower its oom_score_adj (run it with --cap-add SYS_RESOURCE, README).");
 }
