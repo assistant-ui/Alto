@@ -509,7 +509,7 @@ export async function listTrash(app: BackendApp): Promise<TrashEntry[]> {
 export interface TrashEntry {
   id: string;
   name: string;
-  /** Its title on Home when it was deleted. */
+  /** Its title in Files when it was deleted. */
   title?: string;
   /** When it was deleted (ms). */
   deleted: number;

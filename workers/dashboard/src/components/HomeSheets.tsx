@@ -44,6 +44,8 @@ export interface AppsItem {
   unhover?: () => void;
   /** The app's menu at (x, y), or under `anchor` (its More button). */
   menu?: (x: number, y: number, anchor?: HTMLElement) => void;
+  /** Its menu is open (More's aria-expanded). */
+  menuOpen?: boolean;
 }
 
 /**
@@ -130,6 +132,7 @@ export function AppList({ items, label = "Apps" }: { items: AppsItem[]; label?: 
               className="app-row-more"
               aria-label={`More for ${a.name}`}
               aria-haspopup="menu"
+              aria-expanded={Boolean(a.menuOpen)}
               onClick={(e) => a.menu!(0, 0, e.currentTarget)}
             >
               <svg viewBox="0 0 18 18" width="18" height="18" aria-hidden>
