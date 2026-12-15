@@ -1,5 +1,5 @@
 // Quick open (⌘K or Ctrl+K, Layout.tsx): an app, a file on this device or any host, or a place in appOS (Settings and
-// its sections, accounts, Dev), found by name and opened as Home and appOS's menus open it. Names only (appos-ui/find,
+// its panes, accounts, Dev), found by name and opened as Home and appOS's menus open it. Names only (appos-ui/find,
 // as the Files app's search), never what's in a file.
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
@@ -10,6 +10,7 @@ import { listApps, type AppSummary } from "../lib/apps";
 import { useStoreAccess } from "../lib/catalog";
 import { folderNames, hostLabel, loadFileTree, openApp, openHomeFile, type HomeFile, type HostFolder } from "../lib/files";
 import { openWhenReady } from "../lib/opening";
+import { openSettings, type SettingsPane } from "../lib/sandbox";
 import { BUILTIN_APPS, STORE_ID } from "../lib/tab-ids";
 import { PRODUCT_NAME } from "../name";
 
@@ -18,23 +19,21 @@ const SHOWN = 50;
 
 const SHELL_ICON = { name: PRODUCT_NAME, icon: "/icons/icon.svg", appKey: "appos" };
 
-/**
- * appOS's own places, as its menus reach them, and the Settings sections that are always there, by their headings' ids
- * (pages/Settings.tsx). Connections is left out: it shows only once a server is connected.
- */
-const PLACES: { name: string; path: string; meta: string }[] = [
-  { name: "Settings", path: "/settings", meta: PRODUCT_NAME },
-  { name: "AI & voice", path: "/settings#ai-voice", meta: "Settings" },
-  { name: "Roles", path: "/settings#roles", meta: "Settings" },
-  { name: "GitHub", path: "/settings#github", meta: "Settings" },
-  { name: "Atmosphere", path: "/settings#atproto", meta: "Settings" },
-  { name: "App permissions", path: "/settings#app-permissions", meta: "Settings" },
-  { name: "Manage accounts", path: "/accounts", meta: PRODUCT_NAME },
+/** appOS's own places, as its menus reach them: Settings at each of its panes (components/Settings.tsx), and Dev. */
+const PLACES: ({ name: string; meta: string } & Where)[] = [
+  { name: "Settings", settings: "ai", meta: PRODUCT_NAME },
+  { name: "AI & voice", settings: "ai", meta: "Settings" },
+  { name: "Roles", settings: "roles", meta: "Settings" },
+  { name: "Connections", settings: "connections", meta: "Settings" },
+  { name: "GitHub", settings: "connections", meta: "Settings" },
+  { name: "Atmosphere", settings: "connections", meta: "Settings" },
+  { name: "App permissions", settings: "permissions", meta: "Settings" },
+  { name: "Manage accounts", settings: "accounts", meta: PRODUCT_NAME },
   { name: "Dev", path: "/dev", meta: PRODUCT_NAME },
 ];
 
-/** Where a pick goes: a tab (an app's file, or its start page), or a page of the shell. */
-type Where = { tab: string } | { path: string };
+/** Where a pick goes: a tab (an app's file, or its start page), a page of the shell, or a pane of Settings. */
+type Where = { tab: string } | { path: string } | { settings: SettingsPane };
 
 /** One row: its name, what's under it (where a file is, or what kind of thing it is), and where Enter goes. */
 type Hit = { key: string; name: string; ext?: string; meta: string; icon: { name: string; icon?: string; appKey: string }; open: () => Promise<Where> };
@@ -85,7 +84,7 @@ export function QuickOpen({ onClose }: { onClose: () => void }) {
         [
           ...(apps instanceof Error ? [] : apps).map((a): Hit => ({ key: `app:${a.id}`, name: a.name, meta: "App", icon: { name: a.name, icon: a.icon, appKey: a.key }, open: async () => ({ tab: await openApp(a.id) }) })),
           ...(store ? [{ key: "app:store", name: BUILTIN_APPS.store.name, meta: "App", icon: BUILTIN_APPS.store, open: async () => ({ path: `/apps/${STORE_ID}` }) }] : []),
-          ...PLACES.map((p): Hit => ({ key: `place:${p.path}`, name: p.name, meta: p.meta, icon: SHELL_ICON, open: async () => ({ path: p.path }) })),
+          ...PLACES.map(({ name, meta, ...to }): Hit => ({ key: `place:${name}`, name, meta, icon: SHELL_ICON, open: async () => to })),
           ...files,
         ],
         typed,
@@ -101,7 +100,8 @@ export function QuickOpen({ onClose }: { onClose: () => void }) {
     h.open().then(
       (to) => {
         sheet.ref.current?.close();
-        if ("path" in to) navigate(to.path);
+        if ("settings" in to) openSettings(to.settings);
+        else if ("path" in to) navigate(to.path);
         else openWhenReady(to.tab, () => navigate(`/apps/${to.tab}`));
       },
       (e: unknown) => {
