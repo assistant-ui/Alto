@@ -3102,6 +3102,7 @@ button.app-row-more[aria-expanded="true"] {
   padding: 0 16px;
   border: none;
   border-bottom: 1px solid var(--border);
+  border-radius: 0;
   background: none;
   color: var(--fg);
   font: inherit;
