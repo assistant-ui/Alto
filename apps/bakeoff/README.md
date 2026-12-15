@@ -38,9 +38,9 @@ one, its log as a conversation drawn with assistant-ui.
   it holds no credential. Its Claude Code reaches Claude through a proxy in the runner, with a token good for that run
   alone, and the run's firewall opens only the proxy's port on host.docker.internal. Craft runs need `ANTHROPIC_API_KEY`
   in the runner's environment, a key in a Console workspace of its own with a monthly spend limit; without it they fail
-  at once. `BAKEOFF_RUN_TOKENS` is each craft run's budget, 2,000,000 unless set, in input tokens' worth: input, cache writes, output at five times
-  (Anthropic's price for it), and cache reads at a tenth (5-minute cache writes at 1.25 times, 1-hour ones twice, a Haiku prompt past 100,000 tokens
-  five times, every step of a compacting request, and a count_tokens request, or one Anthropic refuses for itself, a
+  at once. `BAKEOFF_RUN_TOKENS` is each craft run's budget, 2,000,000 unless set, in input tokens' worth: input, cache
+  writes, output at five times (Anthropic's price for it), and cache reads at a tenth (5-minute cache writes at 1.25
+  times, 1-hour ones twice, a Haiku prompt past 100,000 tokens five times, every step of a compacting request, and a count_tokens request, or one Anthropic refuses for itself, a
   token per 30 bytes of it), as each answer reports them (no real run has been measured against it yet; tune it after
   the first). A request reserves what it could cost before it goes, less what the run's largest cache read says it will
   likely read from cache again, and one cut off before Anthropic reports its usage counts its whole prompt, as
