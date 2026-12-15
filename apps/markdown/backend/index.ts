@@ -16,7 +16,7 @@ export class Doc extends DurableObject<Env> {
   /** Replaces the text (owner and editors). Answers the new revision. */
   write(text: unknown): { rev: number } {
     const roles = this.env.appos.identity.roles;
-    if (!roles.includes("owner") && !roles.includes("editor")) throw new Error("Only the document's owner and editors change it.");
+    if (!roles.includes("owner") && !roles.includes("editor")) throw new Error("You can view this document but not edit it.");
     if (typeof text !== "string") throw new Error("A document is text.");
     if (new TextEncoder().encode(text).length > MAX_BYTES) throw new Error(`A document holds at most ${MAX_BYTES / 1024} KB.`);
     const rev = (this.ctx.storage.kv.get<number>("rev") ?? 0) + 1;

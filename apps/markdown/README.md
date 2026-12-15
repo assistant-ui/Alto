@@ -8,8 +8,8 @@ lives on this device, in the app origin's IndexedDB under the live file id;
 that storage is only a cache (Safari wipes it at every quit), so appOS
 moves the file to the person's host the next time it opens signed in, and
 its text goes into it. New makes a file; Import
-or a dropped .md fills an empty one, else opens as a new file; Copy link opens
-appOS's Share sheet for a file on a host, and for one on this device moves it
+or a dropped .md fills an empty one, else opens as a new file; Share opens
+appOS's Share sheet for a file on a host. For one on this device, Copy link moves it
 to the cloud, shared by link, and copies its short link.
 Install: `https://appos.assistant-ui.workers.dev/?install=/apps/markdown/markdown.swbn`.
 Release: `pnpm app publish markdown` signs the next build with
