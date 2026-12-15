@@ -27,13 +27,13 @@ class, one instance per file of the app). There is no other server.
 | | |
 |---|---|
 | `docs/` | appOS's docs for app authors: `01-spec/` (app files, signing, updates, cloud backends, LiveWorkers, AI, connections, hosting, agents) and the guides beside it (`01-what-is-appos.md`, `03-embed-an-app.md`) |
-| `packages/appos-client/` | the SDK the page uses (`appos`, `LiveWorker`, `backend`), TypeScript source; `README.md` says how an app uses it. Its build tools are left out: skip its README's "Making the bundle" and the package's `./vite`, `./next` and `./pack` exports, and pack with `scripts/appos.mjs` below |
+| `packages/appos-client/` | the SDK the page uses (`appos`, `LiveWorker`, `backend`), built: `dist/index.js` and its types; `README.md` says how an app uses it. Its build tools are left out: skip its README's "Making the bundle" and its `./vite`, `./next` and `./pack` exports, and pack with `scripts/appos.mjs` below |
 | `packages/appos-statewire/` | Statewire for appOS: `./server` (`statewireFile`, `fileEvents`) and `./client` (`cloudTransport`), TypeScript source |
 | `examples/baseline/` | an appOS app built in appOS's own repository: a Statewire host on a LiveWorker (`backend/src/`) and its page (`src/main.tsx`). Its build (`apps/static-app.vite.ts`) and its `workspace:` dependencies are that repository's |
 | `examples/draw/` | an appOS app whose LiveWorker is one entry file: `backend/index.ts`, bundled into `dist/backend.js` after the page by `apps/static-app.vite.ts` |
-| `apps/static-app.vite.ts` | how appOS's own apps build (React, Tailwind, the backend bundled after the page) |
+| `apps/static-app.vite.ts` | how appOS's own apps build (React, Tailwind, the backend bundled after the page). It imports appOS's sources, which aren't here: read it, don't copy it |
 | `scripts/appos.mjs` | appOS's CLI: `node /appos/scripts/appos.mjs pack dist --no-build` packs a built folder into a `.wbn` and checks it |
 
-The packages' sources are TypeScript with `exports` pointing at `src/`. Vite compiles them as they are: copy them
-into your repository (for example `vendor/appos-client`) and depend on them with `file:` paths. `appos-statewire`
-expects `statewire` (npm) as a peer.
+Copy both packages into your repository side by side (for example `vendor/appos-client` and `vendor/appos-statewire`)
+and depend on them with `file:` paths. `appos-statewire` is TypeScript source with `exports` pointing at `src/`,
+which Vite compiles as it is, and expects `statewire` (npm) as a peer.
