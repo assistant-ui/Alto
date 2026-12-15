@@ -62,7 +62,7 @@ export function checkClaimable(slug: string): void {
 
 export function checkSlug(kind: "store" | "app", v: unknown): string {
   if (typeof v !== "string" || !SLUG.test(v)) {
-    throw new MintError("bad-name", `A ${kind} name is 1 to 32 lowercase letters, digits or hyphens, starting with a letter (my-app), not ${JSON.stringify(v)}.`);
+    throw new MintError("bad-name", `A ${kind} name is 1 to 32 lowercase letters, digits or hyphens, starting with a letter and not ending in a hyphen (my-app), not ${JSON.stringify(v)}.`);
   }
   return v;
 }

@@ -1,7 +1,7 @@
 // A Mint app's DID: did:web:<the host that runs Mint>:mint:<store>:<app>. No imports, so the shell reads one with
 // what wrote it (mint-core.ts mintUrls, the dashboard's publisher line).
 
-/** A store or app name: 1 to 32 lowercase letters, digits or hyphens, starting with a letter. */
+/** A store or app name: 1 to 32 lowercase letters, digits or hyphens, starting with a letter and not ending in a hyphen. */
 export const SLUG = /^[a-z][a-z0-9-]{0,30}[a-z0-9]$|^[a-z]$/;
 
 /** The DID of `store`'s `app` on Mint at `host`. */

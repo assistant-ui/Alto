@@ -86,7 +86,7 @@ function Deploy({ store, line }: { store?: string; line?: string }) {
     <section className="py-4">
       <h2 className="text-title">Deploy from your terminal</h2>
       <p className="pt-1 pb-2 text-muted-foreground">
-        Build your app, then deploy its folder or its .wbn. Mint signs it as your app, and every deploy gets its own link.
+        Sign in with the line below, then run mint deploy in your built app's folder (or pass a .wbn). Mint signs it as your app, and every deploy gets its own link.
         {store ? "" : " The first deploy can name your store, too: --store <name>."}
       </p>
       {line ? <CommandLine line={line} /> : <p className="text-muted-foreground">The mint CLI's line shows once this app is published.</p>}

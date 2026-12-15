@@ -20,7 +20,7 @@ const label = (r: PrRef) => `${r.owner}/${r.repo}#${r.pr}`;
 function githubProblem(e: unknown, ref: PrRef, viaAppos: boolean): string {
   const m = message(e);
   if (viaAppos && /^GitHub 40[34]/.test(m))
-    return `GitHub didn't show ${label(ref)} to you through appOS. If it's private, install appOS's GitHub App on ${ref.owner} (appOS Settings → GitHub), or check the link.`;
+    return `GitHub didn't show ${label(ref)} to you through appOS. If it's private, install appOS's GitHub App on ${ref.owner} (appOS Settings → Connections), or check the link.`;
   if (/^GitHub 401/.test(m)) return "GitHub refused the token. Paste a new one under GitHub token.";
   if (/^GitHub 40[34]/.test(m)) return `GitHub didn't show ${label(ref)} to your token. Give the token read access to ${ref.owner}/${ref.repo} (Contents and Pull requests), or check the link.`;
   return m;
@@ -68,7 +68,7 @@ function TokenForm({ store, onSaved, onCancel, why }: { store: Store; onSaved: (
       </h2>
       {why && <p className="mt-1.5 text-[13.5px] leading-relaxed">{why}</p>}
       <p className="mt-1.5 text-[13.5px] leading-relaxed text-muted-foreground">
-        PR Summaries reads pull requests through appOS once you connect GitHub in appOS Settings → GitHub. Until then, it can use your own GitHub token: make a{" "}
+        PR Summaries reads pull requests through appOS once you connect GitHub in appOS Settings → Connections. Until then, it can use your own GitHub token: make a{" "}
         <a href={TOKEN_URL} className="text-brand underline underline-offset-2">
           fine-grained token
         </a>{" "}
@@ -168,7 +168,7 @@ function App({ store }: { store: Store }) {
         if (!viaAppos || !isUnavailable(e)) throw e;
         viaAppos = false;
         if (!token) {
-          setNeedToken("appOS has no GitHub connected for PR Summaries. Connect it in appOS Settings → GitHub, then summarize again.");
+          setNeedToken("appOS has no GitHub connected for PR Summaries. Connect it in appOS Settings → Connections, then summarize again.");
           return;
         }
         setNeedToken("appOS has no GitHub connected for PR Summaries, so it uses your pasted token.");

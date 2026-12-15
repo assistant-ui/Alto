@@ -226,7 +226,7 @@ export function App({ storage, backup }: { storage: Storage; backup: (json: stri
 
   return (
     // No raw: the read itself failed, so the saved copy may be fine and starting fresh would overwrite it.
-    <Problem title="This document can't be opened" text={status.raw ? "Its saved copy can't be read. Starting fresh keeps that copy aside." : "Its saved copy couldn't be loaded. Reload to try again."}>
+    <Problem title="This document can't be opened" text={status.raw ? "Its saved copy can't be read. Download it before you start fresh." : "Its saved copy couldn't be loaded. Reload to try again."}>
       <button type="button" onClick={() => (status.raw ? void startFresh() : location.reload())} className="h-7 rounded-md bg-mark px-3 text-[12px] font-medium text-mark-foreground hover:brightness-110">
         {status.raw ? "Start fresh" : "Reload"}
       </button>

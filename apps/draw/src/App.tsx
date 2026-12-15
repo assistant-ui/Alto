@@ -133,6 +133,8 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
   useEffect(() => appos.onAccess(({ actor, role }) => actor === board.id && setWriter(role === "owner" || role === "editor")), [board.id]);
   const [boards, setBoards] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
+  // Clear empties the board for everyone, so it asks first (an app's frame has no confirm()).
+  const confirmClear = useRef<HTMLDialogElement>(null);
   const drawing = useRef<Stroke | null>(null);
   const lastSent = useRef(0);
   /**
@@ -277,8 +279,8 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
             <button disabled={!state || boards} onClick={() => void commands.undo().catch((e: Error) => flash(e.message))}>
               Undo
             </button>
-            <button disabled={!state || boards} onClick={() => void commands.clear().catch((e: Error) => flash(e.message))}>
-              Clear
+            <button disabled={!state || boards} onClick={() => confirmClear.current?.showModal()}>
+              Clear board
             </button>
           </>
         ) : (
@@ -298,6 +300,21 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
         onPointerUp={onUp}
         onPointerCancel={onUp}
       />
+      <dialog ref={confirmClear} className="confirm">
+        <p>Clear the board for everyone? This can't be undone.</p>
+        <div>
+          <button onClick={() => confirmClear.current?.close()}>Cancel</button>
+          <button
+            className="primary"
+            onClick={() => {
+              confirmClear.current?.close();
+              void commands.clear().catch((e: Error) => flash(e.message));
+            }}
+          >
+            Clear board
+          </button>
+        </div>
+      </dialog>
       {toast && (
         <div className="toast" role="status">
           {toast}

@@ -10,7 +10,7 @@ reads at the file's address with the hosted API's own routes (`backend/index.ts`
 
 - **Who:** as on tracehub.aui.dev, a repository's traces are for people with write, maintain or admin access to it on
   GitHub (`backend/access.ts`), asked as each caller through appOS's GitHub (`appos.connections.github` in the manifest), among
-  the people the file is shared with; only who uploaded a session replaces or retracts it. The page has appOS connect
+  the people the file is shared with. Uploading also needs the owner or editor role in the file, and only who uploaded a session replaces or retracts it. The page has appOS connect
   GitHub and ask for it once. Without a GitHub App there are no pull request pages, checks or attached context.
 - **Room:** traces are kept in the file's own storage, which the cloud caps at 256 MB. A full host refuses every
   upload with a 507 that says what to do. Its owner frees room on the page: the home list shows them every repository

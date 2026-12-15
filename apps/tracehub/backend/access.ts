@@ -33,4 +33,4 @@ export async function mayAccess(github: Github | undefined, scope: RepoScope): P
   }
 }
 
-export const refusal = (scope: RepoScope) => `Only people with write access to ${scope.owner}/${scope.repo} on GitHub read and upload its traces.`;
+export const refusal = (scope: RepoScope) => `Only people with write access to ${scope.owner}/${scope.repo} on GitHub can read its traces here.`;

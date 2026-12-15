@@ -16,7 +16,7 @@ const DAY = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric",
 
 async function get<T>(path: string): Promise<T> {
   const res = await appos.github.fetch(`/repos/${REPO}${path}`);
-  if (res.status === 404 || res.status === 403) throw new Error(`GitHub didn't show ${REPO} to you. If it's private, install appOS's GitHub App on ${REPO.split("/")[0]} (appOS Settings → GitHub).`);
+  if (res.status === 404 || res.status === 403) throw new Error(`GitHub didn't show ${REPO} to you. If it's private, install appOS's GitHub App on ${REPO.split("/")[0]} (appOS Settings → Connections).`);
   if (!res.ok) throw new Error(`GitHub answered ${res.status}.`);
   return (await res.json()) as T;
 }
@@ -33,7 +33,7 @@ const fileIndex = (worker: LiveWorker): IndexStore => ({
 });
 
 function problemText(e: unknown): string {
-  if (e instanceof CloudError && (e.code === "not-connected" || e.code === "reconnect")) return "Connect GitHub in appOS Settings → GitHub, then open Shiplog again.";
+  if (e instanceof CloudError && (e.code === "not-connected" || e.code === "reconnect")) return "Connect GitHub in appOS Settings → Connections, then open Shiplog again.";
   if (e instanceof CloudError && e.code === "denied") return "GitHub is off for Shiplog. Turn it on in App info.";
   if (e instanceof CloudError && e.code === "no-shell") return "Open Shiplog from appOS.";
   return e instanceof Error ? e.message : String(e);

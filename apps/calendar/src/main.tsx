@@ -255,7 +255,7 @@ function Accounts({ worker, google, onChange, onDone }: { worker: LiveWorker; go
         )}
       </header>
       <main className="mx-auto max-w-2xl px-gutter py-4">
-        <p>Calendar shows your Google Calendar's events, read-only. It never makes, changes or answers an event.</p>
+        <p>Calendar shows your primary Google Calendar's events, read-only. It never makes, changes or answers an event.</p>
         <GoogleSetup worker={worker} client={googleCalendar} {...(google.account && { account: google.account })} words={WORDS} onChange={onChange} />
       </main>
     </div>
@@ -291,7 +291,7 @@ function App({ worker }: { worker: LiveWorker }) {
       </header>
       <main className="mx-auto max-w-3xl px-gutter pb-8">
         <Events worker={worker} />
-        <p className="pt-6 text-meta text-muted-foreground">{google.account}, read-only.</p>
+        <p className="pt-6 text-meta text-muted-foreground">{google.account}, primary calendar, read-only.</p>
       </main>
     </div>
   );

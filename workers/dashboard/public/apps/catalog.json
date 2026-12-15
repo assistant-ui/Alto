@@ -165,7 +165,7 @@
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:calendar",
       "name": "Calendar",
-      "description": "Today's and upcoming events from your Google Calendar, read-only. You sign in to Google once in Calendar; your events go from Google to your file and nowhere else.",
+      "description": "Today's and upcoming events from your primary Google Calendar, read-only. You sign in to Google once in Calendar; your events go from Google to your file and nowhere else.",
       "icon": "calendar/icon.svg",
       "publisher": "appos.assistant-ui.workers.dev",
       "feed": "calendar/updates.json",
@@ -191,7 +191,7 @@
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:shiplog",
       "name": "Shiplog",
-      "description": "A repository's commits, newest or oldest first, everyone's or one person's. Needs GitHub connected.",
+      "description": "assistant-ui/appOS's commits, newest or oldest first, everyone's or one person's. Needs GitHub connected.",
       "icon": "shiplog/icon.svg",
       "publisher": "appos.assistant-ui.workers.dev",
       "feed": "shiplog/updates.json",

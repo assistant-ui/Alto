@@ -86,7 +86,7 @@ function Connect({ line }: { line?: string | null }) {
       ) : (
         <p className={MUTED}>This file has no address yet, so the command can't name it.</p>
       )}
-      <p className={`mt-2 ${MUTED}`}>Of the people this file is shared with, those with write access to a repository on GitHub read and upload its traces.</p>
+      <p className={`mt-2 ${MUTED}`}>People this file is shared with can read a repository's traces if they have write access to it on GitHub. Uploading also needs edit access to this file.</p>
     </div>
   );
 }
@@ -202,6 +202,8 @@ function Traces({ worker, host, owner, repo }: { worker: LiveWorker; host: HostS
 /** A trace's document, built here from its sessions (each read on its own: a request through appOS carries 1 MB). */
 async function traceOf(worker: LiveWorker, owner: string, repo: string, traceId: string): Promise<TraceDocument> {
   const { names } = await read<{ names: string[] }>(worker, `/repos/${owner}/${repo}/traces/${traceId}`);
+  // No rows at all: never uploaded, or its owner deleted it. A retraction keeps tombstones, so it has names.
+  if (!names.length) throw new Error("This trace isn't here. It may have been deleted.");
   const sessions = await Promise.all(
     names.map(async (name) => {
       const res = await worker.fetch(`api/repos/${owner}/${repo}/traces/${traceId}/sessions/${encodeURIComponent(name)}`);

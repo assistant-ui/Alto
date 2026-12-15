@@ -132,6 +132,22 @@ button.primary {
 .canvas[hidden] {
   display: none;
 }
+.confirm {
+  max-width: min(320px, calc(100% - 32px));
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--fg);
+}
+.confirm p {
+  margin: 0 0 12px;
+}
+.confirm div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
 
 /* Boards: yours and the recent ones, in place of the canvas */
 .boards {

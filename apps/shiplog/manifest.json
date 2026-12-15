@@ -1,7 +1,7 @@
 {
   "name": "Shiplog",
   "short_name": "Shiplog",
-  "description": "A repository's commits, newest or oldest first, everyone's or one person's.",
+  "description": "assistant-ui/appOS's commits, newest or oldest first, everyone's or one person's.",
   "start_url": "/",
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],

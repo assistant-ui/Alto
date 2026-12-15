@@ -61,7 +61,7 @@ function Switchboard({ worker }: { worker: LiveWorker }) {
         {state && !state.log.length && <p className="py-3 text-muted-foreground">Calls your agents make show here.</p>}
       </section>
       <footer className="pt-6 pb-8 text-meta text-muted-foreground">
-        <p>appOS keeps each connection's key or sign-in and sends it only to its own server. Switchboard never sees one.</p>
+        <p>appOS keeps each connection's key or sign-in and sends it only to that server. Switchboard never sees them, but it keeps the address, with any key in it.</p>
       </footer>
     </>
   );

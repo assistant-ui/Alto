@@ -1247,7 +1247,7 @@ function About({ readmePath }: { readmePath?: string }) {
           </li>
           <li className={fact}>
             {server ? <Cloud /> : <Laptop />}
-            {server ? "On the server: git clones and pushes it" : "On this device only"}
+            {server ? (cloneUrl() ? "On the server: git clones and pushes it" : "On the server") : "On this device only"}
           </li>
         </ul>
       </section>
@@ -2320,7 +2320,7 @@ async function adopt() {
 const Moved = () => (
   <section className="mx-auto grid w-full max-w-2xl content-start gap-4 px-gutter pt-12 pb-10">
     <h2 className={PAGE_TITLE}>{`${meta.name} moved to the server`}</h2>
-    <p className="text-muted-foreground">Its history and branches are in a repository on the server now. Nothing of it is left in this file: delete it from Home.</p>
+    <p className="text-muted-foreground">Its history and branches are in a repository on the server now. Nothing of it is left in this file: delete it in Files.</p>
     <div>
       <Button onClick={() => void appos.openLiveFile(meta.movedTo!).catch(() => say("Open it from Home."))}>Open it</Button>
     </div>
@@ -2368,7 +2368,7 @@ async function cloneView(): Promise<ReactNode> {
       <section aria-label="Clone" className={NARROW}>
         {title}
         <Box className={cn(BOX_BODY, "grid gap-3")}>
-          <p>This repository is only on this device. Open it signed in to appOS and it moves to the server, where git clones and pushes it from any computer.</p>
+          <p>This repository is only on this device. Open it signed in to appOS and it moves to the server, where you can make it clonable with git.</p>
           <p className={NOTE}>
             Or download it as a git bundle (Code → Clone → Download bundle) and <Code_>git clone</Code_> the file.
           </p>
@@ -2563,7 +2563,7 @@ const Notice = () => (
   <div role="note" className="shrink-0 border-b bg-sidebar">
     <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-3 gap-y-2 px-gutter py-2.5 text-muted-foreground">
       <Laptop className="size-4 shrink-0" />
-      <span className="min-w-0 flex-1">This repository is only on this device. Sign in to appOS and open it again: it moves to the server, where git clones and pushes it, and your other devices open it.</span>
+      <span className="min-w-0 flex-1">This repository is only on this device. Sign in to appOS and open it again: it moves to the server, where your other devices open it and you can make it clonable.</span>
     </div>
   </div>
 );
