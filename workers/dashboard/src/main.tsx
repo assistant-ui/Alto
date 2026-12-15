@@ -20,7 +20,7 @@ import { ErrorBoundary, errorText } from "./components/ErrorBoundary";
 import { dbcrReturn } from "./lib/dbcr";
 import "./styles.css";
 
-/** DBCR's way back (src/lib/dbcr.ts): the window the relay's state names, reopened once (StrictMode renders twice). */
+/** DBCR's way back (src/lib/dbcr.ts): the window the sign-in's state names, reopened once (StrictMode renders twice). */
 const dbcrTargets = new Map<string, string>();
 function DbcrCallback() {
   const search = window.location.search;
@@ -31,9 +31,7 @@ function DbcrCallback() {
 const PathOpen = lazy(() => import("./pages/PathOpen").then((m) => ({ default: m.PathOpen })));
 const FileOpen = lazy(() => import("./pages/FileOpen").then((m) => ({ default: m.FileOpen })));
 const Dev = lazy(() => import("./pages/Dev").then((m) => ({ default: m.Dev })));
-const Settings = lazy(() => import("./pages/Settings").then((m) => ({ default: m.Settings })));
-const ConnectionSignIn = lazy(() => import("./pages/Settings").then((m) => ({ default: m.ConnectionSignIn })));
-const Accounts = lazy(() => import("./pages/Accounts").then((m) => ({ default: m.Accounts })));
+const ConnectionSignIn = lazy(() => import("./pages/ConnectionSignIn").then((m) => ({ default: m.ConnectionSignIn })));
 const ShareOpen = lazy(() => import("./pages/ShareOpen").then((m) => ({ default: m.ShareOpen })));
 const Authorize = lazy(() => import("./pages/Authorize").then((m) => ({ default: m.Authorize })));
 
@@ -87,7 +85,7 @@ function start() {
               <Route path="oauth/device" element={<Authorize device />} />
               {/* Where a custom connection's server sends its sign-in window back (src/lib/connections-account.ts): no shell around it. */}
               <Route path="settings/connections" element={<ConnectionSignIn />} />
-              {/* Where a DBCR relay sends the tab back after an app's sign-in (src/lib/dbcr.ts). */}
+              {/* Where a host's DBCR sends the tab back after an app's sign-in (src/lib/dbcr.ts). */}
               <Route path="dbcr/callback" element={<DbcrCallback />} />
               <Route element={<Layout />}>
                 <Route index element={<Dashboard />} />
@@ -98,10 +96,11 @@ function start() {
                 <Route path="f/:id" element={<FileOpen />} />
                 <Route path="dev" element={<Dev />} />
                 <Route path="dev/:id" element={<Dev />} />
-                <Route path="settings" element={<Settings />} />
-                <Route path="settings/github" element={<Settings />} />
-                <Route path="settings/atproto" element={<Settings />} />
-                <Route path="accounts" element={<Accounts />} />
+                {/* Settings' addresses: Home, with the dialog open over it (Layout's paneAt). Sign-ins come back to them. */}
+                <Route path="settings" element={<Dashboard />} />
+                <Route path="settings/github" element={<Dashboard />} />
+                <Route path="settings/atproto" element={<Dashboard />} />
+                <Route path="accounts" element={<Dashboard />} />
                 {/* A file's address: /<owner's handle>/<folders>/<name> (src/pages/PathOpen.tsx). Handles never name a route above. */}
                 <Route path=":handle/*" element={<PathOpen />} />
                 {/* Only a path that :handle/* doesn't take (one starting //) lands here; PathOpen sends any other non-address home. */}

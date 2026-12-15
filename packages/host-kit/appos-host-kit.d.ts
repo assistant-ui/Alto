@@ -98,7 +98,8 @@ export declare const RESERVED_METHODS: string[];
 /**
  * "appos.js" (the wrapper, exporting each class, and the main module), "appos-prims.js" (the built-ins it imports) and
  * "app.js" (the app's module): load every module it returns. `storageBytes`: the storage limit, past which a write
- * that grows the facet's SQLite throws storage-full.
+ * that grows the facet's SQLite throws storage-full. With or without it, the app's storage has no
+ * onNextSessionRestoreBookmark: a facet's restore rewinds its supervisor's storage too.
  */
 export declare function backendModules(
   code: string,
