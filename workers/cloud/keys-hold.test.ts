@@ -104,7 +104,7 @@ before(async () => {
   // Date.now moved by the test (/skew): every object of the Worker runs in this one isolate.
   const banner = `{ const now = Date.now; globalThis.__skew = 0; Date.now = () => now() + globalThis.__skew; }`;
   const cloud = (await build({ stdin: { contents: `export * as cloud from "./worker.ts"; export { instanceName } from "./routing.ts";`, resolveDir: "workers/cloud", loader: "ts" }, bundle: true, write: false, format: "esm", platform: "neutral", mainFields: ["module", "main"], conditions: ["workerd", "worker", "browser", "import"], external: ["cloudflare:*", "node:*"], logLevel: "error", banner: { js: banner } })).outputFiles[0].text;
-  const classes = ["AppRunner", "AppStore", "KeyStore", "Inbox", "LiveFile", "FileQuota", "AiAccount", "HookRelay", "SignInRenewals", "Drive", "Directory", "OAuthClients", "Workspace", "GithubAccount", "MintStore", "DbatStore"];
+  const classes = ["AppRunner", "AppData", "AppStore", "KeyStore", "Inbox", "LiveFile", "FileQuota", "AiAccount", "HookRelay", "SignInRenewals", "Drive", "Directory", "OAuthClients", "Workspace", "GithubAccount", "MintStore", "DbatStore"];
   const entrypoints = ["Gateway", "Tail", "InstanceApi", "AppEntry", "ShellEntry"];
   const main = `import { cloud, instanceName } from "./cloud.js";
 ${[...classes, ...entrypoints].map((c) => `export const ${c} = cloud.${c};`).join("\n")}
