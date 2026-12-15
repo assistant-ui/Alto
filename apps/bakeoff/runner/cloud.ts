@@ -99,25 +99,44 @@ const AS_RUN = ["setpriv", `--reuid=${RUN_USER}`, `--regid=${RUN_USER}`, "--init
  * run that hogs CPU or memory can't starve or take down the runner and its proxy.
  */
 const BEHIND = ["-n", "10", "choom", "-n", "1000", "--"];
-/** Kills every process of the run user. */
-const killAll = () => void spawnSync("prlimit", [...CAPPED, ...AS_RUN, "kill", "-KILL", "-1"], { stdio: "ignore", env: bare() });
+/** How long a command the runner runs as the run user to clean up may take: the run could stop it (SIGSTOP) to hold the runner. */
+const CLEAN_COMMAND_MS = 10_000;
+/** nobody's id, which nothing in the container runs as: killAll's killer is nobody but in effect. */
+const NOBODY = 65_534;
+/**
+ * Kills every process of the run user. First one kill(-1) as the run user, which the kernel sends to all of them at
+ * once, so none can fork past it (a fork bomb, R24b), from a process the run can't signal or stop (R24): its real and
+ * saved uid are nobody's, only its effective uid the run user's. Killing from root, process by process, let a fork bomb
+ * through even with all of it seen stopped first. Then, from the runner (root), what kill(-1) can't reach: a process
+ * that runs as the run user only in effect.
+ */
+const killAll = () => {
+  const { uid } = idsOf(RUN_USER);
+  const killer = `import os; os.setgroups([]); os.setresgid(${NOBODY}, ${NOBODY}, ${NOBODY}); os.setresuid(${NOBODY}, ${uid}, ${NOBODY}); os.kill(-1, 9)`;
+  spawnSync("python3", ["-I", "-c", killer], { stdio: "ignore", env: bare() });
+  for (const pid of processesAs(uid)) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {} // Gone since.
+  }
+};
 /**
  * The tmpfs folders every user can write, and the most inodes each may hold (the README's nr_inodes): an empty file
  * there costs no bytes, but kernel memory that no limit of the container's holds. (The run can't write /run/lock,
  * Dockerfile; /dev/mqueue is held by the kernel's own queue limits.)
  */
 const SHARED = { "/tmp": 65_536, "/var/tmp": 65_536, "/dev/shm": 4_096 };
-/** Whether a process (not a zombie) still runs as `uid`, really or in effect. */
-const runsAs = (uid: number) =>
+/** The processes (not zombies) that run as `uid`, really or in effect. */
+const processesAs = (uid: number) =>
   readdirSync("/proc")
     .filter((pid) => /^\d+$/.test(pid))
-    .some((pid) => {
+    .flatMap((pid) => {
       try {
         const status = readFileSync(`/proc/${pid}/status`, "utf8");
         const [real, effective] = /^Uid:\s+(\d+)\s+(\d+)/m.exec(status)!.slice(1).map(Number);
-        return !/^State:\s+Z/m.test(status) && (real === uid || effective === uid);
+        return !/^State:\s+Z/m.test(status) && (real === uid || effective === uid) ? [Number(pid)] : [];
       } catch {
-        return false; // Gone since.
+        return []; // Gone since.
       }
     });
 
@@ -174,14 +193,14 @@ const CLEAN_MS = 30_000;
  */
 export async function cleanUp(): Promise<void> {
   const { uid } = idsOf(RUN_USER);
-  for (const until = Date.now() + CLEAN_MS; runsAs(uid); await sleep(200)) {
+  for (const until = Date.now() + CLEAN_MS; processesAs(uid).length; await sleep(200)) {
     if (Date.now() > until) {
       say(`A process of ${RUN_USER} outlived its run and its kill: the runner exits, so its container restarts clean.`);
       process.exit(1);
     }
     killAll();
   }
-  spawnSync("prlimit", [...CAPPED, ...AS_RUN, "ipcrm", "--all"], { stdio: "ignore", env: bare() });
+  spawnSync("prlimit", [...CAPPED, ...AS_RUN, "ipcrm", "--all"], { stdio: "ignore", env: bare(), timeout: CLEAN_COMMAND_MS, killSignal: "SIGKILL" });
   await new Promise((resolve) => execFile("find", [...Object.keys(SHARED), "/dev/mqueue", "-xdev", "-user", String(uid), "-delete"], { env: bare() }, resolve));
   rmSync(RUNS, { recursive: true, force: true });
   mkdirSync(RUNS, { recursive: true });

@@ -20,8 +20,8 @@ one, its log as a conversation drawn with assistant-ui.
   its LAN, its tailnet and host.docker.internal, and the agent runs as an unprivileged user with every capability
   dropped, so it can't undo it. Its only credential is the agent's own. What it built, and its trace, are read in a
   second container with no network (`runner/collect.mjs`); nothing of a run's is read on the machine itself. It claims
-  no run while less than `BAKEOFF_MIN_FREE_MB` (2,048) is free where its runs' folders are, and stops the run with the
-  largest folder if space drops under that. Its helpers on a run's folder (collect, sign) are killed after 5 minutes, by
+  no run while less than `BAKEOFF_MIN_FREE_MB` (2,048), or a twentieth of the inodes, is free where its runs' folders
+  are, and stops the run with the largest folder if either drops under that. Its helpers on a run's folder (collect, sign) are killed after 5 minutes, by
   a timer the run can't reach. `bakeoff-runner copy <from> <to>` copies one file's ended runs into another.
 - **Play** (a convert run): Play on a finished run queues a run that makes its files an appOS app. Its agent also gets
   appOS's kit read-only at `/appos` (`runner/kit.ts`: the docs, the SDK and two example apps), and the app it leaves
@@ -69,7 +69,7 @@ a sign-in of its own:
 
 ```sh
 for n in 1 2; do
-  docker run -d --name bakeoff-cloud-$n --restart unless-stopped --cap-add NET_ADMIN --cap-add SYS_RESOURCE --oom-score-adj -1000 --memory 2g --pids-limit 2500 --tmpfs /dev/shm:size=64m,nr_inodes=4096 --tmpfs /tmp:size=512m,nr_inodes=65536 --tmpfs /var/tmp:size=512m,nr_inodes=65536 --sysctl net.ipv6.conf.all.disable_ipv6=1 --sysctl kernel.shm_rmid_forced=1 --log-opt max-size=50m --log-opt max-file=3 -e BAKEOFF_RUNNER_NAME=appos-cloud-$n -e BAKEOFF_RUN_UID=$((2000 + n)) -e ANTHROPIC_API_KEY -e ANTHROPIC_BASE_URL -e BAKEOFF_RUN_MINUTES -e BAKEOFF_RUN_TOKENS -e BAKEOFF_MIN_FREE_MB -v bakeoff-cloud-$n:/data bakeoff-cloud-runner --kind cloud <the Bakeoff file's CLI URL>
+  docker run -d --name bakeoff-cloud-$n --restart unless-stopped --cap-add NET_ADMIN --cap-add SYS_RESOURCE --oom-score-adj -1000 --memory 2g --pids-limit 2500 --tmpfs /dev/shm:size=64m,nr_inodes=4096 --tmpfs /tmp:size=512m,nr_inodes=65536 --tmpfs /var/tmp:size=512m,nr_inodes=65536 --sysctl net.ipv6.conf.all.disable_ipv6=1 --sysctl kernel.shm_rmid_forced=1 --log-opt max-size=50m --log-opt max-file=3 -e BAKEOFF_RUNNER_NAME=appos-cloud-$n -e BAKEOFF_RUN_UID=$((2000 + n)) -e ANTHROPIC_API_KEY -e ANTHROPIC_BASE_URL -e BAKEOFF_RUN_MINUTES -e BAKEOFF_RUN_TOKENS -e BAKEOFF_MIN_FREE_MB -v bakeoff-cloud-$n:/data -v bakeoff-runs-$n:/var/lib/bakeoff bakeoff-cloud-runner --kind cloud <the Bakeoff file's CLI URL>
 done
 ```
 
@@ -86,10 +86,10 @@ entries (its burst of 250, then 25 a second for the 2 minutes a connection may w
 quota throttles the runner along with the run that used it up. The sized tmpfs at /dev/shm, /tmp and /var/tmp, the
 only folders a run shares with the runner and can write, keep it from parking memory or filling the disk there (the
 image's Chromium doesn't use /dev/shm); their inode caps (`nr_inodes`) keep it from taking the host's kernel memory
-with empty files, which no container limit counts, and the runner won't start without them. Run folders are on the
-container's own disk: put `/var/lib/bakeoff` on a volume of its own, sized for a run, so a run can't fill the host's;
-the runner claims nothing while less than `BAKEOFF_MIN_FREE_MB` (2,048) is free there, and stops a run that takes it
-below that.
+with empty files, which no container limit counts, and the runner won't start without them. Run folders are in
+`/var/lib/bakeoff`, on a volume of its own (`bakeoff-runs-$n`; size it for a run, so a run can't fill the host's
+disk); the runner claims nothing while less than `BAKEOFF_MIN_FREE_MB` (2,048), or a twentieth of its inodes, is free
+there, and stops a run that takes it below that.
 
 What's left: the containers share the host's kernel, so a run can still press on what the kernel holds for the whole
 host (its memory, its tables, its locks) past the limits above. Before appOS Cloud runs crafts for anyone, run each

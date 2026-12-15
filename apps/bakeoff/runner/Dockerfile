@@ -69,7 +69,8 @@ RUN echo 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --disable-dev-shm-usage"' > /et
 ENV XDG_CONFIG_HOME=/data/config BAKEOFF_HOME=/var/lib/bakeoff
 # tini is the container's first process: it reaps what a run leaves behind when its processes are killed, which
 # the runner (a child of it) can't, so they don't pile up as zombies. /run/lock is on the container's writable layer,
-# the host's disk, so the run can't write there: the folders it can are tmpfs the README caps.
+# the host's disk, so the run can't write there: the folders it shares with the runner are tmpfs the README caps, and
+# its own folder is on the volume at /var/lib/bakeoff, under the runner's disk floor.
 RUN apt-get update && apt-get install -y --no-install-recommends tini && rm -rf /var/lib/apt/lists/* \
   && mkdir -m 700 /data && mkdir -p /var/lib/bakeoff && chmod 755 /run/lock \
   && useradd --no-create-home --shell /usr/sbin/nologin --uid 1999 bakeoff

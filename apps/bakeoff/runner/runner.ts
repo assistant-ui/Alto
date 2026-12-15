@@ -105,13 +105,15 @@ export const runDir = (run: Pick<Run, "id">) => join(RUNS, `run-${run.id}-${proc
 /** The runs going on in this runner, by folder: how to stop each, saying why (watchDisk). */
 export const live = new Map<string, (why: string) => void>();
 /**
- * The free space a runner keeps where its runs' folders are (BAKEOFF_MIN_FREE_MB, 2,048 unless set): with less, it
- * claims no run and stops the live run whose folder is largest. A run writes without limit, and others share the disk.
+ * The free space a runner keeps where its runs' folders are (BAKEOFF_MIN_FREE_MB, 2,048 unless set, and a twentieth of
+ * the inodes): with less, it claims no run and stops the live run whose folder is largest. A run writes without limit,
+ * and others share the disk; an empty file costs an inode and next to no bytes, and a filesystem with a fixed count
+ * (ext4) can run out of them with its bytes nearly all free. One that makes them as needed counts 0.
  */
 const minFree = () => Number(process.env.BAKEOFF_MIN_FREE_MB || 2048) * 1024 * 1024;
 const lowOnDisk = () => {
-  const { bavail, bsize } = statfsSync(HOME);
-  return bavail * bsize < minFree();
+  const { bavail, bsize, files, ffree } = statfsSync(HOME);
+  return bavail * bsize < minFree() || (files > 0 && ffree < files / 20);
 };
 /** How often a runner looks at its free space, with runs going or a claim waiting on it. */
 const DISK_MS = 10_000;
@@ -122,7 +124,7 @@ export function watchDisk() {
     if (!live.size || !lowOnDisk()) return;
     const sized = await Promise.all([...live.keys()].map(async (dir) => ({ dir, kb: await helper("du", ["-sk", dir], "").then((out) => Number.parseInt(out, 10) || 0, () => 0) })));
     const largest = sized.reduce((a, b) => (b.kb > a.kb ? b : a));
-    say(`Under ${minFree() / 1024 / 1024} MB free: stopping the run in ${largest.dir}, the largest (${largest.kb} KB).`);
+    say(`Under ${minFree() / 1024 / 1024} MB, or a twentieth of the inodes, free: stopping the run in ${largest.dir}, the largest (${largest.kb} KB).`);
     live.get(largest.dir)?.(`Stopped: the runner's disk was nearly full, and this run's folder was the largest (${Math.round(largest.kb / 1024)} MB).`);
   }, DISK_MS).unref();
 }
@@ -944,7 +946,7 @@ async function serve(file: Bakeoff, runner: string, claims: Claims, run: (run: R
   for (;;) {
     try {
       if (lowOnDisk()) {
-        if (!low) say(`Under ${minFree() / 1024 / 1024} MB free under ${HOME}: claiming no runs until there's more.`);
+        if (!low) say(`Under ${minFree() / 1024 / 1024} MB, or a twentieth of the inodes, free under ${HOME}: claiming no runs until there's more.`);
         low = true;
         await sleep(DISK_MS);
         continue;
