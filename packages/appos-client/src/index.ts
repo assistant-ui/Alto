@@ -216,7 +216,7 @@ export interface IndexedFile {
   /** Its address, for whoever may open it: <host>/<owner's handle>/<folders>/<name>.<ext>. */
   url?: string;
   /**
-   * The forks of its app on this device that it can be forked into (appos.files.fork(key, { into: did })). Only on a
+   * The forks of its app that the user made on this device, which it can be forked into (appos.files.fork(key, { into: did })). Only on a
    * file its owner can fork. Absent when there is none.
    */
   forks?: { did: string; name: string }[];

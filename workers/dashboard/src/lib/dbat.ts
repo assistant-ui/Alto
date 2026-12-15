@@ -6,7 +6,7 @@
 // A file on another host (one the shell is signed in to, host-client.ts) has its own host's broker: framed here the
 // first time an app on such a file asks for a token (brokerHelloFor), found as a site finds it (appos-host's unstable_dbatBroker:
 // the host's /.well-known/openid-configuration), so the app's calls go to that host with a token of its own too.
-import { useEffect, useRef, useState, createElement } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, createElement } from "react";
 import { useAccount } from "./cloud";
 import { brokerHello as hostBrokerHello, brokerNamed, unstable_dbatBroker, type DbatBroker as HostBroker } from "../../../../packages/appos-host/src/dbat";
 import { fileHost, onShellHost } from "../../../../packages/appos-client/src/dbat";
@@ -63,6 +63,16 @@ const remoteWord = new Map<string, BrokerWord>();
 /** Waiting for a broker framed again (reachHost) to say how it went. */
 const wordWaiters = new Map<string, (word: BrokerWord) => void>();
 
+/** A host whose broker waits for its Allow tap (storage access): AllowSheet shows it. */
+let allowing: { host: string } | undefined;
+const allowListeners = new Set<() => void>();
+function allowNeeded(host: string, on: boolean): void {
+  if (on) allowing = { host };
+  else if (allowing?.host === host) allowing = undefined;
+  else return;
+  allowListeners.forEach((f) => f());
+}
+
 /** Frames the broker of `host` here, keeping what it says (connectHost reads it). */
 function frameRemote(host: string): HostBroker | undefined {
   const me = clientMetadata(location.origin);
@@ -72,7 +82,7 @@ function frameRemote(host: string): HostBroker | undefined {
     wordWaiters.delete(host);
   };
   try {
-    const broker = unstable_dbatBroker({ host, clientId: me.client_id, redirectUri: me.redirect_uris[0]!, framePath: REMOTE_BROKER_PATH, onReady: () => said("ready"), onSignInRequired: said });
+    const broker = unstable_dbatBroker({ host, clientId: me.client_id, redirectUri: me.redirect_uris[0]!, framePath: REMOTE_BROKER_PATH, onReady: () => said("ready"), onSignInRequired: said, onAllowNeeded: (on) => allowNeeded(host, on) });
     remote.set(host, broker);
     framedAt.set(broker, Date.now());
     return broker;
@@ -257,6 +267,53 @@ export function DbatBroker() {
       ? { position: "fixed", left: 0, right: 0, bottom: 0, width: "100%", height: 56, border: 0, zIndex: 2147483647, background: "Canvas" }
       : { position: "fixed", width: 0, height: 0, border: 0, visibility: "hidden" },
   });
+}
+
+const FRAME_HIDDEN = "position:fixed;width:0;height:0;border:0;visibility:hidden";
+const browserName = () => (/Safari\//.test(navigator.userAgent) && !/Chrome|Chromium|CriOS|Android/.test(navigator.userAgent) ? "Safari" : "Your browser");
+
+/**
+ * "Safari needs your OK for appOS to reach home.example.com.": the shell's own sheet, over the whole page and never in an
+ * app's area, since reaching a host is the shell's business, not any app's. A host's broker waits for a tap for storage access (only
+ * where the browser wants one, once per browser and host: after it, its refresh cookie carries on). The sheet says why;
+ * the button is the broker's own (its frame laid over the sheet's slot), since only a tap in that frame counts. Not now
+ * hides it; the app's ask then times out as it would.
+ */
+export function AllowSheet() {
+  const [want, setWant] = useState(allowing);
+  const slot = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const f = () => setWant(allowing);
+    allowListeners.add(f);
+    return () => void allowListeners.delete(f);
+  }, []);
+  useLayoutEffect(() => {
+    const frame = want && remote.get(want.host)?.frame;
+    if (!frame) return;
+    const place = () => {
+      const r = slot.current?.getBoundingClientRect();
+      if (r) frame.style.cssText = `position:fixed;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;border:0;z-index:2147483647;background:transparent;color-scheme:light dark`;
+    };
+    place();
+    addEventListener("resize", place);
+    return () => {
+      removeEventListener("resize", place);
+      frame.style.cssText = FRAME_HIDDEN;
+    };
+  }, [want]);
+  if (!want) return null;
+  const host = new URL(want.host).host;
+  return createElement(
+    "div",
+    { className: "allow-sheet-backdrop" },
+    createElement(
+      "div",
+      { className: "app-info allow-sheet", role: "dialog", "aria-label": `Allow ${host}` },
+      createElement("p", { className: "notice" }, `${browserName()} needs your OK for appOS to reach ${host}.`),
+      createElement("div", { ref: slot, className: "allow-sheet-slot" }),
+      createElement("div", { className: "app-info-actions" }, createElement("button", { type: "button", className: "ghost", onClick: () => allowNeeded(want.host, false) }, "Not now")),
+    ),
+  );
 }
 
 /** Whether the browser lets this page reach the person's local network: "denied" once they said no. */

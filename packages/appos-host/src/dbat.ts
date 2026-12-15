@@ -38,10 +38,16 @@ export interface DbatBrokerOptions {
   onSignInRequired?: (reason: "login_required" | "consent_required") => void;
   /** The broker hands out tokens now: the host knows the person and lets this site in. */
   onReady?: () => void;
+  /**
+   * The broker waits for a tap on its own Allow button (the browser wants one for storage access: Safari), or no longer.
+   * Given, this page shows `frame` itself while it waits (where it explains why, the button in full view); else the
+   * broker shows it as a bar at the foot of the page.
+   */
+  onAllowNeeded?: (needed: boolean) => void;
 }
 
 export interface DbatBroker {
-  /** The broker's frame: hidden, or a bar at the foot of the page while it waits for a tap. Restyle it if you like. */
+  /** The broker's frame: hidden, or a bar at the foot of the page while it waits for a tap (see onAllowNeeded). */
   readonly frame: HTMLIFrameElement;
   /**
    * Sends the whole tab to the host's sign-in (top-level, never a popup or a frame), which brings the person back to
@@ -108,7 +114,8 @@ export function unstable_dbatBroker(options: DbatBrokerOptions): DbatBroker {
   frame.setAttribute("aria-hidden", "true");
   frame.style.cssText = HIDDEN;
   const show = (on: boolean) => {
-    frame.style.cssText = on ? SHOWN : HIDDEN;
+    if (options.onAllowNeeded) options.onAllowNeeded(on);
+    else frame.style.cssText = on ? SHOWN : HIDDEN;
     frame.tabIndex = on ? 0 : -1;
     if (on) frame.removeAttribute("aria-hidden");
     else frame.setAttribute("aria-hidden", "true");

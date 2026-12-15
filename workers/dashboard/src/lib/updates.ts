@@ -250,8 +250,8 @@ interface Staged {
 /**
  * Runs the sandbox's install checks in the shell (verifySigned: who signed it, against the keys its DID lists now),
  * then hands the bundle to the app's sandbox origin, in a hidden boot page, for its own. With `apply` the origin
- * stores it. The shell checks first because the sandbox, which pins a did:plc's keys, takes an update while the DID
- * document can't be read, and the shell, which pins none, would then refuse to store a build the sandbox holds.
+ * stores it. The shell checks first because the sandbox may take an update while the DID document can't be read,
+ * and the shell would then refuse to store a build the sandbox holds.
  */
 async function stage(app: InstalledApp, bundle: ArrayBuffer, apply: boolean): Promise<Staged> {
   const verified = await verifySigned(new Uint8Array(bundle));
@@ -267,7 +267,7 @@ async function stage(app: InstalledApp, bundle: ArrayBuffer, apply: boolean): Pr
       makeError: (code, message) =>
         code === "no-sandbox"
           ? new UpdateError("The app's sandbox did not answer.")
-          : new UpdateError(code === "keys-changed" ? `${message} (Install the new version by hand to replace the app.)` : message),
+          : new UpdateError(message),
     },
   ).done;
   return { ...(answer as unknown as Omit<Staged, "verified" | "origin">), verified, origin };
@@ -391,7 +391,7 @@ async function swapIn(app: InstalledApp, bundle: ArrayBuffer, staged: Staged) {
   await replaceBundle(app.id, bundle, app.source, staged.verified);
   const hash = await sha256Hex(bundle);
   const build = await bundleHash(bundle);
-  const trust = await confirmTrust(app.bundleId, (await getApp(app.id))?.trust ?? app.trust, asTrust(staged.trust), false);
+  const trust = await confirmTrust(app.bundleId, (await getApp(app.id))?.trust ?? app.trust, asTrust(staged.trust));
   const named = staged.hash === hash && staged.bundleHash === build && trust?.identity;
   await updateApp(
     app.id,

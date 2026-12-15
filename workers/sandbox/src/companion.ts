@@ -21,7 +21,7 @@ interface Answer {
 
 /**
  * Stores the bundle the app sent, as the app stores it, once it checks out: signed as the app the record names, by a
- * key the record pins, with the hash the record gives. For a range-loaded app `bytes` is its integrity block: this
+ * key the record's DID listed, with the hash the record gives. For a range-loaded app `bytes` is its integrity block: this
  * origin then reads the files from the bundle's URL, checked against it.
  */
 async function install(db: IDBDatabase, { kind, meta }: CompanionBundle, bytes: Uint8Array): Promise<void> {

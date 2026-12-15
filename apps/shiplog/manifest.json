@@ -8,6 +8,9 @@
   "appos": {
     "did": "did:web:appos.assistant-ui.workers.dev:apps:shiplog",
     "update": "https://appos.assistant-ui.workers.dev/apps/shiplog/updates.json",
-    "connections": { "github": { "scopes": ["read"] } }
+    "apis": ["files"],
+    "home": true,
+    "connections": { "github": { "scopes": ["read"] } },
+    "actors": { "Shiplog": { "main": "backend.js" } }
   }
 }

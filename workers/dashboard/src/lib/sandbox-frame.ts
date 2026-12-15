@@ -441,7 +441,7 @@ export async function checkKeys(trust: Trust | undefined): Promise<KeysCheck> {
   const age = Date.now() - identity.verifiedAt;
   if (age >= 0 && age < KEYS_RECHECK_MS) return { revoked: false };
   try {
-    const next = await checkIdentity(identity.id, identity.signers, { previous: identity });
+    const next = await checkIdentity(identity.id, identity.signers);
     return { revoked: false, identity: next };
   } catch (error) {
     return error instanceof IdentityError ? { revoked: true, message: error.message } : { revoked: false };
@@ -460,7 +460,7 @@ export function watchKeys(trust: Trust | undefined, changed: (next: Trust, revok
     const result = await checkKeys(current);
     checking = false;
     if (stopped || (!result.revoked && !result.identity)) return;
-    // Keep the pins. An open after a confirmed revocation must check with the publisher even if now offline.
+    // An open after a confirmed revocation must check with the publisher even if now offline.
     current = { ...current, identity: result.revoked ? { ...current.identity!, verifiedAt: 0 } : result.identity };
     if (result.revoked) stop();
     changed(current, result.revoked);
@@ -477,28 +477,28 @@ export function watchKeys(trust: Trust | undefined, changed: (next: Trust, revok
 }
 
 const sameKeys = (a: VerifiedIdentity, b: VerifiedIdentity) =>
-  a.id === b.id && [a.signers, a.keys, a.pinnedKeys].every((list, i) => {
-    const other = [b.signers, b.keys, b.pinnedKeys][i]!;
+  a.id === b.id && [a.signers, a.keys].every((list, i) => {
+    const other = [b.signers, b.keys][i]!;
     return list.length === other.length && list.every((k, j) => k === other[j]);
   });
 
 /**
  * The trust to keep from a boot page's answer (AUI-888). The boot page shares its origin with the app's code, which
  * can answer in its place, so its identity goes in only as the parent's own read of the DID confirms it (checkIdentity
- * against a did:plc's keys the parent pinned, at the parent's clock); an answer for another DID, or one the parent can't
+ * against the keys the DID lists now, at the parent's clock); an answer for another DID, or one the parent can't
  * confirm, keeps what the parent had. The same keys as kept confirm nothing new: the kept read (and its time) stays,
- * and the parent's own checks (watchKeys) renew it. `takeover`: the person chose to accept the app's new keys.
+ * and the parent's own checks (watchKeys) renew it.
  */
-export async function confirmTrust(did: string, kept: Trust | undefined, answered: Trust | undefined, takeover: boolean): Promise<Trust | undefined> {
+export async function confirmTrust(did: string, kept: Trust | undefined, answered: Trust | undefined): Promise<Trust | undefined> {
   const said = answered?.identity;
   const known = kept?.identity;
   if (!answered || !said || said.id !== did) return kept;
   // Only the identity, read here: nothing else the answer says is kept (its `highest` is the app's word; the parent's
   // own stays).
   const highest = kept?.highest ? { highest: kept.highest } : {};
-  if (known && !takeover && sameKeys(known, said)) return { ...highest, identity: known };
+  if (known && sameKeys(known, said)) return { ...highest, identity: known };
   try {
-    const own = await checkIdentity(did, said.signers, { previous: known, takeover });
+    const own = await checkIdentity(did, said.signers);
     return { ...highest, identity: own };
   } catch {
     return kept;

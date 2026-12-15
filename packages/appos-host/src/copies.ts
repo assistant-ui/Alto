@@ -113,8 +113,8 @@ export async function copyOf(id: string, sandbox: string | undefined, salt: stri
 
 /**
  * Where this page keeps what the sandbox checks each of its copies of an app against: the identity it last verified
- * there (the keys it trusts, a did:plc's pinned, and when its DID was last read). The sandbox can't keep it: the app writes everything its own
- * origin stores, so it could pin its own keys. (Which builds may run there, the copy keeps itself.) Each record
+ * there (the DID's keys, and when it was last read). The sandbox can't keep it: the app writes everything its own
+ * origin stores, so it could put off the next read of its DID. (Which builds may run there, the copy keeps itself.) Each record
  * is a string, kept as given, under its copy's origin (one per app, page and salt). Default: this page's localStorage.
  * A record lost (storage cleared) makes the copy's next open check the app as a first install.
  */
@@ -257,7 +257,7 @@ export async function stageBundle(id: string, bundle: ArrayBuffer, options: Stag
   // Only an update stored moves the record on: a build checked but not stored hasn't run. Its identity only as this
   // page's own read of the DID confirms it (confirmTrust).
   if (apply && answer.applied === true) {
-    const confirmed = await confirmTrust(id, trust, asTrust(answer.trust), false);
+    const confirmed = await confirmTrust(id, trust, asTrust(answer.trust));
     await keepTrust(store, origin, { ...confirmed, highest: release });
     // Its hashes are this page's own, of the bytes it sent: the answer's could pin the copy to a build the app chose.
     noteApplied(id, await sha256Hex(new Uint8Array(bundle)), await sha512Hex(inner), manifest, release);

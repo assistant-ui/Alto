@@ -20,7 +20,7 @@
 //   boot -> host  appos:ready
 //   host -> boot  appos:prepare { did }   a first visit's early boot page, while the bundle still streams: the DID read starts
 //   host -> boot  appos:remote { url, start }   an app from a URL (`bundle: { remote }`)
-//   host -> boot  appos:load-range { url, did, hash, seed, trust, recheck?, takeover?, path? }   a signed bundle at a URL, read by range
+//   host -> boot  appos:load-range { url, did, hash, seed, trust, recheck?, path? }   a signed bundle at a URL, read by range
 //                 on appos:error with no code (the sandbox couldn't read the URL): appos:open, then the whole bundle, as below
 //   host -> boot  appos:open { hash, bundleHash, trust, recheck?, path? }   the origin may hold it already (that build)
 //   boot -> host  appos:need-bundle
@@ -28,8 +28,6 @@
 //   boot -> host  appos:loaded { identity, trust }   `trust` (a signed app's): what the copy is checked against next,
 //                 kept in this page (TrustStore), never on the app's origin, and sent with every open. `recheck` once
 //                 this page found the app's DID no longer lists its keys (checkKeys): the boot page reads it and refuses
-//   boot -> host  appos:error { code: "keys-changed" }   `onKeysChanged` may answer yes: the same load again with
-//                 `takeover`, which erases this page's copy first
 //   host -> boot  appos:loaded:reply         the boot page waits for it (up to a second), then navigates to the app
 //   app  -> host  appos:painted, appos:hold { hold }, appos:release { hold }   FCP and appos.delayShow() holds before onPainted
 //   app  -> host  appos:location { path }, appos:restart (it opens again where it was)
@@ -94,7 +92,7 @@ export interface LoadOptions {
   /** The page's route to land on. Default: the app's own start page. */
   path?: string;
   /**
-   * Where this page keeps what the sandbox checks its copy of a signed app against (TrustStore): the keys it trusts (a did:plc's pinned),
+   * Where this page keeps what the sandbox checks its copy of a signed app against (TrustStore): the DID's keys as last read,
    * and when the app's DID was last read. Default: localStorage.
    */
   trustStore?: TrustStore;
@@ -125,11 +123,6 @@ export interface LoadOptions {
   /** The app's page is ready to show: painted, with its appos.delayShow() holds released. */
   onPainted?: (app: EmbeddedApp) => void;
   onError?: (error: EmbedError) => void;
-  /**
-   * The app's did:plc now lists keys that never signed this page's copy (a did:web's new key is just accepted). Yes runs the new one and erases this page's copy of
-   * the old one first; no (or none) fails with "keys-changed".
-   */
-  onKeysChanged?: (app: EmbeddedApp) => boolean | Promise<boolean>;
   /** The app's page moved (its appos:location). */
   onLocation?: (path: string) => void;
   /**
@@ -520,8 +513,6 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
   let at: unknown = options.path;
   let landAt: unknown = options.path;
   const landing = () => (typeof landAt === "string" ? { path: landAt } : {});
-  // Set once onKeysChanged said yes: every load from then on replaces the copy's keys, as the visitor chose.
-  let takeover = false;
   let bootingSource = false;
 
   // The boot page (or a direct open) has bootTimeoutMs of this page's time in view to answer, and is loaded again
@@ -601,7 +592,7 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
   const sendBundleNow = () => {
     if (!bundle || !("bytes" in bundle)) return;
     const bytes = bundle.bytes.slice(0);
-    if (bundle.signed) frame.post({ type: "appos:load", bundle: bytes, trust, ...(takeover && { takeover }), ...landing() }, [bytes]);
+    if (bundle.signed) frame.post({ type: "appos:load", bundle: bytes, trust, ...landing() }, [bytes]);
     else frame.post({ type: "appos:load-url", bundle: bytes, url: bundle.id, ...landing() }, [bytes]);
   };
 
@@ -613,15 +604,14 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       return;
     }
     if ("bytes" in bundle) {
-      if (takeover) sendBundleNow();
       // `bundleHash` pins the build: `hash` is only the label the copy keeps it under, which the app's code can write.
-      else frame.post({ type: "appos:open", hash: bundle.hash, bundleHash: bundle.build, ...trusted(), ...rechecked(), ...landing() });
+      frame.post({ type: "appos:open", hash: bundle.hash, bundleHash: bundle.build, ...trusted(), ...rechecked(), ...landing() });
       return;
     }
     // As appOS opens an app its host serves (workers/dashboard/src/lib/sandbox.ts): pinned to the build this page read, from the bytes it read.
     const seed = bundle.seed.map((p) => ({ start: p.start, bytes: p.bytes.slice().buffer as ArrayBuffer }));
     frame.post(
-      { type: "appos:load-range", url: bundle.url, did: bundle.id, hash: bundle.build, seed, trust, ...rechecked(), ...(takeover && { takeover }), ...landing() },
+      { type: "appos:load-range", url: bundle.url, did: bundle.id, hash: bundle.build, seed, trust, ...rechecked(), ...landing() },
       seed.map((p) => p.bytes),
     );
   };
@@ -649,7 +639,7 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
         // The release it runs is this page's own read of the bundle it sent (stageApp's not-newer check reads it).
         const keepAt = trustOrigin;
         const release = "release" in bundle ? bundle.release : undefined;
-        void confirmTrust(bundle.id, trust, answered, takeover).then((confirmed) => {
+        void confirmTrust(bundle.id, trust, answered).then((confirmed) => {
           const next = confirmed && release ? { ...confirmed, highest: release } : confirmed;
           if (!next || next === trust || destroyed) return;
           trust = next;
@@ -690,19 +680,6 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
           .catch((e) => {
             if (!abort.signal.aborted) fail(e);
           });
-        return;
-      }
-      if (d.code === "keys-changed" && !takeover && options.onKeysChanged && bundle && !("remote" in bundle) && app) {
-        const current = app;
-        void Promise.resolve(options.onKeysChanged(current)).then(
-          (yes) => {
-            if (destroyed) return;
-            if (yes !== true) return fail(new EmbedError("keys-changed", String(d.message ?? "The app's keys changed.")));
-            takeover = true;
-            openInBoot();
-          },
-          (e: unknown) => fail(e),
-        );
         return;
       }
       fail(new EmbedError(typeof d.code === "string" ? d.code : "sandbox", String(d.message ?? "The sandbox refused the app.")));

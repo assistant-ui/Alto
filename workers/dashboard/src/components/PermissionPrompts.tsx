@@ -278,7 +278,8 @@ function PromptDialog({ prompt }: { prompt: Prompt }) {
  * - "Allow connections from the open web to <file>?": anyone may then send requests to the file, at its address, its
  *   webhook URL or a URL it signed; the app decides who gets in.
  * - "Let <app> keep up to <amount> of files in <file>?": more room for its blobs, within what its host gives.
- * - "Fork <file> into your fork of <app>?": a copy of the file's data becomes a file of that app (a fork of its own).
+ * - "Fork <file> into your fork of <app>?": a copy of the file's data becomes a file of that app, a fork of the
+ *   file's app that the person made on this device (file-fork.ts; never an app that only says it is a fork).
  */
 function OwnerDialog({ prompt }: { prompt: OwnerPrompt }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -312,7 +313,7 @@ function OwnerDialog({ prompt }: { prompt: OwnerPrompt }) {
       </div>
       {prompt.fork ? (
         <>
-          <p className="notice">That app will read everything in it.</p>
+          <p className="notice">You made this fork on this device. It will read everything in {prompt.fileName}.</p>
           <p className="notice">It gets a copy. {prompt.fileName} stays as it is, and its sign-ins and the people it is shared with aren't copied.</p>
         </>
       ) : room ? (

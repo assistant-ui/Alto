@@ -246,7 +246,8 @@ p{margin:.5rem 0}.muted{color:var(--muted);font-size:13px}code{font-size:12px;wo
 button,.button{font:inherit;font-weight:600;padding:.55rem 1rem;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:var(--on-accent);cursor:pointer;text-decoration:none;display:inline-block}
 .secondary{background:transparent;color:var(--fg);border-color:var(--line)}button:disabled{opacity:.5;cursor:default}
 .row{display:flex;gap:.5rem;align-items:center;margin-top:1.25rem;flex-wrap:wrap}
-body.frame main{margin:0;padding:6px 8px;max-width:none}body.frame .row{margin:0}[hidden]{display:none!important}
+body.frame main{margin:0;padding:6px 8px;max-width:none}body.frame .row{margin:0;justify-content:center}[hidden]{display:none!important}
+@media (max-width:480px){body.frame .wide{display:none}}
 </style></head><body${frame ? ' class="frame"' : ""}><main>${body}</main>${script ? `<script nonce="${nonce}">${script}</script>` : ""}</body></html>`;
   const h = new Headers({
     "content-type": "text/html; charset=utf-8",
@@ -364,7 +365,7 @@ const hostNameOf = (deps: DbatDeps) => (deps.hostName?.replace(/[\u0000-\u001f]/
 function brokerPage(host: URL, setCookies: string[], name: string): Response {
   return page(
     name,
-    `<div id="ui" class="row" hidden><button id="go" disabled>Continue with ${esc(name)}</button><span class="muted">${esc(host.host)}</span><span class="muted" id="status" role="status"></span></div>`,
+    `<div id="ui" class="row" hidden><button id="go" disabled>Allow</button><span class="muted wide">${esc(name)} at ${esc(host.host)}</span><span class="muted" id="status" role="status"></span></div>`,
     { frame: true, script: BROKER_SCRIPT, setCookies },
   );
 }

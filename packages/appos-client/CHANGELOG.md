@@ -10,7 +10,8 @@
   a fork of it. Owner only, from appOS's own page; the vault, sharing, links, web access and schedules are never
   copied.
 - `appos.files.fork(key, { into? })` (the Files app only): "Duplicate" and "Fork into <fork>…" on a file's menu. With
-  `into` (a DID from the file's new `forks` field in `appos.files.all()`), appOS asks the owner first; it rejects with
+  `into` (a DID from the file's new `forks` field in `appos.files.all()`: the forks the user made on this device),
+  appOS asks the owner first; it rejects with
   `cancelled` on a no. Resolves to the copy's name.
 - `backend.fetch` sends the app's data straight to its file's host with the app's own token (DBAT), never through the
   shell; appOS's controls (`/actors`, `/trash`, a file's `_info`, `_members`, `_profiles`, `_upgrade`, `_invite`,

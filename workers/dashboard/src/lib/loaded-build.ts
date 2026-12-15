@@ -28,8 +28,7 @@ export type LoadedCheck<R> =
 /**
  * Checks a boot page's claim. `held`: the build the shell asked for (its hash and SHA-512). `follows`: the app follows
  * its URL, so a moved build is read there (`read`, which checks the head as an install does: its signatures and a
- * signer among the keys its DID lists now; a did:plc's pinned keys are confirmTrust's to check, so an accepted key change or
- * the publisher's rotation passes). A read that fails, or takes over `timeoutMs`, is tried once more after
+ * signer among the keys its DID lists now, so the publisher's new key passes). A read that fails, or takes over `timeoutMs`, is tried once more after
  * `retryMs`.
  */
 export async function checkLoadedBuild<R extends ReadHead>(

@@ -61,6 +61,8 @@ const sheetKey = (s: object) => sheetKeys.get(s) ?? (sheetKeys.set(s, ++sheetCou
  */
 type Filter = "made" | "added" | "updates";
 const FILTERS: Record<Filter, string> = { made: "Made here", added: "Added", updates: "Updates" };
+/** A list row's line about an app: its description's first sentence, which says what the app is. The rest is on its start page. One line fits about 42 characters. */
+const snippet = (description?: string) => description?.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? description;
 const madeHere = (a: AppSummary) => a.source?.kind === "push" || a.source?.kind === "dev" || a.source?.kind === "fork";
 const passes = (a: AppSummary, on: ReadonlySet<Filter>) =>
   (on.has("made") === on.has("added") || on.has("made") === madeHere(a)) && (!on.has("updates") || Boolean(a.updates?.available));
@@ -101,11 +103,8 @@ export function Dashboard() {
   /** The Filter button, while its menu is open. */
   const [filterAnchor, setFilterAnchor] = useState<HTMLElement | null>(null);
   const [view, setView] = useState<View>(savedView);
-  /** The person has switched between list and grid here: from then on a view rises in (styles.css .view-in). */
-  const [switched, setSwitched] = useState(false);
   const showAs = (v: View) => {
     setView(v);
-    setSwitched(true);
     try {
       localStorage.setItem(VIEW_KEY, v);
     } catch {}
@@ -282,7 +281,7 @@ export function Dashboard() {
     icon: a.icon,
     appKey: a.key,
     update: a.updates?.available && releaseLabel(a.updates.available),
-    description: publisherLabel(a).text,
+    description: snippet(a.description) ?? publisherLabel(a).text,
     open: () => void launch(a.id),
     press: () => press(a.id, () => findOpen(a.id)),
     unpress: () => unpress(a.id),
@@ -433,7 +432,8 @@ export function Dashboard() {
       <Invited account={account} onAccepted={() => setRelist((n) => n + 1)} />
       <SkeletonReveal loading={!apps} skeleton={<AppsSkeleton view={view} />}>
         {appItems.length > 0 && (
-          <div key={view} className={switched ? "view-in" : undefined}>
+          // Keyed by the view, so a switch fades in as a load does (styles.css .view-in).
+          <div key={view} className="view-in">
             {view === "grid" ? <AppGrid items={appItems} className="home-grid" /> : <AppList items={appItems} />}
           </div>
         )}

@@ -14,7 +14,7 @@ export interface OwnerPrompt {
   fileName: string;
   /** More room: the bytes asked for, and what the file has now. Absent, with no `fork`: opening it to the open web. */
   storage?: { bytes: number; has: number };
-  /** A copy of the file into `appName`, a fork of the file's app, which then reads everything in it. */
+  /** A copy of the file into `appName`, a fork of the file's app the person made on this device, which then reads everything in it. */
   fork?: true;
   answer: (allow: boolean) => void;
 }

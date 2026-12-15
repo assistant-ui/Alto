@@ -45,7 +45,7 @@ export async function forkApp(id: string): Promise<AppSummary> {
   const { forkWbn } = await import("./fork-bundle");
   const wbn = forkWbn(innerBundle(new Uint8Array(bytes)), { did: app.bundleId, name: app.name, version: app.version, build: app.build });
   if (!wbn) throw new Error(`${app.name} can't be forked yet: its bundle wasn't packed with appOS's packer.`);
-  const fork = await installBundle(wbn.buffer.slice(wbn.byteOffset, wbn.byteOffset + wbn.byteLength) as ArrayBuffer, { kind: "fork", value: `Fork of ${app.name}` });
+  const fork = await installBundle(wbn.buffer.slice(wbn.byteOffset, wbn.byteOffset + wbn.byteLength) as ArrayBuffer, { kind: "fork", value: `Fork of ${app.name}`, of: app.bundleId });
   // A new key each time, so never the original or an earlier fork.
   if (fork.bundleId === app.bundleId || (await appWithBundleId(fork.bundleId))?.id !== fork.id) throw new Error("The fork didn't get its own identity.");
   return fork;

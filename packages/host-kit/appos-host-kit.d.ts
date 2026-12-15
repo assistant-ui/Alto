@@ -17,8 +17,6 @@ export interface VerifiedIdentity {
   method: "key" | "web" | "plc";
   signers: string[];
   keys: string[];
-  pinnedKeys: string[];
-  keysChanged: boolean;
   verifiedAt: number;
 }
 export interface OpenWebInfo {
@@ -78,7 +76,7 @@ export declare class DeployError extends Error {
 }
 /**
  * The cloud's deploy checks: signatures, appos.did, label, the DID's keys
- * (a did:plc's pinned over `previous`; a did:web pins none), no downgrade, and the actor module's text. A host
+ * (as its DID lists them now), no downgrade over `previous`, and the actor module's text. A host
  * also refuses an app whose network is "public" (DeployError "network-public"):
  * only the cloud runs those.
  */

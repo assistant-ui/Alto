@@ -1,7 +1,7 @@
 {
   "name": "Code",
   "short_name": "Code",
-  "description": "Code-OSS, the open source core of VS Code, on files kept on this device.",
+  "description": "VS Code's open source core. Code-OSS, on files kept on this device.",
   "start_url": "/",
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],

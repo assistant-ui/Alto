@@ -519,7 +519,6 @@ export interface OpenTiming {
 }
 
 interface LaunchHandlers {
-  /** `code` "keys-changed": relaunch with `takeover` if the user agrees. */
   onError: (message: string, code?: string) => void;
   /** The app's own document has loaded; safe to show the frame. */
   onAppLoaded: (timing: OpenTiming) => void;
@@ -554,8 +553,6 @@ interface LaunchOptions {
   startPath?: string;
   /** Remember what the sandbox holds (installed apps only). Default true. */
   persist?: boolean;
-  /** Accept new signing keys and erase the app's data on its origin. */
-  takeover?: boolean;
   /** The live file (file) this frame runs; the SDK reads it (appos.liveFile()). */
   liveFile?: LiveFile;
   /** The frame is a page another app shows (src/lib/embeds.ts): who, the selection there, and where its height goes. */
@@ -626,7 +623,7 @@ export function launch(
   iframe: HTMLIFrameElement,
   app: InstalledApp,
   { onError: shown, onAppLoaded, onHide, onLocation, onRestart, onIdentity, onAccess }: LaunchHandlers,
-  { startPath, persist = true, takeover = false, liveFile, embed, early, paints = false, hold }: LaunchOptions = {},
+  { startPath, persist = true, liveFile, embed, early, paints = false, hold }: LaunchOptions = {},
 ): () => void {
   // Every way this frame can't open the app is a refusal the person didn't choose: shown, and filed under the app.
   const onError = (message: string, code?: string) => {
@@ -830,16 +827,11 @@ export function launch(
           ...pin,
           ...(seed && { seed }),
           path: startPath,
-          ...(takeover ? { takeover: true } : {}),
           ...(verifyKeys ? { recheck: true } : {}),
           trust: sandboxTrust(app),
         },
         seed?.map((p) => p.bytes) ?? [],
       );
-    } else if (takeover) {
-      path = "boot-transfer";
-      const bundle = app.bundle.slice(0);
-      frame.post({ type: "appos:load", bundle, path: startPath, takeover: true, trust: sandboxTrust(app) }, [bundle]);
     } else {
       // `bundleHash` pins the build: `hash` is only the label the origin keeps it under, which the app's code can write.
       const bundleHash = await appHash(app);
@@ -889,8 +881,7 @@ export function launch(
       const url = loadedApp.followsUrl ? loadedApp.bundleUrl : undefined;
       const check = await checkLoadedBuild(data, { hash: expected, bundleHash }, url ? {
         did: loadedApp.bundleId,
-        // Its keys as its DID lists them now: a did:plc's pinned keys are confirmTrust's to check, below, so a key
-        // change the person accepted (takeover) or the publisher's rotation goes through.
+        // Its keys as its DID lists them now, so the publisher's new key goes through.
         read: async () => {
           const read = await readHosted(url, loadedApp.bundleId);
           return { ...read, rangeHash: `range:${hex(await sha256(read.head.block))}` };
@@ -908,7 +899,7 @@ export function launch(
         return;
       }
       if (check.read && persist) await saveHosted(check.read, loadedApp.source ?? { kind: "url", value: url! }, { followsUrl: true });
-      const trust = await confirmTrust(loadedApp.bundleId, (await getApp(loadedApp.id))?.trust ?? kept, asTrust(data.trust), takeover);
+      const trust = await confirmTrust(loadedApp.bundleId, (await getApp(loadedApp.id))?.trust ?? kept, asTrust(data.trust));
       if (disposed) return;
       const identity = trust?.identity ? (identitySummary(trust.identity) as VerifiedSummary) : undefined;
       if (identity) onIdentity?.(identity);
@@ -1439,7 +1430,7 @@ export function launch(
     frame.setOrigin(origin);
     const known = app.sandbox;
     const fresh = !!app.remote || canOpenCached(app.bundleId, app.trust?.identity);
-    if (!fresh && app.trust?.identity && !navigator.onLine && !takeover) {
+    if (!fresh && app.trust?.identity && !navigator.onLine) {
       void handleBootError({ code: "publisher-unavailable", message: PUBLISHER_REQUIRED });
       return;
     }
@@ -1453,7 +1444,6 @@ export function launch(
     }
     if (
       fresh &&
-      !takeover &&
       known?.bundleHash &&
       known.origin === origin &&
       known.hash === app.hash &&

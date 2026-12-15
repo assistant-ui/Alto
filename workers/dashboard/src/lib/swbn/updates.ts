@@ -10,7 +10,7 @@
 // build above the installed one (release.ts; an entry without a build is
 // build 0). Where a file was fetched
 // from says nothing about trust: the bundle still has to pass the sandbox's
-// install checks (signature, the DID's keys, a did:plc's key pins, label, a higher build).
+// install checks (signature, the DID's keys, label, a higher build).
 //
 // Channels are just more feeds: appos.channels { "beta": "…/updates-beta.json" }.
 // Promoting a build means listing the same signed entry in another feed.

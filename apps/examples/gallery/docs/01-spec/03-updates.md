@@ -86,7 +86,7 @@ A channel is another feed. List them in `appos.channels`:
 
 - The app's feed (the DID document's, else `appos.update`) is the `stable` channel. Channel names are lowercase, like `beta` or `dev`.
 - In App info, "Channel" lists the app's channels and "Custom feed URL…" for development. A custom feed follows the same URL rules.
-- Every channel gets the same checks: the DID's keys (and a `did:plc`'s pinned keys), the app's origin, a higher build.
+- Every channel gets the same checks: the DID's keys, the app's origin, a higher build.
 - Builds only go up. Moving from beta back to stable keeps the beta build until stable has a higher one.
 
 ## Publish a build
@@ -116,11 +116,11 @@ pnpm appos promote site/apps/todo --from beta --to stable
 An update goes through the same checks as an install, on the app's own origin:
 
 1. Every signature is valid, and the bundle is signed as the app's DID.
-2. The DID is resolved again, and a key that signed the update is listed in it. A `did:web` takes any key its document lists now. For a `did:plc`, that key is already trusted for this app, or the update is co-signed by one that is ([Changing keys](02-signing.md#changing-keys)).
+2. The DID is resolved again, and a key that signed the update is listed in it, whatever key signed the installed build ([Changing keys](02-signing.md#changing-keys)).
 3. This origin's label is the app's label for the page that runs it: the hash of its DID and that page's origin (with appOS's salt), as in [Origins](02-signing.md#origins).
 4. The build is higher than the installed one, and not lower than any that ran.
 
-A `did:plc` bundle signed by a key the app hasn't trusted before is refused. Automatic updates never erase data. To move such an app to new keys without a co-signature, install the new build by hand and choose "Replace and erase data". A `did:web` app's new key needs none of this: its document lists it, so it updates as any build does.
+Automatic updates never erase data. A publisher's new key needs nothing of the person: its DID lists it, so the build updates as any build does.
 
 A build that can be read from its URL by Range requests isn't downloaded: the app moves to that URL, and its sandbox reads each file from there as the app asks for it, checked against the bundle's signed file list. That goes for an app whose bundle was stored here too: its stored copy goes, its data stays. The host then needs `Access-Control-Allow-Origin: *`.
 

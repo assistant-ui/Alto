@@ -990,6 +990,23 @@ select:disabled {
   box-shadow: 0 16px 48px rgb(0 0 0 / 0.18);
 }
 
+/* A host's broker waiting for its Allow tap (lib/dbat.ts AllowSheet): its frame lies over the slot. */
+.allow-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483646;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 0.32);
+}
+.allow-sheet {
+  width: min(400px, calc(100vw - 32px));
+}
+.allow-sheet-slot {
+  height: 56px;
+  margin: 12px 0;
+}
+
 .app-info::backdrop {
   background: rgb(0 0 0 / 0.32);
 }
@@ -2138,6 +2155,19 @@ button.ghost.danger:hover {
   color: var(--muted);
   font-size: 12px;
 }
+/* A notice that opens its file: the whole notice is the button. */
+.account-note-open {
+  display: grid;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  white-space: normal;
+  cursor: pointer;
+}
 
 /* --- /a/… share links */
 /* .main is a flex row: fill it, or the sheet sits at the left. */
@@ -2502,21 +2532,17 @@ button.file-row-open {
   visibility: hidden;
   transition: none;
 }
-/* Home's list and grid, on a switch between them: the new one settles in from slightly small, its apps one after
-   another from the first. Short, since the person asked for it and the apps are already there. */
-.view-in li {
-  animation: view-in 250ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
-  animation-delay: calc(min(var(--i, 0), 12) * 18ms);
+/* Home's list and grid arrive the same way, when the apps load and on a switch between them: one short fade. */
+.view-in {
+  animation: view-in 200ms ease-in-out;
 }
 @keyframes view-in {
   from {
     opacity: 0;
-    transform: scale(0.94);
-    filter: blur(2px);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .view-in li {
+  .view-in {
     animation: none;
   }
 }
@@ -2550,7 +2576,7 @@ button.file-row-open {
    under the title and the last ends under Add, as the list's rows do. A name is centred under its icon and may be
    wider than it. */
 .home-grid {
-  margin-top: 16px;
+  margin-top: 24px;
   grid-template-columns: repeat(auto-fill, var(--icon));
   justify-content: space-between;
   gap: 28px 32px;
@@ -2577,9 +2603,10 @@ button.file-row-open {
 
 /* Home's apps as list rows (HomeSheets.tsx AppList), after the design system's ListRow: two columns, a 36px
    outlined tile, the name and one muted line, then More. */
+/* 8px above: with a row's own 16px over its icon, the first icon is 24px under the top row, as the grid's is. */
 .app-list {
   list-style: none;
-  margin: 16px 0 0;
+  margin: 8px 0 0;
   padding: 0;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
@@ -2647,6 +2674,7 @@ button.app-row-open {
   line-height: 20px;
   font-weight: 400;
 }
+/* What the app is, on one line: an app's description leads with a sentence short enough to fit (Dashboard's snippet). */
 .app-row-desc {
   font-size: 13px;
   line-height: 18px;

@@ -1,31 +1,49 @@
-// Shiplog's page: a repository's commits from GitHub, through appOS's GitHub service (the person connects GitHub once
-// in appOS Settings; this app never holds a token), newest or oldest first, everyone's or one person's.
-// Nothing is kept: each open reads GitHub again.
+// Shiplog's page: a repository's commits, drawn as GitHub's commit list is (a timeline, a dot per commit, grouped by
+// day, subject over person and how long ago), newest or oldest first, everyone's or one person's. It opens on the
+// index in the person's home file (backend/index.ts) and brings it up to date from GitHub (src/sync.ts), through
+// appOS's GitHub service: the person connects GitHub once in appOS Settings, and this app never holds a token.
 import "./styles.css";
-import { appos, CloudError } from "@assistant-ui/appos";
-import { Button, Select } from "appos-ui";
+import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
+import { Select } from "appos-ui";
+import { ago } from "appos-ui/ago";
 import { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { fromGithub, people, shown, type Commit, type GithubCommit, type Order } from "./commits";
+import { byDay, fromGithub, people, shown, type Commit, type GithubCommit, type Order } from "./commits";
+import { PER_PAGE, sync, type Github, type Index, type IndexStore } from "./sync";
 
 const REPO = "assistant-ui/appOS";
-const PER_PAGE = 100;
-/** Pages read at once, on open and for Older commits: appOS moves a day or two of commits in 500. */
-const PAGES = 5;
-const WHEN = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const DAY = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
 
-async function page(n: number): Promise<Commit[]> {
-  const res = await appos.github.fetch(`/repos/${REPO}/commits?per_page=${PER_PAGE}&page=${n}`);
+async function get<T>(path: string): Promise<T> {
+  const res = await appos.github.fetch(`/repos/${REPO}${path}`);
   if (res.status === 404 || res.status === 403) throw new Error(`GitHub didn't show ${REPO} to you. If it's private, install appOS's GitHub App on ${REPO.split("/")[0]} (appOS Settings → GitHub).`);
   if (!res.ok) throw new Error(`GitHub answered ${res.status}.`);
-  return ((await res.json()) as GithubCommit[]).map(fromGithub);
+  return (await res.json()) as T;
 }
+
+const github: Github = {
+  head: async () => (await get<GithubCommit[]>("/commits?per_page=1"))[0]!.sha,
+  history: async (sha, page) => (await get<GithubCommit[]>(`/commits?sha=${sha}&per_page=${PER_PAGE}&page=${page}`)).map(fromGithub),
+  compare: async (base, head, page) => (await get<{ commits: GithubCommit[] }>(`/compare/${base}...${head}?per_page=${PER_PAGE}&page=${page}`)).commits.map(fromGithub),
+};
+
+const fileIndex = (worker: LiveWorker): IndexStore => ({
+  index: () => worker.call<Index>("index", REPO),
+  add: (commits, state) => worker.call("add", REPO, commits, state),
+});
 
 function problemText(e: unknown): string {
   if (e instanceof CloudError && (e.code === "not-connected" || e.code === "reconnect")) return "Connect GitHub in appOS Settings → GitHub, then open Shiplog again.";
   if (e instanceof CloudError && e.code === "denied") return "GitHub is off for Shiplog. Turn it on in App info.";
   if (e instanceof CloudError && e.code === "no-shell") return "Open Shiplog from appOS.";
   return e instanceof Error ? e.message : String(e);
+}
+
+/** The person's home file (or the file appOS opened the app on): its LiveWorker keeps the index. */
+async function openIndex(): Promise<IndexStore> {
+  const id = (await appos.liveFile())?.actor ?? (await appos.files.open({ kind: "Shiplog" }))?.ids[0];
+  if (!id) throw new Error("Open Shiplog from appOS's Home.");
+  return fileIndex(await appos.liveWorkers.open(id));
 }
 
 // Links leave the app as new pages: a sandboxed frame's popups can't open sites that send COOP (appos.openExternal).
@@ -38,40 +56,26 @@ document.addEventListener("click", (e) => {
 
 function App() {
   const [commits, setCommits] = useState<Commit[]>();
-  const [pages, setPages] = useState(0);
-  /** GitHub had no more after the last page read. */
-  const [end, setEnd] = useState(false);
-  const [busy, setBusy] = useState(false);
+  /** The index reaches the repository's first commit. */
+  const [done, setDone] = useState(false);
   const [problem, setProblem] = useState<string>();
   const [person, setPerson] = useState("");
   const [order, setOrder] = useState<Order>("newest");
 
-  async function load(from: number, count: number) {
-    setBusy(true);
-    try {
-      const read = await Promise.all(Array.from({ length: count }, (_, i) => page(from + i)));
-      setCommits((prev) => {
-        const seen = new Set(prev?.map((c) => c.sha));
-        return [...(prev ?? []), ...read.flat().filter((c) => !seen.has(c.sha))];
-      });
-      setPages(from + count - 1);
-      setEnd(read.at(-1)!.length < PER_PAGE);
-      setProblem(undefined);
-    } catch (e) {
-      setProblem(problemText(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   useEffect(() => {
     void appos.setTitle(`Shiplog · ${REPO}`).catch(() => {});
-    void load(1, PAGES);
+    openIndex()
+      .then((index) =>
+        sync(index, github, (all, finished) => {
+          setCommits(all);
+          setDone(finished);
+        }),
+      )
+      .catch((e: unknown) => setProblem(problemText(e)));
   }, []);
 
   const everyone = useMemo(() => people(commits ?? []), [commits]);
   const list = useMemo(() => shown(commits ?? [], { person: person || undefined, order }), [commits, person, order]);
-  const oldest = commits?.reduce((min, c) => Math.min(min, c.at), Infinity);
 
   return (
     <div className="text-body">
@@ -96,32 +100,36 @@ function App() {
       <main className="mx-auto max-w-3xl px-gutter">
         {problem && <p className="py-3 text-meta text-destructive">{problem}</p>}
         {!commits && !problem && <p className="py-6 text-center text-muted-foreground">Reading {REPO} from GitHub…</p>}
-        <ol aria-label="Commits">
-          {list.map((c) => (
-            <li key={c.sha} className="flex items-baseline gap-3 border-b py-2">
-              <a href={c.url} className="shrink-0 font-mono text-meta text-muted-foreground hover:text-foreground">
-                {c.sha.slice(0, 7)}
-              </a>
-              <span className="min-w-0 flex-1 truncate" title={c.subject}>
-                {c.subject}
-              </span>
-              <span className="hidden max-w-32 shrink-0 truncate text-meta text-muted-foreground sm:inline">{c.name}</span>
-              <time dateTime={new Date(c.at).toISOString()} className="w-28 shrink-0 text-right text-meta text-muted-foreground tabular-nums">
-                {WHEN.format(c.at)}
-              </time>
-            </li>
-          ))}
-        </ol>
+        {byDay(list).map(({ day, commits: those }) => (
+          <section key={day} className="relative pt-4 pl-6 before:absolute before:top-0 before:bottom-0 before:left-[7px] before:w-px before:bg-border">
+            <h2 className="relative pb-2 text-meta text-muted-foreground">
+              <span className="absolute top-1 -left-6 size-[15px] rounded-full border bg-background" aria-hidden />
+              Commits on {DAY.format(those[0]!.at)}
+            </h2>
+            <ol aria-label="Commits" className="rounded-surface border bg-background">
+              {those.map((c) => (
+                <li key={c.sha} className="relative border-b last:border-b-0">
+                  <span className="absolute top-[18px] -left-[21px] size-[7px] rounded-full bg-muted-foreground" aria-hidden />
+                  <a href={`https://github.com/${REPO}/commit/${c.sha}`} className="block px-3 py-2 hover:[&_.subject]:underline">
+                    <span className="subject block truncate font-medium" title={c.subject}>
+                      {c.subject}
+                    </span>
+                    <span className="block truncate text-meta text-muted-foreground">
+                      <span className="text-foreground/80">{c.name}</span> committed{" "}
+                      <time dateTime={new Date(c.at).toISOString()} title={new Date(c.at).toLocaleString()}>
+                        {ago(c.at)}
+                      </time>
+                    </span>
+                  </a>
+                </li>
+              ))}
+            </ol>
+          </section>
+        ))}
         {commits && (
-          <footer className="flex items-center gap-3 pt-4 pb-8 text-meta text-muted-foreground">
-            <span>
-              {list.length} of {commits.length} commits{oldest !== undefined && oldest !== Infinity && `, since ${new Date(oldest).toLocaleDateString()}`}
-            </span>
-            {!end && (
-              <Button variant="secondary" size="sm" className="ml-auto" disabled={busy} onClick={() => void load(pages + 1, PAGES)}>
-                Older commits
-              </Button>
-            )}
+          <footer className="pt-4 pb-8 text-meta text-muted-foreground">
+            {person ? `${list.length} of ${commits.length} commits` : `${commits.length} commits`}
+            {!done && !problem && ", reading older history from GitHub…"}
           </footer>
         )}
       </main>

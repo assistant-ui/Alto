@@ -2,9 +2,8 @@
 // before it is served:
 //   1. a valid integrity block (version 2b), every signature valid;
 //   2. if the manifest has appos.did, it equals the webBundleId;
-//   3. the webBundleId is a DID whose current keys include a signer, and for
-//      a did:plc that signer is pinned here or endorsed by a pinned key
-//      (identity.ts; a did:web pins nothing);
+//   3. the webBundleId is a DID whose current keys include a signer
+//      (identity.ts);
 //   4. the DID runs on this origin: each caller checks that before it asks
 //      (the sandbox's labelFor);
 //   5. the build (none is 0) is not
@@ -78,10 +77,8 @@ function checkDid(signed: SignedBundle, manifest: BootManifestInfo) {
 }
 
 interface VerifyOptions {
-  previous?: VerifiedIdentity;
   /** The highest release this origin ran. */
   highest?: Release;
-  takeover?: boolean;
   /** An update: the release must be higher than this one. */
   newerThan?: Release;
   fetcher?: (url: string) => Promise<Response>;
@@ -106,7 +103,7 @@ async function checkRelease<M extends BootManifestInfo>(
   signed: SignedBundle,
   signers: string[],
   manifest: M,
-  { previous, highest, takeover, newerThan, fetcher }: VerifyOptions,
+  { highest, newerThan, fetcher }: VerifyOptions,
 ) {
   if (manifest.buildError) throw new VerifyError(manifest.buildError);
   const version = manifest.version ?? "0";
@@ -128,7 +125,7 @@ async function checkRelease<M extends BootManifestInfo>(
     );
   }
   // Every update resolves the DID again, so removed keys stop working.
-  const identity = await checkIdentity(signed.webBundleId, signers, { previous, takeover, fetcher });
+  const identity = await checkIdentity(signed.webBundleId, signers, { fetcher });
   return {
     identity,
     release,
@@ -176,7 +173,7 @@ export async function verifyStoredHead(
   if (!block) throw new VerifyError("The stored app is missing its signed head.");
   const head = swbn ? await wholeHead(swbn) : parseHead(block);
   const signers = await verifyHead(head);
-  if (head.signed.webBundleId !== identity.id || !signers.some((s) => identity.pinnedKeys.includes(s))) {
+  if (head.signed.webBundleId !== identity.id || !signers.some((s) => identity.keys.includes(s))) {
     throw new VerifyError("The stored app no longer matches its verified identity.");
   }
   return head;
@@ -184,6 +181,6 @@ export async function verifyStoredHead(
 
 /** What the parent is told about a verified app. */
 export function identitySummary(identity: VerifiedIdentity) {
-  const { id, method, keysChanged, verifiedAt, signers } = identity;
-  return { id, method, keysChanged, verifiedAt, signers };
+  const { id, method, verifiedAt, signers } = identity;
+  return { id, method, verifiedAt, signers };
 }

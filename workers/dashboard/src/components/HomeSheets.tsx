@@ -1,6 +1,6 @@
 // Home's apps grid and sheets: Trash, built-ins and a confirm dialog;
 // and the header's Open by URL. Native <dialog>s, styled like App info.
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AppIcon } from "./AppIcon";
 import { Skeleton } from "./SkeletonReveal";
 import { type TrashFile } from "../lib/files";
@@ -89,8 +89,8 @@ export function AppGrid({ items, className = "", label = "Apps" }: { items: Apps
   const longPress = useLongPress();
   return (
     <ul className={`app-grid ${className}`.trim()} aria-label={label}>
-      {items.map((a, i) => (
-        <li key={a.key} style={{ "--i": i } as CSSProperties}>
+      {items.map((a) => (
+        <li key={a.key}>
           <button type="button" className="app-icon" aria-description={a.update ? "Update available" : undefined} {...openHandlers(a, longPress)}>
             <AppIcon name={a.name} icon={a.icon} appKey={a.appKey} />
             {a.update && <span className="update-badge" aria-hidden="true" title={`Update available: ${a.update}`} />}
@@ -110,8 +110,8 @@ export function AppList({ items, label = "Apps" }: { items: AppsItem[]; label?: 
   const longPress = useLongPress();
   return (
     <ul className="app-list" aria-label={label}>
-      {items.map((a, i) => (
-        <li key={a.key} className="app-row" style={{ "--i": i } as CSSProperties}>
+      {items.map((a) => (
+        <li key={a.key} className="app-row">
           <button type="button" className="app-row-open" aria-description={a.update ? "Update available" : undefined} {...openHandlers(a, longPress)}>
             <span className="app-row-media">
               <AppIcon name={a.name} icon={a.icon} appKey={a.appKey} />

@@ -90,7 +90,7 @@ type HostedRead = BundleAt & { startup?: Promise<BundleAt> };
  * Reads the signed bundle at `url` without keeping it whole (readBundleAt: one streamed GET when cold, by range for
  * the gaps), then checks the head as its sandbox checks
  * it (verifyRangeHead): every signature, appos.did, and a signer among the keys its DID lists. The sandbox checks it
- * all again (a did:plc's pinned keys, rollback) before anything runs. A bundle signed without the file list is refused
+ * all again (the DID's keys, rollback) before anything runs. A bundle signed without the file list is refused
  * (readHead's "no-list").
  */
 export async function readHosted(
@@ -118,7 +118,7 @@ export async function readHosted(
     startup.then(resolve, reject);
   });
   if (!parseDid(read.did)) throw new Error(`"${read.did}" is not a supported DID (did:key, did:web or did:plc).`);
-  await verifyRangeHead(read.head, read.manifest, { fetcher, previous: trust?.identity });
+  await verifyRangeHead(read.head, read.manifest, { fetcher });
   if (!defer && !read.startup && !iconOnly) keepSeed(read.hash, read.parts);
   return read;
 }

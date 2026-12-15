@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { notifications, signIn, signOut } from "../lib/cloud";
+import { notifications, signIn, signOut, type CloudNotice } from "../lib/cloud";
 import { useAccounts } from "../lib/accounts";
+import { appWithBundleId } from "../lib/apps";
+import { shownName } from "../lib/shown-name";
 import { openWhenReady } from "../lib/opening";
 import { isIosSafari, isStandalone, promptInstall, usePwa } from "../lib/pwa";
 import { openRemoteApp } from "../lib/remote-apps";
@@ -10,8 +12,6 @@ import { Avatar } from "./Avatar";
 import { OpenUrlSheet } from "./HomeSheets";
 import { Menu } from "./Menu";
 import { SHOW_IOS_HINT } from "./PwaPrompts";
-
-type Notice = Awaited<ReturnType<typeof notifications>>[number];
 
 /** Last in the header, across from appOS's tab: New, and the person's avatar with its menu. */
 export function HeaderMenus() {
@@ -129,7 +129,21 @@ function AccountMenu() {
               ),
               run: () => navigate("/accounts"),
             },
-            ...(cloud.status === "signed-in" ? [{ key: "notes", node: <Notifications /> }] : []),
+            ...(cloud.status === "signed-in"
+              ? [
+                  {
+                    key: "notes",
+                    node: (
+                      <Notifications
+                        open={(path) => {
+                          setOpen(false);
+                          navigate(path);
+                        }}
+                      />
+                    ),
+                  },
+                ]
+              : []),
             ...(installable
               ? [
                   {
@@ -156,11 +170,16 @@ function AccountMenu() {
   );
 }
 
-/** The cloud's notifications to the person: what apps sent them (appos.notify()). */
-function Notifications() {
-  const [notes, setNotes] = useState<Notice[] | null>(null);
+/**
+ * The cloud's notifications to the person: what apps sent them (appos.notify()), and appOS's own, each under the name
+ * of the app it is from. One with a file's address (a file filling up) opens that file when tapped.
+ */
+function Notifications({ open }: { open: (path: string) => void }) {
+  const [notes, setNotes] = useState<(CloudNotice & { appName?: string })[] | null>(null);
   useEffect(() => {
-    void notifications().then(setNotes, () => setNotes([]));
+    void notifications()
+      .then((list) => Promise.all(list.slice(0, 8).map(async (n) => ({ ...n, appName: (await appWithBundleId(n.app).catch(() => undefined))?.name }))))
+      .then(setNotes, () => setNotes([]));
   }, []);
   return (
     <div className="header-menu-notes">
@@ -171,12 +190,26 @@ function Notifications() {
         <p className="account-empty">None yet.</p>
       ) : (
         <ul className="account-notes">
-          {notes.slice(0, 8).map((n) => (
-            <li key={`${n.at}-${n.title}`}>
-              <strong>{n.title}</strong>
-              {n.body && <span>{n.body}</span>}
-            </li>
-          ))}
+          {notes.map((n) => {
+            const text = (
+              <>
+                {n.appName && <span>{shownName(n.appName)}</span>}
+                <strong>{n.title}</strong>
+                {n.body && <span>{n.body}</span>}
+              </>
+            );
+            return (
+              <li key={`${n.at}-${n.title}`}>
+                {n.path ? (
+                  <button type="button" className="account-note-open" onClick={() => open(n.path!)}>
+                    {text}
+                  </button>
+                ) : (
+                  text
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
       <hr />
