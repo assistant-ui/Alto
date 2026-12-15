@@ -107,7 +107,7 @@ function v6Blocked(g: number[]): boolean {
 }
 
 /** True for an address that isn't on the public internet (or isn't an address at all). */
-function isPrivateAddress(addr: string): boolean {
+export function isPrivateAddress(addr: string): boolean {
   const n = v4(addr);
   if (n !== undefined) return v4Blocked(n);
   const g = v6(addr);

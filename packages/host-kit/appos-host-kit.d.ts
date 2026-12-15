@@ -193,6 +193,19 @@ export type EgressVerdict =
  * another address.
  */
 export declare function checkEgress(url: URL, network: Network, lookup?: (host: string) => Promise<string[]>): Promise<EgressVerdict>;
+/**
+ * True for an address that isn't on the public internet (or isn't an address at all): loopback, private, link-local,
+ * CGNAT and Tailscale, multicast, reserved, and IPv6 forms of them. checkEgress's address rule, for a host's own
+ * fetches (a shell's client document, a did:web document), which may reach appOS's own hosts as a box may not.
+ */
+export declare function isPrivateAddress(addr: string): boolean;
+/**
+ * The answer to a `/__appos/did?id=<did>` request, what verifyDeploy's `fetcher` is asked: the did:web or did:plc
+ * document, fetched over `fetcher` with no redirects, 64 KB and 5 s at most, served as JSON and for that DID; 200 with
+ * it, 404 for none, 422 for another DID's, 400 for an unsupported DID, 502 when the publisher couldn't be asked.
+ * A host on Node passes a fetch that keeps off private addresses (isPrivateAddress).
+ */
+export declare function fetchDidDocument(url: URL, fetcher?: (input: string, init?: RequestInit) => Promise<Response>): Promise<Response>;
 
 // --- Actors (workers/dashboard/src/lib/live-workers/model.ts, hosts.ts)
 export declare const ROLES: readonly ["owner", "editor", "viewer"];
