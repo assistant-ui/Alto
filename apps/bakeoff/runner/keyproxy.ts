@@ -102,8 +102,8 @@ interface RunState {
   runId: number;
   budget: number;
   /**
-   * Tokens counted so far, as they cost: input, cache writes (1-hour ones twice) and output, and cache reads at a tenth,
-   * a long Haiku prompt's five times, every step of a compacting request; and a request nothing bills, its parse.
+   * Tokens counted so far, as they cost: input, cache writes (1-hour ones twice), output five times, and cache reads at a
+   * tenth, a long Haiku prompt's five times, every step of a compacting request; and a request nothing bills, its parse.
    */
   used: number;
   /** Tokens held for requests in flight, which a request may not take the run past. */
