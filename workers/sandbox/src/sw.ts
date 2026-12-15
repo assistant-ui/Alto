@@ -351,7 +351,7 @@ function maybeRecheck(checked: RangeMeta, waitUntil: (p: Promise<unknown>) => vo
       await Promise.allSettled(pages.filter((p) => !new URL(p.url).pathname.startsWith(RESERVED_PREFIX)).map((p) => p.navigate(OPEN_PATH)));
     };
     try {
-      const next = await checkIdentity(identity.id, identity.signers, { previous: identity });
+      const next = await checkIdentity(identity.id, identity.signers);
       // A floor the DID document raised (identity.ts buildFloorFromDidDocument), kept in the copy's own record as the
       // boot page keeps it (boot.ts keepFloor): a running build below it stops until the app updates.
       await keepFloor((f) => raiseFloor(database, f), next, build === undefined ? undefined : { build });

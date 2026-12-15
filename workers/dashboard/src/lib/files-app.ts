@@ -6,7 +6,9 @@
 // capability is the shell's to give, by DID: no prompt, no grant in Settings.
 // The DID is a did:web on appOS's own domain, so only appOS's key signs a
 // bundle that passes as it.
-import { getApp } from "./apps";
+import { getApp, listApps } from "./apps";
+import { forkPlan } from "./file-fork";
+import { forkFile } from "./fork";
 import { CloudError, driveChange, dropCloudTreeCache } from "./cloud";
 import { liveWorkerHosts } from "./live-workers/hosts";
 import { CLOUD, purgeAt } from "./live-workers/model";
@@ -26,8 +28,8 @@ export function mayListFiles(did: string): boolean {
 
 /** appos.files.all(): every file on every host and the hosts' folders, read-only; not the Files app's own (`self`, its DID). */
 export async function allFiles(self: string): Promise<FileIndex> {
-  const t = await loadFileTree();
-  return fileIndex(t.files.filter((f) => f.app.bundleId !== self), liveWorkerHosts().map((h) => h.id), t.folders);
+  const [t, apps] = await Promise.all([loadFileTree(), listApps()]);
+  return fileIndex(t.files.filter((f) => f.app.bundleId !== self), liveWorkerHosts().map((h) => h.id), t.folders, apps);
 }
 
 /** appos.files.openInApp(key): the live file to open, for a file appos.files.all() listed. */
@@ -57,6 +59,8 @@ interface FilesOps {
   share(appId: string, liveWorker: string, title: string): void;
   /** Opens a live file in its app's tab. */
   open(liveFile: string): void;
+  /** appOS's own question to the file's owner before a copy of it goes into `fork`, a fork of its app. */
+  askFork(fork: { name: string; icon?: string; key: string }, fileName: string): Promise<boolean>;
 }
 
 /** A cloud file the user owns, which their Drive names and places; or the reason it isn't. */
@@ -67,7 +71,7 @@ function owned(f: HomeFile, what: string): string {
 }
 
 /**
- * appos.files.rename / move / delete / share / trash / restore / purge, and folders (mkdir, folder, rmdir), for the
+ * appos.files.rename / move / delete / share / fork / trash / restore / purge, and folders (mkdir, folder, rmdir), for the
  * Files app only. A file is named by the key appos.files.all() gave it. Throws a CloudError the app shows.
  */
 export async function filesChange(self: string, msg: Record<string, unknown>, ops: FilesOps): Promise<Record<string, unknown>> {
@@ -165,6 +169,15 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
       if (f.host !== CLOUD || !f.liveWorker || f.workspace || f.install) throw new CloudError("unsupported", "Only files in the appOS cloud are shared with people yet.");
       ops.share(f.app.id, f.liveWorker, f.title);
       return {};
+    }
+    case "fork": {
+      // A copy on the file's host: a duplicate, or into an installed fork of its app once its owner says yes here.
+      const plan = forkPlan(f, await listApps(), msg.into);
+      if ("error" in plan) throw new CloudError(plan.error, plan.message);
+      if (plan.into && !(await ops.askFork(plan.into, f.title))) throw new CloudError("cancelled", "Nothing was copied.");
+      const copy = await forkFile(f.app.id, plan.liveWorker, plan.into?.id);
+      dropCloudTreeCache();
+      return { title: copy.title };
     }
   }
   throw new CloudError("bad-request", "Not something Files can do.");

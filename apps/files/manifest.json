@@ -1,7 +1,7 @@
 {
   "name": "Files",
   "short_name": "Files",
-  "description": "Every app's files, by host: where your data lives.",
+  "description": "Every app's files, by host. Where your data lives.",
   "start_url": "/",
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],

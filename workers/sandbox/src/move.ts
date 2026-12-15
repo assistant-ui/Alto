@@ -20,7 +20,7 @@
 // where it is unset, so what the app already wrote on the new origin wins. Not Cache Storage (the sandbox's copies of the
 // app's files, and caches), cookies, sessionStorage, the service worker or the companion origin's storage (the
 // extension host's, which it rebuilds). The old origin keeps its data, marked moved, so it is handed over once; erasing
-// the new copy (appos:erase, a takeover) erases the old one too. While a move is due (store.ts moveDue: never tried,
+// the new copy (appos:erase) erases the old one too. While a move is due (store.ts moveDue: never tried,
 // or failed long enough ago: 1 minute, x4 each time, then daily), the service worker turns down the parent's quick opens (sw.ts
 // quickOpen), so the open goes through the boot page, which tries it. A boot that fails records it, so the app it then
 // opens (by that same quick open) and the next opens run as they are until the next try is due.
