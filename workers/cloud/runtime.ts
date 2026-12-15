@@ -1364,7 +1364,8 @@ export function backendModules(code: string, classes: string[], options: { attac
         .replace("__UNATTACHED__", JSON.stringify(FACET_UNATTACHED))
         .replace("__UNATTACHED_HEADER__", JSON.stringify(FACET_UNATTACHED_HEADER))
         .replace("__STORAGE_BYTES__", JSON.stringify(options.storageBytes ?? null))
-        .replace("__EXPORTS__", exports),
+        // A function, so a `$` in a class name is the name's own, not a replacement pattern.
+        .replace("__EXPORTS__", () => exports),
     },
     "appos-prims.js": { js: PRIMS },
     "app.js": { js: code },

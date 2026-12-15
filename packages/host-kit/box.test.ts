@@ -193,6 +193,18 @@ test("a backend that imports more of cloudflare:workers than the class fails to 
   }
 });
 
+test("a `$` in the class name is the name's own: the box runs that class, not one named like it", async () => {
+  const code = await backend(`import { DurableObject } from "cloudflare:workers";
+export class A$$B extends DurableObject { who() { return "A$$B"; } }
+export class A$B extends DurableObject { who() { return "A$B"; } }`);
+  const box = start(code, "A$$B");
+  try {
+    assert.equal(await boxedLiveWorker(box.fetch, ATTACH).rpc("who", [], OWNER), "A$$B");
+  } finally {
+    await box.stop();
+  }
+});
+
 test("boxModules refuses a class name that would be code", () => {
   assert.throws(() => boxModules(markdown, "Doc = globalThis; export const x"), TypeError);
 });
