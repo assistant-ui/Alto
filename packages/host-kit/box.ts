@@ -1,16 +1,53 @@
-// A LiveWorker in a box of its host's (a process the host walls in, as harness-sdk's pinboard-sandbox does), where the
-// cloud runs one in a facet. boxModules is what the box runs: the backend's verified module and its class's wrapper
-// (workers/cloud/runtime.ts backendModules), `cloudflare:workers` (cloudflare-workers.ts), and box-entry.ts, its main
-// module, which keeps the LiveWorker's storage in one SQLite file in the box's folder. boxedLiveWorker makes the host's
-// calls into it over the box's fetch(request), the box's one door.
+// A LiveWorker in a box of its host's (a process the host walls in, as harness-sdk's @assistant-ui/pinboard/sandbox
+// does), where the cloud runs one in a facet. boxModules is what the box runs: the backend's verified module and its
+// class's wrapper (workers/cloud/runtime.ts backendModules), `cloudflare:workers` (cloudflare-workers.ts), and
+// box-entry.ts, its main module, which keeps the LiveWorker's storage in one SQLite file in the box's folder.
+// boxedLiveWorker makes the host's calls into it over the box's fetch(request), the box's one door. boxPlatform answers
+// its env.appos calls, through the binding the host gives the box as BOX_PLATFORM: the cloud's InstanceApi.
 import { backendModules, isUnattached } from "../../workers/cloud/runtime";
 import entry from "./box-entry.ts?raw";
+import { fromWire, toWire } from "./box-wire";
+import boxWire from "./box-wire.ts?raw";
 import cloudflareWorkers from "./cloudflare-workers.ts?raw";
 import durableSql from "./durable-sql.ts?raw";
 
 /** The header on the host's own calls into the box (box-entry.ts's CALL_HEADER). */
 const CALL_HEADER = "x-appos-call";
 const CLASS_NAME = /^[A-Za-z_$][\w$]*$/;
+
+/** The name of the binding (a box's `env.<name>.fetch`, answered by the host) that boxPlatform answers. */
+export const BOX_PLATFORM = "APPOS_PLATFORM" as const;
+
+/** What env.appos asks of the platform (box-entry.ts's PLATFORM). */
+const PLATFORM_CALLS = new Set([
+  "profiles",
+  "people",
+  "members",
+  "webhookUrl",
+  "signUrl",
+  "sealKey",
+  "oauthClient",
+  "schedule",
+  "cancelSchedule",
+  "notify",
+  "removeNotification",
+  "connections",
+  "hostCall",
+  "blobPut",
+  "blobHead",
+  "blobPart",
+  "blobDelete",
+  "blobList",
+]);
+
+/**
+ * The platform a host gives one boxed LiveWorker: env.appos's calls, by name, answered for that LiveWorker alone, as
+ * the cloud's InstanceApi answers a facet's. Each takes what env.appos passes and answers JSON, bytes or dates; what it
+ * throws reaches the app with its message. A call left out is one the app can't make on this host: blobs, people,
+ * sealKey, signUrl, oauthClient, removeNotification, connections and hostCall are then absent, as env.appos documents,
+ * and the others say "unsupported".
+ */
+export type BoxPlatform = { [call: string]: ((...args: never[]) => unknown) | undefined };
 
 /** What a boxed LiveWorker is, as the cloud attaches a facet: env.appos's identity, instance, version and origins. */
 export type BoxAttach = {
@@ -41,7 +78,7 @@ export type BoxedLiveWorker = {
  */
 export function boxModules(code: string, className: string): { modules: Record<string, string>; mainModule: string } {
   if (!CLASS_NAME.test(className)) throw new TypeError(`boxModules: ${JSON.stringify(className)} isn't a class name; pass the one the manifest's appos.actors names.`);
-  const modules: Record<string, string> = { "box-entry.ts": entry, "cloudflare-workers.ts": cloudflareWorkers, "durable-sql.ts": durableSql };
+  const modules: Record<string, string> = { "box-entry.ts": entry, "box-wire.ts": boxWire, "cloudflare-workers.ts": cloudflareWorkers, "durable-sql.ts": durableSql };
   for (const [path, { js }] of Object.entries(backendModules(code, [className], { attachFirst: true }))) modules[path] = js;
   return { modules, mainModule: "box-entry.ts" };
 }
@@ -87,5 +124,27 @@ export function boxedLiveWorker(fetch: (request: Request) => Promise<Response>, 
       await attached();
       return call("upgrade", [from, to]);
     },
+  };
+}
+
+/**
+ * The binding a host gives a box as BOX_PLATFORM: it answers the box's env.appos calls with `platform`'s. The box is
+ * the app's code, so every call is taken as untrusted: only env.appos's calls that `platform` has, with arguments
+ * that are JSON, bytes or dates.
+ */
+export function boxPlatform(platform: BoxPlatform): (request: Request) => Promise<Response> {
+  const offered = [...PLATFORM_CALLS].filter((name) => Object.hasOwn(platform, name) && typeof platform[name] === "function");
+  return async (request) => {
+    const name = new URL(request.url).pathname.slice(1);
+    if (request.method === "GET" && name === "") return Response.json({ methods: offered });
+    if (request.method !== "POST" || !offered.includes(name)) return Response.json({ error: `unsupported: this host doesn't give a LiveWorker the platform's ${name} yet.` }, { status: 404 });
+    try {
+      const args = fromWire(await request.json());
+      if (!Array.isArray(args)) throw new TypeError("A platform call's arguments are a list.");
+      const call = platform[name] as (...args: unknown[]) => unknown;
+      return Response.json({ result: toWire(await call(...args)) });
+    } catch (e) {
+      return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });
+    }
   };
 }

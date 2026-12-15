@@ -21,7 +21,7 @@ export { DeployError, releaseLess, releaseOf, type Deployed } from "../../worker
 /** The cap on a signed bundle sent whole, in one request (workers/dashboard/src/lib/swbn/updates.ts BUNDLE_MAX_BYTES). */
 export { BUNDLE_MAX_BYTES as MAX_BUNDLE_BYTES } from "../../workers/dashboard/src/lib/swbn/updates";
 export { RESERVED_METHODS, backendModules } from "../../workers/cloud/runtime";
-export { boxModules, boxedLiveWorker, type BoxAttach, type BoxCaller, type BoxedLiveWorker } from "./box";
+export { BOX_PLATFORM, boxModules, boxPlatform, boxedLiveWorker, type BoxAttach, type BoxCaller, type BoxPlatform, type BoxedLiveWorker } from "./box";
 export { CLOUD, ROLES, liveWorkerId, hostLiveWorkerId, isRole, parseLiveWorkerId, parseHostLiveWorkerId, type LiveWorkerRef, type Role } from "../../workers/dashboard/src/lib/live-workers/model";
 export { createLiveWorker, registerLiveWorkerHost, routeLiveWorker, setDefaultLiveWorkerHost, type LiveWorkerEntry, type LiveWorkerHost, type CloudSide } from "../../workers/dashboard/src/lib/live-workers/hosts";
 export {
@@ -185,4 +185,5 @@ export type _KitTypesMatch = [
   Holds<AllSame<import("./appos-host-kit").BoxAttach, import("./box").BoxAttach>>,
   Holds<AllSame<import("./appos-host-kit").BoxCaller, import("./box").BoxCaller>>,
   Holds<AllSame<import("./appos-host-kit").BoxedLiveWorker, import("./box").BoxedLiveWorker>>,
+  Holds<AllSame<import("./appos-host-kit").BoxPlatform, import("./box").BoxPlatform>>,
 ];

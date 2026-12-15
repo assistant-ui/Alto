@@ -147,6 +147,22 @@ export declare function boxModules(code: string, className: string): { modules: 
  * attached with `attach` before the first call, and again after an attach that failed.
  */
 export declare function boxedLiveWorker(fetch: (request: Request) => Promise<Response>, attach: BoxAttach): BoxedLiveWorker;
+/** The name of the binding (a box's `env.<name>.fetch`, answered by the host) that boxPlatform answers. */
+export declare const BOX_PLATFORM: "APPOS_PLATFORM";
+/**
+ * The platform a host gives one boxed LiveWorker: env.appos's calls, by name, answered for that LiveWorker alone, as
+ * the cloud's InstanceApi answers a facet's. Each takes what env.appos passes and answers JSON, bytes or dates; what it
+ * throws reaches the app with its message. A call left out is one the app can't make on this host: blobs, people,
+ * sealKey, signUrl, oauthClient, removeNotification, connections and hostCall are then absent, as env.appos documents,
+ * and the others say "unsupported".
+ */
+export type BoxPlatform = { [call: string]: ((...args: never[]) => unknown) | undefined };
+/**
+ * The binding a host gives a box as BOX_PLATFORM: it answers the box's env.appos calls with `platform`'s. The box is
+ * the app's code, so every call is taken as untrusted: only env.appos's calls that `platform` has, with arguments
+ * that are JSON, bytes or dates.
+ */
+export declare function boxPlatform(platform: BoxPlatform): (request: Request) => Promise<Response>;
 
 // --- Actors (workers/dashboard/src/lib/live-workers/model.ts, hosts.ts)
 export declare const ROLES: readonly ["owner", "editor", "viewer"];
