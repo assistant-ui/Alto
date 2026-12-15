@@ -128,25 +128,11 @@ body {
   box-shadow: 0 0 0 2px var(--muted);
 }
 
-/* Developer and the account menu at the end of the header (HeaderMenus.tsx). */
+/* Account menu at the end of the header (HeaderMenus.tsx). */
 .header-menus {
   flex: none;
   margin-left: auto;
   padding-left: 8px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-a.ghost.header-developer {
-  height: 30px;
-  border-color: var(--border);
-  border-radius: 8px;
-  color: var(--fg);
-}
-
-a.ghost.header-developer[aria-current="page"] {
-  background: var(--subtle);
 }
 
 .header-avatar {
@@ -695,7 +681,7 @@ select:disabled {
 
 /* Home's Invited (components/Invited.tsx): shares waiting on the person's answer, above their apps and files. */
 .home-invited {
-  margin: 0 0 24px;
+  margin: 24px 0;
 }
 .home-invited h3 {
   margin: 0 0 8px;
@@ -852,15 +838,6 @@ select:disabled {
   background: var(--popover);
   color: light-dark(#171717, var(--fg));
   box-shadow: 0 0 0 1px #00000008, 0 2px 4px #00000008, 0 8px 24px #00000014;
-}
-
-@media (prefers-color-scheme: dark) {
-  .menu {
-    box-shadow: var(--menu-shadow);
-  }
-}
-
-.menu-popup {
   position: fixed;
   left: 0;
   top: 0;
@@ -871,6 +848,12 @@ select:disabled {
   max-width: calc(100vw - 16px);
   max-height: calc(100dvh - 16px);
   overflow-y: auto;
+}
+
+@media (prefers-color-scheme: dark) {
+  .menu {
+    box-shadow: var(--menu-shadow);
+  }
 }
 
 .menu[data-placed] {
@@ -910,7 +893,7 @@ select:disabled {
   min-height: 46px;
 }
 
-.menu-item:is(:hover, :focus-visible, [data-highlighted]):not(:disabled) {
+.menu-item:is(:hover, :focus-visible):not(:disabled) {
   outline: none;
   background: light-dark(#0000000d, var(--fill-hover));
 }
@@ -954,17 +937,10 @@ select:disabled {
   white-space: nowrap;
 }
 
-.menu-description,
-.menu-shortcut {
+.menu-description {
   color: var(--muted);
   font-size: 12px;
   line-height: 16px;
-}
-
-.menu-trailing,
-.menu-shortcut {
-  flex: none;
-  white-space: nowrap;
 }
 
 .menu-separator {
@@ -981,8 +957,7 @@ select:disabled {
   line-height: 18px;
 }
 
-.menu-label,
-.menu-shortcut {
+.menu-label {
   color: var(--menu-subtle);
 }
 
@@ -1773,10 +1748,6 @@ p.info-row {
 
 /* Updates */
 
-.app-icon:has(.update-badge) {
-  position: relative;
-}
-
 /* A dot on the icon's top-right corner: an update is waiting to be accepted. */
 .update-badge {
   position: absolute;
@@ -2485,7 +2456,79 @@ button.app-icon {
   cursor: pointer;
 }
 
-/* Home's top: the title, then search, Filter, the list or grid switch and Add (Dashboard.tsx). */
+/* Tabs.tsx */
+.tabs-row,
+.tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.tabs-row {
+  justify-content: space-between;
+}
+.tabs [role="tab"] {
+  flex: none;
+  height: 36px;
+  padding: 0 18px;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  color: light-dark(#8f8f8f, #a3a3a3);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.tabs [role="tab"]:hover,
+.tabs [role="tab"][aria-selected="true"] {
+  color: light-dark(#171717, var(--fg));
+}
+.tabs [role="tab"][aria-selected="true"] {
+  background: light-dark(#f3f3f3, var(--fill-hover));
+  font-weight: 500;
+}
+.tabs [role="tab"]:focus-visible,
+.home-developer:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* Home's tabs, Developer link and view switch. */
+.home-tabs {
+  margin-top: 12px;
+}
+.home-tab-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.home-developer {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 9999px;
+  color: light-dark(#8f8f8f, #a3a3a3);
+  font-size: 13px;
+  line-height: 18px;
+  text-decoration: none;
+}
+.home-developer:is(:hover, :focus-visible) {
+  background: light-dark(#f3f3f3, var(--fill-hover));
+}
+.home-tab-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+}
+.home-tab-actions .icon-button[data-tip]::after {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
+/* Home's top row: the title, search, Filter and Add. */
 .home-top {
   display: flex;
   flex-wrap: wrap;
@@ -2710,6 +2753,9 @@ button.icon-button-sm {
   }
 }
 @media (max-width: 375px) {
+  .home-tabs [role="tab"] {
+    padding: 0 12px;
+  }
   .home-tools {
     gap: 4px;
   }
@@ -2857,6 +2903,35 @@ button.file-row-open {
   }
 }
 
+.app-section h3 {
+  margin: 20px 0 0;
+}
+.app-section + .app-section h3 {
+  margin-top: 32px;
+}
+.app-section h3 button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: light-dark(#171717, var(--fg));
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 22px;
+}
+.app-section h3 svg {
+  color: var(--muted);
+}
+.app-section h3 button[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+.app-section h3 + .view-in .app-list {
+  margin-top: 16px;
+}
+
 /* Home's apps as the icon grid. Its columns are as wide as an icon and spread edge to edge, so the first icon starts
    under the title and the last ends under Add, as the list's rows do. A name is centred under its icon and may be
    wider than it. */
@@ -2867,7 +2942,20 @@ button.file-row-open {
   gap: 28px 32px;
 }
 .home-grid .app-icon {
+  position: relative;
   padding: 0;
+}
+.draft-badge {
+  position: absolute;
+  top: calc(var(--icon) - 13px);
+  padding: 1px 6px;
+  border-radius: 9999px;
+  background: var(--bg);
+  box-shadow: 0 0 0 1px var(--tile-edge);
+  color: var(--fg);
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 500;
 }
 .home-grid .app-label {
   flex: none;
@@ -2987,7 +3075,7 @@ button.app-row-more[aria-expanded="true"] {
   color: var(--fg);
 }
 
-/* Sheets: Trash, confirm and Open by URL (HomeSheets.tsx). */
+/* Sheets: Trash, confirm, Create app and Open by URL (HomeSheets.tsx). */
 .sheet {
   --dialog-width: 420px;
 }
@@ -3021,8 +3109,8 @@ button.app-row-more[aria-expanded="true"] {
   color: var(--danger);
 }
 
-/* Open by URL: on an error the field shakes once, its edge turns red and the message slides in. */
-.url-field {
+/* Create app and Open by URL: on an error the field shakes once, its edge turns red and the message slides in. */
+.app-field {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -3037,14 +3125,14 @@ button.app-row-more[aria-expanded="true"] {
     border-color 150ms ease-in-out,
     box-shadow 150ms ease-in-out;
 }
-.url-field:focus-within {
+.app-field:focus-within {
   border-color: color-mix(in srgb, var(--fg) 30%, var(--bg));
 }
-.url-field[data-invalid] {
+.app-field[data-invalid] {
   border-color: var(--danger);
   box-shadow: inset 0 0 0 0.5px var(--danger);
 }
-.url-field.shaking {
+.app-field.shaking {
   animation: field-shake 400ms ease-in-out;
 }
 @keyframes field-shake {
@@ -3061,10 +3149,10 @@ button.app-row-more[aria-expanded="true"] {
     transform: translateX(6px);
   }
 }
-.url-field svg {
+.app-field svg {
   flex: none;
 }
-.url-field input {
+.app-field input {
   flex: 1;
   min-width: 0;
   height: 100%;
@@ -3077,11 +3165,11 @@ button.app-row-more[aria-expanded="true"] {
   font-size: 14px;
   font-weight: 400;
 }
-.url-field input::placeholder {
+.app-field input::placeholder {
   color: #a3a3a3;
   font-weight: 300;
 }
-.url-field-error {
+.app-field-error {
   margin: 6px 14px 0;
   font-size: 13px;
   line-height: 18px;
@@ -3095,8 +3183,8 @@ button.app-row-more[aria-expanded="true"] {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .url-field.shaking,
-  .url-field-error {
+  .app-field.shaking,
+  .app-field-error {
     animation: none;
   }
 }

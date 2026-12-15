@@ -1,5 +1,4 @@
-// Home's apps grid and sheets: Trash, built-ins, a confirm dialog and
-// Open by URL. Shared dialogs live in Dialog.tsx.
+// Home's app grid, list and sheets. Shared dialogs live in Dialog.tsx.
 import { useRef, useState } from "react";
 import { Dialog } from "./Dialog";
 import { AppIcon } from "./AppIcon";
@@ -14,6 +13,7 @@ export interface AppsItem {
   name: string;
   icon?: string;
   appKey: string;
+  draftLabel?: string;
   /** "Update available", with a badge. */
   update?: string;
   /** One line under the name, in Home's list (AppList). */
@@ -83,6 +83,7 @@ export function AppGrid({ items, className = "", label = "Apps" }: { items: Apps
             <AppIcon name={a.name} icon={a.icon} appKey={a.appKey} />
             {a.update && <span className="update-badge" aria-hidden="true" title={`Update available: ${a.update}`} />}
             <span className="app-label">{a.name}</span>
+            {a.draftLabel && <span className="draft-badge">{a.draftLabel}</span>}
           </button>
         </li>
       ))}
@@ -106,8 +107,10 @@ export function AppList({ items, label = "Apps" }: { items: AppsItem[]; label?: 
             </span>
             <span className="app-row-text">
               <span className="app-row-title">{a.name}</span>
-              {(a.update || a.description) && (
-                <span className={a.update ? "app-row-desc update" : "app-row-desc"}>{a.update ? `Update available: ${a.update}` : a.description}</span>
+              {(a.update || a.draftLabel || a.description) && (
+                <span className={a.update ? "app-row-desc update" : "app-row-desc"}>
+                  {a.update ? `Update available: ${a.update}` : a.draftLabel ?? a.description}
+                </span>
               )}
             </span>
           </button>
@@ -130,6 +133,33 @@ export function AppList({ items, label = "Apps" }: { items: AppsItem[]; label?: 
         </li>
       ))}
     </ul>
+  );
+}
+
+/** The All tab groups apps under collapsible headings. A dedicated tab already names its list. */
+export function AppSection({ label, heading = true, items, view }: {
+  label: string;
+  heading?: boolean;
+  items: AppsItem[];
+  view: "list" | "grid";
+}) {
+  const [collapsed, setCollapsed] = useState(false);
+  return (
+    <section className="app-section">
+      {heading && (
+        <h3>
+          <button type="button" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
+            {label}
+            <Icon name="arrow-down-01" />
+          </button>
+        </h3>
+      )}
+      {(!heading || !collapsed) && (
+        <div key={view} className="view-in">
+          {view === "grid" ? <AppGrid items={items} label={label} className="home-grid" /> : <AppList items={items} label={label} />}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -287,10 +317,15 @@ export function ConfirmDialog({
   );
 }
 
-/** "Open by URL" (Home's Add menu, src/pages/Dashboard.tsx): an app a server hosts, with a Web App Manifest. */
-export function OpenUrlSheet({ onClose, onOpen }: { onClose: () => void; onOpen: (url: string) => Promise<void> }) {
+/** The two single-field forms in Home's Add menu. */
+export function AddAppSheet({ kind, onClose, onSubmit }: {
+  kind: "create" | "url";
+  onClose: () => void;
+  onSubmit: (value: string) => Promise<void>;
+}) {
+  const create = kind === "create";
   const dialog = useRef<HTMLDialogElement>(null);
-  const [url, setUrl] = useState("");
+  const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The design system's TextField: a failed try shakes the field once, turns its edge red and slides the message in
@@ -312,42 +347,44 @@ export function OpenUrlSheet({ onClose, onOpen }: { onClose: () => void; onOpen:
       className="sheet"
       dismissOnBackdrop
       onClose={onClose}
-      heading="Open by URL"
-      description={<p>An app its server hosts, with a web app manifest. It runs in its own sandbox, like any app.</p>}
+      heading={create ? "Create app" : "Open by URL"}
+      description={create ? undefined : <p>An app its server hosts, with a web app manifest. It runs in its own sandbox, like any app.</p>}
     >
       <form
         onSubmit={(e) => {
           e.preventDefault();
+          if (busy || !value.trim()) return;
           setBusy(true);
           setError(null);
-          onOpen(url).then(
+          onSubmit(value.trim()).then(
             () => dialog.current?.close(),
             (err: unknown) => fail(err instanceof Error ? err.message : String(err)),
           );
         }}
       >
-        <label ref={field} className="url-field" data-invalid={error ? "" : undefined}>
-          <Icon name="link-01" />
+        <label ref={field} className="app-field" data-invalid={error ? "" : undefined}>
+          {!create && <Icon name="link-01" />}
           <input
             type="text"
-            inputMode="url"
+            inputMode={create ? "text" : "url"}
             autoFocus
-            aria-label="App URL"
+            aria-label={create ? "App name" : "App URL"}
             aria-invalid={error ? true : undefined}
-            aria-describedby={error ? "open-url-error" : undefined}
-            placeholder="https://example.com/app/"
-            value={url}
+            aria-describedby={error ? "app-field-error" : undefined}
+            placeholder={create ? "App name" : "https://example.com/app/"}
+            value={value}
+            readOnly={busy}
             onChange={(e) => {
-              setUrl(e.target.value);
+              setValue(e.target.value);
               setError(null);
             }}
             spellCheck={false}
-            autoCapitalize="off"
-            autoComplete="url"
+            autoCapitalize={create ? "sentences" : "off"}
+            autoComplete={create ? "off" : "url"}
           />
         </label>
         {error && (
-          <p id="open-url-error" className="url-field-error" role="alert">
+          <p id="app-field-error" className="app-field-error" role="alert">
             {error}
           </p>
         )}
@@ -355,7 +392,9 @@ export function OpenUrlSheet({ onClose, onOpen }: { onClose: () => void; onOpen:
           <button type="button" className="ghost" onClick={() => dialog.current?.close()}>
             Cancel
           </button>
-          <button disabled={busy || !url.trim()}>{busy ? "Opening…" : "Open"}</button>
+          <button disabled={busy || !value.trim()}>
+            {create ? (busy ? "Creating…" : "Create") : (busy ? "Opening…" : "Open")}
+          </button>
         </div>
       </form>
     </Dialog>

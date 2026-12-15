@@ -7,7 +7,7 @@
 //   - a personal host (a Mac): its one account (singleUserAuth below), with no accounts service at all.
 // Nothing above this file knows which one it is.
 import { randomId } from "./b64";
-import { createMemoryReplayStore, createVerifier, type Principal } from "aui-auth/verify";
+import { createMemoryReplayStore, createVerifier, dpopProofKey, type Principal } from "aui-auth/verify";
 import { parseDid } from "../dashboard/src/lib/swbn/identity";
 import { cleanImage, cleanName, generatePlatformKey, importSigningKey, importVerifyingKey, signPlatformJwt, verifyPlatformJwt } from "./token";
 import { DEVICE_GRANT, newUserCode, sha256B64 } from "./oauth";
@@ -80,55 +80,17 @@ export interface AuthAdapter {
 /** The DPoP proofs this isolate has seen, shared by every adapter it makes (sharedVerify, singleUserAuth), so each is good once. */
 const dpopReplay = createMemoryReplayStore();
 
-const fromB64Url = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
-const jsonPart = (s: string): Record<string, unknown> | null => {
-  try {
-    if (!/^[A-Za-z0-9_-]+$/.test(s)) return null;
-    const v: unknown = JSON.parse(new TextDecoder().decode(fromB64Url(s)));
-    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
-  } catch {
-    return null;
-  }
-};
-
 /**
- * The key a DPoP proof (RFC 9449) is signed with, as its thumbprint (`jkt`, RFC 7638), when the proof is for this very
- * request: `method` to one of `urls` (its origin and path), made within a minute of `now`, naming `accessToken` (`ath`)
- * when one is sent, and never seen before (each proof is good once). Null for anything else. ES256 or EdDSA keys.
+ * The key (`jkt`) a DPoP proof is signed with, when it is for `method` to one of `urls` (aui-auth's dpopProofKey, each
+ * proof good once); with `token`, naming that access token and from the key it is bound to. Null for anything else.
  */
-async function proofKey(proof: string, method: string, urls: string[], now: number, accessToken?: string): Promise<string | null> {
-  const [h, p, sig, ...more] = proof.split(".");
-  if (!h || !p || !sig || more.length || proof.length > 4096) return null;
-  const header = jsonPart(h);
-  const claims = jsonPart(p);
-  if (!header || !claims || header.typ !== "dpop+jwt") return null;
-  const jwk = header.jwk as Record<string, unknown> | undefined;
-  if (!jwk || typeof jwk !== "object" || "d" in jwk || typeof jwk.x !== "string") return null;
-  let key: { members: Record<string, string>; algorithm: EcKeyImportParams | Algorithm; verify: EcdsaParams | Algorithm };
-  if (header.alg === "ES256" && jwk.kty === "EC" && jwk.crv === "P-256" && typeof jwk.y === "string") {
-    key = { members: { crv: "P-256", kty: "EC", x: jwk.x, y: jwk.y }, algorithm: { name: "ECDSA", namedCurve: "P-256" }, verify: { name: "ECDSA", hash: "SHA-256" } };
-  } else if (header.alg === "EdDSA" && jwk.kty === "OKP" && jwk.crv === "Ed25519") {
-    key = { members: { crv: "Ed25519", kty: "OKP", x: jwk.x }, algorithm: { name: "Ed25519" }, verify: { name: "Ed25519" } };
-  } else return null;
-  let htu: URL;
-  try {
-    htu = new URL(String(claims.htu));
-  } catch {
-    return null;
+async function proofKey(proof: string, method: string, urls: string[], now: number, token?: { accessToken: string; jkt: string }): Promise<string | null> {
+  if (proof.length > 4096) return null;
+  for (const url of urls) {
+    const jkt = await dpopProofKey({ proof, method, url, now, replay: dpopReplay, ...token });
+    if (jkt) return jkt;
   }
-  const { htm, iat, jti, ath } = claims;
-  if (htm !== method.toUpperCase() || !urls.includes(`${htu.origin}${htu.pathname}`)) return null;
-  if (typeof iat !== "number" || Math.abs(now / 1000 - iat) > 60) return null;
-  if (typeof jti !== "string" || jti.length < 8 || jti.length > 256) return null;
-  if (accessToken !== undefined && ath !== (await sha256B64(accessToken))) return null;
-  try {
-    const verifying = await crypto.subtle.importKey("jwk", key.members, key.algorithm, false, ["verify"]);
-    if (!(await crypto.subtle.verify(key.verify, verifying, fromB64Url(sig), new TextEncoder().encode(`${h}.${p}`)))) return null;
-  } catch {
-    return null;
-  }
-  const jkt = await sha256B64(JSON.stringify(key.members));
-  return (await dpopReplay.use(`${jkt}:${jti}`, (iat + 120) * 1000)) ? jkt : null;
+  return null;
 }
 
 /** assistant-ui accounts: access tokens for this host's audience, verified against accounts' key set. */
@@ -391,7 +353,7 @@ export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
     if (!found.jkt || !proof || proof.includes(",")) return null;
     // The host's public origin, not the request's: a host behind a tunnel sees another.
     const at = `${origin}${new URL(request.url).pathname}`;
-    return (await proofKey(proof, request.method, [at], now(), auth[2])) === found.jkt ? found.person : null;
+    return (await proofKey(proof, request.method, [at], now(), { accessToken: auth[2]!, jkt: found.jkt })) ? found.person : null;
   }
 
   return {

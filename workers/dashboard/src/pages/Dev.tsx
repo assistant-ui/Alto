@@ -2,7 +2,7 @@ import { newPlacement } from "../lib/origins";
 import { useAppFilePicker } from "../components/DropToInstall";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import type { InstalledApp } from "../lib/apps";
+import { listApps, onAppsChanged, type InstalledApp } from "../lib/apps";
 import { sha256Hex } from "../lib/swbn/digest";
 import {
   bundleDevApp,
@@ -10,16 +10,14 @@ import {
   createFile,
   deleteFile,
   getDevApp,
-  listDevApps,
-  onDevAppsChanged,
   removeDevApp,
   writeFile,
-  type DevApp,
-  type DevAppSummary,
 } from "../lib/dev-apps";
+import { listDevApps, onDevAppsChanged, promotedApp, type DevAppSummary } from "../lib/dev-store";
 import { clearLogs, getLogs, onLogs, pushLog, type LogEntry } from "../lib/logs";
 import { launch } from "../lib/sandbox";
 import { promoteDevApp } from "../lib/tools";
+import { AGENTS_DOCS } from "../name";
 
 /** Picks a .swbn or .wbn and installs it like a drop (for phones, mainly). */
 function UploadApp() {
@@ -33,9 +31,6 @@ function UploadApp() {
     </div>
   );
 }
-
-/** The "Build with agents" docs page, on the appOS examples site. */
-const AGENTS_DOCS = "https://appos-examples.assistant-ui.workers.dev/#/agents";
 
 /** The Dev viewer: dev apps, their files, the running app and its logs. */
 export function Dev() {
@@ -111,6 +106,7 @@ function DevWorkspace({ id }: { id: string }) {
   const [status, setStatus] = useState<string | null>(null);
   const [newPath, setNewPath] = useState("");
   const [promoting, setPromoting] = useState(false);
+  const [installed, setInstalled] = useState<Set<string>>(new Set());
   /** Saves the editor's unsaved text now (set by the Editor). */
   const flush = useRef<() => Promise<void>>(async () => {});
 
@@ -121,6 +117,17 @@ function DevWorkspace({ id }: { id: string }) {
       if (c.id === id) void load();
     });
   }, [id]);
+
+  useEffect(() => {
+    let stale = false;
+    const load = () => void listApps().then((list) => !stale && setInstalled(new Set(list.map((a) => a.id))), () => {});
+    load();
+    const off = onAppsChanged(load);
+    return () => {
+      stale = true;
+      off();
+    };
+  }, []);
 
   const paths = useMemo(() => (app ? Object.keys(app.files).sort() : []), [app]);
   useEffect(() => {
@@ -159,6 +166,7 @@ function DevWorkspace({ id }: { id: string }) {
 
   if (app === null) return <div className="dev-empty muted">Dev app not found.</div>;
   if (!app) return <div className="dev-empty" />;
+  const promoted = promotedApp(app, installed);
 
   return (
     <section className="dev-work" aria-label={app.name}>
@@ -167,13 +175,13 @@ function DevWorkspace({ id }: { id: string }) {
         <code className="muted">{id}</code>
         <span className="spacer" />
         {status && <span className="muted dev-status" role="status">{status}</span>}
-        {app.promotedAppId && (
-          <Link className="ghost" to={`/apps/${app.promotedAppId}`}>
+        {promoted && (
+          <Link className="ghost" to={`/apps/${promoted}`}>
             Open installed
           </Link>
         )}
         <button className="ghost" disabled={promoting} onClick={() => void promote()}>
-          {app.promotedAppId ? "Update home screen app" : "Add to home screen"}
+          {promoted ? "Update home screen app" : "Add to home screen"}
         </button>
         <button
           className="ghost danger"

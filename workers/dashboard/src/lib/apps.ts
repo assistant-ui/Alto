@@ -1,6 +1,7 @@
 import { sha256Hex } from "./swbn/digest";
 import { readBundleMeta } from "./bundle-meta";
 import { APPS, committed, db, META, req, store } from "./db";
+import { listDevApps } from "./dev-store";
 import { createSigningKey, deleteKey, hasKey, signBuild } from "./signing";
 import { labelForId, parseDid, type Trust } from "./swbn/identity";
 import { isSigned, isWebBundle, parseSignedBundle } from "./swbn/integrity";
@@ -708,8 +709,7 @@ export async function updateApp(
 export async function removeApp(id: string): Promise<void> {
   const app = (await req((await store("readonly")).get(id))) as InstalledApp | undefined;
   const key = app?.signedHere;
-  // Loaded here only: dev-apps.ts brings the packer, which the home screen's startup has no use for.
-  if (key && !(await (await import("./dev-apps")).listDevApps()).some((d) => d.releaseKey === key)) await deleteKey(key);
+  if (key && !(await listDevApps()).some((d) => d.releaseKey === key)) await deleteKey(key);
   await req((await store("readwrite")).delete(id));
   notifyAppsChanged();
 }

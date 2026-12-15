@@ -1,15 +1,14 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
+// The shell's one menu: Home's (an app's, Add, Filter), the avatar's and Share's pickers.
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Icon, type IconName } from "./Icon";
 
 export interface MenuProps {
-  label?: string;
+  label: string;
   width?: number | string;
   className?: string;
-  style?: CSSProperties;
   children: ReactNode;
-  /** Supply onClose to float the menu at a button or a point. Otherwise it renders in place. */
-  onClose?: () => void;
+  onClose: () => void;
   /** The button it opens from: the menu sits under it (above when there's no room), and gives focus back to it. */
   anchor?: HTMLElement | null;
   /** Without an anchor, a point: a right-click, a long press. */
@@ -19,14 +18,13 @@ export interface MenuProps {
   align?: "start" | "end";
 }
 
-const DismissMenu = createContext<(() => void) | undefined>(undefined);
+const DismissMenu = createContext<() => void>(() => {});
 
 /**
  * A menu, kept on screen. Arrow keys, Home and End move between its items; Escape, Tab, a press elsewhere, a scroll
  * or a press in an app's frame closes it. A press on its anchor is the anchor's to handle, so the button can toggle it.
  */
-export function Menu({ label, width, style, children, anchor, x = 0, y = 0, align = "start", className = "", onClose }: MenuProps) {
-  const floating = !!onClose;
+export function Menu({ label, width, children, anchor, x = 0, y = 0, align = "start", className = "", onClose }: MenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -34,7 +32,6 @@ export function Menu({ label, width, style, children, anchor, x = 0, y = 0, alig
 
   // Placed before it shows; the checked item, or the first, takes focus.
   useLayoutEffect(() => {
-    if (!floating) return;
     const el = ref.current!;
     const m = el.getBoundingClientRect();
     const t = anchor?.getBoundingClientRect();
@@ -46,20 +43,19 @@ export function Menu({ label, width, style, children, anchor, x = 0, y = 0, alig
     el.dataset.placed = "";
     const enabled = rows();
     (enabled.find((row) => row.getAttribute("aria-checked") === "true") ?? enabled[0] ?? el).focus();
-  }, [floating, anchor, x, y, align]);
+  }, [anchor, x, y, align]);
 
   useEffect(() => {
-    if (!floating) return;
     const away = (e: Event) => {
       const t = e.target as Node;
-      if (!ref.current?.contains(t) && !anchor?.contains(t)) close.current?.();
+      if (!ref.current?.contains(t) && !anchor?.contains(t)) close.current();
     };
     const moved = (e: Event) => {
-      if (!ref.current?.contains(e.target as Node)) close.current?.();
+      if (!ref.current?.contains(e.target as Node)) close.current();
     };
     // A press in a frame never reaches this document: the window loses focus to the frame instead. Losing focus any
     // other way (another window, the browser's own UI, a host that embeds the shell) leaves the menu open.
-    const blurred = () => setTimeout(() => document.activeElement?.tagName === "IFRAME" && close.current?.());
+    const blurred = () => setTimeout(() => document.activeElement?.tagName === "IFRAME" && close.current());
     document.addEventListener("pointerdown", away, true);
     document.addEventListener("scroll", moved, true);
     window.addEventListener("blur", blurred);
@@ -68,18 +64,18 @@ export function Menu({ label, width, style, children, anchor, x = 0, y = 0, alig
       document.removeEventListener("scroll", moved, true);
       window.removeEventListener("blur", blurred);
     };
-  }, [floating, anchor]);
+  }, [anchor]);
 
   const done = () => {
-    onClose?.();
+    onClose();
     anchor?.focus();
   };
 
   const menu = (
     <div
       ref={ref}
-      className={`menu ${floating ? "menu-popup" : ""} ${className}`.trim()}
-      style={{ width, ...style }}
+      className={`menu ${className}`.trim()}
+      style={{ width }}
       role="menu"
       tabIndex={-1}
       aria-label={label}
@@ -95,18 +91,19 @@ export function Menu({ label, width, style, children, anchor, x = 0, y = 0, alig
         else if (e.key === "ArrowUp") go(i - 1);
         else if (e.key === "Home") go(0);
         else if (e.key === "End") go(list.length - 1);
-        else if (floating && (e.key === "Escape" || e.key === "Tab")) {
+        else if (e.key === "Escape" || e.key === "Tab") {
           e.preventDefault();
           e.stopPropagation();
           done();
         }
       }}
     >
-      <DismissMenu.Provider value={floating ? done : undefined}>{children}</DismissMenu.Provider>
+      <DismissMenu.Provider value={done}>{children}</DismissMenu.Provider>
     </div>
   );
-  // A modal dialog sits above the document, so its menus must be inside it.
-  return floating ? createPortal(menu, anchor?.closest("dialog") ?? document.body) : menu;
+  // In <body>, so no transformed ancestor makes position: fixed relative to it; or in the anchor's <dialog>, which is
+  // above everything outside it.
+  return createPortal(menu, anchor?.closest("dialog") ?? document.body);
 }
 
 export interface MenuItemProps {
@@ -114,37 +111,28 @@ export interface MenuItemProps {
   icon?: IconName;
   media?: ReactNode;
   description?: ReactNode;
-  shortcut?: string;
-  trailing?: ReactNode;
-  trailingIcon?: IconName;
-  submenu?: boolean;
-  highlighted?: boolean;
   disabled?: boolean;
   danger?: boolean;
   checked?: boolean;
   /** Filters stay open for multiple choices. Share's radio choices close on selection. */
   keepOpen?: boolean;
   onClick?: () => void;
-  className?: string;
 }
 
 export function MenuItem({
-  children, icon, media, description, shortcut, trailing, trailingIcon, submenu,
-  highlighted, disabled, danger, checked, keepOpen, onClick, className = "",
+  children, icon, media, description, disabled, danger, checked, keepOpen, onClick,
 }: MenuItemProps) {
   const dismiss = useContext(DismissMenu);
   return (
     <button
       type="button"
-      className={`menu-item ${danger ? "danger" : ""} ${className}`.trim()}
+      className={danger ? "menu-item danger" : "menu-item"}
       role={checked === undefined ? "menuitem" : keepOpen ? "menuitemcheckbox" : "menuitemradio"}
       aria-checked={checked}
-      aria-haspopup={submenu ? "menu" : undefined}
-      data-highlighted={highlighted ? "" : undefined}
       disabled={disabled}
-      tabIndex={dismiss ? -1 : undefined}
+      tabIndex={-1}
       onClick={() => {
-        if (!keepOpen) dismiss?.();
+        if (!keepOpen) dismiss();
         onClick?.();
       }}
     >
@@ -153,10 +141,6 @@ export function MenuItem({
         <span className="menu-title">{children}</span>
         {description != null && <span className="menu-description">{description}</span>}
       </span>
-      {trailing != null && <span className="menu-trailing">{trailing}</span>}
-      {shortcut && <span className="menu-shortcut">{shortcut}</span>}
-      {trailingIcon && <Icon name={trailingIcon} size={14} />}
-      {submenu && <Icon name="arrow-right-01" size={14} />}
       {checked && <Icon name="tick-02" size={14} />}
     </button>
   );

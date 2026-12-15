@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { NavLink, useNavigate } from "react-router";
+import { useNavigate } from "react-router";
 import { notifications, signIn, signOut, type CloudNotice } from "../lib/cloud";
 import { useAccounts } from "../lib/accounts";
 import { appWithBundleId, type InstalledApp } from "../lib/apps";
@@ -12,24 +12,13 @@ import { Avatar } from "./Avatar";
 import { Menu, MenuItem, MenuLabel, MenuSeparator } from "./Menu";
 import { SHOW_IOS_HINT } from "./PwaPrompts";
 
-export function HeaderMenus() {
-  return (
-    <div className="header-menus">
-      <NavLink to="/dev" className="ghost header-developer">
-        Developer
-      </NavLink>
-      <AccountMenu />
-    </div>
-  );
-}
-
 /**
  * The person's avatar (the first signed-in account's face, or a blank one) and
  * appOS's menu: Manage accounts (the accounts the shell is signed in to, in Settings), the
  * notifications apps sent, Install appOS (Chromium's install dialog, or the
  * iOS hint), Settings, and Sign in or Sign out of the appOS Cloud (where it has a sign-in).
  */
-function AccountMenu() {
+export function HeaderMenus() {
   const { accounts, cloud } = useAccounts();
   const navigate = useNavigate();
   const button = useRef<HTMLButtonElement>(null);
@@ -39,7 +28,7 @@ function AccountMenu() {
   const first = accounts[0];
 
   return (
-    <div>
+    <div className="header-menus">
       <button
         ref={button}
         className="header-avatar"
