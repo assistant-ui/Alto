@@ -79,7 +79,11 @@ export function watchSlowSpots(emit: (report: Record<string, unknown>) => void):
   } else watch("longtask", {}, (e) => document.visibilityState === "visible" && addPerf("longtask", e.duration, actOf(e.startTime)));
   let lcp: { ms: number; target?: string } | undefined;
   let lcpDone = false;
-  watch("largest-contentful-paint", {}, (e) => void (!lcpDone && (lcp = { ms: e.startTime, target: shape(e.element) })));
+  // A page loaded or left in the background paints its LCP whenever it's shown, minutes later: only count paints from
+  // before it was first hidden (web-vitals' rule).
+  let firstHidden = document.visibilityState === "hidden" ? 0 : Infinity;
+  addEventListener("visibilitychange", () => document.visibilityState === "hidden" && (firstHidden = Math.min(firstHidden, performance.now())), { capture: true });
+  watch("largest-contentful-paint", {}, (e) => void (!lcpDone && e.startTime < firstHidden && (lcp = { ms: e.startTime, target: shape(e.element) })));
   const inputs = new Map<number, { ms: number; target?: string }>();
   watch("event", { durationThreshold: 40 }, (e) => {
     if (!e.interactionId) return;

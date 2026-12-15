@@ -21,6 +21,8 @@ export const REMOTE_CORS_HEADER = "Access-Control-Allow-Origin: *";
 export function normalizeAppUrl(raw: unknown, devOrigins: readonly string[] = []): string | { error: string } {
   if (typeof raw !== "string" || !raw.trim()) return { error: "Enter a URL." };
   if (raw.length > 2048) return { error: "The URL is too long." };
+  // URL() takes text with spaces as a host and percent-encodes it; that is not an address a person meant.
+  if (/\s/.test(raw.trim())) return { error: "That is not a URL." };
   let url: URL;
   try {
     url = new URL(raw.trim().includes("://") ? raw.trim() : `https://${raw.trim()}`);

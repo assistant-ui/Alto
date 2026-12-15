@@ -8,12 +8,13 @@ import { BUNDLE_PART_BYTES, MAX_PARTS_BUNDLE_BYTES, type Deployed } from "./depl
 import { normalizeAppUrl } from "../dashboard/src/lib/remote";
 import { bundleUrl } from "../dashboard/src/lib/bundle-url";
 import { API_PREFIX, cliUrlApp, isPlatformHost, instanceName, parseTarget } from "./routing";
+import { DBCR_FLOW_HEADER, backToShell, callbackPage, dbcrRoute, flowCookie, parseFileRef, shellReturn } from "./oauth-signin";
 import { parseLiveWorkerId, type Role } from "../dashboard/src/lib/live-workers/model";
 import { oauthRoute } from "./oauth-routes";
 import { accountsMembership } from "./accounts-membership";
 import { liveFileRoute } from "./livefile";
 import { relayRoute } from "./relay";
-import { toRunner } from "./runner-reset";
+import { cutAnswer, isDropped, toRunner } from "./runner-reset";
 import { leaving, readRequestCapped } from "./bodies";
 import { modelCall } from "./ai";
 import { MAX_AI_REQUEST } from "../dashboard/src/lib/ai-call";
@@ -27,17 +28,18 @@ import { CUSTOM_ID, type ConnectionPolicy, type ConnectionResult, type Connectio
 import { providerOf } from "./providers";
 import { parseConnections } from "../dashboard/src/lib/swbn/manifest";
 import { type AppPolicy } from "../dashboard/src/lib/ai-spend";
-import { MAX_UPLOAD_BYTES, SECRETS_TOO_BIG, SecretsError, verifySecrets } from "./secrets";
+import { MAX_UPLOAD_BYTES, SECRETS_TOO_BIG } from "./secrets";
 import { fromBase64 } from "../dashboard/src/lib/swbn/keys";
 import { ROOT, type DriveFile } from "./drive";
 import { cleanHandle } from "../dashboard/src/lib/handles";
 import { addressPath } from "../dashboard/src/lib/address";
 import { MAX_REPORTS, MAX_REPORTS_BYTES, SHELL_APP, isReportApp, readErrorReports, urlAppReportId } from "../dashboard/src/lib/error-reports";
 import { MAX_PERF, MAX_PERF_BYTES, readPerfReports, reportVersion } from "../dashboard/src/lib/perf-reports";
-import { TOKEN_LIFETIME_S, mintAppToken } from "./token";
+import { TOKEN_LIFETIME_S, importSigningKey, mintAppToken, type SigningKey } from "./token";
+import { closeBroker, cloudDbatStore, mintFor, openBroker, type MintResult, type Requester } from "./dbat";
 import { fail, json } from "./answers";
 import type { AppStore } from "./app-store";
-import { Drive, type DriveOp, type Env, HASH, LIMITS, type Profile, STORE_CATALOG, aiBudget, aiGrant, bundleKey, didFetcher, getPublicWith, jsonBody, log, platformKeys, safeDecode, shellOrigins, storeOrigins } from "./worker";
+import { Drive, type DriveOp, type Env, HASH, LIMITS, type Profile, STORE_CATALOG, aiBudget, aiGrant, bundleKey, getPublicWith, jsonBody, log, platformKeys, safeDecode, shellOrigins, storeOrigins } from "./worker";
 
 class BodyTooBig extends Error {}
 
@@ -94,8 +96,10 @@ function driveOp(body: Record<string, unknown> | null): DriveOp | undefined {
   const app = str(body?.app);
   const id = str(body?.id);
   if ((op === "rename" || op === "move") && app && parseDid(app) && id) {
-    if (op === "rename") return { op, app, id, name: body!.name, ...(body!.auto === true ? { auto: true } : {}) };
-    return { op, app, id, folder: str(body!.folder) ?? ROOT };
+    // `from`: the name the person was shown; the change is refused when the file is called something else now.
+    const from = str(body!.from);
+    if (op === "rename") return { op, app, id, name: body!.name, ...(body!.auto === true ? { auto: true } : {}), ...(from !== undefined ? { from } : {}) };
+    return { op, app, id, folder: str(body!.folder) ?? ROOT, ...(from !== undefined ? { from } : {}) };
   }
   if (op === "mkdir") return { op, name: body!.name, parent: str(body!.parent) ?? ROOT };
   if (op === "folder" && id) return { op, id, ...(body!.name !== undefined ? { name: body!.name } : {}), ...(str(body!.parent) !== undefined ? { parent: str(body!.parent) } : {}) };
@@ -221,7 +225,7 @@ async function rolesRoute(request: Request, path: string, user: string, exports:
 }
 
 /**
- * The person's connections (appos-examples/gallery/docs/01-spec/10-connections.md), for the shell. The credentials never leave the user's
+ * The person's connections (apps/examples/gallery/docs/01-spec/10-connections.md), for the shell. The credentials never leave the user's
  * ConnectionsAccount.
  *
  * - GET /connections: each provider (configured?, who it's connected as, each app's decision) and the custom ones.
@@ -386,7 +390,77 @@ async function connectionsRoute(request: Request, path: string, user: string, en
   return fail("not-found", "Not found", 404);
 }
 
+/** The DBAT key (KeyStore "dbat"): kept once read, as keyCache is (workers/cloud/worker.ts platformKeys). */
+let dbatKeyCache: { signing: SigningKey; jwk: JsonWebKey } | undefined;
+
 export class ShellEntry extends WorkerEntrypoint<Env> {
+  // --- DBAT (workers/cloud/dbat.ts): the dashboard's broker routes (workers/dashboard/dbat.ts) call these.
+
+  async #dbatKey(): Promise<{ signing: SigningKey; jwk: JsonWebKey }> {
+    if (dbatKeyCache) return dbatKeyCache;
+    const k = await this.ctx.exports.KeyStore.getByName("dbat").key();
+    const { kty, crv, x } = k.publicJwk as JsonWebKey;
+    return (dbatKeyCache = { signing: await importSigningKey(k.kid, k.privateJwk), jwk: { kty, crv, x, kid: k.kid, alg: "EdDSA", use: "sig" } as JsonWebKey });
+  }
+
+  #dbatStore = (sub: string) => this.ctx.exports.DbatStore.getByName(sub);
+
+  /** The person an accounts access token names (a browser's sign-in), or undefined; NotAMember past members-only. */
+  async #dbatPerson(accessToken: string, members?: string): Promise<string | undefined> {
+    const headers = new Headers({ Authorization: `Bearer ${accessToken}` });
+    if (members !== undefined) headers.set(MEMBERS_ONLY, members);
+    return (await this.#person(new Request("https://appos-cloud.internal/api/cloud/dbat", { headers })))?.sub;
+  }
+
+  /** The key DBAT tokens are signed with, as a JWK Set: the host's jwks_uri. */
+  async dbatJwks(): Promise<{ keys: JsonWebKey[] }> {
+    return { keys: [(await this.#dbatKey()).jwk] };
+  }
+
+  /** A new broker cookie for the sign-in `sid` whose access token this is; undefined when it names nobody. */
+  async dbatOpen(accessToken: string, sid: string, members?: string): Promise<string | undefined> {
+    const sub = await this.#dbatPerson(accessToken, members).catch(() => undefined);
+    return sub ? openBroker(this.#dbatStore, sub, sid) : undefined;
+  }
+
+  /** Sign-out, or the sign-in gone: ends the broker cookie's sign-in and its refresh cookies. */
+  async dbatClose(value: string): Promise<void> {
+    await closeBroker(this.#dbatStore, value);
+  }
+
+  /** The person let the shell on `origin` use their account (the host's own top-level page asked them). */
+  async dbatApprove(accessToken: string, origin: string, members?: string): Promise<boolean> {
+    const sub = await this.#dbatPerson(accessToken, members).catch(() => undefined);
+    if (!sub) return false;
+    await this.#dbatStore(sub).approve(origin);
+    return true;
+  }
+
+  /** A top-level visit proved the sign-in `sid` live (workers/cloud/dbat-sessions.ts DBAT_SEEN_MS). */
+  async dbatSeen(accessToken: string, sid: string, members?: string): Promise<void> {
+    const sub = await this.#dbatPerson(accessToken, members).catch(() => undefined);
+    if (sub) await this.#dbatStore(sub).seen(sid);
+  }
+
+  async dbatApproved(accessToken: string, origin: string, members?: string): Promise<boolean> {
+    const sub = await this.#dbatPerson(accessToken, members).catch(() => undefined);
+    return sub ? this.#dbatStore(sub).approved(origin) : false;
+  }
+
+  /**
+   * A token for a requester the dashboard checked, from a refresh or broker cookie (workers/cloud/dbat.ts mintFor), each
+   * checking the sign-in it came from (cloudDbatStore): `current` is the sign-in the request carried in this host's own
+   * shell (null: none), undefined in another site's.
+   */
+  async dbatMint(input: { via: "refresh" | "broker"; cookie: string; requester: Requester; issuer: string; ownShell: boolean; current?: string | null }): Promise<MintResult> {
+    if (!shellOrigins(this.env).includes(input.issuer)) return { ok: false, error: "invalid_request" };
+    const { current, ...mint } = input;
+    const r = await mintFor((sub) => cloudDbatStore(this.#dbatStore(sub), current), (await this.#dbatKey()).signing, mint);
+    if (r.ok) log("dbat-token", { via: input.via, kind: "client_id" in input.requester ? "shell" : "app" });
+    else log("dbat-refused", { via: input.via, error: r.error });
+    return r;
+  }
+
   /** The dashboard's record of sign-in renewals (workers/dashboard/renewal.ts, workers/cloud/renewals.ts). */
   renewalGet(id: string): Promise<string | null> {
     return this.ctx.exports.SignInRenewals.getByName("host").get(id);
@@ -450,6 +524,41 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       if (e instanceof MintError) return fail(e.code, e.message, e.status);
       throw e;
     }
+  }
+
+  /**
+   * GET /dbcr/<app DID>/start?flow=… and /dbcr/<app DID>/callback?code&state (oauth-signin.ts), from the person's
+   * browser: the dashboard forwards the session (as for /api/cloud) and the flow cookie (DBCR_FLOW_HEADER).
+   */
+  async #dbcr(request: Request, app: string, route: "start" | "callback"): Promise<Response> {
+    const q = new URL(request.url).searchParams;
+    const ref = parseFileRef(route === "start" ? q.get("flow") : q.get("state"));
+    const target = ref && parseTarget(`${API_PREFIX}actor/${ref.file}`);
+    if (!ref || !target || target.kind !== "actor") return callbackPage("not-found");
+    let user: string | undefined;
+    try {
+      user = await this.#user(request);
+    } catch {
+      user = undefined;
+    }
+    const runner = this.ctx.exports.AppRunner.getByName(instanceName(app, target));
+    if (route === "start") {
+      const back = shellReturn(q, shellOrigins(this.env));
+      const r: { url: string } | { refused: string } = await runner.oauthStart({ user, app, flow: ref.nonce, ...(back ? { back } : {}) });
+      if ("refused" in r) return back ? backToShell(back, r.refused) : callbackPage(r.refused);
+      return new Response(null, { status: 302, headers: { location: r.url, "set-cookie": flowCookie(ref.nonce), "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+    }
+    const r: { outcome: string; back?: { to: string; state: string } } = await runner.oauthCallback({
+      user,
+      app,
+      state: q.get("state")!,
+      ...(request.headers.get(DBCR_FLOW_HEADER) ? { cookie: request.headers.get(DBCR_FLOW_HEADER)! } : {}),
+      ...(q.get("code") !== null ? { code: q.get("code")! } : {}),
+      ...(q.get("error") !== null ? { error: q.get("error")! } : {}),
+    });
+    const res = r.back ? backToShell(r.back, r.outcome) : callbackPage(r.outcome);
+    res.headers.append("set-cookie", flowCookie(null));
+    return res;
   }
 
   async #user(request: Request): Promise<string | undefined> {
@@ -562,6 +671,11 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       if (e instanceof SignInUnavailable) {
         log("sign-in-unavailable", { error: e.message.slice(0, 200) });
         return fail("sign-in-unavailable", "appOS couldn't check your sign-in just now. Try again.", 503);
+      }
+      // A call Cloudflare dropped on the way (runner-reset.ts isDropped): the next try goes through.
+      if (isDropped(e)) {
+        log("shell-cut", { path: new URL(request.url).pathname });
+        return cutAnswer();
       }
       log("shell-error", { path: new URL(request.url).pathname, error: e instanceof Error ? e.message.slice(0, 300) : String(e) });
       return fail("cloud-error", "The appOS cloud hit an error. Try again.", 500);
@@ -687,17 +801,17 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       if (!did) return fail("bad-did", "Not a supported DID.", 400);
       const raw = await readRequestCapped(request, MAX_UPLOAD_BYTES);
       if (!raw) return fail("too-big", SECRETS_TOO_BIG, 413);
+      let body: unknown;
       try {
-        const { secrets, iat } = await verifySecrets(JSON.parse(new TextDecoder().decode(raw)), did, { fetcher: didFetcher(this.env, this.ctx.exports) });
-        const rev: number | null = await this.ctx.exports.AppStore.getByName(did).setSecrets(secrets, iat);
-        if (rev === null) throw new SecretsError("A newer upload of these secrets exists.", 409);
-        log("secrets-set", { app: did, rev, count: Object.keys(secrets).length });
-        return json({ rev, names: Object.keys(secrets) });
-      } catch (e) {
-        if (e instanceof SyntaxError) return fail("bad-secrets", "Send JSON.", 400);
-        const err = e as { message?: string; status?: number };
-        return fail("bad-secrets", err.message ?? String(e), typeof err.status === "number" ? err.status : 400);
+        body = JSON.parse(new TextDecoder().decode(raw));
+      } catch {
+        return fail("bad-secrets", "Send JSON.", 400);
       }
+      // Verified in the app's store, where its DID document can be read (AppStore.setSecrets).
+      const r = await this.ctx.exports.AppStore.getByName(did).setSecrets(body, did);
+      if ("error" in r) return fail(r.error, r.message, r.status);
+      log("secrets-set", { app: did, rev: r.rev, count: r.names.length });
+      return json(r);
     }
     // The webhook relay for hosts only their owner reaches (workers/cloud/relay.ts): a sender's delivery needs no
     // sign-in (the URL's key); the host's own calls carry its owner's accounts token, like a CLI's.
@@ -756,6 +870,10 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     // Live files have no owner: the link's key is the credential, so no sign-in.
     const file = await liveFileRoute(request, path, this.ctx.exports);
     if (file) return file;
+    // Host-owned sign-in (oauth-signin.ts): the provider sends the person's browser back here with the code for an app's
+    // file; it goes to that file's backend, which redeems it, only for the file's owner signed in here.
+    const dbcr = request.method === "GET" ? dbcrRoute(path) : undefined;
+    if (dbcr) return this.#dbcr(request, dbcr.app, dbcr.route);
     const person = await this.#person(request);
     const user = person?.sub;
     if (path === "/me" && request.method === "GET") {
@@ -820,16 +938,24 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     if (path === "/actors" && request.method === "GET") {
       // The user's LiveWorkers of every app, each with its app (its newest build here, for a device without it),
       // its name and folder (their Drive; a shared one's name is its owner's), and their folders.
+      // And their Trash in every app, so a device without an app still lists (and restores) its deleted files.
       const per = await Promise.all(
         ((await this.ctx.exports.Inbox.getByName(user).apps()) as string[]).map(async (did) => {
           const store = this.ctx.exports.AppStore.getByName(did);
-          const [liveWorkers, latest]: [ReturnType<AppStore["liveWorkersOf"]>, Deployed | null] = await Promise.all([store.liveWorkersOf(user), store.latest()]);
-          if (!latest) return [];
+          const [liveWorkers, trashed, latest]: [ReturnType<AppStore["liveWorkersOf"]>, ReturnType<AppStore["trashOf"]>, Deployed | null] = await Promise.all([
+            store.liveWorkersOf(user),
+            store.trashOf(user),
+            store.latest(),
+          ]);
+          if (!latest) return { files: [], trash: [] };
           const src = bundleUrl(did, latest.bundleHash);
-          return liveWorkers.map(({ owner, ...a }) => ({ ...a, owner: owner ?? user, app: { did, src } }));
+          return {
+            files: liveWorkers.map(({ owner, ...a }) => ({ ...a, owner: owner ?? user, app: { did, src } })),
+            trash: trashed.map((t) => ({ id: t.id, ...(t.title ? { title: t.title } : {}), deleted: t.deleted, app: { did, src } })),
+          };
         }),
       );
-      const files = per.flat();
+      const files = per.flatMap((p) => p.files);
       const directory = this.ctx.exports.Directory.getByName("all");
       // Their handle starts their files' paths (claimed here the first time, as on /me).
       const [mine, handle]: [ReturnType<Drive["list"]>, string] = await Promise.all([this.ctx.exports.Drive.getByName(user).list(), directory.claim(user, person!.handle)]);
@@ -864,6 +990,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       return json({
         handle,
         folders: mine.folders,
+        trash: per.flatMap((p) => p.trash),
         files: files.map(({ owner, ...f }) => {
           const d = named.get(`${f.app.did} ${f.id}`);
           return {

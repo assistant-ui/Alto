@@ -1,5 +1,52 @@
 # @assistant-ui/appos-host
 
+## Unreleased
+
+- `unstable_dbatBroker` takes `onAllowNeeded(needed)`: given, the page shows the broker's frame itself while it waits for
+  a tap for storage access (its button now says "Allow"); without it the broker shows its bar at the foot of the page.
+- Breaking: `onKeysChanged` is gone from `embedApp` and `loadApp`, with the `keys-changed` error and the takeover that
+  erased a copy to accept new keys. No app's keys are pinned any more: a `did:web` or `did:plc` app runs when a key its
+  document lists now signed it, so a publisher's new key is simply accepted, with the copy's data kept. A `did:key`
+  app is its one key. Trust your page kept from before (with `pinnedKeys`) still opens; the extra fields are ignored.
+- An app gets `unstable_dbat`'s broker only once the broker's page has loaded and answered: a broker frame that never
+  loads isn't handed to apps (their token asks fail with `no-broker` instead of waiting on it).
+- A `did:plc` app is signed by the one Ed25519 key `<did>#appos` in its document's `verificationMethod` (plc.directory
+  writes no `assertionMethod`), as the spec says; without it the app is refused because the document has no Ed25519
+  key at `#appos`. A `did:web` still lists its keys in `assertionMethod`.
+- A copy runs no build below the `minimumBuild` its app's DID document sets on its `AppOSUpdates` entry, read from the
+  publisher (never from your page): opening one below it fails with code `below-floor`, and a copy running when the
+  floor rises stops until it gets a newer build.
+- `unstable_dbatBroker({ host, clientId, redirectUri, onSignInRequired?, onReady? })` (experimental) and `embedApp`'s
+  `unstable_dbat`: the person's appOS host's DBAT broker on your page, so each app you embed gets a token of its own
+  from it (`appos.dbat.token()` in @assistant-ui/appos), which your page never holds. The page reads the host's
+  `/.well-known/openid-configuration`, frames its broker once (hidden until it needs a tap, then a bar at the foot of
+  the page), names your site to it by `clientId` (your client metadata document, on your origin, listing
+  `redirectUri`), and tells each app where it is. When the host needs the person to sign in or to let your site open
+  their apps, `onSignInRequired` asks you to show a button for `signIn()`, which goes to the host's page top-level.
+
+## 0.0.49
+
+- The sandbox opens apps only on their whole 52-character labels: a page on appos-host 0.0.47 or older no longer
+  opens its apps until it updates.
+- `copyOrigin(app, { parent?, sandbox?, salt? })`: the origin an app runs on in a frame of the page at `parent` (this
+  page's by default), as `embedApp` puts it there, so a page or another shell that needs it stops computing the label
+  itself. `app` as `embedApp`'s `src` names it: a signed app's DID, an unsigned bundle's URL, or `{ remote }` for an app
+  from a URL. Only a signed app takes `salt`.
+- `embedApp` with a `salt` now runs an unsigned bundle (.wbn) unsalted, on its URL's origin for this page, as the
+  sandbox expects; it threw before.
+
+## 0.0.48
+
+- Every copy's label is now the whole SHA-256, 52 base32 characters instead of its first 26 (130 bits): a verifier
+  accepts any chain, so two salted labels could be made to collide in about 2^65 hashes, and one app pass as another.
+  **Every copy moves to a new origin, and its data comes along:** the new origin's boot page asks the old one once,
+  which hands the app's IndexedDB, localStorage and private files only to that app's new origin. A copy's trust record
+  is read from its old origin's until it has its own. `ownSandbox` reads 52-character labels.
+
+- Offline reopening keeps working for a copy the page sent whole from a URL that can change (one the sandbox can't
+  read), and after `stageApp({ apply: true })`: the page remembers the stored copy's hash for both, so an open without
+  the network asks the sandbox for the build it holds instead of reading the URL by range.
+
 ## 0.0.47
 
 - A salted copy's label is now two hashes, a chain from the page's origin and the app's key, then the app's id on that

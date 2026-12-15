@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
+import { composing } from "appos-ui/keys";
+import { Select } from "appos-ui";
 
 export function IconButton({
   icon,
@@ -138,7 +140,7 @@ export function NumberField({
         }}
         onBlur={commitDraft}
         onKeyDown={(e) => {
-          if (e.key === "Enter") e.currentTarget.blur();
+          if (e.key === "Enter" && !composing(e)) e.currentTarget.blur();
           if (e.key === "Escape") {
             cancelled.current = true;
             e.currentTarget.blur();
@@ -213,7 +215,7 @@ export function HexField({ label, color, onCommit }: { label: string; color: str
       }}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
-      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+      onKeyDown={(e) => e.key === "Enter" && !composing(e) && e.currentTarget.blur()}
       className="h-7 w-full min-w-0 rounded-md bg-transparent px-1.5 font-mono text-[11px] uppercase outline-none hover:outline hover:outline-line focus-visible:outline-2 focus-visible:outline-mark"
     />
   );
@@ -221,14 +223,16 @@ export function HexField({ label, color, onCommit }: { label: string; color: str
 
 export function SelectField<T extends string | number>({ label, value, options, onChange }: { label: string; value: T | "mixed"; options: { value: T; label: string }[]; onChange: (value: T) => void }) {
   return (
-    <select
+    // The panel's field look (as NumberField's and HexField's) on appOS's select, which brings the chevron and the list.
+    <Select
+      size="sm"
       aria-label={label}
       value={value === "mixed" ? "" : String(value)}
       onChange={(e) => {
         const option = options.find((o) => String(o.value) === e.target.value);
         if (option) onChange(option.value);
       }}
-      className="h-7 w-full min-w-0 rounded-md bg-field px-1.5 text-[11px] text-fg outline-none hover:outline hover:outline-line focus-visible:outline-2 focus-visible:outline-mark"
+      className="w-full rounded-md border-0 bg-field pl-1.5 text-[11px] text-fg hover:bg-field hover:outline hover:outline-line open:bg-field focus-visible:ring-0 focus-visible:outline-2 focus-visible:outline-mark"
     >
       {value === "mixed" && <option value="">Mixed</option>}
       {options.map((o) => (
@@ -236,7 +240,7 @@ export function SelectField<T extends string | number>({ label, value, options, 
           {o.label}
         </option>
       ))}
-    </select>
+    </Select>
   );
 }
 

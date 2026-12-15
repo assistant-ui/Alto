@@ -5,7 +5,9 @@
 // never read them; requests to a host go from this page (host-client.ts).
 // Every saved host is registered with the LiveWorker router, and its sign-in
 // metadata read again, for whether it says it's always on (a server, not a
-// device: the New dialog's rule, hosts.ts isServerHost).
+// device: the New dialog's rule, hosts.ts isServerHost) and on the person's
+// own network (its apps' frames get the local network: hosts.ts onLocalNetwork),
+// which is kept with it, so a file opened before the read knows it.
 //
 // The appOS cloud can be the default too, as "cloud", but its account is the
 // appOS Cloud sign-in (src/lib/cloud.ts), not added or removed here.
@@ -15,7 +17,7 @@
 // code, and finishAddHost() trades it for the token. This shell's client_id is
 // its metadata document (/oauth-client.json, served by the dashboard worker).
 import { META, SAVED_HOSTS, req, store } from "../db";
-import { registerLiveWorkerHost, setDefaultLiveWorkerHost } from "./hosts";
+import { onLocalNetwork, registerLiveWorkerHost, setDefaultLiveWorkerHost } from "./hosts";
 import {
   LiveWorkerHostClient,
   authorizeUrl,
@@ -28,11 +30,13 @@ import {
   type HostAccount,
   type HostLogin,
 } from "./host-client";
-import { CLOUD } from "./model";
+import { CLOUD, parseLiveWorkerId } from "./model";
 
 const PENDING = "appos-host-pending";
 const listeners = new Set<() => void>();
 const unregister = new Map<string, () => void>();
+/** Each saved host's sign-in metadata read at registration, by id. */
+const discovered = new Map<string, Promise<unknown>>();
 
 export interface SavedHost {
   /** Its name in LiveWorker ids: its URL's host. */
@@ -43,6 +47,8 @@ export interface SavedHost {
   /** Who signed in there, when the host said. */
   account?: HostAccount;
   addedAt: number;
+  /** Its sign-in metadata said it's on the person's own network (appos_local_network), when last read. */
+  localNetwork?: boolean;
 }
 
 export interface SavedHosts {
@@ -79,16 +85,43 @@ function register({ hosts, default: def }: SavedHosts) {
   for (const h of hosts) {
     try {
       const client = new LiveWorkerHostClient(h);
+      client.localNetwork = h.localNetwork === true;
       unregister.set(h.id, registerLiveWorkerHost(client));
-      discoverHost(client.origin).then(
-        (signIn) => void (client.alwaysOn = signIn.alwaysOn),
-        () => {},
+      discovered.set(
+        h.id,
+        discoverHost(client.origin).then(
+          (signIn) => {
+            client.alwaysOn = signIn.alwaysOn;
+            client.localNetwork = signIn.localNetwork;
+            if ((h.localNetwork === true) !== signIn.localNetwork) void keepLocalNetwork(h.id, signIn.localNetwork);
+          },
+          () => {},
+        ),
       );
     } catch {
       /* a stored host this build can't read: left out */
     }
   }
   setDefaultLiveWorkerHost(unregister.has(def) ? def : CLOUD);
+}
+
+/** Keeps a host's word on its network with it (no re-registration: its client has it already). */
+async function keepLocalNetwork(id: string, on: boolean) {
+  const saved = await loadHosts();
+  const hosts = saved.hosts.map((h) => (h.id === id ? { ...h, localNetwork: on } : h));
+  await req((await store("readwrite", META)).put({ ...saved, hosts }, SAVED_HOSTS)).catch(() => {});
+}
+
+/**
+ * Whether the app of a file (its LiveWorker id) gets the local network delegated to its frame: hosts.ts onLocalNetwork,
+ * after the file's host's metadata was read this session (at most a few seconds), so a host that says so only now counts.
+ */
+export async function fileOnLocalNetwork(actor: string | undefined): Promise<boolean> {
+  const host = parseLiveWorkerId(actor)?.host;
+  if (!host || host === CLOUD) return false;
+  const read = discovered.get(host);
+  if (read) await Promise.race([read, new Promise((done) => setTimeout(done, 3_000))]);
+  return onLocalNetwork(host);
 }
 
 /**
@@ -104,14 +137,15 @@ export async function startHosts(): Promise<void> {
 /**
  * Starts adding an account on a host, from what the user typed (an address,
  * or you@host): reads the host's sign-in metadata, then off to its
- * authorization endpoint. Throws with a message for the accounts page.
+ * authorization endpoint. Throws with a message for the accounts page. `then`: the page to go back to once it's added
+ * (a file's link on that host, src/pages/LiveWorkerOpen.tsx).
  */
-export async function addHost(raw: string): Promise<void> {
+export async function addHost(raw: string, then?: string): Promise<void> {
   const typed = parseHostInput(raw);
   if (!typed) throw new Error("Type the host's address, like home.example.com (https; http only on localhost or 127.0.0.1).");
   const signIn = await discoverHost(typed.origin);
   const { verifier, challenge, state } = await newAuthorization();
-  sessionStorage.setItem(PENDING, JSON.stringify({ url: typed.origin, verifier, state, iss: signIn.iss }));
+  sessionStorage.setItem(PENDING, JSON.stringify({ url: typed.origin, verifier, state, iss: signIn.iss, localNetwork: signIn.localNetwork, ...(then && { then }) }));
   location.assign(authorizeUrl(signIn, { clientId: clientId(), redirectUri: redirectUri(), challenge, state, loginHint: typed.loginHint }));
 }
 
@@ -121,13 +155,13 @@ export async function addHost(raw: string): Promise<void> {
  * replaces it. Undefined when the page wasn't opened by a host; throws with
  * a message when it went wrong.
  */
-export async function finishAddHost(search: string): Promise<SavedHost | undefined> {
+export async function finishAddHost(search: string): Promise<{ host: SavedHost; then?: string } | undefined> {
   const q = new URLSearchParams(search);
   if (!q.has("state") || (!q.has("code") && !q.has("error"))) return undefined;
   history.replaceState(history.state, "", location.pathname);
   const raw = sessionStorage.getItem(PENDING);
   sessionStorage.removeItem(PENDING);
-  const pending = raw ? (JSON.parse(raw) as { url: string; verifier: string; state: string; iss?: boolean }) : undefined;
+  const pending = raw ? (JSON.parse(raw) as { url: string; verifier: string; state: string; iss?: boolean; localNetwork?: boolean; then?: string }) : undefined;
   if (!pending || pending.state !== q.get("state")) throw new Error("That answer from the host doesn't match a request from here. Add the account again.");
   // RFC 9207: the host says who answered; another host's answer is refused, and so is none from a host that names itself.
   const iss = q.get("iss");
@@ -136,12 +170,13 @@ export async function finishAddHost(search: string): Promise<SavedHost | undefin
   if (error) throw new Error(error === "access_denied" ? "The host said no." : `The host refused: ${q.get("error_description") ?? error}.`);
   const key = await newDpopKey();
   const { token, account } = await redeemCode(pending.url, { code: q.get("code")!, verifier: pending.verifier, clientId: clientId(), redirectUri: redirectUri(), key });
-  const host: SavedHost = { id: new URL(pending.url).host, url: pending.url, token, key, ...(account && { account }), addedAt: Date.now() };
+  const host: SavedHost = { id: new URL(pending.url).host, url: pending.url, token, key, ...(account && { account }), addedAt: Date.now(), ...(pending.localNetwork === true && { localNetwork: true }) };
   const saved = await loadHosts();
   const old = saved.hosts.find((h) => h.id === host.id);
   await save({ ...saved, hosts: [...saved.hosts.filter((h) => h.id !== host.id), host] });
   if (old) await revokeHostToken(old.url, old.token, old.key).catch(() => {});
-  return host;
+  // Only a page of this shell's own: a file's link.
+  return { host, ...(typeof pending.then === "string" && pending.then.startsWith("/apps/") && { then: pending.then }) };
 }
 
 /** Signs out of a host: forgets it here and revokes its token there. If it was the default, the cloud is. */

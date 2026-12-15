@@ -105,6 +105,21 @@ function subPointsOf(timeline: TimelineEntry[], point: PointEntry) {
   return subs;
 }
 
+/**
+ * Each sub-point of a subject with the point it reads under, in time order: the nearest point before it on the subject
+ * that isn't a sub-point (the timeline and Markdown export nest it so).
+ */
+function parentsOn(timeline: TimelineEntry[], subjectId: string) {
+  const parents = new Map<PointEntry, PointEntry | undefined>();
+  let last: PointEntry | undefined;
+  for (const e of sortTimeline(timeline)) {
+    if (e.kind !== "point" || e.subjectId !== subjectId) continue;
+    if (e.sub) parents.set(e, last);
+    else last = e;
+  }
+  return parents;
+}
+
 /** Where an entry goes on the timeline: `at` in seconds, and the transcript segment it came from when known. */
 export type Stamp = { at: number; segmentId?: string };
 
@@ -257,10 +272,14 @@ export function applyEdit(current: string, edit: FileEdit, stretches = true): { 
         break;
       }
       const entry = findPoint(data.timeline, edit.subjectId, edit.text);
+      const parents = new Map([...parentsOn(data.timeline, edit.subjectId), ...parentsOn(data.timeline, edit.toSubjectId)]);
       // Its sub-points go with it; a sub-point moved alone stands on its own there.
       for (const sub of entry.sub ? [] : subPointsOf(data.timeline, entry)) sub.subjectId = edit.toSubjectId;
       delete entry.sub;
       entry.subjectId = edit.toSubjectId;
+      // A sub-point that would now read under another point (one of the subject's falls between, by time) stands on its
+      // own instead: its own point's or the moved one's.
+      for (const [sub, parent] of parentsOn(data.timeline, edit.toSubjectId)) if (parents.has(sub) && parents.get(sub) !== parent) delete sub.sub;
       break;
     }
     case "merge_subjects": {

@@ -2,6 +2,7 @@ import { useEffect, type RefObject } from "react";
 import {
   ancestorsOf,
   apply,
+  changesOnly,
   childrenOf,
   constrainAngle,
   frameAt,
@@ -304,7 +305,7 @@ export function useCanvasInput(editor: Editor, ref: RefObject<HTMLDivElement | n
       // In an auto layout frame its direct children are reordered by the drop; a group's child stays in its group.
       const leaving = g.ids.filter((id) => owningFrame(moved, id) !== g.drop || (isLayout && moved.nodes[id]?.parentId === g.drop));
       const position = isLayout && target ? layoutPosition(moved, target, toWorld(screen), new Set(g.ids)) : undefined;
-      editor.commit([...g.ops, ...(leaving.length ? reparentOps(moved, leaving, g.drop, position) : [])]);
+      editor.commit([...changesOnly(g.startDoc, g.ops), ...(leaving.length ? reparentOps(moved, leaving, g.drop, position) : [])]);
     }
 
     function updateResize(g: Extract<Gesture, { kind: "resize" }>, e: PointerEvent, world: Vec) {
@@ -445,7 +446,9 @@ export function useCanvasInput(editor: Editor, ref: RefObject<HTMLDivElement | n
         case "resize":
         case "line-end":
         case "rotate":
-          editor.commit(g.ops);
+          // Only what the gesture changed from where it began: a prop it didn't (the height, for a width drag) may
+          // have been changed by someone else meanwhile, and sent as it was it would undo that.
+          editor.commit(changesOnly(g.startDoc, g.ops));
           return;
         case "draw": {
           const node = g.moved ? g.node : drawnNode(g, e, toWorld(screen));

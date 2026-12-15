@@ -12,28 +12,36 @@
 //                               names; %XX in paths uppercase and only where
 //                               needed; no query or fragment.
 //   did:plc:<24 base32>         keys from https://plc.directory/<did>.
-//   The keys allowed to sign are the Ed25519 keys in the DID
+//   The keys allowed to sign a did:web are the Ed25519 keys in the DID
 //   document's assertionMethod: embedded, or a "<did>#fragment" into this
 //   same document's verificationMethod, with controller === the DID. Nothing
-//   is fetched to dereference a key.
+//   is fetched to dereference a key. plc.directory writes no assertionMethod:
+//   a did:plc's one key is the Ed25519 "<did>#appos" in verificationMethod,
+//   with controller === the DID (only rotation keys can change it).
 //
 // Origin labels (the first DNS label of the sandbox origin, AUI-856)
 //   An app runs on labelIn(id, parent): lowercase base32 (RFC 4648, no
-//   padding) of SHA-256 of [id, parent origin] as JSON, 26 characters, or
+//   padding) of SHA-256 of [id, parent origin] as JSON, all 52 characters, or
 //   labelInSalted, a label the app can prove is its own, when the page around it brings a salt; origin =
 //   https://<label>.apps.auiusercontent.com. The boot page checks the bundle's
 //   DID against that label (workers/sandbox/src/frame-policy.md). An app's own
-//   label (labelForId: all 52 characters of SHA-256 of the DID) is no origin's;
-//   it keys the app. Labels that are not app identities contain a hyphen (for
-//   example <label>-companion), so they never equal a hash label.
+//   label (labelForId: SHA-256 of the DID alone) is no origin's; it keys the
+//   app. Each kind hashes input that starts differently, so no two kinds share
+//   a label. Labels that are not app identities contain a hyphen (for example
+//   <label>-companion), so they never equal a hash label. Every label is the
+//   whole hash: until AUI-941 a copy's was its first 26 characters (130 bits),
+//   and a verifier accepts any chain, so two labels could be made to collide in
+//   about 2^65 hashes (workers/sandbox/src/move.ts moves those copies' data).
 //
 // Keys over time
-//   The first keys that sign an app are pinned on its origin. An update must
-//   be signed by a key the DID document lists now, and that key must be
-//   pinned already or the update must also carry a signature from a pinned
-//   key (a rotation: the old key co-signs the first bundle under the new
-//   one). Otherwise it is refused as "keys changed" unless the user chooses
-//   a takeover, which erases the origin's data and pins the new keys.
+//   Every bundle must be signed by a key the DID lists now, and nothing
+//   else is remembered about keys (AUI-942; Simon, Dec 14 2026: "if you want
+//   key pinning, do did:key, otherwise do did:web"). A did:key is its one
+//   key. A did:web is its domain, as a website is, and a did:plc is its PLC
+//   log: a key their document lists now signs for them, so a publisher who
+//   changes the key changes it on every device, with the app's data kept.
+//   Identities stored before carry pinnedKeys and keysChanged; asTrust drops
+//   them.
 import {
   base32,
   formatKey,
@@ -45,7 +53,7 @@ import {
 } from "./keys.ts";
 import { browserDidFetch } from "./did-fetch.ts";
 import { sha256 } from "./digest.ts";
-import { asRelease, type Release } from "./release.ts";
+import { asRelease, parseBuild, type Release } from "./release.ts";
 
 type DidMethod = "key" | "web" | "plc";
 
@@ -110,13 +118,8 @@ export function parseDid(id: unknown): AppIdentity | undefined {
   return undefined;
 }
 
-/** Characters of base32 in an app's own label (labelForId, labelForUrl): all 256 bits of SHA-256. */
-const LABEL_CHARS = 52;
-/**
- * Characters of base32 in the label of a page's copy of an app (labelIn with a parent, labelInSalted): the first 128
- * bits of SHA-256 (AUI-856). Shorter than an own label, so the two kinds never meet.
- */
-export const COPY_LABEL_CHARS = 26;
+/** Characters of base32 in every label (own, a copy's, a relay's): all 256 bits of SHA-256, under DNS's 63 per label. */
+export const LABEL_CHARS = 52;
 
 /** The origin label a DID runs on. */
 export async function labelForId(id: string): Promise<string> {
@@ -139,14 +142,21 @@ export async function labelForUrl(base: string): Promise<string> {
  * unsigned, its URL; `parent` is that page's origin. The hash of [id, parent] as JSON, which starts with "[" where a
  * DID starts with "did:" and a URL with "http", so it never equals another app's own label. A parent that is itself an
  * app has such a label in its origin, so the whole chain is folded in, one step at a time, without being spelled out
- * anywhere: 26 characters (COPY_LABEL_CHARS) at any depth. Without a parent, its own label (labelForId, or labelForUrl):
+ * anywhere: 52 characters at any depth. Without a parent, its own label (labelForId, or labelForUrl):
  * no origin's since AUI-856, the name the sandbox checks a bundle's signatures and appOS keys an app by.
  */
 export async function labelIn(id: string, parent?: string): Promise<string> {
   const own = await (id.startsWith("did:") ? labelForId(id) : labelForUrl(id));
   if (parent === undefined) return own;
-  return base32(await sha256(new TextEncoder().encode(JSON.stringify([id, parent])))).slice(0, COPY_LABEL_CHARS);
+  return base32(await sha256(new TextEncoder().encode(JSON.stringify([id, parent])))).slice(0, LABEL_CHARS);
 }
+
+/**
+ * Whether a copy of `id` takes its page's salt (labelInSalted): only a signed app's, named by its DID. An app from a URL
+ * or an unsigned bundle runs on labelIn(its URL, the page) even where the page brings a salt. The one rule for the
+ * sandbox (boot.ts), appOS (origins.ts) and appos-host (copies.ts).
+ */
+export const takesSalt = (id: string): boolean => id.startsWith("did:");
 
 /**
  * The origin label of an app whose page brings a secret salt (appOS's per-install salt, src/lib/origins.ts; any site's
@@ -177,7 +187,7 @@ export async function copyKey(salt: string, id: string): Promise<string> {
 // who knew the page could check it, and proving to an outside service which app runs on an origin would name the host.
 // It is now split in two (salted labels from before open nowhere):
 //   chain = chainOf(parent, key)        base64url SHA-256 of ["appos:chain", parent origin, the app's key]
-//   label = labelInChain(id, chain)     base32 SHA-256 of ["appos:chained", chain, id], 26 characters
+//   label = labelInChain(id, chain)     base32 SHA-256 of ["appos:chained", chain, id], all 52 characters
 // The app learns (chain, id). Anyone can recompute labelInChain(id, chain) and compare it with the app's origin as the
 // browser reports it (provesOrigin), which proves the code there is id's: the sandbox serves only code signed as id on
 // it. The chain names neither the page nor how deep the app is nested without the key. An app nested in another app
@@ -200,8 +210,58 @@ export async function chainOf(parent: string, key: string): Promise<string> {
 export async function labelInChain(id: string, chain: string): Promise<string> {
   if (!parseDid(id)) throw new Error(`Not a supported DID: ${id}`);
   if (!isChain(chain)) throw new Error("Not a chain.");
-  return base32(await sha256(new TextEncoder().encode(JSON.stringify(["appos:chained", chain, id])))).slice(0, COPY_LABEL_CHARS);
+  return base32(await sha256(new TextEncoder().encode(JSON.stringify(["appos:chained", chain, id])))).slice(0, LABEL_CHARS);
 }
+
+/**
+ * The label of an app's own DBCR relay (workers/relay): `https://<label>.relay.auiusercontent.com`. Lowercase base32 of
+ * SHA-256 of "appos:relay\n" and the DID, all 52 characters, as every label is.
+ */
+export async function relayLabel(id: string): Promise<string> {
+  if (!parseDid(id)) throw new Error(`Not a supported DID: ${id}`);
+  return base32(await sha256(new TextEncoder().encode(`appos:relay\n${id}`))).slice(0, LABEL_CHARS);
+}
+
+/** An app's relays are `<relayLabel(did)>.<RELAY_SUFFIX>`. */
+export const RELAY_SUFFIX = "relay.auiusercontent.com";
+
+/** The type of the DID document's service entry that lists an app's sign-in providers (relayServiceOf). */
+export const SIGN_IN_SERVICE_TYPE = "AppOSSignIn";
+
+/**
+ * The sign-in providers an app's DID document lists in its service entry `{ "type": "AppOSSignIn", "serviceEndpoint":
+ * ["https://<provider origin>", …] }` (SIGN_IN_SERVICE_TYPE): the origins its relay takes `authorize` on (workers/relay).
+ * Bare https origins only.
+ */
+export function relayProviders(serviceEndpoint: unknown): string[] {
+  const ends = Array.isArray(serviceEndpoint) ? serviceEndpoint : [serviceEndpoint];
+  return ends.flatMap((u: unknown) => {
+    const p = typeof u === "string" ? URL.parse(u) : null;
+    return p?.protocol === "https:" && (u === p.origin || u === `${p.origin}/`) ? [p.origin] : [];
+  });
+}
+
+/** The SIGN_IN_SERVICE_TYPE service entry of `did`'s own DID document, or undefined. */
+export function relayServiceOf(doc: unknown, did?: string): { serviceEndpoint?: unknown } | undefined {
+  const d = doc as { id?: unknown; service?: unknown } | null;
+  if (!d || typeof d !== "object" || (did !== undefined && d.id !== did) || !Array.isArray(d.service)) return undefined;
+  for (const e of d.service as { type?: unknown; serviceEndpoint?: unknown }[]) {
+    const types = Array.isArray(e?.type) ? e.type : [e?.type];
+    if (types.includes(SIGN_IN_SERVICE_TYPE)) return e;
+  }
+  return undefined;
+}
+
+/** The sign-in providers `did`'s own document lists in its SIGN_IN_SERVICE_TYPE entry; [] for none, or another DID's document. */
+export function signInProviders(doc: unknown, did: string): string[] {
+  return relayProviders(relayServiceOf(doc, did)?.serviceEndpoint);
+}
+
+/**
+ * Whether an app's relay may send the person to `authorize`, the app's document listing `providers` (signInProviders).
+ * Fails closed: an app whose document lists none (no entry, a misnamed one, a did:key) signs in with no provider.
+ */
+export const signInAllowed = (providers: readonly string[], authorize: URL): boolean => providers.includes(authorize.origin);
 
 /** What an app on a salted origin shows to prove which app it is. */
 export interface OriginProof {
@@ -261,20 +321,28 @@ export function isPlatformHost(host: string): boolean {
 // --- DID documents
 
 /**
- * The keys a DID document lets sign bundles: Ed25519 keys in
+ * The keys a DID document lets sign bundles. A did:web's: Ed25519 keys in
  * assertionMethod, each embedded or a "<did>#fragment" reference into this
  * document's verificationMethod, with controller === the DID. Keys
  * elsewhere (authentication, other documents) don't count. Other key types (P-256,
- * the secp256k1 atproto key of most did:plc accounts) are skipped.
+ * secp256k1) are skipped. A did:plc's (plc.directory writes no assertionMethod):
+ * the one Ed25519 verificationMethod "<did>#appos" with controller === the DID;
+ * every other key, the secp256k1 atproto key among them, is skipped.
  */
-function keysFromDidDocument(doc: unknown, did: string): string[] {
+export function keysFromDidDocument(doc: unknown, did: string): string[] {
   type Method = { id?: unknown; controller?: unknown; publicKeyMultibase?: unknown; publicKeyJwk?: unknown };
   const d = doc as { id?: unknown; verificationMethod?: unknown; assertionMethod?: unknown } | null;
-  if (!d || typeof d !== "object" || d.id !== did || !Array.isArray(d.assertionMethod)) return [];
-  const local = new Map<string, Method>();
-  for (const m of Array.isArray(d.verificationMethod) ? (d.verificationMethod as Method[]) : []) {
-    if (m && typeof m === "object" && typeof m.id === "string") local.set(m.id, m);
+  if (!d || typeof d !== "object" || d.id !== did) return [];
+  const methods = Array.isArray(d.verificationMethod) ? (d.verificationMethod as Method[]).filter((m) => m && typeof m === "object") : [];
+  const keyOf = (m: Method) => parseMultikey(m.publicKeyMultibase) ?? parseJwk(m.publicKeyJwk);
+  if (PLC.test(did)) {
+    const appos = methods.filter((m) => m.id === `${did}#appos`);
+    const key = appos.length === 1 && appos[0].controller === did ? keyOf(appos[0]) : undefined;
+    return key?.type === "ed25519" ? [formatKey(key)] : [];
   }
+  if (!Array.isArray(d.assertionMethod)) return [];
+  const local = new Map<string, Method>();
+  for (const m of methods) if (typeof m.id === "string") local.set(m.id, m);
   const keys: string[] = [];
   for (const entry of d.assertionMethod as unknown[]) {
     const m =
@@ -285,7 +353,7 @@ function keysFromDidDocument(doc: unknown, did: string): string[] {
         : (entry as Method | null);
     if (!m || typeof m !== "object" || m.controller !== did) continue;
     if (typeof m.id !== "string" || !m.id.startsWith(`${did}#`)) continue;
-    const key = parseMultikey(m.publicKeyMultibase) ?? parseJwk(m.publicKeyJwk);
+    const key = keyOf(m);
     if (key) keys.push(formatKey(key));
   }
   return [...new Set(keys)].slice(0, 16);
@@ -309,10 +377,33 @@ export function updateFeedsFromDidDocument(doc: unknown, did: string): string[] 
   return [...new Set(out)].slice(0, 4);
 }
 
+/**
+ * The build floor a DID document sets on every copy of its app: the highest `minimumBuild` on its AppOSUpdates entries
+ * (`{ "type": "AppOSUpdates", "serviceEndpoint": "…/updates.json", "minimumBuild": 50 }`), or undefined. A copy runs no
+ * build below it (workers/sandbox/src/boot.ts): the publisher's way to stop a bad build everywhere, the ones already
+ * running too. Only `did`'s own document counts.
+ */
+export function buildFloorFromDidDocument(doc: unknown, did: string): number | undefined {
+  const d = doc as { id?: unknown; service?: unknown } | null;
+  if (!d || typeof d !== "object" || d.id !== did || !Array.isArray(d.service)) return undefined;
+  let floor: number | undefined;
+  for (const s of d.service as unknown[]) {
+    const e = s as { type?: unknown; minimumBuild?: unknown } | null;
+    const types = Array.isArray(e?.type) ? e.type : [e?.type];
+    const min = types.includes("AppOSUpdates") ? parseBuild(e?.minimumBuild) : undefined;
+    if (min !== undefined && min > (floor ?? 0)) floor = min;
+  }
+  return floor;
+}
+
 interface PublisherKeys {
   keys: string[];
   /** False when the publisher could not be asked (offline, down). */
   reached: boolean;
+  /** The document's build floor (buildFloorFromDidDocument), from the same read. */
+  floor?: number;
+  /** The document's update feeds (updateFeedsFromDidDocument), from the same read. */
+  feeds?: string[];
 }
 
 /**
@@ -327,7 +418,10 @@ export async function allowedKeys(identity: AppIdentity, fetcher: (url: string) 
     // 5xx: the publisher could not be asked. 4xx (no document) is an answer.
     if (res.status >= 500) return { keys: [], reached: false };
     if (!res.ok) return { keys: [], reached: true };
-    return { keys: keysFromDidDocument(await res.json(), identity.id), reached: true };
+    const doc = await res.json();
+    const floor = buildFloorFromDidDocument(doc, identity.id);
+    const feeds = updateFeedsFromDidDocument(doc, identity.id);
+    return { keys: keysFromDidDocument(doc, identity.id), reached: true, ...(floor !== undefined ? { floor } : {}), ...(feeds.length ? { feeds } : {}) };
   } catch {
     return { keys: [], reached: false };
   }
@@ -343,11 +437,26 @@ export interface VerifiedIdentity {
   signers: string[];
   /** Keys the DID allows now. */
   keys: string[];
-  /** The key list seen at first install. */
-  pinnedKeys: string[];
-  /** The current key list differs from the pinned one. */
-  keysChanged: boolean;
   verifiedAt: number;
+  /**
+   * The DID document's build floor as read at verifiedAt (buildFloorFromDidDocument), when it sets one. Only a read of
+   * the publisher's sets it: asTrust drops it, so a parent's Trust never carries one in.
+   */
+  floor?: number;
+  /**
+   * The update feeds the DID document lists (updateFeedsFromDidDocument) as read at verifiedAt: the first is the feed
+   * every copy follows (followedFeed). Only a read of the publisher's sets them; asTrust drops them.
+   */
+  feeds?: string[];
+}
+
+/**
+ * The feed a copy of an app follows as its stable channel: its DID document's (the publisher's say now, re-read with
+ * every identity check), else the bundle's own appos.update (a did:key app, which has no document, or a document that
+ * names none). `identity` must be the app's own, from a read of the publisher (the shell's, never a page's word).
+ */
+export function followedFeed(did: string, identity: Pick<VerifiedIdentity, "id" | "feeds"> | undefined, bundleFeed: string | undefined): string | undefined {
+  return (identity?.id === did ? identity.feeds?.[0] : undefined) ?? bundleFeed;
 }
 
 /** How long a read of an app's DID holds before it is read again: an open's (sandbox-frame.ts), the sandbox's service worker's. */
@@ -376,8 +485,7 @@ function publisherUnreachable(id: string): string {
 
 /**
  * What a parent keeps for its copy of an app, and hands the boot page with every open, load and update
- * (workers/sandbox/src/boot.ts): the identity it last verified there (the keys it pinned, and when the DID was last
- * read). The boot page answers with the next one, to keep. Which builds may run in the copy, the copy's own origin
+ * (workers/sandbox/src/boot.ts): the identity it last verified there (the DID's keys, and when it was last read). The boot page answers with the next one, to keep. Which builds may run in the copy, the copy's own origin
  * keeps (boot.ts checkRan): the page around it can't roll it back.
  */
 export interface Trust {
@@ -398,14 +506,12 @@ export function asTrust(raw: unknown): Trust | undefined {
   const { identity: i, highest } = raw as { identity?: Partial<VerifiedIdentity> | null; highest?: unknown };
   const did = typeof i?.id === "string" ? parseDid(i.id) : undefined;
   const identity: VerifiedIdentity | undefined =
-    i && did && did.method === i.method && strings(i.signers) && strings(i.keys) && strings(i.pinnedKeys) && typeof i.verifiedAt === "number"
+    i && did && did.method === i.method && strings(i.signers) && strings(i.keys) && typeof i.verifiedAt === "number"
       ? {
           id: did.id,
           method: did.method,
           signers: i.signers,
           keys: i.keys,
-          pinnedKeys: i.pinnedKeys,
-          keysChanged: i.keysChanged === true,
           verifiedAt: i.verifiedAt >= 0 && i.verifiedAt <= Date.now() ? i.verifiedAt : 0,
         }
       : undefined;
@@ -427,80 +533,42 @@ export class PublisherUnavailableError extends Error {
   }
 }
 
-/** The signer is listed by the DID but not trusted from before: needs a takeover. */
-export class KeysChangedError extends IdentityError {
-  override code = "keys-changed";
-}
-
-function sameSet(a: string[], b: string[]) {
-  return a.length === b.length && a.every((k) => b.includes(k));
-}
-
 /**
- * Decides whether `signers` may run as the DID `id`. The caller has checked that `id` runs on its origin.
- * `previous` is what the origin stored last time, for pinning. A publisher that can't be reached throws
- * PublisherUnavailableError: only an already verified copy reopens without it (canOpenCached).
+ * Decides whether `signers` may run as the DID `id`: a signer must be among the keys the DID lists now. The caller has
+ * checked that `id` runs on its origin. A publisher that can't be reached throws PublisherUnavailableError: only an
+ * already verified copy reopens without it (canOpenCached).
  */
 export async function checkIdentity(
   id: string,
   signers: string[],
-  {
-    previous,
-    fetcher,
-    takeover = false,
-    now = Date.now(),
-  }: {
-    previous?: VerifiedIdentity;
-    /** The user chose to replace the app (its data is erased): accept new keys. */
-    takeover?: boolean;
-    fetcher?: (url: string) => Promise<Response>;
-    now?: number;
-  } = {},
+  { fetcher, now = Date.now() }: { fetcher?: (url: string) => Promise<Response>; now?: number } = {},
 ): Promise<VerifiedIdentity> {
   const did = parseDid(id);
   if (!did) throw new IdentityError(`"${id}" is not a supported DID (did:key, did:web or did:plc).`);
-  const prev = previous?.id === id ? previous : undefined;
-
   const found = await allowedKeys(did, fetcher);
   // An outage, not a removed key: nothing is decided without the publisher.
   if (!found.reached) throw new PublisherUnavailableError(id);
-  const { keys } = found;
+  const { keys, floor, feeds } = found;
   if (!signers.some((s) => keys.includes(s))) {
     throw new IdentityError(
       did.method === "key"
         ? `This bundle is not signed by the key its DID (${id}) names.`
         : keys.length === 0
-          ? `${id} lists no Ed25519 keys${did.method === "web" ? ` in ${did.url}` : ""}, so nothing may sign it.`
+          ? did.method === "plc"
+            ? `${id}'s document (${did.url}) has no Ed25519 key at #appos, so nothing may sign it. ` +
+              "Its publisher adds one with a PLC operation that sets verificationMethods.appos to the signing key's did:key."
+            : `${id} lists no Ed25519 keys in ${did.url}, so nothing may sign it.`
           : `${id} does not list the key that signed this bundle (${signers.join(", ")}).`,
     );
-  }
-  const inDoc = signers.filter((s) => keys.includes(s));
-  let pinnedKeys = inDoc;
-  let keysChanged = false;
-  if (prev) {
-    const pinnedSigner = inDoc.some((s) => prev.pinnedKeys.includes(s));
-    const endorsed = signers.some((s) => prev.pinnedKeys.includes(s));
-    if (!pinnedSigner && !endorsed && !takeover) {
-      throw new KeysChangedError(
-        `${id} is now signed by a key this device hasn't seen (${inDoc.join(", ")}), and no key it trusted endorsed it. ` +
-          "If you trust the publisher, replace the app: its data on this device will be erased.",
-      );
-    }
-    // Keep pinned keys the document still lists; add the new signer.
-    pinnedKeys = [...new Set([...prev.pinnedKeys.filter((k) => keys.includes(k)), ...inDoc])];
-    // A takeover starts over with only the new keys.
-    if (!pinnedSigner && !endorsed) pinnedKeys = inDoc;
-    // Signed by a key that wasn't pinned (endorsed rotation or takeover).
-    keysChanged = !pinnedSigner || (prev.keysChanged && sameSet(prev.pinnedKeys, pinnedKeys));
   }
   return {
     id,
     method: did.method,
     signers,
     keys,
-    pinnedKeys,
-    keysChanged,
     verifiedAt: now,
+    ...(floor !== undefined ? { floor } : {}),
+    ...(feeds ? { feeds } : {}),
   };
 }
 

@@ -1,4 +1,4 @@
-// Files (appos-examples/gallery/docs/01-spec/01-app-files.md, "The Files app"): the user's hosts, then a host's folders and files, as a
+// Files (apps/examples/gallery/docs/01-spec/01-app-files.md, "The Files app"): the user's hosts, then a host's folders and files, as a
 // file manager shows them. Double-click a host to open it, a folder to go in, a file to open it in its app.
 // The owner renames, moves, shares and deletes a file; Delete moves it to its host's Trash where it has one.
 // It reads only what appos.files.*() gives, which the shell gives this app alone, and never a file's data.
@@ -25,6 +25,7 @@ import {
   SEGMENT,
   SEGMENT_ON,
   SEGMENTS,
+  Select,
 } from "appos-ui";
 import { ArrowUpDown, Cloud, Ellipsis, FilePlus, Folder, FolderPlus, LayoutGrid, List, Monitor, Server, Trash2, Users } from "lucide-react";
 import { useSyncExternalStore, type ReactNode } from "react";
@@ -146,7 +147,7 @@ async function renameFile(f: IndexedFile) {
 
 async function moveFile(f: IndexedFile) {
   const to = await moveDialog(f.host, f.title);
-  if (to !== null && to !== (f.folder ?? "")) await run(() => appos.files.move(f.key, to), `Couldn't move ${f.title}`);
+  if (to !== null && to !== (f.folder ?? "")) await run(() => appos.files.move(f.key, to, { from: f.title }), `Couldn't move ${f.title}`);
 }
 
 type DeleteKind = "trash" | "delete" | "remove";
@@ -167,10 +168,11 @@ async function deleteFile(f: IndexedFile, kind = deleteKind(f), changed = false)
         : await confirmIt(`Delete ${f.title}?`, f.host === "device" ? "Its data on this device is deleted. This can't be undone." : `It's deleted from ${host?.label ?? f.hostLabel} for everyone who has access. This can't be undone.`, "Delete");
   if (!ok) return;
   try {
-    await appos.files.delete(f.key, { expect: kind, at: f.at });
+    await appos.files.delete(f.key, { expect: kind, at: f.at, from: f.title });
     say("");
   } catch (e) {
-    if (e instanceof CloudError && e.code === "changed") return deleteFile(f, e.details.kind as DeleteKind, true);
+    // What Delete does changed: ask again. A name that changed (renamed elsewhere) is said, and the list read again.
+    if (e instanceof CloudError && e.code === "changed" && e.details?.kind) return deleteFile(f, e.details.kind as DeleteKind, true);
     say(`Couldn't ${kind === "remove" ? "remove" : "delete"} ${f.title}: ${why(e)}`);
   }
   await load();
@@ -189,6 +191,18 @@ async function copyLink(listed: IndexedFile) {
   }
 }
 
+/** Duplicate, or Fork into a fork of the file's app: a copy; the file stays as it is. */
+async function forkFile(f: IndexedFile, into?: string) {
+  try {
+    const title = await appos.files.fork(f.key, { from: f.title, ...(into ? { into } : {}) });
+    await load();
+    say(into ? `${title} is in your fork of ${f.forks?.find((x) => x.did === into)?.name ?? f.app.name}.` : `Made ${title}.`);
+  } catch (e) {
+    await load();
+    say(e instanceof CloudError && e.code === "cancelled" ? "" : `Couldn't ${into ? "fork" : "duplicate"} ${f.title}: ${why(e)}`);
+  }
+}
+
 function fileItems(f: IndexedFile): Item[] {
   if (!index) return [];
   const owner = ownsFile(index, f);
@@ -198,6 +212,9 @@ function fileItems(f: IndexedFile): Item[] {
     ...(owner && index.folders.some((x) => x.host === f.host) ? [{ label: "Move to…", run: () => void moveFile(f) }] : []),
     ...(f.host === "cloud" && !f.install && !f.workspace ? [{ label: "Share…", run: () => void appos.files.share(f.key).catch((e: Error) => say(e.message)) }] : []),
     ...(f.url ? [{ label: "Copy link", run: () => void copyLink(f) }] : []),
+    // A copy on its host: a duplicate, or into a fork of its app on this device (appOS asks before that one).
+    ...(owner && f.host === "cloud" && !f.install && !f.workspace ? [{ label: "Duplicate", run: () => void forkFile(f) }] : []),
+    ...(f.forks ?? []).map((fork) => ({ label: `Fork into ${fork.name}…`, run: () => void forkFile(f, fork.did) })),
     ...(f.openWeb ? [{ label: "Close to the web", run: () => void run(() => appos.files.closeOpenWeb(f.key), `Couldn't close ${f.title}`) }] : []),
     {
       label: { remove: "Remove from Files", trash: "Move to Trash", delete: "Delete…" }[deleteKind(f)],
@@ -692,17 +709,13 @@ function AskDialog({ a }: { a: NonNullable<typeof shown.asking> | undefined }) {
             </DialogHeader>
             {a.name !== undefined && <Input name="value" onFocus={(e) => e.currentTarget.select()} defaultValue={a.name} aria-label="Name" maxLength={120} required autoComplete="off" className="h-control-lg" />}
             {a.targets && (
-              <select
-                name="value"
-                aria-label="Move to"
-                className="h-control-lg w-full rounded-lg border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
-              >
+              <Select name="value" aria-label="Move to" className="h-control-lg w-full">
                 {a.targets.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.path}
                   </option>
                 ))}
-              </select>
+              </Select>
             )}
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => answer(null)}>
@@ -800,13 +813,19 @@ async function load() {
   loading = undefined;
 }
 
+/** Trash reads started: only the newest one's answer shows (an older one may answer after a restore). */
+let trashReads = 0;
 async function loadTrash() {
+  const n = ++trashReads;
   try {
-    trash = await appos.files.trash();
+    const listed = await appos.files.trash();
+    if (n !== trashReads) return;
+    trash = listed;
     // What is in Trash isn't in its folder any more, though the list was read before.
     const gone = new Set(trash.map((t) => t.key));
     if (index) index = { ...index, files: index.files.filter((f) => !gone.has(f.key)) };
   } catch (e) {
+    if (n !== trashReads) return;
     trash = [];
     status = `Couldn't read Trash: ${why(e)}`;
   }

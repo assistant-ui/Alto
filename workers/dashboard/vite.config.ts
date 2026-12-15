@@ -5,6 +5,7 @@ import { apposPwa } from "../../scripts/pwa.ts";
 import { reactRuntime, reactTemplate } from "../../scripts/react-runtime.ts";
 import { apposRelay } from "../../scripts/relay.ts";
 import { STARTUP } from "./startup.ts";
+import { clientMetadata } from "./client-metadata.ts";
 import { BUNDLES_ORIGIN } from "./src/lib/bundle-url.ts";
 
 export default defineConfig({
@@ -21,6 +22,19 @@ export default defineConfig({
     apposPwa(),
     apposAppIcons(),
     reactTemplate(),
+    // This shell's client metadata (client-metadata.ts), as the worker serves it: a local DBCR relay reads it.
+    {
+      name: "appos-client-metadata",
+      configureServer(server) {
+        server.middlewares.use((req, res, next) => {
+          if (req.url !== "/oauth-client.json") return next();
+          const proto = req.headers["x-forwarded-proto"] === "https" ? "https" : "http";
+          const origin = `${proto}://${req.headers.host ?? "localhost:10031"}`;
+          res.setHeader("content-type", "application/json");
+          res.end(JSON.stringify(clientMetadata(origin)));
+        });
+      },
+    },
     // The deployed commit, for error reports (src/lib/error-filing.ts): in index.html, so no hashed chunk changes with it.
     {
       name: "appos-build",

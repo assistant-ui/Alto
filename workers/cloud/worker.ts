@@ -47,8 +47,6 @@ import { declares, notDeclared, type Api } from "../dashboard/src/lib/swbn/manif
 import { AiAccount } from "./ai-account";
 import { aiByRole } from "./roles";
 import { mayHoldRole, type RoleName, type RolesState } from "../dashboard/src/lib/roles";
-import { SERVICE_ROLE, parseServiceUrl } from "../dashboard/src/lib/services";
-import { serviceCall } from "./services";
 import { MintStore, mintOrigin, mintPublic } from "./mint";
 import { parseMintPath } from "./mint-core";
 import { ConnectionsAccount } from "./connections-account";
@@ -59,6 +57,7 @@ import { HandleError } from "../dashboard/src/lib/handles";
 import { importUrlKey } from "./signed-url";
 import { generatePlatformKey, importSigningKey, importVerifyingKey, type SigningKey, type VerifyingKey } from "./token";
 import { fail } from "./answers";
+import { unnamedStorageNotice } from "./storage-warning";
 
 export interface Env {
   LOADER: WorkerLoader;
@@ -334,6 +333,10 @@ export interface Notice {
   title: string;
   body?: string;
   at: number;
+  /** One notice per key: a newer one takes its place (a file's storage notice, storage-warning.ts). */
+  key?: string;
+  /** The file's address in the shell (/<handle>/<folders>/<name>), opened when the notice is tapped. */
+  path?: string;
 }
 
 /**
@@ -387,11 +390,17 @@ export class Inbox extends DurableObject<Env> {
     return (this.ctx.storage.kv.get<Invite[]>("invites") ?? []).filter((x) => x.expiresAt > now);
   }
   add(n: Notice) {
-    const list = [n, ...(this.ctx.storage.kv.get<Notice[]>("list") ?? [])].slice(0, 100);
-    this.ctx.storage.kv.put("list", list);
+    const rest = (this.ctx.storage.kv.get<Notice[]>("list") ?? []).filter((x) => n.key === undefined || x.key !== n.key);
+    this.ctx.storage.kv.put("list", [n, ...rest].slice(0, 100));
+  }
+  /** Takes out the notice with this key, once what it told of is over. */
+  remove(key: string) {
+    const all = this.ctx.storage.kv.get<Notice[]>("list") ?? [];
+    const rest = all.filter((x) => x.key !== key);
+    if (rest.length !== all.length) this.ctx.storage.kv.put("list", rest);
   }
   list(): Notice[] {
-    return this.ctx.storage.kv.get<Notice[]>("list") ?? [];
+    return (this.ctx.storage.kv.get<Notice[]>("list") ?? []).filter((n) => !unnamedStorageNotice(n));
   }
   /** The apps the user has LiveWorkers of here (ShellEntry GET /actors reads them): noted when they list or make one. */
   noteApp(did: string) {
@@ -452,9 +461,9 @@ export class Drive extends DurableObject<Env> {
       const t = this.#tree;
       switch (op.op) {
         case "rename":
-          return { file: t.rename(op.app, op.id, op.name, { auto: op.auto === true }) };
+          return { file: t.rename(op.app, op.id, op.name, { auto: op.auto === true, from: op.from }) };
         case "move":
-          return { file: t.move(op.app, op.id, op.folder) };
+          return { file: t.move(op.app, op.id, op.folder, op.from) };
         case "mkdir":
           return { folder: t.mkdir(op.name, op.parent, Date.now()) };
         case "folder":
@@ -471,8 +480,8 @@ export class Drive extends DurableObject<Env> {
 }
 
 export type DriveOp =
-  | { op: "rename"; app: string; id: string; name: unknown; auto?: boolean }
-  | { op: "move"; app: string; id: string; folder: string }
+  | { op: "rename"; app: string; id: string; name: unknown; auto?: boolean; from?: string }
+  | { op: "move"; app: string; id: string; folder: string; from?: string }
   | { op: "mkdir"; name: unknown; parent: string }
   | { op: "folder"; id: string; name?: unknown; parent?: string }
   | { op: "rmdir"; id: string };
@@ -674,9 +683,6 @@ export class Gateway extends WorkerEntrypoint<Env> {
       log("ai", { app, status: res.status, model: request.headers.get("ai-language-model-id") });
       return res;
     }
-    // A service app's action (services.ts): only from an app's server, which names the person it serves.
-    const service = parseServiceUrl(url);
-    if (service) return serviceCall(this.ctx.exports, { user, caller: app, ...service, request });
     // The rules (workers/cloud/egress.ts): a listed host, or any for "public"; never the platform, a private name, or a
     // name that resolves to a private address. Backends reach appOS services only through env.appos (bindings).
     const verdict = await checkEgress(url, allow);
@@ -745,6 +751,12 @@ export class InstanceApi extends WorkerEntrypoint<Env> {
   webhookUrl() {
     return this.#runner().platformWebhookUrl();
   }
+  sealKey() {
+    return this.#runner().platformSealKey();
+  }
+  oauthClient(name: unknown) {
+    return this.#runner().platformOauthClient(name);
+  }
   connections(ticket: unknown, op: unknown, input: unknown) {
     return this.#runner().platformConnections(ticket, op, input);
   }
@@ -789,6 +801,8 @@ export interface Call {
    * which the shell strips of x-appos-* headers: only these change who a file is shared with or join a link.
    */
   shell?: true;
+  /** The app's own call from its origin, with its DBAT token (AppEntry): it never passed through a shell. */
+  direct?: true;
   /** A request from the open web: no user, no token (AppEntry #atAddress). */
   open?: true;
   /**
@@ -804,11 +818,10 @@ export interface Call {
    */
   agent?: { grant: string; client: string; role: Role; resource: string; exp: number; gitPush?: true };
   /**
-   * The host's own call to the person's holder of an OS role (roles.ts toHolder), or to their home file of a service
-   * app ("service": services.ts), for `app`, the caller the host vouches for: the home file sees it as
+   * The host's own call to the person's holder of an OS role (roles.ts toHolder), for `app`, the caller the host vouches for: the home file sees it as
    * env.appos.caller().serving. Never from a client.
    */
-  serving?: { role: RoleName | typeof SERVICE_ROLE; app: string };
+  serving?: { role: RoleName; app: string };
 }
 
 // --- AppEntry: requests an app made through its backend handle (through the dashboard worker)
@@ -852,6 +865,7 @@ export function withoutPlatformHeaders(res: Response): Response {
 export { ConnectionsAccount as GithubAccount };
 export { AppRunner } from "./app-runner";
 export { LiveFile, FileQuota, AiAccount, HookRelay, SignInRenewals, OAuthClients, MintStore };
+export { DbatStore } from "./dbat";
 
 /**
  * `search` without the parameters `names` holds (by name as URLSearchParams reads it), the rest byte for byte and in

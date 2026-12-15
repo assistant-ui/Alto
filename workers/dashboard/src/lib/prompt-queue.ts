@@ -7,6 +7,8 @@ export type Queued<A extends unknown[]> = { id: number; answer: (...answer: A) =
 export interface PromptQueue<P extends Queued<A>, A extends unknown[] = Parameters<P["answer"]>> {
   /** The question showing now. */
   current: () => P | undefined;
+  /** Every question waiting, the one showing first. */
+  queued: () => readonly P[];
   /** Calls `fn` whenever the queue changes; returns its removal. */
   on: (fn: () => void) => () => void;
   /** Queues a question; resolves with its answer. */
@@ -24,6 +26,7 @@ export function promptQueue<P extends Queued<A>, A extends unknown[] = Parameter
   const changed = () => listeners.forEach((fn) => fn());
   return {
     current: () => queue[0],
+    queued: () => queue,
     on: (fn) => {
       listeners.add(fn);
       return () => listeners.delete(fn);

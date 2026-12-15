@@ -67,6 +67,8 @@ let pinsSent = 0;
 /** Reads of the source's pins started, and the one whose list shows: an older read that finishes later doesn't. */
 let pinsRead = 0;
 let pinsShown = 0;
+/** The newest read that has answered, which `pinsFailed` is from. */
+let pinsAnswered = 0;
 /** The latest read of the pins failed: with none shown, Pins says so rather than that there are none. */
 let pinsFailed = false;
 /** Pages loading now, and how each one gives its slot back. */
@@ -289,7 +291,9 @@ function focusOn(f: Placed, point?: { x: number; y: number }) {
   const panel = document.querySelector("aside[aria-label=Pins]")?.getBoundingClientRect();
   const covered = panel && panel.left < r.right && panel.right > r.left && panel.top > r.top ? Math.max(0, r.bottom - panel.top) : 0;
   const height = viewport.clientHeight - covered;
-  const zoom = Math.min(1, (viewport.clientWidth - 96) / f.width, (height - 96) / f.height);
+  // 48px of margin a side, but never more than half of what is left (a short window): the zoom stays above zero.
+  const room = (n: number) => Math.max(1, n / 2, n - 96);
+  const zoom = Math.max(0.02, Math.min(1, room(viewport.clientWidth) / f.width, room(height) / f.height));
   const cx = f.x + (point?.x ?? f.width / 2);
   const cy = f.y + (point?.y ?? f.height / 2);
   camera = { x: cx - viewport.clientWidth / 2 / zoom, y: cy - height / 2 / zoom, zoom };
@@ -316,7 +320,9 @@ async function refreshPins() {
   try {
     const res = await sourceFetch(registry.pins);
     const list = res.ok ? parsePins(await res.json()) : undefined;
-    pinsFailed = !list;
+    // Whether the pins could be read is told by the newest read that has answered, as the list is: an older one
+    // answering late says nothing about now.
+    if (read > pinsAnswered) [pinsAnswered, pinsFailed] = [read, !list];
     // Checked once its body is in, which can come long after its headers: by then this page may have sent a pin, or a
     // newer read may show already.
     if (list && pinsSent === sentBefore && read > pinsShown) {
@@ -325,7 +331,7 @@ async function refreshPins() {
     }
   } catch {
     /* keep what we have */
-    pinsFailed = true;
+    if (read > pinsAnswered) [pinsAnswered, pinsFailed] = [read, true];
   }
   drawPins();
 }
@@ -433,7 +439,7 @@ async function send(comment: string) {
   try {
     // Read when the pin was placed; now only if its page hadn't loaded by then.
     const iframe = world.querySelector<HTMLIFrameElement>(`[data-frame="${CSS.escape(f.id)}"] iframe`);
-    const report = await (spot.report ?? (iframe ? inspect(iframe, x, y) : {}));
+    const report: Report = await (spot.report ?? (iframe ? inspect(iframe, x, y) : {}));
     say("Sending…");
     const pin = { id, scene: f.scene.id, device: f.device, scheme: f.scheme, x, y, comment: comment.trim(), ...(report.element && { element: report.element }) };
     const res = await sourceFetch(registry.feedback, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin, ...(report.crop && { crop: report.crop }) }) });
