@@ -1,7 +1,7 @@
 {
   "name": "Switchboard",
   "short_name": "Switchboard",
-  "description": "One address for every tool your agents use. Add your connections once; any agent that signs in sees all their tools, and every call shows in the log.",
+  "description": "One address for all your agents' tools. Add your connections once; any agent that signs in sees all their tools, and every call shows in the log.",
   "start_url": "/",
   "display": "standalone",
   "icons": [

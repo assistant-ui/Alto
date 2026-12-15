@@ -62,7 +62,7 @@ export interface ManifestInfo extends BootManifestInfo {
   channels?: Record<string, string>;
   /** appos.update: the update manifest URL, if it is a string. */
   update?: string;
-  /** appos.heritage (experimental): the apps this one was forked from, oldest first. Credit only (Heritage). */
+  /** appos.heritage: the apps this one was forked from, oldest first. Credit only (Heritage). */
   heritage?: Heritage[];
   /** appos.home: true when the app has a home file (apps/examples/gallery/docs/01-spec/01-app-files.md, "Home files"). */
   home?: true;
@@ -416,7 +416,7 @@ function parseChannels(v: unknown): Record<string, string> | undefined {
 }
 
 /**
- * One entry of appos.heritage (experimental): an app this one was forked from. Whoever signs a bundle writes its
+ * One entry of appos.heritage: an app this one was forked from. Whoever signs a bundle writes its
  * heritage, and anyone can write any, so it is credit only: nothing is granted on it, no check reads it to decide
  * anything about the app's identity, and it never shows a check mark.
  */

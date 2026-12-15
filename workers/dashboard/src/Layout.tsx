@@ -6,7 +6,7 @@ import { ErrorBoundary, errorText } from "./components/ErrorBoundary";
 import { DropToInstall } from "./components/DropToInstall";
 import { InstallLink } from "./components/InstallLink";
 import { PwaPrompts } from "./components/PwaPrompts";
-import { DbatBroker } from "./lib/dbat";
+import { AllowSheet, DbatBroker } from "./lib/dbat";
 import { closeTab, getTabs, lastUsedTab, openTab, reorderTabs, useIsAwake, useTabInfo, useTabs } from "./lib/tabs";
 import { closeSide, isWide, openFromApp, pruneSide, setMain, sideId, useWindows } from "./lib/windows";
 import { HomeTab } from "./components/HomeTab";
@@ -129,6 +129,7 @@ export function Layout() {
       <InstallLink />
       <PwaPrompts />
       <DbatBroker />
+      <AllowSheet />
       {prompting && (
         <Suspense fallback={null}>
           <PermissionPrompts />

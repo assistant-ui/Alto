@@ -1,7 +1,7 @@
 {
   "name": "CodeStorage",
   "short_name": "CodeStorage",
-  "description": "Git repositories, one per file: clone and push with git.",
+  "description": "Git repositories, one per file. Clone and push with git.",
   "start_url": "/",
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
