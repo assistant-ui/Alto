@@ -31,6 +31,7 @@ import { keysKey, openKey, sealKey } from "./ai-keys";
 import { readRequestCapped } from "./bodies";
 import { fromBase64 } from "../dashboard/src/lib/swbn/keys";
 import { fail, json } from "./answers";
+import { mintBundlesInUse } from "./mint";
 import { SecretsError, verifySecrets } from "./secrets";
 import { BUNDLE_HTTP, type Env, HASH, LIMITS, STORE_CATALOG, bundleKey, didFetcher, jsonBody, listedKey, log, readFeed } from "./worker";
 
@@ -832,11 +833,12 @@ export class AppStore extends DurableObject<Env> {
 
   /**
    * The store is full: deletes the lowest builds no LiveWorker of the app
-   * runs or waits to approve (each one, in Trash too, is asked), down to
-   * BUNDLES_AFTER_PRUNE, so
+   * runs or waits to approve (each one, in Trash too, is asked), the App
+   * Store's feed doesn't list and that aren't Mint's production (Mint is
+   * asked), down to BUNDLES_AFTER_PRUNE, so
    * an app that ships often keeps taking new builds. The newest
    * BUNDLES_KEPT_NEWEST always stay. Nothing is deleted when a LiveWorker
-   * didn't answer, or when another put made the room meanwhile.
+   * or Mint didn't answer, or when another put made the room meanwhile.
    */
   async #makeRoom(did: string): Promise<void> {
     const sql = this.ctx.storage.sql;
@@ -854,6 +856,8 @@ export class AppStore extends DurableObject<Env> {
       }
       // The App Store's feed lists these.
       for (const u of this.published()) inUse.add(u.hash);
+      // Mint's production feed and catalog link this one (a Mint app is frontend-only: no LiveWorker runs it).
+      for (const h of await mintBundlesInUse(this.ctx.exports, this.env, did)) inUse.add(h);
     } catch (e) {
       log("bundle-prune-error", { app: did, message: e instanceof Error ? e.message : String(e) });
       return;

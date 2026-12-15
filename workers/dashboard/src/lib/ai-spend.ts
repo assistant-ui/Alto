@@ -57,7 +57,8 @@ const AI_PRICES: Record<string, ModelPrice> = {
   "claude-opus-5-5": price(4, 20, 0.2),
   "claude-opus-5": price(5, 25),
   "claude-opus-4": price(5, 25),
-  // Opus 4 and 4.1 (claude-opus-4-20250514, claude-opus-4-1-…): $15 / $75, not the later 4.x's $5 / $25.
+  // Opus 4 and 4.1 (claude-opus-4-0, claude-opus-4-20250514, claude-opus-4-1-…): $15 / $75, not the later 4.x's $5 / $25.
+  "claude-opus-4-0": price(15, 75),
   "claude-opus-4-1": price(15, 75),
   "claude-opus-4-2025": price(15, 75),
   "claude-sonnet-5-5": price(2, 10, 0.1),

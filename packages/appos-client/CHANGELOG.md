@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed: when the host refused the owner's Approve or Deny of a newer build (its identity couldn't be checked just
+  then, the version can't run here, no update is waiting), the sheet closed and nothing said so. A sheet now shows the
+  host's message, with Try again when the identity check was offline.
 - Forks. "Fork…" in an app's menu makes the build on this device your own app: signed with a new key
   made here, so a new `did:key` on a new origin, with none of the original's storage, tokens, sign-ins or grants. The
   fork's signed manifest gets `appos.heritage` (`[{ did, name?, version?, build?, forked? }]`, oldest first): credit

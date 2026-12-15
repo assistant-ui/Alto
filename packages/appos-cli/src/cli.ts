@@ -1,10 +1,10 @@
-// A copy of assistant-ui/board packages/cli/src/cli.ts at 69acaad0e8585a29173394fb6de4ea4663cbdc20: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/cli.ts at ca9e28e6a3e3ce62279e7ab35c605687d2d94c9a: change it there, then pnpm -C packages/appos-cli sync:board.
 import { spawn } from "node:child_process";
 import { readFileSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { BOOLEANS, Usage, flag, has, parseArgs, refuseUnknownFlags, usageIn, type Args } from "./args.ts";
 import { textFromStdin } from "./stdin-text.ts";
-import { SignedOut, auth, bearer, hostOf, isLoopback, saveToken, signIn, signInAt, userName } from "./auth.ts";
+import { SignedOut, auth, bearer, hostOf, isLoopback, saveToken, signIn, signIns, signInAt, userName } from "./auth.ts";
 import { NONE, attached, boardFor, boardLine, boardsFor, fullKey, sameBoardUrl, severalAttached, type Attached } from "./boards.ts";
 import { BoardClient, Refused } from "./client.ts";
 import { boards, configDir, dropSessionState, forgetPositions, position, readJson, saveBoards, sessionState, updateSessionState, type BoardEntry } from "./config.ts";
@@ -80,9 +80,11 @@ const JOIN_HELP = appos()
 export const HELP = `board: read and write a board, follow its events, register this session on it.
 
 Sign-in and boards
-  board login [<url>] | logout [<url>] | whoami [<url>]
-                                   Sign in with a board's host (the URL names it; without one, every attached board's
-                                   host that has no sign-in yet). whoami: who you are on each.
+  board login [<url>] | logout [<url>] | whoami [<url>]  [--board <PREFIX>]
+                                   Sign in with a board's host (the URL names it). Without one, every sign-in kept
+                                   here: each attached board's host, and each other host or app (on a personal host)
+                                   signed in here; login then only those with no sign-in yet. --board: that board's
+                                   host alone. whoami: who you are on each.
   board attach <url> [--name <name> --prefix <PREFIX>] [--routing-template personal|assistant-ui] [--pair <code>]
                                    Attach a board (the URL is in its "Connect an agent" dialog), or by its file's
                                    address in appOS (https://<host>/<handle>/<folders>/<name>), or its page's URL
@@ -568,7 +570,8 @@ function hostsFor(args: Args): string[] {
   const wanted = flag(args, "board")?.toUpperCase();
   const entries = Object.entries(boards()).filter(([prefix, entry]) => entry.dev === undefined && (!wanted || prefix === wanted));
   if (wanted && !entries.length) throw new Usage(`No attached board that signs in has the prefix ${wanted}.`);
-  return [...new Set(entries.map(([, entry]) => signInAt(entry.url)))];
+  // With neither, every sign-in kept here too: an attached file's host or an app's on a personal host (appos attach).
+  return [...new Set([...entries.map(([, entry]) => signInAt(entry.url)), ...(wanted ? [] : signIns())])];
 }
 
 const AFTER_ATTACH = appos()
@@ -2249,12 +2252,13 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       const hosts = hostsFor(args);
       for (const host of hosts) {
         await (await auth(host)).logout();
-        // Every app token cached for this host goes: the boards', the workspace's and its Inbox's, and the appOS
-        // CLI's attached files' (all in tokens.json, by URL). Each is an hour's token with no tie to the sign-in.
-        for (const url of Object.keys(readJson<Record<string, unknown>>(join(configDir(), "tokens.json"), {}))) if (signInAt(url) === host) saveToken(url, undefined);
+        // Every app token cached on this host goes: the boards', the workspace's and its Inbox's, and the appOS CLI's
+        // attached files' (all in tokens.json, by URL). Each is an hour's token with no tie to the sign-in; on a
+        // personal host another app's is traded again from its own sign-in.
+        for (const url of Object.keys(readJson<Record<string, unknown>>(join(configDir(), "tokens.json"), {}))) if (hostOf(url) === hostOf(host)) saveToken(url, undefined);
         io.out(`Signed out of ${host}.`);
       }
-      if (!hosts.length) io.out("No attached board signs in here.");
+      if (!hosts.length) io.out("No sign-in is kept here.");
       return 0;
     }
     case "whoami": {
@@ -2263,7 +2267,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       const dev = Object.entries(boards()).filter(([, entry]) => entry.dev !== undefined);
       if (has(args, "json")) io.out(JSON.stringify({ hosts: signedIn, local: Object.fromEntries(dev.map(([prefix, entry]) => [prefix, entry.dev])) }));
       else {
-        for (const [host, user] of Object.entries(signedIn)) io.out(user ? `${host}: signed in as ${userName(user)}.` : `${host}: not signed in. Run: board login ${host}`);
+        for (const [host, user] of Object.entries(signedIn)) io.out(user ? `${host}: signed in as ${userName(user)}.` : `${host}: not signed in. Run: ${edition.cli} login ${host}`);
         for (const [prefix, entry] of dev) io.out(`${prefix}: a board on this machine, as ${entry.dev}.`);
         if (!Object.keys(signedIn).length && !dev.length) io.out(NONE);
       }

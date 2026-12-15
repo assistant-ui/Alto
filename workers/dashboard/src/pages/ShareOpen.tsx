@@ -14,10 +14,10 @@ import {
 import { findOrCreateLiveFile } from "../lib/live-files";
 import { parseLiveWorkerId } from "../lib/live-workers/model";
 import { launchLinks } from "../lib/sandbox";
-import { parseDid, updateFeedsFromDidDocument } from "../lib/swbn/identity";
-import { browserDidFetch } from "../lib/swbn/did-fetch";
+import { parseDid } from "../lib/swbn/identity";
+import { fromDidFeeds } from "../lib/app-source";
 import { compareReleases } from "../lib/swbn/release";
-import { checkUpdateUrl, fetchPublished, parseUpdateManifest, pickUpdate } from "../lib/swbn/updates";
+import { checkUpdateUrl, fetchPublished } from "../lib/swbn/updates";
 import { closeTab, getTabs, setStartPath } from "../lib/tabs";
 import { installCloudBuild } from "../lib/updates";
 import { appHash, installFrom } from "../lib/hosted";
@@ -47,28 +47,19 @@ import { cleanAppPath } from "../lib/app-url";
 // page of the app (its own hash route: /a/<gallery's DID>#/agents opens the examples gallery's Agents page).
 
 /**
- * The DID document's AppOSUpdates feeds, and the highest build they list: read by range from its URL where it can be
- * (src/lib/hosted.ts), else downloaded straight from its host (which must send CORS).
+ * The app by its DID (app-source.ts fromDidFeeds): the highest build its document's AppOSUpdates feeds list, the next
+ * feed's when one's can't be got, read by range from its URL where it can be (src/lib/hosted.ts), else downloaded
+ * straight from its host (which must send CORS).
  */
-async function fromFeed(did: string, link: string): Promise<AppSummary | undefined> {
-  const res = await browserDidFetch(`/__appos/did?id=${encodeURIComponent(did)}`).catch(() => undefined);
-  if (!res?.ok) return undefined;
-  for (const feed of updateFeedsFromDidDocument(await res.json(), did)) {
-    const feedUrl = checkUpdateUrl(feed);
-    if (typeof feedUrl === "string") continue;
-    const m = await fetchPublished(feedUrl, "manifest").catch(() => undefined);
-    if (!m) continue;
-    const best = pickUpdate(parseUpdateManifest(JSON.parse(new TextDecoder().decode(m)), feed), undefined);
-    if (!best) continue;
+function fromFeed(did: string, link: string): Promise<AppSummary | undefined> {
+  return fromDidFeeds(did, (best) => {
     const bundleUrl = checkUpdateUrl(best.src);
-    const got = await linkedApp(did, best.src, best.hash, link, async () => {
+    return linkedApp(did, best.src, best.hash, link, async () => {
       if (typeof bundleUrl === "string") throw new Error(bundleUrl);
       const b = await fetchPublished(bundleUrl, "bundle");
       return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
     });
-    if (got) return got;
-  }
-  return undefined;
+  });
 }
 
 /**

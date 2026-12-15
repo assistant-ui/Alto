@@ -78,8 +78,8 @@ export const OPEN_HISTORY = "appos:open-history";
 /**
  * Requests that act on the shell where the person sees it: a tab, a dialog, a prompt, a page or a sign-in. An app gets
  * SHELL_ACTIONS_MAX of them in any SHELL_ACTION_WINDOW_MS, across all its frames; more are refused ("rate-limited"),
- * so an app can't bury the person in them. appos:open-settings and appos:open-external (sandbox-frame.ts) count too;
- * reads, quiet requests and the Files app's own (files-open-in, files-do) don't.
+ * so an app can't bury the person in them. appos:open-settings, appos:connections' add and appos:open-external
+ * (sandbox-frame.ts) count too; reads, quiet requests and the Files app's own (files-open-in, files-do) don't.
  */
 const SHELL_ACTIONS = new Set([
   "appos:new-grain",
@@ -1181,6 +1181,8 @@ export function launch(
             reply({ connections: await connectionList(a.bundleId, declared) });
           } else if (op === "add") {
             if (!declared!.custom) throw new ConnectionError("not-declared", "This app doesn't declare appos.connections.custom in its manifest.");
+            // A dialog, and before it the cloud's probe of the address the app chose: counted as a shell action.
+            if (!mayAct(app.id)) throw new ConnectionError("rate-limited", RATE_LIMITED);
             if (typeof msg.url !== "string") throw new ConnectionError("bad-request", "add({ url }): the server's https address.");
             // For a file's LiveWorker to use it: the file this frame runs, or the one of this app's files the page names.
             const liveWorker = typeof msg.liveWorker === "string" ? msg.liveWorker : liveFile?.actor;

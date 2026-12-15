@@ -98,7 +98,8 @@ export declare const RESERVED_METHODS: string[];
 /**
  * "appos.js" (the wrapper, exporting each class, and the main module), "appos-prims.js" (the built-ins it imports) and
  * "app.js" (the app's module): load every module it returns. `storageBytes`: the storage limit, past which a write
- * that grows the facet's SQLite throws storage-full.
+ * that grows the facet's SQLite throws storage-full. With or without it, the app's storage has no
+ * onNextSessionRestoreBookmark: a facet's restore rewinds its supervisor's storage too.
  */
 export declare function backendModules(
   code: string,
@@ -638,7 +639,6 @@ export declare function oauthDefinition(raw: unknown): OAuthDefinition | string;
 /** Why the app may not use this definition (its token and revoke hosts are https and in appos.network), or undefined. */
 export declare function networkRefusal(def: OAuthDefinition, network: "public" | readonly string[] | undefined): string | undefined;
 export declare const keptClient: (def: OAuthDefinition, client: { id: string; secret?: string }) => KeptClient;
-export declare function clientFor(def: OAuthDefinition, kept: KeptClient | undefined): { id: string; secret?: string } | undefined;
 export declare function clientInput(def: OAuthDefinition, raw: unknown): { id: string; secret?: string } | string;
 /** The host's redirect URI for an app: `${host}/dbcr/${did}/callback`. */
 export declare const redirectUriFor: (host: string, did: string) => string;

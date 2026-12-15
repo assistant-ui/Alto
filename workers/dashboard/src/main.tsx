@@ -20,7 +20,7 @@ import { ErrorBoundary, errorText } from "./components/ErrorBoundary";
 import { dbcrReturn } from "./lib/dbcr";
 import "./styles.css";
 
-/** DBCR's way back (src/lib/dbcr.ts): the window the relay's state names, reopened once (StrictMode renders twice). */
+/** DBCR's way back (src/lib/dbcr.ts): the window the sign-in's state names, reopened once (StrictMode renders twice). */
 const dbcrTargets = new Map<string, string>();
 function DbcrCallback() {
   const search = window.location.search;
@@ -85,7 +85,7 @@ function start() {
               <Route path="oauth/device" element={<Authorize device />} />
               {/* Where a custom connection's server sends its sign-in window back (src/lib/connections-account.ts): no shell around it. */}
               <Route path="settings/connections" element={<ConnectionSignIn />} />
-              {/* Where a DBCR relay sends the tab back after an app's sign-in (src/lib/dbcr.ts). */}
+              {/* Where a host's DBCR sends the tab back after an app's sign-in (src/lib/dbcr.ts). */}
               <Route path="dbcr/callback" element={<DbcrCallback />} />
               <Route element={<Layout />}>
                 <Route index element={<Dashboard />} />

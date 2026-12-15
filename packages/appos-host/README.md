@@ -160,6 +160,13 @@ into `dist/`.
   it loads. The frame's `allow` is set as it loads, so the app then restarts
   (`appos.restart()`) and the frame loads again; the browser asks the
   visitor too.
+- Your `permissions` win over the visitor's answers. Change one to
+  `"granted"` or `"denied"` (a sign-out, a plan change) and the app's next
+  ask and next call get it, whatever the visitor answered; their answer
+  counts again if you go back to `"prompt"`. A call already running
+  finishes, as in appOS when someone turns AI off. A frame that may read the
+  clipboard loads again without it, where it was, once `clipboard` stops
+  being granted.
 - Asks are per capability and can overlap: an app may ask for `clipboard`
   while its `ai` question still shows. The built-in dialog shows one at a
   time; a newer question answers the one it replaces no and waits its own
@@ -182,7 +189,7 @@ into `dist/`.
 | `salt` | a secret of this page (`keepSalt()` makes one): the app's origin then names neither the app nor this page; see [Who may embed](#who-may-embed) |
 | `services` | `{ ai?: AiService }` |
 | `permissions` | `{ ai?, clipboard?: "granted" \| "denied" \| "prompt" }` |
-| `spendLimit` | the app's AI spend limit, US dollars per UTC day; default `5`, `null` for none; see [Spend limit](#spend-limit) |
+| `spendLimit` | the app's AI spend limit, US dollars per UTC day; default `5`, `null` for none, `0` for no AI spend; see [Spend limit](#spend-limit) |
 | `colorScheme` | `"light" \| "dark" \| "system"` (default); see [Light and dark](#light-and-dark) |
 | `trustStore` | where your page keeps what the sandbox checks its copy of a signed app against (`{ get(copy), set(copy, record) }`, may be async); default `localStorage`; see [Security model](#security-model) |
 | `sandbox` | origin template with `{key}`; default `https://{key}.apps.auiusercontent.com`, or in an appOS app's own page the sandbox it runs in |
@@ -287,7 +294,10 @@ fail at startup, or answer `unavailable`.
 
 An embedded app gets the same daily AI spend limit as in appOS, and your
 page sets it: `spendLimit` (dollars per UTC day, `5` when you leave it out,
-`null` for none, whole cents up to `10000`). It can change live.
+`null` for none, `0` for no AI spend at all, whole cents up to `10000`). It
+can change live. Any other value (negative, `NaN`, over `10000`) throws a
+`RangeError` from `embedApp` and `update`, and so from `<AppOSApp>`; it never
+falls back to `5`.
 
 - **Metered in the page, per visitor.** Each call's token usage times the
   model's list price (appOS's one price table,
@@ -304,6 +314,10 @@ page sets it: `spendLimit` (dollars per UTC day, `5` when you leave it out,
   the calls still running may cost (their prompt and output limit, at the
   dearest price), so the last one can go over by what one call costs. Over it, the app gets `over-limit`:
   "This app reached its AI spend limit for today on this site ($5/day)."
+- **Your service is sent that output limit** as `maxOutputTokens` (and any
+  thinking budget the app names): the app's own, else 4,096 tokens as in
+  appOS, cut to what the limit has left. A service that raises it writes
+  past what the limit counted.
 - **Why the host's limit, not the visitor's appOS account:** an embed has
   no appOS sign-in, and your backend pays for the calls, so the limit is
   yours to set.

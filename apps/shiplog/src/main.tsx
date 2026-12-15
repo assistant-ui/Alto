@@ -63,7 +63,6 @@ function App() {
   const [order, setOrder] = useState<Order>("newest");
 
   useEffect(() => {
-    void appos.setTitle(`Shiplog · ${REPO}`).catch(() => {});
     openIndex()
       .then((index) =>
         sync(index, github, (all, finished) => {

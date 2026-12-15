@@ -1,5 +1,5 @@
-// Home's apps grid and sheets: Trash, built-ins and a confirm dialog;
-// and the header's Open by URL. Native <dialog>s, styled like App info.
+// Home's apps grid and sheets: Trash, built-ins, a confirm dialog and
+// Open by URL. Native <dialog>s, styled like App info.
 import { useEffect, useRef, useState } from "react";
 import { AppIcon } from "./AppIcon";
 import { Icon } from "./Icon";
@@ -292,7 +292,7 @@ export function ConfirmDialog({
   );
 }
 
-/** "Open by URL" (New's menu, src/components/HeaderMenus.tsx): an app a server hosts, with a Web App Manifest. */
+/** "Open by URL" (Home's Add menu, src/pages/Dashboard.tsx): an app a server hosts, with a Web App Manifest. */
 export function OpenUrlSheet({ onClose, onOpen }: { onClose: () => void; onOpen: (url: string) => Promise<void> }) {
   const sheet = useSheet(onClose);
   const [url, setUrl] = useState("");

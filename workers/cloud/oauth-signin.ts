@@ -110,12 +110,6 @@ export interface KeptClient {
 /** The client the owner gives for `def`, bound to its token URL and authorize origin. */
 export const keptClient = (def: OAuthDefinition, client: { id: string; secret?: string }): KeptClient => ({ ...client, token: def.token, authorize: new URL(def.authorize).origin });
 
-/** The kept client, only for a definition with the token URL and authorize origin it was given for. */
-export function clientFor(def: OAuthDefinition, kept: KeptClient | undefined): { id: string; secret?: string } | undefined {
-  if (!kept || kept.token !== def.token || kept.authorize !== new URL(def.authorize).origin) return undefined;
-  return { id: kept.id, ...(kept.secret !== undefined ? { secret: kept.secret } : {}) };
-}
-
 /** A client the owner gives: shape only (no provider's format), and a secret exactly when the definition names one. */
 export function clientInput(def: OAuthDefinition, raw: unknown): { id: string; secret?: string } | string {
   const c = (raw && typeof raw === "object" ? raw : {}) as { id?: unknown; secret?: unknown };

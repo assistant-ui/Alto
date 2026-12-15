@@ -1,18 +1,16 @@
 // node --test workers/cloud/oauth-signin.test.ts
-// Host-owned sign-in's host side: the client definition, the token URL a kept client is bound to, and the flow
+// Host-owned sign-in's host side: the client definition, the network list, and the flow
 // (single use, the owner's only, this browser's only).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   FLOW_COOKIE,
   backToShell,
-  clientFor,
   clientInput,
   cookieOf,
   dbcrRoute,
   flowCookie,
   keepFlow,
-  keptClient,
   networkRefusal,
   oauthDefinition,
   parseFileRef,
@@ -59,15 +57,6 @@ test("the token and revoke hosts must be in the app's network list", () => {
   assert.match(String(networkRefusal(def, ["gmail.googleapis.com"])), /oauth2\.googleapis\.com is not in this app's appos\.network/);
   assert.match(String(networkRefusal({ ...def, token: "https://evil.example/token" }, ["oauth2.googleapis.com"])), /evil\.example/);
   assert.match(String(networkRefusal(def, undefined)), /not in this app's appos\.network/);
-});
-
-test("the owner's client is bound to the token URL and authorize origin it was given for", () => {
-  const kept = keptClient(def, { id: "id-1", secret: "secret-1" });
-  assert.deepEqual(clientFor(def, kept), { id: "id-1", secret: "secret-1" });
-  // Another token URL (where the secret would go) or another sign-in page: not this client.
-  assert.equal(clientFor({ ...def, token: "https://evil.example/token" }, kept), undefined);
-  assert.equal(clientFor({ ...def, authorize: "https://evil.example/auth" }, kept), undefined);
-  assert.equal(clientFor(def, undefined), undefined);
 });
 
 test("a flow starts once, for its owner only", () => {

@@ -118,7 +118,7 @@ export function parseDid(id: unknown): AppIdentity | undefined {
   return undefined;
 }
 
-/** Characters of base32 in every label (own, a copy's, a relay's): all 256 bits of SHA-256, under DNS's 63 per label. */
+/** Characters of base32 in every label (own, a copy's): all 256 bits of SHA-256, under DNS's 63 per label. */
 export const LABEL_CHARS = 52;
 
 /** The origin label a DID runs on. */
@@ -212,56 +212,6 @@ export async function labelInChain(id: string, chain: string): Promise<string> {
   if (!isChain(chain)) throw new Error("Not a chain.");
   return base32(await sha256(new TextEncoder().encode(JSON.stringify(["appos:chained", chain, id])))).slice(0, LABEL_CHARS);
 }
-
-/**
- * The label of an app's own DBCR relay (workers/relay): `https://<label>.relay.auiusercontent.com`. Lowercase base32 of
- * SHA-256 of "appos:relay\n" and the DID, all 52 characters, as every label is.
- */
-export async function relayLabel(id: string): Promise<string> {
-  if (!parseDid(id)) throw new Error(`Not a supported DID: ${id}`);
-  return base32(await sha256(new TextEncoder().encode(`appos:relay\n${id}`))).slice(0, LABEL_CHARS);
-}
-
-/** An app's relays are `<relayLabel(did)>.<RELAY_SUFFIX>`. */
-export const RELAY_SUFFIX = "relay.auiusercontent.com";
-
-/** The type of the DID document's service entry that lists an app's sign-in providers (relayServiceOf). */
-export const SIGN_IN_SERVICE_TYPE = "AppOSSignIn";
-
-/**
- * The sign-in providers an app's DID document lists in its service entry `{ "type": "AppOSSignIn", "serviceEndpoint":
- * ["https://<provider origin>", …] }` (SIGN_IN_SERVICE_TYPE): the origins its relay takes `authorize` on (workers/relay).
- * Bare https origins only.
- */
-export function relayProviders(serviceEndpoint: unknown): string[] {
-  const ends = Array.isArray(serviceEndpoint) ? serviceEndpoint : [serviceEndpoint];
-  return ends.flatMap((u: unknown) => {
-    const p = typeof u === "string" ? URL.parse(u) : null;
-    return p?.protocol === "https:" && (u === p.origin || u === `${p.origin}/`) ? [p.origin] : [];
-  });
-}
-
-/** The SIGN_IN_SERVICE_TYPE service entry of `did`'s own DID document, or undefined. */
-export function relayServiceOf(doc: unknown, did?: string): { serviceEndpoint?: unknown } | undefined {
-  const d = doc as { id?: unknown; service?: unknown } | null;
-  if (!d || typeof d !== "object" || (did !== undefined && d.id !== did) || !Array.isArray(d.service)) return undefined;
-  for (const e of d.service as { type?: unknown; serviceEndpoint?: unknown }[]) {
-    const types = Array.isArray(e?.type) ? e.type : [e?.type];
-    if (types.includes(SIGN_IN_SERVICE_TYPE)) return e;
-  }
-  return undefined;
-}
-
-/** The sign-in providers `did`'s own document lists in its SIGN_IN_SERVICE_TYPE entry; [] for none, or another DID's document. */
-export function signInProviders(doc: unknown, did: string): string[] {
-  return relayProviders(relayServiceOf(doc, did)?.serviceEndpoint);
-}
-
-/**
- * Whether an app's relay may send the person to `authorize`, the app's document listing `providers` (signInProviders).
- * Fails closed: an app whose document lists none (no entry, a misnamed one, a did:key) signs in with no provider.
- */
-export const signInAllowed = (providers: readonly string[], authorize: URL): boolean => providers.includes(authorize.origin);
 
 /** What an app on a salted origin shows to prove which app it is. */
 export interface OriginProof {

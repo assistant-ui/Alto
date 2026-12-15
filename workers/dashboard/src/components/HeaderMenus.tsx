@@ -4,13 +4,10 @@ import { notifications, signIn, signOut, type CloudNotice } from "../lib/cloud";
 import { useAccounts } from "../lib/accounts";
 import { appWithBundleId } from "../lib/apps";
 import { shownName } from "../lib/shown-name";
-import { openWhenReady } from "../lib/opening";
 import { isIosSafari, isStandalone, promptInstall, usePwa } from "../lib/pwa";
-import { openRemoteApp } from "../lib/remote-apps";
 import { openSettings } from "../lib/sandbox";
 import { PRODUCT_NAME, PRODUCT_VERSION } from "../name";
 import { Avatar } from "./Avatar";
-import { OpenUrlSheet } from "./HomeSheets";
 import { Menu } from "./Menu";
 import { SHOW_IOS_HINT } from "./PwaPrompts";
 
@@ -24,13 +21,11 @@ export function HeaderMenus() {
   );
 }
 
-/** New: Dev (the person's own apps, and new ones) and Open by URL (an app from its address). */
+/** New: Dev (the person's own apps, and new ones). Adding an app someone else made is Home's Add. */
 function NewMenu() {
   const navigate = useNavigate();
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const [openUrl, setOpenUrl] = useState(false);
-  const go = (id: string) => openWhenReady(id, () => navigate(`/apps/${id}`));
 
   return (
     <div>
@@ -54,13 +49,9 @@ function NewMenu() {
           align="end"
           className="header-menu"
           onClose={() => setOpen(false)}
-          items={[
-            { label: "Dev", run: () => navigate("/dev") },
-            { label: "Open by URL…", run: () => setOpenUrl(true) },
-          ]}
+          items={[{ label: "Dev", run: () => navigate("/dev") }]}
         />
       )}
-      {openUrl && <OpenUrlSheet onClose={() => setOpenUrl(false)} onOpen={async (url) => go((await openRemoteApp(url)).id)} />}
     </div>
   );
 }
