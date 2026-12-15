@@ -10,7 +10,7 @@ import {
   type Prompt,
   type SetupNotice,
 } from "../lib/permissions";
-import { OPEN_SETTINGS } from "../lib/sandbox";
+import { openSettings } from "../lib/sandbox";
 import { answerOwnerPrompt, type OwnerPrompt } from "../lib/owner-prompts";
 import { answerInstallPrompt, type InstallPrompt } from "../lib/app-install";
 import { answerUrlInstallPrompt, type UrlInstallPrompt } from "../lib/install-question";
@@ -191,7 +191,7 @@ function SetupDialog({ notice }: { notice: SetupNotice }) {
   }, []);
   const open = () => {
     dismissSetupNotice();
-    window.dispatchEvent(new CustomEvent(OPEN_SETTINGS));
+    openSettings(provider ? "connections" : "ai");
   };
   return (
     <dialog

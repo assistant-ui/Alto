@@ -182,7 +182,7 @@ into `dist/`.
 | `salt` | a secret of this page (`keepSalt()` makes one): the app's origin then names neither the app nor this page; see [Who may embed](#who-may-embed) |
 | `services` | `{ ai?: AiService }` |
 | `permissions` | `{ ai?, clipboard?: "granted" \| "denied" \| "prompt" }` |
-| `spendLimit` | the app's AI spend limit, US dollars per UTC day; default `5`, `null` for none; see [Spend limit](#spend-limit) |
+| `spendLimit` | the app's AI spend limit, US dollars per UTC day; default `5`, `null` for none, `0` for no AI spend; see [Spend limit](#spend-limit) |
 | `colorScheme` | `"light" \| "dark" \| "system"` (default); see [Light and dark](#light-and-dark) |
 | `trustStore` | where your page keeps what the sandbox checks its copy of a signed app against (`{ get(copy), set(copy, record) }`, may be async); default `localStorage`; see [Security model](#security-model) |
 | `sandbox` | origin template with `{key}`; default `https://{key}.apps.auiusercontent.com`, or in an appOS app's own page the sandbox it runs in |
@@ -287,7 +287,10 @@ fail at startup, or answer `unavailable`.
 
 An embedded app gets the same daily AI spend limit as in appOS, and your
 page sets it: `spendLimit` (dollars per UTC day, `5` when you leave it out,
-`null` for none, whole cents up to `10000`). It can change live.
+`null` for none, `0` for no AI spend at all, whole cents up to `10000`). It
+can change live. Any other value (negative, `NaN`, over `10000`) throws a
+`RangeError` from `embedApp` and `update`, and so from `<AppOSApp>`; it never
+falls back to `5`.
 
 - **Metered in the page, per visitor.** Each call's token usage times the
   model's list price (appOS's one price table,

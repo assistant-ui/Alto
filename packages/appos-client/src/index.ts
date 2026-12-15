@@ -677,7 +677,8 @@ function showSheet(opts: {
       try {
         await a.run();
       } finally {
-        closeSheet();
+        // A sheet the action showed instead (why it failed) stays.
+        if (sheetHost === host) closeSheet();
       }
     };
     row.append(b);
@@ -695,6 +696,34 @@ let named = false;
 /** The LiveWorker a backend path belongs to ("/actor/<id>"), if any. */
 const liveWorkerPathOf = (path: string) => /^\/actor\/[^/?#]+/.exec(path)?.[0];
 
+/**
+ * The owner's Approve or Deny of the newer build waiting on the LiveWorker at `liveWorkerPath`; `done` runs once the host
+ * took it. A refusal shows the host's words in a sheet of its own, with Try again when the app's identity couldn't be
+ * checked just then.
+ */
+async function decideUpgrade(liveWorkerPath: string, approve: boolean, done?: () => void) {
+  const open = sheetHost;
+  try {
+    await liveWorkerJson(`${liveWorkerPath}/_upgrade`, { method: "POST", json: { approve } });
+  } catch (e) {
+    // liveWorkerJson's explain() already put up its own sheet for it (Sign in).
+    if (sheetHost && sheetHost !== open) return;
+    const again = e instanceof CloudError && e.code === "identity-offline";
+    showSheet({
+      title: `Couldn't ${approve ? "approve" : "deny"} the update`,
+      text: e instanceof Error ? e.message : String(e),
+      dismissable: again,
+      actions: [
+        again
+          ? { label: "Try again", primary: true, run: () => decideUpgrade(liveWorkerPath, approve, done) }
+          : { label: "OK", primary: true, run: () => {} },
+      ],
+    });
+    return;
+  }
+  done?.();
+}
+
 /** Shows the built-in sheet for a cloud problem the user can act on (`liveWorkerPath`: the LiveWorker the call went to). */
 export function explain(error: CloudError, liveWorkerPath?: string) {
   switch (error.code) {
@@ -708,21 +737,16 @@ export function explain(error: CloudError, liveWorkerPath?: string) {
     case "upgrade-pending":
     case "upgrade-denied": {
       const sheet = upgradeSheet(appName, error.code, error.message, error.details);
-      const decide = async (approve: boolean) => {
-        try {
-          await liveWorkerJson(`${liveWorkerPath}/_upgrade`, { method: "POST", json: { approve } });
-          if (approve) location.reload();
-        } catch {
-          // liveWorkerJson showed why.
-        }
-      };
+      const reload = () => location.reload();
       showSheet({
         title: sheet.title,
         text: sheet.text,
-        // The owner decides here, on the LiveWorker the call went to.
+        // The owner decides here, on the LiveWorker the call went to; once it's approved the page loads the new build.
         actions: liveWorkerPath
           ? sheet.actions.map((a) =>
-              a === "approve" ? { label: "Approve", primary: true, run: () => decide(true) } : { label: "Deny", run: () => decide(false) },
+              a === "approve"
+                ? { label: "Approve", primary: true, run: () => decideUpgrade(liveWorkerPath, true, reload) }
+                : { label: "Deny", run: () => decideUpgrade(liveWorkerPath, false) },
             )
           : [],
       });
@@ -1129,7 +1153,7 @@ export class LiveWorker {
     this.roles = info.roles;
     const p = info.pending;
     if (info.isOwner && p && !p.denied) {
-      const decide = (approve: boolean) => void liveWorkerJson(`${this.path}/_upgrade`, { method: "POST", json: { approve } }).catch(() => {});
+      const decide = (approve: boolean) => decideUpgrade(this.path, approve);
       // The same words as explain()'s sheet for this decision.
       const { title, text } = upgradeSheet(appName, "upgrade-pending", "", {
         canApprove: true,

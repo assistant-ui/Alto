@@ -1,5 +1,5 @@
 // Which addresses count as the web's: https, or http on this machine (a local shell, host or provider in development).
-// One rule for the relay (workers/relay), the host's DBAT routes (workers/dashboard/dbat.ts) and appos-client's DBAT.
+// One rule for the host's DBAT routes (workers/dashboard/dbat.ts) and appos-client's DBAT.
 
 /** A host on this machine. */
 export const loopback = (host: string): boolean => host === "localhost" || host.endsWith(".localhost") || host === "127.0.0.1" || host === "[::1]";

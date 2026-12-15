@@ -155,6 +155,19 @@ export interface HostFolder extends CloudFolder {
   host: FileHost;
 }
 
+/** A folder's names from its host's top (["Work", "Plans"]): none at the top or for a folder it doesn't know. */
+export function folderNames(folders: readonly HostFolder[], id: string | undefined, host: FileHost = CLOUD): string[] {
+  const byId = new Map(folders.filter((f) => f.host === host).map((f) => [f.id, f]));
+  const names: string[] = [];
+  for (let at = id, n = 0; at && n < 64; n++) {
+    const f = byId.get(at);
+    if (!f) break;
+    names.unshift(f.name);
+    at = f.parent;
+  }
+  return names;
+}
+
 /**
  * Every installed app's LiveWorkers and its cloud Trash, by app id (apps from a
  * URL have none), `others`: every host's files of apps not on this device, and

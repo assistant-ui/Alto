@@ -1,5 +1,5 @@
-// A shell's client metadata document (CIMD) at its client_id URL, fetched server side: by the relay (DBCR's
-// dbcr_redirect_uris, workers/relay) and by the host's DBAT routes (client_name, redirect_uris; workers/dashboard/dbat.ts).
+// A shell's client metadata document (CIMD) at its client_id URL, fetched server side by the host's DBAT routes
+// (client_name, redirect_uris; workers/dashboard/dbat.ts).
 // Anyone can name the URL, so the fetch is bounded: no redirects, CIMD_MS for all of it, CIMD_MAX bytes read at most
 // (readCapped stops reading past it, with or without a Content-Length). Documents that loaded are kept CIMD_KEEP_MS.
 import { readCapped } from "./swbn/did-fetch.ts";

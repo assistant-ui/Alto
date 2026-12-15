@@ -1,8 +1,7 @@
 // Clickjacking (DBCR and DBAT's Section 7), for a page another site frames: a button counts clicks only once its row has
 // been in full view, uncovered where the browser can tell (IntersectionObserver v2), for ARM_MS since it appeared,
 // resized or moved. The row is watched, not the button: a dimmed (disabled) target never counts as visible.
-// One script for the relay's claim frame (workers/relay) and the host's DBAT broker (workers/dashboard/dbat.ts), put at
-// the top of each page's own script.
+// The script for the host's DBAT broker (workers/dashboard/dbat.ts), put at the top of its page's own script.
 
 /**
  * Defines `armClicks(button, row, ready)`, which returns `{ arm, watch, unwatch }`: `watch()` starts watching the row

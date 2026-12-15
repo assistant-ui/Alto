@@ -24,7 +24,7 @@
 //   deploy_key             read-only SSH deploy key of assistant-ui/appOS
 //   webhook_secret         the GitHub webhook's secret (checked here, and handed to the relay on each connect, which
 //                          keeps it in its storage and checks it too)
-//   cloudflare_api_token   deploys appos, appos-cloud, appos-sandbox, appos-relay and appos-examples
+//   cloudflare_api_token   deploys appos, appos-cloud, appos-sandbox and appos-examples
 //   appos_cli_release_key  signs the CLI's release (only the sign step has it)
 //   github_app_id, github_app_key  the assistant-ui-harvest GitHub App, which posts each deploy's check
 //

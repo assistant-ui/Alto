@@ -1,5 +1,6 @@
 // Files (apps/examples/gallery/docs/01-spec/01-app-files.md, "The Files app"): the user's hosts, then a host's folders and files, as a
-// file manager shows them. Double-click a host to open it, a folder to go in, a file to open it in its app.
+// file manager shows them. Double-click a host to open it, a folder to go in, a file to open it in its app. Search
+// finds a file by name on every host and in every folder; "/" goes to it.
 // The owner renames, moves, shares and deletes a file; Delete moves it to its host's Trash where it has one.
 // It reads only what appos.files.*() gives, which the shell gives this app alone, and never a file's data.
 // Drawn with appos-ui, as nomOS and the Board are.
@@ -27,14 +28,16 @@ import {
   SEGMENTS,
   Select,
 } from "appos-ui";
-import { ArrowUpDown, Cloud, Ellipsis, FilePlus, Folder, FolderPlus, LayoutGrid, List, Monitor, Server, Trash2, Users } from "lucide-react";
+import { ArrowUpDown, Cloud, Ellipsis, FilePlus, Folder, FolderPlus, LayoutGrid, List, Monitor, Search as SearchIcon, Server, Trash2, Users } from "lucide-react";
 import { useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { daysLeft, fileMeta, formatSize, hostMeta, hostTiles, itemsIn, moveTargets, ownsFile, pathTo, where, type SortBy } from "./group";
+import { daysLeft, fileMeta, findFiles, formatSize, hostMeta, hostTiles, itemsIn, moveTargets, ownsFile, pathTo, where, type SortBy } from "./group";
 import { ago } from "appos-ui/ago";
 
 type View = { level: "hosts" } | { level: "host"; host: string; folder: string } | { level: "trash"; host: string };
+/** Search's results, with where each file is. */
+type Found = ReturnType<typeof findFiles>;
 type Item = { label: string; run: () => void; danger?: boolean };
 /** A question in the dialog: a name to type, a folder to pick, or a yes (Cancel first). */
 type Ask = { title: string; text?: string; name?: string; targets?: { id: string; path: string }[]; action: string; danger?: boolean };
@@ -62,6 +65,9 @@ let layout: "grid" | "list" = pref("layout", "grid") === "list" ? "list" : "grid
 let sort: SortBy = pref("sort", "name") === "date" ? "date" : "name";
 let selected = "";
 let status = "";
+/** What's typed in Search. While there's any, the pane shows the files it finds instead of the view. */
+let query = "";
+let searchBox: HTMLInputElement | null = null;
 /**
  * The last menu: where it hangs, its items, and what takes focus back when it closes; `n` makes each one a menu of its
  * own, opened where it was asked for. Kept while it closes, so it fades out where it was.
@@ -73,7 +79,7 @@ let asking: (Ask & { answer: (value: string | null) => void; back?: HTMLElement 
 let over = "";
 
 /** What the page shows. A new object on every change, which redraws it. */
-const snapshot = () => ({ index, trash, view, layout, sort, selected, status, menu, asking, over });
+const snapshot = () => ({ index, trash, view, layout, sort, selected, status, menu, asking, over, query });
 let shown = snapshot();
 const redraws = new Set<() => void>();
 function redraw() {
@@ -262,6 +268,7 @@ async function emptyTrash() {
 function go(next: View) {
   view = next;
   selected = "";
+  query = "";
   if (menu?.open) menu = { ...menu, open: false };
   if (next.level === "trash") void loadTrash();
   redraw();
@@ -273,6 +280,24 @@ function up() {
     const folder = view.folder;
     go({ level: "host", host: view.host, folder: index?.folders.find((f) => f.id === folder)?.parent ?? "" });
   } else if (view.level === "host") go({ level: "hosts" });
+}
+
+function find(q: string) {
+  query = q;
+  selected = "";
+  redraw();
+}
+
+/** Search's pick: the one the user moved to, else the top one, which Enter opens. */
+const pickIn = (found: Found, key: string) => Math.max(0, found.findIndex((r) => r.file.key === key));
+
+/** "Show in folder": out of the search, to the file in its folder, selected. */
+function reveal(f: IndexedFile) {
+  const folder = f.folder && index?.folders.some((d) => d.host === f.host && d.id === f.folder) ? f.folder : "";
+  go({ level: "host", host: f.host, folder });
+  selected = f.key;
+  redraw();
+  requestAnimationFrame(() => document.querySelector<HTMLElement>("[role=option][data-selected=true]")?.focus());
 }
 
 function setLayout(l: "grid" | "list") {
@@ -359,12 +384,13 @@ function MenuPoint({ x, y, ref, ...props }: { x: number; y: number; ref?: React.
 }
 
 /** One thing in the pane: selects on click, opens on double-click (a tap on touch), menu on right-click or "…". */
-function Entry(p: { id: string; label: string; icon: ReactNode; meta: string; cols: string[]; open: () => void; items: () => Item[]; extra?: ReactNode; ext?: string; selected: boolean; className?: string } & React.HTMLAttributes<HTMLDivElement>) {
-  const { id, label, icon, meta, cols, open, items, extra, ext, selected: on, className, ...rest } = p;
+function Entry(p: { id: string; optionId?: string; label: string; icon: ReactNode; meta: string; cols: string[]; open: () => void; items: () => Item[]; extra?: ReactNode; ext?: string; selected: boolean; className?: string } & React.HTMLAttributes<HTMLDivElement>) {
+  const { id, optionId, label, icon, meta, cols, open, items, extra, ext, selected: on, className, ...rest } = p;
   const menuAt = (x: number, y: number, back: HTMLElement) => openMenu(x, y, items(), back);
   return (
     <div
       {...rest}
+      id={optionId}
       role="option"
       tabIndex={0}
       aria-selected={on}
@@ -485,10 +511,11 @@ function Tool({ label, icon, onClick }: { label: string; icon: ReactNode; onClic
   );
 }
 
-function Tools({ v }: { v: typeof shown }) {
+/** The bar's tools for what the pane shows: a host's, a folder's or Trash's; while searching, only Sort and the view. */
+function Tools({ v, finding }: { v: typeof shown; finding: boolean }) {
   const view = v.view;
   const out: ReactNode[] = [];
-  if (view.level === "host") {
+  if (!finding && view.level === "host") {
     const host = hostOf(view.host);
     // New file: the shell's New dialog, here; the user picks the app, and it opens there.
     if (view.host !== "device") out.push(<Tool key="new" label="New file" icon={<FilePlus />} onClick={() => void run(() => appos.files.newFile(view.host, view.folder), "Couldn't make the file")} />);
@@ -499,6 +526,8 @@ function Tools({ v }: { v: typeof shown }) {
           <Trash2 />
         </Button>,
       );
+  }
+  if (finding || view.level === "host")
     out.push(
       <DropdownMenu key="sort">
         <DropdownMenuTrigger asChild>
@@ -514,14 +543,13 @@ function Tools({ v }: { v: typeof shown }) {
         </DropdownMenuContent>
       </DropdownMenu>,
     );
-  }
-  if (view.level === "trash" && v.trash.length)
+  if (!finding && view.level === "trash" && v.trash.length)
     out.push(
       <Button key="empty" variant="ghost" size="sm" onClick={() => void emptyTrash()}>
         Empty Trash
       </Button>,
     );
-  if (view.level !== "trash")
+  if (finding || view.level !== "trash")
     out.push(
       <div key="view" role="group" aria-label="View" className={cn(SEGMENTS, "ml-1")}>
         {(
@@ -537,6 +565,89 @@ function Tools({ v }: { v: typeof shown }) {
       </div>,
     );
   return <div className="flex shrink-0 items-center gap-0.5 max-sm:pb-1.5">{out}</div>;
+}
+
+/**
+ * Search: every host's files by name, as the user types. ↑ and ↓ pick a result, Enter opens the picked one (the top
+ * one until another is picked), Escape clears it.
+ */
+function Search({ v, found }: { v: typeof shown; found?: Found }) {
+  const at = found ? pickIn(found, v.selected) : 0;
+  const pick = (i: number) => {
+    if (!found?.[i]) return;
+    selected = found[i].file.key;
+    redraw();
+    document.getElementById(`found-${i}`)?.scrollIntoView({ block: "nearest" });
+  };
+  return (
+    // Last in the bar on a wide screen, so it stays put as the tools beside it change; first under the path on a phone.
+    <div role="search" className="w-60 shrink-0 sm:order-last max-sm:w-auto max-sm:min-w-0 max-sm:flex-1 max-sm:pb-1.5">
+      <div className="relative">
+        <SearchIcon aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          ref={(el) => void (searchBox = el)}
+          type="search"
+          role="combobox"
+          aria-label="Search files by name"
+          aria-autocomplete="list"
+          aria-expanded={!!found?.length}
+          aria-controls="pane"
+          aria-activedescendant={found?.length ? `found-${at}` : undefined}
+          placeholder="Search files"
+          autoComplete="off"
+          spellCheck={false}
+          value={v.query}
+          className="h-control pl-8"
+          onChange={(e) => find(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            // While an input method (Japanese, Chinese…) is choosing a word, its keys are its own: Enter takes the word.
+            // Safari sends that Enter after the word is in, as key code 229.
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              if (found) pick(Math.min(found.length - 1, Math.max(0, at + (e.key === "ArrowDown" ? 1 : -1))));
+            } else if (e.key === "Enter") {
+              e.preventDefault();
+              const r = found?.[at];
+              if (r) openFile(r.file);
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              if (v.query) find("");
+              else e.currentTarget.blur();
+            }
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** Search's results: each file with where it is, under its name on a tile or a phone, in Where in the list. */
+function Results({ v, found }: { v: typeof shown; found: Found }) {
+  if (!found.length) return <Empty>{`No files match “${v.query.trim()}”. Search looks at names, not what's in files.`}</Empty>;
+  const at = pickIn(found, v.selected);
+  return found.map(({ file: f, place }, i) => (
+    <Entry
+      key={f.key}
+      id={f.key}
+      optionId={`found-${i}`}
+      label={f.title}
+      ext={f.app.ext}
+      icon={<AppIcon name={f.app.name} icon={f.app.icon} />}
+      meta={place}
+      cols={[place, f.app.name, f.at !== undefined ? ago(f.at) : ""]}
+      extra={<SharedMark f={f} />}
+      title={place}
+      selected={i === at}
+      open={() => openFile(f)}
+      items={() => {
+        const items = fileItems(f);
+        items.splice(1, 0, { label: "Show in folder", run: () => reveal(f) });
+        return items;
+      }}
+      className="scroll-mt-32"
+    />
+  ));
 }
 
 function Hosts({ v }: { v: typeof shown }) {
@@ -637,24 +748,30 @@ function Trash({ v }: { v: typeof shown }) {
 
 const Empty = ({ children }: { children: ReactNode }) => <p className="col-span-full pt-6 text-center text-muted-foreground">{children}</p>;
 
-function Pane({ v }: { v: typeof shown }) {
+function Pane({ v, found }: { v: typeof shown; found?: Found }) {
   if (!v.index) return null;
   const view = v.view;
-  const level = view.level;
+  const level = found ? "found" : view.level;
   const listView = v.layout === "list" && level !== "trash";
-  const heads = level === "hosts" ? ["Files", "Size"] : ["Kind", "Size", "Opened"];
+  const heads = level === "hosts" ? ["Files", "Size"] : level === "found" ? ["Where", "Kind", "Opened"] : ["Kind", "Size", "Opened"];
   // The list's columns: icon, name, then each column, then "…" (the name alone between them on a phone).
-  const cols = level === "hosts" ? "grid-cols-[1.5rem_minmax(0,1fr)_5rem_5rem_auto]" : "grid-cols-[1.5rem_minmax(0,1fr)_8.75rem_5rem_5rem_auto]";
+  const cols =
+    level === "hosts"
+      ? "grid-cols-[1.5rem_minmax(0,1fr)_5rem_5rem_auto]"
+      : level === "found"
+        ? "grid-cols-[1.5rem_minmax(0,1fr)_minmax(0,1fr)_8.75rem_5rem_auto]"
+        : "grid-cols-[1.5rem_minmax(0,1fr)_8.75rem_5rem_5rem_auto]";
   const newFolderMenu = (e: React.MouseEvent) => {
-    if (view.level !== "host" || !hostOf(view.host)?.folders) return;
+    if (found || view.level !== "host" || !hostOf(view.host)?.folders) return;
     e.preventDefault();
     const { host, folder } = view;
     openMenu(e.clientX, e.clientY, [{ label: "New folder", run: () => void newFolder(host, folder) }]);
   };
   return (
     <div
+      id="pane"
       role="listbox"
-      aria-label={level === "hosts" ? "Hosts" : level === "trash" ? "Trash" : "Files"}
+      aria-label={level === "hosts" ? "Hosts" : level === "trash" ? "Trash" : level === "found" ? "Files found" : "Files"}
       data-layout={level === "trash" ? "trash" : v.layout}
       className={cn(
         "group/pane min-h-50 content-start rounded-surface",
@@ -663,7 +780,7 @@ function Pane({ v }: { v: typeof shown }) {
       )}
       // Right-click on the empty part of a folder: New folder.
       onContextMenu={newFolderMenu}
-      {...(view.level === "host" && dropProps("pane", view.host, view.folder))}
+      {...(!found && view.level === "host" && dropProps("pane", view.host, view.folder))}
     >
       {listView && (
         <div aria-hidden className="col-span-full grid h-subbar grid-cols-subgrid items-center border-b px-2 text-meta text-muted-foreground">
@@ -676,7 +793,7 @@ function Pane({ v }: { v: typeof shown }) {
           ))}
         </div>
       )}
-      {level === "hosts" ? <Hosts v={v} /> : level === "trash" ? <Trash v={v} /> : <Host v={v} view={view} />}
+      {found ? <Results v={v} found={found} /> : view.level === "hosts" ? <Hosts v={v} /> : view.level === "trash" ? <Trash v={v} /> : <Host v={v} view={view} />}
     </div>
   );
 }
@@ -767,20 +884,25 @@ const subscribe = (r: () => void) => (redraws.add(r), () => void redraws.delete(
 
 function Files() {
   const v = useSyncExternalStore(subscribe, () => shown);
+  const found = v.index && v.query.trim() ? findFiles(v.index, v.query, v.sort) : undefined;
   return (
     <div className="min-h-dvh text-body">
       <header className="sticky top-0 z-10 border-b bg-background pt-[env(safe-area-inset-top)]">
         {/* On a phone the tools go under the path, so the path reads in full. */}
         <div className="mx-auto flex h-bar max-w-5xl items-center gap-2 px-gutter max-sm:h-auto max-sm:flex-wrap">
           <Crumbs v={v} />
-          <Tools v={v} />
+          <Search v={v} found={found} />
+          <Tools v={v} finding={!!found} />
         </div>
       </header>
       <main className="mx-auto max-w-5xl px-gutter pt-3 pb-12">
         <p role="status" aria-live="polite" className="mb-3 text-meta text-muted-foreground empty:hidden">
           {v.status}
         </p>
-        <Pane v={v} />
+        <p aria-live="polite" className="sr-only">
+          {found && (found.length ? `${found.length} ${found.length === 1 ? "file" : "files"} found` : "No files found")}
+        </p>
+        <Pane v={v} found={found} />
       </main>
       <Menu m={v.menu} />
       <AskDialog a={v.asking} />
@@ -788,11 +910,19 @@ function Files() {
   );
 }
 
-// Backspace or ⌘↑: up one level.
+// "/": Search. Backspace or ⌘↑: up one level, or out of a search, as Escape is.
 window.addEventListener("keydown", (e) => {
   // Not while typing, in the dialog or in a menu (the sort menu too).
   if (asking || (e.target as HTMLElement).closest("input, select, textarea, [role=menu]")) return;
-  if ((e.key === "ArrowUp" && e.metaKey) || (e.key === "Backspace" && !e.metaKey)) up();
+  const back = (e.key === "ArrowUp" && e.metaKey) || (e.key === "Backspace" && !e.metaKey);
+  if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    e.preventDefault();
+    searchBox?.focus();
+    searchBox?.select();
+  } else if (query && (back || e.key === "Escape")) {
+    find("");
+    searchBox?.focus();
+  } else if (back) up();
 });
 
 let loading: Promise<void> | undefined;

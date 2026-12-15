@@ -6,6 +6,15 @@ import { splitAddress, tabAt } from "../lib/file-addresses";
 import { cleanAppPath, withParam } from "../lib/app-url";
 import { AppRoute } from "./AppView";
 
+/** `path` with each segment decoded once; undefined when one isn't valid percent-encoding. */
+function decodedOnce(path: string): string | undefined {
+  try {
+    return path.split("/").map(decodeURIComponent).join("/");
+  } catch {
+    return undefined;
+  }
+}
+
 /** Whether a path can be a file's address: a handle, then at least a name. Anything else goes home, as before. */
 function isAddress(pathname: string): boolean {
   const [handle, ...rest] = pathname.split("/").filter(Boolean);
@@ -40,16 +49,20 @@ export function PathOpen() {
     // The app's page, its query (but the shell's side) and hash: the file opens on it (ShareOpen).
     const rest = withParam(search, "side", undefined);
     const startPage = page || rest || hash ? cleanAppPath(`${page ?? "/"}${rest}${hash}`) : undefined;
-    resolvePath(at).then(
-      (f) => {
-        if (dead) return;
-        navigate(`/a/${encodeURIComponent(f.app)}/${encodeURIComponent(f.id)}${f.hash ? `?h=${f.hash}` : ""}`, { replace: true, state: { address: true, page: startPage } });
-      },
-      (e: unknown) => {
-        if (dead) return;
-        setError(e instanceof CloudError && e.code === "not-found" ? "Nothing is at this address, or it isn't shared with you." : e instanceof Error ? e.message : String(e));
-      },
-    );
+    // An address encoded twice (the shell's own URLs were, for a while): the address it was meant to be.
+    const once = /%25[0-9a-f]{2}/i.test(at) ? decodedOnce(at) : undefined;
+    resolvePath(at)
+      .catch((e: unknown) => (once && e instanceof CloudError && e.code === "not-found" ? resolvePath(once) : Promise.reject(e)))
+      .then(
+        (f) => {
+          if (dead) return;
+          navigate(`/a/${encodeURIComponent(f.app)}/${encodeURIComponent(f.id)}${f.hash ? `?h=${f.hash}` : ""}`, { replace: true, state: { address: true, page: startPage } });
+        },
+        (e: unknown) => {
+          if (dead) return;
+          setError(e instanceof CloudError && e.code === "not-found" ? "Nothing is at this address, or it isn't shared with you." : e instanceof Error ? e.message : String(e));
+        },
+      );
     return () => {
       dead = true;
     };
