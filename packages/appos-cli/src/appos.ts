@@ -69,7 +69,10 @@ export const HELP = `appos: the appOS CLI. One install attaches a coding agent (
   appos setup [--no-plugin] [--no-shim]
                                   Install the appos plugin in Claude Code and the board command again.
   appos board <command> …         The Board's commands (board help lists them). Also: board <command> ….
-  appos login [<url>] | logout | whoami
+  appos login [<url>] | logout [<url>] | whoami [<url>]
+                                  Sign in with a file's host (without a URL: each attached board's). Without a URL,
+                                  logout and whoami cover every app sign-in kept here; appos host logout ends the
+                                  sign-in for host actions.
 ${HOST_HELP}
 ${DRIVE_HELP}
   appos stream                    The attached files' events, as the plugin's monitor runs it.
@@ -249,3 +252,4 @@ function listFiles(argv: string[], io: Out): number {
   else for (const f of all) io.out(`${f.command}  ${f.surface}  ${f.url}`);
   return 0;
 }
+

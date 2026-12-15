@@ -5,7 +5,8 @@
 //   - its signing key: Ed25519, made here on the app's first deploy and kept in this object's SQLite, like the
 //     platform's own key (KeyStore). No route returns it and nothing logs it; the DID document lists its public half.
 //   - its deployments: every build Mint signed for it, each kept by the cloud's AppStore (verified like any upload)
-//     and public by hash, so each has a link that opens it in appOS.
+//     and public by hash, so each has a link that opens it in appOS. A full AppStore prunes old builds, never
+//     production's (mintBundlesInUse).
 //   - production: the deployment its feed lists, and every promotion before it (rollback is promoting an older one).
 //
 // Reached from three doors, all in workers/cloud/worker.ts: a CLI on its device login (/api/cloud/cli/mint/…), the Mint app's
@@ -30,12 +31,13 @@ import {
   type Deployment,
   type Promotion,
 } from "./mint-core";
+import { readMintDid } from "./mint-did";
 
 interface MintEnv {
   /** appOS's shell origins (worker.ts Env): the first is where Mint's public files live, the host its DIDs name, and the page its links open. */
   APPOS_SHELL_ORIGINS: string;
   /** The bucket the cloud's builds are served from (workers/dashboard/src/lib/bundle-url.ts). */
-  BUNDLES: { get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null> };
+  BUNDLES: { get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>; head(key: string): Promise<unknown | null> };
 }
 
 /** The AppStore's side, as Mint uses it (workers/cloud/worker.ts). */
@@ -135,6 +137,15 @@ export async function mintDeploy(exports: any, user: string, input: { app: strin
 /** A public file (/mint/<store>/…): a DID document, a feed or the catalog, as JSON; null for none. */
 export async function mintPublic(exports: any, store: string, app: string | undefined, file: string): Promise<unknown | null> {
   return exports.MintStore.getByName(storeName(store)).publicFile(app ?? null, file);
+}
+
+/**
+ * The builds of `did` Mint needs the cloud to keep: its app's production, which the feed and the catalog link by hash.
+ * None for a DID that isn't a Mint app here. The app's AppStore spares them when it prunes (AppStore.#makeRoom).
+ */
+export async function mintBundlesInUse(exports: any, env: MintEnv, did: string): Promise<string[]> {
+  const mint = readMintDid(did, new URL(mintOrigin(env)).host);
+  return mint ? exports.MintStore.getByName(storeName(mint.store)).bundlesInUse(mint.app) : [];
 }
 
 export class MintStore extends DurableObject<MintEnv> {
@@ -305,6 +316,13 @@ export class MintStore extends DurableObject<MintEnv> {
     return null;
   }
 
+  /** The hashes of `app`'s builds the cloud must keep (mintBundlesInUse): production's, if it has one. */
+  bundlesInUse(app: string): string[] {
+    const current = this.#promotions(app)[0];
+    const d = current && this.#deployment(current.deployment);
+    return d ? [d.hash] : [];
+  }
+
   // --- inside
 
   async #promote(user: string, slug: string, id: string): Promise<unknown> {
@@ -314,13 +332,15 @@ export class MintStore extends DurableObject<MintEnv> {
     const history = this.#promotions(slug);
     const kind = promotionKind(target, history);
     let promoted = target;
-    if (kind === "restamp") {
-      promoted = await this.#restampAs(user, target);
-      // Another promotion went live while this rollback was signed: putting it under that one would take production
-      // backwards. The rolled-back build stays a deployment, to promote on purpose.
-      if (this.#promotions(slug)[0]?.deployment !== history[0]?.deployment) {
-        throw new MintError("production-moved", `Production of ${slug} changed while this rollback was prepared; nothing was promoted. Look at production again, then promote deployment ${promoted.id} if it should still go live.`, 409);
-      }
+    // A build the cloud pruned (AppStore.#makeRoom) can't go live: the feed would link a bundle that isn't there.
+    if (kind === "as-is" && !(await this.env.BUNDLES.head(bundleObject(mintUrls(mintOrigin(this.env), this.#store().slug, slug).did, target.hash)))) {
+      throw new MintError("gone", `The cloud no longer keeps build ${target.build}, so Mint can't promote it. Deploy it again, then promote the new deployment.`, 410);
+    }
+    if (kind === "restamp") promoted = await this.#restampAs(user, target);
+    // Another promotion went live while this one was checked or signed: putting it under that one would take production
+    // backwards. The build stays a deployment, to promote on purpose.
+    if (kind !== "current" && this.#promotions(slug)[0]?.deployment !== history[0]?.deployment) {
+      throw new MintError("production-moved", `Production of ${slug} changed while this promotion was prepared; nothing was promoted. Look at production again, then promote deployment ${promoted.id} if it should still go live.`, 409);
     }
     if (kind !== "current") {
       this.ctx.storage.sql.exec(`INSERT INTO promotions (app, deployment, build, at, by) VALUES (?, ?, ?, ?, ?)`, slug, promoted.id, promoted.build, Date.now(), user);

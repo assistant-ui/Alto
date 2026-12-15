@@ -8,6 +8,9 @@
  *   the visual viewport (--vv-height, --vv-top), so the app frame ends above
  *   the keyboard and the header stays visible.
  * - Focus or scrollIntoView can still scroll the document; it's put back.
+ * - The shell doesn't pinch-zoom. Safari ignores user-scalable=no, but stops
+ *   at a canceled gesturestart. An app's pinch fires in its frame's own
+ *   document, so each app still decides for itself.
  */
 export function pinViewport() {
   const root = document.documentElement;
@@ -25,4 +28,5 @@ export function pinViewport() {
   vv?.addEventListener("scroll", sync);
   window.addEventListener("scroll", sync, { passive: true });
   window.addEventListener("resize", sync);
+  for (const type of ["gesturestart", "gesturechange"]) document.addEventListener(type, (e) => e.preventDefault());
 }

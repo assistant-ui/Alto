@@ -9,6 +9,9 @@ import { APIS, type Api } from "../../../workers/dashboard/src/lib/swbn/manifest
 import { AI_GATEWAY_HOST } from "../../../workers/dashboard/src/lib/ai-gateway.ts";
 import { FILES_CALLS } from "./files-calls.ts";
 
+/** env.appos.notify in a LiveWorker's code, as written or minified (`e.appos.notify(`). */
+const NOTIFY = /\bappos\s*\.\s*notify\s*\(/;
+
 /** Each API, the calls that use it, and how the build names them. */
 const USES: [Api, RegExp, string][] = [
   ["ai", /\bLanguageModel\b|\baiCall\s*\(/, "appos.LanguageModel"],
@@ -19,7 +22,9 @@ const USES: [Api, RegExp, string][] = [
     "appos.files",
   ],
   ["install", /\bappos\s*\.\s*install\s*\(/, "appos.install"],
-  ["sign-in", /\bappos\s*\.\s*signInRedirect\s*\(/, "appos.signInRedirect"],
+  ["sign-in", /\.\s*oauth\s*\(/, "liveWorker.oauth"],
+  // A LiveWorker's notices, pushed once the person allows the app (the build reads its built module too: declare).
+  ["notifications", NOTIFY, "env.appos.notify"],
 ];
 
 /**
@@ -75,6 +80,16 @@ export class ApiUses {
       const file = join(bundleDir, main.replace(/^\/+/, ""));
       if (!existsSync(file)) this.found.set("ai", { call: "appos.server, whose module the build doesn't have to read", file: main });
       else if (SERVER_AI.test(readFileSync(file, "utf8"))) this.found.set("ai", { call: "a model call in the app's server", file: main.replace(/^\/+/, "") });
+    }
+    // The app's LiveWorkers (appos.actors' main, in the built app), read whole as built: notify() there is "notifications".
+    if (!this.found.has("notifications") && appos.actors && typeof appos.actors === "object") {
+      for (const actor of Object.values(appos.actors as Record<string, { main?: unknown }>)) {
+        const file = typeof actor?.main === "string" ? join(bundleDir, actor.main.replace(/^\/+/, "")) : undefined;
+        if (file && existsSync(file) && NOTIFY.test(readFileSync(file, "utf8"))) {
+          this.found.set("notifications", { call: "env.appos.notify in its LiveWorker", file: (actor.main as string).replace(/^\/+/, "") });
+          break;
+        }
+      }
     }
     const listed: unknown = appos.apis;
     const had = Array.isArray(listed) ? (listed as unknown[]).filter((a): a is string => typeof a === "string") : undefined;

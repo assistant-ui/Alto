@@ -6,8 +6,10 @@
     <link rel="preconnect" href="%APPOS_BUNDLES_ORIGIN%" crossorigin="anonymous" />
     <script>%APPOS_STARTUP%</script>
     <!-- viewport-fit=cover: the page draws under the notch and home
-         indicator; styles.css pads with env(safe-area-inset-*). -->
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+         indicator; styles.css pads with env(safe-area-inset-*). The shell
+         doesn't zoom (src/lib/viewport.ts); maximum-scale=1 also keeps iOS
+         from zooming into a focused field. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <title>appOS</title>
     <meta name="description" content="A home screen for signed web apps." />
     <link rel="manifest" href="/manifest.webmanifest" />

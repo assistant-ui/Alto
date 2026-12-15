@@ -8,17 +8,17 @@ export const RESERVED = new Set(
   (
     "a f s u api app apps accounts account settings dev share shared canvas assets fonts icons voice files file folders " +
     "trash home docs store admin root system appos assistant-ui login logout signin signout sign-in sign-out auth oauth help about " +
-    "new open me you everyone support security static public www mail null undefined favicon manifest sw boot cloud mint"
+    "new open me you everyone support security static public www mail null undefined favicon manifest sw boot cloud mint dbcr explore"
   ).split(" "),
 );
 
 export class HandleError extends Error {
-  constructor(
-    message: string,
-    readonly code: string,
-    readonly status = 400,
-  ) {
+  readonly code: string;
+  readonly status: number;
+  constructor(message: string, code: string, status = 400) {
     super(message);
+    this.code = code;
+    this.status = status;
   }
 }
 

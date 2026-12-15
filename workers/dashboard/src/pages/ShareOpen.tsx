@@ -14,10 +14,10 @@ import {
 import { findOrCreateLiveFile } from "../lib/live-files";
 import { parseLiveWorkerId } from "../lib/live-workers/model";
 import { launchLinks } from "../lib/sandbox";
-import { parseDid, updateFeedsFromDidDocument } from "../lib/swbn/identity";
-import { browserDidFetch } from "../lib/swbn/did-fetch";
+import { parseDid } from "../lib/swbn/identity";
+import { fromDidFeeds } from "../lib/app-source";
 import { compareReleases } from "../lib/swbn/release";
-import { checkUpdateUrl, fetchPublished, parseUpdateManifest, pickUpdate } from "../lib/swbn/updates";
+import { checkUpdateUrl, fetchPublished } from "../lib/swbn/updates";
 import { closeTab, getTabs, setStartPath } from "../lib/tabs";
 import { installCloudBuild } from "../lib/updates";
 import { appHash, installFrom } from "../lib/hosted";
@@ -25,6 +25,7 @@ import { bundleUrl } from "../lib/bundle-url";
 import { backendApp, noteShellJoin, shareCall } from "../lib/backend";
 import { signIn } from "../lib/cloud";
 import { useArmed } from "../components/useArmed";
+import { cleanAppPath } from "../lib/app-url";
 
 // A share link: /a/<app DID>/<LiveWorker id>?h=<bundle hash>#k=<invite key>
 //
@@ -41,30 +42,24 @@ import { useArmed } from "../components/useArmed";
 // A file link, /a/<app DID>/<name>#d=<data>, is a local file instead of an
 // LiveWorker: this device's file for <name> (made on first open, in Recent), and
 // the app gets <data> at launch to fill it (appos.launchData()).
+//
+// An app link, /a/<app DID>, opens the app on this device's file for it (made on first open); with #/<page>, on that
+// page of the app (its own hash route: /a/<gallery's DID>#/agents opens the examples gallery's Agents page).
 
 /**
- * The DID document's AppOSUpdates feeds, and the highest build they list: read by range from its URL where it can be
- * (src/lib/hosted.ts), else downloaded straight from its host (which must send CORS).
+ * The app by its DID (app-source.ts fromDidFeeds): the highest build its document's AppOSUpdates feeds list, the next
+ * feed's when one's can't be got, read by range from its URL where it can be (src/lib/hosted.ts), else downloaded
+ * straight from its host (which must send CORS).
  */
-async function fromFeed(did: string, link: string): Promise<AppSummary | undefined> {
-  const res = await browserDidFetch(`/__appos/did?id=${encodeURIComponent(did)}`).catch(() => undefined);
-  if (!res?.ok) return undefined;
-  for (const feed of updateFeedsFromDidDocument(await res.json(), did)) {
-    const feedUrl = checkUpdateUrl(feed);
-    if (typeof feedUrl === "string") continue;
-    const m = await fetchPublished(feedUrl, "manifest").catch(() => undefined);
-    if (!m) continue;
-    const best = pickUpdate(parseUpdateManifest(JSON.parse(new TextDecoder().decode(m)), feed), undefined);
-    if (!best) continue;
+function fromFeed(did: string, link: string): Promise<AppSummary | undefined> {
+  return fromDidFeeds(did, (best) => {
     const bundleUrl = checkUpdateUrl(best.src);
-    const got = await linkedApp(did, best.src, best.hash, link, async () => {
+    return linkedApp(did, best.src, best.hash, link, async () => {
       if (typeof bundleUrl === "string") throw new Error(bundleUrl);
       const b = await fetchPublished(bundleUrl, "bundle");
       return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
     });
-    if (got) return got;
-  }
-  return undefined;
+  });
 }
 
 /**
@@ -141,7 +136,13 @@ export function ShareOpen() {
 
   const hint = new URLSearchParams(location.search).get("h") ?? undefined;
   // From a file's own address (PathOpen): the app's page it named, if any.
-  const [fromAddress] = useState(() => location.state as { address?: true; page?: string } | null);
+  const [fromAddress] = useState(() => {
+    const state = location.state as { address?: true; page?: string } | null;
+    if (state || id || !window.location.hash.startsWith("#/")) return state;
+    // An app link's page: the app's own hash route.
+    const page = cleanAppPath(`/${window.location.hash}`);
+    return page ? { address: true as const, page } : null;
+  });
   // Back from sign-in, main.tsx has already put back the #k the redirect dropped.
   const [{ key, data, link }] = useState(() => {
     return {

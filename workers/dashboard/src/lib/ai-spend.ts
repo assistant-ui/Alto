@@ -57,7 +57,8 @@ const AI_PRICES: Record<string, ModelPrice> = {
   "claude-opus-5-5": price(4, 20, 0.2),
   "claude-opus-5": price(5, 25),
   "claude-opus-4": price(5, 25),
-  // Opus 4 and 4.1 (claude-opus-4-20250514, claude-opus-4-1-…): $15 / $75, not the later 4.x's $5 / $25.
+  // Opus 4 and 4.1 (claude-opus-4-0, claude-opus-4-20250514, claude-opus-4-1-…): $15 / $75, not the later 4.x's $5 / $25.
+  "claude-opus-4-0": price(15, 75),
   "claude-opus-4-1": price(15, 75),
   "claude-opus-4-2025": price(15, 75),
   "claude-sonnet-5-5": price(2, 10, 0.1),
@@ -405,6 +406,7 @@ export function callMeter(options: { prompt?: unknown; tools?: unknown } & Outpu
   let answeredBy: string | undefined;
   let fallbackTo: string | undefined;
   let attempts: Attempt[] | undefined;
+  const used = (model: string): AiUsage => (attempts ? attemptsUsage(attempts) : usage ?? { inputTokens: input(model), outputTokens: tokensIn(output) });
   return {
     /** What the call may cost at `model`, to fit it under a limit (fitCall); fitOutput then sets what it may write. */
     costOf(model: string): CallCost {
@@ -423,8 +425,14 @@ export function callMeter(options: { prompt?: unknown; tools?: unknown } & Outpu
     cost(model: string) {
       const answered = fallbackTo ?? answeredBy ?? model;
       if (attempts) return attempts.reduce((sum, a) => sum + costMicros(a.model ?? (a.type === "fallback_message" ? answered : answeredBy ?? model), a.usage), 0);
-      return costMicros(answered, usage ?? { inputTokens: input(answered), outputTokens: tokensIn(output) });
+      return costMicros(answered, used(answered));
     },
+    /**
+     * What the call used, in tokens, as cost prices it: its finish part's usage (a fallback's every attempt added up),
+     * or for one stopped or cut off before that part, its prompt (at the model that answered, else `model`) and what it
+     * streamed, estimated.
+     */
+    usage: (model: string): AiUsage => used(fallbackTo ?? answeredBy ?? model),
     /** The model that answered, once the stream named one. */
     answeredBy: () => fallbackTo ?? answeredBy,
   };
@@ -455,6 +463,19 @@ function fallbackAttempts(meta: unknown): Attempt[] | undefined {
     });
   }
   return out;
+}
+
+/** A fallback call's attempts added up, as one usage. */
+function attemptsUsage(attempts: Attempt[]): AiUsage {
+  let noCache = 0, cacheRead = 0, cacheWrite = 0, out = 0;
+  for (const { usage } of attempts) {
+    const i = usage.inputTokens as { noCache: number; cacheRead: number; cacheWrite: number };
+    noCache += i.noCache;
+    cacheRead += i.cacheRead;
+    cacheWrite += i.cacheWrite;
+    out += usage.outputTokens as number;
+  }
+  return { inputTokens: { total: noCache + cacheRead + cacheWrite, noCache, cacheRead, cacheWrite }, outputTokens: { total: out } };
 }
 
 /** What each app's running calls hold against its limit, on this page (callMeter's held). */

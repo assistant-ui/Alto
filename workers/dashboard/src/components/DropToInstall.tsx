@@ -1,13 +1,39 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { installFromFile, openFile } from "../lib/apps";
-import { consumeLaunchQueue } from "../lib/pwa";
+import { consumeLaunchQueue, isIos } from "../lib/pwa";
 
 const INSTALL_FILES = "appos:install-files";
 
-/** Installs files the same way a drop does (the Dev page's Upload button). */
-export function installFiles(files: File[]) {
+/** Installs files the same way a drop does (useAppFilePicker). */
+function installFiles(files: File[]) {
   window.dispatchEvent(new CustomEvent<File[]>(INSTALL_FILES, { detail: files }));
+}
+
+/**
+ * A hidden picker for a .swbn or .wbn that installs what is picked like a drop (Home's Add, Dev's Upload): render
+ * `input`, open it with `pick`. iOS greys out files whose type it doesn't know when `accept` lists custom extensions,
+ * so there it takes any file and installFromFile checks the extension.
+ */
+export function useAppFilePicker() {
+  const ref = useRef<HTMLInputElement>(null);
+  return {
+    pick: () => ref.current?.click(),
+    input: (
+      <input
+        ref={ref}
+        type="file"
+        accept={isIos() ? "" : ".swbn,.wbn"}
+        aria-label="App file to install"
+        hidden
+        onChange={(e) => {
+          const picked = [...(e.target.files ?? [])];
+          e.target.value = "";
+          installFiles(picked);
+        }}
+      />
+    ),
+  };
 }
 
 function hasFiles(e: DragEvent) {
@@ -16,7 +42,7 @@ function hasFiles(e: DragEvent) {
 
 /**
  * Installs a .swbn or .wbn dropped anywhere on the page, or picked with an
- * Upload button (installFiles), or opened with installed appOS (the
+ * Upload button (useAppFilePicker), or opened with installed appOS (the
  * manifest's file_handlers, Chromium). Shows a full-page overlay
  * while a file is dragged over, then returns to the home screen.
  */

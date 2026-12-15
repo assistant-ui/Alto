@@ -6,7 +6,7 @@
 // signature: its sandbox origin's service worker serves whatever that server
 // serves now, read straight from it in the browser (AUI-889: no proxy), so the
 // server must send REMOTE_CORS_HEADER on every file, as must its manifest and icon.
-import { isPlatformHost, isPublicHost } from "./swbn/identity";
+import { isPlatformHost, isPublicHost } from "./swbn/identity.ts";
 
 /** The header an app's server must send for appOS to read it (AUI-889: no proxy). */
 export const REMOTE_CORS_HEADER = "Access-Control-Allow-Origin: *";
@@ -27,6 +27,9 @@ export function normalizeAppUrl(raw: unknown, devOrigins: readonly string[] = []
   } catch {
     return { error: "That is not a URL." };
   }
+  // Chrome's URL() takes a host with a space and percent-encodes it; that is not an address a person meant. A space in
+  // the path is fine: it is encoded as %20.
+  if (url.hostname.includes("%")) return { error: "That is not a URL." };
   if (url.username || url.password) return { error: "No credentials in app URLs." };
   const dev = devOrigins.includes(url.origin);
   if (!dev) {

@@ -7,7 +7,7 @@
 # The Mac's appOS clone (~/code/appos, or APPOS_GIT=<its .git>) is mounted read-only, for pushes from this Mac.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-mkdir -p "$HOME/.appos-deploy-runner/logs"
+mkdir -p "$HOME/.appos-deploy-runner/logs/runner"
 orbctl start >/dev/null 2>&1 || true
 docker compose -f "$here/compose.yaml" build -q
 docker volume create appos-deploy-runner-secrets >/dev/null
@@ -55,7 +55,7 @@ PLIST
 launchctl bootout "gui/$(id -u)/com.yonom.appos-deploy-runner" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$plist"
 
-# Every 2 minutes: the watchdog (watch.mjs), which says in runner.log when the runner is down or main isn't live.
+# Every 2 minutes: the watchdog (watch.mjs), which says in watch.log when the runner is down or main isn't live.
 cp "$here/watch.mjs" "$HOME/.appos-deploy-runner/watch.mjs"
 watch="$HOME/Library/LaunchAgents/com.yonom.appos-deploy-watch.plist"
 cat > "$watch" <<PLIST
@@ -74,4 +74,4 @@ cat > "$watch" <<PLIST
 PLIST
 launchctl bootout "gui/$(id -u)/com.yonom.appos-deploy-watch" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$watch"
-echo "running: curl -s localhost:47870; logs in ~/.appos-deploy-runner/logs"
+echo "running: curl -s localhost:47870; logs in ~/.appos-deploy-runner/logs (the runner's in runner/)"

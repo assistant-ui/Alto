@@ -2,13 +2,13 @@
 // appOS's deploy, in three steps, as the deploy runner (infra/deploy-runner) runs them from the commit it deploys, so a
 // step changed here ships with its commit.
 //   node scripts/deploy.mjs build <dir>    packs the CLI into <dir>/cli and builds the dashboard and sandbox, side by
-//                                          side, and loads the app backends' runtime modules in workerd (check-runtime.mjs).
-//                                          No secret.
+//                                          side, and loads the app backends' runtime
+//                                          modules in workerd (check-runtime.mjs). No secret.
 //   node scripts/deploy.mjs sign <dir>     signs the CLI's release: APPOS_CLI_RELEASE_KEY. Runs only site.mjs --sign,
 //                                          no installed package.
-//   node scripts/deploy.mjs deploy <dir>   CLOUDFLARE_API_TOKEN: uploads new versions of cloud, sandbox (each only when
-//                                          it changed: deploy-worker.mjs) and the dashboard, none live yet; then puts
-//                                          cloud and sandbox live, then the dashboard, since it calls them.
+//   node scripts/deploy.mjs deploy <dir>   CLOUDFLARE_API_TOKEN: uploads new versions of cloud, sandbox (each only
+//                                          when it changed: deploy-worker.mjs) and the dashboard, none live yet; then
+//                                          puts cloud and sandbox live, then the dashboard, since it calls them.
 // APPOS_DEPLOY_SHA is the commit (each Worker version's message, which nomOS's prod watcher reads).
 //
 // Newest wins: the CLI's release build and the dashboard version's tag are the commit's time, and before deploying
@@ -21,7 +21,7 @@
 // output prints whole as it ends (grouped when GITHUB_ACTIONS is set), and the last line is a JSON summary:
 //   deploy.mjs: {"step":"deploy","ms":…,"parts":{"cloud":{"ms":…,"skipped":true},…},"superseded":false}
 import { spawn, execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readJsonc } from "./jsonc.mjs";
 

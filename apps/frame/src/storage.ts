@@ -1,7 +1,7 @@
 // One design = one appOS live file. A local file's document is one JSON record in this origin's IndexedDB, keyed by the
 // live file's id; every file of the app shares the origin, so the id keeps them apart (as Markdown's store does). A
 // cloud file's document is its LiveWorker's (SharedFile.tsx), and only its viewport is kept here, beside it.
-import { appos, CloudError } from "@assistant-ui/appos";
+import { appos, CloudError, type LiveFile } from "@assistant-ui/appos";
 
 const DB = "frame";
 const STORE = "docs";
@@ -71,6 +71,9 @@ export function fileStorage(id: string): Storage {
   };
 }
 
+/** Deletes the document this device kept for file `id` (it moved into the file's LiveWorker). */
+export const forgetDesign = (id: string) => tx("readwrite", (s) => s.delete(id));
+
 /** Keeps a copy of a document the page couldn't read, beside the file's own record, so starting fresh loses nothing. */
 export const keepUnreadable = (id: string, json: string) => fileStorage(`${id}:unreadable:${Date.now()}`).save(json);
 
@@ -86,14 +89,13 @@ appos.onLiveFileRemoved(async (ids) => {
  * This frame's file: its live file id in appOS ("dev" outside appOS, in vite dev), and for a cloud file its
  * LiveWorker, which holds the design instead of this origin's IndexedDB.
  */
-export async function currentFile(): Promise<{ id: string; actor?: string }> {
+export async function currentFile(): Promise<{ id: string; actor?: string; local?: true }> {
+  const of = (file: LiveFile | undefined) => ({ id: file?.id ?? "primary", ...(file?.actor && { actor: file.actor }), ...(file?.kind === "local" && { local: true as const }) });
   try {
-    const file = await appos.liveFile();
-    return { id: file?.id ?? "primary", ...(file?.actor && { actor: file.actor }) };
+    return of(await appos.liveFile());
   } catch (e) {
     if (e instanceof CloudError && e.code === "no-shell") return { id: "dev" };
     // A lookup that failed inside appOS is asked again; another failure shows, never another file's design.
-    const file = await appos.liveFile();
-    return { id: file?.id ?? "primary", ...(file?.actor && { actor: file.actor }) };
+    return of(await appos.liveFile());
   }
 }

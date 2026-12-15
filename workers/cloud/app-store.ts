@@ -23,6 +23,8 @@ import { FILES_ATTRIBUTE, MAX_HEAD, wholeHead } from "../dashboard/src/lib/swbn/
 import { parseSignedBundle } from "../dashboard/src/lib/swbn/integrity";
 import { hex } from "../dashboard/src/lib/swbn/digest";
 import { compareReleases, releaseLabel } from "../dashboard/src/lib/swbn/release";
+import { canOpenCached, checkIdentity, IdentityError, KEYS_RECHECK_MS, PublisherUnavailableError, type VerifiedIdentity } from "../dashboard/src/lib/swbn/identity";
+import { allowNetwork, unallowedHosts } from "./server-network";
 import { instanceName, type InstanceTarget } from "./routing";
 import { liveWorkerId, purgeAt, trashExpired, type GrantRole, type Role } from "../dashboard/src/lib/live-workers/model";
 import { loggedAlarm } from "./alarm-error";
@@ -30,6 +32,7 @@ import { keysKey, openKey, sealKey } from "./ai-keys";
 import { readRequestCapped } from "./bodies";
 import { fromBase64 } from "../dashboard/src/lib/swbn/keys";
 import { fail, json } from "./answers";
+import { mintBundlesInUse } from "./mint";
 import { SecretsError, verifySecrets } from "./secrets";
 import { BUNDLE_HTTP, type Env, HASH, LIMITS, STORE_CATALOG, bundleKey, didFetcher, jsonBody, listedKey, log, readFeed } from "./worker";
 
@@ -74,6 +77,12 @@ const CHUNK = 1024 * 1024;
 /** The uploads in parts one opener may have open at once, of an app. */
 const UPLOADS_OPEN = 2;
 
+/** A server floor's key (AppStore server-floors): the keys that signed the build that set it, sorted, as JSON. */
+const signersKey = (signers: string[]) => JSON.stringify([...signers].sort());
+
+/** Why a stored build may not run (AppStore keysHold), as its caller answers. */
+export type KeysRefusal = { error: string; message: string; status: number };
+
 /** When an open upload ends unfinished. */
 const uploadEnds = (u: OpenUpload) => Math.min(u.at + UPLOAD_IDLE_MS, u.begun + UPLOAD_MS);
 
@@ -95,7 +104,7 @@ export class AppStore extends DurableObject<Env> {
     // Who else holds a role in each LiveWorker, for appos.liveWorkers.list().
     sql.exec(`CREATE TABLE IF NOT EXISTS grants (class TEXT, name TEXT, user TEXT, role TEXT, PRIMARY KEY (class, name, user))`);
     sql.exec(`CREATE INDEX IF NOT EXISTS grants_user ON grants (user)`);
-    // Each user's home file of this app (appos-examples/gallery/docs/01-spec/01-app-files.md, "Home files").
+    // Each user's home file of this app (apps/examples/gallery/docs/01-spec/01-app-files.md, "Home files").
     sql.exec(`CREATE TABLE IF NOT EXISTS homes (owner TEXT PRIMARY KEY, class TEXT, name TEXT)`);
     // Who accepted an invite from whom (acceptInvite): what makes a later share between them instant.
     sql.exec(`CREATE TABLE IF NOT EXISTS accepted (owner TEXT, user TEXT, PRIMARY KEY (owner, user))`);
@@ -411,36 +420,134 @@ export class AppStore extends DurableObject<Env> {
   }
 
   /**
-   * A stored bundle's appos.server module and record, or `retired`: its build is below the highest appos.minimumBuild a
-   * stored build declares. The client names the build it runs, and anyone may store an old signed build, so the
-   * publisher's floor is what keeps an old server from running with today's secrets.
+   * A stored bundle's appos.server module and record, or why it doesn't run: `retired`, its build is below the highest
+   * appos.minimumBuild a stored build declares; `refused`, its DID no longer stands behind it (keysHold). The client
+   * names the build it runs, and anyone may store an old signed build while its key is listed, so the publisher's floor
+   * and keys are what keep an old server from running with today's secrets.
    */
-  serverCode(hash: string): { record: Deployed; code: string } | { retired: number } | null {
+  async serverCode(hash: string): Promise<{ record: Deployed; code: string } | { retired: number } | { refused: KeysRefusal } | null> {
     const record = this.get(hash);
     const code = record?.server && this.#read(hash, "server");
     if (!record || !code) return null;
-    // The highest floor ever stored (server-floor), kept past the build that set it: a Store removal or a prune deletes
-    // builds, and an old one stored again must not run.
-    const floor = this.#serverFloor();
+    const held = await this.keysHold(hash);
+    if ("error" in held) return { refused: held };
+    // The highest floor stored (server-floors), kept past the build that set it: a Store removal or a prune deletes
+    // builds, and an old one stored again must not run. Only builds whose keys the DID still lists count, as of this
+    // build's read just above: a leaked key's build can't retire every server once the publisher drops that key.
+    const floor = this.#serverFloor(this.get(hash)?.identity ?? record.identity);
     if (floor && !((record.build ?? 0) >= floor)) return { retired: floor };
     return { record, code: new TextDecoder().decode(code) };
   }
 
+  /** This instance's last read of each stored build's DID (keysHold): when it started, and the read, which calls meanwhile wait for. */
+  #keysReads = new Map<string, { at: number; read: Promise<void> }>();
+
   /**
-   * The kept server floor. Rows stored before it was kept are read for it once (server-floor-read), not on each call.
+   * Whether a stored build may still run, by the sandbox's rule for a copy it keeps (identity.ts canOpenCached,
+   * sandbox-frame.ts checkKeys): asked before its server runs (serverCode) and before a LiveWorker starts or calls it
+   * (AppRunner #keysHold). Its DID is read again once neither the build's last read that listed a signer nor this
+   * instance's last read is under KEYS_RECHECK_MS old, and the call waits for it, as does every call meanwhile: unlike a
+   * device's open, the caller may be whoever holds the revoked key. A DID that no longer lists a key that signed it
+   * refuses the build until a read lists one again. One that can't be read decides nothing (IdentityOffline): the build
+   * runs on its last read that listed a signer, as long as canOpenCached allows. Answers until when the answer holds, or
+   * the refusal.
    */
-  #serverFloor(): number {
-    const kv = this.ctx.storage.kv;
-    if (!kv.get<boolean>("server-floor-read")) {
-      for (const row of this.ctx.storage.sql.exec(`SELECT record FROM bundles`).toArray()) this.#raiseServerFloor((JSON.parse(row.record as string) as Deployed).minimumBuild);
-      kv.put("server-floor-read", true);
+  async keysHold(hash: string): Promise<{ until: number } | KeysRefusal> {
+    const unknown = { error: "bundle-unknown", message: "Upload this bundle to the cloud first.", status: 409 };
+    const stored = this.get(hash);
+    if (!stored) return unknown;
+    const now = Date.now();
+    const fresh = (at: number) => now - at >= 0 && now - at < KEYS_RECHECK_MS;
+    if (stored.identity.method !== "key" && !fresh(stored.identity.verifiedAt)) {
+      let last = this.#keysReads.get(hash);
+      if (!last || !fresh(last.at)) this.#keysReads.set(hash, (last = { at: now, read: this.#readKeys(stored) }));
+      await last.read;
     }
-    return kv.get<number>("server-floor") ?? 0;
+    const record = this.get(hash);
+    if (!record) return unknown;
+    const { identity } = record;
+    if (canOpenCached(record.did, identity)) {
+      return { until: (identity.method === "key" ? now : Math.max(identity.verifiedAt, this.#keysReads.get(hash)?.at ?? 0)) + KEYS_RECHECK_MS };
+    }
+    return identity.verifiedAt === 0
+      ? { error: "keys-revoked", message: `${record.did} no longer lists the key that signed this build. Update the app to a build its publisher signs now.`, status: 403 }
+      : { error: "publisher-unavailable", message: new PublisherUnavailableError(record.did).message, status: 503 };
   }
 
-  /** Keeps `minimumBuild` as the server floor when it is higher than the one kept. */
-  #raiseServerFloor(minimumBuild: number | undefined) {
-    if (typeof minimumBuild === "number" && minimumBuild > (this.ctx.storage.kv.get<number>("server-floor") ?? 0)) this.ctx.storage.kv.put("server-floor", minimumBuild);
+  /**
+   * Reads a stored build's DID for keysHold and keeps what it found in the build's record: the new read when the DID
+   * lists a signer; when it lists none, a read time of 0, as the sandbox keeps a confirmed removal (sandbox-frame.ts
+   * watchKeys), so a DID that then can't be read doesn't run it again; nothing when it can't be read.
+   */
+  async #readKeys(record: Deployed): Promise<void> {
+    let identity: VerifiedIdentity;
+    try {
+      identity = await checkIdentity(record.did, record.identity.signers, { fetcher: didFetcher(this.env, this.ctx.exports) });
+    } catch (e) {
+      if (e instanceof PublisherUnavailableError) return;
+      if (!(e instanceof IdentityError)) throw e;
+      log("keys-revoked", { app: record.did, hash: record.bundleHash.slice(0, 16), version: record.version, message: e.message });
+      identity = { ...record.identity, verifiedAt: 0 };
+    }
+    const sql = this.ctx.storage.sql;
+    const row = sql.exec(`SELECT record FROM bundles WHERE hash = ?`, record.bundleHash).toArray()[0];
+    if (row) sql.exec(`UPDATE bundles SET record = ? WHERE hash = ?`, JSON.stringify({ ...JSON.parse(row.record as string), identity }), record.bundleHash);
+  }
+
+  /**
+   * The kept server floors, by the keys that signed the builds that set them (signersKey). Kept from the first call on;
+   * the stored rows are read for theirs then, and the one floor kept before (server-floor) stays as "" when it is higher
+   * than theirs (a build deleted since set it, whose keys no one knows): that one counts whatever the DID lists.
+   */
+  #serverFloors(): Record<string, number> {
+    const kv = this.ctx.storage.kv;
+    let floors = kv.get<Record<string, number>>("server-floors");
+    if (floors) return floors;
+    floors = {};
+    let fromRows = 0;
+    for (const row of this.ctx.storage.sql.exec(`SELECT record FROM bundles`).toArray()) {
+      const r = JSON.parse(row.record as string) as Deployed;
+      if (typeof r.minimumBuild !== "number") continue;
+      const key = signersKey(r.identity.signers);
+      floors[key] = Math.max(floors[key] ?? 0, r.minimumBuild);
+      fromRows = Math.max(fromRows, r.minimumBuild);
+    }
+    const before = kv.get<number>("server-floor") ?? 0;
+    if (before > fromRows) floors[""] = before;
+    kv.put("server-floors", floors);
+    return floors;
+  }
+
+  /**
+   * The server floor for a build whose DID last listed `identity.keys`: the highest appos.minimumBuild of a build signed
+   * by a key on that list. A floor set by keys the DID dropped since no longer counts.
+   */
+  #serverFloor(identity: { keys?: string[]; signers: string[] }): number {
+    const listed = new Set(identity.keys ?? identity.signers);
+    let floor = 0;
+    for (const [key, build] of Object.entries(this.#serverFloors())) {
+      if (key === "" || (JSON.parse(key) as string[]).some((k) => listed.has(k))) floor = Math.max(floor, build);
+    }
+    return floor;
+  }
+
+  /** Keeps a build's `minimumBuild` as the server floor of the keys that signed it, when it is higher than the one kept. */
+  #raiseServerFloor(record: { minimumBuild?: number; identity: { signers: string[] } }) {
+    const { minimumBuild } = record;
+    if (typeof minimumBuild !== "number") return;
+    const floors = this.#serverFloors();
+    const key = signersKey(record.identity.signers);
+    if (minimumBuild > (floors[key] ?? 0)) this.ctx.storage.kv.put("server-floors", { ...floors, [key]: minimumBuild });
+  }
+
+  /** The person's shell runs a build with this appos.network: allowed for their server calls from now on (server-network.ts). */
+  allowServerNetwork(user: string, network: "public" | string[]): void {
+    allowNetwork(this.ctx.storage.kv, user, network);
+  }
+
+  /** The hosts a build with this appos.network adds to what the person allowed: a direct server call to it is refused (server-network.ts). */
+  unallowedServerHosts(user: string, network: "public" | string[]): string[] {
+    return unallowedHosts(this.ctx.storage.kv, user, network);
   }
 
   /**
@@ -480,6 +587,32 @@ export class AppStore extends DurableObject<Env> {
     const rev = (prev?.rev ?? 0) + 1;
     kv.put("secrets", { rev, iat, sealed } satisfies StoredSecrets);
     return { rev, names: Object.keys(values) };
+  }
+
+  /**
+   * The OAuth client `owner` gave this app on this host for host-owned sign-in (oauth-signin.ts), under the config name
+   * its definition gives the client id (`name`, "GOOGLE_CLIENT_ID"): { id, secret? }, sealed as the secrets are, bound to
+   * this store, the person and the name, with the token URL and authorize origin it was given for. Undefined when none
+   * was given.
+   */
+  async oauthConfig(owner: string, name: string): Promise<{ id: string; secret?: string; token: string; authorize: string } | undefined> {
+    const row = this.ctx.storage.kv.get<{ iv: string; ct: string }>(this.#oauthKey(owner, name));
+    if (!row) return undefined;
+    return JSON.parse(await openKey(await keysKey(this.env.APPOS_AI_KEYS_SECRET), this.#oauthKey(owner, name), row)) as { id: string; secret?: string; token: string; authorize: string };
+  }
+
+  /** Keeps (or, with null, forgets) the OAuth client `owner` gives this app under `name`. */
+  async setOauthConfig(owner: string, name: string, client: { id: string; secret?: string; token: string; authorize: string } | null): Promise<void> {
+    const key = this.#oauthKey(owner, name);
+    if (!client) {
+      this.ctx.storage.kv.delete(key);
+      return;
+    }
+    this.ctx.storage.kv.put(key, await sealKey(await keysKey(this.env.APPOS_AI_KEYS_SECRET), key, JSON.stringify(client)));
+  }
+
+  #oauthKey(owner: string, name: string): string {
+    return `oauth-client:${this.ctx.id.toString()}\n${owner}\n${name}`;
   }
 
   /** What the secrets are bound to: this store (one per DID), so they open nowhere else. */
@@ -531,7 +664,7 @@ export class AppStore extends DurableObject<Env> {
       record.bundleHash,
       JSON.stringify(record),
     );
-    this.#raiseServerFloor(record.minimumBuild);
+    this.#raiseServerFloor(record);
     log("bundle-stored", { app: did, hash: record.bundleHash.slice(0, 16), version: record.version });
     return record;
   }
@@ -780,7 +913,7 @@ export class AppStore extends DurableObject<Env> {
     const head = this.published()[0];
     if (head?.build !== undefined) this.ctx.storage.kv.put("store-floor", Math.max(head.build, this.ctx.storage.kv.get<number>("store-floor") ?? 0));
     // The builds go, their server floor stays (serverCode): rows stored before it was kept, too.
-    for (const r of records) this.#raiseServerFloor(r.minimumBuild);
+    for (const r of records) this.#raiseServerFloor(r);
     this.ctx.storage.kv.delete("store-feed");
     this.#feedChanged(did);
     for (const { bundleHash: hash } of records) {
@@ -795,11 +928,12 @@ export class AppStore extends DurableObject<Env> {
 
   /**
    * The store is full: deletes the lowest builds no LiveWorker of the app
-   * runs or waits to approve (each one, in Trash too, is asked), down to
-   * BUNDLES_AFTER_PRUNE, so
+   * runs or waits to approve (each one, in Trash too, is asked), the App
+   * Store's feed doesn't list and that aren't Mint's production (Mint is
+   * asked), down to BUNDLES_AFTER_PRUNE, so
    * an app that ships often keeps taking new builds. The newest
    * BUNDLES_KEPT_NEWEST always stay. Nothing is deleted when a LiveWorker
-   * didn't answer, or when another put made the room meanwhile.
+   * or Mint didn't answer, or when another put made the room meanwhile.
    */
   async #makeRoom(did: string): Promise<void> {
     const sql = this.ctx.storage.sql;
@@ -817,6 +951,8 @@ export class AppStore extends DurableObject<Env> {
       }
       // The App Store's feed lists these.
       for (const u of this.published()) inUse.add(u.hash);
+      // Mint's production feed and catalog link this one (a Mint app is frontend-only: no LiveWorker runs it).
+      for (const h of await mintBundlesInUse(this.ctx.exports, this.env, did)) inUse.add(h);
     } catch (e) {
       log("bundle-prune-error", { app: did, message: e instanceof Error ? e.message : String(e) });
       return;
@@ -827,13 +963,13 @@ export class AppStore extends DurableObject<Env> {
       .toArray()
       .map((r) => {
         const record = JSON.parse(r.record as string) as Deployed;
-        return { hash: r.hash as string, release: releaseOf(record), minimumBuild: record.minimumBuild };
+        return { hash: r.hash as string, release: releaseOf(record), minimumBuild: record.minimumBuild, identity: record.identity };
       })
       .sort((a, b) => compareReleases(a.release, b.release));
     const old = bundles.slice(0, Math.max(0, bundles.length - BUNDLES_KEPT_NEWEST)).filter((b) => !inUse.has(b.hash));
     const go = old.slice(0, Math.max(0, bundles.length - BUNDLES_AFTER_PRUNE));
     for (const b of go) {
-      this.#raiseServerFloor(b.minimumBuild);
+      this.#raiseServerFloor(b);
       await this.env.BUNDLES.delete(bundleObject(did, b.hash));
       sql.exec(`DELETE FROM chunks WHERE hash = ?`, b.hash);
       sql.exec(`DELETE FROM bundles WHERE hash = ?`, b.hash);

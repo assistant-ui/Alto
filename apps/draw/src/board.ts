@@ -26,6 +26,8 @@ export type BoardCommands = {
   commit(stroke: Stroke): void;
   /** Removes the caller's last stroke. */
   undo(): void;
+  /** The owner's only: strokes of the board kept for this file before it moved to a host (move.ts). */
+  takeIn(strokes: Stroke[]): void;
   clear(): void;
 };
 

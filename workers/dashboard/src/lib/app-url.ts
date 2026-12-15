@@ -52,3 +52,55 @@ export function appPathIn(pathname: string, search: string, hash: string): strin
   if (!at.page && !rest && !hash) return undefined;
   return cleanAppPath(`${at.page ?? "/"}${rest}${hash}`);
 }
+
+/**
+ * What a step of the shell's history records of the app's page it shows (its state's `appPage`, AppView showInUrl): the file, the
+ * app's path and its own history state. The shell owns an app's history (inject.ts appos:own-history), so Back and
+ * Forward reach the page from this even after the app's frame is gone (a hibernated tab) and opens again.
+ */
+export type PageStep = { id: string; path: string; state: unknown };
+
+/** The page a history step's state (react-router's location.state) records for file `id`, its path cleaned. */
+export function pageStep(state: unknown, id: string): PageStep | undefined {
+  const page = (state as { appPage?: Partial<PageStep> } | null)?.appPage;
+  if (!page || page.id !== id) return undefined;
+  const path = cleanAppPath(page.path);
+  return path === undefined ? undefined : { id, path, state: page.state ?? null };
+}
+
+/**
+ * The app's page a step of the shell's history names for file `id`: the one it records, else the one in its URL
+ * (appPathIn; a link, an older step). Only the recorded one tells the app's root from "whatever page it shows".
+ */
+export function pageAt(id: string, url: { pathname: string; search: string; hash: string; state: unknown }): Omit<PageStep, "id"> | undefined {
+  const step = pageStep(url.state, id);
+  if (step) return { path: step.path, state: step.state };
+  const path = appPathIn(url.pathname, url.search, url.hash);
+  return path === undefined ? undefined : { path, state: null };
+}
+
+/**
+ * Where a step of the shell's history moves the app that is on `now`: the step's page and state; null when the app is
+ * there already; undefined when the step names no page (pageAt). A step the shell recorded counts its state too, so
+ * Back over a step that changed only the app's state (a modal, router state) or dropped a hash still moves the app.
+ */
+export function moveFor(
+  id: string,
+  url: { pathname: string; search: string; hash: string; state: unknown },
+  now: { path: string; state: unknown },
+): Omit<PageStep, "id"> | null | undefined {
+  const wanted = pageAt(id, url);
+  if (wanted === undefined) return undefined;
+  if (wanted.path !== now.path) return wanted;
+  return !pageStep(url.state, id) || sameState(wanted.state, now.state) ? null : wanted;
+}
+
+/** Two history states alike (both came through structured clone, so JSON tells them apart well enough). */
+function sameState(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
+}

@@ -1,5 +1,5 @@
 // The accounts this shell is signed in to, one list for the shell (Manage
-// accounts, src/pages/Accounts.tsx): the appOS Cloud sign-in (src/lib/cloud.ts)
+// accounts, src/components/Accounts.tsx): the appOS Cloud sign-in (src/lib/cloud.ts)
 // and one account per other host (src/lib/live-workers/saved-hosts.ts). Apps
 // never see it: each file names its host, and the shell sends its requests
 // with that host's credential.

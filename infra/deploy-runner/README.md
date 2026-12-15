@@ -3,7 +3,7 @@
 Deploys appOS's main on every push from one warm machine, in seconds, without a runner to start, a cold install or a
 cold build. Each deploy is a check run named "Deploy" on its commit (push to live, its phases), posted as the
 assistant-ui-harvest GitHub App. There's no workflow behind it: `watch.mjs`, every 2 minutes beside the container, says
-in `runner.log` (so in nomOS's errors) when the runner is down or main isn't live 5 minutes after its push. To deploy
+in `logs/watch.log` (so in nomOS's errors) when the runner is down or main isn't live 5 minutes after its push. To deploy
 from elsewhere while the Mac is down: `node scripts/deploy.mjs build|sign|deploy <dir>` with the secrets below.
 
 - `runner.mjs`: the runner: events, the warm checkout, the install (only when the lockfile, a package.json or pnpm
@@ -12,7 +12,7 @@ from elsewhere while the Mac is down: `node scripts/deploy.mjs build|sign|deploy
 - Two users, so build code can't reach a secret: `builder` (uid 1001) installs and builds, with no secret, in a tree,
   pnpm store and home of its own; `node` signs and deploys from its own checkout of the same commit, with its own
   install, and only the build's output (the dashboard's and sandbox's `dist`, the packed CLI) copied in by root, plain
-  files only. Neither can read or write the other's, and every process of builder's is ended before the copy, so
+  files only (`ARTIFACTS` in `runner.mjs`). Neither can read or write the other's, and every process of builder's is ended before the copy, so
   nothing the build starts outlives it: the build can't change what runs with a secret, nor read it.
 - The pre-push path, for a push from this Mac: appOS's pre-push hook (`scripts/pre-push.sh`, shared by every
   worktree of the clone) POSTs the commit to `/prepush` as the push starts. Nothing of it is fetched until GitHub's main is
@@ -35,7 +35,7 @@ from elsewhere while the Mac is down: `node scripts/deploy.mjs build|sign|deploy
 | ----------------------- | ------------------------------------ | -------------------------------------------------- |
 | `deploy_key`            | `APPOS_DEPLOY_RUNNER_DEPLOY_KEY`     | read-only SSH deploy key of assistant-ui/appOS     |
 | `webhook_secret`        | `APPOS_DEPLOY_RUNNER_WEBHOOK_SECRET` | the push webhook's secret                          |
-| `cloudflare_api_token`  | `APPOS_DEPLOY_CLOUDFLARE_TOKEN`      | deploys appos, appos-cloud and appos-sandbox       |
+| `cloudflare_api_token`  | `APPOS_DEPLOY_CLOUDFLARE_TOKEN`      | deploys appOS's Workers                            |
 | `appos_cli_release_key` | `APPOS_CLI_RELEASE_KEY`              | signs the CLI's release                            |
 | `github_app_id`         | `HARVEST_APP_ID`                     | the assistant-ui-harvest GitHub App's id           |
 | `github_app_key`        | `HARVEST_APP_PRIVATE_KEY`            | its private key: posts each deploy's check run     |
@@ -48,7 +48,8 @@ pre-push path needs the pushing clone's `.git` mounted at `/host/appos.git`; wit
 - State, the running deploy and the last runs: `curl -s localhost:47870`
 - Deploy main now (a commit that failed is tried again only this way or by its push): `curl -X POST -H 'x-appos-prepush: 1' localhost:47870/kick`
 - Logs are written in the `appos-deploy-runner-logs` volume (builder can't write them) and copied each second to
-  `~/.appos-deploy-runner/logs` by the `appos-deploy-logs` container (`mirror-logs.mjs`).
-- Each run: `~/.appos-deploy-runner/logs/runs.jsonl` (phase times, push to live), `runner.log` (a line each; a failure
+  `~/.appos-deploy-runner/logs/runner` by the `appos-deploy-logs` container (`mirror-logs.mjs`). The watchdog's are
+  `~/.appos-deploy-runner/logs/watch.log`.
+- Each run: `~/.appos-deploy-runner/logs/runner/runs.jsonl` (phase times, push to live), `runner.log` (a line each; a failure
   says `deploy failed`), `runs/<sha>.log` (all its output).
 - Restart: `docker restart appos-deploy-runner`. After changing the runner or a secret: `sh infra/deploy-runner/install.sh`.

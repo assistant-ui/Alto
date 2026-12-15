@@ -1,0 +1,4 @@
+node_modules/
+dist/
+# The app's bundle, which `npm run build:app` builds in ../app and copies here.
+public/apps/

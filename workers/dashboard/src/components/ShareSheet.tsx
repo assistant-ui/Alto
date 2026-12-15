@@ -7,7 +7,7 @@
 // the owner sees and revokes all of them, anyone else their own. The cloud
 // enforces all of it (workers/cloud/acl.ts, workers/cloud/agents.ts); this only shows it. Menus are the sheet's own, inside the
 // dialog, so they sit above it and the keyboard reaches them.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { getApp } from "../lib/apps";
 import { backendApp, shareCall, type BackendApp } from "../lib/backend";
 import { personByHandle, shareLink } from "../lib/cloud";
@@ -17,7 +17,9 @@ import { parseLiveWorkerId, type GrantRole, type Role } from "../lib/live-worker
 import { accessChange, initials, linkAccess, linkToCopy, type LinkAccess, type ShareLinkRow } from "../lib/share-access";
 import { AGENT_VIA, type AgentVia } from "../lib/agent-scopes";
 import { Avatar } from "./Avatar";
-import { useSheet } from "./HomeSheets";
+import { Dialog } from "./Dialog";
+import { Icon } from "./Icon";
+import { Menu, MenuItem, MenuSeparator } from "./Menu";
 
 interface Person {
   id: string;
@@ -68,7 +70,6 @@ function accessHint(access: LinkAccess, link: ShareLinkRow | undefined): string 
 }
 
 export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId: string; liveWorker: string; title?: string; onClose: () => void }) {
-  const sheet = useSheet(onClose);
   const [state, setState] = useState<State | null>(null);
   const [title, setTitle] = useState(given ?? "");
   const [error, setError] = useState("");
@@ -230,15 +231,15 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
   }
 
   return (
-    <dialog
-      {...sheet}
-      className={`app-info sharing-sheet${state?.isOwner ? " owner" : ""}`}
-      aria-labelledby="sharing-title"
+    <Dialog
+      dismissOnBackdrop
+      onClose={onClose}
+      className={`sharing-sheet${state?.isOwner ? " owner" : ""}`}
+      heading={title ? `Share ${title}` : "Share"}
       onCancel={(e) => {
         if (menu) (e.preventDefault(), setMenu(null));
       }}
     >
-      <h2 id="sharing-title">{title ? `Share ${title}` : "Share"}</h2>
       {!state && !error && <p className="sharing-quiet">Loading…</p>}
       {state?.isOwner && (
         <div className="sharing-invite-block">
@@ -376,7 +377,7 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
           <h3 id="sharing-link-title">Link access</h3>
           <div className="sharing-link">
             <span className="sharing-link-icon" aria-hidden>
-              {access === "none" ? <Glyph kind="lock" /> : <Glyph kind="globe" />}
+              <Icon name={access === "none" ? "square-lock-02" : "globe-02"} />
             </span>
             <span className="sharing-who">
               <MenuButton
@@ -404,7 +405,7 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
           {manual && <input className="sharing-manual" readOnly value={manual} aria-label="Link" autoFocus onFocus={(e) => e.currentTarget.select()} />}
         </section>
       )}
-      <form method="dialog" className="sharing-foot">
+      <form method="dialog" className="dialog-actions sharing-foot">
         <p className="sharing-status" role="status">
           {error ? "" : note}
         </p>
@@ -415,7 +416,7 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
         )}
         <button>Done</button>
       </form>
-    </dialog>
+    </Dialog>
   );
 }
 
@@ -429,7 +430,7 @@ interface Choice<T extends string> {
   separator?: boolean;
 }
 
-/** A button that opens a menu of choices, rendered inside the sheet next to it. Arrow keys move, Escape closes. */
+/** A button that opens a menu of choices (the shell's Menu), inside the sheet next to it. */
 function MenuButton<T extends string>({
   id,
   open,
@@ -476,149 +477,27 @@ function MenuButton<T extends string>({
         }}
       >
         <span className="sharing-pick-label">{children}</span>
-        <Glyph kind="chevron" />
+        <Icon name="arrow-down-01" size={14} />
       </button>
       {isOpen && (
-        <MenuPopup
-          name={name}
-          trigger={trigger}
-          align={align}
-          value={value}
-          choices={choices}
-          onClose={(refocus) => {
-            setOpen(null);
-            if (refocus) trigger.current?.focus();
-          }}
-          onPick={onPick}
-        />
+        <Menu label={name} anchor={trigger.current} align={align} onClose={() => setOpen(null)}>
+          {choices.map((c) => (
+            <Fragment key={c.value}>
+              {c.separator && <MenuSeparator />}
+              <MenuItem
+                danger={c.danger}
+                checked={c.check ? c.value === value : undefined}
+                onClick={() => {
+                  if (!c.check || c.value !== value) onPick(c.value);
+                }}
+              >
+                {c.label}
+              </MenuItem>
+            </Fragment>
+          ))}
+        </Menu>
       )}
     </>
   );
 }
 
-function MenuPopup<T extends string>({
-  name,
-  trigger,
-  align,
-  value,
-  choices,
-  onClose,
-  onPick,
-}: {
-  name: string;
-  trigger: RefObject<HTMLButtonElement | null>;
-  align: "start" | "end";
-  value: string;
-  choices: Choice<T>[];
-  onClose: (refocus: boolean) => void;
-  onPick: (value: T) => void;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  const items = () => [...(ref.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-
-  // Under its button (above when there's no room), kept on screen, before it shows; the current choice takes focus.
-  useLayoutEffect(() => {
-    const el = ref.current!;
-    const t = trigger.current!.getBoundingClientRect();
-    const m = el.getBoundingClientRect();
-    const below = t.bottom + 4;
-    el.style.left = `${Math.max(8, Math.min(align === "end" ? t.right - m.width : t.left, innerWidth - m.width - 8))}px`;
-    el.style.top = `${below + m.height > innerHeight - 8 && t.top - 4 - m.height >= 8 ? t.top - 4 - m.height : below}px`;
-    el.dataset.placed = "";
-    (el.querySelector<HTMLButtonElement>('[aria-checked="true"]') ?? items()[0])?.focus();
-  }, [trigger, align]);
-
-  // A press elsewhere, a scroll or a resize closes it.
-  useEffect(() => {
-    const away = (e: Event) => {
-      const t = e.target as Node;
-      if (!ref.current?.contains(t) && !trigger.current?.contains(t)) closeRef.current(false);
-    };
-    const moved = (e: Event) => {
-      if (!ref.current?.contains(e.target as Node)) closeRef.current(false);
-    };
-    const resized = () => closeRef.current(false);
-    document.addEventListener("pointerdown", away, true);
-    document.addEventListener("scroll", moved, true);
-    window.addEventListener("resize", resized);
-    window.addEventListener("blur", resized);
-    return () => {
-      document.removeEventListener("pointerdown", away, true);
-      document.removeEventListener("scroll", moved, true);
-      window.removeEventListener("resize", resized);
-      window.removeEventListener("blur", resized);
-    };
-  }, [trigger]);
-
-  return (
-    <div
-      ref={ref}
-      className="menu sharing-menu"
-      role="menu"
-      aria-label={name}
-      onKeyDown={(e) => {
-        const list = items();
-        const i = list.indexOf(document.activeElement as HTMLButtonElement);
-        const go = (n: number) => (e.preventDefault(), list[(n + list.length) % list.length]?.focus());
-        if (e.key === "ArrowDown") go(i + 1);
-        else if (e.key === "ArrowUp") go(i - 1);
-        else if (e.key === "Home") go(0);
-        else if (e.key === "End") go(list.length - 1);
-        else if (e.key === "Escape" || e.key === "Tab") {
-          e.preventDefault();
-          e.stopPropagation();
-          onClose(true);
-        }
-      }}
-    >
-      {choices.map((c) => (
-        <div key={c.value} role="none">
-          {c.separator && <hr />}
-          <button
-            type="button"
-            role={c.check ? "menuitemradio" : "menuitem"}
-            aria-checked={c.check ? c.value === value : undefined}
-            className={c.danger ? "danger" : undefined}
-            tabIndex={-1}
-            onClick={() => {
-              onClose(true);
-              if (!c.check || c.value !== value) onPick(c.value);
-            }}
-          >
-            <span className="sharing-check" aria-hidden>
-              {c.check && c.value === value && <Glyph kind="check" />}
-            </span>
-            {c.label}
-          </button>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-const GLYPHS = {
-  chevron: <path d="M7 10l5 5 5-5" />,
-  check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
-  lock: (
-    <>
-      <rect x="5" y="11" width="14" height="9" rx="2" />
-      <path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3" />
-    </>
-  ),
-  globe: (
-    <>
-      <circle cx="12" cy="12" r="8.5" />
-      <path d="M3.5 12h17M12 3.5c2.3 2.4 3.4 5.2 3.4 8.5s-1.1 6.1-3.4 8.5c-2.3-2.4-3.4-5.2-3.4-8.5S9.7 5.9 12 3.5z" />
-    </>
-  ),
-};
-
-function Glyph({ kind }: { kind: keyof typeof GLYPHS }) {
-  return (
-    <svg className={`sharing-glyph ${kind}`} viewBox="0 0 24 24" aria-hidden>
-      {GLYPHS[kind]}
-    </svg>
-  );
-}

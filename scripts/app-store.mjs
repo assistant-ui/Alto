@@ -19,7 +19,7 @@ const CLOUD = "https://appos.assistant-ui.workers.dev/api/cloud";
  * The newest build of the app the cloud holds, as { version, build }; undefined for none. Its hash isn't asked for: the
  * cloud names a members-only app's to members alone (workers/dashboard/store.ts), and nobody signs in here.
  */
-async function newestBuild(did) {
+export async function newestBuild(did) {
   const res = await fetch(`${CLOUD}/bundles/${encodeURIComponent(did)}/latest`);
   if (res.status === 404) return undefined;
   if (!res.ok) throw new Error(`The appOS cloud's newest build of ${did} answered ${res.status}.`);

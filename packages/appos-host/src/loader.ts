@@ -20,7 +20,7 @@
 //   boot -> host  appos:ready
 //   host -> boot  appos:prepare { did }   a first visit's early boot page, while the bundle still streams: the DID read starts
 //   host -> boot  appos:remote { url, start }   an app from a URL (`bundle: { remote }`)
-//   host -> boot  appos:load-range { url, did, hash, seed, trust, recheck?, takeover?, path? }   a signed bundle at a URL, read by range
+//   host -> boot  appos:load-range { url, did, hash, seed, trust, recheck?, path? }   a signed bundle at a URL, read by range
 //                 on appos:error with no code (the sandbox couldn't read the URL): appos:open, then the whole bundle, as below
 //   host -> boot  appos:open { hash, bundleHash, trust, recheck?, path? }   the origin may hold it already (that build)
 //   boot -> host  appos:need-bundle
@@ -28,15 +28,12 @@
 //   boot -> host  appos:loaded { identity, trust }   `trust` (a signed app's): what the copy is checked against next,
 //                 kept in this page (TrustStore), never on the app's origin, and sent with every open. `recheck` once
 //                 this page found the app's DID no longer lists its keys (checkKeys): the boot page reads it and refuses
-//   boot -> host  appos:error { code: "keys-changed" }   `onKeysChanged` may answer yes: the same load again with
-//                 `takeover`, which erases this page's copy first
 //   host -> boot  appos:loaded:reply         the boot page waits for it (up to a second), then navigates to the app
 //   app  -> host  appos:painted, appos:hold { hold }, appos:release { hold }   FCP and appos.delayShow() holds before onPainted
 //   app  -> host  appos:location { path }, appos:restart (it opens again where it was)
 //   app  -> host  anything else: onMessage
-import { asTrust, bundleUrlId, canOpenCached, PUBLISHER_REQUIRED, parseDid, type Trust } from "../../../workers/dashboard/src/lib/swbn/identity.ts";
-import { normalizeAppUrl } from "../../../workers/dashboard/src/lib/remote.ts";
-import { browserTrustStore, checkSalt, copyOf, eraseCopy, keepTrust, preconnectSandbox, readTrust, EmbedError, type TrustStore } from "./copies.ts";
+import { asTrust, canOpenCached, PUBLISHER_REQUIRED, parseDid, type Trust } from "../../../workers/dashboard/src/lib/swbn/identity.ts";
+import { browserTrustStore, checkSalt, copyId, copyOf, eraseCopy, keepTrust, preconnectSandbox, readTrust, EmbedError, type TrustStore } from "./copies.ts";
 import { EMBED_CACHE_PREFIX, manifestKept, readEmbedCache, writeEmbedRecord, type EmbedCacheEntry } from "./embed-cache.ts";
 import { innerBundle, isSigned, isWebBundle, parseSignedBundle, verifySignatures } from "../../../workers/dashboard/src/lib/swbn/integrity.ts";
 import { verifyHead, type KeptPart } from "../../../workers/dashboard/src/lib/swbn/range.ts";
@@ -95,7 +92,7 @@ export interface LoadOptions {
   /** The page's route to land on. Default: the app's own start page. */
   path?: string;
   /**
-   * Where this page keeps what the sandbox checks its copy of a signed app against (TrustStore): the keys it pinned,
+   * Where this page keeps what the sandbox checks its copy of a signed app against (TrustStore): the DID's keys as last read,
    * and when the app's DID was last read. Default: localStorage.
    */
   trustStore?: TrustStore;
@@ -126,11 +123,6 @@ export interface LoadOptions {
   /** The app's page is ready to show: painted, with its appos.delayShow() holds released. */
   onPainted?: (app: EmbeddedApp) => void;
   onError?: (error: EmbedError) => void;
-  /**
-   * The app's DID now lists keys that never signed this page's copy. Yes runs the new one and erases this page's copy of
-   * the old one first; no (or none) fails with "keys-changed".
-   */
-  onKeysChanged?: (app: EmbeddedApp) => boolean | Promise<boolean>;
   /** The app's page moved (its appos:location). */
   onLocation?: (path: string) => void;
   /**
@@ -156,6 +148,11 @@ export interface LoadedApp {
   navigate(path: string): void;
   /** Loads the app again, at `path` (default: where it is). */
   reboot(path?: string): void;
+  /**
+   * Loads the app again, where it is, when the frame's allow lost a feature since it loaded (`allow` answers otherwise
+   * now: a permission taken back); a frame keeps what it loaded with until it loads again.
+   */
+  recheckAllow(): void;
   setColorScheme(next: ColorSchemePreference): void;
   /** Erases this page's copy of the app (its data and the sandbox's stored bundle); the frame goes blank first. */
   erase(): Promise<void>;
@@ -202,8 +199,8 @@ export async function loadBundle(src: string | URL | ArrayBuffer | Uint8Array, s
   const hash = await sha256Hex(bytes);
   if (!isSigned(view)) {
     if (!isWebBundle(view)) throw new EmbedError("not-a-bundle", "Not an app bundle (.wbn or .swbn).");
-    const id = url ? bundleUrlId(url) : undefined;
-    if (!url || !id) throw new EmbedError("unsigned", "An unsigned bundle (.wbn) needs an https URL (or http on localhost, *.localhost or 127.0.0.1).");
+    if (!url) throw new EmbedError("unsigned", "An unsigned bundle (.wbn) needs an https URL (or http on localhost, *.localhost or 127.0.0.1).");
+    const id = copyId(url);
     if (new URL(id).origin !== location.origin) {
       throw new EmbedError("unsigned", `An unsigned bundle must come from this site (${location.origin}). Sign it (appos sign) to embed it from ${new URL(id).origin}.`);
     }
@@ -238,8 +235,7 @@ interface RemoteApp {
 }
 
 function remoteApp(src: RemoteSrc): RemoteApp {
-  const base = normalizeAppUrl(new URL(src.remote, location.href).href);
-  if (typeof base !== "string") throw new EmbedError("bad-url", base.error);
+  const base = copyId(src);
   const start = src.start ?? new URL(base).pathname;
   if (!start.startsWith("/")) throw new EmbedError("bad-url", "`start` is a path on the app's server, starting with /.");
   return { remote: true, id: base, start, signed: false, name: new URL(base).host };
@@ -522,8 +518,6 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
   let at: unknown = options.path;
   let landAt: unknown = options.path;
   const landing = () => (typeof landAt === "string" ? { path: landAt } : {});
-  // Set once onKeysChanged said yes: every load from then on replaces the copy's keys, as the visitor chose.
-  let takeover = false;
   let bootingSource = false;
 
   // The boot page (or a direct open) has bootTimeoutMs of this page's time in view to answer, and is loaded again
@@ -546,19 +540,21 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       if (bootOpen && tries < bootTries && bootUrl) {
         tries++;
         unload();
-        frame.openBoot(bootUrl, { allow: allowFor(bundle?.permissions ?? bootPermissions) });
+        frame.openBoot(bootUrl, { allow: (loadedAllow = allowFor(bundle?.permissions ?? bootPermissions)) });
         return armSilent(origin);
       }
       fail(new EmbedError("no-sandbox", `The sandbox at ${origin} did not answer${tries > 1 ? ` (${tries} tries)` : ""}. Check that it is reachable and lets ${location.origin} frame it.`));
     }, timeoutMs);
   };
+  /** The allow the frame's last load took: a browser reads it at navigation, so it holds until the next load. */
+  let loadedAllow = "";
   const openBoot = (url: string, permissions?: FramePermission[]) => {
     bootOpen = true;
-    frame.openBoot(url, { allow: allowFor(permissions) });
+    frame.openBoot(url, { allow: (loadedAllow = allowFor(permissions)) });
   };
   const openDirect = (url: string, permissions?: FramePermission[]) => {
     bootOpen = false;
-    frame.openDirect(url, { allow: allowFor(permissions) });
+    frame.openDirect(url, { allow: (loadedAllow = allowFor(permissions)) });
   };
 
   const setApp = (next: EmbeddedApp, permissions?: FramePermission[]) => {
@@ -603,7 +599,7 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
   const sendBundleNow = () => {
     if (!bundle || !("bytes" in bundle)) return;
     const bytes = bundle.bytes.slice(0);
-    if (bundle.signed) frame.post({ type: "appos:load", bundle: bytes, trust, ...(takeover && { takeover }), ...landing() }, [bytes]);
+    if (bundle.signed) frame.post({ type: "appos:load", bundle: bytes, trust, ...landing() }, [bytes]);
     else frame.post({ type: "appos:load-url", bundle: bytes, url: bundle.id, ...landing() }, [bytes]);
   };
 
@@ -615,15 +611,14 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       return;
     }
     if ("bytes" in bundle) {
-      if (takeover) sendBundleNow();
       // `bundleHash` pins the build: `hash` is only the label the copy keeps it under, which the app's code can write.
-      else frame.post({ type: "appos:open", hash: bundle.hash, bundleHash: bundle.build, ...trusted(), ...rechecked(), ...landing() });
+      frame.post({ type: "appos:open", hash: bundle.hash, bundleHash: bundle.build, ...trusted(), ...rechecked(), ...landing() });
       return;
     }
     // As appOS opens an app its host serves (workers/dashboard/src/lib/sandbox.ts): pinned to the build this page read, from the bytes it read.
     const seed = bundle.seed.map((p) => ({ start: p.start, bytes: p.bytes.slice().buffer as ArrayBuffer }));
     frame.post(
-      { type: "appos:load-range", url: bundle.url, did: bundle.id, hash: bundle.build, seed, trust, ...rechecked(), ...(takeover && { takeover }), ...landing() },
+      { type: "appos:load-range", url: bundle.url, did: bundle.id, hash: bundle.build, seed, trust, ...rechecked(), ...landing() },
       seed.map((p) => p.bytes),
     );
   };
@@ -651,7 +646,7 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
         // The release it runs is this page's own read of the bundle it sent (stageApp's not-newer check reads it).
         const keepAt = trustOrigin;
         const release = "release" in bundle ? bundle.release : undefined;
-        void confirmTrust(bundle.id, trust, answered, takeover).then((confirmed) => {
+        void confirmTrust(bundle.id, trust, answered).then((confirmed) => {
           const next = confirmed && release ? { ...confirmed, highest: release } : confirmed;
           if (!next || next === trust || destroyed) return;
           trust = next;
@@ -692,19 +687,6 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
           .catch((e) => {
             if (!abort.signal.aborted) fail(e);
           });
-        return;
-      }
-      if (d.code === "keys-changed" && !takeover && options.onKeysChanged && bundle && !("remote" in bundle) && app) {
-        const current = app;
-        void Promise.resolve(options.onKeysChanged(current)).then(
-          (yes) => {
-            if (destroyed) return;
-            if (yes !== true) return fail(new EmbedError("keys-changed", String(d.message ?? "The app's keys changed.")));
-            takeover = true;
-            openInBoot();
-          },
-          (e: unknown) => fail(e),
-        );
         return;
       }
       fail(new EmbedError(typeof d.code === "string" ? d.code : "sandbox", String(d.message ?? "The sandbox refused the app.")));
@@ -819,8 +801,8 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       if (stale()) return;
       if (!matchesDid(candidate.id)) throw new EmbedError("wrong-app", `This bundle is ${candidate.id}, not ${wantDid}.`);
       if (pinned?.hash && "build" in candidate && candidate.build !== pinned.hash) throw new EmbedError("wrong-build", `This bundle is another build than ${pinned.hash.slice(0, 12)}….`);
-      // An app from a URL takes no salt: it runs on labelIn(its URL, this page), which its boot page checks.
-      const salt = "remote" in candidate ? undefined : checkedSalt;
+      // Only a signed app takes the salt (identity.ts takesSalt, which copyOf applies).
+      const salt = checkedSalt;
       const { origin, boot } = await copyOf(candidate.id, options.sandbox, salt);
       if (stale()) return;
       bundle = candidate;
@@ -834,8 +816,9 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
         early !== undefined &&
         early.origin === origin &&
         early.did === bundle.id &&
-        // The same allow, not the same declared list: a load that gains no feature reuses the early boot page.
-        allowFor(early.permissions) === allowFor(bundle.permissions);
+        // The same allow, not the same declared list: a load that gains no feature reuses the early boot page. The allow
+        // that page loaded with, not one worked out now: a permission taken back since must not stay in it.
+        loadedAllow === allowFor(bundle.permissions);
       if (reusedEarly) {
         if (early.ready) {
           clearTimeout(silent);
@@ -911,6 +894,13 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       frame.post({ type: "appos:navigate", path });
     },
     reboot,
+    recheckAllow() {
+      // Before the app checked out, its boot compares the early page's allow with the app's when it opens it.
+      if (destroyed || !loadedAllow || (!bundle && !directTarget)) return;
+      const features = (allow: string) => allow.split(";").map((f) => f.trim()).filter(Boolean);
+      const now = new Set(features(allowFor(bundle?.permissions ?? bootPermissions)));
+      if (features(loadedAllow).some((f) => !now.has(f))) reboot();
+    },
     setColorScheme: (next) => frame.setColorScheme(next),
     async erase() {
       if (!copy) throw new EmbedError("not-ready", "The app hasn't checked out yet: there is no copy to erase.");
@@ -920,6 +910,7 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       resetReveal();
       unload();
       frame.clear(null);
+      loadedAllow = "";
       await eraseCopy(copy.id, options.sandbox, copy.salt);
     },
     destroy() {

@@ -7,7 +7,7 @@
 // What needs the whole bundle (a host that runs the app's LiveWorkers and lacks this build) gets it once, fetched from
 // the same URL and checked like an install (appBytes). A bundle signed without a file list is refused: it is signed
 // again (appos resign).
-import { appWithBundleId, fetchBundle, installBundle, listApps, manifestFields, sandboxTrust, notifyAppsChanged, updateApp, type AppSource, type AppSummary, type InstalledApp } from "./apps";
+import { addApp, appWithBundleId, fetchBundle, installBundle, listApps, manifestFields, sandboxTrust, notifyAppsChanged, updateApp, type AppSource, type AppSummary, type InstalledApp } from "./apps";
 import { bundleHash, verifyRangeHead } from "./swbn/verify";
 import { sha512Hex } from "./swbn/digest";
 import { req, store } from "./db";
@@ -22,6 +22,7 @@ import { compareReleases, releaseLabel } from "./swbn/release";
 import { HttpRangeSource, KeptSource, RangeBundle, rangeHash, readHead, type KeptPart } from "./swbn/range";
 import { supplyReact } from "./react-runtime";
 import { readBundleAt, readIcon, type BundleAt } from "./read-hosted";
+import { didSource, hostedOverPin, keepPin } from "./app-source";
 
 /**
  * Whether an app's sandbox can read a bundle at `url` itself: https on a public host (or a dev server's), and not in
@@ -90,7 +91,7 @@ type HostedRead = BundleAt & { startup?: Promise<BundleAt> };
  * Reads the signed bundle at `url` without keeping it whole (readBundleAt: one streamed GET when cold, by range for
  * the gaps), then checks the head as its sandbox checks
  * it (verifyRangeHead): every signature, appos.did, and a signer among the keys its DID lists. The sandbox checks it
- * all again (keys it pinned, rollback) before anything runs. A bundle signed without the file list is refused
+ * all again (the DID's keys, rollback) before anything runs. A bundle signed without the file list is refused
  * (readHead's "no-list").
  */
 export async function readHosted(
@@ -118,7 +119,7 @@ export async function readHosted(
     startup.then(resolve, reject);
   });
   if (!parseDid(read.did)) throw new Error(`"${read.did}" is not a supported DID (did:key, did:web or did:plc).`);
-  await verifyRangeHead(read.head, read.manifest, { fetcher, previous: trust?.identity });
+  await verifyRangeHead(read.head, read.manifest, { fetcher });
   if (!defer && !read.startup && !iconOnly) keepSeed(read.hash, read.parts);
   return read;
 }
@@ -245,7 +246,7 @@ export async function takeSeed(hash: string | undefined): Promise<{ start: numbe
 export async function saveHosted(
   read: HostedRead,
   source: AppSource,
-  { followsUrl = false, updating }: { followsUrl?: boolean; updating?: InstalledApp } = {},
+  { followsUrl: asked = false, updating }: { followsUrl?: boolean; updating?: InstalledApp } = {},
 ): Promise<InstalledApp> {
   const existing = updating ?? (await appWithBundleId(read.did));
   const key = await labelForId(read.did);
@@ -265,6 +266,8 @@ export async function saveHosted(
   )) {
     throw new Error("The app or its update settings changed during the update.");
   }
+  // A pinned app takes only its key's builds, an Open by URL too, and never follows a URL (src/lib/app-source.ts).
+  const followsUrl = hostedOverPin(prev, read.head.signed, asked);
   const m = read.manifest;
   const got = { version: m.version ?? "0", build: m.build };
   if (prev && compareReleases(got, { version: prev.version ?? "0", build: prev.build }) < 0) {
@@ -286,7 +289,8 @@ export async function saveHosted(
     bundleId: read.did,
     name: read.name ?? new URL(read.url).pathname.split("/").pop()!.replace(/\.swbn$/i, ""),
     icon: read.icon,
-    source,
+    // its DID, not this URL: the DID gives its builds (src/lib/app-source.ts). bundleUrl is where this build is.
+    source: keepPin(prev?.source, didSource(source, read.did, read.manifest.update)),
     bundleUrl: read.url,
     bundleHash: read.hash,
     // What the sandbox calls this build once it checked it (boot.ts loadRange): so a launch can go straight to it.
@@ -298,8 +302,13 @@ export async function saveHosted(
     ...(followsUrl && { updateUrl: undefined, channels: undefined }),
     ...(prev?.bundleHash !== read.hash && { sandbox: undefined, problem: undefined }),
   };
-  if (!prev) Object.assign(app, await (await import("./origins")).newPlacement(app));
-  await req((target ?? await store("readwrite")).put(app));
+  if (!prev) {
+    Object.assign(app, await (await import("./origins")).newPlacement(app));
+    // Another install of this DID got here first (a second open, another tab): this build moves that app instead.
+    const same = await addApp(app);
+    return same ? saveHosted(read, source, { followsUrl: asked }) : app;
+  }
+  await req(target!.put(app));
   notifyAppsChanged();
   return app;
 }

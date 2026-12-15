@@ -11,8 +11,8 @@
 // grew from what is held (the same last 4 KB at the held length) sends only the bytes past it; one that changed
 // otherwise is sent again whole. A file that isn't a log (a SQLite store, rewritten in place) is sent again whole
 // whenever its bytes aren't the ones this machine last sent (~/.cache/tracelake/sent.json). The bytes go as zstd frames of up to 8 MB, each one
-// request under appOS's 1 MB cap, cut at line ends where the file is a log, and only up to its last complete line,
-// so a line the agent is still writing waits for the next run. The file refuses a frame at any offset but the end of
+// request under appOS's 1 MB cap, cut at line ends where the file is a log (a line is cut only when it alone doesn't
+// fit in a frame), and only up to its last complete line, so a line the agent is still writing waits for the next run. The file refuses a frame at any offset but the end of
 // what it holds, so a run that stopped partway resumes where it stopped, and running it again sends nothing new: it
 // is safe to run on a schedule. It parses nothing: converting is the app's (packages/atif), so a converter fix needs
 // no reimport. Antigravity's files are skipped while the conversation is active (changed in the last 2 minutes).
@@ -224,19 +224,30 @@ function startOf(file: LocalFile, limit: number, held: { size: number; tail: str
   return tailHash(read(file.abs, from, held.size - from)) === held.tail ? held.size : 0;
 }
 
-/** The next frame of [start, limit): raw bytes cut at a line end where the file is a log, compressed under FRAME_MAX. */
+/**
+ * The next frame of [start, limit): raw bytes compressed under FRAME_MAX, and for a log, whole lines. The file
+ * summarizes only the lines a frame holds whole, so a log's line is cut only when it alone doesn't fit in a frame
+ * (over FRAME_RAW, or over FRAME_MAX compressed: tool results and pasted images, which give the summary nothing).
+ */
 function nextFrame(file: LocalFile, start: number, limit: number): { raw: number; frame: Buffer; bytes: Uint8Array } {
   let want = Math.min(FRAME_RAW, limit - start);
+  let lines = file.log;
   for (;;) {
     const raw = read(file.abs, start, want);
     let cut = raw.length;
-    if (file.log && start + raw.length < limit) {
+    if (lines && start + raw.length < limit) {
       const nl = raw.lastIndexOf(10);
       if (nl !== -1) cut = nl + 1;
     }
     const frame = zstdCompressSync(raw.subarray(0, cut), { params: { [constants.ZSTD_c_compressionLevel]: LEVEL, [constants.ZSTD_c_contentSizeFlag]: 1 } });
     if (frame.length <= FRAME_MAX || cut <= 4096) return { raw: cut, frame, bytes: raw.subarray(0, cut) };
-    want = Math.max(4096, Math.floor(cut / 2));
+    // Fewer lines, never fewer than the first; when that one line is too big alone, it goes in pieces.
+    const first = lines ? raw.indexOf(10) + 1 : 0;
+    if (first > 0 && first < cut) want = Math.max(first, Math.floor(cut / 2));
+    else {
+      lines = false;
+      want = Math.max(4096, Math.floor(cut / 2));
+    }
   }
 }
 

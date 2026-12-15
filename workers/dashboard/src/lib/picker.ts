@@ -1,4 +1,4 @@
-// The shell's Open and New dialogs (appos-examples/gallery/docs/01-spec/01-app-files.md, "Open and New"): an app asks with
+// The shell's Open and New dialogs (apps/examples/gallery/docs/01-spec/01-app-files.md, "Open and New"): an app asks with
 // appos.files.open() or appos.files.create() (and appos.newLiveFile()); the shell shows its own dialog, so a
 // sandboxed app never sees the file tree. Open browses a host's folders and this app's files there (of `kind`,
 // one of the app's LiveWorker classes, when given); New picks a host, a folder (or makes one) and a name. Both
@@ -111,7 +111,7 @@ export async function pickTitles(app: InstalledApp, ids: string[], got: (id: str
 }
 
 /**
- * Whether a file New makes of `cls` on `host` is the app's home file there (appos-examples/gallery/docs/01-spec/01-app-files.md, "Home files"):
+ * Whether a file New makes of `cls` on `host` is the app's home file there (apps/examples/gallery/docs/01-spec/01-app-files.md, "Home files"):
  * for an app with appos.home, a file of its home class (its first) on a host where it has no home file yet, among the
  * app's files on every host (`files`). So a home app's home file can be on the host the user picks in New, and Home
  * and Apps find it there once the default host has none.

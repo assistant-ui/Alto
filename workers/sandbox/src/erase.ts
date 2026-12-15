@@ -7,6 +7,14 @@ import { CLEAR_PATH } from "./config";
 /** How long a database another page holds open may take to go. */
 const DELETE_WAIT_MS = 5000;
 
+/** How long unregistering the service worker, or the Clear-Site-Data request, may take. */
+const STEP_MS = 5000;
+
+/** `p`, or nothing once `ms` have passed. */
+function within(p: Promise<unknown>, ms: number): Promise<unknown> {
+  return Promise.race([p, new Promise((resolve) => setTimeout(resolve, ms))]);
+}
+
 function deleteDatabase(name: string): Promise<void> {
   return new Promise((resolve) => {
     const timer = setTimeout(resolve, DELETE_WAIT_MS);
@@ -26,7 +34,10 @@ export async function eraseOrigin(): Promise<void> {
   } catch {
     // Storage blocked: nothing kept there.
   }
-  for (const registration of (await navigator.serviceWorker?.getRegistrations().catch(() => [])) ?? []) await registration.unregister();
+  // Neither step may hold the erase up: Clear-Site-Data below takes the service worker too, and the check at the end
+  // says what is left.
+  const registrations = (await navigator.serviceWorker?.getRegistrations().catch(() => [])) ?? [];
+  await within(Promise.all(registrations.map((r) => r.unregister().catch(() => false))), STEP_MS);
   const deleting = ((await indexedDB.databases?.()) ?? []).flatMap((db) => (db.name ? [deleteDatabase(db.name)] : []));
   for (const name of await caches.keys()) await caches.delete(name);
   try {
@@ -40,7 +51,7 @@ export async function eraseOrigin(): Promise<void> {
     if (name) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
   }
   // Offline, or a browser without Clear-Site-Data: the sweep above is all, and the check below says what it missed.
-  await fetch(CLEAR_PATH, { method: "POST", cache: "no-store", credentials: "same-origin" }).catch(() => undefined);
+  await fetch(CLEAR_PATH, { method: "POST", cache: "no-store", credentials: "same-origin", signal: AbortSignal.timeout(STEP_MS) }).catch(() => undefined);
   await Promise.all(deleting);
   const left = [
     ...((await indexedDB.databases?.()) ?? []).map((db) => db.name ?? "a database"),

@@ -46,9 +46,7 @@ import { gatewayResponse, isApposGatewayCall, refusalResponse, type CallBudget, 
 import { declares, notDeclared, type Api } from "../dashboard/src/lib/swbn/manifest";
 import { AiAccount } from "./ai-account";
 import { aiByRole } from "./roles";
-import { mayHoldRole, type RoleName, type RolesState } from "../dashboard/src/lib/roles";
-import { SERVICE_ROLE, parseServiceUrl } from "../dashboard/src/lib/services";
-import { serviceCall } from "./services";
+import { listedHolders, type RoleName, type RolesState } from "../dashboard/src/lib/roles";
 import { MintStore, mintOrigin, mintPublic } from "./mint";
 import { parseMintPath } from "./mint-core";
 import { ConnectionsAccount } from "./connections-account";
@@ -59,6 +57,8 @@ import { HandleError } from "../dashboard/src/lib/handles";
 import { importUrlKey } from "./signed-url";
 import { generatePlatformKey, importSigningKey, importVerifyingKey, type SigningKey, type VerifyingKey } from "./token";
 import { fail } from "./answers";
+import { unnamedStorageNotice } from "./storage-warning";
+import { MAX_DEVICES, decidePush, pushGone, pushPayload, sendPush, vapidKey, type PushDevice, type PushPolicy } from "./push";
 
 export interface Env {
   LOADER: WorkerLoader;
@@ -102,6 +102,11 @@ export interface Env {
   OAUTH_RETENTION?: string;
   /** Mint: the Mint app's DID, the one app whose LiveWorkers may call env.appos.host.call("mint", …). */
   MINT_APP?: string;
+  /**
+   * Secret: appOS's VAPID key, a P-256 private key as a JWK, which signs every web push (workers/cloud/push.ts).
+   * `node scripts/vapid-key.mjs` makes one. Unset: notices stay in the Inbox and nothing is pushed.
+   */
+  APPOS_VAPID_KEY?: string;
 }
 
 /** The little of R2 the blob store and the bundles sent in parts use. */
@@ -143,7 +148,7 @@ export const LIMITS = {
   requestBytes: 1024 * 1024,
   /** LiveWorkers one user may own per app. */
   liveWorkersPerUser: 50,
-  /** Bundles the cloud keeps per app; a new one past it prunes builds no LiveWorker runs (AppStore.#makeRoom). */
+  /** Bundles the cloud keeps per app; a new one past it prunes builds no LiveWorker runs, no App Store feed lists and Mint's production isn't (AppStore.#makeRoom). */
   bundlesPerApp: 50,
   /** Apps ShellEntry GET /actors lists one user's LiveWorkers of (the most recent). */
   appsPerUser: 200,
@@ -334,6 +339,13 @@ export interface Notice {
   title: string;
   body?: string;
   at: number;
+  /** One notice per key: a newer one takes its place (a file's storage notice, storage-warning.ts; an app's notify(), push.ts appNoticeKey). */
+  key?: string;
+  /**
+   * Where a tap opens it, in the shell: a file's address (/<handle>/<folders>/<name>) for a storage notice, the file
+   * as /a/<app>/<id> for an app's notify().
+   */
+  path?: string;
 }
 
 /**
@@ -386,12 +398,71 @@ export class Inbox extends DurableObject<Env> {
     const now = Date.now();
     return (this.ctx.storage.kv.get<Invite[]>("invites") ?? []).filter((x) => x.expiresAt > now);
   }
-  add(n: Notice) {
-    const list = [n, ...(this.ctx.storage.kv.get<Notice[]>("list") ?? [])].slice(0, 100);
-    this.ctx.storage.kv.put("list", list);
+  /**
+   * Keeps a notice, in place of one with its key. `push` (an app's notify()): also sends it to the person's devices,
+   * if they allowed the app notifications, under the name they allowed it as. The Inbox keeps it either way.
+   */
+  add(n: Notice, push = false) {
+    const rest = (this.ctx.storage.kv.get<Notice[]>("list") ?? []).filter((x) => n.key === undefined || x.key !== n.key);
+    this.ctx.storage.kv.put("list", [n, ...rest].slice(0, 100));
+    const policy = push ? this.pushApps()[n.app] : undefined;
+    if (policy?.allowed && policy.name) this.ctx.waitUntil(this.#push(n, policy.name));
+  }
+  /** Takes out the notice with this key, once what it told of is over. */
+  remove(key: string) {
+    const all = this.ctx.storage.kv.get<Notice[]>("list") ?? [];
+    const rest = all.filter((x) => x.key !== key);
+    if (rest.length !== all.length) this.ctx.storage.kv.put("list", rest);
   }
   list(): Notice[] {
-    return this.ctx.storage.kv.get<Notice[]>("list") ?? [];
+    return (this.ctx.storage.kv.get<Notice[]>("list") ?? []).filter((n) => !unnamedStorageNotice(n));
+  }
+
+  // Web push (workers/cloud/push.ts): each app's notifications grant, and the devices the person turned notifications on for.
+  pushApps(): Record<string, PushPolicy> {
+    return this.ctx.storage.kv.get<Record<string, PushPolicy>>("push-apps") ?? {};
+  }
+  /** Sets (or with null, forgets) each app's grant as the person decided it at `at`, over an earlier decision only (decidePush). */
+  setPushApps(patch: Record<string, PushPolicy | null>, at: number): Record<string, PushPolicy | null> {
+    const held = { apps: this.pushApps(), decided: this.ctx.storage.kv.get<Record<string, number>>("push-decided") ?? {} };
+    const { next, stands } = decidePush(held, patch, at);
+    this.ctx.storage.kv.put("push-apps", next.apps);
+    this.ctx.storage.kv.put("push-decided", next.decided);
+    return stands;
+  }
+  #devices(): PushDevice[] {
+    return this.ctx.storage.kv.get<PushDevice[]>("push-devices") ?? [];
+  }
+  /** A device turned on, in place of its subscription before; past MAX_DEVICES the oldest goes. */
+  addDevice(d: PushDevice) {
+    this.ctx.storage.kv.put("push-devices", [d, ...this.#devices().filter((x) => x.endpoint !== d.endpoint)].slice(0, MAX_DEVICES));
+  }
+  /** A device turned off or signed out of, or one its push service says is gone. */
+  removeDevices(endpoints: string[]) {
+    const all = this.#devices();
+    const rest = all.filter((x) => !endpoints.includes(x.endpoint));
+    if (rest.length !== all.length) this.ctx.storage.kv.put("push-devices", rest);
+  }
+  async #push(n: Notice, name: string) {
+    const devices = this.#devices();
+    if (!devices.length) return;
+    let key;
+    try {
+      key = await vapidKey(this.env.APPOS_VAPID_KEY);
+    } catch {
+      log("push-error", { app: n.app, code: "bad-vapid-key" });
+      return;
+    }
+    if (!key) return;
+    const payload = pushPayload(n, name);
+    const contact = shellOrigins(this.env)[0]!;
+    const sent = await Promise.allSettled(devices.map((d) => sendPush(d, payload, key, contact)));
+    const statuses = sent.map((r) => (r.status === "fulfilled" ? r.value.status : 0));
+    const now = Date.now();
+    const gone = devices.filter((d, i) => pushGone(statuses[i]!, d, now)).map((d) => d.endpoint);
+    if (gone.length) this.removeDevices(gone);
+    const failed = statuses.filter((s) => s < 200 || (s >= 300 && s !== 404 && s !== 410));
+    log("push", { app: n.app, devices: devices.length, sent: statuses.filter((s) => s >= 200 && s < 300).length, gone: gone.length, ...(failed.length ? { failed } : {}) });
   }
   /** The apps the user has LiveWorkers of here (ShellEntry GET /actors reads them): noted when they list or make one. */
   noteApp(did: string) {
@@ -570,10 +641,12 @@ export class Workspace extends DurableObject<Env> {
     this.ctx.storage.kv.delete(`fileagent:${n.app}\n${n.lw}\n${n.grant}`);
   }
 
-  /** Which app holds each of this person's OS roles (none: the built-in one), and developer mode (roles.ts). */
+  /**
+   * Which app holds each of this person's OS roles (none: the built-in one; roles.ts). A holder appOS doesn't list,
+   * picked while it had a developer mode, reads as none; its row and the old "roles-dev" flag stay as they are.
+   */
   roles(): RolesState {
-    const kv = this.ctx.storage.kv;
-    return { holders: kv.get<RolesState["holders"]>("roles") ?? {}, devMode: kv.get<boolean>("roles-dev") === true };
+    return { holders: listedHolders(this.ctx.storage.kv.get("roles")) };
   }
   /** Gives `role` to `app`, or with null back to the built-in one. The checks are pickHolder's (roles.ts). */
   setRole(role: RoleName, app: string | null): RolesState {
@@ -581,18 +654,6 @@ export class Workspace extends DurableObject<Env> {
     if (app) holders[role] = app;
     else delete holders[role];
     this.ctx.storage.kv.put("roles", holders);
-    return this.roles();
-  }
-  /** Developer mode on or off; off, each role held by an app that needs it goes back to the built-in one. */
-  setRolesDevMode(on: boolean): RolesState {
-    const kv = this.ctx.storage.kv;
-    if (on) kv.put("roles-dev", true);
-    else {
-      kv.delete("roles-dev");
-      const holders = this.roles().holders;
-      for (const [role, app] of Object.entries(holders)) if (!mayHoldRole(role as RoleName, app, false)) delete holders[role as RoleName];
-      kv.put("roles", holders);
-    }
     return this.roles();
   }
 }
@@ -674,9 +735,6 @@ export class Gateway extends WorkerEntrypoint<Env> {
       log("ai", { app, status: res.status, model: request.headers.get("ai-language-model-id") });
       return res;
     }
-    // A service app's action (services.ts): only from an app's server, which names the person it serves.
-    const service = parseServiceUrl(url);
-    if (service) return serviceCall(this.ctx.exports, { user, caller: app, ...service, request });
     // The rules (workers/cloud/egress.ts): a listed host, or any for "public"; never the platform, a private name, or a
     // name that resolves to a private address. Backends reach appOS services only through env.appos (bindings).
     const verdict = await checkEgress(url, allow);
@@ -733,6 +791,15 @@ export class InstanceApi extends WorkerEntrypoint<Env> {
   notify(message: unknown) {
     return this.#runner().platformNotify(message);
   }
+  async removeNotification(message: unknown) {
+    try {
+      return await this.#runner().platformRemoveNotification(message);
+    } catch (e) {
+      // The file's runner still on the code before it, for a moment after a deploy.
+      if (e instanceof Error && e.message.includes('does not implement the method "platformRemoveNotification"')) throw new Error("removeNotification(): not available here yet; try again in a minute.");
+      throw e;
+    }
+  }
   members() {
     return this.#runner().platformMembers();
   }
@@ -744,6 +811,12 @@ export class InstanceApi extends WorkerEntrypoint<Env> {
   }
   webhookUrl() {
     return this.#runner().platformWebhookUrl();
+  }
+  sealKey() {
+    return this.#runner().platformSealKey();
+  }
+  oauthClient(name: unknown) {
+    return this.#runner().platformOauthClient(name);
   }
   connections(ticket: unknown, op: unknown, input: unknown) {
     return this.#runner().platformConnections(ticket, op, input);
@@ -789,6 +862,8 @@ export interface Call {
    * which the shell strips of x-appos-* headers: only these change who a file is shared with or join a link.
    */
   shell?: true;
+  /** The app's own call from its origin, with its DBAT token (AppEntry): it never passed through a shell. */
+  direct?: true;
   /** A request from the open web: no user, no token (AppEntry #atAddress). */
   open?: true;
   /**
@@ -804,11 +879,10 @@ export interface Call {
    */
   agent?: { grant: string; client: string; role: Role; resource: string; exp: number; gitPush?: true };
   /**
-   * The host's own call to the person's holder of an OS role (roles.ts toHolder), or to their home file of a service
-   * app ("service": services.ts), for `app`, the caller the host vouches for: the home file sees it as
+   * The host's own call to the person's holder of an OS role (roles.ts toHolder), for `app`, the caller the host vouches for: the home file sees it as
    * env.appos.caller().serving. Never from a client.
    */
-  serving?: { role: RoleName | typeof SERVICE_ROLE; app: string };
+  serving?: { role: RoleName; app: string };
 }
 
 // --- AppEntry: requests an app made through its backend handle (through the dashboard worker)
@@ -852,6 +926,7 @@ export function withoutPlatformHeaders(res: Response): Response {
 export { ConnectionsAccount as GithubAccount };
 export { AppRunner } from "./app-runner";
 export { LiveFile, FileQuota, AiAccount, HookRelay, SignInRenewals, OAuthClients, MintStore };
+export { DbatStore } from "./dbat";
 
 /**
  * `search` without the parameters `names` holds (by name as URLSearchParams reads it), the rest byte for byte and in

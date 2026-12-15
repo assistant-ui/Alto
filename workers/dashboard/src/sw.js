@@ -5,9 +5,12 @@
 //
 // - Install the shell first. Fill in lazy features when the app has opened
 //   or the page is quiet. An upgrade keeps the old worker until both succeed.
-// - Navigations: network first, the precached index.html when offline.
+// - Navigations: network first (the navigation preload), the precached index.html when offline; sign-in, the
+//   cloud and the broker's pages only from the network.
 // - /assets/* (hashed, immutable): cache first.
 // - /__appos/* and other origins: never touched.
+// - Pushes: the notices apps send (src/lib/push.ts, workers/cloud/push.ts), shown under the app's name; a tap opens
+//   what the notice opens, else Home.
 //
 // Updates: a new build installs in the background and waits until every
 // open page agrees (src/lib/pwa.ts, a shared Web Lock): at once where no app is
@@ -20,7 +23,7 @@ const VERSION = self.__APPOS_VERSION__;
 const PRECACHE = self.__APPOS_PRECACHE__;
 const LAZY = self.__APPOS_LAZY__;
 const CACHE = `appos-shell-${VERSION}`;
-// "/" rather than "/index.html": Workers static assets redirect the latter.
+// Home's page: the shell (/home is the landing page). Not "/index.html": Workers static assets redirect it.
 const INDEX = "/";
 
 // CPU idle can come while the Store is still loading. Give the first click
@@ -96,16 +99,20 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  // Sign-in and the cloud always go to the network.
-  if (url.pathname.startsWith("/__appos/") || url.pathname.startsWith("/api/") || url.pathname === "/sw.js") return;
+  // Sign-in, the cloud and the token broker always go to the network (offline, the broker's frame must not become the shell).
+  const networkOnly =
+    url.pathname.startsWith("/__appos/") || url.pathname.startsWith("/api/") || url.pathname === "/sw.js" ||
+    url.pathname.startsWith("/dbat/") || url.pathname.startsWith("/.well-known/");
 
+  // Every navigation is answered here, with its navigation preload. One left to the browser goes to the network a
+  // second time (Chrome sends the preload, then its own request), and a sign-in's callback would spend its code twice.
   if (request.mode === "navigate") {
     event.respondWith(
       (async () => {
         try {
           return (await event.preloadResponse) ?? (await fetch(request));
         } catch (error) {
-          const cached = await caches.match(INDEX, { cacheName: CACHE, ignoreVary: true });
+          const cached = !networkOnly && (await caches.match(INDEX, { cacheName: CACHE, ignoreVary: true }));
           if (cached) return cached;
           throw error;
         }
@@ -113,6 +120,7 @@ self.addEventListener("fetch", (event) => {
     );
     return;
   }
+  if (networkOnly) return;
 
   const precached = url.pathname !== INDEX && (PRECACHE.includes(url.pathname) || LAZY.includes(url.pathname));
   const hashed = url.pathname.startsWith("/assets/");
@@ -128,6 +136,54 @@ self.addEventListener("fetch", (event) => {
       const res = hashed ? await fetch(request) : await fetch(request, { cache: "reload" });
       if (res.status === 200) await cache.put(precached ? url.pathname : request, res.clone());
       return res;
+    })(),
+  );
+});
+
+// A push is a notice an app sent (workers/cloud/push.ts PushPayload). Every push shows one, since Safari ends a
+// subscription whose pushes show nothing: the app's name as the title (as the person allowed it), so no app passes as
+// appOS or as another app, and its text under it. A notice with an Inbox key (notify()'s key, which the cloud keeps
+// per app and file) is tagged with it, so a newer one replaces it and the shell closes it once the notice is gone
+// (src/lib/push.ts); one without a key stands alone.
+self.addEventListener("push", (event) => {
+  let p = null;
+  try {
+    p = event.data?.json() ?? null;
+  } catch {
+    // Not a notice: still shown, as appOS's.
+  }
+  const text = (v) => (typeof v === "string" && v.trim() ? v : undefined);
+  const lines = [text(p?.title), text(p?.body)].filter(Boolean);
+  const key = text(p?.key);
+  const path = text(p?.path);
+  event.waitUntil(
+    self.registration.showNotification(text(p?.name) ?? "appOS", {
+      body: lines.length ? lines.join("\n") : "Open appOS to see it.",
+      icon: "/icons/icon-192.png",
+      ...(key ? { tag: key } : {}),
+      ...(typeof p?.at === "number" ? { timestamp: p.at } : {}),
+      data: { ...(key ? { key } : {}), ...(path ? { path } : {}) },
+    }),
+  );
+});
+
+// A tap opens the notice's path in the shell (one of its own pages, never another origin), else Home: in an appOS
+// window that's open, else in a new one.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const p = event.notification.data?.path;
+  const path = typeof p === "string" && /^\/(?![/\\])/.test(p) ? p : INDEX;
+  event.waitUntil(
+    (async () => {
+      const open = await self.clients.matchAll({ type: "window" });
+      const client = open.find((c) => c.focused) ?? open[0];
+      if (client) {
+        // Told first: it opens even where the window can't be brought forward.
+        client.postMessage({ type: "appos:open", path });
+        await client.focus();
+        return;
+      }
+      await self.clients.openWindow(path);
     })(),
   );
 });

@@ -30,7 +30,7 @@ export interface LiveFile {
    * syncs with everyone who has the link. No owner; the key is the capability.
    */
   live?: { id: string; key: string };
-  /** Shown on Home and in the tab; the app's name when missing. */
+  /** Shown in Files and in the tab; the app's name when missing. */
   title?: string;
   /** How it got here. */
   from: "home" | "link" | "file" | "new";
@@ -125,7 +125,7 @@ export async function findOrCreateLiveFile(
   };
   await req(files.put(liveFile));
   invalidateLiveFilesCache();
-  // Opened again (a share link, the picker): back on Home.
+  // Opened again (a share link, the picker): back in Files.
   if (liveFile.actor) await unhide(liveFile.actor);
   notifyLiveFilesChanged();
   return liveFile;
@@ -150,6 +150,20 @@ export async function updateLiveFile(id: string, patch: Partial<Pick<LiveFile, "
   await putLiveFile({ ...g, ...patch });
   // Home sorts by when a file was opened.
   notifyLiveFilesChanged();
+}
+
+/**
+ * A file on this device moved to a host (files.ts moveToHost): from now on it is LiveWorker `actor`, under the same
+ * id, so its app finds what its frame kept for it and moves that in. Answers the file as it is now.
+ */
+export async function moveLiveFileTo(id: string, actor: string): Promise<LiveFile | undefined> {
+  const g = await getLiveFile(id);
+  if (!g || g.kind !== "local" || g.live || g.actors) return g;
+  const { link: _link, ...rest } = g;
+  const moved: LiveFile = { ...rest, kind: "cloud", actor };
+  await putLiveFile(moved);
+  notifyLiveFilesChanged();
+  return moved;
 }
 
 /** A new file on this device. New (on Home, or appos.newLiveFile()) makes a LiveWorker instead when the app has them (src/lib/files.ts). */
@@ -185,22 +199,6 @@ export async function deleteLiveFile(id: string, erase: Eraser, created?: number
   invalidateLiveFilesCache();
   if (g.kind === "local" && app && !last) await noteRemoved(g.app, g.id);
   notifyLiveFilesChanged();
-}
-
-/**
- * Separates a workspace: each LiveWorker it names becomes a file of its own on this
- * device (the one there is, or a new one), and the workspace goes. Nothing
- * changes on the LiveWorkers' hosts. Answers the LiveWorkers.
- */
-export async function separateWorkspace(id: string, erase: Eraser): Promise<string[]> {
-  const ws = await getLiveFile(id);
-  if (!ws?.actors) throw new Error("That file isn't a workspace.");
-  const app = (await listApps()).find((a) => a.id === ws.app);
-  for (const liveWorker of ws.actors) {
-    if (!(await findLiveWorkerLiveFile(ws.app, liveWorker))) await createLiveFile({ id: ws.app, bundleId: ws.did, name: app?.name ?? "" }, { kind: "cloud", actor: liveWorker, from: "file" });
-  }
-  await deleteLiveFile(ws.id, erase);
-  return ws.actors;
 }
 
 /**
@@ -248,12 +246,12 @@ export async function removeAppWithFiles(appId: string, erase: Eraser, confirmed
   notifyLiveFilesChanged();
 }
 
-/** LiveWorkers removed from Home on this device (Remove from Home: shared files the user doesn't own). */
+/** LiveWorkers removed from Files on this device (Remove from Files: shared files the user doesn't own). */
 export async function hiddenLiveWorkers(): Promise<Set<string>> {
   return new Set(((await req((await store("readonly", META)).get(HIDDEN))) as string[] | undefined) ?? []);
 }
 
-/** Remove from Home: the LiveWorker stays on its host for its owner and members; this device stops showing it. */
+/** Remove from Files: the LiveWorker stays on its host for its owner and members; this device stops showing it. */
 export async function hideLiveWorker(liveWorker: string, erase: Eraser): Promise<void> {
   const s = await store("readwrite", META);
   const list = ((await req(s.get(HIDDEN))) as string[] | undefined) ?? [];
@@ -267,7 +265,7 @@ async function unhide(liveWorker: string) {
   if (list.includes(liveWorker)) await req(s.put(list.filter((a) => a !== liveWorker), HIDDEN));
 }
 
-/** Deletes this device's live files of a LiveWorker (it was deleted on its host, or removed from Home). */
+/** Deletes this device's live files of a LiveWorker (it was deleted on its host, or removed from Files). */
 export async function deleteLiveWorkerLiveFiles(liveWorker: string, erase: Eraser): Promise<void> {
   for (const g of await listLiveFiles()) if (g.actor === liveWorker) await deleteLiveFile(g.id, erase);
   notifyLiveFilesChanged();
@@ -295,7 +293,8 @@ export async function ackRemoved(appId: string, ids: readonly string[]): Promise
   const list = ((await req(s.get(REMOVED_PREFIX + appId))) as string[] | undefined) ?? [];
   const left = list.filter((id) => !done.has(id));
   if (left.length === list.length) return;
-  await req(left.length ? s.put(left, REMOVED_PREFIX + appId) : s.delete(REMOVED_PREFIX + appId));
+  if (left.length) await req(s.put(left, REMOVED_PREFIX + appId));
+  else await req(s.delete(REMOVED_PREFIX + appId));
 }
 
 /** Live files of this app deleted since it last ran; cleared once the app has them (an older SDK, which says nothing back). */

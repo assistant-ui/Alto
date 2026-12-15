@@ -5,6 +5,9 @@
 // made when Switchboard kept keys itself has them in a `key` column: opening it deletes them and the column, and each
 // such connection waits to be connected again.
 //
+// Which tools agents get is the owner's (RFC-read-only-hints.md): a tool they turned off is a row of `tools_off`, and a
+// connection they limited to read-only tools has `read_only` set.
+//
 // The log is the calls that passed through the file.
 import { slugFor as slug } from "appos-statewire/slug";
 import type { Tool } from "./upstream";
@@ -12,6 +15,15 @@ import type { Tool } from "./upstream";
 type Sql = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 
 type ConnectionStatus = "ok" | "error";
+
+/** Whether the tool's server says it changes nothing (MCP's readOnlyHint). The server's claim: nothing checks it. */
+export const isReadOnly = (t: Pick<Tool, "annotations">) => t.annotations?.readOnlyHint === true;
+
+/**
+ * Whether agents get a tool of `c`: the owner didn't turn it off, and when they limited the connection to read-only
+ * tools, its server marks it read-only. A tool its server says nothing about counts as one that writes.
+ */
+export const isOn = (c: Pick<Connection, "limit">, t: Pick<Tool, "annotations">, off: boolean) => !off && (c.limit !== "read-only" || isReadOnly(t));
 
 /** A connection as the page and agents see it: never a key. */
 export type Connection = {
@@ -25,6 +37,8 @@ export type Connection = {
   error?: string;
   /** Its tools as last read, each as the connection describes it. */
   tools: Tool[];
+  /** "read-only": agents get only the tools its server marks read-only. Absent: every tool the owner didn't turn off. */
+  limit?: "read-only";
   addedAt: number;
 };
 
@@ -80,8 +94,10 @@ export class Store {
     sql(`CREATE TABLE IF NOT EXISTS log (
       id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, connection TEXT NOT NULL, name TEXT NOT NULL,
       by TEXT NOT NULL, at INTEGER NOT NULL, ok INTEGER NOT NULL, ms INTEGER NOT NULL, detail TEXT NOT NULL)`);
+    sql(`CREATE TABLE IF NOT EXISTS tools_off (slug TEXT NOT NULL, tool TEXT NOT NULL, PRIMARY KEY (slug, tool))`);
     const columns = new Set(sql(`PRAGMA table_info(connections)`).map((c) => String(c.name)));
     if (!columns.has("connection")) sql(`ALTER TABLE connections ADD COLUMN connection TEXT`);
+    if (!columns.has("read_only")) sql(`ALTER TABLE connections ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0`);
     // A file from when Switchboard kept keys itself: the keys are deleted, never sent or moved anywhere. Each row
     // keeps its name, address and tools, has no appOS connection, and so reads as not connected.
     if (columns.has("key")) {
@@ -91,7 +107,7 @@ export class Store {
   }
 
   connections(): Connection[] {
-    return this.#sql(`SELECT slug, name, url, connection, status, error, tools, added_at FROM connections ORDER BY added_at, slug`).map((r) => ({
+    return this.#sql(`SELECT slug, name, url, connection, status, error, tools, read_only, added_at FROM connections ORDER BY added_at, slug`).map((r) => ({
       slug: String(r.slug),
       name: String(r.name),
       url: String(r.url),
@@ -99,6 +115,7 @@ export class Store {
       status: r.status === "ok" ? "ok" : "error",
       ...(r.error != null && { error: String(r.error) }),
       tools: JSON.parse(String(r.tools)) as Tool[],
+      ...(Number(r.read_only) === 1 && { limit: "read-only" as const }),
       addedAt: Number(r.added_at),
     }));
   }
@@ -123,7 +140,32 @@ export class Store {
   }
 
   remove(slug: string): boolean {
+    this.#sql(`DELETE FROM tools_off WHERE slug = ?`, slug);
     return this.#sql(`DELETE FROM connections WHERE slug = ? RETURNING slug`, slug).length > 0;
+  }
+
+  /** The tools the owner turned off, by connection slug. They stay off through a new address or a new tool list. */
+  off(): Map<string, Set<string>> {
+    const out = new Map<string, Set<string>>();
+    for (const r of this.#sql(`SELECT slug, tool FROM tools_off`)) {
+      const slug = String(r.slug);
+      if (!out.has(slug)) out.set(slug, new Set());
+      out.get(slug)!.add(String(r.tool));
+    }
+    return out;
+  }
+
+  isOff(slug: string, tool: string): boolean {
+    return this.#sql(`SELECT 1 FROM tools_off WHERE slug = ? AND tool = ?`, slug, tool).length > 0;
+  }
+
+  setOff(slug: string, tool: string, off: boolean): void {
+    if (off) this.#sql(`INSERT INTO tools_off (slug, tool) VALUES (?, ?) ON CONFLICT DO NOTHING`, slug, tool);
+    else this.#sql(`DELETE FROM tools_off WHERE slug = ? AND tool = ?`, slug, tool);
+  }
+
+  setLimit(slug: string, limit: "read-only" | undefined): void {
+    this.#sql(`UPDATE connections SET read_only = ? WHERE slug = ?`, limit === "read-only" ? 1 : 0, slug);
   }
 
   log(entry: Omit<LogEntry, "id">): LogEntry {

@@ -3,81 +3,12 @@ import { normalizePath, packFiles } from "./pack";
 import { reactSource } from "./react-runtime";
 import { createSigningKey, deleteKey, signBuild } from "./signing";
 import { labelForId } from "./swbn/identity";
-
-/**
- * A dev app: source files kept in the dashboard's IndexedDB, bundled fresh
- * every time it runs. Files are text; plain HTML, CSS and ES modules run
- * with no build step.
- */
-export interface DevApp {
-  id: string;
-  /** did:key the dev viewer signs live builds with. */
-  signingKey: string;
-  /** did:key the home screen copy is signed with. A second key, so the
-   * preview and the installed app keep separate origins and data. */
-  releaseKey?: string;
-  name: string;
-  createdAt: number;
-  updatedAt: number;
-  files: Record<string, string>;
-  /** The installed app this dev app was last promoted to. */
-  promotedAppId?: string;
-}
-
-export type DevAppSummary = Omit<DevApp, "files"> & { fileCount: number };
+import { notify, store, type DevApp } from "./dev-store";
 
 export type Template = "html" | "react" | "empty";
 
-const DB_NAME = "appos-dev";
-const STORE = "apps";
 /** Generous, but keeps one runaway write from filling the quota. */
 const MAX_FILE_CHARS = 5 * 1024 * 1024;
-
-let dbPromise: Promise<IDBDatabase> | undefined;
-function db(): Promise<IDBDatabase> {
-  if (!dbPromise) {
-    const open = indexedDB.open(DB_NAME, 1);
-    open.onupgradeneeded = () =>
-      open.result.createObjectStore(STORE, { keyPath: "id" });
-    dbPromise = req(open);
-  }
-  return dbPromise;
-}
-
-async function store(mode: IDBTransactionMode) {
-  return (await db()).transaction(STORE, mode).objectStore(STORE);
-}
-
-// Change notifications reach this tab directly and other tabs over a
-// BroadcastChannel, so a Dev page in one tab follows writes from another.
-const events = new EventTarget();
-const channel =
-  typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel("appos-dev");
-channel?.addEventListener("message", (e: MessageEvent) =>
-  events.dispatchEvent(new CustomEvent("change", { detail: e.data })),
-);
-
-interface DevChange {
-  id: string;
-  /** The file that changed, if one did. */
-  path?: string;
-  kind: "created" | "file" | "removed" | "updated";
-}
-
-function notify(change: DevChange) {
-  events.dispatchEvent(new CustomEvent("change", { detail: change }));
-  channel?.postMessage(change);
-}
-
-export function onDevAppsChanged(fn: (change: DevChange) => void): () => void {
-  const listener = (e: Event) => fn((e as CustomEvent<DevChange>).detail);
-  events.addEventListener("change", listener);
-  return () => events.removeEventListener("change", listener);
-}
-
-function summarize({ files, ...rest }: DevApp): DevAppSummary {
-  return { ...rest, fileCount: Object.keys(files).length };
-}
 
 async function templateFiles(name: string, template: Template): Promise<Record<string, string>> {
   const title = name.replace(/[<>&"]/g, "");
@@ -185,11 +116,6 @@ export async function createDevApp(
   return app;
 }
 
-export async function listDevApps(): Promise<DevAppSummary[]> {
-  const all = (await req((await store("readonly")).getAll())) as DevApp[];
-  return all.map(summarize).sort((a, b) => a.createdAt - b.createdAt);
-}
-
 export async function getDevApp(id: string): Promise<DevApp | undefined> {
   const app = (await req((await store("readonly")).get(id))) as DevApp | undefined;
   if (!app) return undefined;
@@ -223,8 +149,8 @@ function rekeyed(app: DevApp): DevApp {
  * another tab) each start from the other's result instead of the older record. Resolves once the write commits.
  */
 async function change<T>(id: string, edit: (app: DevApp) => T): Promise<T> {
-  const tx = (await db()).transaction(STORE, "readwrite");
-  const s = tx.objectStore(STORE);
+  const s = await store("readwrite");
+  const tx = s.transaction;
   const committed = done(tx);
   let result: T;
   let failure: unknown;
