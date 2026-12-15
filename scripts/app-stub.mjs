@@ -16,6 +16,8 @@
 //   - <url>/__appos/actor/stub/_oauth and <url>/dbcr/<DID>/start and /callback are host-owned sign-in
 //     (workers/cloud/oauth-signin.ts), with this stub as the host and the owner always the one signed in: the clients the
 //     page gives and the flows are kept in memory, and the way back from the callback is the page itself.
+//   - <url>/__appos/actor/kept/<path> reaches a second LiveWorker of the class, made when first asked for, with storage
+//     of its own (startStub's `kept()` answers it): another of the app's files, for a page that reads one (Draw).
 //   - Its schedules never come due, and signUrl() has no address to sign at.
 //
 // An app with no LiveWorker in its manifest gets its page alone, on a local file (appos.liveFile() has no actor).
@@ -23,7 +25,7 @@
 // It listens on the app's dev port, or the next free one, and prints the page's URL. The LiveWorker's env is the app's
 // apps/<app>/.env, if it has one (git ignores it): the secrets `appos secrets` gives it in the cloud, Calendar's
 // GOOGLE_* for a fake Google, say. A check script can import startStub(app, { env }) instead, which
-// answers { url, close }, and `storage`, the LiveWorker's ctx.storage, for an app that has one.
+// answers { url, close }, and `storage`, the LiveWorker's ctx.storage, for an app that has one (`kept()`: the second one's).
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseEnv } from "node:util";
@@ -58,8 +60,9 @@ export async function startStub(app, { env = {} } = {}) {
   };
 
   let worker;
+  let kept;
   let url;
-  async function door(req, res, webhook) {
+  async function door(req, res, webhook, to = worker) {
     const headers = new Headers();
     for (const [k, v] of Object.entries(req.headers)) if (typeof v === "string") headers.set(k, v);
     if (webhook) {
@@ -76,7 +79,7 @@ export async function startStub(app, { env = {} } = {}) {
       const { method, args } = JSON.parse(body.toString("utf8") || "{}");
       const caller = { user: headers.get("x-appos-user"), roles: (headers.get("x-appos-roles") ?? "").split(",").filter(Boolean) };
       try {
-        const result = await worker.__apposRpc(method, Array.isArray(args) ? args : [], caller);
+        const result = await to.__apposRpc(method, Array.isArray(args) ? args : [], caller);
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({ result: result === undefined ? null : result }));
       } catch (e) {
@@ -87,7 +90,7 @@ export async function startStub(app, { env = {} } = {}) {
     }
     const gone = new AbortController();
     res.on("close", () => gone.abort());
-    const answer = await worker.fetch(new Request(url + req.url, { method: req.method, headers, body, signal: gone.signal }));
+    const answer = await to.fetch(new Request(url + req.url, { method: req.method, headers, body, signal: gone.signal }));
     res.writeHead(answer.status, Object.fromEntries(answer.headers));
     res.flushHeaders();
     if (answer.body) await pipeline(Readable.fromWeb(answer.body), res).catch(() => {});
@@ -175,6 +178,12 @@ export async function startStub(app, { env = {} } = {}) {
           res.end(String(e?.stack ?? e));
         });
       s.middlewares.use("/__appos/actor/stub", serve(false));
+      s.middlewares.use("/__appos/actor/kept", (req, res) =>
+        door(req, res, false, kept().worker).catch((e) => {
+          if (!res.headersSent) res.writeHead(500, { "content-type": "text/plain" });
+          res.end(String(e?.stack ?? e));
+        }),
+      );
       s.middlewares.use("/__appos/h", serve(true));
       s.middlewares.use("/dbcr", (req, res) =>
         dbcr(req, res).catch((e) => {
@@ -233,8 +242,18 @@ export async function startStub(app, { env = {} } = {}) {
     blobDelete: asCloud((key) => blobs.delete(key)),
     blobList: async (options) => blobs.list(options ?? {}),
   };
-  worker.__apposAttach(platform, { app: manifest.appos.did, owner: OWNER, version: "0", instance: { className, name: "stub", owner: OWNER }, origins: [url] });
-  return { url, storage, close: () => server.close() };
+  const attach = (w, name) => w.__apposAttach(platform, { app: manifest.appos.did, owner: OWNER, version: "0", instance: { className, name, owner: OWNER }, origins: [url] });
+  attach(worker, "stub");
+  let other;
+  kept = () => {
+    if (!other) {
+      const storage = durableStorage(new DatabaseSync(":memory:"));
+      other = { storage, worker: new LiveWorker({ storage }, { ...env }) };
+      attach(other.worker, "kept");
+    }
+    return other;
+  };
+  return { url, storage, kept: () => kept().storage, close: () => server.close() };
 }
 
 if (import.meta.main) {

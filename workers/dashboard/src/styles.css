@@ -15,6 +15,7 @@
   --fill-hover: color-mix(in srgb, var(--fg) 6%, transparent);
   --ring: color-mix(in srgb, var(--fg) 55%, transparent);
   --popover: #ffffff;
+  --menu-shadow: 0 0 0 1px rgb(0 0 0 / 0.07), 0 1px 2px rgb(0 0 0 / 0.04), 0 6px 16px rgb(0 0 0 / 0.06);
   --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b6b6b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
   /* Safe-area insets (notch, status bar, home indicator), as variables so
@@ -45,6 +46,7 @@
     --fill-hover: color-mix(in srgb, var(--fg) 8%, transparent);
     --ring: color-mix(in srgb, var(--fg) 60%, transparent);
     --popover: #171717;
+    --menu-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 16px rgb(0 0 0 / 0.4);
     --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238f8f8f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   }
 }
@@ -187,34 +189,32 @@ button.ghost.header-new[aria-expanded="true"] {
 }
 
 /* appOS's menu, under the avatar: as wide as its notifications need. */
-.header-avatar + .header-menu {
+.account-menu {
   width: min(300px, calc(100vw - 24px));
 }
 
 .header-menu-version {
-  margin: 4px 0 0;
-  padding: 6px 10px 2px;
+  margin: 6px 8px 0;
+  padding: 8px 0 2px;
   border-top: 1px solid var(--border);
   color: var(--muted);
   font-size: 12px;
 }
 
 .header-menu-notes {
-  padding: 8px 10px 0;
+  padding: 8px 8px 0;
 }
 
 .header-menu-notes hr {
-  margin: 8px -6px 4px;
+  margin: 8px 0 6px;
 }
 
 /* Manage accounts, first in the avatar's menu: the accounts' faces and a summary. */
-.header-menu > button:has(.header-menu-accounts) {
+.header-menu button:has(.header-menu-accounts) {
   height: auto;
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 10px;
+  min-height: 46px;
+  white-space: normal;
+  padding: 6px 8px;
 }
 
 .header-menu-accounts {
@@ -642,7 +642,98 @@ select:disabled {
   width: 100%;
   max-width: 880px;
   margin: 0 auto;
-  padding: 40px 24px;
+  padding: 40px 24px 16px;
+  /* A column as tall as the pane at least, so the dock rests at its bottom. */
+  display: flex;
+  flex-direction: column;
+}
+
+/* Home's dock (src/pages/Dashboard.tsx): the App Store, Files, Settings and Trash, at the bottom of the pane while
+   Home scrolls behind it. Each icon's name shows above it on hover or focus. */
+.dock-area {
+  position: sticky;
+  bottom: 16px;
+  z-index: 1;
+  margin-top: auto;
+  padding-top: 32px;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.app-grid.dock {
+  --icon: 48px;
+  display: flex;
+  gap: 2px;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  backdrop-filter: blur(20px) saturate(1.5);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.12);
+  pointer-events: auto;
+}
+
+.dock li {
+  position: relative;
+}
+
+/* Trash, last, past a rule. */
+.dock li:last-child:not(:first-child) {
+  margin-left: 5px;
+  padding-left: 7px;
+  border-left: 1px solid var(--border);
+}
+
+.dock button.app-icon {
+  width: auto;
+  gap: 0;
+}
+
+.dock .app-icon:hover .icon-tile,
+.dock .app-icon:focus-visible .icon-tile {
+  transform: translateY(-4px) scale(1.1);
+}
+
+.dock .app-icon:active .icon-tile {
+  transform: scale(0.96);
+}
+
+.dock .app-label {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 14px);
+  max-width: none;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.1);
+  transform: translateX(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.dock .app-icon:hover .app-label,
+.dock .app-icon:focus-visible .app-label {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .dock .app-icon:hover .app-label {
+    opacity: 0;
+  }
+  .dock .app-icon:hover .icon-tile {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock .app-icon .icon-tile {
+    transform: none;
+  }
 }
 
 .home-empty {
@@ -658,7 +749,7 @@ select:disabled {
 .home-invited h3 {
   margin: 0 0 8px;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--muted);
 }
 .home-invited .file-row-open {
@@ -790,7 +881,7 @@ select:disabled {
 
 @media (max-width: 520px) {
   .home {
-    padding: 28px 16px;
+    padding: 28px 16px 16px;
   }
   .app-grid {
     --icon: 60px;
@@ -801,50 +892,90 @@ select:disabled {
 
 /* Context menu */
 
+/* The shell's menu (components/Menu.tsx), after the design system's Menu: a surface with big corners and a shadow that
+   carries its own edge, so no border; 28px rows with an icon before each label, which hold the hover wash; the tick of
+   a chosen item at the row's end. Hidden until it's placed beside its button or at its point. */
 .menu {
   position: fixed;
+  left: 0;
+  top: 0;
+  visibility: hidden;
   z-index: 20;
-  min-width: 160px;
-  padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg);
-  box-shadow: 0 8px 28px rgb(0 0 0 / 0.14);
+  min-width: 180px;
+  padding: 6px;
+  border-radius: 16px;
+  background: var(--popover);
+  box-shadow: var(--menu-shadow);
+}
+
+.menu[data-placed] {
+  visibility: visible;
+  animation: menu-in 250ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* It opens with a short rise from its button. */
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
 }
 
 .menu button {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
   width: 100%;
-  height: 30px;
-  padding: 0 10px;
+  height: auto;
+  min-height: 28px;
+  padding: 0 8px;
   border: none;
-  border-radius: 6px;
+  border-radius: 10px;
   background: transparent;
   color: var(--fg);
+  font-size: 13px;
+  line-height: 18px;
   font-weight: 400;
   text-align: left;
+  transition: background-color 150ms ease-in-out;
+}
+
+.menu button > svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.menu-label {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .menu button:hover,
 .menu button:focus-visible {
   outline: none;
-  background: var(--subtle);
+  background: var(--fill-hover);
 }
 
-.menu button.danger {
+.menu button.danger,
+.menu button.danger > svg {
   color: var(--danger);
 }
 
-/* Red text on a faint red tint; opaque so contrast stays predictable. */
-.menu button.danger:hover,
-.menu button.danger:focus-visible {
-  background: color-mix(in srgb, var(--danger) 8%, var(--bg));
+.menu button:disabled,
+.menu button:disabled > svg {
+  color: color-mix(in srgb, var(--muted) 60%, transparent);
+  background: none;
 }
 
 .menu hr {
-  margin: 4px 0;
+  height: 1px;
+  margin: 6px 8px;
   border: none;
-  border-top: 1px solid var(--border);
+  background: var(--border);
 }
 
 /* App info */
@@ -857,6 +988,23 @@ select:disabled {
   background: var(--bg);
   color: var(--fg);
   box-shadow: 0 16px 48px rgb(0 0 0 / 0.18);
+}
+
+/* A host's broker waiting for its Allow tap (lib/dbat.ts AllowSheet): its frame lies over the slot. */
+.allow-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483646;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 0.32);
+}
+.allow-sheet {
+  width: min(400px, calc(100vw - 32px));
+}
+.allow-sheet-slot {
+  height: 56px;
+  margin: 12px 0;
 }
 
 .app-info::backdrop {
@@ -1175,41 +1323,6 @@ input.sharing-manual {
   width: 14px;
   height: 14px;
   opacity: 0.8;
-}
-
-/* Hidden until it's placed beside its button (ShareSheet's MenuPopup). */
-.sharing-menu {
-  min-width: 140px;
-  left: 0;
-  top: 0;
-  visibility: hidden;
-}
-
-.sharing-menu[data-placed] {
-  visibility: visible;
-}
-
-.sharing-menu button {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 12px 0 6px;
-  font-size: 13px;
-  white-space: nowrap;
-}
-
-.sharing-check {
-  width: 16px;
-  height: 16px;
-  flex: none;
-  display: grid;
-  place-items: center;
-}
-
-.sharing-check .sharing-glyph {
-  width: 14px;
-  height: 14px;
-  stroke-width: 2;
 }
 
 .app-info form.sharing-foot {
@@ -1994,6 +2107,19 @@ button.ghost.danger:hover {
   color: var(--muted);
   font-size: 12px;
 }
+/* A notice that opens its file: the whole notice is the button. */
+.account-note-open {
+  display: grid;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  white-space: normal;
+  cursor: pointer;
+}
 
 /* --- /a/… share links */
 /* .main is a flex row: fill it, or the sheet sits at the left. */
@@ -2018,21 +2144,249 @@ button.app-icon {
   cursor: pointer;
 }
 
-.home-head {
+/* Home's top: the title, then search, Filter, the list or grid switch and Add (Dashboard.tsx). */
+.home-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  margin: 0 0 8px;
+  gap: 12px;
 }
-.home-head h2 {
+.home-head {
   margin: 0;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--muted);
+  font-size: 28px;
+  font-weight: 400;
+  letter-spacing: -0.02em;
+  color: var(--fg);
 }
-.home-view {
+.home-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  justify-content: flex-end;
+  min-width: 0;
+}
+/* Search: a pill with a magnifier. Focus is a slightly darker border, with no ring. */
+.home-search {
+  flex: 0 1 260px;
+  min-width: 120px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  color: #8f8f8f;
+  cursor: text;
+  transition: border-color 150ms ease-in-out;
+}
+/* Clear, at its end: it fades and grows in once there is text. */
+.home-search {
+  padding-right: 6px;
+}
+button.home-search-clear {
+  opacity: 0;
+  transform: scale(0.6);
+  pointer-events: none;
+  transition:
+    opacity 150ms ease-in-out,
+    transform 150ms ease-in-out,
+    background-color 150ms ease-in-out,
+    color 150ms ease-in-out;
+}
+button.home-search-clear[data-shown] {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+.home-search:focus-within {
+  border-color: color-mix(in srgb, var(--fg) 30%, var(--bg));
+}
+.home-search svg {
+  flex: none;
+}
+.home-search input {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  outline: none;
+  background: none;
+  font-size: 14px;
+  font-weight: 400;
+}
+.home-search input::placeholder {
+  color: #a3a3a3;
+  font-weight: 300;
+  opacity: 1;
+}
+button.home-add {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
-  font-size: 12px;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 9999px;
+  font-size: 14px;
+  font-weight: 400;
+  flex: none;
+  transition:
+    background-color 150ms ease-in-out,
+    border-color 150ms ease-in-out;
+}
+button.home-add:hover,
+button.home-add[aria-expanded="true"] {
+  border-color: color-mix(in srgb, var(--fg) 82%, var(--bg));
+  background: color-mix(in srgb, var(--fg) 82%, var(--bg));
+}
+
+/* A round, icon-only button (the design system's IconButton, ghost): pressed, or with its menu open, it holds the
+   hover disc. Its name shows under it as a tooltip (data-tip), an ink pill 8px away, after half a second. */
+button.icon-button {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+  transition:
+    background-color 150ms ease-in-out,
+    color 150ms ease-in-out;
+}
+button.icon-button:hover,
+button.icon-button[aria-expanded="true"] {
+  background: var(--fill-hover);
+  color: var(--fg);
+}
+button.icon-button:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+button.icon-button.small {
+  width: 24px;
+  height: 24px;
+}
+/* A blue dot on its corner: something it sets is on (Home's filters). It lands with a small bounce and leaves quicker. */
+.icon-button[data-badge]::before {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--badge);
+  box-shadow: 0 0 0 2px var(--bg);
+  transform: scale(0);
+  transition: transform 150ms ease-in-out;
+}
+.icon-button[data-badge="on"]::before {
+  transform: scale(1);
+  transition: transform 250ms cubic-bezier(0.34, 1.36, 0.64, 1);
+}
+.icon-button[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  z-index: 5;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  background: var(--fg);
+  color: var(--bg);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 28px;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease-in-out;
+}
+.icon-button[data-tip]:hover::after,
+.icon-button[data-tip]:focus-visible::after {
+  opacity: 1;
+  transition-delay: 500ms;
+}
+.icon-button[aria-expanded="true"]::after {
+  display: none;
+}
+@media (hover: none) {
+  .icon-button[data-tip]::after {
+    display: none;
+  }
+}
+
+/* An icon that changes state (components/Icon.tsx IconSwap): the old one shrinks and blurs out as the new one comes in. */
+.icon-swap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+.icon-swap-in,
+.icon-swap-out {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.icon-swap-in.swapping {
+  animation: icon-swap-in 250ms ease-in-out both;
+}
+.icon-swap-out {
+  animation: icon-swap-out 250ms ease-in-out both;
+}
+@keyframes icon-swap-in {
+  from {
+    opacity: 0;
+    filter: blur(2px);
+    transform: scale(0.25);
+  }
+}
+@keyframes icon-swap-out {
+  to {
+    opacity: 0;
+    filter: blur(2px);
+    transform: scale(0.25);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .menu[data-placed],
+  .icon-swap-in.swapping {
+    animation: none;
+  }
+  .icon-button,
+  .icon-button::before,
+  .icon-button::after,
+  .home-search,
+  .home-add {
+    transition: none !important;
+  }
+  .icon-swap-out {
+    display: none;
+  }
+}
+/* Phones: the tools go under the title, the search on a row of its own. */
+@media (max-width: 560px) {
+  .home-tools {
+    flex-basis: 100%;
+    flex-wrap: wrap;
+  }
+  .home-search {
+    flex: 1 1 100%;
+  }
 }
 .files {
   list-style: none;
@@ -2089,41 +2443,215 @@ button.file-row-open {
 }
 .file-row-title {
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 400;
 }
 .file-row-meta {
   font-size: 12px;
   color: var(--muted);
 }
-.home-head-actions {
-  display: flex;
-  gap: 4px;
-}
-.home-trash {
-  font-size: 12px;
-}
-/* A long press opens the file's menu, not the phone's own. */
+/* A row's error wraps under it. */
 .file-row {
   flex-wrap: wrap;
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
 }
-.file-row-error {
-  flex-basis: 100%;
-  margin: 0 8px 6px 52px;
-  font-size: 12px;
+/* The design system's SkeletonReveal (components/SkeletonReveal.tsx): shapes that pulse while something loads, then
+   cross-fade into it over 400ms with a 2px blur. Both share one grid cell, so nothing jumps. */
+.reveal {
+  display: grid;
 }
-.file-row-more {
+.reveal > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.reveal-skeleton {
+  pointer-events: none;
+  transition: opacity 400ms ease-in-out;
+}
+.reveal-content {
+  transition:
+    opacity 400ms ease-in-out,
+    filter 400ms ease-in-out;
+}
+.reveal[data-phase="fade"] .reveal-skeleton {
+  opacity: 0;
+}
+.reveal[data-phase="wait"] .reveal-content,
+.reveal[data-phase="skeleton"] .reveal-content {
+  opacity: 0;
+  filter: blur(2px);
+  visibility: hidden;
+  transition: none;
+}
+/* Home's list and grid arrive the same way, when the apps load and on a switch between them: one short fade. */
+.view-in {
+  animation: view-in 200ms ease-in-out;
+}
+@keyframes view-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .view-in {
+    animation: none;
+  }
+}
+.skeleton {
+  display: block;
   flex: none;
-  width: 28px;
-  justify-content: center;
-  padding: 0;
-  margin-right: 4px;
+  height: 12px;
+  border-radius: 5px;
+  background: var(--fill-hover);
+  animation: skeleton-pulse 900ms ease-in-out infinite alternate;
 }
-/* Home's apps. */
+.skeleton-lines {
+  gap: 8px;
+}
+@keyframes skeleton-pulse {
+  to {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+  }
+  .reveal-skeleton,
+  .reveal-content {
+    transition: none;
+  }
+}
+
+/* Home's apps as the icon grid. Its columns are as wide as an icon and spread edge to edge, so the first icon starts
+   under the title and the last ends under Add, as the list's rows do. A name is centred under its icon and may be
+   wider than it. */
 .home-grid {
-  margin-top: 16px;
+  margin-top: 24px;
+  grid-template-columns: repeat(auto-fill, var(--icon));
+  justify-content: space-between;
+  gap: 28px 32px;
+}
+.home-grid .app-icon {
+  padding: 0;
+}
+.home-grid .app-label {
+  flex: none;
+  max-width: calc(var(--icon) + 28px);
+}
+.home-grid .update-badge {
+  top: -4px;
+}
+@media (max-width: 520px) {
+  .home-grid {
+    grid-template-columns: repeat(4, var(--icon));
+    gap: 24px 0;
+  }
+  .home-grid .app-label {
+    max-width: calc(var(--icon) + 20px);
+  }
+}
+
+/* Home's apps as list rows (HomeSheets.tsx AppList), after the design system's ListRow: two columns, a 36px
+   outlined tile, the name and one muted line, then More. */
+/* 8px above: with a row's own 16px over its icon, the first icon is 24px under the top row, as the grid's is. */
+.app-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 0 32px;
+}
+.app-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 68px;
+}
+button.app-row-open {
+  --icon: 36px;
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-weight: 400;
+  text-align: left;
+  cursor: pointer;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.app-row-open:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 4px;
+  border-radius: 10px;
+}
+.app-row-media {
+  flex: none;
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.app-row-media .icon-tile {
+  border-radius: 0;
+}
+.app-row-media .icon-tile::after {
+  content: none;
+}
+.app-row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.app-row-title,
+.app-row-desc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-row-title {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+}
+/* What the app is, on one line: an app's description leads with a sentence short enough to fit (Dashboard's snippet). */
+.app-row-desc {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--muted);
+}
+.app-row-desc.update {
+  color: var(--fg);
+}
+button.app-row-more {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+}
+button.app-row-more:hover,
+button.app-row-more[aria-expanded="true"] {
+  background: var(--fill);
+  color: var(--fg);
 }
 
 /* App info's Files: the app's files and where each is stored. */
@@ -2264,24 +2792,181 @@ button.file-row-open {
   background: var(--danger);
   color: #fff;
 }
-.picker-new {
-  display: flex;
-  gap: 8px;
+/* Open by URL, in the look of Home's top row: a soft sheet, a pill field and pill buttons. The field is the design
+   system's TextField: on an error it shakes once, its edge turns red and the message slides in under it. */
+.open-url {
+  padding: 24px;
+  border: none;
+  border-radius: 20px;
+  box-shadow:
+    var(--menu-shadow),
+    0 24px 64px rgb(0 0 0 / 0.16);
 }
-.picker-new input {
+.open-url h2 {
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 500;
+}
+.open-url form {
+  display: block;
+}
+.open-url .sheet-text {
+  margin-top: 6px;
+  font-size: 14px;
+  line-height: 20px;
+}
+.url-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  background: var(--bg);
+  color: var(--muted);
+  cursor: text;
+  transition:
+    border-color 150ms ease-in-out,
+    box-shadow 150ms ease-in-out;
+}
+.url-field:focus-within {
+  border-color: color-mix(in srgb, var(--fg) 30%, var(--bg));
+}
+.url-field[data-invalid] {
+  border-color: var(--danger);
+  box-shadow: inset 0 0 0 0.5px var(--danger);
+}
+.url-field.shaking {
+  animation: field-shake 400ms ease-in-out;
+}
+@keyframes field-shake {
+  20% {
+    transform: translateX(-8px);
+  }
+  40% {
+    transform: translateX(8px);
+  }
+  60% {
+    transform: translateX(-6px);
+  }
+  80% {
+    transform: translateX(6px);
+  }
+}
+.url-field svg {
+  flex: none;
+}
+.url-field input {
   flex: 1;
   min-width: 0;
-  height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
+  height: 100%;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: none;
   color: var(--fg);
   font: inherit;
+  font-size: 14px;
+  font-weight: 400;
 }
-.picker-new input:focus {
+.url-field input::placeholder {
+  color: #a3a3a3;
+  font-weight: 300;
+}
+.url-field-error {
+  margin: 6px 14px 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--danger);
+  animation: field-error-in 150ms ease-out;
+}
+@keyframes field-error-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+.open-url-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+.open-url-actions button {
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 9999px;
+  font-size: 14px;
+  font-weight: 400;
+  transition:
+    background-color 150ms ease-in-out,
+    border-color 150ms ease-in-out,
+    opacity 150ms ease-in-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .url-field.shaking,
+  .url-field-error {
+    animation: none;
+  }
+}
+/* Settings: one dialog (src/components/Settings.tsx), its panes named down the side, or across the top on a phone. */
+
+.settings-dialog {
+  width: min(760px, calc(100vw - 32px));
+  height: min(600px, calc(100dvh - 32px));
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 0.18);
+  overflow: hidden;
+}
+
+.settings-dialog[open] {
+  display: grid;
+  grid-template-columns: 184px minmax(0, 1fr);
+}
+
+.settings-dialog::backdrop {
+  background: rgb(0 0 0 / 0.32);
+}
+
+.settings-dialog nav {
+  position: relative;
+  min-height: 0;
+  padding: 16px 8px;
+  border-right: 1px solid var(--border);
+  background: var(--subtle);
+  overflow-y: auto;
+}
+
+.settings-dialog nav h2 {
+  margin: 0 8px 12px;
+  font-size: 16px;
+}
+
+.settings-tabs {
+  display: grid;
+  gap: 2px;
+}
+
+.settings-tabs button {
+  padding: 0 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.settings-tabs button:hover,
+.settings-tabs button:focus-visible {
   outline: none;
-  border-color: var(--muted);
+  background: var(--fill-hover);
 }
 
 /* Quick open (src/components/QuickOpen.tsx, ⌘K): a name, then the files with it and where each is, near the top so
@@ -2343,7 +3028,67 @@ button.file-row-open {
 }
 
 /* Settings */
+.settings-tabs button[aria-current] {
+  background: var(--fill-hover);
+  color: var(--fg);
+  font-weight: 500;
+}
 
+button.settings-close {
+  position: absolute;
+  top: 14px;
+  right: 8px;
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+}
+
+.settings-pane {
+  min-height: 0;
+  padding: 20px 24px;
+  overflow-y: auto;
+}
+
+.settings-pane > section:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.settings-pane > section:last-child {
+  margin-bottom: 0;
+}
+
+@media (max-width: 600px) {
+  .settings-dialog[open] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .settings-dialog nav {
+    padding: 12px 8px 8px;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+    overflow: visible;
+  }
+  .settings-dialog nav h2 {
+    margin-bottom: 8px;
+  }
+  .settings-tabs {
+    display: flex;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .settings-tabs button {
+    flex: none;
+  }
+  button.settings-close {
+    top: 10px;
+  }
+  .settings-pane {
+    padding: 16px;
+  }
+}
+
+/* The sign-in window's page (src/pages/ConnectionSignIn.tsx). */
 .settings h1 {
   margin: 0 0 24px;
   font-size: 22px;
@@ -2967,7 +3712,7 @@ input.picker-folder-name:focus-visible {
   min-width: 0;
 }
 
-/* Manage accounts (/accounts) */
+/* Settings' Accounts (src/components/Accounts.tsx) */
 
 .accounts-error {
   margin: 0 0 16px;

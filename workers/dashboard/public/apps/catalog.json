@@ -187,6 +187,15 @@
       "publisher": "assistant-ui",
       "feed": "https://appos.assistant-ui.workers.dev/mint/assistant-ui/examples/updates.json",
       "bundle": "https://bundles.cdn.auiusercontent.com/did%3Aweb%3Aappos.assistant-ui.workers.dev%3Amint%3Aassistant-ui%3Aexamples/6efd613b537c30987ccecd84d54313ef5c89d35d6b5df2bf1f138560a472aa0646da816c058059268bc488c6acc623276e6daaf12a773e4c07e25b8b616c078a"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:shiplog",
+      "name": "Shiplog",
+      "description": "A repository's commits, newest or oldest first, everyone's or one person's. Needs GitHub connected.",
+      "icon": "shiplog/icon.svg",
+      "publisher": "appos.assistant-ui.workers.dev",
+      "feed": "shiplog/updates.json",
+      "bundle": "shiplog/shiplog.swbn"
     }
   ]
 }

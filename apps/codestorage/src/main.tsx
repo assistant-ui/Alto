@@ -2674,16 +2674,8 @@ async function start() {
   }
   const had = await getMeta(id);
   meta = had ?? { id, name: NEW_NAME };
-  // A file on this device goes to the person's host as soon as one takes it (signed in), keeping its id: the
+  // appOS moves a file on this device to the person's host as soon as one takes it (signed in), keeping its id: the
   // repository this origin kept for it moves into it below. Signed out, it stays here.
-  let movedHere = false;
-  if (file?.kind === "local" && !file.actor && !had?.movedTo) {
-    const moved = await appos.moveLiveFile().catch(() => null);
-    if (moved) {
-      file = { ...file, kind: "cloud", actor: moved.actor };
-      movedHere = !!had;
-    }
-  }
   // A file in the appOS cloud: its LiveWorker holds the repository. Anything else keeps it on this device.
   if (file?.kind === "cloud" && file.actor) {
     worker = await appos.liveWorkers.open(file.actor);
@@ -2704,7 +2696,7 @@ async function start() {
     // Only into the person's own, empty repository, never one shared with them. The copy here goes once the server's
     // reads back whole, so a move cut short runs again on the next open.
     if (!Object.keys(refs.branches).length && worker.roles.includes("owner")) {
-      if (movedHere || (had && !had.movedTo && (await hasRepo(id)))) await adopt();
+      if (had && !had.movedTo && (await hasRepo(id))) await adopt();
     }
   } else {
     // v1, a repository on this device. Remove this path on Jan 12, 2027 (fs.ts, store.ts's git and moves,

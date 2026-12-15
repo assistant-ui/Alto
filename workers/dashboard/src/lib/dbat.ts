@@ -6,13 +6,14 @@
 // A file on another host (one the shell is signed in to, host-client.ts) has its own host's broker: framed here the
 // first time an app on such a file asks for a token (brokerHelloFor), found as a site finds it (appos-host's unstable_dbatBroker:
 // the host's /.well-known/openid-configuration), so the app's calls go to that host with a token of its own too.
-import { useEffect, useRef, useState, createElement } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, createElement } from "react";
 import { useAccount } from "./cloud";
 import { brokerHello as hostBrokerHello, brokerNamed, unstable_dbatBroker, type DbatBroker as HostBroker } from "../../../../packages/appos-host/src/dbat";
 import { fileHost, onShellHost } from "../../../../packages/appos-client/src/dbat";
 import { clientMetadata } from "../../client-metadata";
+import { REMOTE_BROKER_PATH } from "./broker-path";
 import { promptQueue } from "./prompt-queue";
-import { wordAfterSignIn } from "./connect-wait";
+import { returnFrom, returnNote, stillHere, wordAfterSignIn } from "./connect-wait";
 
 /** The broker's frame name (dbat.ts BROKER_NAME). */
 export const BROKER_NAME = "dbat";
@@ -59,8 +60,18 @@ export async function brokerHelloFor(actor: string | undefined): Promise<{ frame
 /** What each remote broker last said: ready, or that the person must sign in there or let this shell in first. */
 type BrokerWord = "ready" | "login_required" | "consent_required";
 const remoteWord = new Map<string, BrokerWord>();
-/** Waiting for a broker framed again (connectHost) to say how it went. */
+/** Waiting for a broker framed again (reachHost) to say how it went. */
 const wordWaiters = new Map<string, (word: BrokerWord) => void>();
+
+/** A host whose broker waits for its Allow tap (storage access): AllowSheet shows it. */
+let allowing: { host: string } | undefined;
+const allowListeners = new Set<() => void>();
+function allowNeeded(host: string, on: boolean): void {
+  if (on) allowing = { host };
+  else if (allowing?.host === host) allowing = undefined;
+  else return;
+  allowListeners.forEach((f) => f());
+}
 
 /** Frames the broker of `host` here, keeping what it says (connectHost reads it). */
 function frameRemote(host: string): HostBroker | undefined {
@@ -71,7 +82,7 @@ function frameRemote(host: string): HostBroker | undefined {
     wordWaiters.delete(host);
   };
   try {
-    const broker = unstable_dbatBroker({ host, clientId: me.client_id, redirectUri: me.redirect_uris[0]!, onReady: () => said("ready"), onSignInRequired: said });
+    const broker = unstable_dbatBroker({ host, clientId: me.client_id, redirectUri: me.redirect_uris[0]!, framePath: REMOTE_BROKER_PATH, onReady: () => said("ready"), onSignInRequired: said, onAllowNeeded: (on) => allowNeeded(host, on) });
     remote.set(host, broker);
     framedAt.set(broker, Date.now());
     return broker;
@@ -83,15 +94,22 @@ function frameRemote(host: string): HostBroker | undefined {
 /**
  * "Connect home.example.com": the host of the file an app opened wants the person first, to sign in there or to let this
  * shell use their account there (its broker said login_required or consent_required), so the app's own calls get no
- * token. Continue's click opens the host's own sign-in in a window of its own (DbatBroker.signIn), never a frame (Section
- * 7); the host sends it back to this shell's /accounts, it closes then, and the broker asks again.
+ * token. Continue's click sends the whole tab to the host's own sign-in (DbatBroker.signIn), never a popup or a frame
+ * (Section 7). Being a visit of the host's own, it sets the host's broker cookie; the host sends the tab back to this
+ * shell's /accounts, which goes back to the page the person was on (takeConnectReturn), and its broker asks again.
  */
 export interface ConnectPrompt {
   id: number;
   /** The host's name. */
   host: string;
-  reason: "login_required" | "consent_required";
-  /** Opens the host's sign-in: run from Continue's own click (a popup needs it). */
+  /**
+   * login_required, consent_required: the host's broker said so. unreachable: it never spoke here (the browser keeps
+   * this page from a host on the person's local network until they allow it, or the host is offline).
+   * `blocked`: the browser said no to the local network for this appOS, so only its site settings can change it.
+   */
+  reason: "login_required" | "consent_required" | "unreachable";
+  blocked?: boolean;
+  /** Continue: run from its own click (the browser's local network question needs one). */
   go: () => void;
   answer: (went: boolean) => void;
 }
@@ -102,46 +120,75 @@ export const onConnectPrompts = connectPrompts.on;
 export const answerConnectPrompt = connectPrompts.answer;
 
 const connecting = new Map<string, Promise<boolean>>();
-/** How long the broker, asking again after the sign-in window came back, has to say it's ready. */
+/** How long a broker framed again (reachHost) has to say how it went. */
 const CONNECT_WAIT_MS = 20_000;
+
+/** The page to come back to after a host's sign-in (connectHost), kept for this tab while it is away. */
+const RETURN_KEY = "appos:connect-return";
+
+/** How long Continue waits for this page to leave for the host's sign-in before it counts as not gone. */
+const LEAVE_MS = 10_000;
+
+/** The page this tab left for a host's sign-in, once and only lately (the host sends it back to /accounts), or undefined. */
+export function takeConnectReturn(): string | undefined {
+  try {
+    const back = returnFrom(sessionStorage.getItem(RETURN_KEY));
+    sessionStorage.removeItem(RETURN_KEY);
+    return back;
+  } catch {
+    return undefined;
+  }
+}
+
+function forgetReturn(): void {
+  try {
+    sessionStorage.removeItem(RETURN_KEY);
+  } catch {
+    // Storage blocked: nothing was kept.
+  }
+}
 
 /**
  * For an app whose file is on another host whose broker refused this shell (login_required, consent_required): asks
- * the person to connect that host (ConnectPrompt), opens its sign-in, then waits for its broker's word. True once it hands out tokens, so the app asks again. One question per host at a time; false when there is
+ * the person to connect that host (ConnectPrompt), and Continue leaves for its sign-in (this page comes back after,
+ * and the app asks again). True once the host hands out tokens; one question per host at a time; false when there is
  * nothing to connect or the person says no.
  */
 export function connectHost(actor: string | undefined): Promise<boolean> {
   if (onShellHost(actor)) return Promise.resolve(false);
   const host = fileHost(actor, location.origin);
-  const word = host ? remoteWord.get(host) : undefined;
-  if (!host || !word) return Promise.resolve(false);
+  // A host found to have no broker at all: nothing the person can connect.
+  if (!host || missedLately(host)) return Promise.resolve(false);
+  const word = remoteWord.get(host);
   if (word === "ready") return Promise.resolve(true);
   let pending = connecting.get(host);
+  if (!pending && !word) {
+    pending = reachHost(host).then((r) => r === "reached").finally(() => connecting.delete(host));
+    connecting.set(host, pending);
+  }
   if (!pending) {
     pending = (async () => {
       const broker = remote.get(host);
       if (!broker) return false;
-      let signedIn: Promise<boolean> | undefined;
       const [went] = await connectPrompts.ask({
         host: new URL(host).host,
-        reason: word,
-        // The host's own sign-in, in a window of its own (appos-host's DbatBroker.signIn): opened from Continue's click.
+        reason: word!,
+        // The host's own sign-in, in this tab (appos-host's DbatBroker.signIn); back to this page after.
         go: () => {
-          signedIn = broker.signIn({ popup: true });
+          try {
+            sessionStorage.setItem(RETURN_KEY, returnNote(location.pathname + location.search + location.hash));
+          } catch {
+            // Storage blocked: the person comes back to Accounts.
+          }
+          broker.signIn();
         },
       });
-      if (!went || !signedIn) return false;
-      // The broker asks the host again once the window is back (however long the sign-in took), and says what it answered.
-      const said = await wordAfterSignIn<BrokerWord>(
-        signedIn,
-        (done) => {
-          remoteWord.delete(host);
-          wordWaiters.set(host, done);
-        },
-        CONNECT_WAIT_MS,
-      );
-      if (said !== "ready") wordWaiters.delete(host);
-      return said === "ready";
+      if (!went) return false;
+      // Continue: this page is leaving, and its app asks again when it comes back. One still here (Back from the host,
+      // or no sign-in page to go to) didn't connect: its call fails as it was, and Connect may ask again.
+      await stillHere(window, LEAVE_MS);
+      forgetReturn();
+      return false;
     })().finally(() => connecting.delete(host));
     connecting.set(host, pending);
   }
@@ -220,4 +267,137 @@ export function DbatBroker() {
       ? { position: "fixed", left: 0, right: 0, bottom: 0, width: "100%", height: 56, border: 0, zIndex: 2147483647, background: "Canvas" }
       : { position: "fixed", width: 0, height: 0, border: 0, visibility: "hidden" },
   });
+}
+
+const FRAME_HIDDEN = "position:fixed;width:0;height:0;border:0;visibility:hidden";
+const browserName = () => (/Safari\//.test(navigator.userAgent) && !/Chrome|Chromium|CriOS|Android/.test(navigator.userAgent) ? "Safari" : "Your browser");
+
+/**
+ * "Safari needs your OK for appOS to reach home.example.com.": the shell's own sheet, over the whole page and never in an
+ * app's area, since reaching a host is the shell's business, not any app's. A host's broker waits for a tap for storage access (only
+ * where the browser wants one, once per browser and host: after it, its refresh cookie carries on). The sheet says why;
+ * the button is the broker's own (its frame laid over the sheet's slot), since only a tap in that frame counts. Not now
+ * hides it; the app's ask then times out as it would.
+ */
+export function AllowSheet() {
+  const [want, setWant] = useState(allowing);
+  const slot = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const f = () => setWant(allowing);
+    allowListeners.add(f);
+    return () => void allowListeners.delete(f);
+  }, []);
+  useLayoutEffect(() => {
+    const frame = want && remote.get(want.host)?.frame;
+    if (!frame) return;
+    const place = () => {
+      const r = slot.current?.getBoundingClientRect();
+      if (r) frame.style.cssText = `position:fixed;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;border:0;z-index:2147483647;background:transparent;color-scheme:light dark`;
+    };
+    place();
+    addEventListener("resize", place);
+    return () => {
+      removeEventListener("resize", place);
+      frame.style.cssText = FRAME_HIDDEN;
+    };
+  }, [want]);
+  if (!want) return null;
+  const host = new URL(want.host).host;
+  return createElement(
+    "div",
+    { className: "allow-sheet-backdrop" },
+    createElement(
+      "div",
+      { className: "app-info allow-sheet", role: "dialog", "aria-label": `Allow ${host}` },
+      createElement("p", { className: "notice" }, `${browserName()} needs your OK for appOS to reach ${host}.`),
+      createElement("div", { ref: slot, className: "allow-sheet-slot" }),
+      createElement("div", { className: "app-info-actions" }, createElement("button", { type: "button", className: "ghost", onClick: () => allowNeeded(want.host, false) }, "Not now")),
+    ),
+  );
+}
+
+/** Whether the browser lets this page reach the person's local network: "denied" once they said no. */
+async function localNetworkState(): Promise<PermissionState | undefined> {
+  try {
+    return (await navigator.permissions.query({ name: "local-network-access" as PermissionName })).state;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether the unreachable-host sheet was shown for `host` in this session (Continue or Cancel): it isn't again. */
+const askedKey = (host: string) => `appos:connect-asked:${host}`;
+function askedThisSession(host: string): boolean {
+  try {
+    return sessionStorage.getItem(askedKey(host)) !== null;
+  } catch {
+    return false;
+  }
+}
+function noteAsked(host: string): void {
+  try {
+    sessionStorage.setItem(askedKey(host), String(Date.now()));
+  } catch {
+    // Storage blocked: asked again next time.
+  }
+}
+
+/** Whether this browser keeps this page from the person's local network (its permission not granted), so a host there can't be reached until they allow it. */
+const localNetworkKeptOut = (network: PermissionState | undefined) => network === "prompt" || network === "denied";
+
+/**
+ * "Connect <host>" for a host whose broker never spoke here, only when this browser is what keeps it out: Chrome's
+ * local network check (a home server on a tailnet, its permission not granted). The shell's CSP lets every host's
+ * /dbat/frame in (csp.ts), and frameRemote frames a broker nowhere else, so the CSP never keeps one out. A host that is
+ * offline or slow gets no sheet ("offline": the app shows its plain offline state), and the sheet shows once per host
+ * per session, Cancel included. Continue's click asks the host from this page (which brings up the browser's
+ * question), then frames its broker again; "reached" once the broker speaks, so the app asks again (and a host that
+ * wants a sign-in gets that sheet next).
+ */
+async function reachHost(host: string): Promise<"reached" | "declined" | "offline"> {
+  const network = await localNetworkState();
+  if (!localNetworkKeptOut(network)) return "offline";
+  if (askedThisSession(host)) return "declined";
+  noteAsked(host);
+  const blocked = network === "denied";
+  let reached: Promise<boolean> | undefined;
+  const [went] = await connectPrompts.ask({
+    host: new URL(host).host,
+    reason: "unreachable",
+    ...(blocked ? { blocked: true } : {}),
+    go: () => {
+      reached = (async () => {
+        // From the click: Chrome asks the person about the local network for a request this page makes itself.
+        const answered = await fetch(`${host}/.well-known/openid-configuration`, { credentials: "omit", cache: "no-store" }).then(
+          (r) => r.ok,
+          () => false,
+        );
+        if (!answered) return false;
+        remote.get(host)?.destroy();
+        remote.delete(host);
+        retryAfter.delete(host);
+        return !!frameRemote(host);
+      })();
+    },
+  });
+  if (!went || !reached) return "declined";
+  const said = await wordAfterSignIn<BrokerWord>(
+    reached,
+    (done) => {
+      remoteWord.delete(host);
+      wordWaiters.set(host, done);
+    },
+    CONNECT_WAIT_MS,
+  );
+  const spoke = said !== "closed" && said !== "timeout";
+  if (!spoke) wordWaiters.delete(host);
+  return spoke ? "reached" : "declined";
+}
+
+/** Whether a host the app's file is on is out of reach for no reason the person can fix here (offline, slow). */
+export async function hostOffline(actor: string | undefined): Promise<boolean> {
+  if (onShellHost(actor)) return false;
+  const host = fileHost(actor, location.origin);
+  if (!host || remoteWord.has(host) || missedLately(host)) return false;
+  return !localNetworkKeptOut(await localNetworkState());
 }

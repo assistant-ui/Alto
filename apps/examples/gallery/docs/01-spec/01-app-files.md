@@ -6,9 +6,9 @@ An appOS app is a signed Web Bundle (`.swbn`): a static web app packed into one 
 
 There is no install step. An app is code; its data is in files. Home shows your apps: you go through the app you want to use, and the app knows best how to show and group its files (a photos app shows all its photos at once instead of a picker per photo).
 
-- **Decision (Nov 20):** app-centric. Home shows apps, and opening one goes straight into it. This reverses the files-first Home of decision 19, which stays one tap away as **Recent files**. Where data lives is in each app's App info and in the Files app.
+- **Decision (Nov 20):** app-centric. Home shows apps, and opening one goes straight into it. This reverses the files-first Home of decision 19. Where data lives is in each app's App info and in the Files app, which Home's dock keeps (Dec 14: Home's Recent files view went).
 - **Decision (Dec 7):** a file-based app opens on a start page where you pick or make a file (AUI-744). This replaces "no sheet in between" for apps with `appos.extension`.
-- **A file is a LiveWorker** on one of your hosts ([LiveWorkers](08-live-workers.md)), or a file on this device. **Recent files** (on Home) lists them from every host the shell is signed in to, in one list, newest first: the app's icon, the file's name, its host and when you last opened it.
+- **A file is a LiveWorker** on one of your hosts ([LiveWorkers](08-live-workers.md)), or a file on this device. The **Files app** (in Home's dock) lists them from every host the shell is signed in to.
 - **Open a file** and its app opens on it, in a tab.
 - **Files from other devices**: a host lists every file with its app (`GET /files` on a host, `/api/cloud/actors` in the cloud: `{ did, name?, src }`, `src` the app's `.swbn` or update feed). Home shows them even when the app isn't on this device yet; opening one gets the app from `src` (only if it is that DID), then opens the file. Until then, its menu has only **Remove from Home**.
 - **Open an app** (from Home, Apps, the canvas launcher, the App Store or an install link):
@@ -19,14 +19,14 @@ There is no install step. An app is code; its data is in files. Home shows your 
   - A home file comes first in each list, marked Home. It has focus (else the first file does), so Enter opens it. With no files yet there is only New file, and a line saying where a new one is stored.
   - Picking or making a file turns the tab into that file, in the same place (on the canvas, the same window).
   - **Any other app** opens on its home file, if it has one. Otherwise it opens the file or workspace you used last (opening or switching to its tab counts), or a new one.
-  - A file opened from Recent files, the Files app, App info, a link or a reload opens directly, with no start page.
+  - A file opened from the Files app, App info, a link or a reload opens directly, with no start page.
 - **App info** (an app's menu) lists the app's files: name, where each is stored (this device, the appOS cloud or a host, shared with you or by link), its size when the host reports it (the appOS cloud does), and when you last opened it. Open one, or New.
 - **Open** a share link, or a `.swbn` opened with appOS, and it just runs, in a tab. Its file is on Home from then on.
 - **Apps load from where they are published.** An app from a URL (the App Store, an install link, Open by URL, a share link, a file from another device) is read from its URL file by file, by HTTP Range requests, each file checked against the bundle's signed list; nothing is downloaded or stored whole. "Installed" means the app is in your apps, remembered with its URL and its own origin. Its updates are what its URL or feed serves, checked the same way, never older than a build that ran. Offline, it opens once it has run on this device, with the files it read then; a file it never read says that you're offline. Only a bundle with no URL (dragged, `appos push`, `appos.install`) or one signed before signed file lists is stored whole, and such an app moves to its URL, giving up the stored copy and keeping its data, as soon as it is installed or updated from one. Saving apps whole for offline use is for desktop shells, later.
 - **Drag** a `.swbn` onto appOS to get the app. An unsigned `.wbn` works too: it is signed on this device and becomes an app of your own. From a URL: `/?install=<url-of-bundle>` (the URL must allow cross-origin requests).
 - **From another app**: `await appos.install(bundle)` hands appOS a signed bundle's bytes, an `ArrayBuffer` of up to 32 MB that the call takes over. appOS asks in its own prompt, "Install <name> from <app>?". Install and open installs it and opens it in a tab, and the call answers `{ name, did }`; Cancel rejects with CloudError `declined`. Unsigned bundles are refused (`unsigned`). The new app is like any other: its own sandbox, its own data. Bakeoff's Play installs an app an agent built this way.
 - **Delete** a file: right-click it, long-press it on a phone, or press Delete on it. One confirm, Cancel first.
-  - A file you own on a host is deleted there, for everyone who has access. In the appOS cloud it goes to **Trash** for 30 days (Home → Trash, or Files → the host → Trash: Restore, Delete forever, Empty Trash), then for good. On other hosts it goes now.
+  - A file you own on a host is deleted there, for everyone who has access. In the appOS cloud it goes to **Trash** for 30 days (Home's dock → Trash, or Files → the host → Trash: Restore, Delete forever, Empty Trash), then for good. On other hosts it goes now.
   - A file shared with you can't be deleted: **Remove from Home** hides it on this device. Opening it again brings it back.
   - A file on this device goes with its data. A workspace goes alone: its files stay.
   - A home file can be deleted. The next file New makes of the app on that host is its home file again (an app without `appos.extension` makes it the next time it opens).
@@ -83,7 +83,7 @@ await appos.files.open(mine[0].address); // opens it in its own tab
 - `recent()` is the ones the person opened on this device, newest first (when its tab opens or is selected; made counts). `limit` is 10 unless set, 50 at most.
 - Each file has its `name`, its `folder` (the person's folders on its host, as a path; "" at the top and for a file someone shared with them), its `host` as people read it ("appOS cloud", "This device", a host's name), `updatedAt` (when it last changed, to the minute, where its host keeps that: the appOS cloud does), `openedAt` (when they last opened it here), `shared` (someone besides its owner is in it, it is someone else's, or it is shared by link) and its `address`.
 - Never its data, a LiveWorker's id or a live file's id. `address` is the file's address where it has one (the appOS cloud), which changes when it is renamed or moved; a file without one yet (another host, this device) has a stand-in, `appos:file:…`, made from its app and id but not the id. List again rather than keeping addresses.
-- `open(address)` opens the file in its own tab, as Recent files does; the app's frame there gets it from `appos.liveFile()`. The shell opens it only after finding that address among this app's files the person can reach now. Any other address (another app's file, one they can't reach, one that names nothing) rejects with `no-file`, the same answer for each.
+- `open(address)` opens the file in its own tab, as App info does; the app's frame there gets it from `appos.liveFile()`. The shell opens it only after finding that address among this app's files the person can reach now. Any other address (another app's file, one they can't reach, one that names nothing) rejects with `no-file`, the same answer for each.
 - New stays the shell's: `appos.newLiveFile()` or `appos.files.create()`.
 
 ### Workspaces
@@ -101,6 +101,7 @@ Opening the same DID again updates the app and keeps its data. A share link `/a/
 Files is an app in the App Store (`apps/files`, `did:web:appos.assistant-ui.workers.dev:apps:files`), not part of the shell. It is a file manager for your hosts: first the hosts (this device, the appOS cloud, then each saved host, empty ones too); double-click one to see its folders and files, as the host keeps them; double-click a folder to go in, a file to open it in its app. Breadcrumbs, icons or a list (kind, size, when opened), sort by name or date.
 
 - **Rename**, **Move to…** (or drag onto a folder or a breadcrumb), **Share…**, **Copy link** and **Delete** on a file's menu (right-click, "…", or F2 and Delete). Only the owner renames, moves, shares and trashes a file; for anyone else Delete removes it from their view, and it stays theirs.
+- **Duplicate** on a file you own in the appOS cloud: a copy beside it, named like "Plan (2)". **Fork into Mail…** for each [fork](02-signing.md#forks) of the file's app that you made on this device: the copy becomes a file of the fork, after appOS asks "Fork Plan into your fork of Mail? You made this fork on this device. It will read everything in Plan." An app that only says it was forked from Mail (its `appos.heritage`) is never offered. Either way the file itself stays as it is, and its sign-ins and the people it is shared with aren't copied ([Forking a file](08-live-workers.md#forking-a-file)).
 - **New folder**, and rename, move or delete a folder (an empty one), on a host that keeps folders.
 - **Trash** per host (the appOS cloud): Restore, Delete forever, Empty Trash.
 - A people icon marks a file someone besides its owner is in.
@@ -112,13 +113,16 @@ await appos.files.rename(key, "Plan");                     // "name-taken" when 
 await appos.files.move(key, folders[0].id);                // "" for the top
 await appos.files.delete(key, { expect: "trash" });       // "trash" | "delete" | "remove"; "changed" if it would now do another
 await appos.files.share(key);                              // the shell's Share sheet
+await appos.files.fork(key);                               // a duplicate; resolves to its name
+await appos.files.fork(key, { into: file.forks[0].did });  // into a fork of its app; appOS asks first ("cancelled" on no)
 const trash = await appos.files.trash();                   // then restore(key), purge(key) or emptyTrash()
 await appos.files.folders.create("cloud", "Work");         // rename, move, delete
 ```
 
 - `appos.files.all()` is read-only: each file's key, title, app (DID, name, icon, extension), host, folder, address, where it is stored, size, when it was opened, the user's role, and whether it is shared; each host's folders. Never its data, link keys or tokens. The Files app's own files are left out.
+- `appos.files.fork(key, { into })` copies a file on its host. Only the owner of a file on the appOS cloud forks it. `into` is the DID of a fork of the file's app that the user made on this device (appOS keeps that record as it makes a fork; `appos.heritage` doesn't count), one of the file's `forks` (`[{ did, name }]` in `appos.files.all()`); any other app is refused with `not-a-fork`. The Files app only asks: appOS shows the question itself and makes the copy.
 - `appos.files.delete(key, { expect })`: `expect` is what the menu showed the person. When the shell would now do something else (the file's app was installed in another tab meanwhile), it does nothing and rejects with `changed`, `details.kind` saying what Delete does now; Files asks again with that. Without `expect` it just does it.
-- `appos.files.openInApp(key)` asks the shell to open the file in its app, as Recent files does. It gives the caller nothing. The other calls change only where a file is and what it's called, through its host, which enforces who may.
+- `appos.files.openInApp(key)` asks the shell to open the file in its app, as App info does. It gives the caller nothing. The other calls change only where a file is and what it's called, through its host, which enforces who may.
 - Only the Files app's DID gets any of these; every other app gets `forbidden`. There is no prompt and no grant in Settings: the shell gives it by DID, and the DID is a did:web on appOS's own domain, so only appOS's key signs a bundle that passes as it.
 - Why an app, not a built-in: it shows the capability model can carry a system view (a signed DID, a scoped read-only API), and it ships and updates through the store like any app.
 
@@ -151,14 +155,13 @@ const file = await appos.liveFile();        // { id, kind: "local" | "cloud", pr
 const key = file?.primary ? "notes" : `notes:${file.id}`;
 appos.onLiveFileRemoved((ids) => ids.forEach((id) => localStorage.removeItem(`notes:${id}`)));
 await appos.newLiveFile();                  // a new file of this app, in its own tab
-await appos.moveLiveFile();                 // this file, on this device, to the person's host: { actor } or null
 await appos.openLiveFile(otherId);          // another of its files, in its tab
 ```
 
 - The app's first file is `primary`. It owns what the origin stored before files existed, so apps keep their data.
 - A cloud file is a LiveWorker someone shared: open it with `appos.liveWorkers.open(file.actor)`. See [LiveWorkers](08-live-workers.md).
 - **Browser storage is a cache.** localStorage and IndexedDB in an app's frame can go at any time: Safari clears them every time it quits, and every browser keeps them apart for each site the app is embedded in. Keep anything that must last in a file on a host: a LiveWorker (`appos.newLiveFile()`, `appos.liveWorkers.open(file.actor)`, [LiveWorkers](08-live-workers.md)) or a file shared by link (`appos.shareFile`, below). Rebuild the cache from there.
-- **A file on this device moves to a host.** A file made while signed out lives on this device. An app with LiveWorkers calls `appos.moveLiveFile()` when it opens one: appOS makes a LiveWorker on the host where the person's new files go (the app never picks), and the file is that LiveWorker from then on, under the same `liveFile().id`. The app moves in what its frame kept for the file, then deletes it there. `null` while no host can take it (signed out, offline): the file stays on this device.
+- **appOS moves a file on this device to a host.** In an app with LiveWorkers, a file made while signed out lives on this device. The next time it opens with a host that takes it, appOS makes a LiveWorker of the app's first class on the host where the person's new files go, as New would have, and the file is that LiveWorker from then on, under the same `liveFile().id`. The app never asks for the move or picks the host: it opens `file.actor` when there is one. An app that kept something for the file in its frame moves it into the LiveWorker when it finds both, then deletes it there. `actor` is missing while no host can take the file (signed out, offline): it stays on this device. For now appOS moves only the files of apps it lists, the ones known to move their frame's data in (Markdown, Frame, Brain Dump, PR Summaries, Riff, CodeStorage); any other app's file on this device stays there.
 - Deleting an app's last local file erases its origin's storage. Deleting one of several tells the app at its next launch (`onLiveFileRemoved`), since only it knows where that file's data is.
 - An app that lists its own files uses `appos.files.list()` and opens one with `appos.files.open(address)` ([List and Recent](#list-and-recent)). `appos.openLiveFile(id)` opens one by the id `liveFile()` gave it, as App info does. An id that isn't one of the app's files gets `no-file`.
 

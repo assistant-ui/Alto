@@ -111,15 +111,15 @@ function fileKept(id: string, worker: LiveWorker): Kept {
 }
 
 /**
- * This frame's file: its live file id, and where its recording is kept. A file on this device moves to the person's
- * host as soon as one takes it (signed in), and the record this origin kept for it goes into the file, then leaves
- * here; a file that has a recording already keeps its own, and the record here stays. Signed out, it stays here.
+ * This frame's file: its live file id, and where its recording is kept. appOS moves a file on this device to the
+ * person's host as soon as one takes it (signed in), and the record this origin kept for it goes into the file, then
+ * leaves here; a file that has a recording already keeps its own, and the record here stays. Signed out, it stays here.
  */
 let opening: Promise<{ id: string; kept: Kept; worker?: LiveWorker }> | undefined;
 export const openFile = () =>
   (opening ??= (async () => {
     const file = await currentFile();
-    const actor = file.actor ?? (file.kind === "local" ? (await appos.moveLiveFile().catch(() => null))?.actor : undefined);
+    const { actor } = file;
     if (!actor) return { id: file.id, kept: deviceKept(file.id) };
     const worker = await appos.liveWorkers.open(actor);
     const kept = fileKept(file.id, worker);

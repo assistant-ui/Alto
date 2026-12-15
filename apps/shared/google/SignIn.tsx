@@ -31,9 +31,9 @@ const LAST_TRY: Record<string, (w: GoogleWords) => string> = {
  * The app's Google sign-in: where it stands (worker.oauth(client)) and the one next step. `account`: who is signed in,
  * as the app's backend says. `onChange` after a step that changes it; `onSignedOut` forgets what the page kept.
  */
-export function GoogleSetup({ worker, client, account, words, onChange, onSignedOut }: { worker: LiveWorker; client: OAuthClient; account?: string; words: GoogleWords; onChange: () => void; onSignedOut?: () => unknown }) {
+export function GoogleSetup({ worker, client, account, words, onChange, onSignedOut }: { worker: LiveWorker; client: OAuthClient & { clientSecret: string }; account?: string; words: GoogleWords; onChange: () => void; onSignedOut?: () => unknown }) {
   const { app, service, api, scope, yours } = words;
-  const [state, setState] = useState<OAuthState>();
+  const [state, setState] = useState<OAuthState<OAuthClient & { clientSecret: string }>>();
   const [problem, setProblem] = useState<string>();
   const [id, setId] = useState("");
   const [secret, setSecret] = useState("");
@@ -41,7 +41,7 @@ export function GoogleSetup({ worker, client, account, words, onChange, onSigned
     worker.oauth(client).then(setState, (e) => setProblem(errorText(e)));
   }, [worker, client]);
   useEffect(load, [load]);
-  const step = (work: () => Promise<OAuthState | void>, after?: () => unknown) =>
+  const step = (work: () => Promise<OAuthState<OAuthClient & { clientSecret: string }> | void>, after?: () => unknown) =>
     void work().then(
       async (next) => {
         setProblem(undefined);

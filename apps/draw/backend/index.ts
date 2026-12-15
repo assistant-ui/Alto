@@ -64,7 +64,24 @@ class Strokes {
   clear() {
     this.#sql(`DELETE FROM strokes`);
   }
+
+  /** Strokes from the `from`th on, about PAGE_BYTES of them, and where the next page starts, if there is more. */
+  page(from: number): { strokes: Stroke[]; next?: number } {
+    const all = this.all();
+    const strokes: Stroke[] = [];
+    let bytes = 0;
+    let at = Math.max(0, Math.floor(from) || 0);
+    for (; at < all.length; at++) {
+      bytes += JSON.stringify(all[at]).length;
+      if (strokes.length && bytes > PAGE_BYTES) break;
+      strokes.push(all[at]!);
+    }
+    return { strokes, ...(at < all.length ? { next: at } : {}) };
+  }
 }
+
+/** About the most bytes of strokes one answer carries. */
+const PAGE_BYTES = 256 * 1024;
 
 /**
  * The caller's user id, when they are the board's owner or an editor: only they draw, undo and clear; a viewer
@@ -120,6 +137,23 @@ const BoardHost = resource((store: Strokes) => {
       store.add(done);
       state.strokes.push(done);
     },
+    /**
+     * The owner's only: strokes of the board Draw kept for this file before appOS moved the file to a host
+     * (src/move.ts). Those the board doesn't have go in, as the owner's, up to what a board holds.
+     */
+    takeIn(sent: Stroke[]) {
+      const me = writer(this);
+      if (!(this.caller.claims as { roles: readonly string[] }).roles.includes("owner")) throw new StatewireReject("Only the board's owner moves a board into it.", { code: "forbidden" });
+      if (!Array.isArray(sent)) throw new StatewireReject("Not strokes.");
+      for (const s of sent) {
+        const stroke = strokeOf(s);
+        if (!stroke || state.strokes.some((had) => had.id === stroke.id)) continue;
+        if (state.strokes.length >= MAX_STROKES) throw new StatewireReject("This board is full.");
+        const done = { ...stroke, by: me };
+        store.add(done);
+        state.strokes.push(done);
+      }
+    },
     undo() {
       const me = writer(this);
       const id = store.removeLast(me);
@@ -145,6 +179,11 @@ export class Board extends DurableObject {
     // statewire:snapshot is the board's backup from before this move: nothing writes or deletes it, and it stays until
     // Simon decides otherwise.
     this.#strokes.migrate(this.ctx.storage.kv.get(OLD_SNAPSHOT));
+  }
+
+  /** A page of the board's finished strokes, for anyone on it: how a board Draw kept for a file moves into the file's (src/move.ts). */
+  strokes(from = 0) {
+    return this.#strokes.page(from);
   }
 
   /** The page's door: /sw, the board's state and commands (any other path is 404). Built on the first request, when env.appos is ready. */

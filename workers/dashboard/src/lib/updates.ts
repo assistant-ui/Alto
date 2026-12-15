@@ -250,8 +250,8 @@ interface Staged {
 /**
  * Runs the sandbox's install checks in the shell (verifySigned: who signed it, against the keys its DID lists now),
  * then hands the bundle to the app's sandbox origin, in a hidden boot page, for its own. With `apply` the origin
- * stores it. The shell checks first because the sandbox, which pinned the keys, takes an update while the DID
- * document can't be read, and the shell, which pins none, would then refuse to store a build the sandbox holds.
+ * stores it. The shell checks first because the sandbox may take an update while the DID document can't be read,
+ * and the shell would then refuse to store a build the sandbox holds.
  */
 async function stage(app: InstalledApp, bundle: ArrayBuffer, apply: boolean): Promise<Staged> {
   const verified = await verifySigned(new Uint8Array(bundle));
@@ -267,7 +267,7 @@ async function stage(app: InstalledApp, bundle: ArrayBuffer, apply: boolean): Pr
       makeError: (code, message) =>
         code === "no-sandbox"
           ? new UpdateError("The app's sandbox did not answer.")
-          : new UpdateError(code === "keys-changed" ? `${message} (Install the new version by hand to replace the app.)` : message),
+          : new UpdateError(message),
     },
   ).done;
   return { ...(answer as unknown as Omit<Staged, "verified" | "origin">), verified, origin };
@@ -294,7 +294,7 @@ export async function copyTakes(app: InstalledApp, bundle: ArrayBuffer): Promise
  * person allowed this very build.
  */
 function checkUpdate(
-  found: { did: string; hash: string; release: Release; network: ManifestInfo["network"] },
+  found: { did: string; hash: string; release: Release & { version: string }; network: ManifestInfo["network"] },
   app: InstalledApp,
   via: Pick<Held, "from" | "src">,
   entry?: UpdateEntry,
@@ -391,7 +391,7 @@ async function swapIn(app: InstalledApp, bundle: ArrayBuffer, staged: Staged) {
   await replaceBundle(app.id, bundle, app.source, staged.verified);
   const hash = await sha256Hex(bundle);
   const build = await bundleHash(bundle);
-  const trust = await confirmTrust(app.bundleId, (await getApp(app.id))?.trust ?? app.trust, asTrust(staged.trust), false);
+  const trust = await confirmTrust(app.bundleId, (await getApp(app.id))?.trust ?? app.trust, asTrust(staged.trust));
   const named = staged.hash === hash && staged.bundleHash === build && trust?.identity;
   await updateApp(
     app.id,
@@ -631,7 +631,7 @@ export async function appForHostFile(app: InstalledApp, actor: string): Promise<
   const saved = (await loadHosts()).hosts.find((h) => h.id === ref.host);
   if (!saved) return app;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<undefined>((done) => (timer = setTimeout(done, HOST_BUILD_MS)));
+  const late = new Promise<undefined>((done) => (timer = setTimeout(() => done(undefined), HOST_BUILD_MS)));
   const named = await Promise.race([new LiveWorkerHostClient(saved).files().then((files) => files.find((f) => f.id === actor)?.app, () => undefined), late]);
   clearTimeout(timer);
   const bundle = named?.did === app.bundleId ? named.bundle : undefined;
@@ -646,7 +646,7 @@ export async function appForHostFile(app: InstalledApp, actor: string): Promise<
   let pastDeadline = false;
   let swapping = false;
   const install = installHostBuild(app.id, bundle, () => (swapping = !pastDeadline));
-  const ended = new Promise<undefined>((done) => (timer = setTimeout(done, HOST_INSTALL_MS)));
+  const ended = new Promise<undefined>((done) => (timer = setTimeout(() => done(undefined), HOST_INSTALL_MS)));
   const result = await Promise.race([install, ended]);
   clearTimeout(timer);
   pastDeadline = !result;

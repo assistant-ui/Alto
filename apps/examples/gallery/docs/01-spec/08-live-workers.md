@@ -114,6 +114,20 @@ A host other than the cloud is its own OAuth authorization server. Any shell con
 - **Delete.** `POST /actor/<id>/_delete`, the shell's only (never an app's): the host deletes the LiveWorker and its data, or refuses (403 when the user doesn't own it). Then `GET /actors` no longer lists it, and a home file is made again on the next `?home`.
 - **Not yet on other hosts:** `schedule()`, `notify()`, alarms, streaming bodies.
 
+### App tokens
+
+Every host, the cloud too, hands each app a short token of its own, so an app's data never passes through the shell ([Cloud backends](04-cloud.md#the-backend-has-no-url)). The shell frames one page of the host, the broker (`dbat_frame_endpoint` in the host's `/.well-known/openid-configuration`), and each app asks it window to window. A token lasts 10 minutes and names one app's DID and the origin it was handed to.
+
+- **Two cookies, neither the sign-in.** The broker cookie, `__Host-dbat_session`, is `SameSite=None` and reaches the broker only with storage access. The refresh cookie, `__Host-dbat_refresh`, is `Partitioned`: one per shell, there without storage access. Both are `Secure; HttpOnly; Path=/`. The `__Host-` prefix requires `Path=/`, so the path can't narrow them: the host reads them on its `/dbat/` routes and nowhere else.
+- **The broker cookie ends** at sign-out on the host, at a visit to the host that finds the person signed out, or 14 days after it was set. A visit after 7 days replaces it, so a sign-in in use keeps one. Its refresh cookies end with it.
+- **The refresh cookie** lasts 24 hours from its last use and is replaced at every use. A replaced one used again ends its family. So when an answer is lost on the way, the browser still holds the old cookie, its next ask ends the family, and the broker starts over from the broker cookie: one more tap where the browser wants one for storage access (Safari). There is no grace period for the old cookie: that would be time in which a stolen one works.
+- **Consent is per shell, not per app.** The host asks once, on its own top-level page (`dbat_signin_endpoint`), whether the shell at an origin may open the person's apps with their account; until then the broker answers `consent_required`. The host learns which shell an app runs in only from the broker, which serves apps only once that shell named itself, and a token is good only for its own app. The host's own shell needs no consent.
+- **Connect.** When a host's broker answers `login_required` or `consent_required`, appOS asks to connect the host and sends the whole tab to `dbat_signin_endpoint`, then back to its `redirect_uri` and on to the page it left: never a popup or a frame. That visit is top-level, so it sets the broker cookie even though it comes from the shell's site.
+- **A connected shell counts as approved** on a host where shells connect over `appos-host/v1` ([Other hosts](#other-hosts)): the person approved it there in person. Removing the shell on the host ends that.
+- **The button.** Where the browser wants a tap for storage access, the broker shows "Allow" (with the host's name where there's room). appOS shows it inside its own sheet, over the whole page and never in an app's area: "Safari needs your OK for appOS to reach <host>." Reaching a host is the shell's business, not an app's. It can't name the person: before storage access it holds no cookie that says who they are.
+- **A sign-in that ends, ends its cookies.** A host that keeps its sessions checks at every token that the one behind the cookie is still good. A session revoked anywhere (a lost laptop removed in the host's session list) ends its broker and refresh cookies at that browser's next ask. A check that couldn't run signs nobody out. The appOS cloud keeps no record of sessions to ask yet: there they end at sign-out, at a visit, or after 14 days.
+- **The host's door for apps** is `/api/cloud/app/v1/…`: CORS only for app origins, never with cookies, and the token must be this host's, for an app, unexpired, and sent from the origin it was handed to. appOS's controls are refused there (`403 shell-only`).
+
 ## Delete
 
 - Home deletes files, not apps: the calls below are the shell's. An app frame that sends them gets 403.
@@ -121,6 +135,18 @@ A host other than the cloud is its own OAuth authorization server. Any shell con
 - `POST /actor/<id>/_delete` (`{ title? }`): in the cloud, the LiveWorker goes to Trash. Nobody reaches it, no list shows it, it is no one's home file any more, and its schedules wait until it is restored.
 - `GET /trash`: the owner's Trash, `[{ id, name, title?, deleted }]`. 30 days after `deleted` it goes for good.
 - `POST /actor/<id>/_restore` and `POST /actor/<id>/_purge` (Delete now): the owner's, on a LiveWorker in Trash.
+
+## Forking a file
+
+`POST /actor/<id>/_fork` copies a file into a new one, on the same host. It is a copy, never a move: the file forked from doesn't change, and keeps working for everyone in it.
+
+- `{}`: a duplicate, a file of the same app.
+- `{ app, hash }`: a copy that belongs to another app, a [fork](02-signing.md#forks) of this one. `hash` is the build of it the copy starts on, which the host must hold already (409 `bundle-unknown` otherwise). The app's signed `appos.heritage` must name this file's app, and its backend must have the file's class (409 `not-a-fork`, `no-class`).
+- The host answers 201 `{ id, name, app, role: "owner", title }` once the copy is whole. A big file takes several calls: the host answers 202 `{ fork }`, and the same call with `{ app?, fork }` goes on with it. Until it is whole the copy is no file: nothing lists or opens it, and one left unfinished for a day is deleted.
+- **Only the owner, and only from the host's own page.** A file's data can hold more than its app shows an editor or a viewer, so anyone else gets 403 `forbidden`. An app frame, a CLI or an agent gets 403 `shell-only`. For a copy into another app, the host's page asks the owner first and names that app: a page that isn't the host's must not hand a file to code it picked. `appos.heritage` is anyone's to write, so it allows nothing here. The owner's yes does.
+- **What is copied:** the file's database (its SQLite tables, indexes, triggers and views, and its key-value storage) and its blobs, with the room for blobs its owner gave it.
+- **What is never copied:** the vault (the host's record of the file's sign-ins; what the app sealed with `env.appos.sealKey()` arrives as bytes that only the original app's key opens), who the file is shared with, its links and invites, its place on the open web, its webhook address, its schedules, its connections and the agents allowed on it. The copy has one member, its owner.
+- The copy is named as the host names a second file of that name ("Plan (2)"), in the original's folder. The app's code doesn't run during the copy, and the original doesn't answer while its database is read.
 
 ## Claims
 

@@ -2,7 +2,7 @@
 // no-sign-in paths, connections, agents, blobs and storage. Moved out of worker.ts as it was.
 import { randomId, timingSafeEqual } from "./b64";
 import { DurableObject, type DurableObjectState, type FacetStub } from "cloudflare:workers";
-import { checkIdentity, IdentityError, KeysChangedError, parseDid, PublisherUnavailableError, updateFeedsFromDidDocument } from "../dashboard/src/lib/swbn/identity";
+import { checkIdentity, IdentityError, parseDid, PublisherUnavailableError, updateFeedsFromDidDocument } from "../dashboard/src/lib/swbn/identity";
 import { BUNDLE_MAX_BYTES, type UpdateEntry } from "../dashboard/src/lib/swbn/updates";
 import { releaseLess, releaseOf, type Deployed, storedDeployed } from "./deploy";
 import { sha256Hex } from "../dashboard/src/lib/swbn/digest";
@@ -17,17 +17,17 @@ import { LIMITS_ACL, keyHash, linkForKey, linkKey, linkState, liveLinks, makeLin
 import { loggedAlarm } from "./alarm-error";
 import { COMPATIBILITY_DATE, COMPATIBILITY_FLAGS, backendModules, configVersion, isUnattached } from "./runtime";
 import { Schedules } from "./schedules";
-import { storageWarning } from "./storage-warning";
+import { storageNotice, storageNoticeKey, storageWarning } from "./storage-warning";
 import { FACET_BUDGET, FacetBudget } from "./facet-budget";
 import { FACET_RESTARTED, FACET_UPGRADED, RUNNER_RESET, isRestart, resetAnswer } from "./runner-reset";
 import { cappedStream, leaving, readRequestCapped } from "./bodies";
 import { MAX_AI_REQUEST } from "../dashboard/src/lib/ai-call";
-import { BLOB_LIMITS, BlobError, Blobs, type BlobObjects, type BlobRoom } from "./blobs";
+import { BLOB_LIMITS, BlobError, Blobs, type BlobInfo, type BlobObjects, type BlobRoom } from "./blobs";
 import { mintCall } from "./mint";
 import { MintError } from "./mint-core";
 import { CUSTOM_REFUSALS, MAX_CUSTOM_PER_FILE, type ConnectionInfo, type ConnectionResult, type RefusalCode } from "./connections";
 import { providerOf } from "./providers";
-import { type DriveFile } from "./drive";
+import { ROOT, type DriveFile } from "./drive";
 import { addressPath } from "../dashboard/src/lib/address";
 import { appSealKey } from "./seal-key";
 import { OAUTH_FLOW_MS, clientInput, errorCode, fileRef, keepFlow, keptClient, networkRefusal, newNonce, oauthDefinition, redirectUriFor, startFlow, takeFlow, type Flow, type KeptClient } from "./oauth-signin";
@@ -35,7 +35,9 @@ import { SIG_PARAM, canonicalPath, signPath, signedUrlLifetime } from "./signed-
 import { drop, endable, isLongLived } from "./streams";
 import { cleanImage, cleanName } from "./token";
 import { NO_STORE, fail, json } from "./answers";
-import { AGENT_REFUSED, LIMITS, TooBig, appHeaders, didFetcher, getPublic, jsonBody, listedKey, log, readFeed, shellOrigins, signedOut, urlKey, withoutPlatformHeaders, type Call, type Env, type Invite, type Notice, type Profile, type R2BucketLike } from "./worker";
+import { forkAsk, forkCaller, forkTarget } from "./fork";
+import { COPIER, COPIER_CLASS, copyDatabase, type CopierStub } from "./fork-copy";
+import { AGENT_REFUSED, HASH, LIMITS, TooBig, appHeaders, didFetcher, getPublic, jsonBody, listedKey, log, readFeed, shellOrigins, signedOut, urlKey, withoutPlatformHeaders, type Call, type Env, type Invite, type Notice, type Profile, type R2BucketLike } from "./worker";
 
 /** One LiveWorker's objects in the bucket: under a prefix only its supervisor knows how to name. */
 function r2Objects(bucket: R2BucketLike, prefix: string): BlobObjects {
@@ -165,7 +167,21 @@ interface Meta {
   owner: string;
   /** In Trash since then (the owner deleted it). */
   deleted?: number;
+  /**
+   * A fork still being copied from that file (#forkCall): not a file yet. Nothing reaches it but the copy, no list
+   * names it, and one left unfinished a day is deleted (alarm). `blobs`: how far the blobs' copy is.
+   */
+  forking?: { from: FileName; started: number; blobs?: { after?: { at: number; key: string }; part?: number } };
 }
+
+/** A file by its app, class and key. */
+type FileName = { app: string; className: string; name: string };
+const sameFile = (a: FileName, b: FileName) => a.app === b.app && a.className === b.className && a.name === b.name;
+
+/** The most blob parts one _fork call copies (each a read and a write of up to 1 MB): the call after goes on. */
+const FORK_PARTS = 100;
+/** A fork left unfinished this long is deleted. */
+const FORK_ABANDONED_MS = 86400_000;
 
 interface Pending {
   hash: string;
@@ -322,6 +338,8 @@ export class AppRunner extends DurableObject<Env> {
     if (call.signed) return this.#signedRequest(request, call);
     const { target, user } = call;
     let meta = this.#meta();
+    // A fork still being copied is no file yet.
+    if (meta?.forking) return fail("no-actor", "This live file does not exist.", 404);
     // An agent's file token reaches a LiveWorker that exists, and only its fetch(): anything else is the edge's 401.
     if (call.agent && (!meta || meta.app !== call.app || meta.className !== target.className || target.call !== undefined)) return agentRefused();
     if (target.call === "_create" && meta) return fail("exists", "This live file exists already.", 409);
@@ -427,6 +445,8 @@ export class AppRunner extends DurableObject<Env> {
         return this.#agentsCall(request, call, user, isOwner);
       case "_upgrade":
         return this.#upgradeCall(request, meta, isOwner);
+      case "_fork":
+        return this.#forkCall(request, meta, call, isOwner);
     }
 
     // Any request (a CLI's too) that finds the LiveWorker behind its feed moves it first.
@@ -897,8 +917,7 @@ export class AppRunner extends DurableObject<Env> {
 
   /**
    * Switches the instance to a stored bundle: the DID's current keys must
-   * include a signer the instance already trusts (pinned, or endorsed by a
-   * pinned key), and the version must be higher. A build whose appos.network lists a host the running one doesn't
+   * include a signer, and the version must be higher. A build whose appos.network lists a host the running one doesn't
    * moves it only when the owner said so (`ownerSaid`: their own newer client, which their device installed only once
    * they allowed those hosts, or their approval): a feed alone never widens what the file's backend may reach. Its
    * onUpgrade runs before the next call into the facet (#upgraded), whichever call that is. False when refused; throws
@@ -915,13 +934,10 @@ export class AppRunner extends DurableObject<Env> {
     }
     let identity;
     try {
-      identity = await checkIdentity(record.did, record.identity.signers, {
-        previous: running.identity,
-        fetcher: didFetcher(this.env, this.ctx.exports),
-      });
+      identity = await checkIdentity(record.did, record.identity.signers, { fetcher: didFetcher(this.env, this.ctx.exports) });
     } catch (e) {
       if (e instanceof PublisherUnavailableError) throw new IdentityOffline(e.message);
-      if (e instanceof KeysChangedError || e instanceof IdentityError) {
+      if (e instanceof IdentityError) {
         log("upgrade-refused", { app: record.did, version: record.version, message: e.message });
         return false;
       }
@@ -970,9 +986,239 @@ export class AppRunner extends DurableObject<Env> {
     return json({ upgraded: false });
   }
 
+  // --- Fork: a copy of this file as a new one (fork.ts, fork-copy.ts)
+
+  /** This file's database being read for a fork (#asCopier): the app's facet doesn't start meanwhile (#facet). */
+  #copying?: Promise<unknown>;
+
+  /** This file's facet as the copier: the platform's own class over the facet's storage, with no app code and no network. */
+  #copier(): CopierStub {
+    return this.ctx.facets.get("app", async () => {
+      const worker = this.env.LOADER.get(`appos-copier:${configVersion({ COPIER })}`, async () => ({
+        compatibilityDate: COMPATIBILITY_DATE,
+        mainModule: "copier.js",
+        modules: { "copier.js": { js: COPIER } },
+        globalOutbound: null,
+      }));
+      return { class: worker.getDurableObjectClass(COPIER_CLASS) };
+    }) as unknown as CopierStub;
+  }
+
+  /** Ends the facet, whichever class it runs. */
+  #stopCopier() {
+    try {
+      this.ctx.facets.abort("app", new Error(FACET_RESTARTED));
+    } catch {
+      // Not running.
+    }
+  }
+
+  /**
+   * Runs `fn` over this file's database with the app stopped, so what is read is one moment of it: the app's facet
+   * ends (its calls in flight fail as a restart does, and are tried again), the copier runs in its place, and the app
+   * starts again on the next call once `fn` is done.
+   */
+  async #asCopier<T>(fn: (copier: CopierStub) => Promise<T>): Promise<T> {
+    while (this.#copying) await this.#copying.catch(() => {});
+    const run = (async () => {
+      this.#endFacet(FACET_RESTARTED);
+      this.#facetBuild = undefined;
+      try {
+        return await fn(this.#copier());
+      } finally {
+        this.#stopCopier();
+      }
+    })();
+    this.#copying = run;
+    try {
+      return await run;
+    } finally {
+      if (this.#copying === run) this.#copying = undefined;
+    }
+  }
+
+  #runner(file: FileName) {
+    return this.ctx.exports.AppRunner.getByName(instanceName(file.app, file));
+  }
+
+  /**
+   * POST _fork (fork.ts): a copy of this file as a new one its owner owns, under this app or a fork of it. The first
+   * call makes the new file's runner, copies the database in one go and starts on the blobs; while blobs are left it
+   * answers 202 { fork }, and the same call with that `fork` goes on. 201 with the new file once it is whole: only
+   * then is it in the owner's files. This file is only read.
+   */
+  async #forkCall(request: Request, meta: Meta, call: Call, isOwner: boolean): Promise<Response> {
+    const refused = forkCaller(request.method, { isOwner, shell: call.shell, via: call.via, agent: call.agent });
+    if (refused) return fail(refused.code, refused.message, refused.status);
+    const body = await jsonBody(request);
+    if (body === undefined) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
+    const ask = forkAsk(body);
+    if (!ask) return fail("bad-request", "Send { app?, hash? }, or { app?, fork } to go on with one.", 400);
+    const from: FileName = { app: meta.app, className: meta.className, name: meta.name };
+    const app = ask.app ?? meta.app;
+    if (!parseDid(app)) return fail("bad-request", "app is the DID of the app the copy belongs to.", 400);
+    let to: FileName;
+    if (ask.fork) {
+      const ref = parseLiveWorkerId(ask.fork);
+      if (!ref || ref.host !== "cloud" || ref.name !== meta.className) return fail("no-fork", "No such fork is under way.", 404);
+      to = { app, className: meta.className, name: ref.key };
+    } else {
+      const hash = app === meta.app ? (this.#running()?.bundleHash ?? call.client.hash) : ask.hash;
+      const record: Deployed | null = hash && HASH.test(hash) ? await this.#store(app).get(hash) : null;
+      if (!record) return fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash: hash ?? "" });
+      const no = forkTarget(meta.app, meta.className, record);
+      if (no) return fail(no.code, no.message, no.status);
+      to = { app, className: meta.className, name: randomId(16) };
+      const target = this.#runner(to);
+      const began: boolean = await target.platformForkBegin(to, meta.owner, record, from, this.#kv.get<Ran>("ran") ?? null, (await this.#blobs()).room().bytes);
+      if (!began) return fail("exists", "This live file exists already.", 409);
+      try {
+        const sink: CopierStub = {
+          schema: () => target.platformForkCopy(from, "schema", []),
+          rows: (...args) => target.platformForkCopy(from, "rows", args),
+          entries: (...args) => target.platformForkCopy(from, "entries", args),
+          create: (...args) => target.platformForkCopy(from, "create", args),
+          insert: (...args) => target.platformForkCopy(from, "insert", args),
+          put: (...args) => target.platformForkCopy(from, "put", args),
+          finish: (...args) => target.platformForkCopy(from, "finish", args),
+        };
+        const copied = await this.#asCopier((mine) => copyDatabase(mine, sink));
+        log("fork-copied", { app: meta.app, to: app, class: meta.className, ...copied });
+      } catch (e) {
+        log("fork-failed", { app: meta.app, to: app, message: e instanceof Error ? e.message : String(e) });
+        await target.platformForkAbandon(from).catch(() => {});
+        return fail("fork-failed", "Couldn't copy this file. Nothing was made. Try again.", 500);
+      }
+    }
+    const target = this.#runner(to);
+    const id = liveWorkerId({ host: "cloud", name: to.className, key: to.name });
+    const blobs: { done: boolean } | null = await target.platformForkBlobs(from, FORK_PARTS);
+    if (!blobs) return fail("no-fork", "No such fork is under way.", 404);
+    if (!blobs.done) return json({ fork: id }, 202);
+    const named = await this.#named(meta);
+    // A fork of the app takes over where the person was: their home file's copy is the fork's home file.
+    const home = app !== meta.app && (await this.#store(meta.app).homeOf(meta.owner).catch(() => null))?.name === meta.name;
+    const made: { title: string } | { error: string; message: string; status: number } | null = await target.platformForkFinish(from, named?.name ?? meta.className, named?.folder, home);
+    if (!made) return fail("no-fork", "No such fork is under way.", 404);
+    if ("error" in made) return fail(made.error, made.message, made.status);
+    log("forked", { app: meta.app, to: app, class: meta.className });
+    return json({ id, name: to.className, app, role: "owner", title: made.title }, 201);
+  }
+
+  /** A fork's first step, on the new file's runner: it is `to`, `owner`'s, on the build `record`, with the room and the "ran" build of the file it is copied from. False if a file is here already. */
+  async platformForkBegin(to: FileName, owner: string, record: Deployed, from: FileName, ran: Ran | null, room: number): Promise<boolean> {
+    if (this.#meta()) return false;
+    this.#kv.put("meta", { ...to, owner, forking: { from, started: Date.now() } } satisfies Meta);
+    this.#kv.put("running", record);
+    // The build its data last ran on: the fork's first call runs the app's onUpgrade from there, as an update would.
+    if (ran) this.#kv.put("ran", ran);
+    if (room > BLOB_LIMITS.totalBytes) {
+      const blobs = await this.#blobs();
+      blobs.setRoom(Math.min(room, blobs.room().most));
+    }
+    await this.ctx.storage.setAlarm(Date.now() + FORK_ABANDONED_MS);
+    return true;
+  }
+
+  /** The fork under way here from `from`, or nothing: every later step names the file it copies. */
+  #forking(from: FileName): Meta | undefined {
+    const meta = this.#meta();
+    return meta?.forking && sameFile(meta.forking.from, from) ? meta : undefined;
+  }
+
+  /** One call into this fork's copier (fork-copy.ts copyDatabase). */
+  async platformForkCopy(from: FileName, method: keyof CopierStub, args: unknown[]): Promise<unknown> {
+    if (!this.#forking(from)) throw new Error("No such fork is under way.");
+    return (this.#copier()[method] as (...a: unknown[]) => Promise<unknown>)(...args);
+  }
+
+  /** The fork didn't work: nothing of it stays. */
+  async platformForkAbandon(from: FileName): Promise<void> {
+    if (!this.#forking(from)) return;
+    this.#stopCopier();
+    await this.platformPurge();
+  }
+
+  /** A page of this file's blobs for a fork of it, oldest first (Blobs.list). */
+  async platformForkBlobIndex(after: { at: number; key: string } | undefined, limit: number): Promise<BlobInfo[]> {
+    return (await this.#blobs()).list({ after, limit });
+  }
+
+  /**
+   * Copies up to `budget` parts of the blobs of the file this fork is of, from where the last call stopped: each
+   * blob's parts, then its row. A blob that went from that file meanwhile is left out. `done` once none is left.
+   */
+  async platformForkBlobs(from: FileName, budget: number): Promise<{ done: boolean } | null> {
+    const meta = this.#forking(from);
+    if (!meta) return null;
+    const source = this.#runner(from);
+    const theirs = r2Objects(this.env.BLOBS, await sha256Hex(new TextEncoder().encode(instanceName(from.app, from))));
+    const mine = await this.#blobs();
+    let { after, part = 0 } = meta.forking!.blobs ?? {};
+    const keep = () => this.#kv.put("meta", { ...this.#meta()!, forking: { ...meta.forking!, blobs: { ...(after ? { after } : {}), ...(part ? { part } : {}) } } });
+    for (;;) {
+      const page: BlobInfo[] = await source.platformForkBlobIndex(after, 50);
+      if (!page.length) return { done: true };
+      for (const info of page) {
+        let gone = false;
+        for (; part < info.parts; part++) {
+          if (budget-- <= 0) {
+            keep();
+            return { done: false };
+          }
+          const bytes = await theirs.get(`${info.key}/${part}`);
+          if (!bytes) {
+            gone = true;
+            break;
+          }
+          await mine.adoptPart(info.key, part, bytes);
+        }
+        if (gone) await mine.dropParts(info.key, part);
+        else mine.adopt(info);
+        after = { at: info.at, key: info.key };
+        part = 0;
+        keep();
+      }
+    }
+  }
+
+  /**
+   * The fork is whole: it becomes its owner's file, named after the one it is a copy of ("Plan (2)"), with one member.
+   * Over the owner's quota of files, nothing of it stays.
+   */
+  async platformForkFinish(from: FileName, title: string, folder: string | undefined, home: boolean): Promise<{ title: string } | { error: string; message: string; status: number } | null> {
+    const meta = this.#forking(from);
+    if (!meta) return null;
+    this.#stopCopier();
+    const store = this.#store(meta.app);
+    if (!(await store.claimLiveWorker(meta.className, meta.name, meta.owner))) {
+      await this.platformPurge();
+      return { error: "quota", message: `You can own at most ${LIMITS.liveWorkersPerUser} live files in this app.`, status: 429 };
+    }
+    const id = this.#id(meta);
+    let named: DriveFile;
+    try {
+      named = await this.#drive(meta).add(meta.app, id, title, folder ?? ROOT);
+    } catch {
+      await store.forget(meta.className, meta.name);
+      await this.platformPurge();
+      return { error: "drive-unavailable", message: "Couldn't make the file. Try again.", status: 503 };
+    }
+    const { forking: _, ...file } = meta;
+    this.#kv.put("meta", file);
+    await this.ctx.storage.deleteAlarm();
+    const room = (await this.#blobs()).room().bytes;
+    if (room > BLOB_LIMITS.totalBytes) await store.setStorage(meta.className, meta.name, room).catch(() => {});
+    if (home) await store.setHome(meta.owner, meta.className, meta.name).catch(() => {});
+    await this.ctx.exports.Inbox.getByName(meta.owner).noteApp(meta.app).catch(() => {});
+    return { title: named.name };
+  }
+
   // --- The facet
 
   async #facet(): Promise<FacetStub> {
+    // A fork is reading this file's database (#asCopier): the app starts again once it is done.
+    while (this.#copying) await this.#copying.catch(() => {});
     const running = this.#running()!;
     const meta = this.#meta()!;
     const config = (code: string) => ({
@@ -1252,23 +1498,23 @@ export class AppRunner extends DurableObject<Env> {
 
   /**
    * A file filling up is told before it refuses writes (workers/cloud/storage-warning.ts): at STORAGE_WARN of
-   * LIMITS.storageBytes its owner gets one notice in their appOS Inbox and the log has a `storage-warning` line; again
-   * only after it dropped back under STORAGE_WARN_CLEAR.
+   * LIMITS.storageBytes its owner gets one notice in their appOS Inbox, naming the file and opening it when tapped, and
+   * the log has a `storage-warning` line; the notice goes once the file is back under STORAGE_WARN_CLEAR, and only then
+   * can it come again. (kv "usage-warned" marked the notices before they named the file: those are no longer listed.)
    */
   async #storageWarning(meta: Meta, size: number) {
-    const next = storageWarning(size, LIMITS.storageBytes, this.#kv.get<boolean>("usage-warned") === true);
-    if (next === "clear") this.#kv.delete("usage-warned");
+    const next = storageWarning(size, LIMITS.storageBytes, this.#kv.get<boolean>("storage-warned") === true);
+    const inbox = this.ctx.exports.Inbox.getByName(meta.owner);
+    if (next === "clear") {
+      this.#kv.delete("storage-warned");
+      await inbox.remove(storageNoticeKey(meta.app, this.#id(meta)));
+    }
     if (next !== "warn") return;
-    this.#kv.put("usage-warned", true);
-    const share = size / LIMITS.storageBytes;
-    const mb = (n: number) => Math.round(n / (1 << 20));
+    this.#kv.put("storage-warned", true);
+    this.#kv.delete("usage-warned");
     log("storage-warning", { app: meta.app, className: meta.className, name: meta.name, size, limit: LIMITS.storageBytes });
-    await this.ctx.exports.Inbox.getByName(meta.owner).add({
-      app: meta.app,
-      title: `A live file is ${Math.round(share * 100)}% full`,
-      body: `It holds ${mb(size)} MB of its ${mb(LIMITS.storageBytes)} MB. When it's full, it refuses whatever would add to it until something in it is removed.`,
-      at: Date.now(),
-    } satisfies Notice);
+    const [named, path] = await Promise.all([this.#named(meta), this.#addressPath(meta)]);
+    await inbox.add(storageNotice({ app: meta.app, id: this.#id(meta), name: named?.name, path }, size, LIMITS.storageBytes, Date.now()));
   }
 
   // --- Sharing (workers/cloud/acl.ts): grants, the link each came by, share links, and what the app hears
@@ -2255,12 +2501,17 @@ export class AppRunner extends DurableObject<Env> {
    * moves and the owner's handle). Undefined while it has none: its owner has no handle yet, or it isn't in their files.
    */
   async #addressOf(meta: Meta): Promise<string | undefined> {
+    const path = await this.#addressPath(meta);
+    return path && `${shellOrigins(this.env)[0] ?? ""}${path}`;
+  }
+  /** The file's address in the shell, without its origin: /<owner's handle>/<folders>/<name>. */
+  async #addressPath(meta: Meta): Promise<string | undefined> {
     const [handle, named]: [string | null, (DriveFile & { path?: string[] }) | null] = await Promise.all([
       this.ctx.exports.Directory.getByName("all").handleOf(meta.owner),
       this.#named(meta),
     ]);
     const path = named?.path;
-    return handle && path ? `${shellOrigins(this.env)[0] ?? ""}${addressPath(handle, path)}` : undefined;
+    return handle && path ? addressPath(handle, path) : undefined;
   }
 
   /**
@@ -2657,6 +2908,13 @@ export class AppRunner extends DurableObject<Env> {
    * without a wake until it is restored (#trashCall) or purged.
    */
   async alarm() {
+    // A fork that was never finished (#forkCall): deleted after a day, nothing else runs for it.
+    const forking = this.#meta()?.forking;
+    if (forking) {
+      if (Date.now() - forking.started >= FORK_ABANDONED_MS) await this.platformForkAbandon(forking.from);
+      else await this.ctx.storage.setAlarm(forking.started + FORK_ABANDONED_MS);
+      return;
+    }
     const live = () => this.#meta()?.deleted === undefined;
     await loggedAlarm("AppRunner", () =>
       this.#schedules.run(

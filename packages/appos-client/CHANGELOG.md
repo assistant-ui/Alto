@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+- Forks. "Fork…" in an app's menu makes the build on this device your own app: signed with a new key
+  made here, so a new `did:key` on a new origin, with none of the original's storage, tokens, sign-ins or grants. The
+  fork's signed manifest gets `appos.heritage` (`[{ did, name?, version?, build?, forked? }]`, oldest first): credit
+  only, shown as "Forked from Mail by example.com" with no check mark, and never trusted for anything.
+- `POST /actor/<id>/_fork` on the appOS cloud copies a file's database and blobs into a new file, of the same app or of
+  a fork of it. Owner only, from appOS's own page; the vault, sharing, links, web access and schedules are never
+  copied.
+- `appos.files.fork(key, { into? })` (the Files app only): "Duplicate" and "Fork into <fork>…" on a file's menu. With
+  `into` (a DID from the file's new `forks` field in `appos.files.all()`: the forks the user made on this device),
+  appOS asks the owner first; it rejects with
+  `cancelled` on a no. Resolves to the copy's name.
+- `backend.fetch` sends the app's data straight to its file's host with the app's own token (DBAT), never through the
+  shell; appOS's controls (`/actors`, `/trash`, a file's `_info`, `_members`, `_profiles`, `_upgrade`, `_invite`,
+  `_join`, and the calls only the shell makes) still go through it. With nobody signed in, or a host without a broker,
+  it rejects with CloudError `no-broker` (and appOS shows Sign in) instead of answering a 401.
+- `backend.connect` answers a real `WebSocket`, opened straight to the host the same way, not the shell's
+  `BackendSocket`. Its `protocol` is `""` when the backend chose none.
+- `backend.token()`: the app's own token, `{ token, expires_in }`.
+- Each direct call goes to the host of what it reaches, with that host's token: a file on another host to that host,
+  and the app's server (`/server/…`, `/whoami`) to appOS's own, whichever file the frame runs.
+- `BackendSocket` is now only a deprecated name for `WebSocket`. The shell still relays sockets for apps built on 0.0.34 and older, until Jan 14, 2027.
+- Deprecated: `appos.dbat.token`, `.fetch` and `.connect`, now `backend.token`, `.fetch` and `.connect`. They stay
+  one more release.
+- Experimental: `appos.dbat.connect(path, protocols?)`, a WebSocket to the app's backend straight from its origin with
+  its own token (in the `appos.bearer.` subprotocol), so live connections don't pass through the shell either. The host
+  checks it as it checks `appos.dbat.fetch`.
 - Copies of a `did:web` or `did:plc` app follow the feed its DID document names (the `AppOSUpdates` entry), re-read
   with every identity check, over the manifest's `appos.update`. `appos.update` is the feed of a `did:key` app, and the
   fallback when the document names none; `appos publish` warns when the two differ.
@@ -17,8 +43,8 @@
   `https://<host>/dbcr/<app DID>/callback` and on to the file's backend, which redeems it; the backend asks for a
   token with `env.appos.oauth(client).token()`. The page never sees a code or a token, and no frame or third-party
   cookie is involved, so it works in Safari.
-- Deprecated `appos.relay` and `appos.signInRedirect` (experimental): `liveWorker.oauth` replaces them, and they go in
-  the next release after this one. The manifest's `"sign-in"` covers `liveWorker.oauth` too.
+- Removed `appos.relay` and `appos.signInRedirect` (experimental, deprecated): sign-in is host-only, and appOS's shell
+  takes the tab only to the open file's own host (`/dbcr/<DID>/start`). Use `liveWorker.oauth`. The manifest's `"sign-in"` covers `liveWorker.oauth` too.
 
 ## 0.0.34
 

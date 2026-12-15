@@ -6,12 +6,12 @@ import { ErrorBoundary, errorText } from "./components/ErrorBoundary";
 import { DropToInstall } from "./components/DropToInstall";
 import { InstallLink } from "./components/InstallLink";
 import { PwaPrompts } from "./components/PwaPrompts";
-import { DbatBroker } from "./lib/dbat";
+import { AllowSheet, DbatBroker } from "./lib/dbat";
 import { closeTab, getTabs, lastUsedTab, openTab, reorderTabs, useIsAwake, useTabInfo, useTabs } from "./lib/tabs";
 import { closeSide, isWide, openFromApp, pruneSide, setMain, sideId, useWindows } from "./lib/windows";
 import { HomeTab } from "./components/HomeTab";
 import { HeaderMenus } from "./components/HeaderMenus";
-import { OPEN_LIVE_FILE, OPEN_SETTINGS, OPEN_SHARE } from "./lib/sandbox";
+import { OPEN_LIVE_FILE, OPEN_SETTINGS, OPEN_SHARE, type SettingsPane } from "./lib/sandbox";
 import { anyPrompt, onAnyPrompt } from "./lib/prompt-kinds";
 import { currentPick, onPicks } from "./lib/picker";
 import { AppHost, activeAppId, markOpened } from "./pages/AppView";
@@ -24,6 +24,19 @@ const PermissionPrompts = lazy(() => import("./components/PermissionPrompts").th
 const VoiceNotice = lazy(() => import("./components/VoiceNotice").then((m) => ({ default: m.VoiceNotice })));
 const AgentBridge = lazy(() => import("./components/AgentBridge").then((m) => ({ default: m.AgentBridge })));
 const QuickOpen = lazy(() => import("./components/QuickOpen").then((m) => ({ default: m.QuickOpen })));
+const SettingsDialog = lazy(() => import("./components/Settings").then((m) => ({ default: m.SettingsDialog })));
+
+/**
+ * The pane an address opens Settings at, over Home. Settings has no page, but sign-ins still come back to these: a
+ * provider's to /settings/<provider>, a host's and the cloud's to /accounts.
+ */
+function paneAt(pathname: string): SettingsPane | undefined {
+  const path = pathname.replace(/\/+$/, "");
+  if (path === "/accounts") return "accounts";
+  if (path === "/settings") return "ai";
+  if (path.startsWith("/settings/")) return "connections";
+  return undefined;
+}
 
 export function Layout() {
   const location = useLocation();
@@ -78,8 +91,8 @@ export function Layout() {
       openWhenReady(id, () => navigate(`/apps/${id}`));
     };
     window.addEventListener(OPEN_LIVE_FILE, open);
-    // The shell's "Set up AI" prompt, or an app's appos.openSettings().
-    const settings = () => navigate("/settings");
+    // The shell's own ways in (its menu, Home's dock, the "Set up AI" prompt), or an app's appos.openSettings().
+    const settings = (e: Event) => setSettings((e as CustomEvent<SettingsPane | null>).detail ?? "ai");
     window.addEventListener(OPEN_SETTINGS, settings);
     // Home's or the Files app's "Share…" (with the file's title), or an app's appos.share(id).
     const share = (e: Event) => setShare((e as CustomEvent<{ appId: string; liveWorker: string; title?: string }>).detail);
@@ -106,6 +119,16 @@ export function Layout() {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, []);
+  const [settings, setSettings] = useState<SettingsPane | null>(null);
+  useEffect(() => {
+    const pane = paneAt(location.pathname);
+    if (pane) setSettings(pane);
+  }, [location.pathname]);
+  // Closed at one of its addresses: Home is what shows, so that is where the tab is.
+  const closeSettings = () => {
+    setSettings(null);
+    if (paneAt(window.location.pathname)) navigate("/", { replace: true });
+  };
   const picking = Boolean(useSyncExternalStore(onPicks, currentPick, currentPick));
   const prompting = useSyncExternalStore(onAnyPrompt, anyPrompt, anyPrompt);
   const [voiceShown, setVoiceShown] = useState(false);
@@ -145,6 +168,7 @@ export function Layout() {
       <InstallLink />
       <PwaPrompts />
       <DbatBroker />
+      <AllowSheet />
       {prompting && (
         <Suspense fallback={null}>
           <PermissionPrompts />
@@ -163,6 +187,11 @@ export function Layout() {
       {bridgeReady && (
         <Suspense fallback={null}>
           <AgentBridge />
+        </Suspense>
+      )}
+      {settings && (
+        <Suspense fallback={null}>
+          <SettingsDialog pane={settings} onPane={setSettings} onClose={closeSettings} />
         </Suspense>
       )}
       {share && (

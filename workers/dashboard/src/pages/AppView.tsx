@@ -14,7 +14,7 @@ import {
   type InstalledApp,
   type VerifiedSummary,
 } from "../lib/apps";
-import { eraseAppData, launch, launchLinks, sandboxOrigin, type AccessProblem, type OpenTiming } from "../lib/sandbox";
+import { eraseAppData, launch, launchLinks, openSettings, sandboxOrigin, type AccessProblem, type OpenTiming } from "../lib/sandbox";
 import { primeSalt, runsOn } from "../lib/origins";
 import { APPS, db, LIVE_FILES, META } from "../lib/db";
 import { loadAccount, ownCloudTree, signIn, useAccount, type Account } from "../lib/cloud";
@@ -54,6 +54,7 @@ import { ErrorBoundary, errorText } from "../components/ErrorBoundary";
 import { StartPane } from "../start/StartPane";
 import { StorePane } from "../store/StorePane";
 import { ConfirmDialog } from "../components/HomeSheets";
+import { ForkButton } from "../components/ForkButton";
 
 /** Reads a live file, its installed app, permissions and salt in one readonly IndexedDB transaction. */
 async function readPaneRecord(id: string): Promise<{
@@ -163,7 +164,6 @@ function tabInfoOf(
       `DID: ${shown.bundleId}`,
       `From: ${sourceLabel(shown)}`,
       `Origin: ${origin}`,
-      verified?.keysChanged && "Keys changed since install",
       timing && `Opened in ${timing.ms} ms (${timing.path})`,
     ]
       .filter(Boolean)
@@ -352,7 +352,6 @@ function AppPane({ id, active, side, behind }: PaneProps) {
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | undefined>(undefined);
   const [generation, setGeneration] = useState(0);
-  const [takeover, setTakeover] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [timing, setTiming] = useState<OpenTiming | null>(null);
   const [identity, setIdentity] = useState<VerifiedSummary | null>(null);
@@ -383,9 +382,8 @@ function AppPane({ id, active, side, behind }: PaneProps) {
   const grants = held && held.did === bundleDid ? held.grants : undefined;
   const grantsRead = grants !== undefined;
   const heldDid = held?.did;
-  // The person opened the app, or brought its pane back into view (a recent app's pane stays mounted, hidden; Settings
-  // is a page of its own): an AI notice they closed may show again. An app's own restart keeps this pane, and its
-  // visibility.
+  // The person opened the app, or brought its pane back into view (a recent app's pane stays mounted, hidden): an AI
+  // notice they closed may show again. An app's own restart keeps this pane, and its visibility.
   const inSight = active;
   useEffect(() => {
     if (inSight && bundleDid) forgetAiNotNow(bundleDid);
@@ -477,7 +475,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
   useEffect(() => {
     if (!app || !slot.current || !grantsRead) return;
     const allow = withFileNetwork(frameAllowFor(app.permissions, grants, app.apis), fileNetwork);
-    const early = takeover ? undefined : takeStoreBoot(slot.current, app, allow);
+    const early = takeStoreBoot(slot.current, app, allow);
     const iframe = early?.iframe ?? document.createElement("iframe");
     iframe.className = "app-frame";
     iframe.title = app.name;
@@ -491,8 +489,6 @@ function AppPane({ id, active, side, behind }: PaneProps) {
     setTiming(null);
     setIdentity(null);
     setAccess(null);
-    const run = takeover;
-    setTakeover(false);
     // A share link's landing, else the page the URL names (a reload, a copied link), else the page this tab was last on
     // before hibernating or reloading. After appos.restart(), the page the app was on.
     const linked = restartAt.current === undefined ? takeStartPath(id) : undefined;
@@ -533,7 +529,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
             setGeneration((g) => g + 1);
           }),
       },
-      { takeover: run, startPath, liveFile, early, paints: true, hold: () => holdAwake(id) },
+      { startPath, liveFile, early, paints: true, hold: () => holdAwake(id) },
     );
     return () => {
       // Remove the iframe first so its pagehide handler flushes pending writes before launch() drains its data ports.
@@ -544,7 +540,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
       // link's path goes back; one from the URL or the tab's memory is read again by the next launch.
       if (linked && !ran) returnStartPath(id, linked);
     };
-    // `takeover` is read once per launch; a generation bump starts it. A changed grant waits for the next launch.
+    // A generation bump starts a launch. A changed grant waits for the next launch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [app, generation, grantsRead]);
 
@@ -626,18 +622,8 @@ function AppPane({ id, active, side, behind }: PaneProps) {
         <div className="app-message" role="alert">
           <h2>{app?.name ?? "This app"} can't open</h2>
           <p>{error}</p>
-          {errorCode === "keys-changed" && (
-            <button
-              className="danger"
-              onClick={() => {
-                if (!confirm(`Replace ${app?.name ?? "this app"} with the version signed by the new key? Its data on this device will be erased.`)) return;
-                setTakeover(true);
-                setGeneration((g) => g + 1);
-              }}
-            >
-              Replace and erase data
-            </button>
-          )}
+          {/* Its publisher can't be reached to check it: the person may make the build that is here their own. */}
+          {errorCode === "publisher-unavailable" && app && <ForkButton app={app} />}
         </div>
       ) : (
         !loaded && (
@@ -652,7 +638,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
           account={account}
           file={liveFile ? liveFileTitle(liveFile, app) : app.name}
           onSignIn={() => signIn(launchLinks.get(id) ?? `/apps/${id}`)}
-          onSwitch={() => navigate("/accounts")}
+          onSwitch={() => openSettings("accounts")}
           onRetry={() => void loadAccount(true).then(() => setGeneration((g) => g + 1))}
         />
       )}
@@ -663,7 +649,8 @@ function AppPane({ id, active, side, behind }: PaneProps) {
 
 /**
  * An installed app that can no longer open (error-filing.ts noLongerOpens): this copy can't be verified anymore. The
- * person can only remove it, so that's what's offered; the check's words (a re-sign hint) show only to a developer:
+ * person can remove it, or fork it (the build that is here becomes their own app, without the publisher's sign-ins:
+ * ForkButton); the check's words (a re-sign hint) show only to a developer:
  * developer mode, or an app from `appos dev`.
  */
 function NoLongerOpens({ app, detail }: { app: InstalledApp; detail: string }) {
@@ -708,6 +695,7 @@ function NoLongerOpens({ app, detail }: { app: InstalledApp; detail: string }) {
       <button className="danger" disabled={removing} aria-busy={removing} onClick={() => void ask()}>
         {removing ? `Removing ${app.name}…` : `Remove ${app.name}`}
       </button>
+      <ForkButton app={app} />
       {asking && <ConfirmDialog title={asking.title} text={asking.text} action={asking.action} onClose={() => setAsking(undefined)} onConfirm={() => void remove()} />}
     </div>
   );
@@ -784,6 +772,7 @@ function TooOld({ app, actor, detail, floor, onUpdated }: { app: InstalledApp; a
       <button disabled={state !== "update"} aria-busy={state !== "update"} onClick={() => void update()}>
         {state === "checking" ? "Checking for updates…" : state === "updating" ? `Updating ${app.name}…` : "Update"}
       </button>
+      <ForkButton app={app} />
     </div>
   );
 }

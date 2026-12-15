@@ -1,12 +1,13 @@
 // The user's files (apps/examples/gallery/docs/01-spec/01-app-files.md): every LiveWorker the user has on
 // every host the shell is signed in to, and the files on this device
 // (live files). Home shows apps (app-centric); the files are in each
-// app's App info, in Recent files on Home, and in the Files app. A file opens
+// app's App info and in the Files app. A file opens
 // its app bound to it. A file-based app (appos.extension) opened without a file
 // opens on its start page (src/start), where the person picks or makes one.
 // Any other app follows the home rule: an app with appos.home opens its home
 // file on the default host, made on first open; others open their last-used
 // file (or workspace), or a new one.
+import { forksOf, mayFork } from "./file-fork";
 import { CLOUD, parseLiveWorkerId, type Role } from "./live-workers/model";
 import { liveWorkerHosts, defaultLiveWorkerHost, type LiveWorkerEntry, type AppRef, type HostFile } from "./live-workers/hosts";
 import { getApp, listApps, type AppSummary, type InstalledApp } from "./apps";
@@ -18,6 +19,7 @@ import { parseUpdateManifest, pickUpdate } from "./swbn/updates";
 import { canMakeOnHosts, classesOf, createFile } from "./picker";
 import { getTabs } from "./tabs";
 import { startId } from "./tab-ids";
+import { movesIn } from "./moves-in";
 // What the shell answers appos.files.all(): the SDK's published types (packages/appos-client).
 import type { FileIndex } from "../../../../packages/appos-client/src/index.ts";
 
@@ -423,20 +425,23 @@ export async function newFile(app: InstalledApp): Promise<string> {
 const NO_HOST = new Set(["signed-out", "no-cloud", "unreachable", "cloud-unavailable", "unavailable", "no-host"]);
 
 /**
- * appos.moveLiveFile(): a file on this device moves to the host new files go to (the person's default host; the app
- * has no say). A LiveWorker of the app's first class is made there, and the live file becomes it under
- * the same id; the app then moves in what its frame kept for the file (frame storage is only a cache: Safari wipes it
- * at every quit). Answers the LiveWorker, or undefined while no host can take it (signed out, offline). A file already
- * on a host answers its own. One move per file at a time, in every window: a second finds the first's.
+ * A file on this device of an app with LiveWorkers moves to a host when it opens (sandbox.ts, at the app's hello): the
+ * host new files go to (the person's default host; the app has no say). A LiveWorker of the app's first class is made
+ * there, as New would have made it signed in, and the live file becomes it under the same id; an app that kept data
+ * for the file in its frame moves it in (frame storage is only a cache: Safari wipes it at every quit). Answers the
+ * LiveWorker, or undefined when the file stays on this device: the app has no LiveWorkers, or no host can take it
+ * now (signed out, offline). A file already on a host answers its own. One move per file at a time, in every window:
+ * a second finds the first's.
  */
 export async function moveToHost(app: InstalledApp, id: string): Promise<string | undefined> {
-  const cls = app.remote ? undefined : classesOf(app)[0];
-  if (!cls) throw new CloudError("not-declared", `${app.name} has no LiveWorkers (appos.actors) to keep its files in.`);
+  const cls = app.remote || !movesIn(app) ? undefined : firstClass(app);
+  if (!cls || !(await canMakeOnHosts())) return undefined;
   const move = async () => {
     const g = await getLiveFile(id);
-    if (!g || g.app !== app.id) throw new CloudError("no-file", "That file is gone.");
+    if (!g || g.app !== app.id) return undefined;
     if (g.actor) return g.actor;
-    if (g.kind !== "local" || g.live || g.actors) throw new CloudError("bad-request", "Only a file on this device moves to a host.");
+    // A file shared by link (appos.shareFile) and a workspace are already where they belong.
+    if (g.kind !== "local" || g.live || g.actors) return undefined;
     let actor: string;
     try {
       actor = (await newLiveWorker(backendApp(app), cls, g.title ? { title: g.title } : {})).id;
@@ -470,7 +475,7 @@ export function fileUrl(f: Pick<HomeFile, "path" | "host" | "app">, origin: stri
 }
 
 /** What appos.files.all() answers: every file, read-only, and every host, this device first. */
-export function fileIndex(files: HomeFile[], savedHosts: string[], folders: HostFolder[]): FileIndex {
+export function fileIndex(files: HomeFile[], savedHosts: string[], folders: HostFolder[], apps: Pick<AppSummary, "bundleId" | "name" | "source" | "signedHere" | "heritage">[] = []): FileIndex {
   const ids = [DEVICE, CLOUD, ...savedHosts];
   for (const f of files) if (!ids.includes(f.host)) ids.push(f.host);
   return {
@@ -492,6 +497,8 @@ export function fileIndex(files: HomeFile[], savedHosts: string[], folders: Host
       ...(f.role ? { role: f.role } : {}),
       ...(f.folder ? { folder: f.folder } : {}),
       ...(fileUrl(f, location.origin) ? { url: fileUrl(f, location.origin) } : {}),
+      // The installed forks of its app, for a file that can be forked (appos.files.fork).
+      ...(mayFork(f) && forksOf(f.app, apps).length ? { forks: forksOf(f.app, apps).map((a) => ({ did: a.bundleId, name: a.name })) } : {}),
     })),
   };
 }

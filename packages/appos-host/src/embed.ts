@@ -95,7 +95,7 @@ export interface EmbedOptions {
   /** Where spend is kept. Default: localStorage. */
   spendStore?: SpendStore;
   /**
-   * Where this page keeps what the sandbox checks its copy of a signed app against (TrustStore): the keys it pinned,
+   * Where this page keeps what the sandbox checks its copy of a signed app against (TrustStore): the DID's keys as last read,
    * and when the app's DID was last read. Sent with every open and kept from each answer.
    * Default: localStorage.
    */
@@ -116,12 +116,6 @@ export interface EmbedOptions {
   sandbox?: string;
   /** Answers a "prompt" permission. Without it, "prompt" is a no. */
   onPermissionRequest?: (request: PermissionRequest) => boolean | Promise<boolean>;
-  /**
-   * The app's DID now lists keys that never signed this page's copy: it was handed to someone else, or its keys were
-   * lost. Answering yes runs the new one and erases this page's copy of the old one first; no (or no answer) leaves the
-   * copy as it is and fails with "keys-changed".
-   */
-  onKeysChanged?: (app: EmbeddedApp) => boolean | Promise<boolean>;
   /** The bundle verified; the frame is booting it. */
   onVerified?: (app: EmbeddedApp) => void;
   /** The app's page is ready to show (painted, with any appos.delayShow() holds released). */
@@ -142,7 +136,7 @@ export interface EmbedOptions {
   forwardErrors?: string | URL;
   /**
    * Experimental. The person's appOS host's DBAT broker on this page (unstable_dbatBroker): the app gets a token of its
-   * own from it (appos.dbat.token()), for its own backend, and this page never holds it. Missing: the app has none.
+   * own from it (backend.token()), for its own backend, and this page never holds it. Missing: the app has none.
    */
   unstable_dbat?: DbatBroker;
 }
@@ -299,7 +293,6 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
     onReady: (app) => live.onVerified?.(app),
     onPainted: (app) => live.onLoad?.(app),
     onError: (e) => live.onError?.(e),
-    onKeysChanged: (app) => (live.onKeysChanged ? live.onKeysChanged(app) : false),
     // The app's page went: its AI calls end.
     onUnload: () => {
       for (const close of cleanups.splice(0)) close();

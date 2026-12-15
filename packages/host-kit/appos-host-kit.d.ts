@@ -17,8 +17,6 @@ export interface VerifiedIdentity {
   method: "key" | "web" | "plc";
   signers: string[];
   keys: string[];
-  pinnedKeys: string[];
-  keysChanged: boolean;
   verifiedAt: number;
 }
 export interface OpenWebInfo {
@@ -42,6 +40,8 @@ export interface Deployed {
   /** appos.server, if the app has one. */
   server?: { main: string; routes: string[]; codeHash: string };
   update?: string;
+  /** appos.heritage: the apps this one says it was forked from. Credit only. */
+  heritage?: { did: string; name?: string; version?: string; build?: number; forked?: string }[];
   /** appos.network: the hosts listed, or "public" (any public host). */
   network: "public" | string[];
   /** appos.openWeb: its files' owners may open one to the open web, with this largest body. */
@@ -76,7 +76,7 @@ export declare class DeployError extends Error {
 }
 /**
  * The cloud's deploy checks: signatures, appos.did, label, the DID's keys
- * (pinned over `previous`), no downgrade, and the actor module's text. A host
+ * (as its DID lists them now), no downgrade over `previous`, and the actor module's text. A host
  * also refuses an app whose network is "public" (DeployError "network-public"):
  * only the cloud runs those.
  */
@@ -98,7 +98,8 @@ export declare const RESERVED_METHODS: string[];
 /**
  * "appos.js" (the wrapper, exporting each class, and the main module), "appos-prims.js" (the built-ins it imports) and
  * "app.js" (the app's module): load every module it returns. `storageBytes`: the storage limit, past which a write
- * that grows the facet's SQLite throws storage-full.
+ * that grows the facet's SQLite throws storage-full. With or without it, the app's storage has no
+ * onNextSessionRestoreBookmark: a facet's restore rewinds its supervisor's storage too.
  */
 export declare function backendModules(
   code: string,
@@ -562,7 +563,10 @@ export interface DbatCloud {
   dbatClose(value: string): Promise<void>;
   dbatApprove(accessToken: string, origin: string, members?: string): Promise<boolean>;
   dbatApproved(accessToken: string, origin: string, members?: string): Promise<boolean>;
-  dbatMint(input: { via: "refresh" | "broker"; cookie: string; requester: Requester; issuer: string; ownShell: boolean }): Promise<MintResult>;
+  /** The sign-in `sid` whose access token this is proved live now (a top-level visit). */
+  dbatSeen?(accessToken: string, sid: string, members?: string): Promise<void>;
+  /** `current`: the sign-in the request carried in the host's own shell (null: none); undefined in another site's. */
+  dbatMint(input: { via: "refresh" | "broker"; cookie: string; requester: Requester; issuer: string; ownShell: boolean; current?: string | null }): Promise<MintResult>;
 }
 export interface DbatSession {
   accessToken: string;
@@ -570,10 +574,13 @@ export interface DbatSession {
 }
 export interface DbatDeps {
   cloud: DbatCloud;
-  session(): Promise<{ session: DbatSession | null; setCookies: string[]; refusal?: Response | null }>;
+  /** `unsure`: no session, but not for certain (it couldn't be renewed now): a token then fails retryably, and nothing ends. */
+  session(): Promise<{ session: DbatSession | null; setCookies: string[]; refusal?: Response | null; unsure?: boolean }>;
   sandboxes: string[];
   members?: string;
   fetch?: typeof fetch;
+  /** This host's name as its pages show it (the broker's button, the sign-in's question): "appOS" by default. */
+  hostName?: string;
   loginUrl?: (back: string) => string;
 }
 export declare const isDbatPath: (p: string) => boolean;

@@ -1,9 +1,9 @@
 // node --test scripts/app-moves.test.mjs (Playwright's WebKit: `pnpm exec playwright install webkit` once)
 // An app's frame storage is only a cache: Safari and the iPhone app wipe a cross-site frame's IndexedDB and
 // localStorage at every quit. Each app here keeps its data in its file's LiveWorker, and what an older build kept in
-// the frame moves into the file when the file opens signed in (appos.moveLiveFile). For each: data kept the old way
+// the frame moves into the file when the file opens signed in (the shell has moved it to a host). For each: data kept the old way
 // moves in and leaves the frame, and is still there after a quit (a new browser context: the frame's storage gone).
-// The apps run on scripts/app-stub.mjs: ?local=<id> opens a file on this device, ?signedout keeps it there.
+// The apps run on scripts/app-stub.mjs: ?local=<id> opens a file made on this device, ?signedout keeps it there.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { webkit } from "playwright";
@@ -242,6 +242,24 @@ test("CodeStorage: a repository kept on this device moves into its file, in plac
   }
 });
 
+test("CodeStorage: a file an older build already moved elsewhere says so and takes nothing in", async () => {
+  const { url, close } = await startStub("codestorage");
+  try {
+    await inBrowser(async (page) => {
+      await page.goto(`${url}/?local=c2&signedout`);
+      await page.waitForTimeout(1500);
+      await page.evaluate(async () => (await import("/src/store.ts")).putMeta({ id: "c2", name: "Gone repo", movedTo: "c9" }));
+      await page.goto(`${url}/?local=c2`);
+      await page.getByText("Gone repo moved to the server").waitFor({ timeout: 20000 });
+      const refs = await page.evaluate(() => fetch("/__appos/actor/stub/api/refs").then((r) => r.json()));
+      assert.deepEqual(Object.keys(refs.branches ?? {}), [], JSON.stringify(refs));
+      assert.equal((await page.evaluate(async () => (await import("/src/store.ts")).getMeta("c2")))?.movedTo, "c9");
+    });
+  } finally {
+    await close();
+  }
+});
+
 test("Riff: a recording saved in the first build's parts opens whole, as items", async () => {
   const { url, storage, close } = await startStub("riff");
   const state = { subjectsText: '{"subjects":[],"timeline":[]}', transcript: [{ id: "s1", speaker: 0, text: "Saved in parts «سلام» 🎙️", start: 0, end: 1000 }, { id: "s2", speaker: 0, text: "Second line", start: 1000, end: 2000 }], partial: null, runs: [], processed: 2, updaterModel: "claude-haiku-5-5", failing: null };
@@ -298,6 +316,63 @@ test("Riff: a parts upgrade that fails keeps the old state and runs again", asyn
       const { parts } = (await rpc(page, "page", head.rev, null)).result;
       assert.equal(JSON.parse(parts.find(([k]) => k === "line:0")[2]).text, "Kept through a failed upgrade");
       assert.equal(storage.kv.get("current"), undefined);
+    });
+  } finally {
+    await close();
+  }
+});
+
+/** A Draw stroke, as the page sends them. */
+const stroke = (id) => ({ id, color: "#111111", size: 0.009, points: [0.1, 0.1, 0.4, 0.3] });
+const strokeIds = (storage) => storage.sql.exec(`SELECT id FROM strokes ORDER BY seq`).toArray().map((r) => r.id);
+/** Whether Draw's canvas shows any ink. */
+const inked = (page) => page.evaluate(() => {
+  const c = document.querySelector("canvas");
+  return !!c && c.width > 0 && c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some((v, i) => i % 4 === 3 && v > 0);
+});
+
+test("Draw: the board kept for a file on this device moves into the file's board", async () => {
+  const { url, storage, kept, close } = await startStub("draw");
+  try {
+    // The board Draw made for the file before the shell moved it: its id in localStorage, two strokes in it.
+    for (const id of ["old-1", "old-2"]) kept().sql.exec(`INSERT INTO strokes (id, by, stroke) VALUES (?, ?, ?)`, id, "simon", JSON.stringify(stroke(id)));
+    await inBrowser(async (page) => {
+      await page.goto(`${url}/?local=d1&signedout`);
+      await page.evaluate(() => localStorage.setItem("draw:board", "kept"));
+      await page.goto(`${url}/?local=d1`);
+      await page.waitForFunction(() => localStorage.getItem("draw:board") === null);
+      assert.deepEqual(strokeIds(storage), ["old-1", "old-2"]);
+      // The page shows them without a reload: they went in through the board's own state.
+      await page.waitForTimeout(300);
+      assert.equal(await inked(page), true);
+      // The kept board is as it was.
+      assert.deepEqual(strokeIds(kept()), ["old-1", "old-2"]);
+    });
+    // After a quit (the frame's storage gone) the file still has the drawing.
+    await inBrowser(async (page) => {
+      await page.goto(`${url}/?local=d1`);
+      await page.locator("canvas").waitFor();
+      await page.waitForTimeout(500);
+      assert.equal(await inked(page), true);
+    });
+  } finally {
+    await close();
+  }
+});
+
+test("Draw: a file drawn on since keeps its own board, and the kept one stays", async () => {
+  const { url, storage, kept, close } = await startStub("draw");
+  try {
+    kept().sql.exec(`INSERT INTO strokes (id, by, stroke) VALUES (?, ?, ?)`, "old-1", "simon", JSON.stringify(stroke("old-1")));
+    storage.sql.exec(`INSERT INTO strokes (id, by, stroke) VALUES (?, ?, ?)`, "new-1", "simon", JSON.stringify(stroke("new-1")));
+    await inBrowser(async (page) => {
+      await page.goto(`${url}/?local=d2&signedout`);
+      await page.evaluate(() => localStorage.setItem("draw:board", "kept"));
+      await page.goto(`${url}/?local=d2`);
+      await page.locator("canvas").waitFor();
+      await page.waitForTimeout(1000);
+      assert.deepEqual(strokeIds(storage), ["new-1"]);
+      assert.equal(await page.evaluate(() => localStorage.getItem("draw:board")), "kept");
     });
   } finally {
     await close();

@@ -1,7 +1,7 @@
 {
   "name": "Brain Dump",
   "short_name": "Brain Dump",
-  "description": "Say or type everything on your mind, then turn it into stickies, a few bullets or a write-up.",
+  "description": "Say or type everything on your mind. Then turn it into stickies, a few bullets or a write-up.",
   "start_url": "/",
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],

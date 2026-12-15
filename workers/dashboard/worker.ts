@@ -33,6 +33,7 @@ import { cutAnswer, isDropped } from "../cloud/runner-reset";
 import { batchFiles, HttpRangeSource, RangeBundle, readHead } from "./src/lib/swbn/range";
 import { hex } from "./src/lib/swbn/digest";
 import { renewOnce, withoutBody, type RenewalStore, type TokenNames } from "./renewal";
+import { signInUnsure } from "./sign-in-state";
 import { parseGitAddress } from "./src/lib/address";
 import { parseResourcePath } from "../cloud/oauth";
 import { OAUTH_FRONT, ipKey } from "../cloud/oauth-routes";
@@ -150,6 +151,8 @@ function sessionOf(request: Request, env: Env, ctx: Ctx) {
     ...result,
     // Only a browser's sign-in names a web session: a CLI's device login token, put in the cookie, signs nobody in.
     session: result.session?.principal.sessionId ? result.session : null,
+    /** Resolved to someone with no web session: definitely no sign-in here, not one that couldn't be renewed. */
+    resolvedWithoutWebSession: !!result.session && !result.session.principal.sessionId,
     setCookies,
   }));
   ctx.waitUntil(resolving.catch(() => {}));
@@ -430,13 +433,15 @@ async function shellFile(request: Request, env: Env, ctx: Ctx): Promise<Response
     if (!(res.headers.get("Content-Type") ?? "").startsWith("text/html")) return res;
   }
   // Before the Worker has its key (a new Worker's first deploy), nobody is signed in.
-  const { session, setCookies } = signInReady(env) ? await sessionOf(request, env, ctx) : { session: null, setCookies: [] };
+  const { session, setCookies, refused = false, resolvedWithoutWebSession = false } = signInReady(env) ? await sessionOf(request, env, ctx) : { session: null, setCookies: [] };
   // Signed out at /: the landing page, with Sign in (landing/).
   if (!session && pathname === "/" && isPageLoad(request)) return withCookies(await landingPage(request, env), setCookies);
   const no = refusal(request, session, env.STORE_EXTRA_MEMBERS, isPageLoad(request));
   if (no && session) noteRefusedSignIn(request, session, env, ctx);
   // DBAT's broker cookie (dbat.ts), next to the sign-in on this host's own pages.
-  const broker = env.CLOUD && isPageLoad(request) && signInReady(env) ? await syncBrokerCookie(request, no ? null : dbatSession(session), env.CLOUD, extraMembers(env)) : [];
+  // A sign-in that couldn't be renewed now (accounts unreachable) isn't a sign-out: its broker is left as it is.
+  const unsure = signInUnsure({ session, refused, resolvedWithoutWebSession, hasTokenCookie: hasTokenCookie(request, names(request, env)) });
+  const broker = env.CLOUD && isPageLoad(request) && signInReady(env) && !unsure ? await syncBrokerCookie(request, no ? null : dbatSession(session), env.CLOUD, extraMembers(env)) : [];
   return withCookies(no ?? (await appFile(request, env)), [...setCookies, ...broker]);
 }
 
@@ -836,8 +841,17 @@ export class StoreFiles extends WorkerEntrypoint<Env> {
   }
 }
 
+/** Whether the request carries the sign-in's access or refresh token cookie. */
+function hasTokenCookie(request: Request, n: TokenNames): boolean {
+  const header = request.headers.get("cookie") ?? "";
+  return header.split(";").some((p) => {
+    const name = p.slice(0, p.indexOf("=")).trim();
+    return name === n.accessToken || name === n.refreshToken;
+  });
+}
+
 /** A sign-in as DBAT needs it: its access token and its session id at accounts. */
-const dbatSession = (s: { accessToken: string; principal: { sessionId?: string } } | null) =>
+const dbatSession = (s: { accessToken: string; principal: { sessionId?: string | null } } | null) =>
   s?.principal.sessionId ? { accessToken: s.accessToken, sid: s.principal.sessionId } : null;
 
 /** Members-only's extra members, for the cloud's own check of a sign-in; undefined when anyone may sign in. */
@@ -851,10 +865,12 @@ function dbatDeps(request: Request, env: Env, ctx: Ctx, cloud: DbatCloud): DbatD
     members: extraMembers(env),
     session: async () => {
       if (!signInReady(env)) return { session: null, setCookies: [] };
-      const { session, setCookies } = await sessionOf(request, env, ctx);
+      const { session, setCookies, refused, resolvedWithoutWebSession } = await sessionOf(request, env, ctx);
       // Signed out is no refusal here: the sign-in page sends them to sign in.
       const no = env.APPOS_MEMBERS_ONLY && session ? refusal(request, session, env.STORE_EXTRA_MEMBERS, isPageLoad(request)) : null;
-      return { session: no ? null : dbatSession(session), setCookies, refusal: no };
+      // No session, yet sign-in cookies that accounts didn't refuse: it couldn't be renewed now, not signed out.
+      const unsure = signInUnsure({ session, refused, resolvedWithoutWebSession, hasTokenCookie: hasTokenCookie(request, names(request, env)) });
+      return { session: no ? null : dbatSession(session), setCookies, refusal: no, ...(unsure ? { unsure: true } : {}) };
     },
   };
 }

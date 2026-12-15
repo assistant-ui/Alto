@@ -5,11 +5,11 @@
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "appos-statewire/client";
-import { Button, Input } from "appos-ui";
+import { Button, cn, Input, SEGMENT, SEGMENT_ON, SEGMENTS, Switch } from "appos-ui";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
-import type { Commands, ShownConnection, State } from "../backend/src/host";
+import type { Commands, ShownConnection, ShownTool, State } from "../backend/src/host";
 import type { LogEntry } from "../backend/src/store";
 
 const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
@@ -100,7 +100,8 @@ function Endpoint({ worker }: { worker: LiveWorker }) {
 
 function ConnectionRow({ c, worker, run, commands }: { c: ShownConnection; worker: LiveWorker; run: Run; commands: Sent }) {
   const [open, setOpen] = useState(false);
-  const status = c.status === "ok" ? `${c.tools.length} tool${c.tools.length === 1 ? "" : "s"}` : (c.error ?? "Not reached yet");
+  const off = c.tools.filter((t) => !t.on).length;
+  const status = c.status === "ok" ? `${c.tools.length} tool${c.tools.length === 1 ? "" : "s"}${off ? `, ${off} off` : ""}` : (c.error ?? "Not reached yet");
   const reconnect = async () => {
     const id = await connect(worker, c.url, c.name);
     if (!id) return;
@@ -118,7 +119,7 @@ function ConnectionRow({ c, worker, run, commands }: { c: ShownConnection; worke
       <div className="flex items-baseline gap-2">
         <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setOpen(!open)} aria-expanded={open}>
           <span className="font-medium">{c.name}</span> <span className="font-mono text-meta text-muted-foreground">{c.slug}.*</span>
-          <span className={`ml-2 text-meta ${c.status === "ok" ? "text-muted-foreground" : "text-destructive"}`}>{status}</span>
+          <span className={`ml-2 text-meta ${c.status === "ok" ? "whitespace-nowrap text-muted-foreground" : "text-destructive"}`}>{status}</span>
         </button>
         <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => void run(() => commands.refresh({ slug: c.slug }))}>
           Refresh
@@ -133,21 +134,73 @@ function ConnectionRow({ c, worker, run, commands }: { c: ShownConnection; worke
       {open && (
         <div className="mt-2 ml-1 text-meta text-muted-foreground">
           <p className="font-mono [overflow-wrap:anywhere]">{c.url}</p>
-          {c.tools.length > 0 && (
-            <ul className="mt-2">
-              {c.tools.map((t) => (
-                <li key={t.name} className="py-0.5">
-                  <span className="font-mono text-foreground">
-                    {c.slug}.{t.name}
-                  </span>
-                  {t.description && <span> {t.description}</span>}
-                </li>
-              ))}
-            </ul>
-          )}
+          {c.tools.length > 0 && <Tools c={c} run={run} commands={commands} />}
         </div>
       )}
     </article>
+  );
+}
+
+const LIMITS = [
+  [null, "All tools"],
+  ["read-only", "Read-only tools"],
+] as const;
+
+/** Which of a connection's tools agents get: its limit, then each tool. The owner changes them; the file refuses anyone else. */
+function Tools({ c, run, commands }: { c: ShownConnection; run: Run; commands: Sent }) {
+  const limit = c.limit ?? null;
+  return (
+    <>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <span>Agents get</span>
+        <div role="group" aria-label={`Which of ${c.name}'s tools agents get`} className={SEGMENTS}>
+          {LIMITS.map(([value, label]) => (
+            <button
+              key={label}
+              type="button"
+              aria-pressed={limit === value}
+              className={cn(SEGMENT, limit === value && SEGMENT_ON)}
+              onClick={() => {
+                if (limit !== value) void run(() => commands.setLimit({ slug: c.slug, limit: value }));
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {limit === "read-only" && <p className="mt-1">Only the tools its server marks read-only. The server decides that mark, and appOS doesn't check it.</p>}
+      <ul className="mt-1">
+        {c.tools.map((t) => (
+          <ToolRow key={t.name} c={c} t={t} run={run} commands={commands} />
+        ))}
+      </ul>
+    </>
+  );
+}
+
+/** One tool: its name, what its server says of it, and a switch for whether agents get it. */
+function ToolRow({ c, t, run, commands }: { c: ShownConnection; t: ShownTool; run: Run; commands: Sent }) {
+  const said = [t.readOnly && "read-only", t.destructive && "destructive"].filter(Boolean).join(", ");
+  // Kept off by the connection's read-only limit, not by its own switch.
+  const held = !t.on && !t.off;
+  const name = `${c.slug}.${t.name}`;
+  return (
+    <li className="flex items-start gap-3 py-1">
+      <p className={cn("min-w-0 flex-1", !t.on && "opacity-60")}>
+        <span className="font-mono text-foreground">{name}</span>
+        {said && <span title="What the tool's server says of it. appOS doesn't check it."> ({said})</span>}
+        {held && <span> Off: not marked read-only.</span>}
+        {t.description && <span> {t.description}</span>}
+      </p>
+      <Switch
+        className="mt-0.5"
+        aria-label={`Agents get ${name}`}
+        checked={t.on}
+        disabled={held}
+        onCheckedChange={(on) => void run(() => commands.setTool({ connection: c.slug, tool: t.name, on }))}
+      />
+    </li>
   );
 }
 

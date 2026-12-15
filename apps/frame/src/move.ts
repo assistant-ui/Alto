@@ -1,5 +1,5 @@
-// A design made on this device, moved into its file's LiveWorker once the file moved to the person's host
-// (appos.moveLiveFile, main.tsx). This origin's IndexedDB is only a cache (Safari wipes it at every quit), so the
+// A design made on this device, moved into its file's LiveWorker once appOS moved the file to the person's host
+// (main.tsx). This origin's IndexedDB is only a cache (Safari wipes it at every quit), so the
 // design goes to the file and then leaves here.
 import { parseDoc } from "./model";
 import type { Op, SceneNode, Viewport } from "./model/types";

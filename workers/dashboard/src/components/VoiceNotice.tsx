@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { closeVoiceNotice, currentVoiceNotice, onVoiceNotice } from "../lib/capabilities/voice";
-import { OPEN_SETTINGS } from "../lib/sandbox";
+import { openSettings } from "../lib/sandbox";
 
 /**
  * A bar at the top when dictation fell back to this device (no ElevenLabs key, or a refused one): the app can't say
@@ -12,7 +12,7 @@ export function VoiceNotice() {
   if (!notice) return null;
   const open = () => {
     closeVoiceNotice(false);
-    window.dispatchEvent(new CustomEvent(OPEN_SETTINGS));
+    openSettings();
   };
   return (
     <div className="voice-notice" role="status">

@@ -4,7 +4,7 @@ import { APPS, committed, db, META, req, store } from "./db";
 import { createSigningKey, deleteKey, hasKey, signBuild } from "./signing";
 import { labelForId, parseDid, type Trust } from "./swbn/identity";
 import { isSigned, isWebBundle, parseSignedBundle } from "./swbn/integrity";
-import { manifestDid, type Api, type ConnectionsInfo, type FramePermission, type ManifestInfo } from "./swbn/manifest";
+import { manifestDid, type Api, type Heritage, type ConnectionsInfo, type FramePermission, type ManifestInfo } from "./swbn/manifest";
 import { releaseLabel } from "./swbn/release";
 import { verifyBundle, type VerifiedBundle } from "./swbn/verify";
 import type { UpdateEntry, UpdateMode } from "./swbn/updates";
@@ -12,7 +12,7 @@ import { createLiveFile, liveFilesOf } from "./live-files";
 import { hostedBy } from "./remote";
 import { tabMemo } from "./tab-memo";
 import { readMintDid } from "../../../cloud/mint-did";
-import { appBytes, installFrom, type StoredRanges } from "./hosted";
+import { appBytes, appManifest, installFrom, type StoredRanges } from "./hosted";
 import type { RoleName } from "./roles";
 
 /** An installed app, kept in the dashboard's IndexedDB. */
@@ -76,6 +76,8 @@ export interface InstalledApp {
   placement?: "server";
   /** The signed manifest's appos.channels: more feeds by name, like beta. */
   channels?: Record<string, string>;
+  /** The signed manifest's appos.heritage: the apps it was forked from, oldest first. Shown as credit, nothing more. */
+  heritage?: Heritage[];
   /** OS updates for this app (src/lib/updates.ts). */
   updates?: UpdateState;
   /** A whole update or just its startup ranges. Blobs keep listApps from copying the ranges on every read. */
@@ -110,7 +112,7 @@ export interface InstalledApp {
   runsOn?: string;
   /**
    * What its sandbox origin checks its keys against, kept here (swbn/identity.ts Trust): the identity the sandbox last
-   * verified, with the keys pinned and when its DID was last read. Sent with every boot (sandboxTrust); the boot page
+   * verified, with the DID's keys and when its DID was last read. Sent with every boot (sandboxTrust); the boot page
    * answers with the next. It outlives the origin's data. (Which builds may run there, the origin keeps itself.)
    */
   trust?: Trust;
@@ -118,7 +120,7 @@ export interface InstalledApp {
 
 /**
  * What the app's boot page checks its keys against (InstalledApp.trust). An app from before the shell kept one: no
- * identity, so the sandbox reads and checks the bundle as on a first install (its keys pinned anew). That path goes
+ * identity, so the sandbox reads and checks the bundle as on a first install. That path goes
  * after Dec 19, 2026: `trust` becomes required. Which builds may
  * run there is the origin's own record (workers/sandbox/src/boot.ts checkRan).
  */
@@ -165,7 +167,6 @@ export interface UpdateState {
 export interface VerifiedSummary {
   id: string;
   method: "key" | "web" | "plc";
-  keysChanged: boolean;
   verifiedAt: number;
   signers: string[];
 }
@@ -181,14 +182,22 @@ interface SandboxState {
 
 /**
  * A dropped or picked file (browsers expose only its name), a URL, an
- * `appos push` slot, or a promoted dev app's name.
+ * `appos push` slot, a promoted dev app's name, or "Fork of <name>" for a fork made here (src/lib/fork.ts).
  */
 export interface AppSource {
-  kind: "file" | "url" | "push" | "dev";
+  kind: "file" | "url" | "push" | "dev" | "fork";
   value: string;
+  /**
+   * A fork made here: the DID of the app it was forked from, as the shell wrote it down when it made the fork
+   * (src/lib/fork.ts). This record, never the bundle's own appos.heritage, says whose fork an app is (file-fork.ts).
+   */
+  of?: string;
 }
 
-export type AppSummary = Omit<InstalledApp, "bundle" | "pendingBundle">;
+export type AppSummary = Omit<InstalledApp, "bundle" | "pendingBundle"> & {
+  /** Its manifest's description: what the app is, in a line. Read from the bundle for the list, never stored. */
+  description?: string;
+};
 
 /** Text for where an app came from, falling back to its name. */
 export function sourceLabel(app: Pick<InstalledApp, "name" | "source">): string {
@@ -197,9 +206,9 @@ export function sourceLabel(app: Pick<InstalledApp, "name" | "source">): string 
 
 type Provenance = "created" | "imported";
 
-/** Pushes and dev apps are made here; files and URLs come from elsewhere. */
+/** Pushes, dev apps and forks are made here; files and URLs come from elsewhere. */
 function provenanceFor(source: AppSource | undefined): Provenance {
-  return source?.kind === "push" || source?.kind === "dev" ? "created" : "imported";
+  return source?.kind === "push" || source?.kind === "dev" || source?.kind === "fork" ? "created" : "imported";
 }
 
 interface PublisherInfo {
@@ -285,7 +294,7 @@ function readMetaOrThrow(bundle: Uint8Array) {
  * The sandbox's install checks (verifyBundle, swbn/verify.ts), run by the shell on a signed bundle before it is stored
  * or offered in a prompt: every signature valid, appos.did its DID, a release a sandbox runs, and a signer among the
  * keys its DID lists now (the did:key itself, or the did:web or did:plc document). The sandbox checks again, against
- * the keys it pinned, before it runs anything.
+ * the keys its DID lists then, before it runs anything.
  */
 export async function verifySigned(bytes: Uint8Array): Promise<VerifiedBundle> {
   const did = parseSignedBundle(bytes).webBundleId;
@@ -344,7 +353,8 @@ function fileName(source: AppSource) {
 
 function summarize(app: InstalledApp): AppSummary {
   const { bundle: _, pendingBundle: __, ...summary } = app;
-  return summary;
+  const description = appManifest(app).description;
+  return description ? { ...summary, description } : summary;
 }
 
 /**
@@ -593,13 +603,14 @@ export async function getApp(id: string): Promise<InstalledApp | undefined> {
 /** What an app record keeps of its build's manifest: every install and update writes these together. */
 export function manifestFields(m: ManifestInfo): Pick<
   InstalledApp,
-  "version" | "build" | "updateUrl" | "channels" | "home" | "multiple" | "extension" | "placement" | "permissions" | "apis" | "network" | "embeddable" | "connections" | "roles"
+  "version" | "build" | "updateUrl" | "channels" | "heritage" | "home" | "multiple" | "extension" | "placement" | "permissions" | "apis" | "network" | "embeddable" | "connections" | "roles"
 > {
   return {
     version: m.version,
     build: m.build,
     updateUrl: m.update,
     channels: m.channels,
+    heritage: m.heritage,
     home: m.home,
     multiple: m.multiple,
     extension: m.extension,

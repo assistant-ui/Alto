@@ -1,40 +1,51 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
-import { Avatar } from "../components/Avatar";
+import { Avatar } from "./Avatar";
 import { CLOUD_NAME, useAccounts, type ShellAccount } from "../lib/accounts";
 import { endFileAgent, fileAgents, myHandle, setMyHandle, signIn, signOut, type FileAgent } from "../lib/cloud";
 import { CLOUD } from "../lib/live-workers/model";
 import { addHost, endHostLogin, finishAddHost, hostLogins, removeHost, setDefaultHost } from "../lib/live-workers/saved-hosts";
 import type { HostLogin } from "../lib/live-workers/host-client";
 import { AGENT_SCOPES, AGENT_VIA } from "../lib/agent-scopes";
-
-/** A host's answer to Add account → Custom, read once at load (it's in the URL). */
-let answer: ReturnType<typeof finishAddHost> | undefined;
+import { takeConnectReturn } from "../lib/dbat";
 
 /**
- * Manage accounts: every account this shell is signed in to, on the appOS
+ * A host's answer to Add account → Custom, read once at load (it's in the URL), as the page to go to next: the file's
+ * link the account was added from, or the page a host's sign-in (Connect) left; none of those, undefined.
+ */
+let answer: Promise<string | undefined> | undefined;
+
+/**
+ * Settings' Accounts: every account this shell is signed in to, on the appOS
  * Cloud and on other hosts, and Add account. Apps and their files keep working
  * with the account on their own host; new files go to the default one.
  */
-export function Accounts() {
+export function Accounts({ onClose }: { /** Closes Settings. */ onClose: () => void }) {
   const { accounts, cloud, saved } = useAccounts();
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string>();
   const navigate = useNavigate();
+  // A host's sign-in sends the tab back to /accounts (Layout opens Settings here): finished once, and the address left.
   useEffect(() => {
-    answer ??= finishAddHost(location.search);
+    if (location.pathname !== "/accounts") return;
+    answer ??= finishAddHost(location.search).then((added) => (added ? added.then : takeConnectReturn()));
     answer
       .then(
-        // Added from a file's link: back to it.
-        (added) => added?.then && navigate(added.then, { replace: true }),
-        (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
+        (then) => {
+          navigate(then ?? "/", { replace: true });
+          if (then) onClose();
+        },
+        (e: unknown) => {
+          setError(e instanceof Error ? e.message : String(e));
+          navigate("/", { replace: true });
+        },
       )
       .finally(() => (answer = undefined));
   }, []);
   const ready = saved !== null && cloud.status !== "loading";
   return (
-    <div className="page settings accounts">
-      <h1>Accounts</h1>
+    <section aria-labelledby="accounts">
+      <h2 id="accounts">Accounts</h2>
       <p className="settings-hint">
         The services appOS is signed in to. Apps keep their files on them, and each file opens with the account on its own host.
       </p>
@@ -64,7 +75,7 @@ export function Accounts() {
             Add account
           </button>
         ))}
-    </div>
+    </section>
   );
 }
 

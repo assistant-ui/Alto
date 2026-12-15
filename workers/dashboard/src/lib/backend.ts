@@ -1,15 +1,18 @@
-// The shell's end of an app's backend handle (packages/appos-client,
-// `backend.fetch` / `backend.connect`). The app's frame hands the shell a
-// MessagePort; requests on it go to /api/cloud/app/v1/<path> on this origin
-// with the app's token and its running build, which the shell adds itself.
-// The frame never sees the token, and no URL an app fetches reaches a
-// backend without a token of the app's own (appos.dbat.fetch, which never
-// comes here: workers/dashboard/app-direct.ts). Here it gets only the build
-// those calls name (uploadedBuild).
+// The shell's end of an app's port (packages/appos-client). An app's own data never comes here: backend.fetch's data
+// calls and backend.connect go straight from the app's origin to the host they reach, with the app's own token
+// (DBAT: appos-client's ownCall, and workers/dashboard/app-direct.ts on the cloud's side). What the port carries:
 //
-// LiveWorker paths (/actors, /actor/<id>/…) go through the LiveWorker router first
-// (src/lib/live-workers/hosts.ts): it picks a new LiveWorker's host and sends requests
-// for LiveWorkers on other hosts there.
+//   - appOS's controls (appos-client's controlCall): /actors and /trash, a file's _info, _members, _profiles,
+//     _upgrade, _invite and _join, and what only the shell does (shellOnlyCall). They go to
+//     /api/cloud/app/v1/<path> on this origin with the app's token and its running build, which the shell adds
+//     itself, or to the host a file is on (the LiveWorker router, src/lib/live-workers/hosts.ts, which also picks a
+//     new file's host). The frame never sees that token.
+//   - "seen": what one of the app's own calls answered (its status, the role it says, an AI call refused), for the
+//     shell's notices; an AI refusal is checked with the cloud (aiRefusedSince), never taken on the app's word.
+//   - Data calls and sockets from an app built on appos-client 0.0.34 or older, before the direct calls, relayed as
+//     before (doSocket, deprecated: removed Jan 14, 2027).
+//
+// The direct calls get only the build they name from the shell (uploadedBuild, sandbox.ts's appos:dbat-build).
 import type { InstalledApp } from "./apps";
 import { CloudError, dropCloudTreeCache, liveWorkerLink, appToken, ensureUploaded, forgetUploaded, loadAccount, type LazyBundle } from "./cloud";
 import { bundleHash } from "./swbn/verify";
@@ -68,9 +71,12 @@ const pathOf = (url: URL) => url.pathname.slice(BASE.length) + url.search;
 type Message =
   | { op: "fetch"; id: number; method: string; path: string; headers: [string, string][]; body?: ArrayBuffer }
   | { op: "abort"; id: number }
+  /** @deprecated The socket relay, for apps on appos-client 0.0.34 and older; removed Jan 14, 2027 (doSocket). */
   | { op: "ws"; id: number; path: string; protocols: string[] }
   | { op: "ws-send"; id: number; data: string | ArrayBuffer }
-  | { op: "ws-close"; id: number; code?: number; reason?: string };
+  | { op: "ws-close"; id: number; code?: number; reason?: string }
+  /** One of the app's own calls, made straight to its host (appos-client ownCall): what its answer said. */
+  | { op: "seen"; id?: undefined; path: string; status: number; error?: string; "x-appos-role"?: string; "x-appos-ai-refused"?: string; "x-appos-ai-since"?: string };
 
 async function checkSignedIn() {
   const acct = await loadAccount();
@@ -157,7 +163,7 @@ function cloudSide(app: BackendApp): CloudSide {
 }
 
 /**
- * The build an app's own calls to the cloud name (appos.dbat.fetch(): x-appos-client-hash), held by the cloud first: the
+ * The build an app's own calls to the cloud name (backend.fetch(): x-appos-client-hash), held by the cloud first: the
  * bundle goes up only if the cloud doesn't have it. `again`: the cloud said it lost it, so it goes up once more.
  */
 export async function uploadedBuild(app: BackendApp, again = false): Promise<string> {
@@ -461,6 +467,21 @@ export async function shareCall<T>(app: BackendApp, id: string, call: "_info" | 
 }
 
 /**
+ * One step of forking a file (POST /actor/<id>/_fork, workers/cloud/fork.ts): the shell's own call, made once the
+ * file's owner said yes. `more`: the copy isn't whole yet, and the next step goes on with it.
+ */
+export async function forkStep(app: BackendApp, id: string, body: { app?: string; hash?: string; fork?: string }): Promise<{ more: string } | { id: string; title: string }> {
+  const res = await actorCall(app, id, "_fork", "POST", body);
+  const out = (await res.json().catch(() => null)) as { fork?: string; id?: string; title?: string; error?: string; message?: string } | null;
+  if (!res.ok || !out) throw refusal(res, out);
+  if (res.status === 202 && out.fork) return { more: out.fork };
+  if (!out.id) throw refusal(res, null);
+  dropLiveWorkersCache(app.did);
+  if (body.app) dropLiveWorkersCache(body.app);
+  return { id: out.id, title: out.title ?? "" };
+}
+
+/**
  * A file's name as the file itself gives it: its LiveWorker's title() method, through the host's RPC route.
  * Undefined when the class has none, the host refuses, or it takes over 5 s. The shell
  * shows it and keeps no copy.
@@ -637,6 +658,11 @@ export function serveBackend(
     }
   }
 
+  /**
+   * @deprecated The shell's relay of backend.connect, for apps built on appos-client 0.0.34 and older, whose sockets
+   * still come here; a newer client opens its socket straight to the host (appos-client directSocket). Removed on
+   * Jan 14, 2027, a release after the direct calls.
+   */
   async function doSocket(m: Extract<Message, { op: "ws" }>) {
     const url = backendUrl(m.path);
     const path = url ? pathOf(url) : "";
@@ -686,9 +712,31 @@ export function serveBackend(
       aborts.delete(m.id);
     }
   }
+  /**
+   * What one of the app's own calls found (it went straight to the host, so the shell only hears of it): the access
+   * it says, for the shell's notices, and an AI call the host refused, which the shell checks with the cloud itself
+   * (aiRefusedSince) rather than take the app's word.
+   */
+  async function seen(m: Extract<Message, { op: "seen" }>) {
+    if (typeof m.path !== "string" || typeof m.status !== "number") return;
+    const path = m.path.slice(0, 4096);
+    const headers = new Headers();
+    const role = m["x-appos-role"];
+    if (typeof role === "string") headers.set(ROLE_HEADER, role.slice(0, 32));
+    const error = typeof m.error === "string" ? m.error.slice(0, 64) : undefined;
+    const status = m.status >= 200 && m.status <= 599 ? m.status : 500;
+    const access = await accessOf(new Response(error ? JSON.stringify({ error }) : null, { status, headers }), path);
+    if (access) onAccess?.(access);
+    const since = m["x-appos-ai-since"] ?? (m["x-appos-ai-refused"] !== undefined ? String(Date.now() - 60_000) : undefined);
+    if (onAiRefused && typeof since === "string" && /^\d{1,16}$/.test(since)) {
+      const app = await current();
+      void aiRefusedSince(app.did, since).then((r) => r && onAiRefused(r));
+    }
+  }
 
   port.onmessage = (e: MessageEvent<Message>) => {
     const m = e.data;
+    if (m && typeof m === "object" && m.op === "seen") return void seen(m);
     if (!m || typeof m !== "object" || typeof m.id !== "number") return;
     switch (m.op) {
       case "fetch":
@@ -698,6 +746,7 @@ export function serveBackend(
         aborts.get(m.id)?.abort();
         aborts.delete(m.id);
         break;
+      // The deprecated socket relay (doSocket), until Jan 14, 2027.
       case "ws":
         void doSocket(m);
         break;
