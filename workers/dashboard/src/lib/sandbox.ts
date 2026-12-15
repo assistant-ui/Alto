@@ -68,7 +68,7 @@ export const OPEN_LIVE_FILE = "appos:open-live-file";
 /** Asks the shell to open Settings: detail is the pane to show (Layout listens). */
 export const OPEN_SETTINGS = "appos:open-settings";
 /** Settings' panes (src/components/Settings.tsx). */
-export type SettingsPane = "ai" | "roles" | "connections" | "permissions" | "accounts";
+export type SettingsPane = "ai" | "roles" | "connections" | "notifications" | "permissions" | "accounts";
 /** Opens Settings, a dialog over the page that is open, at a pane. */
 export const openSettings = (pane: SettingsPane = "ai") => void window.dispatchEvent(new CustomEvent(OPEN_SETTINGS, { detail: pane }));
 /** Asks the shell to show a file's Share sheet: detail { appId, LiveWorker } (Layout listens). */

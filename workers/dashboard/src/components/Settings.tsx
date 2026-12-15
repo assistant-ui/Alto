@@ -34,11 +34,13 @@ import { stopVoice } from "../lib/capabilities/voice";
 import { ROLES, mayHoldRole, type RoleName, type RolesState } from "../lib/roles";
 import { loadRoles, onRolesChanged, setRoleHolder, setRolesDevMode } from "../lib/roles-account";
 import type { SettingsPane } from "../lib/sandbox";
+import { DEVICE_PUSH_TEXT, PUSH_READY, turnOffPush, turnOnPush, useDevicePush } from "../lib/push";
 
 const PANES: { id: SettingsPane; title: string }[] = [
   { id: "ai", title: "AI & voice" },
   { id: "roles", title: "Roles" },
   { id: "connections", title: "Connections" },
+  ...(PUSH_READY ? [{ id: "notifications" as const, title: "Notifications" }] : []),
   { id: "permissions", title: "App permissions" },
   { id: "accounts", title: "Accounts" },
 ];
@@ -89,10 +91,59 @@ export function SettingsDialog({ pane, onPane, onClose }: { pane: SettingsPane; 
             <ConnectionsSection />
           </>
         )}
+        {pane === "notifications" && PUSH_READY && <NotificationsSection />}
         {pane === "permissions" && <AppPermissions />}
         {pane === "accounts" && <Accounts onClose={close} />}
       </div>
     </dialog>
+  );
+}
+
+/**
+ * Notifications (src/lib/push.ts): this device's part, turned on here. Which apps may send them is each app's grant,
+ * under App permissions; the account holds both.
+ */
+function NotificationsSection() {
+  const account = useAccount();
+  const device = useDevicePush();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  // Called in the click itself: the browser asks only then.
+  const act = (fn: () => Promise<void>) => {
+    setBusy(true);
+    fn()
+      .then(
+        () => setError(undefined),
+        (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
+      )
+      .finally(() => setBusy(false));
+  };
+  return (
+    <section aria-labelledby="notifications">
+      <h2 id="notifications">Notifications</h2>
+      <p className="settings-hint">
+        Apps you allow send their notices to each device where notifications are on, even with appOS closed, under the app's name. They show on your lock screen. Every notice also stays in appOS, in the avatar's menu.
+      </p>
+      {account.status !== "signed-in" ? (
+        <p className="settings-hint">Sign in to appOS to get notifications.</p>
+      ) : (
+        <div className="settings-row">
+          <span>
+            This device <span className="settings-hint">{device ? DEVICE_PUSH_TEXT[device] : "Checking…"}</span>
+          </span>
+          {(device === "off" || device === "on") && (
+            <button type="button" className={device === "on" ? "ghost" : undefined} disabled={busy} onClick={() => act(device === "on" ? turnOffPush : turnOnPush)}>
+              {device === "on" ? "Turn off" : "Turn on"}
+            </button>
+          )}
+        </div>
+      )}
+      {error && (
+        <p className="settings-hint" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
   );
 }
 

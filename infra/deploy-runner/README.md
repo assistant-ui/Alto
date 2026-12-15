@@ -3,7 +3,7 @@
 Deploys appOS's main on every push from one warm machine, in seconds, without a runner to start, a cold install or a
 cold build. Each deploy is a check run named "Deploy" on its commit (push to live, its phases), posted as the
 assistant-ui-harvest GitHub App. There's no workflow behind it: `watch.mjs`, every 2 minutes beside the container, says
-in `runner.log` (so in nomOS's errors) when the runner is down or main isn't live 5 minutes after its push. To deploy
+in `logs/watch.log` (so in nomOS's errors) when the runner is down or main isn't live 5 minutes after its push. To deploy
 from elsewhere while the Mac is down: `node scripts/deploy.mjs build|sign|deploy <dir>` with the secrets below.
 
 - `runner.mjs`: the runner: events, the warm checkout, the install (only when the lockfile, a package.json or pnpm
@@ -48,7 +48,8 @@ pre-push path needs the pushing clone's `.git` mounted at `/host/appos.git`; wit
 - State, the running deploy and the last runs: `curl -s localhost:47870`
 - Deploy main now (a commit that failed is tried again only this way or by its push): `curl -X POST -H 'x-appos-prepush: 1' localhost:47870/kick`
 - Logs are written in the `appos-deploy-runner-logs` volume (builder can't write them) and copied each second to
-  `~/.appos-deploy-runner/logs` by the `appos-deploy-logs` container (`mirror-logs.mjs`).
-- Each run: `~/.appos-deploy-runner/logs/runs.jsonl` (phase times, push to live), `runner.log` (a line each; a failure
+  `~/.appos-deploy-runner/logs/runner` by the `appos-deploy-logs` container (`mirror-logs.mjs`). The watchdog's are
+  `~/.appos-deploy-runner/logs/watch.log`.
+- Each run: `~/.appos-deploy-runner/logs/runner/runs.jsonl` (phase times, push to live), `runner.log` (a line each; a failure
   says `deploy failed`), `runs/<sha>.log` (all its output).
 - Restart: `docker restart appos-deploy-runner`. After changing the runner or a secret: `sh infra/deploy-runner/install.sh`.

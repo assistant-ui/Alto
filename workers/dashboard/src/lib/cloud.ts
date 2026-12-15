@@ -225,8 +225,13 @@ export function signOut() {
   form.action = "/api/auth/logout";
   form.hidden = true;
   document.body.append(form);
-  form.submit();
+  // This device's notifications end with the sign-in (src/lib/push.ts), while the account can still drop them: at most
+  // SIGN_OUT_PUSH_MS, then the logout goes on regardless. One that didn't end in time ends as the next page starts
+  // signed out (startPush), and the account drops it when its next push answers 410.
+  const pushEnded = import("./push").then((m) => m.endPushForSignOut()).catch(() => {});
+  void Promise.race([pushEnded, new Promise((r) => setTimeout(r, SIGN_OUT_PUSH_MS))]).then(() => form.submit());
 }
+const SIGN_OUT_PUSH_MS = 1_500;
 
 // --- Bundles
 
@@ -552,6 +557,8 @@ export interface CloudNotice {
   title: string;
   body?: string;
   at: number;
+  /** One notice per key: a newer one takes its place, and a push's notification closes once its notice is gone (src/lib/push.ts). */
+  key?: string;
   path?: string;
 }
 

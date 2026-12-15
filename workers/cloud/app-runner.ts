@@ -18,6 +18,7 @@ import { loggedAlarm } from "./alarm-error";
 import { configVersion, isUnattached } from "./runtime";
 import { Schedules } from "./schedules";
 import { storageNotice, storageNoticeKey, storageWarning } from "./storage-warning";
+import { noticeRecipient } from "./push";
 import { FacetBudget } from "./facet-budget";
 import { copierClass, facetClass, facetConfig, isFacetCall, type FacetSpec } from "./app-data";
 import {
@@ -2344,20 +2345,28 @@ export class AppRunner extends DurableObject<Env> {
     return this.#schedules.cancel(id);
   }
 
+  /**
+   * env.appos.notify({ title, body?, user? }): a notice in the Inbox of the file's owner or a member (noticeRecipient),
+   * which opens this file when tapped, and is pushed to their devices if they allowed the app notifications (Inbox add).
+   */
   async platformNotify(message: unknown): Promise<boolean> {
     this.#budget.charge();
     const meta = this.#meta()!;
     const m = (typeof message === "string" ? { title: message } : message) as { title?: unknown; body?: unknown; user?: unknown } | null;
     if (!m || typeof m.title !== "string" || !m.title.trim()) throw new Error("notify({ title, body?, user? })");
-    const user = typeof m.user === "string" ? m.user : meta.owner;
-    if (user !== meta.owner && !Object.hasOwn(this.#grants().grants, user)) throw new Error("notify(): that user is not in this live file.");
+    const user = noticeRecipient({ owner: meta.owner, members: this.#grants().grants }, m.user);
     if (this.#over("notify-rate", 3600_000, LIMITS.notifyPerHour)) throw new Error(`notify(): at most ${LIMITS.notifyPerHour} an hour.`);
-    await this.ctx.exports.Inbox.getByName(user).add({
-      app: meta.app,
-      title: m.title.slice(0, 200),
-      ...(typeof m.body === "string" ? { body: m.body.slice(0, 1000) } : {}),
-      at: Date.now(),
-    } satisfies Notice);
+    // An Inbox still on the code before pushes takes the notice and leaves the second argument.
+    await this.ctx.exports.Inbox.getByName(user).add(
+      {
+        app: meta.app,
+        title: m.title.slice(0, 200),
+        ...(typeof m.body === "string" ? { body: m.body.slice(0, 1000) } : {}),
+        path: `/a/${encodeURIComponent(meta.app)}/${encodeURIComponent(this.#id(meta))}`,
+        at: Date.now(),
+      } satisfies Notice,
+      true,
+    );
     log("notify", { app: meta.app });
     return true;
   }

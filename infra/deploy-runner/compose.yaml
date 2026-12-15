@@ -3,7 +3,7 @@
 # The secrets are files in the appos-deploy-runner-secrets volume, root's alone (install.sh fills it; a folder from
 # the Mac can't be: OrbStack lets every user in the container read a bind mount). Its logs are the
 # appos-deploy-runner-logs volume, for the same reason: on a bind mount builder could write them. The logs service
-# (mirror-logs.mjs) copies them to ~/.appos-deploy-runner/logs, where nomOS's error sources read a failed deploy's line.
+# (mirror-logs.mjs) copies them to ~/.appos-deploy-runner/logs/runner, where nomOS's error sources read a failed deploy's line.
 name: appos-deploy-runner
 services:
   runner:
@@ -34,7 +34,7 @@ services:
     depends_on: [runner]
     volumes:
       - logs:/src:ro
-      - ${HOME}/.appos-deploy-runner/logs:/logs
+      - ${HOME}/.appos-deploy-runner/logs/runner:/logs
 volumes:
   logs:
     name: appos-deploy-runner-logs

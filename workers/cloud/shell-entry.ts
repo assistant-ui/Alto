@@ -38,6 +38,7 @@ import { MAX_PERF, MAX_PERF_BYTES, readPerfReports, reportVersion } from "../das
 import { TOKEN_LIFETIME_S, importSigningKey, mintAppToken, type SigningKey } from "./token";
 import { closeBroker, cloudDbatStore, mintFor, openBroker, type MintResult, type Requester } from "./dbat";
 import { fail, json } from "./answers";
+import { parseDevice, parsePushPolicy, pushEndpoint, vapidKey, type PushPolicy, type PushSummary } from "./push";
 import type { AppStore } from "./app-store";
 import { Drive, type DriveOp, type Env, HASH, LIMITS, type Profile, STORE_CATALOG, aiBudget, aiGrant, bundleKey, getPublicWith, jsonBody, log, platformKeys, safeDecode, shellOrigins, storeOrigins } from "./worker";
 
@@ -128,6 +129,61 @@ export function decidedAt(request: Request, now = Date.now()): number {
   const sent = Number(q.get("now"));
   if (!Number.isSafeInteger(at) || !Number.isSafeInteger(sent) || at <= 0 || sent <= 0) return now;
   return now - Math.min(Math.max(sent - at, 0), DECIDED_AGE_MAX_MS);
+}
+
+/** An Inbox still on the code before pushes, for minutes after a deploy (or after a revert): it has no push methods yet. */
+const oldInbox = (e: unknown) => e instanceof Error && /does not implement the method "(pushApps|setPushApps|addDevice|removeDevices)"/.test(e.message);
+
+/**
+ * Web push (workers/cloud/push.ts), for the shell (workers/dashboard/src/lib/push.ts): GET /push, the key it subscribes
+ * with and each app's notifications grant; PUT /push/apps { [did]: { allowed, name } | null }, from its grant outbox,
+ * taken only over an earlier decision (decidedAt) and answering the one that stands; PUT /push/devices, a device's
+ * subscription as PushSubscription.toJSON() gives it; DELETE /push/devices { endpoint }, a device turned off or
+ * signed out of. An Inbox on older code answers no key and no grants, and refuses a change for now (503), which the
+ * shell sends again.
+ */
+async function pushRoute(request: Request, path: string, user: string, env: Env, exports: any): Promise<Response> {
+  const inbox = exports.Inbox.getByName(user);
+  try {
+    if (path === "/push" && request.method === "GET") {
+      // A bad key is the cloud's to fix: the grants still read, and the shell offers no device.
+      const key = await vapidKey(env.APPOS_VAPID_KEY)?.catch(() => {
+        log("push-error", { code: "bad-vapid-key" });
+        return undefined;
+      });
+      return json({ key: key?.publicKey ?? null, apps: await inbox.pushApps() } satisfies PushSummary);
+    }
+    if (path === "/push/apps" && request.method === "PUT") {
+      const body = (await jsonBody(request)) as Record<string, unknown> | null;
+      if (!body || typeof body !== "object" || Array.isArray(body)) return fail("bad-request", "Send { [did]: { allowed, name } | null }.", 400);
+      const patch: Record<string, PushPolicy | null> = {};
+      for (const [did, v] of Object.entries(body)) {
+        const policy = parsePushPolicy(v);
+        if (!parseDid(did) || policy === undefined) return fail("bad-request", "Send { allowed, name } or null for each app's DID.", 400);
+        patch[did] = policy;
+      }
+      if (Object.keys(patch).length > LIMITS.appsPerUser) return fail("bad-request", "Too many apps at once.", 400);
+      return json({ ok: true, decided: await inbox.setPushApps(patch, decidedAt(request)) });
+    }
+    if (path === "/push/devices" && request.method === "PUT") {
+      const device = parseDevice(await jsonBody(request), Date.now());
+      if (!device) return fail("bad-request", "Send this device's push subscription ({ endpoint, keys: { p256dh, auth } }) from a browser's push service.", 400);
+      await inbox.addDevice(device);
+      return json({ ok: true });
+    }
+    if (path === "/push/devices" && request.method === "DELETE") {
+      const endpoint = pushEndpoint(((await jsonBody(request)) as { endpoint?: unknown } | null)?.endpoint);
+      if (!endpoint) return fail("bad-request", "Send { endpoint }: the device's push subscription.", 400);
+      await inbox.removeDevices([endpoint]);
+      return json({ ok: true });
+    }
+  } catch (e) {
+    if (!oldInbox(e)) throw e;
+    log("push-inbox-old", {});
+    if (request.method === "GET") return json({ key: null, apps: {} } satisfies PushSummary);
+    return fail("unavailable", "Notifications are being updated. Try again in a minute.", 503);
+  }
+  return fail("not-found", "Not found", 404);
 }
 
 async function aiRoute(request: Request, path: string, user: string, env: Env, exports: any, waitUntil: (p: Promise<unknown>) => void): Promise<Response> {
@@ -1006,6 +1062,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     if (path === "/ai" || path.startsWith("/ai/")) return aiRoute(request, path, user, this.env, this.ctx.exports, (p) => this.ctx.waitUntil(p));
     if (path === "/roles" || path.startsWith("/roles/")) return rolesRoute(request, path, user, this.ctx.exports);
     if (path === "/connections" || path.startsWith("/connections/")) return connectionsRoute(request, path, user, this.env, this.ctx.exports);
+    if (path === "/push" || path.startsWith("/push/")) return pushRoute(request, path, user, this.env, this.ctx.exports);
     if (path === "/notifications" && request.method === "GET") {
       return json({ notifications: await this.ctx.exports.Inbox.getByName(user).list() });
     }

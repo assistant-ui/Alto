@@ -8,6 +8,8 @@
 // - Navigations: network first, the precached index.html when offline.
 // - /assets/* (hashed, immutable): cache first.
 // - /__appos/* and other origins: never touched.
+// - Pushes: the notices apps send (src/lib/push.ts, workers/cloud/push.ts), shown under the app's name; a tap opens
+//   what the notice opens, else Home.
 //
 // Updates: a new build installs in the background and waits until every
 // open page agrees (src/lib/pwa.ts, a shared Web Lock): at once where no app is
@@ -129,6 +131,53 @@ self.addEventListener("fetch", (event) => {
       const res = hashed ? await fetch(request) : await fetch(request, { cache: "reload" });
       if (res.status === 200) await cache.put(precached ? url.pathname : request, res.clone());
       return res;
+    })(),
+  );
+});
+
+// A push is a notice an app sent (workers/cloud/push.ts PushPayload). Every push shows one, since Safari ends a
+// subscription whose pushes show nothing: the app's name as the title (as the person allowed it), so no app passes as
+// appOS or as another app, and its text under it. Its tag is the notice's Inbox key, which the cloud makes per app and
+// file, so a newer notice replaces only its own; the shell closes it once the notice is gone (src/lib/push.ts).
+self.addEventListener("push", (event) => {
+  let p = null;
+  try {
+    p = event.data?.json() ?? null;
+  } catch {
+    // Not a notice: still shown, as appOS's.
+  }
+  const text = (v) => (typeof v === "string" && v.trim() ? v : undefined);
+  const lines = [text(p?.title), text(p?.body)].filter(Boolean);
+  const key = text(p?.key);
+  const path = text(p?.path);
+  event.waitUntil(
+    self.registration.showNotification(text(p?.name) ?? "appOS", {
+      body: lines.length ? lines.join("\n") : "Open appOS to see it.",
+      icon: "/icons/icon-192.png",
+      ...(key ? { tag: key } : {}),
+      ...(typeof p?.at === "number" ? { timestamp: p.at } : {}),
+      data: { ...(key ? { key } : {}), ...(path ? { path } : {}) },
+    }),
+  );
+});
+
+// A tap opens the notice's path in the shell (one of its own pages, never another origin), else Home: in an appOS
+// window that's open, else in a new one.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const p = event.notification.data?.path;
+  const path = typeof p === "string" && /^\/(?![/\\])/.test(p) ? p : INDEX;
+  event.waitUntil(
+    (async () => {
+      const open = await self.clients.matchAll({ type: "window" });
+      const client = open.find((c) => c.focused) ?? open[0];
+      if (client) {
+        // Told first: it opens even where the window can't be brought forward.
+        client.postMessage({ type: "appos:open", path });
+        await client.focus();
+        return;
+      }
+      await self.clients.openWindow(path);
     })(),
   );
 });

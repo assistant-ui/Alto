@@ -132,5 +132,7 @@ function start() {
     void loadAccount().then((a) => {
       if (a.status === "signed-in") void syncAi();
     });
+    // This device's notifications: only for who is signed in here, and closed once their notice is gone.
+    void import("./lib/push").then((m) => m.startPush()).catch(() => {});
   });
 }

@@ -60,6 +60,7 @@ import { importUrlKey } from "./signed-url";
 import { generatePlatformKey, importSigningKey, importVerifyingKey, type SigningKey, type VerifyingKey } from "./token";
 import { fail } from "./answers";
 import { unnamedStorageNotice } from "./storage-warning";
+import { MAX_DEVICES, decidePush, pushPayload, sendPush, vapidKey, type PushDevice, type PushPolicy } from "./push";
 
 export interface Env {
   LOADER: WorkerLoader;
@@ -103,6 +104,11 @@ export interface Env {
   OAUTH_RETENTION?: string;
   /** Mint: the Mint app's DID, the one app whose LiveWorkers may call env.appos.host.call("mint", …). */
   MINT_APP?: string;
+  /**
+   * Secret: appOS's VAPID key, a P-256 private key as a JWK, which signs every web push (workers/cloud/push.ts).
+   * `node scripts/vapid-key.mjs` makes one. Unset: notices stay in the Inbox and nothing is pushed.
+   */
+  APPOS_VAPID_KEY?: string;
 }
 
 /** The little of R2 the blob store and the bundles sent in parts use. */
@@ -391,9 +397,15 @@ export class Inbox extends DurableObject<Env> {
     const now = Date.now();
     return (this.ctx.storage.kv.get<Invite[]>("invites") ?? []).filter((x) => x.expiresAt > now);
   }
-  add(n: Notice) {
+  /**
+   * Keeps a notice, in place of one with its key. `push` (an app's notify()): also sends it to the person's devices,
+   * if they allowed the app notifications, under the name they allowed it as. The Inbox keeps it either way.
+   */
+  add(n: Notice, push = false) {
     const rest = (this.ctx.storage.kv.get<Notice[]>("list") ?? []).filter((x) => n.key === undefined || x.key !== n.key);
     this.ctx.storage.kv.put("list", [n, ...rest].slice(0, 100));
+    const policy = push ? this.pushApps()[n.app] : undefined;
+    if (policy?.allowed && policy.name) this.ctx.waitUntil(this.#push(n, policy.name));
   }
   /** Takes out the notice with this key, once what it told of is over. */
   remove(key: string) {
@@ -403,6 +415,52 @@ export class Inbox extends DurableObject<Env> {
   }
   list(): Notice[] {
     return (this.ctx.storage.kv.get<Notice[]>("list") ?? []).filter((n) => !unnamedStorageNotice(n));
+  }
+
+  // Web push (workers/cloud/push.ts): each app's notifications grant, and the devices the person turned notifications on for.
+  pushApps(): Record<string, PushPolicy> {
+    return this.ctx.storage.kv.get<Record<string, PushPolicy>>("push-apps") ?? {};
+  }
+  /** Sets (or with null, forgets) each app's grant as the person decided it at `at`, over an earlier decision only (decidePush). */
+  setPushApps(patch: Record<string, PushPolicy | null>, at: number): Record<string, PushPolicy | null> {
+    const held = { apps: this.pushApps(), decided: this.ctx.storage.kv.get<Record<string, number>>("push-decided") ?? {} };
+    const { next, stands } = decidePush(held, patch, at);
+    this.ctx.storage.kv.put("push-apps", next.apps);
+    this.ctx.storage.kv.put("push-decided", next.decided);
+    return stands;
+  }
+  #devices(): PushDevice[] {
+    return this.ctx.storage.kv.get<PushDevice[]>("push-devices") ?? [];
+  }
+  /** A device turned on, in place of its subscription before; past MAX_DEVICES the oldest goes. */
+  addDevice(d: PushDevice) {
+    this.ctx.storage.kv.put("push-devices", [d, ...this.#devices().filter((x) => x.endpoint !== d.endpoint)].slice(0, MAX_DEVICES));
+  }
+  /** A device turned off or signed out of, or one its push service says is gone. */
+  removeDevices(endpoints: string[]) {
+    const all = this.#devices();
+    const rest = all.filter((x) => !endpoints.includes(x.endpoint));
+    if (rest.length !== all.length) this.ctx.storage.kv.put("push-devices", rest);
+  }
+  async #push(n: Notice, name: string) {
+    const devices = this.#devices();
+    if (!devices.length) return;
+    let key;
+    try {
+      key = await vapidKey(this.env.APPOS_VAPID_KEY);
+    } catch {
+      log("push-error", { app: n.app, code: "bad-vapid-key" });
+      return;
+    }
+    if (!key) return;
+    const payload = pushPayload(n, name);
+    const contact = shellOrigins(this.env)[0]!;
+    const sent = await Promise.allSettled(devices.map((d) => sendPush(d, payload, key, contact)));
+    const statuses = sent.map((r) => (r.status === "fulfilled" ? r.value.status : 0));
+    const gone = devices.filter((_, i) => statuses[i] === 404 || statuses[i] === 410).map((d) => d.endpoint);
+    if (gone.length) this.removeDevices(gone);
+    const failed = statuses.filter((s) => s < 200 || (s >= 300 && s !== 404 && s !== 410));
+    log("push", { app: n.app, devices: devices.length, sent: statuses.filter((s) => s >= 200 && s < 300).length, gone: gone.length, ...(failed.length ? { failed } : {}) });
   }
   /** The apps the user has LiveWorkers of here (ShellEntry GET /actors reads them): noted when they list or make one. */
   noteApp(did: string) {

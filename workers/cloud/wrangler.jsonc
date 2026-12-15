@@ -55,6 +55,8 @@
     // The scheduled cleanup's OAuth registrations (worker.ts scheduled): "dry" counts them in the log, "delete" deletes.
     "OAUTH_RETENTION": "delete"
   },
+  // Web push (push.ts) signs with APPOS_VAPID_KEY, a secret: node scripts/vapid-key.mjs makes one and says how to set it.
+  // Without it, notices stay in the Inbox and nothing is pushed.
   // The cleanup, hourly (worker.ts scheduled).
   "triggers": { "crons": ["23 * * * *"] },
   // Store-only app folders (feeds, bundles) are read through the dashboard's StoreFiles entrypoint.
