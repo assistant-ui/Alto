@@ -8,12 +8,13 @@ import { BUNDLE_PART_BYTES, MAX_PARTS_BUNDLE_BYTES, type Deployed } from "./depl
 import { normalizeAppUrl } from "../dashboard/src/lib/remote";
 import { bundleUrl } from "../dashboard/src/lib/bundle-url";
 import { API_PREFIX, cliUrlApp, isPlatformHost, instanceName, parseTarget } from "./routing";
+import { DBCR_FLOW_HEADER, backToShell, callbackPage, dbcrRoute, flowCookie, parseFileRef, shellReturn } from "./oauth-signin";
 import { parseLiveWorkerId, type Role } from "../dashboard/src/lib/live-workers/model";
 import { oauthRoute } from "./oauth-routes";
 import { accountsMembership } from "./accounts-membership";
 import { liveFileRoute } from "./livefile";
 import { relayRoute } from "./relay";
-import { toRunner } from "./runner-reset";
+import { cutAnswer, isDropped, toRunner } from "./runner-reset";
 import { leaving, readRequestCapped } from "./bodies";
 import { modelCall } from "./ai";
 import { MAX_AI_REQUEST } from "../dashboard/src/lib/ai-call";
@@ -34,8 +35,10 @@ import { cleanHandle } from "../dashboard/src/lib/handles";
 import { addressPath } from "../dashboard/src/lib/address";
 import { MAX_REPORTS, MAX_REPORTS_BYTES, SHELL_APP, isReportApp, readErrorReports, urlAppReportId } from "../dashboard/src/lib/error-reports";
 import { MAX_PERF, MAX_PERF_BYTES, readPerfReports, reportVersion } from "../dashboard/src/lib/perf-reports";
-import { TOKEN_LIFETIME_S, mintAppToken } from "./token";
+import { TOKEN_LIFETIME_S, importSigningKey, mintAppToken, type SigningKey } from "./token";
+import { closeBroker, cloudDbatStore, mintFor, openBroker, type MintResult, type Requester } from "./dbat";
 import { fail, json } from "./answers";
+import { parseDevice, parsePushPolicy, pushEndpoint, vapidKey, type PushPolicy, type PushSummary } from "./push";
 import type { AppStore } from "./app-store";
 import { Drive, type DriveOp, type Env, HASH, LIMITS, type Profile, STORE_CATALOG, aiBudget, aiGrant, bundleKey, getPublicWith, jsonBody, log, platformKeys, safeDecode, shellOrigins, storeOrigins } from "./worker";
 
@@ -128,6 +131,61 @@ export function decidedAt(request: Request, now = Date.now()): number {
   return now - Math.min(Math.max(sent - at, 0), DECIDED_AGE_MAX_MS);
 }
 
+/** An Inbox still on the code before pushes, for minutes after a deploy (or after a revert): it has no push methods yet. */
+const oldInbox = (e: unknown) => e instanceof Error && /does not implement the method "(pushApps|setPushApps|addDevice|removeDevices)"/.test(e.message);
+
+/**
+ * Web push (workers/cloud/push.ts), for the shell (workers/dashboard/src/lib/push.ts): GET /push, the key it subscribes
+ * with and each app's notifications grant; PUT /push/apps { [did]: { allowed, name } | null }, from its grant outbox,
+ * taken only over an earlier decision (decidedAt) and answering the one that stands; PUT /push/devices, a device's
+ * subscription as PushSubscription.toJSON() gives it; DELETE /push/devices { endpoint }, a device turned off or
+ * signed out of. An Inbox on older code answers no key and no grants, and refuses a change for now (503), which the
+ * shell sends again.
+ */
+async function pushRoute(request: Request, path: string, user: string, env: Env, exports: any): Promise<Response> {
+  const inbox = exports.Inbox.getByName(user);
+  try {
+    if (path === "/push" && request.method === "GET") {
+      // A bad key is the cloud's to fix: the grants still read, and the shell offers no device.
+      const key = await vapidKey(env.APPOS_VAPID_KEY)?.catch(() => {
+        log("push-error", { code: "bad-vapid-key" });
+        return undefined;
+      });
+      return json({ key: key?.publicKey ?? null, apps: await inbox.pushApps() } satisfies PushSummary);
+    }
+    if (path === "/push/apps" && request.method === "PUT") {
+      const body = (await jsonBody(request)) as Record<string, unknown> | null;
+      if (!body || typeof body !== "object" || Array.isArray(body)) return fail("bad-request", "Send { [did]: { allowed, name } | null }.", 400);
+      const patch: Record<string, PushPolicy | null> = {};
+      for (const [did, v] of Object.entries(body)) {
+        const policy = parsePushPolicy(v);
+        if (!parseDid(did) || policy === undefined) return fail("bad-request", "Send { allowed, name } or null for each app's DID.", 400);
+        patch[did] = policy;
+      }
+      if (Object.keys(patch).length > LIMITS.appsPerUser) return fail("bad-request", "Too many apps at once.", 400);
+      return json({ ok: true, decided: await inbox.setPushApps(patch, decidedAt(request)) });
+    }
+    if (path === "/push/devices" && request.method === "PUT") {
+      const device = parseDevice(await jsonBody(request), Date.now());
+      if (!device) return fail("bad-request", "Send this device's push subscription ({ endpoint, keys: { p256dh, auth } }) from a browser's push service.", 400);
+      await inbox.addDevice(device);
+      return json({ ok: true });
+    }
+    if (path === "/push/devices" && request.method === "DELETE") {
+      const endpoint = pushEndpoint(((await jsonBody(request)) as { endpoint?: unknown } | null)?.endpoint);
+      if (!endpoint) return fail("bad-request", "Send { endpoint }: the device's push subscription.", 400);
+      await inbox.removeDevices([endpoint]);
+      return json({ ok: true });
+    }
+  } catch (e) {
+    if (!oldInbox(e)) throw e;
+    log("push-inbox-old", {});
+    if (request.method === "GET") return json({ key: null, apps: {} } satisfies PushSummary);
+    return fail("unavailable", "Notifications are being updated. Try again in a minute.", 503);
+  }
+  return fail("not-found", "Not found", 404);
+}
+
 async function aiRoute(request: Request, path: string, user: string, env: Env, exports: any, waitUntil: (p: Promise<unknown>) => void): Promise<Response> {
   const account = exports.AiAccount.getByName(user);
   const body = () => objectBody(request, MAX_AI_REQUEST);
@@ -198,9 +256,10 @@ async function aiRoute(request: Request, path: string, user: string, env: Env, e
 }
 
 /**
- * The person's OS roles (workers/cloud/roles.ts), for Settings alone: GET /roles (each role's holder, developer mode),
- * PUT /roles { role, app } (app null: appOS's own), PUT /roles/dev-mode { on }. No app reaches these: an app's origin
- * has no path to ShellEntry, so a role changes only in Settings.
+ * The person's OS roles (workers/cloud/roles.ts), for Settings alone: GET /roles (each role's holder), PUT /roles
+ * { role, app } (app null: appOS's own). No app reaches these: an app's origin has no path to ShellEntry, so a role
+ * changes only in Settings. PUT /roles/dev-mode, from a shell built before developer mode was removed, changes nothing
+ * and answers the roles; remove it once those shells are gone.
  */
 async function rolesRoute(request: Request, path: string, user: string, exports: any): Promise<Response> {
   const workspace = exports.Workspace.getByName(user);
@@ -212,10 +271,7 @@ async function rolesRoute(request: Request, path: string, user: string, exports:
   } catch {
     return fail("bad-request", "Send a JSON object.", 400);
   }
-  if (path === "/roles/dev-mode") {
-    if (typeof body.on !== "boolean") return fail("bad-request", "Send { on: true | false }.", 400);
-    return json(await workspace.setRolesDevMode(body.on));
-  }
+  if (path === "/roles/dev-mode") return json(await workspace.roles());
   const r = await pickHolder(exports, user, body.role, body.app ?? null);
   if (r instanceof Response) return r;
   log("role-set", { role: body.role, app: body.app ?? null });
@@ -223,7 +279,7 @@ async function rolesRoute(request: Request, path: string, user: string, exports:
 }
 
 /**
- * The person's connections (appos-examples/gallery/docs/01-spec/10-connections.md), for the shell. The credentials never leave the user's
+ * The person's connections (apps/examples/gallery/docs/01-spec/10-connections.md), for the shell. The credentials never leave the user's
  * ConnectionsAccount.
  *
  * - GET /connections: each provider (configured?, who it's connected as, each app's decision) and the custom ones.
@@ -388,7 +444,77 @@ async function connectionsRoute(request: Request, path: string, user: string, en
   return fail("not-found", "Not found", 404);
 }
 
+/** The DBAT key (KeyStore "dbat"): kept once read, as keyCache is (workers/cloud/worker.ts platformKeys). */
+let dbatKeyCache: { signing: SigningKey; jwk: JsonWebKey } | undefined;
+
 export class ShellEntry extends WorkerEntrypoint<Env> {
+  // --- DBAT (workers/cloud/dbat.ts): the dashboard's broker routes (workers/dashboard/dbat.ts) call these.
+
+  async #dbatKey(): Promise<{ signing: SigningKey; jwk: JsonWebKey }> {
+    if (dbatKeyCache) return dbatKeyCache;
+    const k = await this.ctx.exports.KeyStore.getByName("dbat").key();
+    const { kty, crv, x } = k.publicJwk as JsonWebKey;
+    return (dbatKeyCache = { signing: await importSigningKey(k.kid, k.privateJwk), jwk: { kty, crv, x, kid: k.kid, alg: "EdDSA", use: "sig" } as JsonWebKey });
+  }
+
+  #dbatStore = (sub: string) => this.ctx.exports.DbatStore.getByName(sub);
+
+  /** The person an accounts access token names (a browser's sign-in), or undefined; NotAMember past members-only. */
+  async #dbatPerson(accessToken: string, members?: string): Promise<string | undefined> {
+    const headers = new Headers({ Authorization: `Bearer ${accessToken}` });
+    if (members !== undefined) headers.set(MEMBERS_ONLY, members);
+    return (await this.#person(new Request("https://appos-cloud.internal/api/cloud/dbat", { headers })))?.sub;
+  }
+
+  /** The key DBAT tokens are signed with, as a JWK Set: the host's jwks_uri. */
+  async dbatJwks(): Promise<{ keys: JsonWebKey[] }> {
+    return { keys: [(await this.#dbatKey()).jwk] };
+  }
+
+  /** A new broker cookie for the sign-in `sid` whose access token this is; undefined when it names nobody. */
+  async dbatOpen(accessToken: string, sid: string, members?: string): Promise<string | undefined> {
+    const sub = await this.#dbatPerson(accessToken, members).catch(() => undefined);
+    return sub ? openBroker(this.#dbatStore, sub, sid) : undefined;
+  }
+
+  /** Sign-out, or the sign-in gone: ends the broker cookie's sign-in and its refresh cookies. */
+  async dbatClose(value: string): Promise<void> {
+    await closeBroker(this.#dbatStore, value);
+  }
+
+  /** The person let the shell on `origin` use their account (the host's own top-level page asked them). */
+  async dbatApprove(accessToken: string, origin: string, members?: string): Promise<boolean> {
+    const sub = await this.#dbatPerson(accessToken, members).catch(() => undefined);
+    if (!sub) return false;
+    await this.#dbatStore(sub).approve(origin);
+    return true;
+  }
+
+  /** A top-level visit proved the sign-in `sid` live (workers/cloud/dbat-sessions.ts DBAT_SEEN_MS). */
+  async dbatSeen(accessToken: string, sid: string, members?: string): Promise<void> {
+    const sub = await this.#dbatPerson(accessToken, members).catch(() => undefined);
+    if (sub) await this.#dbatStore(sub).seen(sid);
+  }
+
+  async dbatApproved(accessToken: string, origin: string, members?: string): Promise<boolean> {
+    const sub = await this.#dbatPerson(accessToken, members).catch(() => undefined);
+    return sub ? this.#dbatStore(sub).approved(origin) : false;
+  }
+
+  /**
+   * A token for a requester the dashboard checked, from a refresh or broker cookie (workers/cloud/dbat.ts mintFor), each
+   * checking the sign-in it came from (cloudDbatStore): `current` is the sign-in the request carried in this host's own
+   * shell (null: none), undefined in another site's.
+   */
+  async dbatMint(input: { via: "refresh" | "broker"; cookie: string; requester: Requester; issuer: string; ownShell: boolean; current?: string | null }): Promise<MintResult> {
+    if (!shellOrigins(this.env).includes(input.issuer)) return { ok: false, error: "invalid_request" };
+    const { current, ...mint } = input;
+    const r = await mintFor((sub) => cloudDbatStore(this.#dbatStore(sub), current), (await this.#dbatKey()).signing, mint);
+    if (r.ok) log("dbat-token", { via: input.via, kind: "client_id" in input.requester ? "shell" : "app" });
+    else log("dbat-refused", { via: input.via, error: r.error });
+    return r;
+  }
+
   /** The dashboard's record of sign-in renewals (workers/dashboard/renewal.ts, workers/cloud/renewals.ts). */
   renewalGet(id: string): Promise<string | null> {
     return this.ctx.exports.SignInRenewals.getByName("host").get(id);
@@ -452,6 +578,41 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       if (e instanceof MintError) return fail(e.code, e.message, e.status);
       throw e;
     }
+  }
+
+  /**
+   * GET /dbcr/<app DID>/start?flow=… and /dbcr/<app DID>/callback?code&state (oauth-signin.ts), from the person's
+   * browser: the dashboard forwards the session (as for /api/cloud) and the flow cookie (DBCR_FLOW_HEADER).
+   */
+  async #dbcr(request: Request, app: string, route: "start" | "callback"): Promise<Response> {
+    const q = new URL(request.url).searchParams;
+    const ref = parseFileRef(route === "start" ? q.get("flow") : q.get("state"));
+    const target = ref && parseTarget(`${API_PREFIX}actor/${ref.file}`);
+    if (!ref || !target || target.kind !== "actor") return callbackPage("not-found");
+    let user: string | undefined;
+    try {
+      user = await this.#user(request);
+    } catch {
+      user = undefined;
+    }
+    const runner = this.ctx.exports.AppRunner.getByName(instanceName(app, target));
+    if (route === "start") {
+      const back = shellReturn(q, shellOrigins(this.env));
+      const r: { url: string } | { refused: string } = await runner.oauthStart({ user, app, flow: ref.nonce, ...(back ? { back } : {}) });
+      if ("refused" in r) return back ? backToShell(back, r.refused) : callbackPage(r.refused);
+      return new Response(null, { status: 302, headers: { location: r.url, "set-cookie": flowCookie(ref.nonce), "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+    }
+    const r: { outcome: string; back?: { to: string; state: string } } = await runner.oauthCallback({
+      user,
+      app,
+      state: q.get("state")!,
+      ...(request.headers.get(DBCR_FLOW_HEADER) ? { cookie: request.headers.get(DBCR_FLOW_HEADER)! } : {}),
+      ...(q.get("code") !== null ? { code: q.get("code")! } : {}),
+      ...(q.get("error") !== null ? { error: q.get("error")! } : {}),
+    });
+    const res = r.back ? backToShell(r.back, r.outcome) : callbackPage(r.outcome);
+    res.headers.append("set-cookie", flowCookie(null));
+    return res;
   }
 
   async #user(request: Request): Promise<string | undefined> {
@@ -564,6 +725,11 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       if (e instanceof SignInUnavailable) {
         log("sign-in-unavailable", { error: e.message.slice(0, 200) });
         return fail("sign-in-unavailable", "appOS couldn't check your sign-in just now. Try again.", 503);
+      }
+      // A call Cloudflare dropped on the way (runner-reset.ts isDropped): the next try goes through.
+      if (isDropped(e)) {
+        log("shell-cut", { path: new URL(request.url).pathname });
+        return cutAnswer();
       }
       log("shell-error", { path: new URL(request.url).pathname, error: e instanceof Error ? e.message.slice(0, 300) : String(e) });
       return fail("cloud-error", "The appOS cloud hit an error. Try again.", 500);
@@ -758,6 +924,10 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     // Live files have no owner: the link's key is the credential, so no sign-in.
     const file = await liveFileRoute(request, path, this.ctx.exports);
     if (file) return file;
+    // Host-owned sign-in (oauth-signin.ts): the provider sends the person's browser back here with the code for an app's
+    // file; it goes to that file's backend, which redeems it, only for the file's owner signed in here.
+    const dbcr = request.method === "GET" ? dbcrRoute(path) : undefined;
+    if (dbcr) return this.#dbcr(request, dbcr.app, dbcr.route);
     const person = await this.#person(request);
     const user = person?.sub;
     if (path === "/me" && request.method === "GET") {
@@ -890,6 +1060,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     if (path === "/ai" || path.startsWith("/ai/")) return aiRoute(request, path, user, this.env, this.ctx.exports, (p) => this.ctx.waitUntil(p));
     if (path === "/roles" || path.startsWith("/roles/")) return rolesRoute(request, path, user, this.ctx.exports);
     if (path === "/connections" || path.startsWith("/connections/")) return connectionsRoute(request, path, user, this.env, this.ctx.exports);
+    if (path === "/push" || path.startsWith("/push/")) return pushRoute(request, path, user, this.env, this.ctx.exports);
     if (path === "/notifications" && request.method === "GET") {
       return json({ notifications: await this.ctx.exports.Inbox.getByName(user).list() });
     }

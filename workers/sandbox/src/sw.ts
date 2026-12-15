@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
-import { ASSETS_PREFIX, BOOT_PATH, COMPANION_PARAM, COMPANION_PATH, COMPANION_RELAY, FONTS_PREFIX, OPEN_PATH, PROOF_PATH, RESERVED_PREFIX, companionApp, companionOrigin, originLabel } from "./config";
-import { agentScript, companionRelayScript, injectIntoHtml } from "./inject";
+import { ASSETS_PREFIX, BOOT_PATH, COMPANION_PARAM, COMPANION_PATH, COMPANION_RELAY, FONTS_PREFIX, OPEN_PATH, PROOF_PATH, RESERVED_PREFIX, companionApp, companionOrigin, movedFrom, originLabel } from "./config";
+import { agentSource, companionRelayScript, withAgent } from "./inject.ts";
 import {
   bundleDigests,
   clearBundle,
@@ -9,6 +9,8 @@ import {
   matchesBundle,
   openStore,
   parseBundle,
+  moveDue,
+  raiseFloor,
   readOriginMeta,
   readBundleBytes,
   toResponse,
@@ -31,6 +33,7 @@ import { findManifestAsync, findWbnManifest, type ManifestJson } from "../../das
 import { parseCompanion, parseServer } from "../../dashboard/src/lib/swbn/manifest";
 import { compile } from "../../../packages/appos-client/src/next/routes";
 import { appPath } from "./app-path";
+import { keepFloor } from "./floor";
 import { AI_GATEWAY_HOST } from "../../dashboard/src/lib/ai-gateway";
 
 declare const self: ServiceWorkerGlobalScope;
@@ -111,7 +114,7 @@ let cachedAgent: { parent: string | null; script: string } | undefined;
  */
 function agent(parent: string | null): string {
   if (cachedAgent?.parent !== parent) {
-    cachedAgent = { parent, script: agentScript(parent, COMPANION_ORIGIN) };
+    cachedAgent = { parent, script: agentSource(parent, COMPANION_ORIGIN) };
   }
   return cachedAgent.script;
 }
@@ -335,20 +338,28 @@ function maybeRecheck(checked: RangeMeta, waitUntil: (p: Promise<unknown>) => vo
   if (rechecking || identity.method === "key" || !self.navigator.onLine) return;
   const age = Date.now() - identity.verifiedAt;
   if (age >= 0 && age < KEYS_RECHECK_MS) return;
+  // The build it serves: rangeApp has just set `ranged` to this record's. One without appos.build is build 0.
+  const build = ranged?.hash === checked.hash ? (ranged.bundle.head.list.build ?? 0) : undefined;
   const job = (async () => {
     const database = await getDb();
     if (!(await labelFor(identity.id, await readOriginMeta(database)))) return;
+    // Stops the copies still on screen once the stored build goes. Never interrupts a boot or a new build.
+    const stop = async () => {
+      ranged = null;
+      const pages = await self.clients.matchAll({ type: "window" });
+      if ((await readOriginMeta(database)).range) return;
+      await Promise.allSettled(pages.filter((p) => !new URL(p.url).pathname.startsWith(RESERVED_PREFIX)).map((p) => p.navigate(OPEN_PATH)));
+    };
     try {
-      const next = await checkIdentity(identity.id, identity.signers, { previous: identity });
+      const next = await checkIdentity(identity.id, identity.signers);
+      // A floor the DID document raised (identity.ts buildFloorFromDidDocument), kept in the copy's own record as the
+      // boot page keeps it (boot.ts keepFloor): a running build below it stops until the app updates.
+      await keepFloor((f) => raiseFloor(database, f), next, build === undefined ? undefined : { build });
       await writeIdentity(database, checked, next);
     } catch (error) {
-      if (error instanceof IdentityError && await clearBundle(database, checked)) {
-        ranged = null;
-        // A confirmed removal also stops copies that are still on screen. Never interrupt a boot or a new build.
-        const pages = await self.clients.matchAll({ type: "window" });
-        if ((await readOriginMeta(database)).range) return;
-        await Promise.allSettled(pages.filter((p) => !new URL(p.url).pathname.startsWith(RESERVED_PREFIX)).map((p) => p.navigate(OPEN_PATH)));
-      }
+      // A confirmed removal stops it too.
+      const stops = error instanceof IdentityError || (error as { code?: unknown } | null)?.code === "below-floor";
+      if (stops && (await clearBundle(database, checked))) await stop();
     }
   })()
     .catch(() => {})
@@ -473,7 +484,8 @@ async function serveRemote(app: RemoteMeta, url: URL, parent: string | null): Pr
   const headers = { "content-type": type, "x-content-type-options": "nosniff" };
   if (NULL_BODY.has(status)) return new Response(null, { status, headers });
   if (isDocument(type)) {
-    return new Response(withAgent(await res.text(), type, agent(parent)), { status, headers });
+    const page = withAgent(await res.text(), type, headers, { source: agent(parent) });
+    return new Response(page.html, { status, headers: page.headers });
   }
   return new Response(res.body, { status, headers });
 }
@@ -484,12 +496,6 @@ async function serveRemote(app: RemoteMeta, url: URL, parent: string | null): Pr
  */
 function isDocument(type: string | undefined): boolean {
   return /^\s*(text\/html|application\/xhtml\+xml)\s*(;|$)/i.test(type ?? "");
-}
-
-/** `html` with `script` first in it; in XHTML, which is XML, its source kept out of the markup. */
-function withAgent(html: string, type: string, script: string): string {
-  const xml = /^\s*application\/xhtml\+xml/i.test(type);
-  return injectIntoHtml(html, xml ? script.replace(/^<script>/, "<script>//<![CDATA[\n").replace(/<\/script>$/, "\n//]]></script>") : script);
 }
 
 /**
@@ -503,12 +509,9 @@ async function serve(record: StoredResponse, range: string | null, parent: strin
   if (!type || !isDocument(type) || NULL_BODY.has(record.status)) {
     return toResponse(record, range);
   }
-  // An external script: the page's own CSP may refuse inline ones, but takes its own origin's.
-  const html = withAgent(new TextDecoder().decode(record.body), type, APP_ORIGIN ? `<script src="${COMPANION_RELAY}"></script>` : agent(parent));
-  const headers = Object.fromEntries(
-    Object.entries(record.headers).filter(([k]) => k.toLowerCase() !== "content-length"),
-  );
-  return new Response(html, { status: record.status, headers });
+  // The app's own Content-Security-Policy headers are kept, each letting the agent's one script run (withAgent).
+  const page = withAgent(new TextDecoder().decode(record.body), type, record.headers, APP_ORIGIN ? { src: COMPANION_RELAY } : { source: agent(parent) });
+  return new Response(page.html, { status: record.status, headers: page.headers });
 }
 
 function text(status: number, body: string) {
@@ -737,10 +740,15 @@ self.addEventListener("fetch", (event) => {
   }
   if (url.pathname.startsWith(RESERVED_PREFIX)) {
     // Only the boot page and the fonts go through the boot cache; every other sandbox path (the service worker's
-    // script, the "no app here" page's scripts, the old cloud path the server refuses) goes to the network.
+    // script, the "no app here" page's scripts, the erase page, the old cloud path the server refuses) goes to the
+    // network.
     if (url.pathname !== BOOT_PATH && !url.pathname.startsWith(FONTS_PREFIX)) return;
+    // Neither the cache nor the network (offline, or the frame went away mid-load): an answer that says so, never a
+    // rejected respondWith, which the browser shows as a network error and an uncaught rejection.
     event.respondWith(
-      serveBootFile(event, url.pathname).catch(() => fetch(event.request)),
+      serveBootFile(event, url.pathname)
+        .catch(() => fetch(event.request))
+        .catch(() => text(503, "appOS couldn't load this sandbox page. Try again.")),
     );
     return;
   }
@@ -782,6 +790,9 @@ async function quickOpen(event: FetchEvent, url: URL): Promise<Response> {
   try {
     if (path && want) {
       const database = await getDb();
+      // The old origin's data hasn't come over yet and a try is due (move.ts): the long way, whose boot page tries it and
+      // records a failure, so its own open of the app here goes through. Offline it wouldn't try.
+      if (movedFrom(self.location.origin) && navigator.onLine && (await moveDue(database))) throw new Error("move due");
       const meta = await readOriginMeta(database);
       if (want === (await servedBuild(database, meta, url.searchParams.getAll("key")))) {
         const target = new URL(path, self.location.origin);

@@ -1,89 +1,11 @@
-// Home's apps grid, menus and sheets: Trash, built-ins, Open by URL and a
-// confirm dialog. Native <dialog>s, styled like App info.
-import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+// Home's app grid, list and sheets. Shared dialogs live in Dialog.tsx.
+import { useRef, useState } from "react";
+import { Dialog } from "./Dialog";
 import { AppIcon } from "./AppIcon";
+import { Icon } from "./Icon";
+import { Skeleton } from "./SkeletonReveal";
 import { type TrashFile } from "../lib/files";
 import { daysLeft, TRASH_DAYS } from "../lib/live-workers/model";
-
-/** Asks Home to show "Open by URL" (appOS's menu sends it). */
-export const OPEN_URL = "appos:open-url";
-
-export interface MenuItem {
-  label: string;
-  run: () => void;
-  danger?: boolean;
-  /** A rule above this item. */
-  separator?: boolean;
-}
-
-/** A context menu at (x, y), kept on screen. */
-export function Menu({ label, items, x, y, onClose }: { label: string; items: MenuItem[]; x: number; y: number; onClose: () => void }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ left: x, top: y });
-
-  useEffect(() => {
-    const el = ref.current!;
-    const { width, height } = el.getBoundingClientRect();
-    setPos({
-      left: Math.max(8, Math.min(x, window.innerWidth - width - 8)),
-      top: Math.max(8, Math.min(y, window.innerHeight - height - 8)),
-    });
-    el.querySelector("button")?.focus();
-    const onDown = (e: Event) => {
-      if (!el.contains(e.target as Node)) onClose();
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    document.addEventListener("pointerdown", onDown);
-    document.addEventListener("keydown", onKey);
-    window.addEventListener("blur", onClose);
-    return () => {
-      document.removeEventListener("pointerdown", onDown);
-      document.removeEventListener("keydown", onKey);
-      window.removeEventListener("blur", onClose);
-    };
-  }, [x, y, onClose]);
-
-  // In <body>, so no transformed ancestor makes position: fixed relative to it.
-  return createPortal(
-    <div ref={ref} className="menu" role="menu" aria-label={label} style={{ left: pos.left, top: pos.top }}>
-      {items.map((item) => (
-        <div key={item.label} role="none">
-          {item.separator && <hr />}
-          <button
-            role="menuitem"
-            className={item.danger ? "danger" : undefined}
-            onClick={() => {
-              onClose();
-              item.run();
-            }}
-          >
-            {item.label}
-          </button>
-        </div>
-      ))}
-    </div>,
-    document.body,
-  );
-}
-
-/** A modal sheet: opens on mount, closes on Escape or a click outside. */
-export function useSheet(onClose: () => void) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const d = ref.current;
-    if (d && !d.open) d.showModal();
-  }, []);
-  return {
-    ref,
-    onClose,
-    onClick: (e: React.MouseEvent<HTMLDialogElement>) => {
-      if (e.target === e.currentTarget) ref.current?.close();
-    },
-  };
-}
 
 /** One app on Home: its icon and name, opened by a click; its menu by a right-click or a long press. */
 export interface AppsItem {
@@ -91,8 +13,14 @@ export interface AppsItem {
   name: string;
   icon?: string;
   appKey: string;
+  /** Its state in a word, as a badge on its icon and before its line in the list: "Draft", "Opening…". */
+  status?: string;
+  /** A store app: in your apps already (a check) or not yet (a plus). */
+  added?: boolean;
   /** "Update available", with a badge. */
   update?: string;
+  /** One line under the name, in Home's list (AppList). */
+  description?: string;
   open: () => void;
   /** A press that may become a click: starts what opening takes (src/lib/opening.ts). */
   press?: () => void;
@@ -102,7 +30,23 @@ export interface AppsItem {
   hover?: () => void;
   /** Mouse left the tile without pressing. */
   unhover?: () => void;
-  menu?: (x: number, y: number) => void;
+  /** The app's menu at (x, y), or under `anchor` (its More button). */
+  menu?: (x: number, y: number, anchor?: HTMLElement) => void;
+  /** Its menu is open (More's aria-expanded). */
+  menuOpen?: boolean;
+}
+
+/** What a screen reader hears after an app's name: its waiting update, or whether a store app is in your apps. */
+const note = (a: AppsItem) => (a.update ? "Update available" : a.added === undefined ? undefined : a.added ? "Added" : "Not added");
+
+/** A store app's mark: a check once it is in your apps, a plus until then. */
+function AddedMark({ added, size }: { added?: boolean; size: number }) {
+  if (added === undefined) return null;
+  return (
+    <span className="added-mark" aria-hidden>
+      <Icon name={added ? "tick-02" : "add-01"} size={size} />
+    </span>
+  );
 }
 
 /**
@@ -142,58 +86,156 @@ export function useLongPress() {
 }
 
 /**
- * Home's apps: every app here, the built-ins and the App
- * Store. Opening one goes into it, or to its start page for a file-based app (src/lib/files.ts, openApp).
+ * Home's apps, and its dock (`label` "Dock"). Opening an app goes into it, or to its start page for a file-based
+ * app (src/lib/files.ts, openApp).
  */
-export function AppGrid({ items, className = "" }: { items: AppsItem[]; className?: string }) {
+export function AppGrid({ items, className = "", label = "Apps" }: { items: AppsItem[]; className?: string; label?: string }) {
   const longPress = useLongPress();
   return (
-    <ul className={`app-grid ${className}`.trim()} aria-label="Apps">
-      {items.map((a) => {
-        const lp = longPress.handlers(a.menu);
-        return (
+    <ul className={`app-grid ${className}`.trim()} aria-label={label}>
+      {items.map((a) => (
         <li key={a.key}>
-          <button
-            type="button"
-            className="app-icon"
-            aria-description={a.update ? "Update available" : undefined}
-            onClick={(e) => {
-              if (longPress.swallowClick()) return e.preventDefault();
-              a.open();
-            }}
-            onContextMenu={(e) => {
-              if (!a.menu) return;
-              e.preventDefault();
-              const r = e.currentTarget.getBoundingClientRect();
-              a.menu(e.clientX || r.left + r.width / 2, e.clientY || r.bottom);
-            }}
-            onPointerMove={(e) => {
-              lp.onPointerMove(e);
-              if (e.pointerType === "mouse" && e.buttons === 0) a.hover?.();
-            }}
-            onPointerLeave={(e) => {
-              if (e.pointerType === "mouse" && e.buttons === 0) a.unhover?.();
-            }}
-            onPointerDown={(e) => {
-              if (e.button === 0) a.press?.();
-              lp.onPointerDown(e);
-            }}
-            onPointerUp={lp.onPointerUp}
-            onPointerCancel={() => {
-              lp.onPointerCancel();
-              a.unhover?.();
-              a.unpress?.();
-            }}
-          >
+          <button type="button" className="app-icon" aria-description={note(a)} {...openHandlers(a, longPress)}>
             <AppIcon name={a.name} icon={a.icon} appKey={a.appKey} />
+            <AddedMark added={a.added} size={12} />
             {a.update && <span className="update-badge" aria-hidden="true" title={`Update available: ${a.update}`} />}
             <span className="app-label">{a.name}</span>
+            {a.status && <span className="status-badge">{a.status}</span>}
           </button>
         </li>
-        );
-      })}
+      ))}
     </ul>
   );
+}
+
+/**
+ * Home's apps as list rows (the design system's ListRow): the icon in a 36px outlined tile, the name, one line under
+ * it, and More for the app's menu. Two columns where there is room.
+ */
+export function AppList({ items, label = "Apps" }: { items: AppsItem[]; label?: string }) {
+  const longPress = useLongPress();
+  return (
+    <ul className="app-list" aria-label={label}>
+      {items.map((a) => (
+        <li key={a.key} className="app-row">
+          <button type="button" className="app-row-open" aria-description={note(a)} {...openHandlers(a, longPress)}>
+            <span className="app-row-media">
+              <AppIcon name={a.name} icon={a.icon} appKey={a.appKey} />
+            </span>
+            <span className="app-row-text">
+              <span className="app-row-title">{a.name}</span>
+              {(a.update || a.status || a.description) && (
+                <span className={a.update ? "app-row-desc update" : "app-row-desc"}>
+                  {a.update ? `Update available: ${a.update}` : [a.status, a.description].filter(Boolean).join(" · ")}
+                </span>
+              )}
+            </span>
+            <AddedMark added={a.added} size={18} />
+          </button>
+          {a.menu && (
+            <button
+              type="button"
+              className="app-row-more"
+              aria-label={`More for ${a.name}`}
+              aria-haspopup="menu"
+              aria-expanded={Boolean(a.menuOpen)}
+              onClick={(e) => a.menu!(0, 0, e.currentTarget)}
+            >
+              <Icon name="more-horizontal" size={18} />
+            </button>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The All tab groups apps under collapsible headings. A dedicated tab already names its list. */
+export function AppSection({ label, heading = true, items, view }: {
+  label: string;
+  heading?: boolean;
+  items: AppsItem[];
+  view: "list" | "grid";
+}) {
+  const [collapsed, setCollapsed] = useState(false);
+  return (
+    <section className="app-section">
+      {heading && (
+        <h3>
+          <button type="button" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
+            {label}
+            <Icon name="arrow-down-01" />
+          </button>
+        </h3>
+      )}
+      {(!heading || !collapsed) && (
+        <div key={view} className="view-in">
+          {view === "grid" ? <AppGrid items={items} label={label} className="home-grid" /> : <AppList items={items} label={label} />}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Home's apps while they load: placeholders in the shape of the list's rows, or of the grid's icons and names. */
+export function AppsSkeleton({ view }: { view: "list" | "grid" }) {
+  const widths = [72, 96, 64, 88, 80, 104];
+  return view === "grid" ? (
+    <ul className="app-grid home-grid">
+      {[...widths, 72, 88].map((w, i) => (
+        <li key={i} className="app-icon">
+          <Skeleton width="var(--icon)" height="var(--icon)" radius="22.5%" />
+          <Skeleton width={w * 0.6} />
+        </li>
+      ))}
+    </ul>
+  ) : (
+    <ul className="app-list">
+      {widths.map((w, i) => (
+        <li key={i} className="app-row">
+          <Skeleton width={36} height={36} radius={10} />
+          <span className="app-row-text skeleton-lines">
+            <Skeleton width={w} />
+            <Skeleton width={w + 80} />
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** An app's open, menu (right-click, long press) and warm-up (press, hover) on whatever opens it. */
+function openHandlers(a: AppsItem, longPress: ReturnType<typeof useLongPress>) {
+  const lp = longPress.handlers(a.menu);
+  return {
+    onClick: (e: React.MouseEvent) => {
+      if (longPress.swallowClick()) return e.preventDefault();
+      a.open();
+    },
+    onContextMenu: (e: React.MouseEvent<HTMLElement>) => {
+      if (!a.menu) return;
+      e.preventDefault();
+      const r = e.currentTarget.getBoundingClientRect();
+      a.menu(e.clientX || r.left + r.width / 2, e.clientY || r.bottom);
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      lp.onPointerMove(e);
+      if (e.pointerType === "mouse" && e.buttons === 0) a.hover?.();
+    },
+    onPointerLeave: (e: React.PointerEvent) => {
+      if (e.pointerType === "mouse" && e.buttons === 0) a.unhover?.();
+    },
+    onPointerDown: (e: React.PointerEvent) => {
+      if (e.button === 0) a.press?.();
+      lp.onPointerDown(e);
+    },
+    onPointerUp: lp.onPointerUp,
+    onPointerCancel: () => {
+      lp.onPointerCancel();
+      a.unhover?.();
+      a.unpress?.();
+    },
+  };
 }
 
 /** Trash: the cloud files the user deleted, each with its days left, Restore and Delete now. */
@@ -208,25 +250,30 @@ export function TrashSheet({
   onRestore: (t: TrashFile) => Promise<void>;
   onPurge: (t: TrashFile) => void;
 }) {
-  const sheet = useSheet(onClose);
   const [error, setError] = useState<string | null>(null);
   const now = Date.now();
   return (
-    <dialog {...sheet} className="app-info sheet launcher trash" aria-labelledby="trash-title">
-      <h2 id="trash-title">Trash</h2>
-      <p className="sheet-text">Files here are deleted for good after {TRASH_DAYS} days.</p>
+    <Dialog
+      className="sheet"
+      dismissOnBackdrop
+      onClose={onClose}
+      focusHeading
+      heading="Trash"
+      description={<p>Files here are deleted for good after {TRASH_DAYS} days.</p>}
+      actions={<button>Done</button>}
+    >
       {files.length === 0 ? (
         <p className="sheet-empty">Trash is empty.</p>
       ) : (
-        <ul className="file-list" aria-label="Deleted files">
+        <ul className="trash-files" aria-label="Deleted files">
           {files.map((t) => {
             const left = daysLeft(t.deleted, now);
             return (
               <li key={t.key} data-file={t.key}>
-                <span className="file-open trash-file">
-                  <AppIcon name={t.app.name} icon={t.app.icon} appKey={t.app.key} />
-                  <span className="file-title">{t.title}</span>
-                  <span className="file-meta">{left === 1 ? "1 day left" : `${left} days left`}</span>
+                <AppIcon name={t.app.name} icon={t.app.icon} appKey={t.app.key} />
+                <span className="app-row-text">
+                  <span className="app-row-title" title={t.title}>{t.title}</span>
+                  <span className="app-row-desc">{left === 1 ? "1 day left" : `${left} days left`}</span>
                 </span>
                 <button className="ghost" onClick={() => onRestore(t).then(() => setError(null), (e: Error) => setError(e.message))}>
                   Restore
@@ -240,14 +287,11 @@ export function TrashSheet({
         </ul>
       )}
       {error && (
-        <p className="error sheet-error" role="alert">
+        <p className="error" role="alert">
           {error}
         </p>
       )}
-      <form method="dialog" className="app-info-actions">
-        <button className="ghost">Done</button>
-      </form>
-    </dialog>
+    </Dialog>
   );
 }
 
@@ -265,67 +309,108 @@ export function ConfirmDialog({
   onClose: () => void;
   onConfirm: () => void;
 }) {
-  const sheet = useSheet(onClose);
   return (
-    <dialog {...sheet} className="app-info sheet confirm" role="alertdialog" aria-labelledby="confirm-title">
-      <h2 id="confirm-title">{title}</h2>
-      <p className="sheet-text">{text}</p>
-      <form method="dialog" className="app-info-actions">
-        <button className="ghost" autoFocus>
-          Cancel
-        </button>
-        <button type="button" className="danger" onClick={onConfirm}>
-          {action}
-        </button>
-      </form>
-    </dialog>
+    <Dialog
+      className="sheet"
+      role="alertdialog"
+      dismissOnBackdrop
+      onClose={onClose}
+      heading={title}
+      description={<p>{text}</p>}
+      actions={
+        <>
+          <button className="ghost" autoFocus>
+            Cancel
+          </button>
+          <button type="button" className="danger" onClick={onConfirm}>
+            {action}
+          </button>
+        </>
+      }
+    />
   );
 }
 
-/** "Open by URL": an app a server hosts, with a Web App Manifest. */
-export function OpenUrlSheet({ onClose, onOpen }: { onClose: () => void; onOpen: (url: string) => Promise<void> }) {
-  const sheet = useSheet(onClose);
-  const [url, setUrl] = useState("");
+/** The two single-field forms in Home's Add menu. */
+export function AddAppSheet({ kind, onClose, onSubmit }: {
+  kind: "create" | "url";
+  onClose: () => void;
+  onSubmit: (value: string) => Promise<void>;
+}) {
+  const create = kind === "create";
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The design system's TextField: a failed try shakes the field once, turns its edge red and slides the message in
+  // under it. The next keystroke clears it.
+  const field = useRef<HTMLLabelElement>(null);
+  const fail = (message: string) => {
+    setError(message);
+    setBusy(false);
+    const el = field.current;
+    if (!el) return;
+    el.classList.remove("shaking");
+    void el.offsetWidth;
+    el.classList.add("shaking");
+    el.querySelector("input")?.focus();
+  };
   return (
-    <dialog {...sheet} className="app-info sheet open-url" aria-labelledby="open-url-title">
-      <h2 id="open-url-title">Open by URL</h2>
-      <p className="sheet-text">An app its server hosts, with a web app manifest. It runs in its own sandbox, like any app.</p>
+    <Dialog
+      ref={dialog}
+      className="sheet"
+      dismissOnBackdrop
+      onClose={onClose}
+      heading={create ? "Create app" : "Open by URL"}
+      description={create ? undefined : <p>An app its server hosts, with a web app manifest. It runs in its own sandbox, like any app.</p>}
+    >
       <form
-        className="picker-new"
         onSubmit={(e) => {
           e.preventDefault();
+          if (busy || !value.trim()) return;
           setBusy(true);
           setError(null);
-          onOpen(url).then(
-            () => sheet.ref.current?.close(),
-            (err: unknown) => {
-              setError(err instanceof Error ? err.message : String(err));
-              setBusy(false);
-            },
+          onSubmit(value.trim()).then(
+            () => dialog.current?.close(),
+            (err: unknown) => fail(err instanceof Error ? err.message : String(err)),
           );
         }}
       >
-        <input
-          type="text"
-          inputMode="url"
-          autoFocus
-          aria-label="App URL"
-          placeholder="https://example.com/app/"
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          spellCheck={false}
-          autoCapitalize="off"
-          autoComplete="url"
-        />
-        <button disabled={busy || !url.trim()}>{busy ? "Opening…" : "Open"}</button>
+        <label ref={field} className="app-field" data-invalid={error ? "" : undefined}>
+          {!create && <Icon name="link-01" />}
+          <input
+            type="text"
+            inputMode={create ? "text" : "url"}
+            autoFocus
+            aria-label={create ? "App name" : "App URL"}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? "app-field-error" : undefined}
+            placeholder={create ? "App name" : "https://example.com/app/"}
+            value={value}
+            readOnly={busy}
+            onChange={(e) => {
+              setValue(e.target.value);
+              setError(null);
+            }}
+            spellCheck={false}
+            autoCapitalize={create ? "sentences" : "off"}
+            autoComplete={create ? "off" : "url"}
+          />
+        </label>
+        {error && (
+          <p id="app-field-error" className="app-field-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="dialog-actions">
+          <button type="button" className="ghost" onClick={() => dialog.current?.close()}>
+            Cancel
+          </button>
+          <button disabled={busy || !value.trim()}>
+            {create ? (busy ? "Creating…" : "Create") : (busy ? "Opening…" : "Open")}
+          </button>
+        </div>
       </form>
-      {error && (
-        <p className="error sheet-error" role="alert">
-          {error}
-        </p>
-      )}
-    </dialog>
+    </Dialog>
   );
 }

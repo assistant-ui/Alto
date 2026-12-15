@@ -2,7 +2,7 @@
 // file in the appOS cloud), the file's LiveWorker holds it and is its git
 // server (backend/); this page reads and writes it there (server.ts). A file
 // from before, on this device, keeps its repository here (git.ts over
-// IndexedDB) until Move to server.
+// IndexedDB) until it is opened signed in, when it moves to the server in place.
 //
 // The pages are a code host's: Code is the repository's home (its files, each
 // with the commit that last changed it, the README under them, and About on
@@ -18,7 +18,7 @@
 // file, counts) fill in as they come.
 import "./buffer";
 import "./styles.css";
-import { appos, CloudError, type AppFile, type LiveWorker } from "@assistant-ui/appos";
+import { appos, type AppFile, type LiveWorker } from "@assistant-ui/appos";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -92,7 +92,7 @@ import { CommitsChart, ContributorsList, LanguageBar } from "./insights";
 import { renderMarkdown, scrollToSection } from "./markdown";
 import { bringIn, MoveFailed } from "./move";
 import { ServerRepo, type GitToken } from "./server";
-import { channel, deleteRepo, getMeta, loadDraft, loadFiles, openFs, putMeta, putMove, saveDraft, takeMove, type RepoMeta } from "./store";
+import { channel, deleteRepo, getMeta, hasRepo, loadDraft, loadFiles, openFs, putMeta, saveDraft, type RepoMeta } from "./store";
 import { ago } from "appos-ui/ago";
 import { Avatar, fullDate, plural, When } from "./ui";
 
@@ -2294,47 +2294,25 @@ async function readHeader() {
 // --- On the server, or on this device
 
 /**
- * Starts Move to server: a new file of this app in the cloud takes this repository in (adopt()), then this one empties.
- * Opening a v1 repository starts it once by itself (`opening`); after that, the button does.
+ * This file, just moved to the server and empty there, takes in the repository this device kept for it: its history,
+ * name and description (its draft stays this file's). The copy here is deleted only once the server's reads back whole
+ * (bringIn); if anything fails, it stays as it was, the next open tries again, and appOS hears of it.
  */
-async function moveToServer(opening = false) {
-  try {
-    await appos.liveWorkers.list();
-  } catch (e) {
-    if (e instanceof CloudError && e.code === "signed-out") return say("Sign in to the appOS cloud first: appOS menu → Manage accounts.", 6000);
-  }
-  await saveDraft({ id, changes: [...changes], message });
-  await putMove(id);
-  try {
-    await appos.newLiveFile();
-    say("Moving to the server: it opens as a new repository.", 6000);
-  } catch {
-    if (!opening) return say("Open CodeStorage from appOS to move repositories.");
-  }
-  if (opening) await putMeta((meta = { ...meta, moveAsked: Date.now() }));
-}
-
-/**
- * A new, empty repository on the server takes in the one waiting to move here: its history, name, description and
- * draft. The one on this device is deleted only once the server's copy is read back whole (bringIn); if anything fails,
- * it stays as it was, Move to server still offered, and appOS hears of it.
- */
-async function adopt(from: string) {
-  const was = await getMeta(from);
+async function adopt() {
+  const was = await getMeta(id);
   const named = was && was.name !== NEW_NAME ? was.name : undefined;
   try {
-    await bringIn(await Repo.open(await openFs(from)), server!);
+    await bringIn(await Repo.open(await openFs(id)), server!);
     if (named) await server!.setName(named);
-    const draft = await loadDraft(from);
-    if (draft) await saveDraft({ ...draft, id });
   } catch (e) {
     // Only which step failed goes to appOS: an error's words can name a branch.
     appos.reportError("move-to-server-failed", e instanceof MoveFailed ? e.step : "finish");
     return say(`Couldn't move ${named ?? "the repository"} to the server: it stays on this device. ${e instanceof Error ? e.message : String(e)}`, 0);
   }
-  // Nothing of it stays on this device; its file says where it went.
-  await deleteRepo(from);
-  await putMeta({ id: from, name: was?.name ?? NEW_NAME, movedTo: id });
+  // Nothing of it stays on this device; its file says where it went (moved in place: it is this file).
+  const draft = await loadDraft(id);
+  await deleteRepo(id);
+  if (draft) await saveDraft(draft);
   say(`Moved ${named ?? "the repository"} to the server.`, 4000);
   if (named) await rename(named);
 }
@@ -2390,10 +2368,7 @@ async function cloneView(): Promise<ReactNode> {
       <section aria-label="Clone" className={NARROW}>
         {title}
         <Box className={cn(BOX_BODY, "grid gap-3")}>
-          <p>This repository is only on this device. Move it to the server to clone and push it with git from any computer.</p>
-          <div>
-            <Button onClick={() => void moveToServer()}>Move to server</Button>
-          </div>
+          <p>This repository is only on this device. Open it signed in to appOS and it moves to the server, where git clones and pushes it from any computer.</p>
           <p className={NOTE}>
             Or download it as a git bundle (Code → Clone → Download bundle) and <Code_>git clone</Code_> the file.
           </p>
@@ -2583,15 +2558,12 @@ function Header({ v }: { v: typeof shown }) {
   );
 }
 
-/** Under the header: a repository on this device can move to the server. */
+/** Under the header: a repository on this device moves to the server when it's opened signed in. */
 const Notice = () => (
   <div role="note" className="shrink-0 border-b bg-sidebar">
     <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-3 gap-y-2 px-gutter py-2.5 text-muted-foreground">
       <Laptop className="size-4 shrink-0" />
-      <span className="min-w-0 flex-1">This repository is only on this device. On the server, git clones and pushes it, and your other devices open it.</span>
-      <Button size="sm" onClick={() => void moveToServer()}>
-        Move to server
-      </Button>
+      <span className="min-w-0 flex-1">This repository is only on this device. Sign in to appOS and open it again: it moves to the server, where git clones and pushes it, and your other devices open it.</span>
     </div>
   </div>
 );
@@ -2702,6 +2674,8 @@ async function start() {
   }
   const had = await getMeta(id);
   meta = had ?? { id, name: NEW_NAME };
+  // appOS moves a file on this device to the person's host as soon as one takes it (signed in), keeping its id: the
+  // repository this origin kept for it moves into it below. Signed out, it stays here.
   // A file in the appOS cloud: its LiveWorker holds the repository. Anything else keeps it on this device.
   if (file?.kind === "cloud" && file.actor) {
     worker = await appos.liveWorkers.open(file.actor);
@@ -2719,12 +2693,13 @@ async function start() {
       if (canWrite) await server.setName(typed).catch(() => {});
     }
     await putMeta(meta);
-    if (!Object.keys(refs.branches).length) {
-      const from = await takeMove();
-      if (from) await adopt(from);
+    // Only into the person's own, empty repository, never one shared with them. The copy here goes once the server's
+    // reads back whole, so a move cut short runs again on the next open.
+    if (!Object.keys(refs.branches).length && worker.roles.includes("owner")) {
+      if (had && !had.movedTo && (await hasRepo(id))) await adopt();
     }
   } else {
-    // v1, a repository on this device. Remove this path on Jan 12, 2027 (fs.ts, store.ts's git and moves, moveToServer,
+    // v1, a repository on this device. Remove this path on Jan 12, 2027 (fs.ts, store.ts's git and moves,
     // adopt, move.ts, the Moved screen, Repo's bundle and pack code): until then, each one moves itself to the server
     // the first time it is opened (below).
     if (!had) await putMeta(meta);
@@ -2753,7 +2728,6 @@ async function start() {
     isFile = true;
   }
   await render();
-  if (local && file && !meta.movedTo && !meta.moveAsked) await moveToServer(true);
 }
 
 createRoot(document.getElementById("root")!).render(<CodeStorage />);

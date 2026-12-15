@@ -2,7 +2,8 @@
 // (workers/sandbox/src/boot.ts): erase it, check or apply an update, and keep its salt. The sandbox
 // lets every page do these to its own copy, and only to its own (workers/sandbox/src/frame-policy.ts): the copy on the origin
 // made for this page's origin, and its salt when it brings one.
-import { asTrust, chainOf, copyKey, labelIn, labelInChain, type Trust } from "../../../workers/dashboard/src/lib/swbn/identity.ts";
+import { asTrust, bundleUrlId, chainOf, copyKey, labelIn, labelInChain, parseDid, takesSalt, type Trust } from "../../../workers/dashboard/src/lib/swbn/identity.ts";
+import { normalizeAppUrl } from "../../../workers/dashboard/src/lib/remote.ts";
 import { SALT_RE, writeFragment } from "../../../workers/dashboard/src/lib/fragment.ts";
 import { toBase64Url } from "../../../workers/dashboard/src/lib/swbn/keys.ts";
 import { confirmTrust, hiddenBootFrame, warmSandboxOrigin } from "../../../workers/dashboard/src/lib/sandbox-frame.ts";
@@ -26,11 +27,11 @@ export class EmbedError extends Error {
 }
 
 /**
- * In an app's own page (an origin `<label>.<sandbox host>`, its label 26 base32 characters), the sandbox it runs in, as a template: its
+ * In an app's own page (an origin `<label>.<sandbox host>`, its label 52 base32 characters), the sandbox it runs in, as a template: its
  * apps run beside it, in a local or test sandbox too, not in the hosted one.
  */
 export function ownSandbox(at: Pick<Location, "protocol" | "hostname" | "port"> = location): string | undefined {
-  const m = /^[a-z2-7]{26}\.(.+)$/.exec(at.hostname);
+  const m = /^[a-z2-7]{52}\.(.+)$/.exec(at.hostname);
   return m ? `${at.protocol}//{key}.${m[1]}${at.port ? `:${at.port}` : ""}` : undefined;
 }
 
@@ -62,21 +63,58 @@ export function checkSalt(salt: string | undefined): string | undefined {
 }
 
 /**
+ * The id a page's copy of `app` is made for, as embedApp gives it: a signed app's DID as it is; an unsigned bundle's
+ * URL (bundleUrlId), or an app from a URL's normalized address (`{ remote }`, normalizeAppUrl), each read against this
+ * page's address.
+ */
+export function copyId(app: string | URL | { remote: string | URL }): string {
+  if (typeof app === "object" && "remote" in app) {
+    const base = normalizeAppUrl(new URL(app.remote, location.href).href);
+    if (typeof base !== "string") throw new EmbedError("bad-url", base.error);
+    return base;
+  }
+  const raw = String(app);
+  if (raw.startsWith("did:")) {
+    if (!parseDid(raw)) throw new EmbedError("bad-identity", `"${raw}" is not a DID appOS runs (did:key, did:web, did:plc).`);
+    return raw;
+  }
+  const id = bundleUrlId(new URL(raw, location.href).href);
+  if (!id) throw new EmbedError("unsigned", "An unsigned bundle (.wbn) needs an https URL (or http on localhost, *.localhost or 127.0.0.1).");
+  return id;
+}
+
+/** The origin of the copy of `id` (copyId) in a frame of `parent`: salted with `salt` where it takes one (takesSalt). */
+async function originOf(id: string, parent: string, sandbox: string | undefined, salt: string | undefined): Promise<{ origin: string; key?: string }> {
+  const key = salt && takesSalt(id) ? await copyKey(salt, id) : undefined;
+  const label = key ? await labelInChain(id, await chainOf(parent, key)) : await labelIn(id, parent);
+  return { origin: sandboxOrigin(templateOf(sandbox), label), key };
+}
+
+/**
+ * The origin `app` runs on in a frame of the page at `parent` (its origin; default this page's), as embedApp puts it
+ * there: one origin per app and page, the whole label (52 base32 characters). `app` as embedApp's `src` names it: a
+ * signed app by its DID, an unsigned bundle by its URL, an app from a URL as `{ remote }`. `sandbox` and `salt` as
+ * embedApp's; only a signed app takes the salt (takesSalt). For a page that talks to its app's frame by origin, or another shell
+ * that frames apps itself, so neither copies how the label is made.
+ */
+export async function copyOrigin(app: string | URL | { remote: string | URL }, options: { parent?: string; sandbox?: string; salt?: string } = {}): Promise<string> {
+  return (await originOf(copyId(app), options.parent ?? location.origin, options.sandbox, checkSalt(options.salt))).origin;
+}
+
+/**
  * Where `id` runs for this page: its origin and its boot page's address. With a salt, the fragment carries the app's key
  * from it (copyKey), never the salt: the app can read its boot pages' addresses. A salted origin is one the app can
  * prove is its own (labelInChain).
  */
 export async function copyOf(id: string, sandbox: string | undefined, salt: string | undefined): Promise<{ origin: string; boot: string }> {
-  const key = salt ? await copyKey(salt, id) : undefined;
-  const label = key ? await labelInChain(id, await chainOf(location.origin, key)) : await labelIn(id, location.origin);
-  const origin = sandboxOrigin(templateOf(sandbox), label);
+  const { origin, key } = await originOf(id, location.origin, sandbox, salt);
   return { origin, boot: `${origin}${BOOT_PATH}${key ? writeFragment({ k: key }) : ""}` };
 }
 
 /**
  * Where this page keeps what the sandbox checks each of its copies of an app against: the identity it last verified
- * there (the keys pinned, when its DID was last read). The sandbox can't keep it: the app writes everything its own
- * origin stores, so it could pin its own keys. (Which builds may run there, the copy keeps itself.) Each record
+ * there (the DID's keys, and when it was last read). The sandbox can't keep it: the app writes everything its own
+ * origin stores, so it could put off the next read of its DID. (Which builds may run there, the copy keeps itself.) Each record
  * is a string, kept as given, under its copy's origin (one per app, page and salt). Default: this page's localStorage.
  * A record lost (storage cleared) makes the copy's next open check the app as a first install.
  */
@@ -112,10 +150,14 @@ export function browserTrustStore(): TrustStore {
   };
 }
 
-/** The copy's record, or none (`{}`: checked as a first install). A store that fails counts as none. */
+/**
+ * The copy's record, or none (`{}`: checked as a first install). A store that fails counts as none. A copy with no record
+ * yet takes its old origin's (before AUI-941 a label was its first 26 characters), as its data moves from there too.
+ */
 export async function readTrust(store: TrustStore, copy: string): Promise<Trust> {
   try {
-    const raw = await store.get(copy);
+    const old = copy.replace(/^(https?:\/\/)([a-z2-7]{26})[a-z2-7]{26}\./, "$1$2.");
+    const raw = (await store.get(copy)) ?? (old !== copy ? await store.get(old) : undefined);
     return (raw ? asTrust(JSON.parse(raw)) : undefined) ?? {};
   } catch {
     return {};
@@ -215,7 +257,7 @@ export async function stageBundle(id: string, bundle: ArrayBuffer, options: Stag
   // Only an update stored moves the record on: a build checked but not stored hasn't run. Its identity only as this
   // page's own read of the DID confirms it (confirmTrust).
   if (apply && answer.applied === true) {
-    const confirmed = await confirmTrust(id, trust, asTrust(answer.trust), false);
+    const confirmed = await confirmTrust(id, trust, asTrust(answer.trust));
     await keepTrust(store, origin, { ...confirmed, highest: release });
     // Its hashes are this page's own, of the bytes it sent: the answer's could pin the copy to a build the app chose.
     noteApplied(id, await sha256Hex(new Uint8Array(bundle)), await sha512Hex(inner), manifest, release);

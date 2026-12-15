@@ -15,6 +15,7 @@ import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
 // The same option rules as appOS's own gateway (no imports there; it bundles as is).
 import { MAX_AI_REQUEST, sanitizeAiOptions, withRefusalFallback } from "../../../../workers/dashboard/src/lib/ai-call";
+import { callMeter } from "../../../../workers/dashboard/src/lib/ai-spend";
 import { PROVIDERS, type Provider } from "./providers";
 
 /** The path the host sends the role's calls to (workers/dashboard/src/lib/roles.ts AI_GATEWAY_PATH). */
@@ -39,6 +40,7 @@ export interface Usage {
   /** The calling app: a DID, or an app from a URL by its URL. */
   app: string;
   calls: number;
+  /** As the provider reported them; for a call stopped or cut off before its finish, what it sent and streamed, estimated. */
   inputTokens: number;
   outputTokens: number;
 }
@@ -170,21 +172,25 @@ export class Gateway extends DurableObject {
     const model = this.#model(picked);
     const opts = { ...options, abortSignal: request.signal } as Parameters<typeof model.doStream>[0];
     const name = PROVIDERS[picked.provider].name;
+    // Counted once, however the call ends: its usage, or for one stopped or cut off, what it sent and streamed (the
+    // provider bills those either way), as appOS's own gateway charges it. Nothing for a call refused before answering.
+    const meter = callMeter(options);
+    let counted = false;
+    const count = () => {
+      if (counted) return;
+      counted = true;
+      this.#count(app, meter.usage(picked.model));
+    };
     try {
       if (request.headers.get("ai-language-model-streaming") !== "true") {
         const { content, finishReason, usage, providerMetadata, warnings } = await model.doGenerate(opts);
-        this.#count(app, usage);
+        meter.part({ type: "finish", usage, providerMetadata });
+        count();
         return Response.json({ content, finishReason, usage, providerMetadata, warnings }, { headers: { "cache-control": "no-store" } });
       }
       const { stream } = await model.doStream(opts);
       const enc = new TextEncoder();
       const reader = stream.getReader();
-      let counted = false;
-      const count = (usage?: unknown) => {
-        if (counted) return;
-        counted = true;
-        this.#count(app, usage);
-      };
       const body = new ReadableStream<Uint8Array>({
         async pull(controller) {
           for (;;) {
@@ -202,8 +208,9 @@ export class Gateway extends DurableObject {
               return;
             }
             const part = next.value;
+            meter.part(part);
             if (part.type === "raw") continue;
-            if (part.type === "finish") count(part.usage);
+            if (part.type === "finish") count();
             const out = part.type === "error" ? { type: "error", error: plain(part.error).message } : part;
             controller.enqueue(enc.encode(`data: ${JSON.stringify(out)}\n\n`));
             return;
@@ -216,6 +223,8 @@ export class Gateway extends DurableObject {
       });
       return new Response(body, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
     } catch (e) {
+      // Stopped after it went out: the provider may have billed it.
+      if (request.signal.aborted) count();
       const { message, status } = plain(e);
       if (status === 401 || status === 403) return gatewayError(403, "invalid_request_error", `${name} refused the key saved in AI Gateway.`, "bad-key");
       if (status === 429) return gatewayError(429, "rate_limit_exceeded", message);

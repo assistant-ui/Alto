@@ -6,7 +6,7 @@
 //   app   -> proxy  appos-auth:connect { did, chain, provider, label? } [port]   from the frame's direct parent only;
 //                    label (up to 40 characters, "Connect Google") is the button's words, beside the provider's host
 //   proxy -> app    (port) refused { reason } | ready | signed-in { result } | rejected | blocked (no popup: the
-//                    browser blocked it; the app may sign in by redirect instead, appos.signInRedirect)
+//                    browser blocked it; the app may sign in by redirect instead, liveWorker.oauth)
 //   proxy -> popup  appos-auth:request { did }            once the popup says appos-auth:ready, to its origin only
 //   popup -> proxy  appos-auth:result { did, result? , error? }   from that popup and origin only
 //

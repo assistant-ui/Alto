@@ -1,4 +1,4 @@
-// An app's own files (appos-examples/gallery/docs/01-spec/01-app-files.md, "List and Recent"): appos.files.list(), recent() and
+// An app's own files (apps/examples/gallery/docs/01-spec/01-app-files.md, "List and Recent"): appos.files.list(), recent() and
 // open(address). An app may list the files of its own type (its DID) that the person can reach, on every host and
 // this device, and only what they are: name, folder, host, when it changed and was opened here, whether it is
 // shared, and its address. Never their data, and never a LiveWorker's id or a live file's id: the shell opens one,
@@ -9,7 +9,7 @@ import type { AppSummary, InstalledApp } from "./apps";
 import { backendApp, listLiveWorkers } from "./backend";
 import { ownCloudTree } from "./cloud";
 import type { AppFile } from "../../../../packages/appos-client/src/index.ts";
-import { fileUrl, homeFiles, hostLabel, type HomeFile, type HostFolder, type HostName } from "./files";
+import { fileUrl, folderNames, homeFiles, hostLabel, type HomeFile, type HostFolder, type HostName } from "./files";
 import { hiddenLiveWorkers, liveFilesOf, type LiveFile } from "./live-files";
 import type { LiveWorkerEntry } from "./live-workers/hosts";
 import { CLOUD } from "./live-workers/model";
@@ -32,17 +32,7 @@ async function standIn(did: string, key: string): Promise<string> {
 }
 
 /** A folder's path from its host's top ("Work/Plans"), "" at the top or for a folder it doesn't know. */
-function folderPath(folders: readonly HostFolder[], id: string | undefined, host = CLOUD): string {
-  const byId = new Map(folders.filter((f) => f.host === host).map((f) => [f.id, f]));
-  const names: string[] = [];
-  for (let at = id, n = 0; at && n < 64; n++) {
-    const f = byId.get(at);
-    if (!f) break;
-    names.unshift(f.name);
-    at = f.parent;
-  }
-  return names.join("/");
-}
+const folderPath = (folders: readonly HostFolder[], id: string | undefined, host = CLOUD) => folderNames(folders, id, host).join("/");
 
 /**
  * The app's files the person can reach, from its Home files (appHomeFiles): its type (DID), and on a host only those a

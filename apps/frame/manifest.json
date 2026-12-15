@@ -1,7 +1,7 @@
 {
   "name": "Frame",
   "short_name": "Frame",
-  "description": "Design on an infinite canvas: frames, shapes, paths and text, exported as PNG or SVG.",
+  "description": "Design on an infinite canvas. Frames, shapes, paths and text, exported as PNG or SVG.",
   "start_url": "/",
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],

@@ -1,0 +1,13 @@
+{
+  "name": "calendar-backend",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Calendar's LiveWorker (src/), which apps/static-app.vite.ts bundles into the app's backend.js.",
+  "type": "module",
+  "peerDependencies": {
+    "@cloudflare/workers-types": ">=4"
+  },
+  "peerDependenciesMeta": {
+    "@cloudflare/workers-types": { "optional": true }
+  }
+}

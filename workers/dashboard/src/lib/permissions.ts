@@ -6,12 +6,16 @@
 //
 // Unset means "ask": the first request shows the shell's own prompt
 // (PermissionPrompts in src/components). Grants are revoked in Settings and
-// App info. Camera, location and notifications slot in as more entries of
-// CAPABILITIES.
+// App info. Camera and location slot in as more entries of CAPABILITIES.
+//
+// "notifications" is the shell's alone: an app's frame can neither ask for it nor read it (sandbox.ts). appOS asks
+// as an app that lists it in appos.apis opens, or from its notice in the avatar's menu, and only signed in: the
+// account holds the grant, and the cloud pushes only for the apps the person allowed (src/lib/push.ts).
 //
 // Some grants also go into the app's frame (frameAllowFor): the browser keys
 // those on appOS's origin, not the app's, so the frame gets them only once
 // the user allowed this app here.
+import { authorLine, type PublisherOf } from "./publisher";
 import { shownName } from "./shown-name";
 import { META, req, store } from "./db";
 import { allLimits, clearLimit, onBudgetChanged, setLimit } from "./ai-budget";
@@ -22,9 +26,9 @@ import { signedIn } from "./account-resource";
 import { utcDay, type SpendLimit } from "./ai-spend";
 import { APIS, BASE_FRAME_ALLOW, declares, frameAllow, type Api, type ConnectionsInfo, type FramePermission } from "./swbn/manifest";
 
-/** The SDK's capabilities (appos.permissions): what an app may ask the shell for. */
-export type { Capability } from "@assistant-ui/appos";
-import type { Capability } from "@assistant-ui/appos";
+import type { Capability as AppCapability } from "@assistant-ui/appos";
+/** The SDK's capabilities (appos.permissions), what an app may ask the shell for, and the one appOS asks about itself. */
+export type Capability = AppCapability | "notifications";
 import { promptQueue } from "./prompt-queue";
 /** The capabilities that are a provider's connection (src/lib/connections-account.ts): the decision lives in the account. */
 export type ProviderCapability = "github" | "atproto";
@@ -66,6 +70,13 @@ export const CAPABILITIES: Record<Capability, { label: string; ask: string; deta
     ask: "wants to reach devices on your local network",
     detail: "It can connect to devices and servers on your network or tailnet, like a camera, a printer or a nomOS host. Your browser asks too, the first time.",
   },
+  // For an app that lists "notifications" in appos.apis, asked as it opens or from its notice in the avatar's menu.
+  notifications: {
+    label: "Notifications",
+    ask: "wants to send you notifications",
+    detail:
+      "Its notices reach the devices where you turned notifications on, even with appOS closed, under its name. They show on your lock screen. Every notice also stays in appOS, in the avatar's menu.",
+  },
 };
 
 /**
@@ -106,7 +117,7 @@ const KEY = "permissions";
  * through the outbox (src/lib/grant-outbox.ts), so a change on one device holds on every other. This device's copy is
  * used signed out; what was made signed out moves into the outbox at the next sign-in (moveSignedOutGrants).
  */
-export const inAccount = (cap: Capability): boolean => cap === "ai" || isProvider(cap);
+export const inAccount = (cap: Capability): boolean => cap === "ai" || cap === "notifications" || isProvider(cap);
 
 /** The account's grants, by app (with this device's waiting changes); undefined signed out or while it can't be read. */
 async function accountGrants(force = false): Promise<{ grants: Record<string, Grants>; scopes: GrantedScopes } | undefined> {
@@ -115,6 +126,7 @@ async function accountGrants(force = false): Promise<{ grants: Record<string, Gr
   const grants: Record<string, Grants> = {};
   const scopes: GrantedScopes = {};
   for (const [did, p] of Object.entries(view.ai)) (grants[did] ??= {}).ai = p.allowed ? "granted" : "denied";
+  for (const [did, p] of Object.entries(view.notifications)) (grants[did] ??= {}).notifications = p.allowed ? "granted" : "denied";
   for (const cap of ["github", "atproto"] as const) {
     for (const [did, p] of Object.entries(view.providers[cap])) {
       (grants[did] ??= {})[cap] = p.allowed ? "granted" : "denied";
@@ -155,7 +167,7 @@ export async function refreshAccountGrants(): Promise<void> {
   const view = await accountView(true);
   if (!view) return;
   void flush();
-  const dids = new Set([...Object.keys(view.ai), ...Object.values(view.providers).flatMap((p) => Object.keys(p))]);
+  const dids = new Set([...Object.keys(view.ai), ...Object.keys(view.notifications), ...Object.values(view.providers).flatMap((p) => Object.keys(p))]);
   for (const did of dids) for (const fn of listeners) fn(did, "ai");
 }
 
@@ -205,9 +217,12 @@ export const coversScopes = (allowed: readonly string[], wanted: readonly string
  */
 export async function setGrant(did: string, cap: Capability, grant: Grant | undefined, scopes?: string[], limit?: SpendLimit): Promise<void> {
   const account = await loadAccount();
+  if (cap === "notifications" && account.status !== "signed-in") throw new Error("Sign in to appOS to get notifications.");
   if (inAccount(cap) && account.status === "signed-in") {
-    const c = cap as "ai" | ProviderCapability;
+    const c = cap as "ai" | "notifications" | ProviderCapability;
     if (!grant) await enqueue(account.user.id, { kind: "reset", did, cap: c });
+    // A yes names the app: every push from it shows that name as its title (workers/cloud/push.ts).
+    else if (c === "notifications") await enqueue(account.user.id, { kind: "set", did, cap: c, policy: { allowed: grant === "granted", ...(grant === "granted" ? { name: await appNameOf(did) } : {}) } });
     else if (c === "ai") await enqueue(account.user.id, { kind: "set", did, cap: c, policy: { allowed: grant === "granted", limit: limit !== undefined ? limit : await (await import("./ai-budget")).limitOf(did) } });
     else await enqueue(account.user.id, { kind: "set", did, cap: c, policy: { allowed: grant === "granted", scopes: grant === "granted" ? [...(scopes ?? [])] : [] } });
   } else await setDeviceGrant(did, cap, grant, scopes, limit);
@@ -303,6 +318,13 @@ async function setDeviceGrant(did: string, cap: Capability, grant: Grant | undef
   }
 }
 
+/** The name this device shows for an installed app, as a push from it is titled; throws for an app not installed here. */
+async function appNameOf(did: string): Promise<string> {
+  const app = (await (await import("./apps")).listApps()).find((a) => a.bundleId === did);
+  if (!app) throw new Error("Open the app on this device to allow its notifications.");
+  return shownName(app.name);
+}
+
 // --- Prompts: one at a time, shown by PermissionPrompts.
 
 export interface Prompt {
@@ -310,6 +332,8 @@ export interface Prompt {
   appName: string;
   icon?: string;
   appKey: string;
+  /** Who the app is by, as appOS checked it (publisher.ts authorLine). */
+  publisher: string;
   cap: Capability;
   /** A provider's: the scopes the app's manifest declares (GitHub's prompt says when it may write; the Atmosphere account's names each kind of record). */
   scopes?: string[];
@@ -334,7 +358,7 @@ const dismissed = new Set<string>();
  * (the app now declares more than the person saw).
  */
 export function requestPermission(
-  app: { bundleId: string; name: string; icon?: string; key: string; connections?: ConnectionsInfo; apis?: Api[] },
+  app: PublisherOf & { name: string; icon?: string; key: string; connections?: ConnectionsInfo; apis?: Api[] },
   cap: Capability,
   again = false,
 ): Promise<boolean> {
@@ -345,6 +369,8 @@ export function requestPermission(
   const inflight = pending.get(k);
   if (inflight) return inflight;
   const p = (async () => {
+    // Notifications go through the account (src/lib/push.ts): signed out, or with its pushes unreadable, nothing is asked.
+    if (cap === "notifications" && !(await (await import("./push")).loadCloudPush())) return false;
     // Signed in with the account out of reach: its answer can't be read, so no yes, and no question that would replace it.
     if (inAccount(cap) && (await signedIn()) && !(await accountView())) return false;
     const grant = (await grantsOf(did))[cap];
@@ -354,7 +380,7 @@ export function requestPermission(
     if (grant === "denied") return false;
     if (grant === "granted" && !again && (await covered())) return true;
     if (dismissed.has(k)) return false;
-    const [answer, limit] = await prompts.ask({ appName: shownName(app.name), icon: app.icon, appKey: app.key, cap, ...(scopes ? { scopes } : {}) });
+    const [answer, limit] = await prompts.ask({ appName: shownName(app.name), icon: app.icon, appKey: app.key, publisher: authorLine(app), cap, ...(scopes ? { scopes } : {}) });
     // AI's prompt also sets the app's daily spend limit (src/lib/ai-budget.ts), with the grant.
     if (answer) await setGrant(did, cap, answer, scopes, limit);
     else dismissed.add(k);
@@ -364,7 +390,10 @@ export function requestPermission(
   return p;
 }
 
-/** Whether the manifest's appos.apis (undefined: from before it) leaves `cap` to ask about: "ai" and "microphone" are among them. */
+/**
+ * Whether the manifest's appos.apis (undefined: from before it) leaves `cap` to ask about: "ai", "microphone" and
+ * "notifications" are among them, and "notifications" only where listed (declares).
+ */
 export const mayAsk = (apis: readonly Api[] | undefined, cap: Capability): boolean => !Object.hasOwn(APIS, cap) || declares(apis, cap as Api);
 
 /**
@@ -379,25 +408,41 @@ export function frameAllowFor(declared: readonly FramePermission[] | undefined, 
   return [...BASE_FRAME_ALLOW, ...(granted("microphone") && mayAsk(apis, "microphone") ? ["microphone"] : []), ...frameAllow(declared, granted)].join("; ");
 }
 
+/**
+ * An app frame's allow, with the local network when the file it opened is on a host the person connected here whose
+ * metadata says it is on their own network (saved-hosts.ts fileOnLocalNetwork): its own calls to that host (appos.dbat) are local-network requests, which Chrome
+ * makes only from a frame the local network was delegated to, every frame up to the shell. Chrome asks the person once
+ * for the shell's origin, and that grant then covers every such frame: the app can reach the person's network as the
+ * shell may, its home server and whatever else is on it. So only apps the person opened on such a host's file get it,
+ * never one on an appOS cloud file or none (AUI-942: Simon chose this over a public endpoint for those calls).
+ */
+export function withFileNetwork(allow: string, onLocalNetwork: boolean): string {
+  if (!onLocalNetwork || allow.split(";").some((f) => f.trim() === "local-network-access")) return allow;
+  return allow ? `${allow}; local-network-access` : "local-network-access";
+}
+
 /** The prompt's answer; called by PermissionPrompts. */
 export const answerPrompt = prompts.answer;
 
-// --- "Set up AI": an app's AI call failed because no provider is set up.
+// --- "Set up AI": an app's AI call failed because no provider is set up; or
+// "Connect GitHub": its call through a provider found none connected.
 // The shell offers Settings itself, so apps need no button for it. One
 // notice at a time; more failures while it shows change nothing.
 
 /**
- * `${did} setup` and `${did} limit`: AI notices the person closed ("Not now", "Dismiss", Escape) in this page. Like a
- * dismissed permission prompt, an app's retries don't bring one back; it shows again once the person acts: opens the
- * app again or brings it into view (forgetAiNotNow, from AppView), or changes the app's AI grant or limit. A limit
- * notice's holds for the UTC day it was closed on (the value), since limits reset at midnight UTC.
+ * `${did} setup`, `${did} limit` and `${did} ${provider}`: AI and Connect notices the person closed ("Not now",
+ * "Dismiss", Escape) in this page. Like a dismissed permission prompt, an app's retries don't bring one back; it shows
+ * again once the person acts: opens the app again or brings it into view (forgetAiNotNow, from AppView), or changes the
+ * app's AI grant or limit. A limit notice's holds for the UTC day it was closed on (the value), since limits reset at
+ * midnight UTC.
  */
 const aiNotNow = new Map<string, string>();
 
-/** The person opened the app, or changed its AI: its AI notices may show again. */
+/** The person opened the app, or changed its AI: its AI and Connect notices may show again. */
 export function forgetAiNotNow(did: string) {
   aiNotNow.delete(`${did} setup`);
   aiNotNow.delete(`${did} limit`);
+  for (const kind of Object.keys(PROVIDERS)) aiNotNow.delete(`${did} ${kind}`);
 }
 
 onBudgetChanged((did, what) => {
@@ -408,7 +453,7 @@ onBudgetChanged((did, what) => {
 });
 
 export interface SetupNotice {
-  /** The app's DID: an AI notice closed is remembered for it (aiNotNow). Unset for a provider's. */
+  /** The app's DID: a notice closed is remembered for it (aiNotNow). */
   did?: string;
   appName: string;
   icon?: string;
@@ -432,18 +477,18 @@ export function askToSetUpAi(app: { bundleId: string; name: string; icon?: strin
 }
 
 /** "PR Summaries wants to use your GitHub. Connect GitHub in Settings." An app's call through a provider found none connected. */
-export function askToConnect(app: { name: string; icon?: string; key: string }, kind: ProviderCapability, signedOut = false) {
-  if (setup) return;
-  setup = { appName: shownName(app.name), icon: app.icon, appKey: app.key, kind, ...(signedOut ? { signedOut } : {}) };
+export function askToConnect(app: { bundleId: string; name: string; icon?: string; key: string }, kind: ProviderCapability, signedOut = false) {
+  if (setup || aiNotNow.has(`${app.bundleId} ${kind}`)) return;
+  setup = { did: app.bundleId, appName: shownName(app.name), icon: app.icon, appKey: app.key, kind, ...(signedOut ? { signedOut } : {}) };
   changed();
 }
 
 /**
- * The setup notice closed: Not now, Escape, or Set up AI (Settings is a page of its own, so the app's retries stay quiet
- * there, and coming back to the app lets the notice show again). An AI one is remembered for its app (aiNotNow).
+ * The setup notice closed: Not now, Escape, Set up AI or Connect (Settings opens over the app, whose retries stay quiet
+ * under it). It is remembered for its app (aiNotNow).
  */
 export function dismissSetupNotice() {
-  if (setup?.did && !setup.kind) aiNotNow.set(`${setup.did} setup`, "");
+  if (setup?.did) aiNotNow.set(`${setup.did} ${setup.kind ?? "setup"}`, "");
   setup = undefined;
   changed();
 }

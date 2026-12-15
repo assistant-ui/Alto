@@ -1,19 +1,20 @@
 import { setFileAddress, tabAt } from "../lib/file-addresses";
-import { fileShellError, noLongerOpens, reportOpenRefusal } from "../lib/error-filing";
+import { fileRemoveFailed, fileShellError, noLongerOpens, reportOpenRefusal } from "../lib/error-filing";
 import { errorMessage } from "../lib/error-reports";
+import { publisherLabel } from "../lib/publisher";
 import { lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import {
   getApp,
   listApps,
   onAppsChanged,
-  publisherLabel,
   sourceLabel,
+  updateApp,
   type AppSummary,
   type InstalledApp,
   type VerifiedSummary,
 } from "../lib/apps";
-import { eraseAppData, launch, launchLinks, sandboxOrigin, type AccessProblem, type OpenTiming } from "../lib/sandbox";
+import { eraseAppData, launch, launchLinks, openSettings, sandboxOrigin, type AccessProblem, type OpenTiming } from "../lib/sandbox";
 import { primeSalt, runsOn } from "../lib/origins";
 import { APPS, db, LIVE_FILES, META } from "../lib/db";
 import { loadAccount, ownCloudTree, signIn, useAccount, type Account } from "../lib/cloud";
@@ -39,18 +40,19 @@ import {
 } from "../lib/tabs";
 import { closeSide, sideBack, sideForward, useWindows } from "../lib/windows";
 import { can } from "../lib/wm";
-import { appForOpen } from "../lib/updates";
+import { appForHostFile, appForOpen, updateToFloor, type FloorUpdate } from "../lib/updates";
+import { allowedKeys, parseDid } from "../lib/swbn/identity";
 import { takeStoreBoot } from "../lib/store-boot";
 import { opened, ready, useOpenings } from "../lib/opening";
 import { getLiveFile, liveFileTitle, listLiveFiles, onLiveFilesChanged, removeAppConfirm, removeAppWithFiles, updateLiveFile, type LiveFile } from "../lib/live-files";
-import { loadRoles } from "../lib/roles-account";
-import { isBuiltinId, isStartId, isStoreId } from "../lib/tab-ids";
-import { forgetAiNotNow, frameAllowFor, grantsOf, onPermissionsChanged, requestPermission, type Grants } from "../lib/permissions";
-import { appPathIn, appUrl, cleanAppPath } from "../lib/app-url";
+import { isStartId } from "../lib/tab-ids";
+import { forgetAiNotNow, frameAllowFor, grantsOf, onPermissionsChanged, requestPermission, withFileNetwork, type Grants } from "../lib/permissions";
+import { fileOnLocalNetwork } from "../lib/live-workers/saved-hosts";
+import { appUrl, cleanAppPath, moveFor, pageAt, pageStep } from "../lib/app-url";
 import { ErrorBoundary, errorText } from "../components/ErrorBoundary";
 import { StartPane } from "../start/StartPane";
-import { StorePane } from "../store/StorePane";
 import { ConfirmDialog } from "../components/HomeSheets";
+import { ForkButton } from "../components/ForkButton";
 
 /** Reads a live file, its installed app, permissions and salt in one readonly IndexedDB transaction. */
 async function readPaneRecord(id: string): Promise<{
@@ -127,8 +129,8 @@ function TabRoute({ id }: { id?: string }) {
 
 /** File `id` showed (its tab selected, or beside in the side window): Home's recent files and opening its app come back to it. */
 export function markOpened(id: string) {
-  // Built-in tabs (the App Store, start pages) are not live files.
-  if (isBuiltinId(id)) return;
+  // Start pages are not live files.
+  if (isStartId(id)) return;
   void getLiveFile(id).then((g) => {
     if (g) void updateLiveFile(g.id, { openedAt: Date.now() });
   });
@@ -160,7 +162,6 @@ function tabInfoOf(
       `DID: ${shown.bundleId}`,
       `From: ${sourceLabel(shown)}`,
       `Origin: ${origin}`,
-      verified?.keysChanged && "Keys changed since install",
       timing && `Opened in ${timing.ms} ms (${timing.path})`,
     ]
       .filter(Boolean)
@@ -172,7 +173,7 @@ function tabInfoOf(
 const LINGER_MS = 1200;
 
 /**
- * Open tabs' panes. Only active, side-window, built-in, and recently used
+ * Open tabs' panes. Only active, side-window, start-page, and recently used
  * ("awake", src/lib/tabs.ts) app tabs keep an iframe mounted; older or idle
  * background app tabs hibernate with zero renderer processes and wake behind
  * what shows when selected. Rendered by Layout so route changes never unmount
@@ -200,7 +201,7 @@ export function AppHost({ side }: { side?: string }) {
         const byFile = new Map(liveFiles.map((g) => [g.id, g]));
         const byApp = new Map(apps.map((a) => [a.id, a]));
         for (const t of tabs) {
-          if (isBuiltinId(t)) continue;
+          if (isStartId(t)) continue;
           const g = byFile.get(t);
           if (!g) {
             closeTab(t);
@@ -231,7 +232,7 @@ export function AppHost({ side }: { side?: string }) {
   // until AppRoute's layout effect moves an opening file into `tabs` and clears `opened(id)`.
   const wanted = new Set<string>();
   for (const id of tabs) {
-    if (isBuiltinId(id) || id === active || id === side || awakeSet.has(id) || openingSet.has(id)) wanted.add(id);
+    if (isStartId(id) || id === active || id === side || awakeSet.has(id) || openingSet.has(id)) wanted.add(id);
   }
   for (const id of rawOpenings) wanted.add(id);
   const orderRef = useRef<string[]>([]);
@@ -303,7 +304,7 @@ function SideWindow({ id }: { id: string }) {
   );
 }
 
-/** One open tab's content: an app's frame, the App Store or an app's start page.
+/** One open tab's content: an app's frame or an app's start page.
  * `active`: shown. `side`: shown in the side window (src/lib/windows.ts), beside the active tab. `behind`: a file opening (src/lib/opening.ts), its
  * pane laid out and painting under what shows. */
 type PaneProps = { id: string; active: boolean; side?: boolean; behind?: boolean };
@@ -332,13 +333,7 @@ export function TabPane(props: PaneProps) {
 }
 
 function Pane({ id, active, side, behind }: PaneProps) {
-  return isStoreId(id) ? (
-    <StorePane id={id} active={active} side={side} />
-  ) : isStartId(id) ? (
-    <StartPane id={id} active={active} side={side} />
-  ) : (
-    <AppPane id={id} active={active} side={side} behind={behind} />
-  );
+  return isStartId(id) ? <StartPane id={id} active={active} side={side} /> : <AppPane id={id} active={active} side={side} behind={behind} />;
 }
 
 function AppPane({ id, active, side, behind }: PaneProps) {
@@ -349,7 +344,6 @@ function AppPane({ id, active, side, behind }: PaneProps) {
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | undefined>(undefined);
   const [generation, setGeneration] = useState(0);
-  const [takeover, setTakeover] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [timing, setTiming] = useState<OpenTiming | null>(null);
   const [identity, setIdentity] = useState<VerifiedSummary | null>(null);
@@ -364,6 +358,11 @@ function AppPane({ id, active, side, behind }: PaneProps) {
   // is on (appos:location), cleaned; undefined before it says, or when its path doesn't pass.
   const routed = active && !side;
   const at = useRef<string | undefined>(undefined);
+  // The app's own history state on that page, and whether the shell owns the page's history: the pane the route names
+  // does (inject.ts appos:own-history), so each in-app step is a step of the shell's that names its page (showInUrl).
+  const atState = useRef<unknown>(null);
+  const ownsHistory = useRef(routed);
+  ownsHistory.current = routed;
   const restartAt = useRef<string | undefined>(undefined);
   const navigateNow = useRef(navigate);
   navigateNow.current = navigate;
@@ -374,17 +373,27 @@ function AppPane({ id, active, side, behind }: PaneProps) {
   // so the frame launches only with the grants of the bundle it runs: an update signed by another key reads (and asks)
   // them afresh, and its frame never gets the old signer's.
   const [held, setHeld] = useState<{ did: string; grants: Grants }>();
+  // The file is on a host on the person's own network: the frame gets the local network (withFileNetwork).
+  const [fileNetwork, setFileNetwork] = useState(false);
   const bundleDid = app?.bundleId;
   const grants = held && held.did === bundleDid ? held.grants : undefined;
   const grantsRead = grants !== undefined;
   const heldDid = held?.did;
-  // The person opened the app, or brought its pane back into view (a recent app's pane stays mounted, hidden; Settings
-  // is a page of its own): an AI notice they closed may show again. An app's own restart keeps this pane, and its
-  // visibility.
+  // The person opened the app, or brought its pane back into view (a recent app's pane stays mounted, hidden): an AI or
+  // Connect notice they closed may show again. An app's own restart keeps this pane, and its visibility.
   const inSight = active;
   useEffect(() => {
     if (inSight && bundleDid) forgetAiNotNow(bundleDid);
   }, [inSight, bundleDid]);
+  // An app that lists "notifications" in appos.apis is asked, as it comes into view, whether its notices may reach the
+  // person's devices (src/lib/push.ts): signed in only, and only while there's no answer (requestPermission). It runs
+  // meanwhile.
+  const notifies = !!app?.apis?.includes("notifications");
+  useEffect(() => {
+    if (inSight && notifies && app) void requestPermission(app, "notifications");
+    // Per signer and each time it comes into view.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inSight, notifies, bundleDid]);
   useEffect(() => {
     if (!app || !bundleDid) return;
     let cancelled = false;
@@ -417,7 +426,9 @@ function AppPane({ id, active, side, behind }: PaneProps) {
         if (cancelled) return;
         if (!g) return keep(undefined);
         appId = g.app;
-        const base = raw;
+        // A host's file of an app with no update feed: the build the host names first (appForHostFile).
+        const base = raw && g.kind === "cloud" && g.actor && !g.actors ? await appForHostFile(raw, g.actor) : raw;
+        if (cancelled) return;
         if (base?.updates?.pending) {
           setLiveFile(g);
           setInstalled(base);
@@ -434,6 +445,9 @@ function AppPane({ id, active, side, behind }: PaneProps) {
           finalGrants = await grantsOf(readyApp.bundleId);
           if (cancelled) return;
         }
+        const onNetwork = await fileOnLocalNetwork(g.actor);
+        if (cancelled) return;
+        setFileNetwork(onNetwork);
         setLiveFile(g);
         if (base) setInstalled(base);
         if (readyApp) setHeld({ did: readyApp.bundleId, grants: finalGrants });
@@ -466,8 +480,8 @@ function AppPane({ id, active, side, behind }: PaneProps) {
 
   useEffect(() => {
     if (!app || !slot.current || !grantsRead) return;
-    const allow = frameAllowFor(app.permissions, grants, app.apis);
-    const early = takeover ? undefined : takeStoreBoot(slot.current, app, allow);
+    const allow = withFileNetwork(frameAllowFor(app.permissions, grants, app.apis), fileNetwork);
+    const early = takeStoreBoot(slot.current, app, allow);
     const iframe = early?.iframe ?? document.createElement("iframe");
     iframe.className = "app-frame";
     iframe.title = app.name;
@@ -481,18 +495,18 @@ function AppPane({ id, active, side, behind }: PaneProps) {
     setTiming(null);
     setIdentity(null);
     setAccess(null);
-    const run = takeover;
-    setTakeover(false);
     // A share link's landing, else the page the URL names (a reload, a copied link), else the page this tab was last on
     // before hibernating or reloading. After appos.restart(), the page the app was on.
     const linked = restartAt.current === undefined ? takeStartPath(id) : undefined;
     const startPath =
       restartAt.current ??
       linked ??
-      (routed ? appPathIn(window.location.pathname, window.location.search, window.location.hash) : undefined) ??
+      (routed ? pageAt(id, { pathname: window.location.pathname, search: window.location.search, hash: window.location.hash, state: (window.history.state as { usr?: unknown } | null)?.usr })?.path : undefined) ??
       getTabPath(id);
     restartAt.current = undefined;
     at.current = undefined;
+    atState.current = null;
+    const origin = sandboxOrigin(runsOn(app));
     let ran = false;
     const stop = launch(
       iframe,
@@ -510,10 +524,14 @@ function AppPane({ id, active, side, behind }: PaneProps) {
         onHide: () => setLoaded(false),
         onIdentity: setIdentity,
         onAccess: setAccess,
-        onLocation: (path) => {
+        onLocation: (path, step) => {
           at.current = cleanAppPath(path);
+          atState.current = step.state;
           setTabPath(id, at.current);
-          showInUrl(id, at.current, navigateNow.current);
+          showInUrl(id, at.current, navigateNow.current, step);
+          // A page that just loaded hasn't heard yet whether the shell owns its history.
+          if (step.owned !== undefined && step.owned !== ownsHistory.current)
+            iframe.contentWindow?.postMessage({ type: "appos:own-history", own: ownsHistory.current }, origin);
         },
         // The new frame's allow is read as it loads: the grants first, as they are now.
         onRestart: () =>
@@ -523,7 +541,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
             setGeneration((g) => g + 1);
           }),
       },
-      { takeover: run, startPath, liveFile, early, paints: true, hold: () => holdAwake(id) },
+      { startPath, liveFile, early, paints: true, hold: () => holdAwake(id) },
     );
     return () => {
       // Remove the iframe first so its pagehide handler flushes pending writes before launch() drains its data ports.
@@ -534,7 +552,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
       // link's path goes back; one from the URL or the tab's memory is read again by the next launch.
       if (linked && !ran) returnStartPath(id, linked);
     };
-    // `takeover` is read once per launch; a generation bump starts it. A changed grant waits for the next launch.
+    // A generation bump starts a launch. A changed grant waits for the next launch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [app, generation, grantsRead]);
 
@@ -556,18 +574,25 @@ function AppPane({ id, active, side, behind }: PaneProps) {
 
   // A grant change applies on the next navigation without restarting a running app.
   useEffect(() => {
-    if (app && frame.current && grants) frame.current.allow = frameAllowFor(app.permissions, grants, app.apis);
-  }, [app, grants]);
+    if (app && frame.current && grants) frame.current.allow = withFileNetwork(frameAllowFor(app.permissions, grants, app.apis), fileNetwork);
+  }, [app, grants, fileNetwork]);
+
+  // The pane the route names owns its app's history; one beside or behind it leaves the frame's history to the frame.
+  // Before the app's page has loaded, its first appos:location is told instead (onLocation).
+  useEffect(() => {
+    if (app && loaded) frame.current?.contentWindow?.postMessage({ type: "appos:own-history", own: routed }, sandboxOrigin(runsOn(app)));
+  }, [routed, app, loaded]);
 
   // The URL moved (back or forward, a tab's link): a page it names goes to the app, which moves as for its own back
-  // (appos:navigate); the file's URL alone shows where the app is.
+  // (appos:navigate, with the step's history state); the file's URL alone shows where the app is.
   useEffect(() => {
     if (!routed || !app || at.current === undefined) return;
     setTabPath(id, at.current);
-    const wanted = appPathIn(location.pathname, location.search, location.hash);
-    if (wanted === undefined) showInUrl(id, at.current, navigate);
-    else if (wanted !== at.current) frame.current?.contentWindow?.postMessage({ type: "appos:navigate", path: wanted }, sandboxOrigin(runsOn(app)));
-  }, [routed, app, id, location.pathname, location.search, location.hash, navigate]);
+    const wanted = moveFor(id, location, { path: at.current, state: atState.current });
+    if (wanted === undefined) showInUrl(id, at.current, navigate, { push: false, state: atState.current });
+    else if (wanted)
+      frame.current?.contentWindow?.postMessage({ type: "appos:navigate", path: wanted.path, state: wanted.state }, sandboxOrigin(runsOn(app)));
+  }, [routed, app, id, location, navigate]);
 
   // What the header tab shows: name, icon and tooltip. While a queued update activates, the installed
   // app's.
@@ -584,7 +609,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
       if (dead || !path) return;
       const shownPath = extension && !path.toLowerCase().endsWith(`.${extension.toLowerCase()}`) ? `${path}.${extension}` : path;
       setFileAddress(id, { path, shown: shownPath });
-      showInUrl(id, at.current, navigateNow.current);
+      showInUrl(id, at.current, navigateNow.current, { push: false, state: atState.current });
     });
     return () => {
       dead = true;
@@ -608,24 +633,16 @@ function AppPane({ id, active, side, behind }: PaneProps) {
             Close tab
           </Link>
         </div>
+      ) : error && app && (errorCode === "below-floor" || errorCode === "verify") ? (
+        <TooOld app={app} actor={liveFile?.actor} detail={error} floor={errorCode === "below-floor"} onUpdated={() => setGeneration((g) => g + 1)} />
       ) : error && app && noLongerOpens(errorCode) ? (
         <NoLongerOpens app={app} detail={error} />
       ) : error ? (
         <div className="app-message" role="alert">
           <h2>{app?.name ?? "This app"} can't open</h2>
           <p>{error}</p>
-          {errorCode === "keys-changed" && (
-            <button
-              className="danger"
-              onClick={() => {
-                if (!confirm(`Replace ${app?.name ?? "this app"} with the version signed by the new key? Its data on this device will be erased.`)) return;
-                setTakeover(true);
-                setGeneration((g) => g + 1);
-              }}
-            >
-              Replace and erase data
-            </button>
-          )}
+          {/* Its publisher can't be reached to check it: the person may make the build that is here their own. */}
+          {errorCode === "publisher-unavailable" && app && <ForkButton app={app} />}
         </div>
       ) : (
         !loaded && (
@@ -640,7 +657,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
           account={account}
           file={liveFile ? liveFileTitle(liveFile, app) : app.name}
           onSignIn={() => signIn(launchLinks.get(id) ?? `/apps/${id}`)}
-          onSwitch={() => navigate("/accounts")}
+          onSwitch={() => openSettings("accounts")}
           onRetry={() => void loadAccount(true).then(() => setGeneration((g) => g + 1))}
         />
       )}
@@ -650,20 +667,13 @@ function AppPane({ id, active, side, behind }: PaneProps) {
 }
 
 /**
- * An installed app that can no longer open (error-filing.ts noLongerOpens): its publisher retired it, or its signature
- * can't be checked. The person can only remove it, so that's what's offered; the check's words (a re-sign hint) show
- * only to a developer: developer mode, or an app from `appos dev`.
+ * An installed app that can no longer open (error-filing.ts noLongerOpens): this copy can't be verified anymore. The
+ * person can remove it, or fork it (the build that is here becomes their own app, without the publisher's sign-ins:
+ * ForkButton); the check's words (a re-sign hint) show only for an app from `appos dev`.
  */
 function NoLongerOpens({ app, detail }: { app: InstalledApp; detail: string }) {
-  const [dev, setDev] = useState(app.id.startsWith("dev-"));
+  const dev = app.id.startsWith("dev-");
   const [failed, setFailed] = useState<string>();
-  useEffect(() => {
-    let live = true;
-    loadRoles().then((r) => live && r?.devMode && setDev(true), () => {});
-    return () => {
-      live = false;
-    };
-  }, []);
   const [asking, setAsking] = useState<{ title: string; text: string; action: string; local: string[] }>();
   // Removing erases the app's origin in a hidden sandbox frame first, which can take many seconds (its companion
   // origin alone may take 10): the button says so meanwhile, or a closed dialog over an unchanged page reads as a
@@ -682,7 +692,7 @@ function NoLongerOpens({ app, detail }: { app: InstalledApp; detail: string }) {
       if (seconds() >= 5) fileShellError("remove-slow", `Removing an app that can no longer open took ${seconds()} s`);
     } catch (e) {
       setFailed(shownError(e));
-      fileShellError("remove-failed", `Removing an app that can no longer open failed (${removeFailure(e)}) after ${seconds()} s`);
+      fileRemoveFailed("an app that can no longer open", e, seconds());
     } finally {
       setRemoving(false);
     }
@@ -690,42 +700,124 @@ function NoLongerOpens({ app, detail }: { app: InstalledApp; detail: string }) {
   return (
     <div className="app-message" role="status" data-no-longer-opens>
       <h2>{app.name} can no longer open</h2>
-      <p>Its publisher retired it, or this copy can't be checked anymore. You can remove it from this device.</p>
+      <p>This copy can't be verified anymore, so appOS won't run it. You can remove it from this device.</p>
       {dev && <p>{detail}</p>}
       {failed && <p role="alert">{failed}</p>}
       <button className="danger" disabled={removing} aria-busy={removing} onClick={() => void ask()}>
         {removing ? `Removing ${app.name}…` : `Remove ${app.name}`}
       </button>
+      <ForkButton app={app} />
       {asking && <ConfirmDialog title={asking.title} text={asking.text} action={asking.action} onClose={() => setAsking(undefined)} onConfirm={() => void remove()} />}
     </div>
   );
 }
 
 /**
- * Why a remove failed, in the report's fixed words: "timeout" (the sandbox frame didn't answer in 30 s), "refused/<code>"
- * (the sandbox answered with an error; codes are its own fixed strings), "files-changed", "erase" (the erase failed
- * in the shell, before or after the frame), or "other".
+ * An installed app whose build is below the floor its DID document sets now (boot.ts keepFloor, code "below-floor"), or
+ * whose build can't be checked anymore (code "verify": signed before signed file lists, say), which any newer build
+ * fixes (`floor` false). When
+ * any source the shell updates from (its feed, its file's host, the cloud) has a build at or above that floor, the
+ * person updates it (installed, then opened). When every source answered and none does, a copy that can't be checked
+ * is an app that can no longer open, with Remove (NoLongerOpens); one below the floor stays here with its data, since
+ * a newer build may still come: the pane says none is out yet, and Update asks again. So does a source that couldn't
+ * be asked.
  */
-function removeFailure(e: unknown): string {
-  const code = (e as { code?: unknown } | null)?.code;
-  if (code === "no-sandbox") return "timeout";
-  if (code === "files-changed" || code === "erase") return code;
-  return typeof code === "string" && /^[a-z][a-z-]{0,39}$/.test(code) ? `refused/${code}` : "other";
+function TooOld({ app, actor, detail, floor, onUpdated }: { app: InstalledApp; actor?: string; detail: string; floor: boolean; onUpdated: () => void }) {
+  const [state, setState] = useState<"checking" | "update" | "updating" | "none">("checking");
+  const [failed, setFailed] = useState<string>();
+  const found = useRef<FloorUpdate>(undefined);
+  const look = async () => {
+    const r = await updateToFloor(app, floor ? await didFloor(app.bundleId) : undefined, actor);
+    found.current = r;
+    return r;
+  };
+  /** No source has a newer build: the end for a copy that can't be checked, a wait for one below the floor. */
+  const none = () => {
+    if (!floor) return setState("none");
+    setFailed(`No newer version of ${app.name} is available yet. Its data is kept. Try again later.`);
+    setState("update");
+  };
+  useEffect(() => {
+    let live = true;
+    void look().then((r) => {
+      if (!live) return;
+      if (r.status === "none") none();
+      else setState(r.status === "updated" ? "updating" : "update");
+      if (r.status === "unknown") setFailed(`Couldn't check for an update to ${app.name}. Try again in a moment.`);
+      if (r.status === "updated") onUpdated();
+      // App info keeps what this found: an update to take, or a copy that can't be checked and can no longer open.
+      // Otherwise (a source that couldn't be asked, no build at the floor yet) it stays as the boot said ("too old to
+      // open"): the next open asks again.
+      else if (r.status === "found") void updateApp(app.id, { problem: `This version of ${app.name} is too old to open. Update it.` }).catch(() => {});
+      else if (r.status === "none" && !floor) void updateApp(app.id, { problem: `${app.name} can no longer open.` }).catch(() => {});
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [app.id]);
+  if (state === "none") return <NoLongerOpens app={app} detail={detail} />;
+  const update = async () => {
+    setState("updating");
+    setFailed(undefined);
+    // Asked again when the first look didn't get through.
+    const source = found.current?.status === "found" ? found.current : await look().catch((): FloorUpdate => ({ status: "unknown" }));
+    if (source.status === "updated") return onUpdated();
+    if (source.status === "none") return none();
+    const r = source.status === "found" ? await source.install().catch((e: unknown): { status: "failed"; error: string } => ({ status: "failed", error: errorMessage(e) })) : undefined;
+    if (r?.status === "updated") return onUpdated();
+    found.current = undefined;
+    // That source had nothing newer after all (a host's build is named by URL only): ask the rest again.
+    if (r?.status === "none") {
+      const again = await look().catch((): FloorUpdate => ({ status: "unknown" }));
+      if (again.status === "none") return none();
+    }
+    setFailed(r?.status === "failed" ? r.error : `${app.name} didn't update. Try again in a moment.`);
+    setState("update");
+  };
+  return (
+    <div className="app-message" role="status" data-too-old>
+      <h2>This version of {app.name} is too old to open</h2>
+      <p>Update it to keep using it.</p>
+      {failed && <p role="alert">{failed}</p>}
+      <button disabled={state !== "update"} aria-busy={state !== "update"} onClick={() => void update()}>
+        {state === "checking" ? "Checking for updates…" : state === "updating" ? `Updating ${app.name}…` : "Update"}
+      </button>
+      <ForkButton app={app} />
+    </div>
+  );
+}
+
+/** The floor `did`'s document sets, read from its publisher as the sandbox reads it (allowedKeys). */
+async function didFloor(did: string): Promise<number | undefined> {
+  const id = parseDid(did);
+  return id && id.method !== "key" ? (await allowedKeys(id)).floor : undefined;
 }
 
 /** What a failed remove says: its error's words, or a sentence when it threw something else. */
 const shownError = (e: unknown) => (e instanceof Error && e.message ? e.message : "Couldn't remove it. Try again.");
 
 /**
- * Puts the app's page `path` in the URL in place of what's there (no history entry: the app's own move made one), while
- * the URL names file `id`. Read from the address bar itself, not a render: a page that reports as the person leaves
- * (its first load, as they go Home) must not take the URL back.
+ * Puts the app's page `path` in the URL while the URL names file `id`: a step of its own for the app's pushState
+ * (`step.push`, once the shell owns the page's history), else in place of what's there. The step records the page and
+ * its history state (app-url.ts pageStep), so Back and Forward take the app there, or open it there once its frame is
+ * gone. Read from the address bar itself, not a render: a page that reports as the person leaves (its first load, as
+ * they go Home) must not take the URL back.
  */
-function showInUrl(id: string, path: string | undefined, navigate: ReturnType<typeof useNavigate>) {
+function showInUrl(id: string, path: string | undefined, navigate: ReturnType<typeof useNavigate>, step: { push: boolean; state: unknown }) {
   const { pathname, search, hash } = window.location;
   if (activeAppId(pathname) !== id) return;
   const url = appUrl(id, path ?? "/", new URLSearchParams(search).get("side") ?? undefined);
-  if (url !== pathname + search + hash) void navigate(url, { replace: true });
+  const kept = window.history.state as { usr?: Record<string, unknown> } | null;
+  // A frame that opens again on a step's page (a hibernated tab woken) has no state of its own yet: the step keeps its.
+  const recorded = pageStep(kept?.usr, id);
+  const state = step.state ?? (recorded && recorded.path === path ? recorded.state : null);
+  const appPage = path === undefined ? undefined : { id, path, state };
+  if (step.push && appPage) return void navigate(url, { state: { appPage } });
+  const usr = { ...kept?.usr, appPage };
+  if (url !== pathname + search + hash) return void navigate(url, { replace: true, state: usr });
+  // Only the page is new (the app's root, or its own state): no render, React Router reads it on Back and Forward.
+  if (appPage) window.history.replaceState({ ...kept, usr }, "");
 }
 
 /**

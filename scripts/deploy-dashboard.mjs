@@ -13,12 +13,14 @@
 // goes out with a plain deploy, which carries the live site's CLI release over (the build has none: only the deploy
 // packs one), so the install line and installed CLIs keep finding it.
 // Each version's message is APPOS_DEPLOY_SHA when set, and its tag APPOS_DEPLOY_TIME.
-// An upload carries the last day's builds' hashed files over (keepAssets): a version serves only its own static assets, and a page
+// An upload carries the last day's builds' hashed files over (keepAssets), the shell's and each page's: a version serves only its own static assets, and a page
 // loaded before a deploy still asks for its lazy chunks by their old names.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { promote, uploadedVersion } from "./promote.mjs";
+import { newestBuild } from "./app-store.mjs";
+import { buildFloorFromDidDocument } from "../workers/dashboard/src/lib/swbn/identity.ts";
 
 const [mode = "deploy", dirArg, cliFlag, cliDir] = process.argv.slice(2);
 if (!["deploy", "upload", "promote"].includes(mode) || (mode !== "deploy" && !dirArg) || (cliFlag && (mode !== "upload" || cliFlag !== "--cli" || !cliDir))) {
@@ -45,6 +47,7 @@ if (mode === "promote") {
   if (token) await promote("workers/dashboard/wrangler.jsonc", uploadedVersion(versionFile), { token });
   else wrangler(["versions", "deploy", `${uploadedVersion(versionFile)}@100`, "-y", ...message]);
 } else {
+  await checkDidFloors();
   if (cliDir) for (const f of ["appos-cli.tgz", "appos-cli.json"]) copyFileSync(join(cliDir, f), join("workers/dashboard/dist", f));
   else {
     run("pnpm", ["dashboard:build"]);
@@ -67,15 +70,21 @@ if (mode === "promote") {
 }
 
 /**
- * Keeps each build's hashed files (dist/assets) for a day and a bit after the last upload that had them, in `kept` (the
- * deploy runner keeps the folder beside its versions, scripts/deploy.mjs's <dir>), and puts the kept ones this build
- * lacks into its dist/assets: the newest first, at most MAX_CARRIED, under Workers' per-version file limit. Their names
- * are content hashes, so none clashes with a new file, and an upload sends only files Cloudflare doesn't have yet.
+ * Keeps each build's hashed files for a day and a bit after the last upload that had them, in `kept` (the deploy runner
+ * keeps the folder beside its versions, scripts/deploy.mjs's <dir>), and puts the kept ones this build lacks back into
+ * the build: the newest first, at most MAX_CARRIED, under Workers' per-version file limit. Their names are content
+ * hashes, so none clashes with a new file, and an upload sends only files Cloudflare doesn't have yet.
+ * For the shell (dist/assets, kept in `kept` itself) and for each page with a build of its own: the landing page
+ * (dist/about/assets, in kept/about) and the explore page (dist/explore/assets, in kept/explore).
  */
 function keepAssets(kept) {
+  keepHashed("workers/dashboard/dist/assets", kept);
+  for (const page of ["about", "explore"]) keepHashed(`workers/dashboard/dist/${page}/assets`, join(kept, page));
+}
+
+function keepHashed(assets, kept) {
   const KEEP_MS = 26 * 60 * 60_000;
   const MAX_CARRIED = 5000;
-  const assets = "workers/dashboard/dist/assets";
   if (!existsSync(assets)) return;
   mkdirSync(kept, { recursive: true });
   const now = new Date();
@@ -99,5 +108,23 @@ function keepAssets(kept) {
     copyFileSync(from, join(kept, name));
     utimesSync(join(kept, name), now, now);
   }
-  console.log(`deploy-dashboard: ${carried} older hashed file(s) carried into this version (kept 26 h after their last build).`);
+  console.log(`deploy-dashboard: ${carried} older hashed file(s) carried into ${assets} (kept 26 h after their last build).`);
+}
+
+/**
+ * The DID documents this site serves (workers/dashboard/public/apps/<app>/did.json) go out only with a build floor (an
+ * AppOSUpdates entry's minimumBuild, identity.ts buildFloorFromDidDocument) the App Store has a build at or above:
+ * a higher one would stop the app on every device, with no build left to update to.
+ */
+async function checkDidFloors() {
+  const apps = "workers/dashboard/public/apps";
+  for (const app of readdirSync(apps)) {
+    const file = join(apps, app, "did.json");
+    if (!existsSync(file)) continue;
+    const doc = JSON.parse(readFileSync(file, "utf8"));
+    const floor = buildFloorFromDidDocument(doc, doc.id);
+    if (floor === undefined) continue;
+    const newest = (await newestBuild(doc.id))?.build ?? 0;
+    if (floor > newest) throw new Error(`deploy-dashboard: ${file} sets minimumBuild ${floor}, above ${app}'s newest published build (${newest}). Publish build ${floor} first.`);
+  }
 }

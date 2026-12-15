@@ -27,16 +27,15 @@ export function rolesOf(exports: any, user: string): Promise<RolesState> {
 
 /**
  * Settings' PUT /roles { role, app } (app null: the built-in one): `app` must be a DID whose newest build in the cloud
- * declares the role (appos.roles), and one this person may give a role (mayHoldRole: one listed for the role, or
- * any in developer mode). Answers the roles after, or a refusal.
+ * declares the role (appos.roles), and one appOS lists for the role (mayHoldRole). Answers the roles after, or a
+ * refusal.
  */
 export async function pickHolder(exports: any, user: string, role: unknown, app: unknown): Promise<RolesState | Response> {
   if (!isRole(role)) return fail("bad-role", "Name a role appOS knows, like ai-gateway.", 400);
   const workspace = exports.Workspace.getByName(user);
   if (app === null) return workspace.setRole(role, null);
   if (typeof app !== "string" || !parseDid(app)) return fail("bad-did", "Name the app by its DID, or null for appOS's own.", 400);
-  const state: RolesState = await workspace.roles();
-  if (!mayHoldRole(role, app, state.devMode)) return fail("not-allowed", "Only apps appOS lists for this role can hold it. Turn on developer mode to pick any app.", 403);
+  if (!mayHoldRole(role, app)) return fail("not-allowed", "Only apps appOS lists for this role can hold it.", 403);
   const latest: Deployed | null = await exports.AppStore.getByName(app).latest();
   if (!latest) return fail("not-uploaded", "Open this app in appOS once, signed in, so the cloud has it.", 409);
   if (!latest.roles?.includes(role)) return fail("not-declared", "This app doesn't say it can fill that role (appos.roles).", 403);
@@ -47,13 +46,12 @@ const NO_FILE = (message: string) =>
   Response.json({ error: { message, type: "invalid_request_error", code: "no-gateway" } }, { status: 403, headers: { "cache-control": "no-store" } });
 
 /**
- * Sends one call the host makes for `serving` (an OS role and the app it serves, or a service app's caller:
- * services.ts) to `user`'s home file of `holder`: POST `path` with `headers` and `body`. The holder's answer comes back
+ * Sends one call the host makes for `serving` (an OS role and the app it serves) to `user`'s home file of `holder`: POST `path` with `headers` and `body`. The holder's answer comes back
  * as it is, but for the platform's headers. With no home file: undefined.
  */
 export async function toHome(
   exports: any,
-  opts: { user: string; holder: string; serving: Call["serving"] & {}; path: string; headers: Headers; body: Uint8Array; signal?: AbortSignal },
+  opts: { user: string; holder: string; serving: Call["serving"] & {}; path: string; headers: Headers; body: Uint8Array<ArrayBuffer>; signal?: AbortSignal },
 ): Promise<Response | undefined> {
   const { user, holder } = opts;
   const home: { className: string; name: string } | null = await exports.AppStore.getByName(holder).homeOf(user);
@@ -80,7 +78,7 @@ export async function toHome(
  */
 export async function toHolder(
   exports: any,
-  opts: { user: string; role: RoleName; holder: string; caller: string; path: string; headers: Headers; body: Uint8Array; signal?: AbortSignal },
+  opts: { user: string; role: RoleName; holder: string; caller: string; path: string; headers: Headers; body: Uint8Array<ArrayBuffer>; signal?: AbortSignal },
 ): Promise<Response> {
   const { role, caller, ...rest } = opts;
   return (
@@ -104,7 +102,7 @@ export async function aiByRole(
   exports: any,
   user: string,
   caller: string,
-  call: { modelId: string | null; streaming: boolean; body: Uint8Array | Request; signal?: AbortSignal },
+  call: { modelId: string | null; streaming: boolean; body: Uint8Array<ArrayBuffer> | Request; signal?: AbortSignal },
   grant: () => Promise<GatewayRefusal | undefined>,
 ): Promise<Response | undefined> {
   const holder = (await rolesOf(exports, user)).holders["ai-gateway"];

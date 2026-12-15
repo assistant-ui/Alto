@@ -2,19 +2,18 @@ import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore, type
 import { useReorder } from "./components/useReorder";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { AppIcon } from "./components/AppIcon";
+import { Icon } from "./components/Icon";
 import { ErrorBoundary, errorText } from "./components/ErrorBoundary";
 import { DropToInstall } from "./components/DropToInstall";
 import { InstallLink } from "./components/InstallLink";
 import { PwaPrompts } from "./components/PwaPrompts";
+import { AllowSheet, DbatBroker, useAllowWanted } from "./lib/dbat";
 import { closeTab, getTabs, lastUsedTab, openTab, reorderTabs, useIsAwake, useTabInfo, useTabs } from "./lib/tabs";
 import { closeSide, isWide, openFromApp, pruneSide, setMain, sideId, useWindows } from "./lib/windows";
 import { HomeTab } from "./components/HomeTab";
-import { OPEN_LIVE_FILE, OPEN_SETTINGS, OPEN_SHARE } from "./lib/sandbox";
-import { currentLimitNotice, currentPrompt, currentSetupNotice, onPrompts } from "./lib/permissions";
-import { currentOwnerPrompt, onOwnerPrompts } from "./lib/owner-prompts";
-import { currentInstallPrompt, onInstallPrompts } from "./lib/app-install";
-import { currentUrlInstallPrompt, onUrlInstallPrompts } from "./lib/install-question";
-import { currentConnectionPrompt, onConnectionPrompts } from "./lib/connections-account";
+import { HeaderMenus } from "./components/HeaderMenus";
+import { OPEN_LIVE_FILE, OPEN_SETTINGS, OPEN_SHARE, type SettingsPane } from "./lib/sandbox";
+import { anyPrompt, onAnyPrompt } from "./lib/prompt-kinds";
 import { currentPick, onPicks } from "./lib/picker";
 import { AppHost, activeAppId, markOpened } from "./pages/AppView";
 import { withParam } from "./lib/app-url";
@@ -25,21 +24,19 @@ const ShareSheet = lazy(() => import("./components/ShareSheet").then((m) => ({ d
 const PermissionPrompts = lazy(() => import("./components/PermissionPrompts").then((m) => ({ default: m.PermissionPrompts })));
 const VoiceNotice = lazy(() => import("./components/VoiceNotice").then((m) => ({ default: m.VoiceNotice })));
 const AgentBridge = lazy(() => import("./components/AgentBridge").then((m) => ({ default: m.AgentBridge })));
+const QuickOpen = lazy(() => import("./components/QuickOpen").then((m) => ({ default: m.QuickOpen })));
+const SettingsDialog = lazy(() => import("./components/Settings").then((m) => ({ default: m.SettingsDialog })));
 
-const hasActivePrompt = () =>
-  Boolean(
-    currentPrompt() ||
-      currentSetupNotice() ||
-      currentLimitNotice() ||
-      currentOwnerPrompt() ||
-      currentInstallPrompt() ||
-      currentUrlInstallPrompt() ||
-      currentConnectionPrompt(),
-  );
-
-function subscribePrompts(fn: () => void) {
-  const offs = [onPrompts(fn), onOwnerPrompts(fn), onInstallPrompts(fn), onUrlInstallPrompts(fn), onConnectionPrompts(fn)];
-  return () => offs.forEach((off) => off());
+/**
+ * The pane an address opens Settings at, over Home. Settings has no page, but sign-ins still come back to these: a
+ * provider's to /settings/<provider>, a host's and the cloud's to /accounts.
+ */
+function paneAt(pathname: string): SettingsPane | undefined {
+  const path = pathname.replace(/\/+$/, "");
+  if (path === "/accounts") return "accounts";
+  if (path === "/settings") return "ai";
+  if (path.startsWith("/settings/")) return "connections";
+  return undefined;
 }
 
 export function Layout() {
@@ -95,8 +92,8 @@ export function Layout() {
       openWhenReady(id, () => navigate(`/apps/${id}`));
     };
     window.addEventListener(OPEN_LIVE_FILE, open);
-    // The shell's "Set up AI" prompt, or an app's appos.openSettings().
-    const settings = () => navigate("/settings");
+    // The shell's own ways in (its menu, the "Set up AI" prompt), or an app's appos.openSettings().
+    const settings = (e: Event) => setSettings((e as CustomEvent<SettingsPane | null>).detail ?? "ai");
     window.addEventListener(OPEN_SETTINGS, settings);
     // Home's or the Files app's "Share…" (with the file's title), or an app's appos.share(id).
     const share = (e: Event) => setShare((e as CustomEvent<{ appId: string; liveWorker: string; title?: string }>).detail);
@@ -107,9 +104,46 @@ export function Layout() {
       window.removeEventListener(OPEN_SHARE, share);
     };
   }, [navigate]);
+  // A tap on a pushed notice while appOS is open (src/sw.js): what it opens, opens here.
+  useEffect(() => {
+    const sw = navigator.serviceWorker;
+    if (!sw) return;
+    const open = (e: MessageEvent<{ type?: unknown; path?: unknown }>) => {
+      if (e.data?.type === "appos:open" && typeof e.data.path === "string" && /^\/(?![/\\])/.test(e.data.path)) navigate(e.data.path);
+    };
+    sw.addEventListener("message", open);
+    return () => sw.removeEventListener("message", open);
+  }, [navigate]);
   const [share, setShare] = useState<{ appId: string; liveWorker: string; title?: string } | null>(null);
+  // ⌘K or Ctrl+K: quick open, and again to close it; not over another sheet. Only keys the shell's own page gets: one
+  // pressed in an app's frame is the app's, and never reaches here.
+  const [finding, setFinding] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.key !== "k" && e.key !== "K") || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.defaultPrevented) return;
+      e.preventDefault();
+      // Closed as Escape closes it, so focus goes back to where it was.
+      const shown = document.querySelector<HTMLDialogElement>("dialog.quick-open");
+      if (shown) shown.close();
+      else if (!document.querySelector("dialog:modal")) setFinding(true);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+  const [settings, setSettings] = useState<SettingsPane | null>(null);
+  useEffect(() => {
+    const pane = paneAt(location.pathname);
+    if (pane) setSettings(pane);
+  }, [location.pathname]);
+  // Closed at one of its addresses: Home is what shows, so that is where the tab is.
+  const closeSettings = () => {
+    setSettings(null);
+    if (paneAt(window.location.pathname)) navigate("/", { replace: true });
+  };
+  // A host's Allow sheet (back from Add account's connect) needs its tap: Settings steps aside, and comes back after.
+  const allowWanted = useAllowWanted();
   const picking = Boolean(useSyncExternalStore(onPicks, currentPick, currentPick));
-  const prompting = useSyncExternalStore(subscribePrompts, hasActivePrompt, hasActivePrompt);
+  const prompting = useSyncExternalStore(onAnyPrompt, anyPrompt, anyPrompt);
   const [voiceShown, setVoiceShown] = useState(false);
   const [bridgeReady, setBridgeReady] = useState(false);
   useEffect(() => {
@@ -123,6 +157,7 @@ export function Layout() {
       <header className="header">
         <HomeTab />
         <AppTabs />
+        <HeaderMenus />
       </header>
       <main className={`main${inApp ? " in-app" : ""}`}>
         {/* A page that fails (a lazy page whose download failed) stops alone: the open apps beside it stay. Going elsewhere clears it. */}
@@ -145,6 +180,8 @@ export function Layout() {
       <DropToInstall />
       <InstallLink />
       <PwaPrompts />
+      <DbatBroker />
+      <AllowSheet />
       {prompting && (
         <Suspense fallback={null}>
           <PermissionPrompts />
@@ -165,9 +202,19 @@ export function Layout() {
           <AgentBridge />
         </Suspense>
       )}
+      {settings && !allowWanted && (
+        <Suspense fallback={null}>
+          <SettingsDialog pane={settings} onPane={setSettings} onClose={closeSettings} />
+        </Suspense>
+      )}
       {share && (
         <Suspense fallback={null}>
           <ShareSheet key={share.liveWorker} appId={share.appId} liveWorker={share.liveWorker} title={share.title} onClose={() => setShare(null)} />
+        </Suspense>
+      )}
+      {finding && (
+        <Suspense fallback={null}>
+          <QuickOpen onClose={() => setFinding(false)} />
         </Suspense>
       )}
     </div>
@@ -291,9 +338,7 @@ function AppTab({ id, active, reorder }: { id: string; active: boolean; reorder:
         onPointerDown={(e) => e.stopPropagation()}
         onClick={close}
       >
-        <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden>
-          <path d="M2.5 2.5l5 5M7.5 2.5l-5 5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-        </svg>
+        <Icon name="cancel-01" size={14} />
       </button>
     </li>
   );

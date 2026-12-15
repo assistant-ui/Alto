@@ -1,6 +1,6 @@
 import { StrictMode, Suspense, lazy } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router";
 import { Layout } from "./Layout";
 import { AppRoute } from "./pages/AppView";
 import { Dashboard } from "./pages/Dashboard";
@@ -8,6 +8,7 @@ import { startUpdateChecks } from "./lib/updates";
 import { fillMissingIcons } from "./lib/hosted";
 import { startPwa } from "./lib/pwa";
 import { pinViewport } from "./lib/viewport";
+import { watchInputMode } from "./lib/input-mode";
 import { startHosts } from "./lib/live-workers/saved-hosts";
 import { warmSandbox } from "./lib/sandbox";
 import { db } from "./lib/db";
@@ -15,16 +16,30 @@ import { listApps } from "./lib/apps";
 import { listLiveFiles } from "./lib/live-files";
 import { loadAccount, restoreReturnHash } from "./lib/cloud";
 import { syncAi } from "./lib/ai-account";
-import { watchShellErrors } from "./lib/error-filing";
+import { fileShellError, watchShellErrors } from "./lib/error-filing";
+import { ensureShellStyles } from "./lib/shell-styles";
 import { ErrorBoundary, errorText } from "./components/ErrorBoundary";
+import { dbcrReturn } from "./lib/dbcr";
 import "./styles.css";
+
+/** DBCR's way back (src/lib/dbcr.ts): the window the sign-in's state names, reopened once (StrictMode renders twice). */
+const dbcrTargets = new Map<string, string>();
+function DbcrCallback() {
+  const search = window.location.search;
+  if (!dbcrTargets.has(search)) dbcrTargets.set(search, dbcrReturn(search));
+  return <Navigate to={dbcrTargets.get(search)!} replace />;
+}
+
+/** Home, with the query and #fragment of a link from when Home was at /home (/home?install=…, ?side=…, ?tab=…). */
+function ToHome() {
+  const { search, hash } = useLocation();
+  return <Navigate to={{ pathname: "/", search, hash }} replace />;
+}
 
 const PathOpen = lazy(() => import("./pages/PathOpen").then((m) => ({ default: m.PathOpen })));
 const FileOpen = lazy(() => import("./pages/FileOpen").then((m) => ({ default: m.FileOpen })));
 const Dev = lazy(() => import("./pages/Dev").then((m) => ({ default: m.Dev })));
-const Settings = lazy(() => import("./pages/Settings").then((m) => ({ default: m.Settings })));
-const ConnectionSignIn = lazy(() => import("./pages/Settings").then((m) => ({ default: m.ConnectionSignIn })));
-const Accounts = lazy(() => import("./pages/Accounts").then((m) => ({ default: m.Accounts })));
+const ConnectionSignIn = lazy(() => import("./pages/ConnectionSignIn").then((m) => ({ default: m.ConnectionSignIn })));
 const ShareOpen = lazy(() => import("./pages/ShareOpen").then((m) => ({ default: m.ShareOpen })));
 const Authorize = lazy(() => import("./pages/Authorize").then((m) => ({ default: m.Authorize })));
 
@@ -50,7 +65,9 @@ function start() {
   // Back from a sign-in, the #fragment the redirect dropped (a link's key, #k=…) comes back before any page reads it.
   restoreReturnHash();
   watchShellErrors();
+  ensureShellStyles(fileShellError);
   pinViewport();
+  watchInputMode();
   startPwa();
   warmSandbox();
   void db().catch(() => {});
@@ -78,19 +95,26 @@ function start() {
               <Route path="oauth/device" element={<Authorize device />} />
               {/* Where a custom connection's server sends its sign-in window back (src/lib/connections-account.ts): no shell around it. */}
               <Route path="settings/connections" element={<ConnectionSignIn />} />
+              {/* Where a host's DBCR sends the tab back after an app's sign-in (src/lib/dbcr.ts). */}
+              <Route path="dbcr/callback" element={<DbcrCallback />} />
               <Route element={<Layout />}>
+                {/* Home. /home is the landing page (worker.ts shellFile); the shell at /home (offline, or vite dev) goes to Home. */}
                 <Route index element={<Dashboard />} />
+                <Route path="home" element={<ToHome />} />
                 {/* An open file, then the page its app is on (src/lib/app-url.ts). */}
                 <Route path="apps/:id/*" element={<AppRoute />} />
+                {/* The App Store's page until Dec 14, 2026: the store is Home's Store tab now. This can go Jan 14, 2027. */}
+                <Route path="apps/store" element={<Navigate to="/?tab=store" replace />} />
                 <Route path="a/:did/:id" element={<ShareOpen />} />
                 <Route path="a/:did" element={<ShareOpen />} />
                 <Route path="f/:id" element={<FileOpen />} />
                 <Route path="dev" element={<Dev />} />
                 <Route path="dev/:id" element={<Dev />} />
-                <Route path="settings" element={<Settings />} />
-                <Route path="settings/github" element={<Settings />} />
-                <Route path="settings/atproto" element={<Settings />} />
-                <Route path="accounts" element={<Accounts />} />
+                {/* Settings' addresses: Home, with the dialog open over it (Layout's paneAt). Sign-ins come back to them. */}
+                <Route path="settings" element={<Dashboard />} />
+                <Route path="settings/github" element={<Dashboard />} />
+                <Route path="settings/atproto" element={<Dashboard />} />
+                <Route path="accounts" element={<Dashboard />} />
                 {/* A file's address: /<owner's handle>/<folders>/<name> (src/pages/PathOpen.tsx). Handles never name a route above. */}
                 <Route path=":handle/*" element={<PathOpen />} />
                 {/* Only a path that :handle/* doesn't take (one starting //) lands here; PathOpen sends any other non-address home. */}
@@ -114,5 +138,7 @@ function start() {
     void loadAccount().then((a) => {
       if (a.status === "signed-in") void syncAi();
     });
+    // This device's notifications: only for who is signed in here, and closed once their notice is gone.
+    void import("./lib/push").then((m) => m.startPush()).catch(() => {});
   });
 }

@@ -158,3 +158,14 @@ export function ranAfter(ran: RanBuilds | undefined, release: Release, hash: str
   const { last: _last, ...rest } = (ran ?? {}) as RanBuilds & { last?: unknown };
   return { ...rest, floor, top, hashes };
 }
+
+/**
+ * `ran` with its floor raised to `floor`, the DID document's (identity.ts buildFloorFromDidDocument), when that is
+ * higher: one record for a copy that has none yet. Entries below the new floor go, as in ranAfter.
+ */
+export function withFloor(ran: RanBuilds | undefined, floor: number | undefined): RanBuilds | undefined {
+  if (parseBuild(floor) === undefined || floor! <= (ran?.floor ?? 0)) return ran;
+  const { hashes: kept, ...rest } = ran ?? {};
+  const hashes = Object.fromEntries(Object.entries(kept ?? {}).filter(([b]) => Number(b) >= floor!));
+  return { ...rest, floor, ...(Object.keys(hashes).length ? { hashes } : {}) };
+}

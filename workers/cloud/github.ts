@@ -1,4 +1,4 @@
-// GitHub, the first provider of appOS's connections (workers/cloud/connections.ts, appos-examples/gallery/docs/01-spec/09-github.md): what an app may ask
+// GitHub, the first provider of appOS's connections (workers/cloud/connections.ts, apps/examples/gallery/docs/01-spec/09-github.md): what an app may ask
 // GitHub for, and how. The user connects GitHub once (Settings → GitHub, an OAuth sign-in to appOS's GitHub App);
 // their token stays in their account (workers/cloud/connections-account.ts), and appOS makes each call for the app. Apps send
 // a request without credentials and get GitHub's answer back: status, a few headers, the body. No route returns the

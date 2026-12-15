@@ -1,31 +1,32 @@
 // Mail's LiveWorker (appos.actors.Mail): the person's home file, and the page's only door to their mail. Read-only:
 // nothing here sends, drafts, labels, archives, deletes or marks mail read.
 //
-// Where the mail comes from (types.ts MailSource): the person's Gmail, signed in from this file (google.ts), its tokens
-// sealed here (vault.ts). The same code on every host: the Google OAuth client is the publisher's when its server
-// secrets give one (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI), else the person's own, which the page
-// asks for. Until a sign-in, none: the page asks for it.
+// Where the mail comes from (types.ts MailSource): the person's Gmail (google.ts), signed in from this file with the
+// host's sign-in (env.appos.oauth(gmail), apps/shared/google/clients.ts): the page signs in with liveWorker.oauth(gmail),
+// the runtime keeps the tokens sealed in this file, and this code only asks for a token. The Google OAuth client is the
+// publisher's (its secrets GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET) or the one the file's owner gave the host. Until a
+// sign-in, none: the page asks for it.
 //
 // The page's calls (RPC), the file's owner only and never an agent's CLI (caller().via): mail is shown to the person
-// in this app and goes nowhere else. status(), folders(), list(query, { limit }), message(id), and for Google
-// googleClient(id, secret), googleStart(), googleFinish(address or { code, state }), googleClaimSecret(), googleDisconnect().
+// in this app and goes nowhere else. status(), folders(), list(query, { limit }), message(id), forgetKept() (after a
+// sign-out).
 //
-// Offline first: every list and message read is kept here (sealed when the publisher gives a vault key), so the page still has
+// Offline first: every list and message read is kept here (sealed: shared/google/vault.ts), so the page still has
 // what was read when the source can't answer (the account signed out, Google down, offline); the page keeps
 // its own copy for when this file can't be reached. Errors carry a code and a message with no mail in them; nothing
 // logs mail.
 import { DurableObject } from "cloudflare:workers";
-import { GoogleAccount, GoogleSource, publisherClient, type GoogleStatus } from "./google";
+import { GoogleAccount, type OAuthHost } from "../../../shared/google/account";
+import { retireRelaySignIn } from "../../../shared/google/legacy";
+import { Vault } from "../../../shared/google/vault";
+import { GMAIL, GoogleSource } from "./google";
 import { MailError, type MailFolder, type MailList, type MailMessage, type MailSource } from "./types";
-import { Vault } from "./vault";
 
 export type { MailFolder, MailList, MailMessage, MailSummary } from "./types";
-export type { GoogleStatus } from "./google";
 
 export interface Status {
   /** Where this file reads mail from now. */
   source: "google" | "none";
-  google?: GoogleStatus;
   accounts?: { account: string; kind: string; label?: string }[];
 }
 
@@ -33,7 +34,7 @@ export interface Status {
 export type Kept<T> = T & { at: number; stale?: string };
 
 type Caller = { role?: string; via?: string; web?: boolean; signed?: boolean };
-type Appos = { caller(): Caller | undefined; instance?: { className?: string; name?: string; owner?: string } };
+type Appos = OAuthHost & { caller(): Caller | undefined; instance?: { className?: string; name?: string; owner?: string }; sealKey?(): Promise<string | undefined> };
 
 const MAX_LIMIT = 50;
 const KEEP_LISTS = 40;
@@ -43,11 +44,9 @@ const MAX_KEPT_CHARS = 2_000_000;
 export class Mail extends DurableObject {
   #sql = (() => {
     const sql = this.ctx.storage.sql;
-    sql.exec(`CREATE TABLE IF NOT EXISTS sealed (name TEXT PRIMARY KEY, value TEXT NOT NULL)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS kept (key TEXT PRIMARY KEY, kind TEXT NOT NULL, at INTEGER NOT NULL, body TEXT NOT NULL)`);
     return sql;
   })();
-  #vault: Promise<Vault | undefined> | undefined;
 
   get #appos(): Appos | undefined {
     return (this.env as { appos?: Appos }).appos;
@@ -59,25 +58,19 @@ export class Mail extends DurableObject {
     if (c?.role !== "owner" || c.via || c.web || c.signed) throw new MailError("forbidden", "Only this file's owner reads its mail, in the Mail app.");
   }
 
-  #openVault() {
+  #openVault = Vault.kept(() => {
     // Bound to this file: its instance (class, key, owner) as the platform names it.
     const i = this.#appos?.instance;
     const file = i?.name ? `${i.className ?? "Mail"}:${i.name}:${i.owner ?? ""}` : String(this.ctx.id ?? "");
-    this.#vault ??= Vault.open((this.env as Record<string, unknown>).MAIL_VAULT_KEY, file);
-    return this.#vault;
-  }
+    return Vault.forApp((this.env as Record<string, unknown>).MAIL_VAULT_KEY, this.#appos, file, "appos-mail-vault-v1");
+  });
 
-  async #google() {
-    const store = {
-      get: (name: string) => this.#sql.exec(`SELECT value FROM sealed WHERE name = ?`, name).toArray()[0]?.value as string | undefined,
-      set: (name: string, value: string) => void this.#sql.exec(`INSERT INTO sealed (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value`, name, value),
-      delete: (name: string) => void this.#sql.exec(`DELETE FROM sealed WHERE name = ?`, name),
-    };
-    return new GoogleAccount(store, await this.#openVault(), publisherClient(this.env as Record<string, unknown>));
+  #google() {
+    return new GoogleAccount(GMAIL, this.#appos);
   }
 
   async #source(): Promise<MailSource | undefined> {
-    const google = await this.#google();
+    const google = this.#google();
     if (await google.connected()) return new GoogleSource(google);
     return undefined;
   }
@@ -130,17 +123,20 @@ export class Mail extends DurableObject {
 
   // ---- The page (RPC)
 
+  /** The sign-in Mail kept itself before the host's: revoked and deleted once (shared/google/legacy.ts). */
+  #retired = false;
+
   async status(): Promise<Status> {
     this.#person();
+    if (!this.#retired) this.#retired = await retireRelaySignIn(this.ctx.storage.sql, await this.#openVault()).catch(() => false);
     const source = await this.#source();
-    const google = await (await this.#google()).status();
     let accounts: Status["accounts"];
     try {
       accounts = source ? await source.accounts() : undefined;
     } catch {
       accounts = undefined;
     }
-    return { source: source?.kind ?? "none", google, ...(accounts && { accounts }) };
+    return { source: source?.kind ?? "none", ...(accounts && { accounts }) };
   }
 
   async folders(): Promise<MailFolder[]> {
@@ -165,36 +161,10 @@ export class Mail extends DurableObject {
     return this.#read("message", `message:${source.kind}:${id}`, async () => ({ message: await source.message(id) }), { keptFirst: opts?.refresh !== true });
   }
 
-  async googleClient(id: unknown, secret: unknown): Promise<GoogleStatus> {
+  /** Drops every list and message kept from Gmail: the page calls it when the person signs out. */
+  async forgetKept(): Promise<void> {
     this.#person();
-    const google = await this.#google();
-    await google.setClient(id, secret);
-    return google.status();
-  }
-
-  async googleStart(): Promise<{ url: string; redirectUri: string }> {
-    this.#person();
-    return (await this.#google()).start();
-  }
-
-  async googleFinish(input: unknown): Promise<{ account: string }> {
-    this.#person();
-    return (await this.#google()).finish(input);
-  }
-
-  /** The sign-in's PKCE secret, which the page shows the publisher's claim frame (a sign-in by redirect). */
-  async googleClaimSecret(): Promise<{ verifier: string }> {
-    this.#person();
-    return (await this.#google()).claimSecret();
-  }
-
-  /** Signs Gmail out (revoked at Google), forgets the person's client, and drops every list and message kept from it. */
-  async googleDisconnect(): Promise<GoogleStatus> {
-    this.#person();
-    const google = await this.#google();
-    await google.disconnect();
     this.#sql.exec(`DELETE FROM kept WHERE key LIKE '%:google:%' OR key LIKE 'list:google:%' OR key LIKE 'message:google:%' OR key = 'folders:google'`);
-    return google.status();
   }
 
   fetch(): Response {

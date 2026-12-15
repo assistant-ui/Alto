@@ -203,7 +203,7 @@ export function restoreReturnHash() {
  * token (RFC 7009) and clears its cookies, then sends the browser to accounts'
  * end-session with the token's logout proof, which ends the accounts session
  * (and every app's refresh token under it) and comes back to
- * /api/auth/logout-complete, then Home. A fetch can't follow that redirect:
+ * /api/auth/logout-complete, then the landing page. A fetch can't follow that redirect:
  * accounts' session cookie only goes along on a top-level navigation, so the
  * accounts session stayed and the next sign-in went straight through.
  * POST, because link prefetching runs a GET; same-origin, which aui-auth checks.
@@ -225,8 +225,13 @@ export function signOut() {
   form.action = "/api/auth/logout";
   form.hidden = true;
   document.body.append(form);
-  form.submit();
+  // This device's notifications end with the sign-in (src/lib/push.ts), while the account can still drop them: at most
+  // SIGN_OUT_PUSH_MS, then the logout goes on regardless. One that didn't end in time ends as the next page starts
+  // signed out (startPush), and the account drops it when its next push answers 410.
+  const pushEnded = import("./push").then((m) => m.endPushForSignOut()).catch(() => {});
+  void Promise.race([pushEnded, new Promise((r) => setTimeout(r, SIGN_OUT_PUSH_MS))]).then(() => form.submit());
 }
+const SIGN_OUT_PUSH_MS = 1_500;
 
 // --- Bundles
 
@@ -346,12 +351,15 @@ export async function cloudBundleInfo(did: string, hash: string): Promise<{ vers
  * about by someone who isn't a member: the answer has no hash (workers/dashboard/worker.ts storeOnlyLatest).
  */
 export async function latestCloudBundle(did: string): Promise<{ version: string; build?: number; hash: string } | undefined> {
-  try {
-    const latest = await cloudJson<{ version: string; build?: number; hash?: string }>(`/bundles/${encodeURIComponent(did)}/latest`);
-    return latest.hash ? { ...latest, hash: latest.hash } : undefined;
-  } catch {
-    return undefined;
-  }
+  return latestCloudBundleOrThrow(did).catch(() => undefined);
+}
+
+/** latestCloudBundle, but a cloud that couldn't answer throws: undefined only when it holds no build of `did` (404). */
+export async function latestCloudBundleOrThrow(did: string): Promise<{ version: string; build?: number; hash: string } | undefined> {
+  const res = await fetch(`/api/cloud/bundles/${encodeURIComponent(did)}/latest`, { credentials: "same-origin", cache: "no-store" });
+  if (res.status === 404) return undefined;
+  const latest = await cloudAnswer<{ version: string; build?: number; hash?: string }>(res);
+  return latest.hash ? { ...latest, hash: latest.hash } : undefined;
 }
 
 // --- App tokens
@@ -543,9 +551,19 @@ export async function endFileAgent(a: Pick<FileAgent, "app" | "lw" | "id">): Pro
   await cloudJson("/oauth/agents", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ app: a.app, lw: a.lw, id: a.id }) });
 }
 
-export async function notifications(): Promise<{ app: string; title: string; body?: string; at: number }[]> {
-  return (await cloudJson<{ notifications: { app: string; title: string; body?: string; at: number }[] }>("/notifications"))
-    .notifications;
+/** A notice from the cloud (workers/cloud/worker.ts Notice): `path`, a file's address, opens it when tapped. */
+export interface CloudNotice {
+  app: string;
+  title: string;
+  body?: string;
+  at: number;
+  /** One notice per key: a newer one takes its place, and a push's notification closes once its notice is gone (src/lib/push.ts). */
+  key?: string;
+  path?: string;
+}
+
+export async function notifications(): Promise<CloudNotice[]> {
+  return (await cloudJson<{ notifications: CloudNotice[] }>("/notifications")).notifications;
 }
 
 /** A file someone shared with this person that waits on their answer (workers/cloud/worker.ts Invite). */

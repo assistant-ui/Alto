@@ -1,0 +1,302 @@
+/* The look is appOS's (packages/appos-ui): nomOS's and the Board's tokens, type and components. */
+@import "appos-ui/styles.css";
+
+/* The dump: one quiet box that grows with what is in it. Its edge turns red while listening. */
+.dump-box {
+  @apply rounded-[22px] border bg-background transition-colors;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px -12px rgb(0 0 0 / 0.12);
+}
+.dump-box:focus-within {
+  border-color: color-mix(in oklab, var(--foreground) 28%, transparent);
+}
+.dump-box-live {
+  border-color: var(--destructive);
+}
+.dump-box textarea {
+  @apply block w-full resize-none bg-transparent px-5 pt-4 pb-1 outline-none placeholder:text-muted-foreground;
+  min-height: 84px;
+  max-height: 50vh;
+  field-sizing: content;
+  font-size: 17px;
+  line-height: 28px;
+}
+/* The Stop button swells a little with the voice (--level, 0 to 1). */
+.mic-live {
+  box-shadow: 0 0 0 calc(var(--level, 0) * 6px) color-mix(in oklab, var(--destructive) 22%, transparent);
+}
+
+/* The three shapes, as words beside Format: the chosen one is darker. */
+.shapes {
+  @apply flex items-center pr-1 max-sm:pr-0;
+}
+.shapes button {
+  @apply rounded-full px-2 py-1 text-[13px] whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground;
+}
+.shapes button[aria-checked="true"] {
+  @apply bg-muted font-medium text-foreground;
+}
+.result {
+  @apply pt-10;
+}
+.result .prose {
+  font-size: 16px;
+  line-height: 1.7;
+}
+
+/* Stickies: paper squares, each tipped a touch, yellow unless the person turns Colour by type on. Then the colour
+   says what the note is (the key under them names each): yellow an idea, green a want, red a concern, blue a
+   question, orange a to-do. Paper keeps its colours in the dark. */
+.stickies {
+  @apply grid gap-3;
+  grid-template-columns: repeat(auto-fill, minmax(min(190px, 45%), 1fr));
+}
+.stickies li,
+.sticky-key li::before {
+  background: oklch(var(--light, 0.93) var(--chroma, 0.1) var(--hue, 95));
+}
+.stickies li {
+  @apply flex aspect-square items-center rounded-[4px] p-4 font-medium;
+  color: oklch(0.28 0.04 var(--hue, 95));
+  font-size: 15px;
+  line-height: 21px;
+  overflow-wrap: anywhere;
+  box-shadow:
+    0 1px 1px rgb(0 0 0 / 0.06),
+    0 6px 14px -6px rgb(0 0 0 / 0.18);
+  rotate: -1deg;
+}
+.stickies li:nth-child(5n + 2) {
+  rotate: 1.2deg;
+}
+.stickies li:nth-child(5n + 3) {
+  rotate: -0.6deg;
+}
+.stickies li:nth-child(5n + 4) {
+  rotate: 0.8deg;
+}
+.stickies li:nth-child(5n + 5) {
+  rotate: -1.4deg;
+}
+[data-type="topic"] {
+  --hue: 300;
+}
+[data-type="idea"] {
+  --hue: 102;
+  --chroma: 0.12;
+}
+[data-type="want"] {
+  --hue: 150;
+}
+[data-type="concern"] {
+  --hue: 22;
+  --chroma: 0.1;
+  --light: 0.86;
+}
+[data-type="question"] {
+  --hue: 235;
+}
+[data-type="todo"] {
+  --hue: 62;
+  --chroma: 0.12;
+  --light: 0.89;
+}
+.sticky-key {
+  @apply flex flex-wrap gap-x-4 gap-y-1 text-meta text-muted-foreground;
+}
+/* Colour by type: a quiet switch under the notes, the shapes' own pill. */
+.sticky-colours {
+  @apply -ml-2.5 rounded-full px-2.5 py-1 text-[13px] text-muted-foreground transition-colors hover:text-foreground;
+}
+.sticky-colours[aria-pressed="true"] {
+  @apply bg-muted font-medium text-foreground;
+}
+.sticky-key li {
+  @apply flex items-center gap-1.5;
+}
+.sticky-key li::before {
+  content: "";
+  @apply size-2.5 rounded-[2px];
+}
+.writeup-title {
+  font-size: 22px;
+  line-height: 30px;
+  letter-spacing: -0.01em;
+}
+
+/* The box's bottom row: the mic, Clear and Demo on the left, the shapes and Format on the right. Where they don't fit
+   side by side, the right group goes on a row of its own. */
+.dump-foot {
+  @apply flex flex-wrap items-center justify-between gap-x-1 gap-y-1 p-2;
+}
+
+/* Demo's two dumps to pick from: a small menu under the button. */
+.demo-menu {
+  @apply absolute top-full left-0 z-10 mt-1 flex w-max flex-col rounded-xl border bg-popover p-1 text-popover-foreground shadow-md;
+}
+.demo-menu button {
+  @apply rounded-lg px-3 py-1.5 text-left text-[13px] hover:bg-muted;
+}
+
+/* Evaluate, a map: one line runs down the left (the trunk). On it sit the root (what the dump is about) and a dot
+   for each stage; every thought, the candidates and every open question branch off it. A thought is yellow paper,
+   with an arrow to the take on it on blue; candidates are green slips; an open question has a dashed edge. The
+   stickies' own paper colours. */
+.eval-map {
+  --trunk: 9px;
+  --line: color-mix(in oklab, var(--foreground) 22%, transparent);
+  @apply relative flex flex-col gap-3 pl-8;
+  font-size: 15px;
+  line-height: 22px;
+}
+.eval-map::before {
+  content: "";
+  position: absolute;
+  left: var(--trunk);
+  top: 1.25rem;
+  bottom: 0;
+  width: 2px;
+  background: var(--line);
+}
+/* The root: the map starts here. */
+.eval-root {
+  @apply relative -ml-8 rounded-2xl bg-foreground px-5 py-4 text-background;
+}
+.eval-root h2 {
+  font-size: 19px;
+  line-height: 26px;
+  letter-spacing: -0.01em;
+  font-weight: 600;
+}
+.eval-root p {
+  @apply pt-1;
+  opacity: 0.78;
+}
+/* A stage: its name, with a dot on the trunk. */
+.eval-stage {
+  @apply relative pt-3 text-meta font-medium text-muted-foreground;
+}
+.eval-stage::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--trunk) - 2rem - 3px);
+  bottom: 0.3rem;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  @apply bg-foreground;
+}
+/* A branch off the trunk, to the middle of what hangs on it. */
+.eval-branch {
+  position: relative;
+}
+.eval-branch::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--trunk) - 2rem);
+  top: 1.4rem;
+  width: calc(2rem - var(--trunk) - 4px);
+  height: 2px;
+  background: var(--line);
+}
+/* The trunk ends at the last branch. */
+.eval-map > :last-child::after {
+  content: "";
+  position: absolute;
+  left: calc(var(--trunk) - 2rem - 1px);
+  top: calc(1.4rem + 2px);
+  bottom: -1px;
+  width: 4px;
+  @apply bg-background;
+}
+.eval-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) auto minmax(0, 7fr);
+  align-items: center;
+  column-gap: 0.375rem;
+}
+.eval-leads {
+  color: var(--line);
+}
+.eval-thought,
+.eval-take,
+.eval-options li {
+  @apply rounded-[4px] px-3.5 py-2.5;
+  background: oklch(var(--light, 0.93) var(--chroma, 0.1) var(--hue));
+  color: oklch(0.28 0.04 var(--hue));
+  box-shadow: 0 1px 1px rgb(0 0 0 / 0.06);
+}
+.eval-thought {
+  --hue: 102;
+  --chroma: 0.12;
+  @apply font-medium;
+}
+.eval-take {
+  --hue: 235;
+  --chroma: 0.07;
+  --light: 0.94;
+}
+.eval-options {
+  @apply flex flex-wrap gap-2;
+}
+.eval-options li {
+  --hue: 150;
+  @apply flex flex-col py-2;
+}
+.eval-options li span {
+  font-size: 13px;
+  line-height: 18px;
+}
+.eval-question {
+  @apply rounded-[4px] border border-dashed px-3.5 py-2.5;
+  border-color: var(--line);
+}
+.eval-guess {
+  @apply text-muted-foreground;
+  font-size: 13px;
+  line-height: 19px;
+}
+/* Narrow: the take hangs under its thought, the arrow pointing down to it. */
+@media (max-width: 640px) {
+  .eval-pair {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0.125rem;
+  }
+  .eval-leads {
+    rotate: 90deg;
+    margin-left: 1.25rem;
+  }
+  .eval-take {
+    margin-left: 1rem;
+  }
+}
+
+/* The page: the box, and what Format made of it. With room for both, the box is on the left and the result on the
+   right, from the start, so nothing moves when a result arrives; narrower, the result goes under the box. */
+.page {
+  max-width: 42rem;
+  padding-top: 12vh;
+}
+/* The line where the result will be: only where it has a side of its own. */
+.result-empty {
+  display: none;
+}
+@media (min-width: 1100px) {
+  .page {
+    display: grid;
+    grid-template-columns: minmax(34rem, 5fr) minmax(0, 7fr);
+    align-items: start;
+    gap: 2.5rem;
+    max-width: 76rem;
+    padding-top: 6vh;
+  }
+  .page .result {
+    padding-top: 0;
+  }
+  /* Beside the result the box can use the window's whole height before it scrolls. */
+  .page .dump-box textarea {
+    max-height: calc(94vh - 8rem);
+  }
+  .result-empty {
+    @apply block pt-5 text-meta text-muted-foreground;
+  }
+}

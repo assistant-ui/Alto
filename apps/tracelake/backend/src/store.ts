@@ -6,10 +6,13 @@
 // decompress to the file's exact bytes (zstd reads concatenated frames as one stream). Nothing is converted on the
 // way in: the raw file is the truth, and the ATIF view is made from it whenever someone reads it (packages/atif).
 //
+//   machines  one row per machine name: who imports it (the appOS user whose append first used the name).
 //   files     one row per file: where it came from (machine, agent, path in the agent's store), the session the
-//             agent's converter says it belongs to, the raw bytes held (size), the blob's bytes and frames, the last
-//             4 KB of raw bytes (so the CLI can tell an append from a rewrite), and for a log, its summary (the
-//             converter's FileSummary), with the unfinished line at its end so the next frame can complete it.
+//             agent's converter says it belongs to, the raw bytes held (size), the blob's bytes and frames, the last 4 KB of raw bytes (so the CLI can tell an
+//             append from a rewrite), and for a log, its summary (the converter's FileSummary) of the lines its
+//             frames held whole. carry (an unfinished line kept for the next frame by an earlier version) is cleared
+//             when the store opens; a non-empty one sets skip (the next frame starts inside a line), an empty one
+//             only goes.
 //   sessions  one row per session: the sums and picks of its files' summaries.
 //
 // An append at offset 0 replaces the file (a new file, or one rewritten in place, such as a SQLite store). An append
@@ -17,6 +20,12 @@
 // after a failure picks up where the file is, and two runs at once can't interleave. The blob part goes first and the
 // row after: if the LiveWorker stops between them, the blob has a frame the row doesn't count; the next append finds
 // the blob's parts and the row's frames apart, and starts that file over from 0.
+//
+// Only a machine's importer, or the Tracelake file's owner, appends under its name: another member's append is refused,
+// whatever the path, so no one replaces or adds to a session someone else imported, nor starts one shown as theirs (a
+// machine and a session are only names the CLI sends, and a session's files are all on its machine). A machine from
+// before machines were kept goes to whoever imported most of its files (their per-file importer); one with none goes
+// to the next import under its name.
 import { agentFiles, emptySummary, isoTime, modelsOf, usageOf, type FileSummary } from "atif";
 import { decompress } from "fzstd";
 
@@ -26,8 +35,6 @@ const MAX_FRAME_RAW = 16 * 1024 * 1024;
 const MAX_PATH = 512;
 /** The raw bytes the row keeps of a file's end. */
 const TAIL = 4096;
-/** The longest unfinished line kept between frames; a longer one (an image) is left out of the summary. */
-const MAX_CARRY = 1024 * 1024;
 const MACHINE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 type Sql = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
@@ -127,8 +134,19 @@ export class Store {
     sql(`CREATE TABLE IF NOT EXISTS files (
       key TEXT PRIMARY KEY, machine TEXT NOT NULL, agent TEXT NOT NULL, path TEXT NOT NULL, session TEXT NOT NULL, role TEXT NOT NULL,
       size INTEGER NOT NULL, stored INTEGER NOT NULL, frames INTEGER NOT NULL, tail BLOB NOT NULL, tail_hash TEXT NOT NULL,
-      summary TEXT, carry BLOB, skip INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL,
+      summary TEXT, carry BLOB, skip INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL, importer TEXT,
       UNIQUE (machine, agent, path))`);
+    // Files from before importers were kept (importer: who imported the file, from before machines were kept).
+    try {
+      sql(`SELECT importer FROM files LIMIT 0`);
+    } catch {
+      sql(`ALTER TABLE files ADD COLUMN importer TEXT`);
+    }
+    // An unfinished line an earlier version kept for the next frame: dropped, and the next frame's rest of it left out.
+    // An empty carry (the frame ended on a line end) only goes: the next frame starts on a line. The column stays
+    // (empty) so that version, run again, still writes its rows.
+    sql(`UPDATE files SET skip = CASE WHEN length(carry) > 0 THEN 1 ELSE skip END, carry = NULL WHERE carry IS NOT NULL`);
+    sql(`CREATE TABLE IF NOT EXISTS machines (machine TEXT PRIMARY KEY, importer TEXT NOT NULL)`);
     sql(`CREATE INDEX IF NOT EXISTS files_session ON files (machine, agent, session)`);
     sql(`CREATE TABLE IF NOT EXISTS sessions (
       machine TEXT NOT NULL, agent TEXT NOT NULL, session TEXT NOT NULL, cwd TEXT, title TEXT, model TEXT, first TEXT, last TEXT,
@@ -170,11 +188,12 @@ export class Store {
   }
 
   /**
-   * Appends one zstd frame of a file's bytes at `offset`: 0 replaces the file, anything else must be what is held.
-   * Answers the raw size held after it. Refuses (Refusal) a frame at the wrong offset with what is held, a path no
-   * converter knows, and a frame that isn't one or holds too much.
+   * Appends one zstd frame of a file's bytes at `offset`, for `by` (the caller: their appOS user, and whether they own
+   * the Tracelake file): 0 replaces the file, anything else must be what is held. Answers the raw size held after it.
+   * Refuses (Refusal) a frame at the wrong offset with what is held, a machine someone else imports (unless `by` is the
+   * owner), a path no converter knows, and a frame that isn't one or holds too much.
    */
-  async append(blobs: Blobs, input: { machine: unknown; agent: unknown; path: unknown; offset: unknown }, frame: Uint8Array): Promise<{ size: number }> {
+  async append(blobs: Blobs, input: { machine: unknown; agent: unknown; path: unknown; offset: unknown }, frame: Uint8Array, by: { user: string; owner: boolean }): Promise<{ size: number }> {
     const now = Date.now();
     const { machine, agent, path } = input;
     const offset = Number(input.offset);
@@ -193,6 +212,10 @@ export class Store {
       throw new Refusal("bad-frame", "That frame doesn't decompress.", 400);
     }
     const p = path as string;
+    const importer = this.#importer(machine) ?? by.user;
+    if (importer !== by.user && !by.owner) {
+      throw new Refusal("not-yours", `Someone else imports ${machine}: only they and this file's owner add files under it. To import yourself, use another --machine.`, 403);
+    }
     const key = `f${(await sha256(new TextEncoder().encode(`${machine}\n${agent}\n${p}`))).slice(0, 40)}`;
     let row: Record<string, unknown> | undefined = this.#sql(`SELECT * FROM files WHERE key = ?`, key)[0];
     if (row && offset !== 0) {
@@ -211,13 +234,15 @@ export class Store {
     const size = (fresh ? 0 : held) + raw.length;
     const tail = concat(fresh ? new Uint8Array() : asBytes(row!.tail), raw).slice(-TAIL);
     let summary: FileSummary | undefined;
-    let carry: Uint8Array | undefined;
     let skip = false;
     if (role.log) {
+      // Only the lines a frame holds whole are summarized; nothing of a line is kept in the row for the next frame. The
+      // importer cuts frames at line ends, and cuts a line only when it alone doesn't fit in one (tool results and
+      // pasted images, which give the summary only a time and a folder). A frame that ends inside a line leaves the
+      // rest of that line, up to the next frame's first line end, out (skip).
       summary = fresh || !row!.summary ? emptySummary() : (JSON.parse(String(row!.summary)) as FileSummary);
-      let bytes = fresh ? raw : concat(asBytes(row!.carry), raw);
-      skip = !fresh && Number(row!.skip) === 1;
-      if (skip) {
+      let bytes = raw;
+      if (!fresh && Number(row!.skip) === 1) {
         const nl = bytes.indexOf(10);
         bytes = nl === -1 ? new Uint8Array() : bytes.subarray(nl + 1);
         skip = nl === -1;
@@ -225,9 +250,7 @@ export class Store {
       const end = bytes.lastIndexOf(10);
       const lines = new TextDecoder().decode(bytes.subarray(0, end + 1)).split("\n");
       for (const line of lines) converter.summarize(summary, line);
-      const rest = bytes.subarray(end + 1);
-      if (rest.length > MAX_CARRY) skip = true;
-      else carry = rest.slice();
+      if (end + 1 < bytes.length) skip = true;
     }
 
     let put: { size: number; parts: number };
@@ -240,14 +263,23 @@ export class Store {
       throw error;
     }
     this.#sql(
-      `INSERT INTO files (key, machine, agent, path, session, role, size, stored, frames, tail, tail_hash, summary, carry, skip, updated)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO files (key, machine, agent, path, session, role, size, stored, frames, tail, tail_hash, summary, skip, updated)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (key) DO UPDATE SET size = excluded.size, stored = excluded.stored, frames = excluded.frames, tail = excluded.tail,
-         tail_hash = excluded.tail_hash, summary = excluded.summary, carry = excluded.carry, skip = excluded.skip, updated = excluded.updated`,
-      key, machine, agent, p, role.session, role.role, size, put.size, put.parts, tail, await sha256(tail), summary ? JSON.stringify(summary) : null, carry ?? null, skip ? 1 : 0, now,
+         tail_hash = excluded.tail_hash, summary = excluded.summary, skip = excluded.skip, updated = excluded.updated`,
+      key, machine, agent, p, role.session, role.role, size, put.size, put.parts, tail, await sha256(tail), summary ? JSON.stringify(summary) : null, skip ? 1 : 0, now,
     );
+    this.#sql(`INSERT OR IGNORE INTO machines (machine, importer) VALUES (?, ?)`, machine, importer);
     this.#refresh(machine, agent as string, role.session);
     return { size };
+  }
+
+  /** Who imports under a machine name: its row, else (from before machines were kept) who imported most of its files. */
+  #importer(machine: string): string | undefined {
+    const [m] = this.#sql(`SELECT importer FROM machines WHERE machine = ?`, machine);
+    if (m) return String(m.importer);
+    const [f] = this.#sql(`SELECT importer FROM files WHERE machine = ? AND importer IS NOT NULL GROUP BY importer ORDER BY count(*) DESC, min(updated) LIMIT 1`, machine);
+    return f ? String(f.importer) : undefined;
   }
 
   /** The session's row, from its files. */

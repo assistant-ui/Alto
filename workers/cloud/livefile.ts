@@ -245,7 +245,7 @@ export async function liveFileRoute(request: Request, path: string, exports: any
   if (request.method === "PUT") {
     const body = await readRequestCapped(request, MAX_REQUEST_BYTES);
     if (!body) return tooBig();
-    return file.fetch(new Request(request.url, { method: "PUT", headers, body: body as BodyInit }));
+    return file.fetch(new Request(request.url, { method: "PUT", headers, body }));
   }
   return file.fetch(new Request(request.url, { method: request.method, headers }));
 }

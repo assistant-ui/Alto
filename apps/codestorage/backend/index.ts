@@ -16,7 +16,8 @@
 //       and description, each row's last commit, activity, languages, and each
 //       member's git tokens.
 //
-// Tokens are stored as SHA-256 hashes, shown once, and stop working when
+// Tokens are stored as SHA-256 hashes, shown once, work only in the file that
+// made them (a duplicate gets the rows, not the tokens), and stop working when
 // revoked or when their person loses access to the file.
 //
 // Heavy work (a push's pack, a fetch's, a bundle in or out, an upload made a
@@ -59,6 +60,8 @@ interface Env {
   appos: {
     caller(): Caller | undefined;
     members(): Promise<{ owner: string; members: string[]; roles: Record<string, "editor" | "viewer"> }>;
+    /** This LiveWorker: name is the file's own id, a new one for a duplicate. */
+    readonly instance: { name: string };
   };
 }
 
@@ -237,7 +240,14 @@ export class Repo extends DurableObject<Env> {
     this.#objects = new PackObjects(ctx.storage.sql, this.#fs, (fn) => this.#transaction(fn));
     this.#reach = new Reach(ctx.storage.sql, this.#objects, (fn) => this.#transaction(fn));
     const sql = ctx.storage.sql;
-    sql.exec(`CREATE TABLE IF NOT EXISTS tokens (id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL, user TEXT NOT NULL, name TEXT NOT NULL, created INTEGER NOT NULL, used INTEGER)`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS tokens (id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL, user TEXT NOT NULL, name TEXT NOT NULL, created INTEGER NOT NULL, used INTEGER, file TEXT)`);
+    // `file`: the file that made the token (#file). A duplicate copies every row, so a row is this file's only when its
+    // file is; rows from before it (NULL) are refused everywhere, since a copy of one is the original's to the byte.
+    try {
+      sql.exec(`SELECT file FROM tokens LIMIT 0`);
+    } catch {
+      sql.exec(`ALTER TABLE tokens ADD COLUMN file TEXT`);
+    }
     sql.exec(`CREATE TABLE IF NOT EXISTS uploads (id TEXT NOT NULL, n INTEGER NOT NULL, data BLOB NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (id, n))`);
   }
 
@@ -263,6 +273,11 @@ export class Repo extends DurableObject<Env> {
 
   #server(repo: GitRepo<SqlFs>) {
     return { repo, fs: this.#fs, objects: this.#objects, reach: this.#reach, transaction: <T>(fn: () => T): T => this.#transaction(fn) };
+  }
+
+  /** This file's own id, which its tokens carry: a duplicate has another, so it takes none of the original's. */
+  #file(): string {
+    return this.env.appos.instance.name;
   }
 
   /** The file's name, as Home, the picker and the Files app show it. */
@@ -316,7 +331,7 @@ export class Repo extends DurableObject<Env> {
     let user = caller?.user ?? "";
     if (!caller?.user) {
       const token = basicPassword(request.headers.get("authorization"));
-      const row = token?.startsWith(TOKEN_PREFIX) ? this.#rows(`SELECT id, user FROM tokens WHERE hash = ?`, await sha256(token))[0] : undefined;
+      const row = token?.startsWith(TOKEN_PREFIX) ? this.#rows(`SELECT id, user FROM tokens WHERE hash = ? AND file = ?`, await sha256(token), this.#file())[0] : undefined;
       if (!row) {
         return new Response("Sign in with a git access token from CodeStorage (Clone → Git access tokens) as the password.\n", {
           status: 401,
@@ -645,14 +660,14 @@ export class Repo extends DurableObject<Env> {
   /** The caller's own git tokens here: GET lists them, POST { name } makes one (shown once), DELETE /<id> revokes one. */
   async #tokens(request: Request, id: string | undefined, user: string): Promise<Response> {
     if (request.method === "GET" && !id) {
-      return json(this.#rows(`SELECT id, name, created, used FROM tokens WHERE user = ? ORDER BY created DESC`, user).map((r) => ({ id: r.id, name: r.name, created: r.created, used: r.used ?? null })));
+      return json(this.#rows(`SELECT id, name, created, used FROM tokens WHERE user = ? AND file = ? ORDER BY created DESC`, user, this.#file()).map((r) => ({ id: r.id, name: r.name, created: r.created, used: r.used ?? null })));
     }
     if (request.method === "POST" && !id) {
       const { name } = (await request.json().catch(() => ({}))) as { name?: unknown };
-      if (Number(this.#rows(`SELECT COUNT(*) AS n FROM tokens WHERE user = ?`, user)[0]?.n ?? 0) >= 20) return error(429, "too-many", "At most 20 tokens each. Revoke one first.");
+      if (Number(this.#rows(`SELECT COUNT(*) AS n FROM tokens WHERE user = ? AND file = ?`, user, this.#file())[0]?.n ?? 0) >= 20) return error(429, "too-many", "At most 20 tokens each. Revoke one first.");
       const token = TOKEN_PREFIX + b64url(crypto.getRandomValues(new Uint8Array(32)));
       const row = { id: b64url(crypto.getRandomValues(new Uint8Array(9))), name: typeof name === "string" && name.trim() ? name.trim().slice(0, 60) : "git", created: Date.now() };
-      this.#rows(`INSERT INTO tokens (id, hash, user, name, created) VALUES (?, ?, ?, ?, ?)`, row.id, await sha256(token), user, row.name, row.created);
+      this.#rows(`INSERT INTO tokens (id, hash, user, name, created, file) VALUES (?, ?, ?, ?, ?, ?)`, row.id, await sha256(token), user, row.name, row.created, this.#file());
       return json({ ...row, used: null, token }, 201);
     }
     if (request.method === "DELETE" && id) {

@@ -57,5 +57,10 @@
       "appos"
     ]
   },
-  "pending": {}
+  "pending": {
+    ".": {
+      "OAuthClient": "AUI-942: host-owned sign-in, liveWorker.oauth (experimental), via nom",
+      "OAuthState": "AUI-942: host-owned sign-in, liveWorker.oauth (experimental), via nom"
+    }
+  }
 }

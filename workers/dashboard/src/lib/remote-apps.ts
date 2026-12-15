@@ -7,7 +7,7 @@
 // (src/lib/swbn/range.ts): streamed by one GET when cold, then read by
 // range for the gaps, never kept whole, and trusted for its signature, not
 // its host.
-import { appWithBundleId, notifyAppsChanged, type InstalledApp } from "./apps";
+import { addApp, appWithBundleId, notifyAppsChanged, type InstalledApp } from "./apps";
 import { req, store } from "./db";
 import { createLiveFile, liveFilesOf, type LiveFile } from "./live-files";
 import { fetchOnAppServer, normalizeAppUrl, onAppServer } from "./remote";
@@ -61,13 +61,8 @@ export async function openRemoteApp(raw: string): Promise<LiveFile> {
   // It runs on its origin for this appOS (AUI-856), where bootTarget (src/lib/origins.ts) places one opened before the cut.
   const runsOn = await labelIn(base, location.origin);
   const info = await readRemoteManifest(base);
-  const app: InstalledApp = {
-    ...(prev ?? {
-      id: crypto.randomUUID(),
-      addedAt: Date.now(),
-      bundle: new ArrayBuffer(0),
-      size: 0,
-    }),
+  const record = (kept: Partial<InstalledApp> & Pick<InstalledApp, "id" | "addedAt" | "bundle" | "size">): InstalledApp => ({
+    ...kept,
     key: label,
     runsOn,
     bundleId: base,
@@ -76,9 +71,16 @@ export async function openRemoteApp(raw: string): Promise<LiveFile> {
     source: { kind: "url", value: base },
     hash: `remote:${base}`,
     remote: { url: base, start: info.start },
-  };
-  await req((await store("readwrite")).put(app));
-  notifyAppsChanged();
+  });
+  let app = record(prev ?? { id: crypto.randomUUID(), addedAt: Date.now(), bundle: new ArrayBuffer(0), size: 0 });
+  // Another open of this URL (another tab) may have added it since prev was read: addApp checks and writes in one
+  // transaction, and a loser refreshes the app that won instead of adding a second one.
+  const same = prev ? undefined : await addApp(app);
+  if (prev || same) {
+    if (same) app = record(same);
+    await req((await store("readwrite")).put(app));
+    notifyAppsChanged();
+  }
   return (await liveFilesOf(app.id))[0] ?? (await createLiveFile(app, { from: "link" }));
 }
 

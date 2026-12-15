@@ -1,24 +1,30 @@
 // The App Store's catalog: apps published for appOS, as a static file the
-// dashboard serves (public/apps/catalog.json). Opening one adds it to your
-// apps, served by the store's host (storeApp, src/lib/hosted.ts): nothing is
-// downloaded, and it is signed, verified against its DID, and follows its
-// manifest's update feed like any app.
+// dashboard serves (public/apps/catalog.json). Home lists it under its Store
+// tab (src/pages/Dashboard.tsx). Opening one adds it to your apps, served by
+// the store's host (storeApp, src/lib/hosted.ts): nothing is downloaded, and
+// it is signed, verified against its DID, and follows its manifest's update
+// feed like any app. Its sandbox keeps what it checked, so it opens offline
+// from then on.
 //
 // Only accounts staff or a verified email, @assistant-ui.com or one the
 // worker's STORE_EXTRA_MEMBERS lists (organization membership doesn't count),
 // sees the store: the hosted dashboard's worker answers the catalog with 401
 // signed out and 403 to anyone else (workers/dashboard/store.ts), and Home shows the
-// store only while the catalog loads (useStoreAccess).
+// Store tab only while the catalog loads (useStoreAccess).
 
 import { useEffect, useState } from "react";
 import type { AppSummary } from "./apps";
 import { useAccount } from "./cloud";
-import { installFrom, installHosted, servedFrom } from "./hosted";
+import { openApp } from "./files";
+import { installFrom, installHosted, loadingSeed, servedFrom } from "./hosted";
 import { getSalt } from "./origins";
+import { prioritizeApp } from "./pwa";
 import { DEV_ORIGINS } from "./remote-apps";
 import { parseDid } from "./swbn/identity";
 import { bundleUrl } from "./bundle-url";
 import { parseUpdateManifest, pickUpdate, type UpdateEntry } from "./swbn/updates";
+import { startStoreBoot } from "./store-boot";
+import { isStartId } from "./tab-ids";
 import { storeChecked } from "./updates";
 
 const CATALOG_URL = "/apps/catalog.json";
@@ -98,10 +104,7 @@ function parseCatalog(json: unknown, base: string): CatalogApp[] {
 
 export async function loadCatalog(): Promise<CatalogApp[]> {
   const abs = new URL(CATALOG_URL, location.href).href;
-  // A direct Store navigation starts this request in index.html. A later visit or retry always makes its own.
-  const initial = window.apposCatalog;
-  delete window.apposCatalog;
-  const res = await (initial ?? fetch(abs, { cache: "no-cache" }));
+  const res = await fetch(abs, { cache: "no-cache" });
   if (res.status === 401) throw new Error("Sign in to appOS Cloud with your assistant-ui account to see the App Store.");
   if (res.status === 403) throw new Error("The App Store is for verified @assistant-ui.com emails and a few listed others.");
   if (!res.ok) throw new Error(`Could not load the App Store (${res.status}).`);
@@ -148,9 +151,36 @@ export async function storeApp(c: CatalogApp): Promise<AppSummary> {
   return app;
 }
 
+/**
+ * Home's open of a store app that isn't here yet (its Store tab, its dock's Files): added (storeApp), then opened as
+ * Home opens any app (openApp). Answers the tab to go to. Its sandbox starts on the click, ahead of the install
+ * (store-boot.ts), and the shell's own offline downloads wait for it (prioritizeApp).
+ */
+export async function openStoreApp(c: CatalogApp): Promise<string> {
+  const resume = prioritizeApp(c.id);
+  const cancelBoot = startStoreBoot(c.id);
+  try {
+    const app = await storeApp(c);
+    const id = await openApp(app.id);
+    // The picker may stay open. Give an immediate file open priority until it appears, or up to
+    // one second after its startup bytes arrive, then let the worker finish caching offline files.
+    if (isStartId(id)) {
+      const loading = loadingSeed(app.bundleHash);
+      if (loading) void loading.then(() => setTimeout(resume, 1000));
+      else resume();
+    }
+    if (app.bundleId !== c.id) cancelBoot();
+    return id;
+  } catch (e) {
+    resume();
+    cancelBoot();
+    throw e;
+  }
+}
+
 let access: { key: string; open: Promise<boolean> } | undefined;
 
-/** Whether this person may open the App Store: the catalog loads. Checked once per sign-in state. */
+/** Whether this person may see the App Store: the catalog loads. Checked once per sign-in state. */
 function storeAccess(key: string): Promise<boolean> {
   if (access?.key !== key) {
     // Only the session Home started can use its access check. A session refresh drops both (cloud.ts).
@@ -165,7 +195,7 @@ function storeAccess(key: string): Promise<boolean> {
   return access.open;
 }
 
-/** Home's App Store icon: shown once the catalog loads, so signed out or outside the organization it stays hidden. */
+/** Home's Store tab: shown once the catalog loads, so signed out or outside the organization it stays hidden. */
 export function useStoreAccess(): boolean {
   const account = useAccount();
   const key = account.status === "signed-in" ? `in:${account.user.id}` : account.status;

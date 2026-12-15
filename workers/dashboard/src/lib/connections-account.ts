@@ -1,13 +1,14 @@
-// The person's connections in their appOS account (workers/cloud/connections-account.ts, appos-examples/gallery/docs/01-spec/10-connections.md), as the
+// The person's connections in their appOS account (workers/cloud/connections-account.ts, apps/examples/gallery/docs/01-spec/10-connections.md), as the
 // shell reaches them. Every credential stays in the cloud; the shell starts a sign-in, finishes it with the code the
 // service sends back, takes a key in its own dialog, and relays an app frame's calls (POST
 // /api/cloud/connections/call) with what the app's signed manifest declares.
 //
-// - A provider's (GitHub, appos-examples/gallery/docs/01-spec/09-github.md; an Atmosphere account, appos-examples/gallery/docs/01-spec/11-atproto.md): connected once in
+// - A provider's (GitHub, apps/examples/gallery/docs/01-spec/09-github.md; an Atmosphere account, apps/examples/gallery/docs/01-spec/11-atproto.md): connected once in
 //   Settings. Each app's decision is a grant like AI's (src/lib/permissions.ts), kept in the account so every device
 //   and the app's LiveWorkers follow it.
 // - Custom connections: a server the person chose, added in appOS's own dialog (ConnectionDialog) when an app asks
 //   (appos.connections.add), removed in Settings.
+import { authorLine, type PublisherOf } from "./publisher";
 import { shownName } from "./shown-name";
 import { accountResource, signedIn } from "./account-resource";
 import { type ProviderCapability } from "./permissions";
@@ -25,6 +26,7 @@ export type {
 } from "../../../cloud/connections";
 import type { ConnectionPolicy, ProviderSummary as CloudProvider, ConnectionsSummary as CloudConnections } from "../../../cloud/connections";
 import { promptQueue } from "./prompt-queue";
+import { answerAddPrompt } from "./shell-actions";
 import { standing } from "./ai-account";
 
 export class ConnectionError extends Error {
@@ -141,6 +143,8 @@ export interface ConnectionPrompt {
   appName: string;
   icon?: string;
   appKey: string;
+  /** Who the app is by, as appOS checked it (publisher.ts authorLine). */
+  publisher: string;
   /** The server's host, from the address as the cloud will bind it (parseCustomUrl): where the key or sign-in goes. */
   host: string;
   /** The file whose LiveWorker will use it, for the file's owner and editors; absent when only the app's page will. */
@@ -150,7 +154,8 @@ export interface ConnectionPrompt {
   /** Where that sign-in is: the host of the server's authorization server, which may be another service's. */
   signIn?: string;
   target: AddTarget;
-  answer: (added: { id: string } | undefined) => void;
+  /** Undefined: cancelled. Null: refused unseen, the person having cancelled another of the app's dialogs. */
+  answer: (added: { id: string } | undefined | null) => void;
 }
 
 const prompts = promptQueue<ConnectionPrompt>();
@@ -159,23 +164,25 @@ export const onConnectionPrompts = prompts.on;
 
 /** The dialog's answer: the connection it added, or undefined (cancelled: nothing was added). */
 export function answerConnectionPrompt(id: number, added: { id: string } | undefined) {
-  prompts.answer(id, added);
+  answerAddPrompt(prompts, id, added);
   if (added) void loadCloudConnections(true);
 }
 
 /**
  * appos.connections.add: asks the person, in appOS's own dialog, to connect `app` to the server at `target.url`. The
  * key they type, or the sign-in they make at the server, goes to the cloud from the dialog; the app gets the new
- * connection's id, or "denied".
+ * connection's id, or "denied". Null: not asked, as `mayAsk` said, or refused unseen (shell-actions.ts answerAddPrompt).
  */
-export async function requestConnection(app: { bundleId: string; name: string; icon?: string; key: string }, target: Omit<AddTarget, "app">, fileName?: string): Promise<{ id: string } | undefined> {
+export async function requestConnection(app: PublisherOf & { name: string; icon?: string; key: string }, target: Omit<AddTarget, "app">, fileName: string | undefined, mayAsk: () => boolean): Promise<{ id: string } | undefined | null> {
   if (!(await signedIn())) throw new ConnectionError("not-connected", "Sign in to appOS to add connections.");
   const url = parseCustomUrl(target.url);
   if (!url) throw new ConnectionError("bad-request", "A connection's address is an https URL, such as https://mcp.example.com/mcp.");
   const full: AddTarget = { ...target, app: app.bundleId, url: url.href };
   // Before the dialog opens, the cloud says the file is this app's and this person's to add to, and how the server signs in.
   const { oauth, signIn } = await post<{ oauth: boolean; signIn?: string }>("/custom/probe", full);
-  const [added] = await prompts.ask({ appName: shownName(app.name), icon: app.icon, appKey: app.key, host: url.hostname, ...(target.liveWorker && fileName ? { fileName } : {}), oauth, ...(signIn ? { signIn } : {}), target: full });
+  // The person cancelled another of the app's dialogs while this one's probe ran.
+  if (!mayAsk()) return null;
+  const [added] = await prompts.ask({ appName: shownName(app.name), icon: app.icon, appKey: app.key, publisher: authorLine(app), host: url.hostname, ...(target.liveWorker && fileName ? { fileName } : {}), oauth, ...(signIn ? { signIn } : {}), target: full });
   return added;
 }
 

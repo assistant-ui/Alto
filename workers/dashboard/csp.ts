@@ -2,6 +2,7 @@
 
 import { sha256 } from "./src/lib/swbn/digest";
 import { STARTUP } from "./startup";
+import { REMOTE_BROKER_PATH } from "./src/lib/broker-path";
 
 // Allow only the exact inline script the build put in index.html.
 const startupHash = btoa(String.fromCharCode(...await sha256(new TextEncoder().encode(STARTUP))));
@@ -14,8 +15,18 @@ const startupHash = btoa(String.fromCharCode(...await sha256(new TextEncoder().e
  * this origin's /api/auth/logout that redirects to accounts' end-session and
  * back. Browsers check a form's redirects against form-action too, so the
  * issuer's origin is listed; nothing else is.
+ *
+ * `broker`: this host's DBAT broker (dbat.ts, /dbat/frame), the one page of its own the shell frames.
+ *
+ * REMOTE_BROKERS: the brokers of the other hosts a person's files are on (src/lib/dbat.ts frameRemote), which the
+ * shell frames only from a host's own metadata. Which hosts those are lives in the person's browser, not here (and the
+ * service worker serves this page from its cache), so the policy can't name them: it allows the broker's path, and
+ * only that, on any https host and on this computer. A host's broker must be at /dbat/frame (frameRemote refuses
+ * another path), so no other page of any host can be framed here.
  */
-export function csp(apps: string, issuer?: string): string {
+const REMOTE_BROKERS = [`https://*${REMOTE_BROKER_PATH}`, `http://localhost:*${REMOTE_BROKER_PATH}`, `http://127.0.0.1:*${REMOTE_BROKER_PATH}`].join(" ");
+
+export function csp(apps: string, issuer?: string, broker?: string): string {
   let accounts = "";
   try {
     if (issuer) accounts = ` ${new URL(issuer).origin}`;
@@ -33,7 +44,7 @@ export function csp(apps: string, issuer?: string): string {
     // host-client.ts). The voice capability streams to ElevenLabs' realtime
     // socket (src/lib/capabilities).
     `connect-src 'self' https: http://localhost:* http://127.0.0.1:* wss://api.elevenlabs.io ${apps}`,
-    `frame-src ${apps}`,
+    `frame-src ${apps}${broker ? ` ${broker}` : ""} ${REMOTE_BROKERS}`,
     "worker-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'none'",
