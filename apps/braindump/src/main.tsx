@@ -609,7 +609,7 @@ function Dump({ state, commands }: Source) {
       unkept.current = { kind, text, made };
       const old = state?.outputs.map((o) => o.id) ?? [];
       const removeOld = async () => {
-        for (const id of old) await commands.remove(id).catch(() => {});
+        for (const id of old.splice(0)) await commands.remove(id).catch(() => {});
       };
       await commands.add(kind, made.title, made.items).catch(async (e: unknown) => {
         // The file keeps only so many (agents add them too): the old ones go first then.

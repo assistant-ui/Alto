@@ -103,7 +103,7 @@ export function ownAt(own: readonly Own[], address: unknown): HomeFile | undefin
 }
 
 /**
- * One app's files as Home lists them, but each on its own: a workspace (a file on this device naming several) doesn't
+ * One app's files as the Files app lists them, but each on its own: a workspace (a file on this device naming several) doesn't
  * stand in for the files it names here.
  */
 function appHomeFiles(

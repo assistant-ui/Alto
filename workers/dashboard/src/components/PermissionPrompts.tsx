@@ -225,7 +225,13 @@ function PromptDialog({ prompt }: { prompt: Prompt }) {
   // so this limit doesn't apply and isn't asked (it's kept, at the default, for when appOS serves AI again).
   const [gateway, setGateway] = useState(false);
   useEffect(() => {
-    if (ai) void loadRoles().then((r) => setGateway(!!r?.holders["ai-gateway"]));
+    if (!ai) return;
+    void loadRoles().then((r) => {
+      if (!r?.holders["ai-gateway"]) return;
+      setGateway(true);
+      // A limit picked (or left invalid) before roles loaded is put back: the picker is gone, so Allow can't wait on it.
+      setLimit(DEFAULT_LIMIT);
+    });
   }, [ai]);
   // Notifications: this device's part (src/lib/push.ts). Allow turns it on too where it's off, in the click itself, so
   // the browser asks next; why it couldn't shows in Settings.

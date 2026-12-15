@@ -504,7 +504,7 @@ export function fileIndex(files: HomeFile[], savedHosts: string[], folders: Host
 }
 
 /**
- * Every file, as Home lists them: this device's live files and every host's LiveWorkers, without Trash and what was
+ * Every file, as the Files app lists them: this device's live files and every host's LiveWorkers, without Trash and what was
  * removed from Files; with the hosts' folders and Trash.
  */
 export async function loadFileTree(): Promise<{ files: HomeFile[]; folders: HostFolder[]; trash: TrashFile[] }> {
