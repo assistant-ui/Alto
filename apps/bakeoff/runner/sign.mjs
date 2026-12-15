@@ -7,9 +7,10 @@
 // given). A copy of it gets the manifest's identity cleared (no appos.did, update or channels: the app is signed as the
 // did:key of a key made here, for this run alone) and must list no appos.network. Then appOS's own CLI makes the key
 // and signs the bundle, and the key goes with the container (or, in appOS Cloud's, with its temporary folder). It
-// prints one JSON line, { name, did, bundle } (the bundle base64), or exits 1 with why on stderr.
+// prints one JSON line, { name, did, bundle } (the bundle base64), or exits 1 with why on stderr: also for a bundle
+// past argv[1]'s `max` bytes, which the runner keeps no larger (LIMITS.app).
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -20,7 +21,7 @@ const fail = (why) => {
   process.stderr.write(`${why}\n`);
   process.exit(1);
 };
-const { craft, work = "/work", kit = "/appos" } = JSON.parse(process.argv[1] ?? "{}");
+const { craft, work = "/work", kit = "/appos", max } = JSON.parse(process.argv[1] ?? "{}");
 const dist = craft === undefined ? join(work, "dist") : ["dist", "build", "out", "."].map((d) => join(work, d)).find((d) => existsSync(join(d, "index.html")));
 if (!dist || !existsSync(join(dist, "index.html"))) fail(`There's no built app: ${craft === undefined ? "dist/index.html is missing" : "app/ has no index.html, in dist/, build/, out/ or itself"}.`);
 const app = join(tmp, "app");
@@ -68,6 +69,9 @@ try {
   rmSync(key, { force: true });
 }
 const name = String(manifest.name || manifest.short_name || "App").slice(0, 100);
+// Before it's base64, past what the runner reads: uploadApp's own sentence.
+const size = statSync(join(tmp, "app.swbn")).size;
+if (size > max) fail(`The app is ${Math.round(size / 1e6)} MB; Bakeoff keeps apps up to ${max / 1024 / 1024} MB.`);
 const bundle = readFileSync(join(tmp, "app.swbn")).toString("base64");
 rmSync(tmp, { recursive: true, force: true });
 process.stdout.write(`${JSON.stringify({ name, did, bundle })}\n`);

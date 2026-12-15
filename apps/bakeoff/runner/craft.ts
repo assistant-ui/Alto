@@ -3,7 +3,9 @@
 //
 //   1. The sandbox starts Craft Anything's MCP server (craft.sh: as `node` with no capabilities behind the run's
 //      firewall, Claude Code as its builder, Clean room or Deep as the run asks), on the run's folder: in a container
-//      of the run's own on this computer (dockerSandbox), or in appOS Cloud's runner container (cloud.ts).
+//      of the run's own on this computer (dockerSandbox), or in appOS Cloud's runner container (cloud.ts). Claude Code
+//      reaches Claude through the runner's key proxy (keyproxy.ts) with a token for this run alone: the key itself
+//      never enters the run, whose builder a hostile site could steer into reading anything the run can.
 //   2. rebuild_start makes the project at <folder>/project and starts it. Craft Anything asks before it runs a coding
 //      agent; the person said yes by queuing the run, so allow-start.mjs answers that one approval, in a container of
 //      its own with no network.
@@ -12,12 +14,13 @@
 //      lines go to the run's output as entries (activityParser); the state goes to the file with `progress`, which
 //      answers the cards the page answered since, each handed to Craft Anything with project_inbox_answer. A check's
 //      pictures are read with no network (images.mjs) and sent with `add_image`, once each.
-//   4. When Craft Anything stops, Ready is done and anything else failed (outcome). The app it built in the project's
-//      app/ is read as the run's files (collect.mjs, which makes it a repository first), and on Ready packed and signed
-//      as an appOS app as a convert run's is (sign.mjs). Then `finish`, and the sandbox and the folder go.
+//   4. When Craft Anything stops, Ready is done and anything else failed (outcome). Its sandbox is stopped and its
+//      token revoked; then the app it built in the project's app/ is read as the run's files (collect.mjs, which makes
+//      it a repository first), and on Ready packed and signed as an appOS app as a convert run's is (sign.mjs). Then
+//      `finish`, and the folder goes.
 //
-// A run that takes longer than TIMEOUT_MS, or whose builder uses more tokens than its budget (appOS Cloud's, cloud.ts),
-// is stopped with rebuild_stop and fails.
+// A run that takes longer than TIMEOUT_MS, or whose builder uses its budget of tokens (the proxy counts them), is
+// stopped with rebuild_stop and fails.
 import { mkdirSync, rmSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
@@ -29,7 +32,8 @@ import allowStart from "./allow-start.mjs?raw";
 import craftSh from "./craft.sh?raw";
 import imagesScript from "./images.mjs?raw";
 import pkg from "./package.json" with { type: "json" };
-import { CLAUDE_ENV, FLUSH_MS, IMAGE, Refused, SANDBOX, containerName, cut, ensureImage, output, readBuilt, redactor, runDir, say, script, sendFiles, signApp, sleep, withFirewall, type Bakeoff, type Built, type Sent } from "./runner.ts";
+import type { KeyProxy } from "./keyproxy.ts";
+import { CLAUDE_SETTINGS, FLUSH_MS, IMAGE, Refused, SANDBOX, containerName, cut, ensureImage, live, output, readBuilt, redactor, runDir, say, script, sendFiles, signApp, sleep, withFirewall, type Bakeoff, type Built, type Sent } from "./runner.ts";
 
 /** How often the runner looks at Craft Anything. */
 const POLL_MS = 3_000;
@@ -42,6 +46,8 @@ const CALL_MS = 5 * 60_000;
  * copy over them, and on a Mac's bind mount a read can land in between and find no project; the next look finds it.
  */
 const MISSED_LOOKS = 5;
+/** Why a craft run fails on a runner with no key. */
+const NO_KEY = "This runner has no ANTHROPIC_API_KEY: set it to run crafts on this computer.";
 /** How much of a program's printed line (Craft Anything's `out`) the output keeps. */
 const OUT_MAX = 500;
 
@@ -69,8 +75,6 @@ interface Shown {
   status_label: string;
   note?: string | null;
   questions: Request[];
-  /** The project's usage so far: the builder's tokens, as its agent reports them each turn. */
-  usage?: { input_tokens?: number; output_tokens?: number };
   checks: { round: number; check: string; passed: boolean; similarity?: number | null; note: string; artifacts?: string[]; claims?: { title: string; passed: boolean; detail?: string }[] }[];
   conversation: { items: unknown[] };
 }
@@ -191,11 +195,38 @@ export interface Sandbox {
   stop(): void;
 }
 
+/** The models a craft run's Claude Code uses: Opus 5.5 builds (a craft run picks none), Haiku 5.5 in the background. */
+const OPUS = "claude-opus-5-5";
+const HAIKU = "claude-haiku-5-5";
+/**
+ * The models a craft run's Claude Code may ask the key proxy for: exactly those, whose prices the budget counts.
+ * proxyEnv pins Claude Code's model aliases to them, so a subagent the builder asks for as Sonnet or Fable runs on Opus
+ * instead of being refused, and a builder steered elsewhere can't spend the budget on another model.
+ */
+export const CLAUDE_MODELS = new RegExp(`^(${OPUS}|${HAIKU})$`);
+
+/**
+ * What Claude Code (under Craft Anything) gets to reach Claude: the key proxy at `base` and the run's token. It takes
+ * that address as the host's (a project's settings can't point it elsewhere), and sends nothing anywhere else.
+ */
+export const proxyEnv = (base: string, token: string) => ({
+  ANTHROPIC_BASE_URL: base,
+  ANTHROPIC_AUTH_TOKEN: token,
+  CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: "1",
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+  ANTHROPIC_DEFAULT_OPUS_MODEL: OPUS,
+  ANTHROPIC_DEFAULT_SONNET_MODEL: OPUS,
+  ANTHROPIC_DEFAULT_FABLE_MODEL: OPUS,
+  ANTHROPIC_DEFAULT_HAIKU_MODEL: HAIKU,
+  ...CLAUDE_SETTINGS,
+});
+
 /**
  * The sandbox on this machine: Craft Anything in a container of the run's own (the image's craft-anything-cli), with
- * `secrets` (Claude Code's token, which CLAUDE_ENV passes in) in docker's environment.
+ * `env` in its environment; its firewall lets it reach the key proxy's port on host.docker.internal
+ * (BAKEOFF_PROXY_PORT).
  */
-function dockerSandbox(run: Run, dir: string, secrets: Record<string, string>): Sandbox {
+function dockerSandbox(run: Run, dir: string, env: Record<string, string>): Sandbox {
   ensureImage();
   const name = containerName(run);
   const app = join(dir, "project", "app");
@@ -204,16 +235,16 @@ function dockerSandbox(run: Run, dir: string, secrets: Record<string, string>): 
       command: "docker",
       args: [
         "run", "--rm", "-i", "--init", "--name", name, ...SANDBOX, "--shm-size", "1g",
-        "-v", `${dir}:/work`, "-w", "/work", ...CLAUDE_ENV,
+        "-v", `${dir}:/work`, "-w", "/work", ...Object.keys(env).flatMap((name) => ["-e", name]),
         IMAGE, "bash", "-c", withFirewall(craftSh), "craft", run.craft!.mode,
       ],
-      env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", ...secrets },
+      env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", ...env },
       stderr: "pipe",
     },
     work: "/work",
     run: (source, args) => script([source, JSON.stringify(args)], "", ["-v", `${dir}:/work`]),
     built: () => readBuilt(app, undefined, {}, {}, true, true),
-    sign: (file, id, appName, redact) => signApp(file, id, app, [JSON.stringify({ craft: appName })], redact),
+    sign: (file, id, appName, redact) => signApp(file, id, app, { craft: appName }, redact),
     stop: () => void spawn("docker", ["rm", "-f", name], { stdio: "ignore" }),
   };
 }
@@ -227,23 +258,35 @@ async function sendImage(file: Pick<Bakeoff, "call">, id: number, name: string, 
   }
 }
 
-/**
- * How a craft run runs: its sandbox (by the run's folder), how long it may take, and how many of the builder's tokens
- * it may use (no limit unless given).
- */
+/** How a craft run runs: its sandbox (by the run's folder and what Claude Code gets), and how long it may take. */
 interface CraftOptions {
-  open?: (dir: string) => Sandbox;
+  open?: (dir: string, env: Record<string, string>) => Sandbox;
   timeoutMs?: number;
-  tokens?: number;
 }
 
 /**
- * Runs one claimed craft run to its end, reporting as it goes. `secrets` are what Claude Code gets to reach Claude
- * (CLAUDE_CODE_OAUTH_TOKEN here, an API key in appOS Cloud), each redacted wherever it would show.
+ * What craft runs reach Claude with: the runner's key proxy at `base` (the address a run is given), its key (to
+ * redact), and each run's budget of tokens.
  */
-export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, secrets: Record<string, string>, { open = (dir) => dockerSandbox(run, dir, secrets), timeoutMs = TIMEOUT_MS, tokens = Infinity }: CraftOptions = {}): Promise<void> {
+export interface Claude {
+  proxy: KeyProxy;
+  base: string;
+  key: string;
+  tokens: number;
+}
+
+/** Runs one claimed craft run to its end, reporting as it goes; without `claude`, fails it at once. */
+export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, claude: Claude | undefined, { open = (dir, env) => dockerSandbox(run, dir, { ...env, BAKEOFF_PROXY_PORT: String(claude!.proxy.port) }), timeoutMs = TIMEOUT_MS }: CraftOptions = {}): Promise<void> {
+  if (!claude) {
+    await file.call("finish", { id: run.id, status: "failed", commits: [], error: NO_KEY });
+    return void say(`Run ${run.id}: ${NO_KEY}`);
+  }
   const craft = run.craft!;
-  const redact = redactor(secrets);
+  const { proxy, key, tokens } = claude;
+  /** Why the proxy is done with the run, once it is. */
+  let ended: "spent" | "struck" | undefined;
+  const token = proxy.issue(run.id, tokens, (why) => void (ended ??= why));
+  const redact = redactor({ ANTHROPIC_API_KEY: key, ANTHROPIC_AUTH_TOKEN: token });
   const dir = runDir(run);
   mkdirSync(dir, { recursive: true });
   const { pending, flush } = output(file, run.id, redact);
@@ -253,8 +296,11 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, secrets: R
   let stderr = "";
   let failed: string | undefined;
   let commits: Commit[] = [];
+  /** Why the runner wants this run stopped (watchDisk), once it does. */
+  let stopFor: string | undefined;
+  live.set(dir, (why) => (stopFor = why));
   try {
-    sandbox = open(dir);
+    sandbox = open(dir, proxyEnv(claude.base, token));
     const box = sandbox;
     const project = `${box.work}/project`;
     say(`Run ${run.id}: started (Craft Anything, ${MODES[craft.mode]}).`);
@@ -345,23 +391,30 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, secrets: R
       }
 
       const end = outcome(status, shown);
-      if (end) {
+      if (end && !(ended && end.failed)) {
         failed = end.failed;
         break;
       }
-      const used = (shown.usage?.input_tokens ?? 0) + (shown.usage?.output_tokens ?? 0);
-      if (used > tokens) {
-        failed = `Stopped at its budget of ${tokens.toLocaleString("en")} tokens (the builder had used ${used.toLocaleString("en")}).`;
+      // Once the proxy is done with the run it refuses the builder: Craft Anything is stopped, or stopped for that.
+      if (ended) {
+        failed =
+          ended === "spent"
+            ? `Stopped at its budget of ${tokens.toLocaleString("en")} tokens (the builder had used ${proxy.used(token).toLocaleString("en")}).`
+            : "Stopped: its builder sent requests Claude Code never sends, which the key proxy refused.";
         await call("rebuild_stop", { project }).catch(() => {});
         break;
       }
-      if (Date.now() > deadline) {
-        failed = `Stopped after ${Math.round(timeoutMs / 60_000)} minutes.`;
+      const stopped = Date.now() > deadline ? `Stopped after ${Math.round(timeoutMs / 60_000)} minutes.` : stopFor;
+      if (stopped) {
+        failed = stopped;
         await call("rebuild_stop", { project }).catch(() => {});
         break;
       }
     }
 
+    // Done with the run itself: what it built is read and signed with nothing of it running and its token gone.
+    box.stop();
+    proxy.revoke(token);
     // What it built, whether or not it got to Ready.
     try {
       const built = await box.built();
@@ -387,9 +440,11 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, secrets: R
     clearInterval(ticker);
     await client.close().catch(() => {});
     sandbox?.stop();
+    proxy.revoke(token);
     await flush();
     await file.call("finish", { id: run.id, status: failed ? "failed" : "done", commits, ...(failed && { error: cut(redact(failed), LIMITS.error) }) }).catch((e: unknown) => void say(`Run ${run.id}: couldn't finish: ${e instanceof Error ? e.message : String(e)}`));
     say(`Run ${run.id}: ${failed ?? "done"}.`);
+    live.delete(dir);
     rmSync(dir, { recursive: true, force: true });
   }
 }

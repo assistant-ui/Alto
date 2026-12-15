@@ -19,7 +19,7 @@ import { join } from "node:path";
 import type { Run } from "../backend/src/store.ts";
 import collect from "./collect.mjs?raw";
 import craftSh from "./craft.sh?raw";
-import { runCraft, type Sandbox } from "./craft.ts";
+import { runCraft, type Claude, type Sandbox } from "./craft.ts";
 import sign from "./sign.mjs?raw";
 import { ensureKit } from "./kit.ts";
 import { collectArgs, uploadApp, type Bakeoff, type Built } from "./runner.ts";
@@ -84,9 +84,9 @@ const asUser = (user: string, args: string[], cwd: string, home: string, input =
 
 /**
  * The sandbox in appOS Cloud's container: Craft Anything as the slot's user on the run's folder, which only that user
- * can enter, with Claude's key and nothing else of the runner's.
+ * can enter, with `env` (what Claude Code gets) and nothing else of the runner's.
  */
-function processSandbox(run: Run, dir: string, claude: Record<string, string>, user: string): Sandbox {
+function processSandbox(run: Run, dir: string, env: Record<string, string>, user: string): Sandbox {
   const { uid, gid } = idsOf(user);
   const home = join(dir, ".home");
   const tmp = join(dir, ".tmp");
@@ -100,7 +100,7 @@ function processSandbox(run: Run, dir: string, claude: Record<string, string>, u
     server: {
       command: "bash",
       args: ["-c", craftSh, "craft", run.craft!.mode],
-      env: { PATH: process.env.PATH ?? "", WORK: dir, RUN_USER: user, ENABLE_CLAUDEAI_MCP_SERVERS: "false", DISABLE_AUTOUPDATER: "1", ...claude },
+      env: { PATH: process.env.PATH ?? "", WORK: dir, RUN_USER: user, ...env },
       stderr: "pipe",
     },
     work: dir,
@@ -114,11 +114,11 @@ function processSandbox(run: Run, dir: string, claude: Record<string, string>, u
 }
 
 /** Runs one craft run claimed for appOS Cloud by slot `slot`, or fails it at once if it isn't one appOS Cloud runs. */
-export async function runCloud(file: Pick<Bakeoff, "call">, run: Run, settings: CloudSettings, slot: number): Promise<void> {
+export async function runCloud(file: Pick<Bakeoff, "call">, run: Run, settings: CloudSettings, claude: Claude, slot: number): Promise<void> {
   const refused = cloudRefusal(run);
   if (refused) {
     await file.call("finish", { id: run.id, status: "failed", commits: [], error: refused });
     return;
   }
-  await runCraft(file, run, settings.claude, { open: (dir) => processSandbox(run, dir, settings.claude, slotUser(slot)), timeoutMs: settings.timeoutMs, tokens: settings.tokens });
+  await runCraft(file, run, claude, { open: (dir, env) => processSandbox(run, dir, env, slotUser(slot)), timeoutMs: settings.timeoutMs });
 }
