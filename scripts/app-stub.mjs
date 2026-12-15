@@ -13,14 +13,21 @@
 //     cloud's do ("<code>: <message>"); they are gone when the stub stops.
 //   - <url>/__appos/actor/stub/_rpc takes the page's liveWorker.call(method, …args), as the runner does: the class's
 //     method, with the same caller.
+//   - <url>/__appos/actor/stub/_oauth and <url>/dbcr/<DID>/start and /callback are host-owned sign-in
+//     (workers/cloud/oauth-signin.ts), with this stub as the host and the owner always the one signed in: the clients the
+//     page gives and the flows are kept in memory, and the way back from the callback is the page itself.
+//   - <url>/__appos/actor/kept/<path> reaches a second LiveWorker of the class, made when first asked for, with storage
+//     of its own (startStub's `kept()` answers it): another of the app's files, for a page that reads one (Draw).
 //   - Its schedules never come due, and signUrl() has no address to sign at.
 //
 // An app with no LiveWorker in its manifest gets its page alone, on a local file (appos.liveFile() has no actor).
 //
 // It listens on the app's dev port, or the next free one, and prints the page's URL. The LiveWorker's env is the app's
-// apps/<app>/.env, if it has one (git ignores it): the secrets `appos secrets` gives it in the cloud, Google Calendar
-// Connector's GOOGLE_* for a dummy Google, say. A check script can import startStub(app, { env }) instead, which
-// answers { url, close }.
+// apps/<app>/.env, if it has one (git ignores it): the secrets `appos secrets` gives it in the cloud, Calendar's
+// GOOGLE_* for a fake Google, say. A check script can import startStub(app, { env }) instead, which
+// answers { url, close }, and `storage`, the LiveWorker's ctx.storage, for an app that has one (`kept()`: the second one's).
+// Its `platform` adds to or replaces what the stub's platform gives the LiveWorker: `connections(ticket, op, input)`, say,
+// for an env.appos.github that answers as the request's x-appos-ticket names its caller.
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseEnv } from "node:util";
@@ -33,7 +40,7 @@ import { backendReactShim } from "../apps/static-app.vite.ts";
 const repo = resolve(import.meta.dirname, "..");
 const OWNER = "simon";
 
-export async function startStub(app, { env = {} } = {}) {
+export async function startStub(app, { env = {}, platform: more = {} } = {}) {
   const root = join(repo, "apps", app);
   const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"));
   // An app with no LiveWorker (appos.actors) is its page alone, on a local file of its own.
@@ -55,8 +62,9 @@ export async function startStub(app, { env = {} } = {}) {
   };
 
   let worker;
+  let kept;
   let url;
-  async function door(req, res, webhook) {
+  async function door(req, res, webhook, to = worker) {
     const headers = new Headers();
     for (const [k, v] of Object.entries(req.headers)) if (typeof v === "string") headers.set(k, v);
     if (webhook) {
@@ -67,12 +75,13 @@ export async function startStub(app, { env = {} } = {}) {
       headers.set("x-appos-roles", "owner");
     }
     const body = req.method === "GET" || req.method === "HEAD" ? undefined : Buffer.concat(await Array.fromAsync(req));
+    if (!webhook && /^\/_oauth(\?|$)/.test(req.url)) return oauthCall(req, res, body);
     // A LiveWorker's call (liveWorker.call), as the runner makes it: the class's method, with the caller, for { result }.
     if (!webhook && req.url === "/_rpc" && req.method === "POST") {
       const { method, args } = JSON.parse(body.toString("utf8") || "{}");
       const caller = { user: headers.get("x-appos-user"), roles: (headers.get("x-appos-roles") ?? "").split(",").filter(Boolean) };
       try {
-        const result = await worker.__apposRpc(method, Array.isArray(args) ? args : [], caller);
+        const result = await to.__apposRpc(method, Array.isArray(args) ? args : [], caller);
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({ result: result === undefined ? null : result }));
       } catch (e) {
@@ -83,11 +92,84 @@ export async function startStub(app, { env = {} } = {}) {
     }
     const gone = new AbortController();
     res.on("close", () => gone.abort());
-    const answer = await worker.fetch(new Request(url + req.url, { method: req.method, headers, body, signal: gone.signal }));
+    const answer = await to.fetch(new Request(url + req.url, { method: req.method, headers, body, signal: gone.signal }));
     res.writeHead(answer.status, Object.fromEntries(answer.headers));
     res.flushHeaders();
     if (answer.body) await pipeline(Readable.fromWeb(answer.body), res).catch(() => {});
     else res.end();
+  }
+  // Host-owned sign-in (workers/cloud/oauth-signin.ts), as AppRunner's _oauth and ShellEntry's /dbcr/<DID>/start and
+  // /callback do it, over memory: the clients the page gives (by config name), the flows. This stub is the host: the
+  // redirect URI is on its own origin, and the person signed in is the file's owner.
+  let oauth;
+  // The host's sealing key for this app, for the stub's run: 32 random bytes, base64url.
+  const STUB_SEAL_KEY = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+  const oauthClients = new Map();
+  const flows = new Map();
+  const flowStore = { get: (k) => flows.get(k), put: (k, v) => void flows.set(k, v), delete: (k) => void flows.delete(k) };
+  const FILE = () => `cloud-${className}-stub`;
+  const sendJson = (res, status, data) => (res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }), res.end(JSON.stringify(data)));
+  const sendResponse = async (res, r) => {
+    const headers = {};
+    for (const [k, v] of r.headers) headers[k] = k === "set-cookie" ? r.headers.getSetCookie() : v;
+    res.writeHead(r.status, headers);
+    res.end(Buffer.from(await r.arrayBuffer()));
+  };
+  async function oauthCall(req, res, body) {
+    if (req.method !== "POST") return sendJson(res, 405, { error: "method" });
+    const { op, client, input } = JSON.parse(body.toString("utf8") || "{}");
+    const def = oauth.oauthDefinition(client);
+    if (typeof def === "string") return sendJson(res, 400, { error: "bad-client", message: def });
+    const refused = oauth.networkRefusal(def, manifest.appos.network);
+    if (refused) return sendJson(res, 400, { error: "bad-client", message: refused });
+    const redirectUri = oauth.redirectUriFor(url, manifest.appos.did);
+    const state = async () => {
+      const r = await worker.__apposOAuth("state", def, {});
+      return sendJson(res, 200, r.status === "needs-client" ? { status: r.status, redirectUri } : r);
+    };
+    if (op === "state") return state();
+    if (op === "set-client") {
+      const c = oauth.clientInput(def, input);
+      if (typeof c === "string") return sendJson(res, 400, { error: "bad-request", message: c });
+      oauthClients.set(def.clientId, oauth.keptClient(def, c));
+      return state();
+    }
+    if (op === "forget-client" || op === "sign-out") {
+      if (op === "forget-client") oauthClients.delete(def.clientId);
+      await worker.__apposOAuth("sign-out", def, {});
+      return state();
+    }
+    if (op !== "start") return sendJson(res, 400, { error: "bad-op" });
+    const flowNonce = oauth.newNonce();
+    const stateNonce = oauth.newNonce();
+    const stateValue = oauth.fileRef(FILE(), stateNonce);
+    const r = await worker.__apposOAuth("start", def, { state: stateValue, redirectUri });
+    if (!r.url) return sendJson(res, 409, { error: "needs-client", message: "Give this app an OAuth client first.", redirectUri });
+    oauth.keepFlow(flowStore, flowNonce, { owner: OWNER, state: stateValue, url: r.url, at: Date.now() }, stateNonce);
+    sendJson(res, 200, { startUrl: `${url}/dbcr/${manifest.appos.did}/start?${new URLSearchParams({ flow: oauth.fileRef(FILE(), flowNonce) })}` });
+  }
+  async function dbcr(req, res) {
+    const u = new URL(req.originalUrl ?? req.url, url);
+    const route = oauth.dbcrRoute(u.pathname);
+    const ref = oauth.parseFileRef(route?.route === "start" ? u.searchParams.get("flow") : u.searchParams.get("state"));
+    if (!route || route.app !== manifest.appos.did || !ref || ref.file !== FILE()) return sendResponse(res, oauth.callbackPage("not-found"));
+    if (route.route === "start") {
+      const r = oauth.startFlow(flowStore, ref.nonce, OWNER, undefined);
+      if ("refused" in r) return sendResponse(res, oauth.callbackPage(r.refused));
+      return sendResponse(res, new Response(null, { status: 302, headers: { location: r.url, "set-cookie": oauth.flowCookie(ref.nonce) } }));
+    }
+    const cookie = oauth.cookieOf(req.headers.cookie ?? null, oauth.FLOW_COOKIE);
+    const taken = oauth.takeFlow(flowStore, ref.nonce, cookie, OWNER);
+    let outcome;
+    if ("refused" in taken) outcome = taken.refused;
+    else {
+      const code = u.searchParams.get("code");
+      const error = u.searchParams.get("error");
+      const r = await worker.__apposOAuth("finish", null, code && error === null ? { state: taken.flow.state, code } : { state: taken.flow.state, error: oauth.errorCode(error) });
+      outcome = r.ok ? "done" : r.error === "denied" ? "access_denied" : "failed";
+    }
+    // No shell here: back to the page itself, which asks its file how it went.
+    return sendResponse(res, new Response(null, { status: 302, headers: { location: `${url}/?dbcr=${encodeURIComponent(outcome)}`, "set-cookie": oauth.flowCookie(null) } }));
   }
   const doors = {
     name: "app-stub-doors",
@@ -98,7 +180,19 @@ export async function startStub(app, { env = {} } = {}) {
           res.end(String(e?.stack ?? e));
         });
       s.middlewares.use("/__appos/actor/stub", serve(false));
+      s.middlewares.use("/__appos/actor/kept", (req, res) =>
+        door(req, res, false, kept().worker).catch((e) => {
+          if (!res.headersSent) res.writeHead(500, { "content-type": "text/plain" });
+          res.end(String(e?.stack ?? e));
+        }),
+      );
       s.middlewares.use("/__appos/h", serve(true));
+      s.middlewares.use("/dbcr", (req, res) =>
+        dbcr(req, res).catch((e) => {
+          if (!res.headersSent) res.writeHead(500, { "content-type": "text/plain" });
+          res.end(String(e?.stack ?? e));
+        }),
+      );
     },
   };
 
@@ -117,9 +211,11 @@ export async function startStub(app, { env = {} } = {}) {
   const { backendModules } = await server.ssrLoadModule(join(repo, "workers/cloud/runtime.ts"));
   const { durableStorage } = await server.ssrLoadModule(join(repo, "scripts/durable-sql.ts"));
   const { Blobs, BlobError, memoryBlobObjects } = await server.ssrLoadModule(join(repo, "workers/cloud/blobs.ts"));
+  oauth = await server.ssrLoadModule(join(repo, "workers/cloud/oauth-signin.ts"));
   modules = backendModules(`export * from ${JSON.stringify(entry)};`, [className]);
   const LiveWorker = (await server.ssrLoadModule("virtual:app-stub"))[className];
-  worker = new LiveWorker({ storage: durableStorage(new DatabaseSync(":memory:")) }, { ...env });
+  const storage = durableStorage(new DatabaseSync(":memory:"));
+  worker = new LiveWorker({ storage }, { ...env });
 
   await server.listen();
   url = `http://127.0.0.1:${server.httpServer.address().port}`;
@@ -138,16 +234,30 @@ export async function startStub(app, { env = {} } = {}) {
   };
   const platform = {
     profiles: async () => [{ id: OWNER, role: "owner", name: "Simon" }],
+    members: async () => ({ owner: OWNER, members: [], roles: {} }),
     webhookUrl: async () => `${url}/__appos/h`,
+    oauthClient: async (name) => oauthClients.get(name),
+    sealKey: async () => STUB_SEAL_KEY,
     schedule: async () => `stub-${++schedules}`,
     blobPut: asCloud((key, bytes, options) => blobs.put(key, new Uint8Array(bytes), options)),
     blobHead: async (key) => blobs.head(key),
     blobPart: async (key, n) => (await blobs.part(key, n))?.slice().buffer ?? null,
     blobDelete: asCloud((key) => blobs.delete(key)),
     blobList: async (options) => blobs.list(options ?? {}),
+    ...more,
   };
-  worker.__apposAttach(platform, { app: manifest.appos.did, owner: OWNER, version: "0", instance: { className, name: "stub", owner: OWNER }, origins: [url] });
-  return { url, close: () => server.close() };
+  const attach = (w, name) => w.__apposAttach(platform, { app: manifest.appos.did, owner: OWNER, version: "0", instance: { className, name, owner: OWNER }, origins: [url] });
+  attach(worker, "stub");
+  let other;
+  kept = () => {
+    if (!other) {
+      const storage = durableStorage(new DatabaseSync(":memory:"));
+      other = { storage, worker: new LiveWorker({ storage }, { ...env }) };
+      attach(other.worker, "kept");
+    }
+    return other;
+  };
+  return { url, storage, kept: () => kept().storage, close: () => server.close() };
 }
 
 if (import.meta.main) {

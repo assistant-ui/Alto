@@ -1,7 +1,7 @@
 // What Mail reads, whatever it reads it from: one small interface, MailSource, with one source today.
 //
 //   google.ts  the person's Gmail, through the publisher's Google OAuth client or their own, read-only (gmail.readonly),
-//              its tokens sealed in this file (vault.ts).
+//              its tokens sealed in this file (apps/shared/google).
 //
 // Every source only reads. None has a call that sends, drafts, labels, archives, deletes or marks mail read.
 

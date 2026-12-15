@@ -1,0 +1,89 @@
+/* The page's own layout. Everything else is the design system's (./ds). */
+/* Light unless the theme button says dark (dark.css). */
+:root {
+  color-scheme: light;
+}
+body {
+  background: var(--ground);
+}
+#root {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+}
+main {
+  flex: 1;
+}
+.hs-footer-note {
+  white-space: nowrap;
+}
+.hs-footer-note a {
+  color: inherit;
+  text-decoration: none;
+}
+.hs-footer-note a:hover {
+  text-decoration: underline;
+}
+/* Only the Footer's bottom row is used here: no name or link columns above it. */
+.hs-footer-top:empty {
+  display: none;
+}
+/* The language list: its search field keeps its hairline while typing, and the list has no shadow. */
+.hs-lang-search:focus-within {
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.hs-lang-pop {
+  box-shadow: none;
+}
+/* Phone widths. The bar has no menu button here, so its name lines up with the footer's edge. */
+.hs-navbar.is-compact .hs-navbar-row {
+  padding: 0 var(--space-24);
+}
+/* The footer stays one row at every width. Narrow, its buttons keep only their icons (their names stay for screen readers). */
+.ex-theme {
+  padding: 0 var(--space-10, 10px);
+}
+@container (max-width: 640px) {
+  .hs-footer-bottom {
+    position: relative;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+  }
+  .hs-footer-extra {
+    flex-wrap: nowrap;
+    margin-left: auto;
+    margin-right: calc(var(--space-10, 10px) * -1);
+  }
+  /* The language list opens from the row's right edge, inside the screen. */
+  .hs-lang {
+    position: static;
+  }
+  .hs-lang-pop {
+    bottom: calc(100% - var(--space-8));
+    width: min(280px, 100%);
+  }
+}
+@container (max-width: 480px) {
+  .hs-footer-ctl {
+    padding: 0 var(--space-10, 10px);
+  }
+  .hs-footer-ctl > span:not(.hs-iconswap) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+/* The narrowest phones: tighter edges, so the copyright and the three buttons still share the row. */
+@media (max-width: 360px) {
+  .hs-footer,
+  .hs-navbar.is-compact .hs-navbar-row {
+    padding: 0 var(--space-16);
+  }
+  .hs-footer-bottom {
+    gap: var(--space-8);
+  }
+}

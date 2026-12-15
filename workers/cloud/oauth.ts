@@ -6,12 +6,12 @@
 // The issuer is the dashboard's origin (the first shell origin). A token is for one file: its `resource` is a URL at
 // the file's address or under it (…/<name>/mcp), and the token stays bound to that file and to the grant the person
 // consented to, so a rename, a revoke or losing access ends it.
-import { cleanText } from "../dashboard/src/lib/shown-name";
-import { randomId } from "./b64";
-import { cleanHandle } from "../dashboard/src/lib/handles";
-import { isPublicHost } from "../dashboard/src/lib/swbn/identity";
-import { fromBase64, toBase64Url } from "../dashboard/src/lib/swbn/keys";
-import type { Role } from "../dashboard/src/lib/live-workers/model";
+import { cleanText } from "../dashboard/src/lib/shown-name.ts";
+import { randomId } from "./b64.ts";
+import { cleanHandle } from "../dashboard/src/lib/handles.ts";
+import { isPublicHost } from "../dashboard/src/lib/swbn/identity.ts";
+import { fromBase64, toBase64Url } from "../dashboard/src/lib/swbn/keys.ts";
+import type { Role } from "../dashboard/src/lib/live-workers/model.ts";
 
 export const OAUTH = {
   /** Access tokens: as long as an app token. */
@@ -202,8 +202,9 @@ export interface ClientInfo {
 
 /**
  * appOS's own clients, built in with fixed ids: the consent page shows them as appOS's, and Deny returns to them. Its
- * own hosts can't publish a metadata document (clientOf), and its own tools don't register themselves. The git
- * credential helper (packages/appos-cli/dev/commands.mjs) is a native client on a loopback port.
+ * own hosts can't publish a metadata document (clientOf) or be another client's redirect URI (authorizeRequest), and
+ * its own tools don't register themselves. The git credential helper (packages/appos-cli/dev/commands.mjs) is a native
+ * client on a loopback port.
  */
 export const APPOS_CLIENTS: Readonly<Record<string, ClientInfo>> = {
   "appos-git": {
@@ -255,11 +256,10 @@ export function cleanUserCode(raw: unknown): string | undefined {
 export const cleanDeviceName = (v: unknown) => cleanText(v, 80);
 
 export class OAuthError extends Error {
-  constructor(
-    readonly error: string,
-    message: string,
-  ) {
+  readonly error: string;
+  constructor(error: string, message: string) {
     super(message);
+    this.error = error;
   }
 }
 
@@ -285,7 +285,10 @@ export function clientDocUrl(raw: unknown): URL | undefined {
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 export const isLoopback = (u: URL) => u.protocol === "http:" && LOOPBACK.has(u.hostname);
 
-/** A redirect URI a client may register: https, or http on a loopback host; no fragment, no credentials. */
+/**
+ * A redirect URI a client may register: https, or http on a loopback host; no fragment, no credentials. Only appOS's
+ * own clients return to appOS's own hosts (oauth-routes.ts authorizeRequest).
+ */
 function checkRedirectUri(raw: unknown): string | undefined {
   if (typeof raw !== "string" || raw.length > 2048) return undefined;
   let u: URL;

@@ -11,7 +11,8 @@ const MAX_PROSE_WORDS = 380;
 export function checkSummary(md: string): string | undefined {
   // The blocks as the page draws them (web/src/markdown.tsx): marked's code tokens, whatever the fence or line endings.
   for (const t of marked.lexer(md, { gfm: true })) {
-    const lang = t.type === "code" ? (t.lang ?? "") : "";
+    if (t.type !== "code") continue;
+    const lang = t.lang ?? "";
     if (!isReviewBlockLang(lang)) continue;
     const r = checkReviewBlock(lang, t.text);
     if (!r.ok) return `Your \`\`\`${lang} block is invalid: ${r.error}`;

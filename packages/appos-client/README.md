@@ -11,11 +11,22 @@ const model = await appos.LanguageModel.create();
 console.log(await model.prompt("Hello"));
 ```
 
-`appos.LanguageModel` is how an app calls a model. The spec says what each capability does (https://appos-examples.assistant-ui.workers.dev/#/ai-and-voice).
+`appos.LanguageModel` is how an app calls a model. The spec says what each capability does (https://appos.assistant-ui.workers.dev/a/did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples#/ai-and-voice).
 
 appOS shows an app once its page has first painted. An app that paints before
 it looks ready holds it off: `const show = appos.delayShow()` as it starts,
 then `show()` once it's ready (appOS waits a few seconds at most).
+
+## Keeping data
+
+An app's frame storage (cookies, `localStorage`, IndexedDB, OPFS) is an
+ephemeral cache. Safari and the iPhone app wipe it every time they quit, and
+every browser keeps it apart for each site the app is embedded in. Real data
+goes in files or the app's backend: a LiveWorker (`appos.actors`; open the
+file's with `appos.liveWorkers.open(file.actor)`), on the host appOS picks for
+the person. Keep only what can be rebuilt from there (a view setting, a copy
+for speed) in the frame. A secret a person gives the app goes to its backend,
+sealed with `env.appos.sealKey()`.
 
 ## Making the bundle
 
@@ -78,29 +89,6 @@ file of a bundle, the server's code is public: secrets go in `appos secrets`,
 which its LiveWorkers get as `env` too (a Next app's `.env` files, else the
 app's `.env` or `--env <file>`).
 
-## Service apps
-
-An app can serve other apps through fixed actions, without handing them what it
-holds (Google Calendar Connector answers `listEvents` and `getEvent`, and keeps
-the Google sign-in). It lists the apps that may call it, by exact DID, in its
-signed manifest, so the list ships with each release and no caller can add
-itself:
-
-```json
-{ "appos": { "home": true, "service": { "callers": ["did:web:example.com:apps:calendar"] } } }
-```
-
-A caller's server (`appos.server`) calls an action with a POST to
-`https://services.appos.invalid/<service DID>/<action>` and a JSON body. The
-call goes to appOS, never through the shell: appOS knows the calling app and
-the person from the server it runs, checks the service's newest build's list,
-and sends the call to the person's home file of the service app as
-`POST /appos/service/<action>`, where `env.appos.caller().serving` is
-`{ role: "service", app: <caller's DID> }`. Its answer comes back as it is.
-appOS's own refusals are `{ error, message }`: `not-a-service` (404),
-`not-allowed` (403, not on the list), `not-set-up` (409, the person hasn't
-opened the service app yet).
-
 ## The APIs an app uses
 
 An app's manifest lists the appOS APIs it may use in `appos.apis`. The list is
@@ -116,9 +104,10 @@ and appOS asks the person nothing.
 | --- | --- | --- |
 | `"ai"` | `appos.LanguageModel` and `aiCall`; without it, the app's server's model calls are refused too | the first time the app calls a model |
 | `"microphone"` | `appos.voice.transcribe` | the first time it listens |
+| `"notifications"` | pushing the notices its LiveWorkers send with `env.appos.notify` to the person's devices, even with appOS closed (without it they stay in appOS's account menu, and `notify()` still works); the build adds it when the app's code or built LiveWorker calls `env.appos.notify` | as the app opens, signed in only; the app's page can't ask or read the answer |
 | `"files"` | `appos.files` (the Open and New dialogs, `list`, `recent`, the Files app's calls), `newLiveFile`, `openLiveFile`, `shareFile` | never: declared is enough |
 | `"install"` | `appos.install` | appOS's install prompt, as before |
-| `"sign-in"` | `appos.signInRedirect` (experimental) | each time: appOS names the sign-in page's origin before the tab goes there |
+| `"sign-in"` | `liveWorker.oauth(client)` (experimental, host-owned sign-in: the provider sends its code to the file's host at `https://<host>/dbcr/<app DID>/callback`, and the file's backend redeems it) | each time `signIn()` takes the tab: appOS asks first, naming the app and the file |
 
 What has a field of its own is declared there, as before: `appos.network`
 (what its server and LiveWorkers may fetch), `appos.actors` (LiveWorkers, and
@@ -129,7 +118,7 @@ sharing their files), `appos.server`, `appos.connections`, `appos.storage`,
 `openSettings`, `openExternal` and `embed`.
 
 A manifest without `appos.apis` is from before it: appOS leaves every API open
-to it. `appos()` and `withAppOS` fill the list in the built manifest: they add
+to it except `"notifications"`, which an app gets only by listing it. `appos()` and `withAppOS` fill the list in the built manifest: they add
 each API the app's code calls (`appos()` reads every module the build reads,
 `withAppOS` the app's own source files), keep what it lists, and say what they
 added. A manifest without the field gets one, so every build declares its

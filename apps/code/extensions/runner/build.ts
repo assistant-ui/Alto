@@ -236,7 +236,7 @@ export async function runBuild(workspace: Workspace, log: (text: string) => void
     steps.some((step, i) =>
       step.options.outfile === undefined
         ? path.startsWith(places[i]) && outputs.includes(path) && !inputs.has(path)
-        : [step.output.replace(/^\.\//, ""), `${step.output.replace(/^\.\//, "")}.map`].includes(path)));
+        : [step.output.replace(/^\.\//, ""), `${step.output.replace(/^\.\//, "")}.map`].includes(path));
   const isOutput = (path: string) => isWritten(path) || (outputs.includes(path) && !inputs.has(path));
   // A dependency's own files would mean reading all of node_modules on every build; its manifest changes with its
   // version, and node_modules' top files (npm's .package-lock.json, pnpm's .modules.yaml) with any install.

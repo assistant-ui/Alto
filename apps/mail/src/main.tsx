@@ -1,17 +1,19 @@
 // Mail's page: your mail, read-only. Folders and labels, a list, a search, and the message you open with its thread.
-// Everything comes through this app's LiveWorker (backend/src/index.ts), which reads your Gmail through its publisher's
-// Google OAuth client or your own; this page never sees a token. With the publisher's client, Sign in with Google is
-// appOS's federation sign-in (GoogleSignIn below): no address to copy. Nothing here sends, archives, labels
+// Everything comes from this app's LiveWorker (backend/src/index.ts), called straight from this page (../../shared/direct.ts), which reads your Gmail through its publisher's
+// Google OAuth client or your own; this page never sees a token. Sign in with Google is the host's
+// (apps/shared/google/SignIn.tsx: liveWorker.oauth(gmail)). Nothing here sends, archives, labels
 // or marks mail read. What was shown is kept on this device too (kept.ts), so it opens offline.
 // Drawn with appos-ui, as nomOS and the Board are.
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { Button, Input } from "appos-ui";
+import { GoogleSetup, type GoogleWords } from "../../shared/google/SignIn";
+import { gmail } from "../../shared/google/clients";
+import { callDirect } from "../../shared/direct";
 import { ago } from "appos-ui/ago";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
-import { AUTH_PROXY_URL, LOCAL_AUTH_PROXY_URL } from "../../../workers/sandbox/src/config";
-import type { GoogleStatus, Kept, MailFolder, MailList, MailMessage, MailSummary, Status } from "../backend/src/index";
+import type { Kept, MailFolder, MailList, MailMessage, MailSummary, Status } from "../backend/src/index";
 import { keptClear, keptGet, keptPut } from "./kept";
 import { safeMailHtml } from "./safe-html";
 
@@ -91,13 +93,12 @@ function useMessage(worker: LiveWorker, id: string | undefined) {
     if (!id) return;
     let live = true;
     setProblem(undefined);
-    void keptGet<{ message: MailMessage; at: number }>(`message:${id}`).then((k) => live && k && setShown((s) => (s?.id === id ? s : { id, ...k })));
-    worker
-      .call<Kept<{ message: MailMessage }>>("message", id)
+    void keptGet<{ message: MailMessage; at: number }>(worker.id, `message:${id}`).then((k) => live && k && setShown((s) => (s?.id === id ? s : { id, ...k })));
+    callDirect<Kept<{ message: MailMessage }>>(worker, "message", id)
       .then((r) => {
         if (!live) return;
         setShown({ id, message: r.message, at: r.at, ...(r.stale && { stale: r.stale }) });
-        void keptPut(`message:${id}`, { message: r.message, at: r.at });
+        void keptPut(worker.id, `message:${id}`, { message: r.message, at: r.at });
       })
       .catch((e) => live && setProblem(errorText(e)));
     return () => {
@@ -196,11 +197,11 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    void keptGet<MailFolder[]>("folders").then((f) => f && setFolders((now) => (now.length ? now : f)));
-    worker.call<MailFolder[]>("folders").then(
+    void keptGet<MailFolder[]>(worker.id, "folders").then((f) => f && setFolders((now) => (now.length ? now : f)));
+    callDirect<MailFolder[]>(worker, "folders").then(
       (f) => {
         setFolders(f);
-        void keptPut("folders", f);
+        void keptPut(worker.id, "folders", f);
       },
       () => undefined,
     );
@@ -211,13 +212,12 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
       let live = true;
       setLoading(true);
       setProblem(undefined);
-      void keptGet<Kept<MailList>>(`list:${q}`).then((k) => live && k && setList((now) => (now?.query === q ? now : { ...k, query: q })));
-      worker
-        .call<Kept<MailList>>("list", q, { limit: n })
+      void keptGet<Kept<MailList>>(worker.id, `list:${q}`).then((k) => live && k && setList((now) => (now?.query === q ? now : { ...k, query: q })));
+      callDirect<Kept<MailList>>(worker, "list", q, { limit: n })
         .then((r) => {
           if (!live) return;
           setList({ ...r, query: q });
-          void keptPut(`list:${q}`, r);
+          void keptPut(worker.id, `list:${q}`, r);
         })
         .catch((e) => live && setProblem(errorText(e)))
         .finally(() => live && setLoading(false));
@@ -292,7 +292,7 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
             </div>
           )}
           <p className="px-gutter py-3 text-meta text-muted-foreground">
-            {`${status.google?.account ?? "Gmail"}, read-only.`}
+            {`${status.accounts?.[0]?.account ?? "Gmail"}, read-only.`}
           </p>
         </section>
         {open ? <Reader worker={worker} id={open} onOpen={setOpen} onBack={() => setOpen(undefined)} /> : <div className="hidden flex-1 items-center justify-center text-muted-foreground md:flex">Pick a message.</div>}
@@ -303,307 +303,7 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
 
 // ---- Accounts: Gmail, through the publisher's Google OAuth client or your own
 
-/** appOS's auth proxy: the local sandbox's for a copy on the local one. */
-const AUTH_PROXY = location.hostname.endsWith(".localhost") ? LOCAL_AUTH_PROXY_URL : AUTH_PROXY_URL;
-const PROXY_ORIGIN = new URL(AUTH_PROXY).origin;
-/** Set while the tab is away at the publisher's sign-in page (a sign-in by redirect): on return, claim the code. */
-const REDIRECTED = "mail:signin-redirect";
-const stored = {
-  get: () => {
-    try {
-      return localStorage.getItem(REDIRECTED);
-    } catch {
-      return null;
-    }
-  },
-  set: (v: string | null) => {
-    try {
-      if (v === null) localStorage.removeItem(REDIRECTED);
-      else localStorage.setItem(REDIRECTED, v);
-    } catch {
-      // Without storage the redirect's return can't be told apart: the person signs in again.
-    }
-  },
-};
-
-type Proof = { did: string; chain: string };
-const proofOf = () =>
-  fetch("/__appos/proof")
-    .then((r) => (r.ok ? (r.json() as Promise<Proof>) : undefined))
-    .catch(() => undefined);
-
-/**
- * Sign in with Google through the publisher's sign-in page (`redirect`, GoogleStatus.handBack), appOS's federation
- * sign-in (appOS examples/sign-in):
- *   - The popup: this page frames appOS's auth proxy with its origin proof. The proxy's button opens the publisher's
- *     page as a popup, which goes to Google; the code comes back through the proxy to this page only, and the file
- *     redeems it (googleFinish) with its PKCE secret and the client secret.
- *   - When the browser blocks the popup: the tab goes to the publisher's page and back (appos.signInRedirect). The
- *     code waits in that site's cookie; this page frames its claim page, which checks the proof and, on a tap (no tap
- *     once granted), hands the code to this origin for this sign-in's PKCE secret.
- */
-function GoogleSignIn({ worker, redirect, onChange }: { worker: LiveWorker; redirect: string; onChange: () => void }) {
-  const [round, setRound] = useState(0);
-  const [returning, setReturning] = useState(() => stored.get() !== null);
-  const again = () => {
-    stored.set(null);
-    setReturning(false);
-    setRound((r) => r + 1);
-  };
-  return returning ? <ClaimFrame key={round} worker={worker} redirect={redirect} onChange={onChange} onAgain={again} /> : <PopupSignIn key={round} worker={worker} redirect={redirect} onChange={onChange} onAgain={again} />;
-}
-
-type SignInProps = { worker: LiveWorker; redirect: string; onChange: () => void; onAgain: () => void };
-
-function PopupSignIn({ worker, redirect, onChange, onAgain }: SignInProps) {
-  const frame = useRef<HTMLIFrameElement>(null);
-  const [note, setNote] = useState<string>();
-  const [blocked, setBlocked] = useState<string>();
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    const f = frame.current!;
-    let port: MessagePort | undefined;
-    let live = true;
-    const connect = async () => {
-      const proof = await proofOf();
-      if (!live) return;
-      if (!proof) return setNote("This copy of Mail can't sign in: it isn't on an origin appOS can vouch for.");
-      let authorize: string;
-      try {
-        authorize = (await worker.call<{ url: string }>("googleStart")).url;
-      } catch (e) {
-        return live && setNote(errorText(e));
-      }
-      if (!live) return;
-      const q = (p: Record<string, string>) => `${redirect}?${new URLSearchParams(p)}`;
-      const channel = new MessageChannel();
-      port = channel.port1;
-      port.onmessage = async (e) => {
-        const d = e.data as { type?: string; result?: { code?: string; state?: string }; reason?: string };
-        if (d.type === "signed-in") {
-          setNote("Signing in…");
-          try {
-            await worker.call("googleFinish", { code: d.result?.code, state: d.result?.state });
-            onChange();
-          } catch (err) {
-            setNote(errorText(err));
-            setFailed(true);
-          }
-        } else if (d.type === "rejected") {
-          setNote("Not signed in: the sign-in was cancelled.");
-          setFailed(true);
-        } else if (d.type === "refused") setNote(`appOS's sign-in refused this copy: ${d.reason}`);
-        else if (d.type === "blocked") setBlocked(q({ appos: "start", did: proof.did, authorize }));
-      };
-      // To the proxy's origin only: it checks the proof against this frame's origin before it speaks for the app.
-      f.contentWindow?.postMessage({ type: "appos-auth:connect", ...proof, provider: q({ appos: "signin", authorize }), label: "Sign in with Google" }, PROXY_ORIGIN, [channel.port2]);
-    };
-    f.addEventListener("load", () => void connect(), { once: true });
-    f.src = AUTH_PROXY;
-    return () => {
-      live = false;
-      port?.close();
-    };
-  }, [worker, redirect, onChange]);
-  return (
-    <div className="flex flex-col gap-2 pt-2">
-      <iframe ref={frame} title="Sign in with Google" className="block h-12 w-full border-0" />
-      {blocked && (
-        <p>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              stored.set(String(Date.now()));
-              appos.signInRedirect(blocked).catch((e) => {
-                stored.set(null);
-                setNote(errorText(e));
-              });
-            }}
-          >
-            Sign in in this tab instead
-          </Button>
-        </p>
-      )}
-      {note && <p className="text-meta text-muted-foreground">{note}</p>}
-      {failed && (
-        <Button variant="ghost" size="sm" className="self-start" onClick={onAgain}>
-          Try again
-        </Button>
-      )}
-    </div>
-  );
-}
-
-function ClaimFrame({ worker, redirect, onChange, onAgain }: SignInProps) {
-  const frame = useRef<HTMLIFrameElement>(null);
-  const [note, setNote] = useState<string>();
-  const [failed, setFailed] = useState(false);
-  const site = new URL(redirect).origin;
-  useEffect(() => {
-    const f = frame.current!;
-    let sent = false;
-    const fail = (text: string) => {
-      stored.set(null);
-      setNote(text);
-      setFailed(true);
-    };
-    const onMessage = async (e: MessageEvent) => {
-      if (e.source !== f.contentWindow || e.origin !== site) return;
-      const d = e.data as { type?: string; result?: { code?: string; state?: string }; reason?: string };
-      if (d?.type === "appos-claim:ready" && !sent) {
-        sent = true;
-        const proof = await proofOf();
-        if (!proof) return fail("This copy of Mail can't sign in: it isn't on an origin appOS can vouch for.");
-        let verifier: string;
-        try {
-          verifier = (await worker.call<{ verifier: string }>("googleClaimSecret")).verifier;
-        } catch (err) {
-          return fail(errorText(err));
-        }
-        // The secret goes to the publisher's origin only.
-        f.contentWindow?.postMessage({ type: "appos-claim", ...proof, verifier }, site);
-      } else if (d?.type === "appos-claim:result") {
-        setNote("Signing in…");
-        try {
-          await worker.call("googleFinish", { code: d.result?.code, state: d.result?.state });
-          stored.set(null);
-          onChange();
-        } catch (err) {
-          fail(errorText(err));
-        }
-      } else if (d?.type === "appos-claim:failed") fail(d.reason ?? "The sign-in didn't finish.");
-    };
-    addEventListener("message", onMessage);
-    f.src = `${redirect}?appos=claim`;
-    return () => removeEventListener("message", onMessage);
-  }, [worker, redirect, site, onChange]);
-  return (
-    <div className="flex flex-col gap-2 pt-2">
-      <iframe ref={frame} title="Finish signing in" className="block h-12 w-full border-0" />
-      {note && <p className="text-meta text-muted-foreground">{note}</p>}
-      {failed && (
-        <Button variant="ghost" size="sm" className="self-start" onClick={onAgain}>
-          Start again
-        </Button>
-      )}
-    </div>
-  );
-}
-
-function GoogleSetup({ worker, google, onChange }: { worker: LiveWorker; google?: GoogleStatus; onChange: () => void }) {
-  const [id, setId] = useState("");
-  const [secret, setSecret] = useState("");
-  const [address, setAddress] = useState("");
-  const [signin, setSignin] = useState<string>();
-  const [problem, setProblem] = useState<string>();
-  const run = (work: () => Promise<unknown>) =>
-    void work().then(
-      () => setProblem(undefined),
-      (e) => setProblem(errorText(e)),
-    );
-
-  if (google?.noVault) return <p className="py-3">This copy of Mail has no vault key from its publisher, so it can't keep a Google sign-in here.</p>;
-  const publisher = !!google?.client?.publisher;
-  const redirect = google?.redirectUri ?? "http://127.0.0.1";
-  if (google?.account)
-    return (
-      <div className="flex items-center gap-2 py-3">
-        <p className="flex-1">
-          Reading {google.account} (Gmail, read-only){publisher ? "" : ", with your own OAuth client"}.
-        </p>
-        <Button variant="ghost" size="sm" onClick={() => run(() => worker.call("googleDisconnect").then(() => keptClear()).then(onChange))}>
-          Disconnect
-        </Button>
-      </div>
-    );
-  return (
-    <div className="space-y-4 py-3">
-      {!publisher && (
-        <section>
-          <h3 className="font-medium">1. Your own Google OAuth client</h3>
-          <p className="text-meta text-muted-foreground">
-            Mail reads Gmail with an OAuth client from your own Google Cloud project, so your mail goes from Google to this file and nowhere else. In Google Cloud: turn on the Gmail API, set up the consent screen
-            (External, Testing, yourself as a test user), then Credentials → Create OAuth client ID → Desktop app. Mail asks only for gmail.readonly. The secret is kept sealed in this file.
-          </p>
-          {google?.client ? (
-            <p className="pt-2 text-meta">
-              Client {google.client.id.slice(0, 18)}… is set.{" "}
-              <button type="button" className="underline underline-offset-2" onClick={() => run(() => worker.call("googleDisconnect").then(onChange))}>
-                Use another
-              </button>
-            </p>
-          ) : (
-            <form
-              className="flex flex-col gap-2 pt-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                run(() => worker.call("googleClient", id, secret).then(onChange));
-              }}
-            >
-              <Input aria-label="Client ID" placeholder="Client ID (…apps.googleusercontent.com)" value={id} onChange={(e) => setId(e.target.value)} />
-              <Input aria-label="Client secret" placeholder="Client secret" type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />
-              <Button type="submit" variant="secondary" disabled={!id.trim() || !secret.trim()}>
-                Save client
-              </Button>
-            </form>
-          )}
-        </section>
-      )}
-      {google?.client && google.handBack && (
-        <section>
-          <h3 className="font-medium">Sign in to Google</h3>
-          <p className="text-meta text-muted-foreground">Mail asks only to read your Gmail. Google's sign-in opens in a window, and you come back here signed in.</p>
-          <GoogleSignIn worker={worker} redirect={redirect} onChange={onChange} />
-        </section>
-      )}
-      {google?.client && !google.handBack && (
-        <section>
-          <h3 className="font-medium">{publisher ? "Sign in to Google" : "2. Sign in to Google"}</h3>
-          <p className="text-meta text-muted-foreground">
-            A Desktop client sends you back only to http://127.0.0.1, where nothing answers, so this one step is by hand: after you agree, that page won't load (that's
-            expected). Copy its whole address from the address bar and paste it here.
-          </p>
-          <div className="flex flex-col gap-2 pt-2">
-            <Button
-              variant="secondary"
-              onClick={() =>
-                run(async () => {
-                  const { url } = await worker.call<{ url: string }>("googleStart");
-                  setSignin(url);
-                  window.open(url, "_blank", "noopener");
-                })
-              }
-            >
-              Sign in to Google
-            </Button>
-            {signin && (
-              <p className="text-meta text-muted-foreground">
-                Didn't open?{" "}
-                <a className="underline underline-offset-2" href={signin} target="_blank" rel="noopener noreferrer">
-                  Open Google's sign-in
-                </a>
-              </p>
-            )}
-            <form
-              className="flex gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                run(() => worker.call("googleFinish", address).then(onChange));
-              }}
-            >
-              <Input aria-label="The address Google sent you to" placeholder={`${redirect}?state=…&code=…`} value={address} className="flex-1" onChange={(e) => setAddress(e.target.value)} />
-              <Button type="submit" disabled={!address.trim()}>
-                Connect
-              </Button>
-            </form>
-          </div>
-        </section>
-      )}
-      {problem && <p className="text-meta text-destructive">{problem}</p>}
-    </div>
-  );
-}
+const WORDS: GoogleWords = { app: "Mail", service: "Gmail", api: "Gmail API", scope: "gmail.readonly", yours: "your mail" };
 
 function Accounts({ worker, status, onChange, onDone }: { worker: LiveWorker; status: Status; onChange: () => void; onDone?: () => void }) {
   return (
@@ -618,7 +318,7 @@ function Accounts({ worker, status, onChange, onDone }: { worker: LiveWorker; st
       </header>
       <main className="mx-auto max-w-2xl px-gutter py-4">
         <p>Mail reads your mail, read-only. It never sends, archives, labels or marks anything read.</p>
-        <GoogleSetup worker={worker} google={status.google} onChange={onChange} />
+        <GoogleSetup worker={worker} client={gmail} {...(status.accounts?.[0] && { account: status.accounts[0].account })} words={WORDS} onChange={onChange} onSignedOut={() => Promise.all([keptClear(), callDirect(worker, "forgetKept")])} />
       </main>
     </div>
   );
@@ -631,17 +331,17 @@ function App({ worker }: { worker: LiveWorker }) {
   const [problem, setProblem] = useState<string>();
   const [settings, setSettings] = useState(false);
   const refresh = useCallback(() => {
-    worker.call<Status>("status").then(
+    callDirect<Status>(worker, "status").then(
       (s) => {
         setStatus(s);
         setProblem(undefined);
-        void keptPut("status", s);
+        void keptPut(worker.id, "status", s);
       },
       (e) => setProblem(errorText(e)),
     );
   }, [worker]);
   useEffect(() => {
-    void keptGet<Status>("status").then((s) => s && setStatus((now) => now ?? s));
+    void keptGet<Status>(worker.id, "status").then((s) => s && setStatus((now) => now ?? s));
     refresh();
   }, [refresh]);
 

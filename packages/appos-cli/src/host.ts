@@ -1,7 +1,7 @@
 /**
  * `appos host …`: an agent's host actions on a personal host (the host serves
  * /api/cloud/cli/host/*; no server for it is in this repo). The person approves one sign-in for this machine's agent, in person on the host's own page, for exactly the
- * actions below and no app's files; it is listed with their sign-ins (the host's page and the Accounts page, from appOS's menu: Manage accounts),
+ * actions below and no app's files; it is listed with their sign-ins (the host's page and the Accounts page, from the avatar's menu in the header: Manage accounts),
  * where they end it, and the host records each action it takes.
  *
  *   appos host login <host>     the device grant with `scope` naming the actions: prints the link and code, then waits
@@ -22,9 +22,7 @@
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { defaultCredentialsFile } from "aui-auth/cli";
-// A personal host issues unbound tokens: its login is aui-auth 0.3.0's (auth.ts).
-import { cli } from "aui-auth-unbound/cli";
+import { cli, defaultCredentialsFile } from "aui-auth/cli";
 import { Usage, flag, has, parseArgs } from "./args.ts";
 import { SignedOut, discoverIssuer, guardRefresh, hostIssuer, isLoopback } from "./auth.ts";
 import { configDir, readJson } from "./config.ts";
@@ -68,11 +66,13 @@ function signedInHosts(): string[] {
   return hosts.filter((h) => existsSync(loginFile(h))).sort();
 }
 
-/** One host action: the device access token as the bearer; the host's refusal as an error that says what to do. */
+/** One host action: the device access token with its proof; the host's refusal as an error that says what to do. */
 async function call(host: string, method: string, path: string, body: BodyInit | undefined, headers: Record<string, string>): Promise<unknown> {
-  const token = await (await hostLogin(host)).token();
-  if (!token) throw new SignedOut(host, `Not signed in to ${host} for host actions. Run: appos host login ${host}`);
-  const res = await fetch(`${host}${ACTIONS}${path}`, { method, headers: { authorization: `Bearer ${token}`, ...headers }, ...(body !== undefined && { body }) });
+  const to = `${host}${ACTIONS}${path}`;
+  // DPoP and a proof for this very request (a login from before keys: Bearer).
+  const auth = await (await hostLogin(host)).headers(method, to);
+  if (!auth) throw new SignedOut(host, `Not signed in to ${host} for host actions. Run: appos host login ${host}`);
+  const res = await fetch(to, { method, headers: { ...auth, ...headers }, ...(body !== undefined && { body }) });
   const answer = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
   if (res.status === 401) throw new SignedOut(host, `${host} no longer takes this sign-in (${answer?.message ?? "signed out"}). Run: appos host login ${host}`);
   if (!res.ok) throw new Refused(answer?.error ?? `http-${res.status}`, answer?.message ?? `${host} answered ${res.status}.`);

@@ -3,6 +3,7 @@
 // host, one folder's folders and files. The files are the host's: their names and folders are what the host keeps.
 import type { FileIndex, IndexedFile, IndexedFolder } from "@assistant-ui/appos";
 import { ago } from "appos-ui/ago";
+import { findByName } from "appos-ui/find";
 
 export interface HostTile {
   id: string;
@@ -26,6 +27,8 @@ export function hostTiles(index: FileIndex): HostTile[] {
 export type SortBy = "name" | "date";
 
 const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+/** Files in the order the user chose: by name, or the last opened first. */
+const fileOrder = (sort: SortBy) => (a: IndexedFile, b: IndexedFile) => (sort === "date" ? (b.at ?? 0) - (a.at ?? 0) : 0) || byName(a.title, b.title) || a.key.localeCompare(b.key);
 
 /**
  * A folder's contents on a host ("" for the top): its folders, then its files, each sorted. A file whose folder the
@@ -36,8 +39,21 @@ export function itemsIn(index: FileIndex, host: string, folder: string, sort: So
   const folders = index.folders.filter((f) => f.host === host && f.parent === folder).sort((a, b) => byName(a.name, b.name));
   const files = index.files
     .filter((f) => f.host === host && (f.folder && known.has(f.folder) ? f.folder : "") === folder)
-    .sort((a, b) => (sort === "date" ? (b.at ?? 0) - (a.at ?? 0) : 0) || byName(a.title, b.title) || a.key.localeCompare(b.key));
+    .sort(fileOrder(sort));
   return { folders, files };
+}
+
+/**
+ * Search: the files on every host whose name has `query` in it (appos-ui/find; the extension is for show, not the
+ * name), best match first, then in the user's order; each with where it is, its host and folders
+ * ("appOS cloud › Work › Plans"), so two of one name are told apart.
+ */
+export function findFiles(index: FileIndex, query: string, sort: SortBy = "name"): { file: IndexedFile; place: string }[] {
+  return findByName([...index.files].sort(fileOrder(sort)), query, (f) => f.title).map((file) => ({
+    file,
+    // A folder the host doesn't list (someone else's file, shared with the user) is the top, as itemsIn has it.
+    place: [file.hostLabel, ...pathTo(index, file.host, file.folder ?? "").map((p) => p.name)].join(" › "),
+  }));
 }
 
 /** The folders from the top of a host down to `folder`. */

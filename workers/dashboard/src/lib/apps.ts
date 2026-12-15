@@ -1,18 +1,18 @@
 import { sha256Hex } from "./swbn/digest";
 import { readBundleMeta } from "./bundle-meta";
 import { APPS, committed, db, META, req, store } from "./db";
+import { listDevApps } from "./dev-store";
 import { createSigningKey, deleteKey, hasKey, signBuild } from "./signing";
 import { labelForId, parseDid, type Trust } from "./swbn/identity";
 import { isSigned, isWebBundle, parseSignedBundle } from "./swbn/integrity";
-import { manifestDid, type Api, type ConnectionsInfo, type FramePermission, type ManifestInfo } from "./swbn/manifest";
+import { manifestDid, type Api, type Heritage, type ConnectionsInfo, type FramePermission, type ManifestInfo } from "./swbn/manifest";
 import { releaseLabel } from "./swbn/release";
 import { verifyBundle, type VerifiedBundle } from "./swbn/verify";
 import type { UpdateEntry, UpdateMode } from "./swbn/updates";
 import { createLiveFile, liveFilesOf } from "./live-files";
-import { hostedBy } from "./remote";
 import { tabMemo } from "./tab-memo";
-import { readMintDid } from "../../../cloud/mint-did";
-import { appBytes, installFrom, type StoredRanges } from "./hosted";
+import { appBytes, appManifest, installFrom, type StoredRanges } from "./hosted";
+import { asDidSource, didSource, keepPin, pinnableKey, pinnedSource, pinOf, pinRefuses } from "./app-source";
 import type { RoleName } from "./roles";
 
 /** An installed app, kept in the dashboard's IndexedDB. */
@@ -64,7 +64,7 @@ export interface InstalledApp {
   network?: "public" | string[];
   /** The signed manifest's appos.embeddable: its pages other apps may show inside theirs (src/lib/embeds.ts). */
   embeddable?: string[];
-  /** The signed manifest's appos.connections: what the app uses through appOS (appos-examples/gallery/docs/01-spec/10-connections.md). */
+  /** The signed manifest's appos.connections: what the app uses through appOS (apps/examples/gallery/docs/01-spec/10-connections.md). */
   connections?: ConnectionsInfo;
   /** The signed manifest's appos.roles: the OS roles it can fill, which Settings offers it for (src/lib/roles.ts). */
   roles?: RoleName[];
@@ -76,6 +76,8 @@ export interface InstalledApp {
   placement?: "server";
   /** The signed manifest's appos.channels: more feeds by name, like beta. */
   channels?: Record<string, string>;
+  /** The signed manifest's appos.heritage: the apps it was forked from, oldest first. Shown as credit, nothing more. */
+  heritage?: Heritage[];
   /** OS updates for this app (src/lib/updates.ts). */
   updates?: UpdateState;
   /** A whole update or just its startup ranges. Blobs keep listApps from copying the ranges on every read. */
@@ -104,13 +106,13 @@ export interface InstalledApp {
   manifest?: ManifestInfo;
   /**
    * The label of the origin the app runs on in this appOS: labelInSalted(bundleId, appOS's origin, this install's salt),
-   * or labelIn(bundleId, appOS's origin) for an app that doesn't salt (src/lib/origins.ts). Missing or 52 characters: an
-   * old label, from before AUI-856, which bootTarget places anew before the app boots.
+   * or labelIn(bundleId, appOS's origin) for an app that doesn't salt (src/lib/origins.ts). Missing or any other: an old
+   * label, which bootTarget places anew before the app boots.
    */
   runsOn?: string;
   /**
    * What its sandbox origin checks its keys against, kept here (swbn/identity.ts Trust): the identity the sandbox last
-   * verified, with the keys pinned and when its DID was last read. Sent with every boot (sandboxTrust); the boot page
+   * verified, with the DID's keys and when its DID was last read. Sent with every boot (sandboxTrust); the boot page
    * answers with the next. It outlives the origin's data. (Which builds may run there, the origin keeps itself.)
    */
   trust?: Trust;
@@ -118,7 +120,7 @@ export interface InstalledApp {
 
 /**
  * What the app's boot page checks its keys against (InstalledApp.trust). An app from before the shell kept one: no
- * identity, so the sandbox reads and checks the bundle as on a first install (its keys pinned anew). That path goes
+ * identity, so the sandbox reads and checks the bundle as on a first install. That path goes
  * after Dec 19, 2026: `trust` becomes required. Which builds may
  * run there is the origin's own record (workers/sandbox/src/boot.ts checkRan).
  */
@@ -154,13 +156,17 @@ export interface UpdateState {
   pending?: { version: string; build?: number; hash: string; src?: string };
   /** The last update that was applied. */
   updated?: { from?: string; fromBuild?: number; version: string; build?: number; at: number };
+  /**
+   * A newer build whose appos.network lists hosts the installed one doesn't (`hosts`, "public" for any): held until
+   * the person allows it as the app opens (updates.ts askHeld). `from` and `src` say where it is installed from then.
+   */
+  held?: { version: string; build?: number; hash: string; hosts: string[]; from: "feed" | "host" | "cloud"; src: string; allowed?: true };
 }
 
 /** What the sandbox origin verified, as it reported it. */
 export interface VerifiedSummary {
   id: string;
   method: "key" | "web" | "plc";
-  keysChanged: boolean;
   verifiedAt: number;
   signers: string[];
 }
@@ -175,69 +181,46 @@ interface SandboxState {
 }
 
 /**
- * A dropped or picked file (browsers expose only its name), a URL, an
- * `appos push` slot, or a promoted dev app's name.
+ * Where the app came from and how it behaves under updates (src/lib/app-source.ts): "did", its DID for an app
+ * got from a URL, the store or an upload with a feed to follow; a dropped or picked file with none (browsers expose
+ * only its name), an `appos push` slot, a promoted dev app's name, or "Fork of <name>" for a fork made here
+ * (src/lib/fork.ts); or "url", an app from a URL (a server's, no DID). Installs before AUI-964 may store a signed app's
+ * URL or file name: read as its DID (stored()).
  */
 export interface AppSource {
-  kind: "file" | "url" | "push" | "dev";
+  kind: "file" | "url" | "did" | "push" | "dev" | "fork";
   value: string;
+  /**
+   * A fork made here: the DID of the app it was forked from, as the shell wrote it down when it made the fork
+   * (src/lib/fork.ts). This record, never the bundle's own appos.heritage, says whose fork an app is (file-fork.ts).
+   */
+  of?: string;
 }
 
-export type AppSummary = Omit<InstalledApp, "bundle" | "pendingBundle">;
+export type AppSummary = Omit<InstalledApp, "bundle" | "pendingBundle"> & {
+  /** Its manifest's description: what the app is, in a line. Read from the bundle for the list, never stored. */
+  description?: string;
+};
 
-/** Text for where an app came from, falling back to its name. */
+/**
+ * Where an app came from, as App info shows it (src/lib/app-source.ts): its DID for an app got from a URL, the store
+ * or an upload with a feed; "Uploaded file" for an upload with none; else what it was (a push slot, a dev app, a fork, a
+ * server's URL), falling back to its name.
+ */
 export function sourceLabel(app: Pick<InstalledApp, "name" | "source">): string {
+  if (app.source?.kind === "file") return "Uploaded file";
   return app.source?.value || app.name;
 }
 
 type Provenance = "created" | "imported";
 
-/** Pushes and dev apps are made here; files and URLs come from elsewhere. */
+/** Pushes, dev apps and forks are made here; files and URLs come from elsewhere (Home's Made here filter too). */
+export function madeHere(source: AppSource | undefined): boolean {
+  return source?.kind === "push" || source?.kind === "dev" || source?.kind === "fork";
+}
+
 function provenanceFor(source: AppSource | undefined): Provenance {
-  return source?.kind === "push" || source?.kind === "dev" ? "created" : "imported";
-}
-
-interface PublisherInfo {
-  text: string;
-  verified: boolean;
-  /** Imported unsigned: signed on this device only so it can run. */
-  unsigned?: boolean;
-}
-
-/**
- * Who an app is by: "by simonfarshid.com ✓" (did:web) or "by did:plc:… ✓"
- * once its sandbox verified the DID, "Made on this device" for did:key apps
- * whose key is here (or came from `appos push` here), else "Unverified
- * publisher".
- */
-export function publisherLabel(
-  app: Pick<AppSummary, "bundleId" | "signedHere" | "source" | "sandbox" | "provenance"> & { verifiedId?: string; remote?: unknown },
-  mintHost: string = globalThis.location?.host ?? "",
-): PublisherInfo {
-  if (app.remote) return { text: hostedBy(app.bundleId), verified: false };
-  const did = parseDid(app.bundleId);
-  if (did && did.method !== "key") {
-    const verified = (app.verifiedId ?? app.sandbox?.identity?.id) === app.bundleId;
-    // A Mint app's DID is on the host that runs Mint, this shell's (workers/cloud/mint-did.ts): its publisher is the
-    // store, not that host, which would read as appOS's own. A /mint/ path on any other host is that host's.
-    let who = did.id;
-    if (did.method === "web") {
-      const mint = readMintDid(did.id, mintHost);
-      who = mint ? `${mint.store} (a Mint store on ${did.host})` : did.host;
-    }
-    return { text: `by ${who}${verified ? " ✓" : ""}`, verified };
-  }
-  const provenance =
-    app.provenance ??
-    // Older installs: a local key on a file or URL means it came in unsigned.
-    (app.source?.kind === "push" || app.source?.kind === "dev"
-      ? "created"
-      : app.signedHere
-        ? "imported"
-        : undefined);
-  if (provenance === "created") return { text: "Made on this device", verified: false };
-  if (provenance === "imported") return { text: "Unsigned", verified: false, unsigned: true };
-  return { text: "Unverified publisher", verified: false };
+  return madeHere(source) ? "created" : "imported";
 }
 
 /** A file name for an app's .swbn: "<name>-<version>.swbn". */
@@ -280,7 +263,7 @@ function readMetaOrThrow(bundle: Uint8Array) {
  * The sandbox's install checks (verifyBundle, swbn/verify.ts), run by the shell on a signed bundle before it is stored
  * or offered in a prompt: every signature valid, appos.did its DID, a release a sandbox runs, and a signer among the
  * keys its DID lists now (the did:key itself, or the did:web or did:plc document). The sandbox checks again, against
- * the keys it pinned, before it runs anything.
+ * the keys its DID lists then, before it runs anything.
  */
 export async function verifySigned(bytes: Uint8Array): Promise<VerifiedBundle> {
   const did = parseSignedBundle(bytes).webBundleId;
@@ -339,7 +322,8 @@ function fileName(source: AppSource) {
 
 function summarize(app: InstalledApp): AppSummary {
   const { bundle: _, pendingBundle: __, ...summary } = app;
-  return summary;
+  const description = appManifest(app).description;
+  return description ? { ...summary, description } : summary;
 }
 
 /**
@@ -369,7 +353,8 @@ export async function installBundle(bytes: ArrayBuffer, source: AppSource): Prom
         : undefined,
     name: ready.meta.name ?? fileName(source),
     icon: ready.meta.icon,
-    source,
+    // A file this device signed stays a file: dropping it again updates it (installOrUpdate).
+    source: ready.signedHere ? source : didSource(source, ready.bundleId, ready.manifest.update),
     size: ready.bundle.byteLength,
     addedAt: Date.now(),
     bundle: ready.bundle,
@@ -377,9 +362,23 @@ export async function installBundle(bytes: ArrayBuffer, source: AppSource): Prom
     ...manifestFields(ready.manifest),
   };
   Object.assign(app, await (await import("./origins")).newPlacement(app));
-  await committed((await store("readwrite")).put(app));
-  notifyAppsChanged();
+  // Another install of this DID got here first (a second open, another tab): this build updates that app instead.
+  const same = await addApp(app);
+  if (same) return replaceBundle(same.id, bytes, source);
   return summarize(app);
+}
+
+/**
+ * Adds a new app's record, unless one with its DID got here since the caller looked (another tab, a second open of
+ * the same app): checked and written in one transaction, so a DID is one app here. Returns that app, else undefined.
+ */
+export async function addApp(app: InstalledApp): Promise<InstalledApp | undefined> {
+  const s = await store("readwrite");
+  const same = (await readApps(s)).find((a) => a.bundleId === app.bundleId);
+  if (same) return same;
+  await committed(s.put(app));
+  notifyAppsChanged();
+  return undefined;
 }
 
 /**
@@ -422,6 +421,9 @@ export async function replaceBundle(
       `${existing.name} is signed as ${existing.bundleId}; updates must be signed by its publisher.`,
     );
   }
+  // A pinned app takes only its key's builds (src/lib/app-source.ts), asked before its copy sees this one.
+  const refused = isSigned(input) ? pinRefuses(existing, parseSignedBundle(input)) : undefined;
+  if (refused) throw new Error(refused);
   const ready = await prepare(input, existing.signedHere, staged);
   if (ready.bundleId === existing.bundleId && (await sha256Hex(ready.bundle)) !== existing.hash) {
     // Another build of the app: only one its copy may run (its floor, from appos.minimumBuild, and one bundle per build
@@ -447,7 +449,7 @@ export async function replaceBundle(
       (ready.signedNow ? provenanceFor(source ?? base.source) : undefined),
     name: ready.meta.name ?? base.name,
     icon: ready.meta.icon,
-    source: source ?? base.source,
+    source: source ? (ready.signedHere ? source : keepPin(base.source, didSource(source, ready.bundleId, ready.manifest.update))) : base.source,
     size: ready.bundle.byteLength,
     bundle: ready.bundle,
     hash,
@@ -532,8 +534,15 @@ export async function openFile(file: File): Promise<string> {
   return liveFile.id;
 }
 
-/** A stored app as read: one installed before appos.network lost "none" may hold it, which lists no host. */
-const stored = (app: InstalledApp): InstalledApp => ((app.network as unknown) === "none" ? { ...app, network: [] } : app);
+/**
+ * A stored app as read: one installed before appos.network lost "none" may hold it, which lists no host; one installed
+ * before AUI-964 holds the URL or file name it came from, which is its DID where it follows a feed (asDidSource).
+ */
+const stored = (app: InstalledApp): InstalledApp => {
+  const network = (app.network as unknown) === "none" ? [] : app.network;
+  const source = asDidSource(app);
+  return network === app.network && source === app.source ? app : { ...app, network, source };
+};
 
 /** Every app, as stored() reads it: the one read path. In `apps` when given (a store of a transaction already open). */
 async function readApps(apps?: IDBObjectStore): Promise<InstalledApp[]> {
@@ -588,13 +597,14 @@ export async function getApp(id: string): Promise<InstalledApp | undefined> {
 /** What an app record keeps of its build's manifest: every install and update writes these together. */
 export function manifestFields(m: ManifestInfo): Pick<
   InstalledApp,
-  "version" | "build" | "updateUrl" | "channels" | "home" | "multiple" | "extension" | "placement" | "permissions" | "apis" | "network" | "embeddable" | "connections" | "roles"
+  "version" | "build" | "updateUrl" | "channels" | "heritage" | "home" | "multiple" | "extension" | "placement" | "permissions" | "apis" | "network" | "embeddable" | "connections" | "roles"
 > {
   return {
     version: m.version,
     build: m.build,
     updateUrl: m.update,
     channels: m.channels,
+    heritage: m.heritage,
     home: m.home,
     multiple: m.multiple,
     extension: m.extension,
@@ -606,6 +616,25 @@ export function manifestFields(m: ManifestInfo): Pick<
     connections: m.connections,
     roles: m.roles,
   };
+}
+
+/**
+ * App info's "Pin to this key" and "Follow <domain>" (src/lib/app-source.ts): pinned, the app's source names the key
+ * that signed the build its origin verified, and this shell moves it only to builds that key signed; unpinned, its
+ * source is its DID again. Nothing else about the app changes, and its copy is never told.
+ */
+export async function setPinned(id: string, pinned: boolean): Promise<void> {
+  const s = await store("readwrite");
+  const raw = (await req(s.get(id))) as InstalledApp | undefined;
+  const app = raw && stored(raw);
+  if (!app) return;
+  const pin = pinOf(app.source);
+  const key = pinned && !pin ? pinnableKey(app) : undefined;
+  const source = key ? pinnedSource(key, app.bundleId) : !pinned && pin ? { kind: "did" as const, value: pin.follows } : undefined;
+  if (!source) return;
+  // A build queued or offered before goes: the next check finds what this source takes.
+  await req(s.put({ ...app, source, pendingBundle: undefined, updates: app.updates && { ...app.updates, pending: undefined, available: undefined, lastError: undefined } }));
+  notifyAppsChanged();
 }
 
 /** Merges fields into a stored app, leaving the bundle as it is. */
@@ -649,8 +678,7 @@ export async function updateApp(
 export async function removeApp(id: string): Promise<void> {
   const app = (await req((await store("readonly")).get(id))) as InstalledApp | undefined;
   const key = app?.signedHere;
-  // Loaded here only: dev-apps.ts brings the packer, which the home screen's startup has no use for.
-  if (key && !(await (await import("./dev-apps")).listDevApps()).some((d) => d.releaseKey === key)) await deleteKey(key);
+  if (key && !(await listDevApps()).some((d) => d.releaseKey === key)) await deleteKey(key);
   await req((await store("readwrite")).delete(id));
   notifyAppsChanged();
 }

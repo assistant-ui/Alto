@@ -1,6 +1,7 @@
 // AI spend limits in the shell's UI: the picker (the permission prompt, App
 // info, Settings, the "reached its limit" notice) and today's spend.
 import { shownName } from "../lib/shown-name";
+import { Dialog } from "./Dialog";
 import { useEffect, useRef, useState } from "react";
 import { AppIcon } from "./AppIcon";
 import { LIMIT_PRESETS, MAX_LIMIT, formatLimit, formatMicros, parseLimit, type SpendLimit } from "../lib/ai-spend";
@@ -142,7 +143,7 @@ function LimitEditor({ did, value, label, onDone }: { did: string; value: SpendL
           {error}
         </p>
       )}
-      <div className="permission-actions">
+      <div className="dialog-actions">
         <button type="button" className="ghost" onClick={onDone}>
           Cancel
         </button>
@@ -180,19 +181,17 @@ function RaiseDialog({ notice, onClose }: { notice: LimitNotice; onClose: () => 
   useEffect(() => {
     void limitOf(notice.did).then(setValue);
   }, [notice.did]);
-  useEffect(() => {
-    if (value !== undefined) ref.current?.showModal();
-  }, [value !== undefined]);
   if (value === undefined) return null;
   return (
-    <dialog ref={ref} className="app-info permission-prompt" aria-labelledby="raise-title" onClose={onClose}>
-      <div className="app-info-head">
-        <AppIcon name={notice.appName} icon={notice.icon} appKey={notice.appKey} />
-        <h2 id="raise-title">{notice.appName}'s AI spend limit</h2>
-      </div>
+    <Dialog
+      ref={ref}
+      onClose={onClose}
+      heading={`${notice.appName}'s AI spend limit`}
+      icon={<AppIcon name={notice.appName} icon={notice.icon} appKey={notice.appKey} />}
+    >
       <p className="notice">It reached {formatLimit(value)} today. A higher limit lets it keep going; limits reset at midnight UTC.</p>
       <LimitEditor did={notice.did} value={value === null ? null : nextUp(value)} label="New limit" onDone={() => ref.current?.close()} />
-    </dialog>
+    </Dialog>
   );
 }
 

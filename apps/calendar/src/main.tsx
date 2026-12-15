@@ -1,20 +1,21 @@
-// Calendar's page: today's events and the next two weeks', from its server (server/index.ts), which asks Google Calendar
-// Connector through appOS. Not connected yet: the connector's own Connect Google page shows here (appos.embed), and the
-// list fills in once the person has connected. Drawn with appos-ui: quiet, nothing moves.
+// Calendar's page: today's events and the next two weeks', from this app's LiveWorker (backend/src/index.ts), called straight from this page (../../shared/direct.ts), which
+// reads your Google Calendar through its publisher's Google OAuth client or your own; this page never sees a token.
+// Sign in with Google is the host's (apps/shared/google/SignIn.tsx: liveWorker.oauth(googleCalendar)), as Mail's is. Read-only. Drawn with appos-ui:
+// quiet, nothing moves.
 import "./styles.css";
-import { appos } from "@assistant-ui/appos";
+import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { Button } from "appos-ui";
+import { GoogleSetup, type GoogleWords } from "../../shared/google/SignIn";
+import { googleCalendar } from "../../shared/google/clients";
+import { callDirect } from "../../shared/direct";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { CalendarEvent } from "../../gcal/backend/index";
-import { CONNECTOR } from "../connector";
+import type { CalendarEvent } from "../backend/src/index";
 
-const INSTALL_CONNECTOR = "https://appos.assistant-ui.workers.dev/?install=/apps/gcal/gcal.swbn";
+type Status = { account?: string };
+
+const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
 const DAYS = 14;
-/** The most events one read lists (the connector's most): more in the next DAYS days, and the list says it stops short. */
-const MAX_EVENTS = 250;
-
-type Problem = { error: string; message: string };
 
 const dayKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const startOfToday = () => {
@@ -80,36 +81,11 @@ function span(e: CalendarEvent): string | undefined {
  * meanwhile (that list is newer). */
 type OnRead = (id: string) => (event: CalendarEvent | null) => void;
 
-/** The connector's own Connect Google page, inside this one (appos.embed): this app never sees the sign-in. */
-function ConnectHere() {
-  const slot = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const shown = appos.embed(slot.current!, CONNECTOR, "/connect");
-    return () => shown.remove();
-  }, []);
-  return (
-    <div className="my-4 rounded-lg border p-4">
-      <p>Connect your Google Calendar to see your events here.</p>
-      <p className="pt-1 text-meta text-muted-foreground">
-        Google Calendar Connector keeps the sign-in, read-only, and answers this app's questions through appOS. Calendar never sees it.
-      </p>
-      <div ref={slot} className="mt-3 h-24" />
-      <p className="text-meta text-muted-foreground">
-        No button above?{" "}
-        <button type="button" className="underline" onClick={() => void appos.openExternal(INSTALL_CONNECTOR)}>
-          Install Google Calendar Connector
-        </button>
-        , open it once, then come back.
-      </p>
-    </div>
-  );
-}
-
 /** One event; opened, it reads the event again, whole, and `onRead` puts that in the list in place of the one listed. */
-function EventRow({ event, onRead }: { event: CalendarEvent; onRead: OnRead }) {
+function EventRow({ worker, event, onRead }: { worker: LiveWorker; event: CalendarEvent; onRead: OnRead }) {
   const [open, setOpen] = useState(false);
   const [fetched, setFetched] = useState(false);
-  const [problem, setProblem] = useState<Problem>();
+  const [problem, setProblem] = useState<string>();
   /** The latest read: an earlier one answering late (opened, closed, opened again) is dropped, not shown over it. */
   const reading = useRef(0);
   const toggle = async () => {
@@ -119,14 +95,14 @@ function EventRow({ event, onRead }: { event: CalendarEvent; onRead: OnRead }) {
     setProblem(undefined);
     const mine = ++reading.current;
     const put = onRead(event.id);
-    const r = await fetch(`/api/event?id=${encodeURIComponent(event.id)}`).catch(() => undefined);
-    const body = r ? await r.json().catch(() => ({ error: "bad-answer", message: "The server's answer wasn't JSON." })) : { error: "offline", message: "Calendar's server didn't answer." };
-    if (mine !== reading.current) return;
-    if (r?.ok && body.event?.id) {
-      setFetched(true);
-      put(body.event);
-    } else if (r?.status === 404 && body.error === "not-found") put(null);
-    else setProblem({ error: String(body.error ?? "error"), message: String(body.message ?? `The server answered ${r?.status}.`) });
+    try {
+      const r = await callDirect<{ event: CalendarEvent | null }>(worker, "event", event.id);
+      if (mine !== reading.current) return;
+      if (r.event) setFetched(true);
+      put(r.event);
+    } catch (e) {
+      if (mine === reading.current) setProblem(errorText(e));
+    }
   };
   return (
     <div className="border-b py-2.5" data-event={event.id}>
@@ -139,7 +115,7 @@ function EventRow({ event, onRead }: { event: CalendarEvent; onRead: OnRead }) {
           {span(event) && <p>{span(event)}</p>}
           {event.location && <p>{event.location}</p>}
           {event.description && <p className="whitespace-pre-wrap">{event.description}</p>}
-          {problem && <p className="text-destructive">{problem.message}</p>}
+          {problem && <p className="text-destructive">{problem}</p>}
           {event.link && (
             <button type="button" className="underline" onClick={() => void appos.openExternal(event.link!)}>
               Open in Google Calendar
@@ -151,11 +127,11 @@ function EventRow({ event, onRead }: { event: CalendarEvent; onRead: OnRead }) {
   );
 }
 
-function Calendar() {
+function Events({ worker }: { worker: LiveWorker }) {
   const [events, setEvents] = useState<CalendarEvent[]>();
-  /** Google has events past the ones listed (the read stopped at MAX_EVENTS). */
+  /** Google has events past the ones listed (the read stopped at its most, 250). */
   const [more, setMore] = useState(false);
-  const [problem, setProblem] = useState<Problem>();
+  const [problem, setProblem] = useState<string>();
   /** The days the latest read was for, as instants: past midnight, or in another time zone (either end), it's read
    * again, so Today is today's here. */
   const loadedFor = useRef<string>(undefined);
@@ -176,31 +152,27 @@ function Calendar() {
     loadedFor.current = daysKey();
     const mine = ++reads.current;
     try {
-      const r = await fetch(`/api/events?${new URLSearchParams({ from: from.toISOString(), to: to.toISOString() })}`);
-      const body = await r.json().catch(() => ({ error: "bad-answer", message: `The server answered ${r.status}.` }));
+      const body = await callDirect<{ events: CalendarEvent[]; more: boolean }>(worker, "events", from.toISOString(), to.toISOString());
       if (mine !== reads.current) return;
-      if (r.ok && Array.isArray(body.events)) {
-        shown.current = mine;
-        range.current = rangeOf(from, to);
-        for (const [id, r] of reread.current) if (r.asked < mine) reread.current.delete(id);
-        const list = (body.events as CalendarEvent[]).flatMap((e) => {
-          const again = reread.current.get(e.id);
-          return !again ? [e] : again.event ? [again.event] : [];
-        });
-        // An event read again since this list's read began is newer than the list, even one the list doesn't have (it
-        // moved into the days read).
-        const listed = new Set(list.map((e) => e.id));
-        for (const [id, again] of reread.current) if (again.event && !listed.has(id)) list.push(again.event);
-        setEvents(tidy(list, range.current));
-        // The connector says when Google has more; one from before it did: a full read is taken as cut short.
-        setMore(typeof body.more === "boolean" ? body.more : body.events.length >= MAX_EVENTS);
-        setProblem(undefined);
-      } else setProblem({ error: String(body.error ?? "error"), message: String(body.message ?? `The server answered ${r.status}.`) });
+      shown.current = mine;
+      range.current = rangeOf(from, to);
+      for (const [id, r] of reread.current) if (r.asked < mine) reread.current.delete(id);
+      const list = body.events.flatMap((e) => {
+        const again = reread.current.get(e.id);
+        return !again ? [e] : again.event ? [again.event] : [];
+      });
+      // An event read again since this list's read began is newer than the list, even one the list doesn't have (it
+      // moved into the days read).
+      const listed = new Set(list.map((e) => e.id));
+      for (const [id, again] of reread.current) if (again.event && !listed.has(id)) list.push(again.event);
+      setEvents(tidy(list, range.current));
+      setMore(body.more);
+      setProblem(undefined);
     } catch (e) {
       if (mine !== reads.current) return;
-      setProblem({ error: "offline", message: e instanceof Error ? e.message : String(e) });
+      setProblem(errorText(e));
     }
-  }, []);
+  }, [worker]);
   useEffect(() => void load(), [load]);
   // Past local midnight, or in another time zone (checked each minute, and on coming back to the page), the days move on.
   useEffect(() => {
@@ -231,38 +203,17 @@ function Calendar() {
       setEvents((list) => list && tidy([...list.filter((e) => e.id !== id), ...(event ? [event] : [])], r));
     };
   }, []);
-  // Waiting for the person to connect (in the connector's page shown here): look again now and then.
-  const waiting = problem && ["not-connected", "not-set-up"].includes(problem.error);
-  useEffect(() => {
-    if (!waiting) return;
-    const t = setInterval(() => void load(), 4000);
-    return () => clearInterval(t);
-  }, [waiting, load]);
-
-  if (problem) {
-    if (waiting) return <ConnectHere />;
-    const text: Record<string, string> = {
-      "not-a-service": "Install Google Calendar Connector and open it once: Calendar reads your events through it.",
-      "not-allowed": "Google Calendar Connector doesn't list Calendar among the apps that may ask it.",
-      "not-configured": "Google Calendar Connector isn't set up yet: appOS's Google client is missing.",
-      "sign-in-required": "Sign in to appOS to see your calendar.",
-    };
+  if (problem)
     return (
-      <div className="py-6" data-problem={problem.error}>
-        <p>{text[problem.error] ?? problem.message}</p>
+      <div className="py-6" data-problem>
+        <p>{problem}</p>
         <div className="flex gap-2 pt-3">
-          {problem.error === "not-a-service" && (
-            <Button variant="secondary" onClick={() => void appos.openExternal(INSTALL_CONNECTOR)}>
-              Install Google Calendar Connector
-            </Button>
-          )}
           <Button variant="ghost" onClick={() => void load()}>
             Try again
           </Button>
         </div>
       </div>
     );
-  }
   if (!events) return <p className="py-6 text-center text-muted-foreground">Reading your calendar…</p>;
   const today = dayKey(startOfToday());
   const byDay = new Map<string, CalendarEvent[]>([[today, []]]);
@@ -276,7 +227,7 @@ function Calendar() {
       {[...byDay].map(([key, list]) => (
         <section key={key} className="pt-5" data-day={key}>
           <h2 className="pb-1 text-title">{dayTitle(key)}</h2>
-          {list.length ? list.map((e) => <EventRow key={e.id} event={e} onRead={onRead} />) : <p className="py-2 text-muted-foreground">Nothing on.</p>}
+          {list.length ? list.map((e) => <EventRow key={e.id} worker={worker} event={e} onRead={onRead} />) : <p className="py-2 text-muted-foreground">Nothing on.</p>}
         </section>
       ))}
       {more ? (
@@ -288,17 +239,89 @@ function Calendar() {
   );
 }
 
-function Page() {
+// ---- Signing in: Google Calendar, through the publisher's Google OAuth client or your own
+
+const WORDS: GoogleWords = { app: "Calendar", service: "Google Calendar", api: "Google Calendar API", scope: "calendar.readonly", yours: "your calendar" };
+
+function Accounts({ worker, google, onChange, onDone }: { worker: LiveWorker; google: Status; onChange: () => void; onDone?: () => void }) {
   return (
     <div className="text-body">
-      <header className="sticky top-0 z-10 flex h-bar items-center border-b bg-background px-gutter">
+      <header className="flex h-bar items-center border-b bg-background px-gutter">
         <h1 className="text-title">Calendar</h1>
+        {onDone && (
+          <Button className="ml-auto" variant="ghost" size="sm" onClick={onDone}>
+            Done
+          </Button>
+        )}
       </header>
-      <main className="mx-auto max-w-3xl px-gutter pb-8">
-        <Calendar />
+      <main className="mx-auto max-w-2xl px-gutter py-4">
+        <p>Calendar shows your Google Calendar's events, read-only. It never makes, changes or answers an event.</p>
+        <GoogleSetup worker={worker} client={googleCalendar} {...(google.account && { account: google.account })} words={WORDS} onChange={onChange} />
       </main>
     </div>
   );
 }
 
-createRoot(document.getElementById("root")!).render(<Page />);
+// ---- The app
+
+function App({ worker }: { worker: LiveWorker }) {
+  const [google, setGoogle] = useState<Status>();
+  const [problem, setProblem] = useState<string>();
+  const [settings, setSettings] = useState(false);
+  const refresh = useCallback(() => {
+    callDirect<Status>(worker, "status").then(
+      (s) => {
+        setGoogle(s);
+        setProblem(undefined);
+      },
+      (e) => setProblem(errorText(e)),
+    );
+  }, [worker]);
+  useEffect(() => refresh(), [refresh]);
+
+  if (!google) return <Message text={problem ?? "Opening…"} />;
+  if (!google.account || settings) return <Accounts worker={worker} google={google} onChange={refresh} {...(google.account && { onDone: () => setSettings(false) })} />;
+  return (
+    <div className="text-body">
+      <header className="sticky top-0 z-10 flex h-bar items-center border-b bg-background px-gutter">
+        <h1 className="text-title">Calendar</h1>
+        <Button className="ml-auto" variant="ghost" size="sm" onClick={() => setSettings(true)}>
+          Account
+        </Button>
+      </header>
+      <main className="mx-auto max-w-3xl px-gutter pb-8">
+        <Events worker={worker} />
+        <p className="pt-6 text-meta text-muted-foreground">{google.account}, read-only.</p>
+      </main>
+    </div>
+  );
+}
+
+function Message({ text }: { text: string }) {
+  return (
+    <div className="text-body">
+      <header className="flex h-bar items-center border-b bg-background px-gutter">
+        <h1 className="text-title">Calendar</h1>
+      </header>
+      <p className="py-6 text-center text-muted-foreground">{text}</p>
+    </div>
+  );
+}
+
+/** The file appOS opened the app on, or the person's home file. */
+async function start(): Promise<{ worker?: LiveWorker; problem?: string }> {
+  let id: string | undefined;
+  try {
+    id = (await appos.liveFile())?.actor ?? (await appos.files.open({ kind: "Calendar" }))?.ids[0];
+  } catch (e) {
+    return { problem: `Open Calendar from appOS. (${errorText(e)})` };
+  }
+  if (!id) return { problem: "Open Calendar from appOS's Home." };
+  try {
+    return { worker: await appos.liveWorkers.open(id) };
+  } catch (e) {
+    return { problem: errorText(e) };
+  }
+}
+
+void start().then((shown) => createRoot(document.getElementById("root")!).render(shown.worker ? <App worker={shown.worker} /> : <Message text={shown.problem ?? ""} />));

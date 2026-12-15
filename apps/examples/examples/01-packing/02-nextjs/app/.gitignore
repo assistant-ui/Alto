@@ -1,0 +1,6 @@
+node_modules/
+# What `npm run build` writes: Next's build in .next/ and the bundle, dist/app.wbn.
+.next/
+dist/
+next-env.d.ts
+tsconfig.tsbuildinfo

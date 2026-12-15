@@ -1,6 +1,7 @@
 import { getApp, listApps, onAppsChanged, sandboxTrust, updateApp, type InstalledApp, type VerifiedSummary } from "./apps";
+import { authorLine } from "./publisher";
 import { asTrust, canOpenCached, PUBLISHER_REQUIRED, type Trust } from "./swbn/identity";
-import { backendApp, serveBackend, warmBackend } from "./backend";
+import { backendApp, serveBackend, uploadedBuild, warmBackend } from "./backend";
 import { appHash, hasSeed, isHosted, prefetchColdSeed, readHosted, saveHosted, takeSeed } from "./hosted";
 import { checkLoadedBuild } from "./loaded-build";
 import { hex, sha256, sha256Hex } from "./swbn/digest";
@@ -12,13 +13,15 @@ import {
   shareLink,
   signIn,
 } from "./cloud";
-import { parseLiveWorkerId, type Role } from "./live-workers/model";
-import { fileAppErrorReport, fileAppPerfReport, noLongerOpens, reportOpenRefusal } from "./error-filing";
+import { CLOUD, parseLiveWorkerId, type Role } from "./live-workers/model";
+import { liveWorkerHost } from "./live-workers/hosts";
+import { fileAppErrorReport, fileAppPerfReport, fileShellError, noLongerOpens, reportOpenRefusal } from "./error-filing";
 import { ackRemoved, getLiveFile, liveFilesOf, peekRemoved, takeRemoved, updateLiveFile, type LiveFile } from "./live-files";
-import { newFromDialog, openHomeFile } from "./files";
+import { DEVICE, hostLabel, moveToHost, newFromDialog, openHomeFile } from "./files";
 import { listOwn, loadOwnFiles, ownAt, recentOwn } from "./app-files";
 import { createFile, pickFiles } from "./picker";
 import { allFiles, closeOpenWebOf, filesChange, liveFileToOpen, mayListFiles } from "./files-app";
+import { askOwner } from "./owner-prompts";
 import { requestOpenWeb } from "./open-web";
 import { requestInstall } from "./app-install";
 import { openApp } from "./files";
@@ -31,8 +34,8 @@ import { appVisible } from "./pwa";
 import { PROVIDER_REFUSALS } from "../../../cloud/connections";
 import { askToConnect, askToRaiseLimit, askToSetUpAi, frameAllowFor, grantsOf, isCapability, isProvider, mayAsk, PROVIDERS, refreshAccountGrants, requestPermission } from "./permissions";
 import { declares, notDeclared, type Api } from "./swbn/manifest";
-import { shownName } from "./shown-name";
 import { CapabilityError } from "./capabilities/errors";
+import { ADD_PAUSED, addCancelled, mayAct, mayAdd, RATE_LIMITED, SHELL_ACTIONS } from "./shell-actions";
 import { ConnectionError, connectionCall, connectionList, loadCloudProvider, removeConnection, requestConnection } from "./connections-account";
 import { serveAi } from "./capabilities/ai";
 import { identitySummary } from "./swbn/verify";
@@ -40,8 +43,13 @@ import { checkHostedHead, watchKeys, createSandboxFrame, confirmTrust, directOpe
 import type { StoreBoot } from "./store-boot";
 import { ask as askKept, askKey, forgetKept, keep, keepKey } from "./kept";
 import { bootTarget, runsOn } from "./origins";
-import { KEEP_LABEL } from "../../../sandbox/src/config";
+import { ERASE_PATH, KEEP_LABEL } from "../../../sandbox/src/config";
+import { SDK_REQUESTS } from "./sdk-requests";
 import { serveEmbeds, type EmbedOf, type EmbedShell } from "./embeds";
+import { addShellPart, askToLeave } from "./dbcr";
+import { brokerHello, brokerHelloFor, connectHost, hostOffline } from "./dbat";
+import { onShellHost } from "../../../../packages/appos-client/src/dbat";
+import { hostSignIn } from "./sign-in-start";
 
 /**
  * Whose an app's device key is here (kept.ts keepKey): the person signed in to appOS, "" on a shell with no one
@@ -58,58 +66,20 @@ export const launchLinks = new Map<string, string>();
 
 /** Asks the shell's router to open a live file (Layout listens). */
 export const OPEN_LIVE_FILE = "appos:open-live-file";
-/** Asks the shell's router to open Settings (Layout listens). */
+/** Asks the shell to open Settings: detail is the pane to show (Layout listens). */
 export const OPEN_SETTINGS = "appos:open-settings";
+/** Settings' panes (src/components/Settings.tsx). */
+export type SettingsPane = "ai" | "roles" | "connections" | "notifications" | "permissions" | "accounts";
+/** Opens Settings, a dialog over the page that is open, at a pane. */
+export const openSettings = (pane: SettingsPane = "ai") => void window.dispatchEvent(new CustomEvent(OPEN_SETTINGS, { detail: pane }));
 /** Asks the shell to show a file's Share sheet: detail { appId, LiveWorker } (Layout listens). */
 export const OPEN_SHARE = "appos:open-share";
 
-/**
- * Requests that act on the shell where the person sees it: a tab, a dialog, a prompt, a page or a sign-in. An app gets
- * SHELL_ACTIONS_MAX of them in any SHELL_ACTION_WINDOW_MS, across all its frames; more are refused ("rate-limited"),
- * so an app can't bury the person in them. appos:open-settings and appos:open-external (sandbox-frame.ts) count too;
- * reads, quiet requests and the Files app's own (files-open-in, files-do) don't.
- */
-const SHELL_ACTIONS = new Set([
-  "appos:new-grain",
-  "appos:open-grain",
-  "appos:files-open",
-  "appos:files-new",
-  "appos:files-open-address",
-  "appos:open-web",
-  "appos:install",
-  "appos:storage",
-  "appos:share-sheet",
-  "appos:sign-in",
-]);
-const SHELL_ACTIONS_MAX = 5;
-const SHELL_ACTION_WINDOW_MS = 10_000;
-const shellActionTimes = new Map<string, number[]>();
-
-/** Counts one of the app's shell actions: false (refuse it) when it has had SHELL_ACTIONS_MAX in the window. */
-function mayAct(appId: string, now = Date.now()): boolean {
-  const recent = (shellActionTimes.get(appId) ?? []).filter((t) => now - t < SHELL_ACTION_WINDOW_MS);
-  const ok = recent.length < SHELL_ACTIONS_MAX;
-  if (ok) recent.push(now);
-  shellActionTimes.set(appId, recent);
-  return ok;
-}
-
 const NEEDS_GESTURE = "Settings opens only from the person's click or key press in the app, within a few seconds of it.";
-const NEEDS_REDIRECT_GESTURE = "A sign-in takes the tab only from the person's click or key press in the app, within a few seconds of it.";
+const NEEDS_REDIRECT_GESTURE = "A sign-in takes the tab only from the person's click or key press in the app.";
+/** How long after the person's click in the app its sign-in may still take the tab (sandbox's tappedAt). */
+const TAP_MS = 2 * 60_000;
 
-/** A page appos.signInRedirect may take the tab to: https (http on a loopback host), with no credentials or fragment, off appOS's own origin. */
-function signInPage(raw: unknown): URL | undefined {
-  if (typeof raw !== "string" || raw.length > 8192) return undefined;
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    return undefined;
-  }
-  if (url.username || url.password || url.hash || url.origin === location.origin) return undefined;
-  const loopback = url.hostname === "localhost" || url.hostname === "127.0.0.1";
-  return url.protocol === "https:" || (url.protocol === "http:" && loopback) ? url : undefined;
-}
 const NEEDS_SHARE_GESTURE = "The Share sheet opens only from the person's click or key press in the app, within a few seconds of it.";
 
 /**
@@ -148,7 +118,8 @@ function mustDeclare<E extends Error>(app: Pick<InstalledApp, "apis">, api: Api 
   if (api && !declares(app.apis, api)) throw refuse(notDeclared(api));
 }
 
-const RATE_LIMITED = `Too many requests to appOS at once: at most ${SHELL_ACTIONS_MAX} every ${SHELL_ACTION_WINDOW_MS / 1000} seconds.`;
+/** How long an app's hello waits for its file to move to a host; the SDK gives the whole hello 20 s. */
+const MOVE_WAIT_MS = 10_000;
 
 /** What the appos-client SDK in an app's frame asks its shell. `embed`: the frame is a page another app shows. */
 async function cloudRequest(
@@ -168,6 +139,20 @@ async function cloudRequest(
     const [current, removed] = await Promise.all([readCurrent(), keep ? peekRemoved(app.id) : takeRemoved(app.id)]);
     // Never drain removed files on `<head>` preflight: an app on an older SDK sends its own appos:hello after startup.
     if (preflight && removed.length) return { preflightSkipped: true };
+    // A file on this device of an app with LiveWorkers moves to the person's host before the app learns which file it
+    // runs (files.ts moveToHost), so the app only ever opens file.actor. No host, or none that answers in time: it
+    // stays here for this launch.
+    if (liveFile && !embed && liveFile.kind === "local" && !liveFile.actor && !liveFile.live && !liveFile.actors) {
+      const actor = await Promise.race([
+        moveToHost(current, liveFile.id).catch(() => {
+          fileShellError("move-failed", "A file on this device didn't move to a host");
+          return undefined;
+        }),
+        new Promise<undefined>((r) => setTimeout(r, MOVE_WAIT_MS)),
+      ]);
+      // The rest of this launch (shares, access) sees the file where it is now.
+      if (actor) Object.assign(liveFile, { kind: "cloud", actor });
+    }
     return {
       did: current.bundleId,
       name: app.name,
@@ -189,6 +174,10 @@ async function cloudRequest(
       removed,
       // A page another app shows (src/lib/embeds.ts): which app, and what is selected there now.
       ...(embed ? { embedded: { app: embed.by }, selection: embed.selection.get() } : {}),
+      // DBAT: where this host's broker is (src/lib/dbat.ts), for the app's own token (backend.token()). A file on
+      // another host gets its host's broker only when the app first needs it (appos:dbat-broker): looking it up costs
+      // that host a request, and most apps never make a direct call.
+      ...(onShellHost(liveFile?.actor) && brokerHello() ? { dbat: brokerHello() } : {}),
     };
   }
   if (msg.type === "appos:removed-done") {
@@ -217,6 +206,10 @@ async function cloudRequest(
       // Not `id`: that names the request its reply answers.
       return { file: made.id, kind: made.kind };
     }
+    case "appos:move-file":
+      // Builds of Dec 14, 2026 asked for the move the hello now makes (appos.moveLiveFile(), never released): they get
+      // where the file is, at once. Remove on Jan 14, 2027, with its line in sdk-requests.ts.
+      return liveFile?.actor ? { actor: liveFile.actor } : {};
     case "appos:files-new": {
       // appos.files.create(): the shell's New dialog; only the file the user made reaches the app.
       const kind = typeof msg.kind === "string" ? msg.kind : undefined;
@@ -280,12 +273,13 @@ async function cloudRequest(
       return {};
     }
     case "appos:files-do": {
-      // The Files app only: rename, move, delete, share and Trash, and its hosts' folders (src/lib/files-app.ts).
+      // The Files app only: rename, move, delete, share, fork and Trash, and its hosts' folders (src/lib/files-app.ts).
       if (!mayListFiles(did)) throw new CloudError("forbidden", "Only the Files app changes other apps' files.");
       return filesChange(did, msg, {
         erase: eraseAppData,
         share: (appId, liveWorker, title) => window.dispatchEvent(new CustomEvent(OPEN_SHARE, { detail: { appId, liveWorker, title } })),
         open: (id) => window.dispatchEvent(new CustomEvent(OPEN_LIVE_FILE, { detail: id })),
+        askFork: (fork, fileName) => askOwner({ appName: fork.name, icon: fork.icon, appKey: fork.key, publisher: authorLine(fork), fileName, fork: true }),
       });
     }
     case "appos:files-all":
@@ -359,6 +353,30 @@ async function cloudRequest(
       const result = await updateNow(app.id);
       return { ...result };
     }
+    case "appos:dbat-broker": {
+      // An app's own call to a file on another host, or to its server: that host's broker, framed here the first time.
+      const dbat = await brokerHelloFor(callActor(msg.to, liveFile?.actor));
+      return dbat ? { dbat } : {};
+    }
+    case "appos:dbat-connect":
+      // An app whose target's host refused its token (login_required, consent_required): "Connect <host>", then its
+      // broker again. Only the shell's question and the host's own page: the app learns only whether to ask again.
+      {
+        const actor = callActor(msg.to, liveFile?.actor);
+        const connected = await connectHost(actor);
+        // Out of reach for no reason the person can fix here: the app shows its plain offline state, not a sheet.
+        return connected ? { connected } : { connected, ...((await hostOffline(actor)) ? { offline: true } : {}) };
+      }
+    case "appos:dbat-build":
+      // The build the app's own calls to a host name, held by that host first. Only that: the calls themselves go from
+      // the app's origin with its own token, never through here.
+      {
+        // A file on another host: that host holds the build (host-client.ts), not the cloud.
+        const named = parseLiveWorkerId(callActor(msg.to, liveFile?.actor))?.host;
+        const other = named && named !== CLOUD ? liveWorkerHost(named) : undefined;
+        if (other?.holdBuild) return { hash: await other.holdBuild(backendApp(current), msg.again === true) };
+        return { hash: await uploadedBuild(backendApp(current), msg.again === true) };
+      }
   }
   throw new CloudError("unknown", "Unknown request.");
 }
@@ -427,11 +445,21 @@ async function stopFrames(appId: string): Promise<void> {
 async function eraseOrigin(app: Pick<InstalledApp, "id" | "key" | "runsOn" | "remote" | "bundleId">): Promise<void> {
   await stopFrames(app.id);
   // The origin the app runs on now, with the salt it was opened with: the sandbox erases only this appOS's copy of the
-  // app it names (workers/sandbox/src/boot.ts).
-  const { url } = await bootTarget(app);
-  // Its companion origin may take 10 s (workers/sandbox/src/companion.ts), a database held open 5 s more.
-  // Its error keeps the frame's code ("no-sandbox": no answer in time; else the sandbox's refusal), for the remove's report.
-  await hiddenBootFrame(url, (post) => post({ type: "appos:erase", id: app.bundleId }), ["appos:erased"], { timeoutMs: 30_000 }).done;
+  // app it names. On its erase page (workers/sandbox/src/erase-page.ts), not its boot page: the service worker never
+  // answers that page, so a copy whose worker or boot page is broken still goes.
+  const { url } = await bootTarget(app, ERASE_PATH);
+  // Its old origin and companion origin may take 25 s (workers/sandbox/src/erase-copy.ts), the origin itself 15 s more.
+  // Its error keeps the frame's code ("no-sandbox": no answer in time; else the sandbox's refusal), for the remove's
+  // report, and with no answer, the step the page last said it was on ("load": it never started erasing).
+  let step = "load";
+  const onOther = (data: Record<string, unknown>) => {
+    if (data.type === "appos:erase-step" && (data.step === "others" || data.step === "origin")) step = data.step;
+  };
+  await hiddenBootFrame(url, (post) => post({ type: "appos:erase", id: app.bundleId }), ["appos:erased"], { timeoutMs: 60_000, onOther }).done.catch(
+    (e: unknown) => {
+      throw (e as { code?: unknown } | null)?.code === "no-sandbox" ? Object.assign(e as Error, { step }) : e;
+    },
+  );
 }
 
 /** Erases an app origin's data, and forgets what the sandbox held and what the shell kept for it, for live-files.ts. */
@@ -459,14 +487,17 @@ export interface OpenTiming {
 }
 
 interface LaunchHandlers {
-  /** `code` "keys-changed": relaunch with `takeover` if the user agrees. */
   onError: (message: string, code?: string) => void;
   /** The app's own document has loaded; safe to show the frame. */
   onAppLoaded: (timing: OpenTiming) => void;
   /** The frame must be hidden again (a direct open fell back to booting). */
   onHide: () => void;
-  /** The app's page moved (load, pushState, hash change). */
-  onLocation?: (path: string) => void;
+  /**
+   * The app's page moved (load, pushState, hash change). `step`: a step the shell takes into its own history, with the
+   * page's history state, once the shell owns the page's history (appos:own-history). `owned`: whether the page says
+   * the shell owns it now (undefined from an older sandbox).
+   */
+  onLocation?: (path: string, step: { push: boolean; state: unknown; owned?: boolean }) => void;
   /** The app asked for a fresh launch (appos.restart()): a new frame, with the grants as they are now. */
   onRestart?: () => void;
   /** The sandbox verified the app's signature and identity. */
@@ -494,8 +525,6 @@ interface LaunchOptions {
   startPath?: string;
   /** Remember what the sandbox holds (installed apps only). Default true. */
   persist?: boolean;
-  /** Accept new signing keys and erase the app's data on its origin. */
-  takeover?: boolean;
   /** The live file (file) this frame runs; the SDK reads it (appos.liveFile()). */
   liveFile?: LiveFile;
   /** The frame is a page another app shows (src/lib/embeds.ts): who, the selection there, and where its height goes. */
@@ -566,7 +595,7 @@ export function launch(
   iframe: HTMLIFrameElement,
   app: InstalledApp,
   { onError: shown, onAppLoaded, onHide, onLocation, onRestart, onIdentity, onAccess }: LaunchHandlers,
-  { startPath, persist = true, takeover = false, liveFile, embed, early, paints = false, hold }: LaunchOptions = {},
+  { startPath, persist = true, liveFile, embed, early, paints = false, hold }: LaunchOptions = {},
 ): () => void {
   // Every way this frame can't open the app is a refusal the person didn't choose: shown, and filed under the app.
   const onError = (message: string, code?: string) => {
@@ -770,16 +799,11 @@ export function launch(
           ...pin,
           ...(seed && { seed }),
           path: startPath,
-          ...(takeover ? { takeover: true } : {}),
           ...(verifyKeys ? { recheck: true } : {}),
           trust: sandboxTrust(app),
         },
         seed?.map((p) => p.bytes) ?? [],
       );
-    } else if (takeover) {
-      path = "boot-transfer";
-      const bundle = app.bundle.slice(0);
-      frame.post({ type: "appos:load", bundle, path: startPath, takeover: true, trust: sandboxTrust(app) }, [bundle]);
     } else {
       // `bundleHash` pins the build: `hash` is only the label the origin keeps it under, which the app's code can write.
       const bundleHash = await appHash(app);
@@ -829,8 +853,7 @@ export function launch(
       const url = loadedApp.followsUrl ? loadedApp.bundleUrl : undefined;
       const check = await checkLoadedBuild(data, { hash: expected, bundleHash }, url ? {
         did: loadedApp.bundleId,
-        // Its keys as its DID lists them now: the keys this app pinned are confirmTrust's to check, below, so a key
-        // change the person accepted (takeover) or the publisher's rotation goes through.
+        // Its keys as its DID lists them now, so the publisher's new key goes through.
         read: async () => {
           const read = await readHosted(url, loadedApp.bundleId);
           return { ...read, rangeHash: `range:${hex(await sha256(read.head.block))}` };
@@ -848,7 +871,7 @@ export function launch(
         return;
       }
       if (check.read && persist) await saveHosted(check.read, loadedApp.source ?? { kind: "url", value: url! }, { followsUrl: true });
-      const trust = await confirmTrust(loadedApp.bundleId, (await getApp(loadedApp.id))?.trust ?? kept, asTrust(data.trust), takeover);
+      const trust = await confirmTrust(loadedApp.bundleId, (await getApp(loadedApp.id))?.trust ?? kept, asTrust(data.trust));
       if (disposed) return;
       const identity = trust?.identity ? (identitySummary(trust.identity) as VerifiedSummary) : undefined;
       if (identity) onIdentity?.(identity);
@@ -887,7 +910,9 @@ export function launch(
     bootGen++;
     let moved = false;
     const code = data.code;
-    if (code === "gone") {
+    // Gone from its host, or below the floor its publisher's DID document sets now (boot.ts keepFloor): its newest build.
+    // One that doesn't move shows AppView's TooOld, whose Update asks again.
+    if (code === "gone" || code === "below-floor") {
       // Off the boot page first: the relaunch on the new build sets the same URL, which wouldn't load it again.
       frame.clear("about:blank");
       moved = await moveOn();
@@ -915,12 +940,44 @@ export function launch(
     }
     pushLog(app.id, { level: "error", text: problem, time: Date.now() });
     // App info shows what's kept: for an app that can no longer open, the words the person gets, not the check's.
-    if (persist) void updateApp(app.id, { problem: noLongerOpens(code) ? `${app.name} can no longer open.` : problem, sandbox: undefined });
+    const shownProblem = noLongerOpens(code) ? `${app.name} can no longer open.` : code === "below-floor" ? `This version of ${app.name} is too old to open.` : problem;
+    if (persist) void updateApp(app.id, { problem: shownProblem, sandbox: undefined });
     onError(problem, code);
     reveal();
   };
 
-  const onMessage = async (type: string, data: Record<string, unknown>, event: MessageEvent, post: (msg: unknown, transfer?: Transferable[]) => void) => {
+  /**
+   * When the person last clicked or typed in this app, as the shell sees it, a few times a second, for an app that may
+   * sign in. A sign-in's redirect may come later than the click's few seconds: the host's start is a round trip, and its
+   * token may wait for the Allow sheet, whose tap moves the focus away. It counts within TAP_MS, once.
+   */
+  let tappedAt = 0;
+  const tapWatch = declares(app.apis, "sign-in") ? setInterval(() => clickedIn(iframe) && (tappedAt = Date.now()), 250) : undefined;
+  const onMessage = async (type: string, data: Record<string, unknown>, event: MessageEvent, post: (msg: unknown, transfer?: Transferable[]) => void): Promise<void> => {
+    if (SDK_REQUESTS.has(type)) {
+      // The appos-client SDK in the frame (packages/appos-client). Answers go
+      // to this app's own origin only.
+      const msg = event.data as { type: string; id?: unknown } & Record<string, unknown>;
+      const reply = (body: Record<string, unknown>) =>
+        post({ type: `${msg.type}:reply`, id: typeof msg.id === "string" ? msg.id : "", ...body });
+      // The Share sheet, like Settings, opens only from the person's click or key press in the app.
+      if (msg.type === "appos:share-sheet" && !clickedIn(iframe)) {
+        pushLog(app.id, { level: "warn", text: `appos.share() was refused: ${NEEDS_SHARE_GESTURE}`, time: Date.now() });
+        reply({ error: "needs-user-gesture", message: NEEDS_SHARE_GESTURE });
+        return;
+      }
+      const releaseHold = msg.type === "appos:hello" && msg.preflight === true ? undefined : hold?.();
+      void cloudRequest(app, liveFile, msg, embed, currentApp)
+        .then(reply, (e: unknown) =>
+          reply({
+            ...(e instanceof CloudError ? e.details : {}),
+            error: (e as { code?: string })?.code ?? "error",
+            message: e instanceof Error ? e.message : String(e),
+          }),
+        )
+        .finally(() => releaseHold?.());
+      return;
+    }
     switch (type) {
       case "appos:painted":
         painted = true;
@@ -946,7 +1003,12 @@ export function launch(
         break;
       }
       case "appos:location":
-        if (typeof data.path === "string") onLocation?.(data.path);
+        if (typeof data.path === "string")
+          onLocation?.(data.path, {
+            push: data.push === true,
+            state: data.state ?? null,
+            owned: typeof data.owned === "boolean" ? data.owned : undefined,
+          });
         break;
       case "appos:backend": {
         // The backend handle: a port the frame made. Its requests carry the
@@ -1078,7 +1140,7 @@ export function launch(
         break;
       }
       case "appos:connections": {
-        // Connections (appos-examples/gallery/docs/01-spec/10-connections.md): the cloud makes each call with the person's token or key, under
+        // Connections (apps/examples/gallery/docs/01-spec/10-connections.md): the cloud makes each call with the person's token or key, under
         // what the app's signed manifest declares; the frame never sees one. { op, ... } in, the answer or
         // { error } out:
         //   fetch { id, request }   the connection's { answer }. For a provider ("github", "atproto") the permission
@@ -1103,13 +1165,20 @@ export function launch(
             reply({ connections: await connectionList(a.bundleId, declared) });
           } else if (op === "add") {
             if (!declared!.custom) throw new ConnectionError("not-declared", "This app doesn't declare appos.connections.custom in its manifest.");
+            // A dialog, and before it the cloud's probe of the address the app chose: counted as a shell action.
+            if (!mayAdd(app.id)) throw new ConnectionError("rate-limited", ADD_PAUSED);
+            if (!mayAct(app.id)) throw new ConnectionError("rate-limited", RATE_LIMITED);
             if (typeof msg.url !== "string") throw new ConnectionError("bad-request", "add({ url }): the server's https address.");
             // For a file's LiveWorker to use it: the file this frame runs, or the one of this app's files the page names.
             const liveWorker = typeof msg.liveWorker === "string" ? msg.liveWorker : liveFile?.actor;
             const file = liveWorker ? (await loadOwnFiles(a)).find((o) => o.file.liveWorker === liveWorker) : undefined;
             if (liveWorker && !file) throw new ConnectionError("no-file", "That isn't one of this app's files you can open.");
-            const added = await requestConnection(a, { url: msg.url, ...(typeof msg.label === "string" ? { label: msg.label } : {}), ...(liveWorker ? { liveWorker } : {}) }, file?.file.title || a.name);
-            if (!added) throw new ConnectionError("denied", "The connection wasn't added.");
+            const added = await requestConnection(a, { url: msg.url, ...(typeof msg.label === "string" ? { label: msg.label } : {}), ...(liveWorker ? { liveWorker } : {}) }, file?.file.title || a.name, () => mayAdd(app.id));
+            if (added === null) throw new ConnectionError("rate-limited", ADD_PAUSED);
+            if (!added) {
+              addCancelled(app.id);
+              throw new ConnectionError("denied", "The connection wasn't added.");
+            }
             reply({ connection: added });
           } else if (op === "remove") {
             reply({ removed: typeof msg.connection === "string" && (await removeConnection(msg.connection, a.bundleId)) });
@@ -1147,7 +1216,9 @@ export function launch(
         const msg = event.data as { id?: unknown; cap?: unknown; request?: unknown };
         const reply = (body: Record<string, unknown>) =>
           post({ type: "appos:permission:reply", id: typeof msg.id === "string" ? msg.id : "", ...body });
-        if (!isCapability(msg.cap)) {
+        // Notifications are appOS's to ask about (as the app opens, or from its notice in the avatar's menu): the frame
+        // can neither ask nor read them.
+        if (!isCapability(msg.cap) || msg.cap === "notifications") {
           reply({ error: "bad-request", message: "Unknown capability." });
           break;
         }
@@ -1244,39 +1315,54 @@ export function launch(
         break;
       }
       case "appos:sign-in-redirect": {
-        // appos.signInRedirect(url): the sign-in without a popup (examples/sign-in, "Sign in without a popup"). The whole
-        // tab goes to the app's sign-in page, from the person's tap in the app only, with `return` (where it is now) for
-        // that site to send them back to; the app's page opens again there.
+        // liveWorker.oauth's signIn (host-owned sign-in, workers/cloud/oauth-signin.ts): the whole tab goes to the file's
+        // host's /dbcr/<the app's DID>/start, and nowhere else (no relay). From
+        // the person's tap in the app only, with the shell's part (src/lib/dbcr.ts): its client metadata, its
+        // /dbcr/callback, and a state naming this window, which opens again there.
         const msg = event.data as { id?: unknown; url?: unknown };
         const id = typeof msg.id === "string" ? msg.id : "";
         if (!declares(app.apis, "sign-in")) {
           post({ type: "appos:sign-in-redirect:reply", id, error: "not-declared", message: notDeclared("sign-in") });
           break;
         }
-        if (!clickedIn(iframe)) {
+        if (!clickedIn(iframe) && Date.now() - tappedAt > TAP_MS) {
           post({ type: "appos:sign-in-redirect:reply", id, error: "needs-user-gesture", message: NEEDS_REDIRECT_GESTURE });
           break;
         }
+        tappedAt = 0;
         if (!mayAct(app.id)) {
           post({ type: "appos:sign-in-redirect:reply", id, error: "rate-limited", message: RATE_LIMITED });
           break;
         }
-        const url = signInPage(msg.url);
+        // The file's host's start of a sign-in for this app, which goes on to the provider without the shell seeing where.
+        const url = hostSignIn(msg.url, app.bundleId, liveFile?.actor, location.origin);
         if (!url) {
-          post({ type: "appos:sign-in-redirect:reply", id, error: "bad-request", message: "A sign-in page is https, off appOS's own origin." });
+          post({ type: "appos:sign-in-redirect:reply", id, error: "bad-request", message: "A sign-in starts only at the file's own host, at /dbcr/<the app's DID>/start." });
           break;
         }
-        // appOS's own words, in the browser's own dialog: the question is where the tab goes, first and alone, so an app
-        // can't send the person to a look-alike page unseen. The app's name comes last, one quoted line as appOS shows
-        // it everywhere (shownName: no control or bidi characters, 40 at most), so it can't pass for the question.
-        if (!window.confirm(`Go to ${url.host} to sign in?\n\nThis tab leaves appOS for ${url.origin}, and comes back after.\n\nAsked by the app “${shownName(app.name)}”.`)) {
-          post({ type: "appos:sign-in-redirect:reply", id, error: "declined", message: "The person stayed." });
-          break;
-        }
-        // Back to this very address: the app's window on the same file.
-        url.searchParams.set("return", location.href);
-        post({ type: "appos:sign-in-redirect:reply", id });
-        location.assign(url.href);
+        // appOS's own question, in the shell's own dialog (PermissionPrompts), naming the app and the file the sign-in is
+        // for, on its host, as the connection dialog names it. Continue's own click takes the tab there.
+        const forFile = async () => {
+          if (!liveFile) return undefined;
+          const name = (await getLiveFile(liveFile.id))?.title || liveFile.title || app.name;
+          const host = liveFile.actor ? parseLiveWorkerId(liveFile.actor)?.host : DEVICE;
+          return host ? { name, host: host === DEVICE ? "this device" : hostLabel(host) } : undefined;
+        };
+        void forFile().catch(() => undefined).then((file) => askToLeave({
+          appName: app.name,
+          icon: app.icon,
+          appKey: app.key,
+          publisher: authorLine(app),
+          ...(file ? { file } : {}),
+          go: () => {
+            // Back to this very address: the app's window on the same file.
+            addShellPart(url, location.href);
+            post({ type: "appos:sign-in-redirect:reply", id });
+            location.assign(url.href);
+          },
+        })).then((went) => {
+          if (!went) post({ type: "appos:sign-in-redirect:reply", id, error: "declined", message: "The person stayed." });
+        });
         break;
       }
       case "appos:open-settings": {
@@ -1291,53 +1377,8 @@ export function launch(
           post({ type: "appos:open-settings:reply", id, error: "rate-limited", message: RATE_LIMITED });
           break;
         }
-        window.dispatchEvent(new CustomEvent(OPEN_SETTINGS));
+        openSettings();
         post({ type: "appos:open-settings:reply", id });
-        break;
-      }
-      case "appos:hello":
-      case "appos:removed-done":
-      case "appos:new-grain":
-      case "appos:open-grain":
-      case "appos:files-open":
-      case "appos:files-new":
-      case "appos:files-list":
-      case "appos:files-recent":
-      case "appos:files-open-address":
-      case "appos:files-all":
-      case "appos:files-open-in":
-      case "appos:open-web":
-      case "appos:install":
-      case "appos:storage":
-      case "appos:files-close-open-web":
-      case "appos:files-do":
-      case "appos:set-title":
-      case "appos:share-link":
-      case "appos:share-sheet":
-      case "appos:share-file":
-      case "appos:sign-in":
-      case "appos:check-update": {
-        // The appos-client SDK in the frame (packages/appos-client). Answers go
-        // to this app's own origin only.
-        const msg = event.data as { type: string; id?: unknown } & Record<string, unknown>;
-        const reply = (body: Record<string, unknown>) =>
-          post({ type: `${msg.type}:reply`, id: typeof msg.id === "string" ? msg.id : "", ...body });
-        // The Share sheet, like Settings, opens only from the person's click or key press in the app.
-        if (msg.type === "appos:share-sheet" && !clickedIn(iframe)) {
-          pushLog(app.id, { level: "warn", text: `appos.share() was refused: ${NEEDS_SHARE_GESTURE}`, time: Date.now() });
-          reply({ error: "needs-user-gesture", message: NEEDS_SHARE_GESTURE });
-          break;
-        }
-        const releaseHold = msg.type === "appos:hello" && msg.preflight === true ? undefined : hold?.();
-        void cloudRequest(app, liveFile, msg, embed, currentApp)
-          .then(reply, (e: unknown) =>
-            reply({
-              ...(e instanceof CloudError ? e.details : {}),
-              error: (e as { code?: string })?.code ?? "error",
-              message: e instanceof Error ? e.message : String(e),
-            }),
-          )
-          .finally(() => releaseHold?.());
         break;
       }
     }
@@ -1378,7 +1419,7 @@ export function launch(
     frame.setOrigin(origin);
     const known = app.sandbox;
     const fresh = !!app.remote || canOpenCached(app.bundleId, app.trust?.identity);
-    if (!fresh && app.trust?.identity && !navigator.onLine && !takeover) {
+    if (!fresh && app.trust?.identity && !navigator.onLine) {
       void handleBootError({ code: "publisher-unavailable", message: PUBLISHER_REQUIRED });
       return;
     }
@@ -1392,7 +1433,6 @@ export function launch(
     }
     if (
       fresh &&
-      !takeover &&
       known?.bundleHash &&
       known.origin === origin &&
       known.hash === app.hash &&
@@ -1439,6 +1479,7 @@ export function launch(
     offApps();
     offSelection?.();
     embeds?.dispose();
+    clearInterval(tapWatch);
     stopCapPorts();
     clearTimeout(timer);
     clearTimeout(wait);
@@ -1450,4 +1491,19 @@ export function launch(
       }, PAGEHIDE_FLUSH_MS);
     }
   };
+}
+
+/**
+ * The LiveWorker an app's own call goes to, as its page names it (`to`, appos-client's callTarget): a file id, or
+ * "server" for the app's server, on this shell's own host (undefined here). A page that names none (an older client)
+ * means its own file. The shell frames a broker only for a host it already knows: its own, the frame's own file's, or
+ * one the person saved; any other id is refused ("bad-target"), so a page can't make the shell frame a host of its choosing.
+ */
+export function callActor(to: unknown, own: string | undefined): string | undefined {
+  if (to === undefined) return own;
+  if (to === "server") return undefined;
+  const p = typeof to === "string" ? parseLiveWorkerId(to) : undefined;
+  if (!p) throw new CloudError("bad-target", "Name a file or the app's server.");
+  if (p.host === CLOUD || p.host === parseLiveWorkerId(own)?.host || liveWorkerHost(p.host)) return to as string;
+  throw new CloudError("bad-target", "This appOS doesn't know that file's host.");
 }

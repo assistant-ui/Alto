@@ -1,23 +1,25 @@
-// The user's files (appos-examples/gallery/docs/01-spec/01-app-files.md): every LiveWorker the user has on
+// The user's files (apps/examples/gallery/docs/01-spec/01-app-files.md): every LiveWorker the user has on
 // every host the shell is signed in to, and the files on this device
 // (live files). Home shows apps (app-centric); the files are in each
-// app's App info, in Recent files on Home, and in the Files app. A file opens
+// app's App info and in the Files app. A file opens
 // its app bound to it. A file-based app (appos.extension) opened without a file
 // opens on its start page (src/start), where the person picks or makes one.
 // Any other app follows the home rule: an app with appos.home opens its home
 // file on the default host, made on first open; others open their last-used
 // file (or workspace), or a new one.
+import { forksOf, mayFork } from "./file-fork";
 import { CLOUD, parseLiveWorkerId, type Role } from "./live-workers/model";
 import { liveWorkerHosts, defaultLiveWorkerHost, type LiveWorkerEntry, type AppRef, type HostFile } from "./live-workers/hosts";
 import { getApp, listApps, type AppSummary, type InstalledApp } from "./apps";
-import { liveWorkerCall, backendApp, listLiveWorkers, listTrash, newLiveWorker, type TrashEntry } from "./backend";
+import { liveWorkerCall, backendApp, listLiveWorkers, listTrash, newLiveWorker, purgeByDid, type TrashEntry } from "./backend";
 import { CloudError, dropCloudTreeCache, loadAccount, ownCloudTree, type CloudFolder, type CloudTrashed } from "./cloud";
-import { createLiveFile, deleteLiveWorkerLiveFiles, deleteLiveFile, findLiveWorkerLiveFile, liveFilesOf, hiddenLiveWorkers, hideLiveWorker, listLiveFiles, newLiveFile, type Eraser, type LiveFile } from "./live-files";
+import { createLiveFile, deleteLiveWorkerLiveFiles, deleteLiveFile, findLiveWorkerLiveFile, getLiveFile, liveFilesOf, hiddenLiveWorkers, hideLiveWorker, listLiveFiles, moveLiveFileTo, newLiveFile, type Eraser, type LiveFile } from "./live-files";
 import { appManifest, installFrom, servedFrom } from "./hosted";
 import { parseUpdateManifest, pickUpdate } from "./swbn/updates";
 import { canMakeOnHosts, classesOf, createFile } from "./picker";
 import { getTabs } from "./tabs";
 import { startId } from "./tab-ids";
+import { movesIn } from "./moves-in";
 // What the shell answers appos.files.all(): the SDK's published types (packages/appos-client).
 import type { FileIndex } from "../../../../packages/appos-client/src/index.ts";
 
@@ -133,7 +135,7 @@ export function homeFiles(
   }
   // A workspace's LiveWorkers show as the workspace.
   const inWorkspace = new Set(liveFiles.filter((g) => g.actors && byId.has(g.app)).flatMap((g) => g.actors!));
-  // Removed from Home here, or in the cloud's Trash.
+  // Removed from Files here, or in the cloud's Trash.
   return [...out.values()].filter((f) => !f.liveWorker || (!inWorkspace.has(f.liveWorker) && !hidden.has(f.liveWorker))).sort((a, b) => (b.at ?? 0) - (a.at ?? 0) || a.title.localeCompare(b.title) || a.key.localeCompare(b.key));
 }
 
@@ -151,6 +153,19 @@ const placed = (f: HostName): Pick<HomeFile, "folder" | "path"> => ({ ...(f.fold
 /** A folder on a host (the cloud's Drive). */
 export interface HostFolder extends CloudFolder {
   host: FileHost;
+}
+
+/** A folder's names from its host's top (["Work", "Plans"]): none at the top or for a folder it doesn't know. */
+export function folderNames(folders: readonly HostFolder[], id: string | undefined, host: FileHost = CLOUD): string[] {
+  const byId = new Map(folders.filter((f) => f.host === host).map((f) => [f.id, f]));
+  const names: string[] = [];
+  for (let at = id, n = 0; at && n < 64; n++) {
+    const f = byId.get(at);
+    if (!f) break;
+    names.unshift(f.name);
+    at = f.parent;
+  }
+  return names;
 }
 
 /**
@@ -219,9 +234,9 @@ export async function installRef(ref: AppRef): Promise<AppSummary> {
   return installFrom(src, { did: ref.did, download: async () => bytes });
 }
 
-// --- Delete (appos-examples/gallery/docs/01-spec/01-app-files.md, "Delete")
+// --- Delete (apps/examples/gallery/docs/01-spec/01-app-files.md, "Delete")
 
-/** What Delete does to a file: "trash" (the cloud), "delete" (for good: another host, this device), or "remove" (only from Home here). */
+/** What Delete does to a file: "trash" (the cloud), "delete" (for good: another host, this device), or "remove" (only from Files here). */
 export function deleteKind(f: HomeFile): "trash" | "delete" | "remove" {
   if (!f.liveWorker || f.workspace) return "delete";
   // Its app isn't here to delete it with.
@@ -265,7 +280,7 @@ export interface TrashFile {
   app: AppSummary;
   title: string;
   deleted: number;
-  /** Its app isn't on this device: `app` is a stand-in, and Restore or Delete forever installs it from here first. */
+  /** Its app isn't on this device: `app` is a stand-in, and Restore installs it from here first (Delete now needs no app). */
   install?: AppRef;
 }
 
@@ -286,7 +301,7 @@ export function trashFiles(apps: AppSummary[], trash: Map<string, TrashEntry[]>,
   return out.sort((a, b) => b.deleted - a.deleted);
 }
 
-/** The installed app of a file in Trash: installed now when it isn't on this device (as opening one of its files does). */
+/** The installed app of a file Restore brings back: installed now when it isn't on this device (as opening one of its files does). */
 async function trashApp(t: TrashFile): Promise<InstalledApp> {
   const id = t.install ? (await installRef(t.install)).id : t.app.id;
   if (t.install) dropCloudTreeCache();
@@ -295,7 +310,7 @@ async function trashApp(t: TrashFile): Promise<InstalledApp> {
   return app;
 }
 
-/** Restore: back on Home, with its title. */
+/** Restore: back in Files, with its title. */
 export async function restoreFile(t: TrashFile): Promise<void> {
   const app = await trashApp(t);
   await liveWorkerCall(backendApp(app), t.key, "_restore");
@@ -303,10 +318,9 @@ export async function restoreFile(t: TrashFile): Promise<void> {
   await createLiveFile(app, { kind: "cloud", actor: t.key, from: "home", ...(t.title !== app.name ? { title: t.title } : {}) });
 }
 
-/** Delete now: gone for good, before its 30 days. */
+/** Delete now: gone for good, before its 30 days. By its app's DID: no app code runs, so its app needn't be here. */
 export async function purgeFile(t: TrashFile): Promise<void> {
-  const app = await trashApp(t);
-  await liveWorkerCall(backendApp(app), t.key, "_purge");
+  await purgeByDid(t.app.bundleId, t.key);
 }
 
 /** This device's live file for a LiveWorker file: the one it has, or a new one. Returns the live file's id to open. */
@@ -331,7 +345,7 @@ function firstClass(app: InstalledApp): string | undefined {
 }
 
 /**
- * Where opening a file-based app goes (appos-examples/gallery/docs/01-spec/01-app-files.md, "Apps and files"): its tab when one is open, its start
+ * Where opening a file-based app goes (apps/examples/gallery/docs/01-spec/01-app-files.md, "Apps and files"): its tab when one is open, its start
  * page's or else its file's used last; else its start page, a new tab. `tabs`: the open tabs' ids.
  */
 function fileAppTab(appId: string, liveFiles: readonly LiveFile[], tabs: readonly string[]): string {
@@ -407,6 +421,39 @@ export async function newFile(app: InstalledApp): Promise<string> {
   }
 }
 
+/** A host that can't take a new file now: signed out, no cloud here, or it doesn't answer. */
+const NO_HOST = new Set(["signed-out", "no-cloud", "unreachable", "cloud-unavailable", "unavailable", "no-host"]);
+
+/**
+ * A file on this device of an app with LiveWorkers moves to a host when it opens (sandbox.ts, at the app's hello): the
+ * host new files go to (the person's default host; the app has no say). A LiveWorker of the app's first class is made
+ * there, as New would have made it signed in, and the live file becomes it under the same id; an app that kept data
+ * for the file in its frame moves it in (frame storage is only a cache: Safari wipes it at every quit). Answers the
+ * LiveWorker, or undefined when the file stays on this device: the app has no LiveWorkers, or no host can take it
+ * now (signed out, offline). A file already on a host answers its own. One move per file at a time, in every window:
+ * a second finds the first's.
+ */
+export async function moveToHost(app: InstalledApp, id: string): Promise<string | undefined> {
+  const cls = app.remote || !movesIn(app) ? undefined : firstClass(app);
+  if (!cls || !(await canMakeOnHosts())) return undefined;
+  const move = async () => {
+    const g = await getLiveFile(id);
+    if (!g || g.app !== app.id) return undefined;
+    if (g.actor) return g.actor;
+    // A file shared by link (appos.shareFile) and a workspace are already where they belong.
+    if (g.kind !== "local" || g.live || g.actors) return undefined;
+    let actor: string;
+    try {
+      actor = (await newLiveWorker(backendApp(app), cls, g.title ? { title: g.title } : {})).id;
+    } catch (e) {
+      if (e instanceof CloudError && NO_HOST.has(e.code)) return undefined;
+      throw e;
+    }
+    return (await moveLiveFileTo(id, actor))?.actor;
+  };
+  return navigator.locks ? navigator.locks.request(`appos:move-file:${id}`, move) : move();
+}
+
 /**
  * New as the shell offers it (appos.newLiveFile(), an app's start page): the New dialog (host, folder, name) when the
  * app has LiveWorkers and a host to make one on, else a file on this device. The live file id, or null when the
@@ -418,7 +465,7 @@ export async function newFromDialog(app: InstalledApp): Promise<string | null> {
   return id ? liveFileForLiveWorker(app, id, "new") : null;
 }
 
-// --- The Files app (appos-examples/gallery/docs/01-spec/01-app-files.md, "The Files app")
+// --- The Files app (apps/examples/gallery/docs/01-spec/01-app-files.md, "The Files app")
 
 /** A file's address: its host's path for it, with its app's extension (for show; the path is the same without). */
 export function fileUrl(f: Pick<HomeFile, "path" | "host" | "app">, origin: string): string | undefined {
@@ -428,7 +475,7 @@ export function fileUrl(f: Pick<HomeFile, "path" | "host" | "app">, origin: stri
 }
 
 /** What appos.files.all() answers: every file, read-only, and every host, this device first. */
-export function fileIndex(files: HomeFile[], savedHosts: string[], folders: HostFolder[]): FileIndex {
+export function fileIndex(files: HomeFile[], savedHosts: string[], folders: HostFolder[], apps: Pick<AppSummary, "bundleId" | "name" | "source" | "signedHere" | "heritage">[] = []): FileIndex {
   const ids = [DEVICE, CLOUD, ...savedHosts];
   for (const f of files) if (!ids.includes(f.host)) ids.push(f.host);
   return {
@@ -450,13 +497,15 @@ export function fileIndex(files: HomeFile[], savedHosts: string[], folders: Host
       ...(f.role ? { role: f.role } : {}),
       ...(f.folder ? { folder: f.folder } : {}),
       ...(fileUrl(f, location.origin) ? { url: fileUrl(f, location.origin) } : {}),
+      // The installed forks of its app, for a file that can be forked (appos.files.fork).
+      ...(mayFork(f) && forksOf(f.app, apps).length ? { forks: forksOf(f.app, apps).map((a) => ({ did: a.bundleId, name: a.name })) } : {}),
     })),
   };
 }
 
 /**
  * Every file, as Home lists them: this device's live files and every host's LiveWorkers, without Trash and what was
- * removed from Home; with the hosts' folders and Trash.
+ * removed from Files; with the hosts' folders and Trash.
  */
 export async function loadFileTree(): Promise<{ files: HomeFile[]; folders: HostFolder[]; trash: TrashFile[] }> {
   const [apps, liveFiles, hidden, all] = await Promise.all([listApps(), listLiveFiles(), hiddenLiveWorkers(), listAllLiveWorkers()]);

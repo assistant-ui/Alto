@@ -1,4 +1,4 @@
-// GitHub for PR Summaries: through appOS's GitHub service by default (appos-examples/gallery/docs/01-spec/09-github.md), so the person connects
+// GitHub for PR Summaries: through appOS's GitHub service by default (apps/examples/gallery/docs/01-spec/09-github.md), so the person connects
 // GitHub once in appOS Settings and this app never holds a token. vendor/src/github.ts (pr-summary's own)
 // fetches api.github.com with a token; it gets APPOS_TOKEN, and requests that carry it go through appos.github.fetch
 // instead, where appOS adds the person's own. A pasted token is the fallback, only while appOS has no GitHub to offer

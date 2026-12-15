@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { AppIcon } from "../components/AppIcon";
+import { Button } from "../components/Button";
 import { ago } from "appos-ui/ago";
 import { getApp, onAppsChanged, type InstalledApp } from "../lib/apps";
 import { loadOwnFiles, startLists, type Own } from "../lib/app-files";
@@ -29,7 +30,7 @@ async function newPlace(app: InstalledApp): Promise<string> {
 }
 
 /**
- * A file-based app's start page (appos-examples/gallery/docs/01-spec/01-app-files.md, "Apps and files"): what the app opens on from Home or Apps
+ * A file-based app's start page (apps/examples/gallery/docs/01-spec/01-app-files.md, "Apps and files"): what the app opens on from Home or Apps
  * when none of its files is open. The shell draws it, so apps need nothing: the app, New file and
  * Open… (the shell's dialogs), the files opened on this device, and every file of the app on every host and here,
  * its home file first. Picking or making one turns this tab into the file, in its place.
@@ -175,17 +176,17 @@ export function StartPane({ id, active, side }: { id: string; active: boolean; s
                 <h1>{app.name}</h1>
                 {description && <p className="start-desc">{description}</p>}
               </div>
+              <div className="start-actions">
+                {!!own?.length && !app.remote && classesOf(app).length > 0 && (
+                  <Button className="secondary" disabled={busy} onClick={() => openOne(app)}>
+                    Open…
+                  </Button>
+                )}
+                <Button icon="add-01" disabled={busy} onClick={() => newOne(app)}>
+                  New file
+                </Button>
+              </div>
             </header>
-            <div className="start-actions">
-              <button type="button" disabled={busy} onClick={() => newOne(app)}>
-                New file
-              </button>
-              {!!own?.length && !app.remote && classesOf(app).length > 0 && (
-                <button type="button" className="start-secondary" disabled={busy} onClick={() => openOne(app)}>
-                  Open…
-                </button>
-              )}
-            </div>
             {failed && (
               <p className="error start-error" role="alert">
                 {failed}

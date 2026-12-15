@@ -1,8 +1,13 @@
-import { useState } from "react";
+import { createContext, useContext, useId, useState, type ReactNode } from "react";
 import { AppIcon } from "./AppIcon";
-import { useSheet } from "./HomeSheets";
+import { Icon, type IconName } from "./Icon";
+import { Dialog } from "./Dialog";
+import { Popover } from "./Popover";
 import { ago } from "appos-ui/ago";
-import { appFileName, bundleless, downloadApp, publisherLabel, sourceLabel, type AppSummary } from "../lib/apps";
+import { appFileName, bundleless, downloadApp, setPinned, sourceLabel, type AppSummary } from "../lib/apps";
+import { publisherLabel } from "../lib/publisher";
+import { pinnableKey, pinOf } from "../lib/app-source";
+import { parseDid } from "../lib/swbn/identity";
 import { fileLocation, type HomeFile } from "../lib/files";
 import { getApp, type InstalledApp } from "../lib/apps";
 import { setOpenWeb } from "../lib/open-web";
@@ -11,9 +16,9 @@ import { gb } from "../../../cloud/blobs";
 import { sandboxOrigin } from "../lib/sandbox";
 import { runsOn } from "../lib/origins";
 import { releaseLabel } from "../lib/swbn/release";
-import { GrantList, useGrants } from "../pages/Settings";
+import { GrantList, useGrants } from "./Settings";
 import type { UpdateMode } from "../lib/swbn/updates";
-import type { FramePermission } from "../lib/swbn/manifest";
+import { heritageLine, type FramePermission } from "../lib/swbn/manifest";
 import {
   channelOptions,
   checkForUpdate,
@@ -65,7 +70,7 @@ function OwnerRow({ app, file, on, button, label, failed, undo }: {
     }
   };
   return (
-    <div className="file-open-web">
+    <div className="info-row">
       <span>{state.error === undefined ? on : `${failed}: ${state.error}`}</span>
       <button type="button" className="ghost" disabled={state.busy} onClick={() => void run()} aria-label={label}>
         {button}
@@ -81,116 +86,190 @@ interface AppFilesProps {
   onNew: () => void;
 }
 
+function Row({ icon, label, children }: { icon: IconName; label: string; children: ReactNode }) {
+  return (
+    <div className="info-row">
+      <dt>
+        <Icon name={icon} />
+        {label}
+      </dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+
+/** Which section is open: one at a time, or none. */
+const OpenSection = createContext<[string | null, (title: string | null) => void]>([null, () => {}]);
+
+/** The heading toggles its rows. Its action stays available even when the section is closed. */
+function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  const [shown, show] = useContext(OpenSection);
+  const open = shown === title;
+  const id = useId();
+  return (
+    <section aria-label={title}>
+      <div className="info-head">
+        <h3>
+          <button type="button" className="info-toggle" aria-expanded={open} aria-controls={id} onClick={() => show(open ? null : title)}>
+            {title}
+            <Icon name="arrow-down-01" />
+          </button>
+        </h3>
+        {action}
+      </div>
+      <div id={id} className="info-body" inert={!open}>
+        {children}
+      </div>
+    </section>
+  );
+}
+
 export function AppInfo({ app, onClose, files }: { app: AppSummary; onClose: () => void; files: AppFilesProps }) {
-  const sheet = useSheet(onClose);
   const origin = sandboxOrigin(runsOn(app));
   const publisher = publisherLabel(app);
-  const identity = app.sandbox?.identity;
+  const heritage = heritageLine(app.heritage ?? app.manifest?.heritage);
+  const added = new Date(app.addedAt);
+  const source = sourceLabel(app);
+  const identity = app.remote ? "URL" : "DID";
+  const openSection = useState<string | null>("Details");
   return (
-    <dialog {...sheet} className="app-info" aria-labelledby="app-info-title">
-      <div className="app-info-head">
-        <AppIcon name={app.name} icon={app.icon} appKey={app.key} />
-        <div>
-          <h2 id="app-info-title">{app.name}</h2>
-          <p className={`app-publisher${publisher.verified ? " verified" : ""}`}>{publisher.text}</p>
-        </div>
-      </div>
+    <Dialog
+      className="app-about"
+      onClose={onClose}
+      dismissOnBackdrop
+      focusHeading
+      heading={app.name}
+      icon={<AppIcon name={app.name} icon={app.icon} appKey={app.key} />}
+      description={
+        <>
+          <p>{publisher.text}</p>
+          {/* A fork's credit comes from its own manifest, so never give it a check mark. */}
+          {heritage && <p data-heritage>{heritage}</p>}
+        </>
+      }
+      actions={
+        <>
+          <button className="ghost">Done</button>
+          {!app.remote && (
+            <button type="button" title={appFileName(app)} onClick={() => void downloadApp(app.id)}>
+              <Icon name="download-01" />
+              Download
+            </button>
+          )}
+        </>
+      }
+    >
       {publisher.unsigned && (
-        <p className="notice">
-          No publisher signature. appOS signed it on this device so it can run in its own sandbox.
-        </p>
+        <p className="notice">No publisher signature. appOS signed it on this device so it can run in its own sandbox.</p>
       )}
       {app.problem && (
-        <p className="error app-info-problem" role="alert">
+        <p className="error" role="alert">
           {app.problem}
         </p>
       )}
-      {identity?.keysChanged && (
-        <p className="notice" role="status">
-          Keys changed: {app.bundleId} now lists different signing keys than when you installed it.
-        </p>
-      )}
-      <dl>
-        <dt>Source</dt>
-        <dd>
-          <code>{sourceLabel(app)}</code>
-        </dd>
-        {!bundleless(app) && (
-          <>
-            <dt>Size</dt>
-            <dd>{formatSize(app.size)}</dd>
-          </>
-        )}
-        {app.bundleUrl && (
-          <>
-            <dt>Served by</dt>
-            <dd title={app.bundleUrl}>{new URL(app.bundleUrl).host}, read as it runs; what ran is kept for offline</dd>
-          </>
-        )}
-        <dt>Added</dt>
-        <dd>{new Date(app.addedAt).toLocaleString()}</dd>
-        {(app.version || app.build !== undefined) && (
-          <>
-            <dt>Version</dt>
-            <dd>{releaseLabel(app)}</dd>
-          </>
-        )}
-        <dt>{app.remote ? "URL" : "DID"}</dt>
-        <dd>
-          <code title={`Origin: ${origin}`} data-origin={origin}>
-            {app.bundleId}
-          </code>
-        </dd>
-      </dl>
-      <AppFiles app={app} {...files} />
-      {takesUpdates(app) && <AppUpdates app={app} />}
-      <AppPermissions did={app.bundleId} name={app.name} declared={app.permissions} network={app.network} />
-      <form method="dialog" className="app-info-actions">
-        {app.remote ? (
-          <span />
-        ) : (
-          <button type="button" className="ghost" title={appFileName(app)} onClick={() => void downloadApp(app.id)}>
-            Download
-          </button>
-        )}
-        <button className="ghost">Done</button>
-      </form>
-    </dialog>
+      <OpenSection.Provider value={openSection}>
+        <Section title="Details">
+          <dl className="info-card">
+            {(app.version || app.build !== undefined) && (
+              <Row icon="tag-01" label="Version">{releaseLabel(app)}</Row>
+            )}
+            {!bundleless(app) && <Row icon="hard-drive" label="Size">{formatSize(app.size)}</Row>}
+            <Row icon="calendar-03" label="Added">
+              <time dateTime={added.toISOString()} title={added.toLocaleString()}>
+                {added.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+              </time>
+            </Row>
+            {app.bundleUrl && (
+              <Row icon="server-stack-01" label="Served by">
+                <span title={app.bundleUrl}>{new URL(app.bundleUrl).host}</span>
+                <span>Loaded as needed and kept for offline use.</span>
+              </Row>
+            )}
+            {source !== app.bundleId && <Row icon="package" label="Source"><span title={source}>{source}</span></Row>}
+            <Row icon={app.remote ? "link-01" : "finger-print"} label={source === app.bundleId ? `Source ${identity}` : identity}>
+              <code title={`Origin: ${origin}`} data-origin={origin}>
+                {app.bundleId}
+              </code>
+            </Row>
+          </dl>
+          <AppPin app={app} />
+        </Section>
+        <AppFiles app={app} {...files} />
+        {takesUpdates(app) && <AppUpdates app={app} />}
+        <AppPermissions did={app.bundleId} name={app.name} declared={app.permissions} network={app.network} />
+      </OpenSection.Provider>
+    </Dialog>
+  );
+}
+
+/**
+ * Whose builds the app takes (src/lib/app-source.ts): any key its DID lists, or, pinned, only the key that signed the
+ * build here. Offered for a did:web or did:plc app once its origin verified it.
+ */
+function AppPin({ app }: { app: AppSummary }) {
+  const pin = pinOf(app.source);
+  if (!pin && !pinnableKey(app)) return null;
+  const did = parseDid(app.bundleId);
+  const who = did?.method === "web" ? did.host : app.bundleId;
+  return (
+    <div className="info-card">
+      <div className="info-row" data-pinned={pin ? "" : undefined}>
+        <span>
+          {pin
+            ? `Pinned to one key: only builds it signed are installed. If ${who} stops listing the key, the app stops opening.`
+            : `Follows ${who}: builds signed by any key it lists are installed.`}
+        </span>
+        <button
+          type="button"
+          className="ghost"
+          onClick={() => void setPinned(app.id, !pin).then(() => (pin && takesUpdates(app) ? checkForUpdate(app.id) : undefined))}
+        >
+          {pin ? `Follow ${who}` : "Pin to this key"}
+        </button>
+      </div>
+    </div>
   );
 }
 
 /** The app's files on this device and every host, newest first: where each is stored, and Open. */
 function AppFiles({ app, files, onOpen, onNew }: { app: AppSummary } & AppFilesProps) {
   return (
-    <section className="app-updates app-files" aria-label="Files">
-      <div className="app-files-head">
-        <h3>Files</h3>
+    <Section
+      title="Files"
+      action={
         <button type="button" className="ghost" onClick={onNew}>
+          <Icon name="add-01" size={14} />
           New
         </button>
+      }
+    >
+      <div className="info-card">
+        {files.length === 0 ? (
+          <p className="info-row">No files yet.</p>
+        ) : (
+          <ul className="app-files" aria-label={`${app.name} files`}>
+            {files.map((f) => (
+              <li key={f.key} data-host={f.host}>
+                <button type="button" className="app-row-open" onClick={() => onOpen(f)}>
+                  <span className="app-row-media"><Icon name="file-01" size={18} /></span>
+                  <span className="app-row-text">
+                    <span className="app-row-title" title={f.title}>{f.title}</span>
+                    <span className="app-row-desc">{fileMeta(f)}</span>
+                  </span>
+                </button>
+                {f.openWeb && f.role === "owner" && (
+                  <OwnerRow app={app} file={f} on="Open to the web" button="Close" label={`Close ${f.title} to the web`} failed="Couldn't close it" undo={(full, id) => setOpenWeb(full, id, false)} />
+                )}
+                {/* More room for its files: taking it back deletes nothing; the app can't add more until it is under 1 GB again. */}
+                {f.storage !== undefined && f.role === "owner" && (
+                  <OwnerRow app={app} file={f} on={`Room for ${gb(f.storage)} of files`} button="Take back" label={`Take back ${f.title}'s extra room`} failed="Couldn't take it back" undo={(full, id) => setStorage(full, id, 0)} />
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
-      {files.length === 0 ? (
-        <p className="app-files-empty">No files yet.</p>
-      ) : (
-        <ul className="file-list" aria-label={`${app.name} files`}>
-          {files.map((f) => (
-            <li key={f.key} data-host={f.host}>
-              <button type="button" className="file-open" onClick={() => onOpen(f)}>
-                <span className="file-title">{f.title}</span>
-                <span className="file-meta">{fileMeta(f)}</span>
-              </button>
-              {f.openWeb && f.role === "owner" && (
-                <OwnerRow app={app} file={f} on="Open to the web" button="Close" label={`Close ${f.title} to the web`} failed="Couldn't close it" undo={(full, id) => setOpenWeb(full, id, false)} />
-              )}
-              {/* More room for its files: taking it back deletes nothing; the app can't add more until it is under 1 GB again. */}
-              {f.storage !== undefined && f.role === "owner" && (
-                <OwnerRow app={app} file={f} on={`Room for ${gb(f.storage)} of files`} button="Take back" label={`Take back ${f.title}'s extra room`} failed="Couldn't take it back" undo={(full, id) => setStorage(full, id, 0)} />
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
+    </Section>
   );
 }
 
@@ -200,28 +279,29 @@ function AppPermissions({ did, name, declared, network }: { did: string; name: s
   const reaches = network === "public" || !!network?.length;
   if (!grants && !declared?.length && !reaches) return null;
   return (
-    <section className="app-updates" aria-label="Permissions">
-      <h3>Permissions</h3>
-      {grants && <GrantList did={did} appName={name} grants={grants} />}
-      {declared?.length ? (
-        <ul className="grant-list" aria-label="Declared by the app">
-          {declared.map((p) => (
-            <li key={p}>
-              <span>{DECLARED[p].label}</span>
-              <span className="settings-hint">{DECLARED[p].detail}</span>
+    <Section title="Permissions">
+      <div className="info-card">
+        {grants && <GrantList did={did} appName={name} grants={grants} />}
+        {declared?.length ? (
+          <ul className="grant-list info-declared" aria-label="Declared by the app">
+            {declared.map((p) => (
+              <li key={p}>
+                <span>{DECLARED[p].label}</span>
+                <span className="settings-hint">{DECLARED[p].detail}</span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {reaches ? (
+          <ul className="grant-list info-declared" aria-label="Internet">
+            <li>
+              <span>{network === "public" ? "Any public website" : "Websites"}</span>
+              <span className="settings-hint">{networkDetail(network)}</span>
             </li>
-          ))}
-        </ul>
-      ) : null}
-      {reaches ? (
-        <ul className="grant-list" aria-label="Internet">
-          <li>
-            <span>{network === "public" ? "Any public website" : "Websites"}</span>
-            <span className="settings-hint">{networkDetail(network)}</span>
-          </li>
-        </ul>
-      ) : null}
-    </section>
+          </ul>
+        ) : null}
+      </div>
+    </Section>
   );
 }
 
@@ -248,60 +328,72 @@ const MODE_LABELS: Record<UpdateMode, string> = {
 function AppUpdates({ app }: { app: AppSummary }) {
   const [busy, setBusy] = useState(false);
   const u = app.updates;
+  const status = updateStatus(app);
   const run = (fn: () => Promise<unknown>) => {
     setBusy(true);
     void fn().finally(() => setBusy(false));
   };
   return (
-    <section className="app-updates" aria-label="Updates">
-      <h3>Updates</h3>
-      <label className="app-updates-mode">
-        Install updates
-        <select
-          value={updateMode(app)}
-          onChange={(e) => void setUpdateMode(app.id, e.target.value as UpdateMode)}
-        >
-          {(Object.keys(MODE_LABELS) as UpdateMode[]).map((m) => (
-            <option key={m} value={m}>
-              {MODE_LABELS[m]}
-            </option>
-          ))}
-        </select>
-      </label>
-      <ChannelPicker app={app} run={run} busy={busy} />
-      <p
-        className={`app-updates-status${u?.lastError && !u.available && !u.pending ? " error" : ""}`}
-        role="status"
-      >
-        {updateStatus(app)}
-      </p>
-      {u?.updated && (
-        <p className="app-updates-last">
-          Updated to {releaseLabel(u.updated)}
-          {u.updated.from || u.updated.fromBuild !== undefined
-            ? ` from ${releaseLabel({ version: u.updated.from, build: u.updated.fromBuild })}`
-            : ""}{" "}
-          on {new Date(u.updated.at).toLocaleString()}.
-        </p>
-      )}
-      <div className="app-updates-actions">
-        {u?.available && (
-          <button disabled={busy} onClick={() => run(() => installUpdate(app.id))}>
-            Update to {releaseLabel(u.available)}
-          </button>
-        )}
-        <button
-          className="ghost"
+    <Section
+      title="Updates"
+      action={
+        <Popover
+          className="icon-button"
+          aria-label="Check for updates"
+          aria-busy={busy}
           disabled={busy}
           onClick={() => run(() => checkForUpdate(app.id, { manual: true }))}
+          content={
+            <div role="status">
+              <strong>{busy ? "Checking…" : "Check for updates"}</strong>
+              {u?.lastCheck && <p>Last checked {new Date(u.lastCheck).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</p>}
+              {!busy && <p>{u?.lastError ? "Check failed." : status ?? (u?.lastCheck ? "Up to date." : "Not checked yet.")}</p>}
+            </div>
+          }
         >
-          {busy ? "Checking…" : "Check for updates"}
-        </button>
+          <Icon name="refresh" />
+        </Popover>
+      }
+    >
+      <div className="info-card">
+        <label className="info-row">
+          Install updates
+          <select value={updateMode(app)} onChange={(e) => void setUpdateMode(app.id, e.target.value as UpdateMode)}>
+            {(Object.keys(MODE_LABELS) as UpdateMode[]).map((m) => (
+              <option key={m} value={m}>
+                {MODE_LABELS[m]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <ChannelPicker app={app} run={run} busy={busy} />
+        <div className="info-row">
+          <span>Feed</span>
+          <code>{feedUrl(app)}</code>
+        </div>
+        {(status || u?.updated) && (
+          <div className="info-row app-updates-status">
+            <div>
+              {status && <p className={status === u?.lastError ? "error" : undefined} role="status">{status}</p>}
+              {u?.updated && (
+                <p>
+                  Updated to {releaseLabel(u.updated)}
+                  {u.updated.from || u.updated.fromBuild !== undefined
+                    ? ` from ${releaseLabel({ version: u.updated.from, build: u.updated.fromBuild })}`
+                    : ""}{" "}
+                  on {new Date(u.updated.at).toLocaleString()}.
+                </p>
+              )}
+            </div>
+            {u?.available && (
+              <button className="ghost" disabled={busy} onClick={() => run(() => installUpdate(app.id))}>
+                Update to {releaseLabel(u.available)}
+              </button>
+            )}
+          </div>
+        )}
       </div>
-      <p className="app-updates-url">
-        From <code>{feedUrl(app)}</code>
-      </p>
-    </section>
+    </Section>
   );
 }
 
@@ -320,7 +412,7 @@ function ChannelPicker({ app, run, busy }: { app: AppSummary; run: (fn: () => Pr
   const showUrl = editing || selected === CUSTOM;
   return (
     <>
-      <label className="app-updates-mode">
+      <label className="info-row">
         Channel
         <select
           value={editing ? CUSTOM : selected}
@@ -345,7 +437,7 @@ function ChannelPicker({ app, run, busy }: { app: AppSummary; run: (fn: () => Pr
       </label>
       {showUrl && (
         <form
-          className="app-updates-feed"
+          className="info-row app-updates-feed"
           onSubmit={(e) => {
             e.preventDefault();
             setEditing(false);
