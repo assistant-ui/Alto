@@ -64,8 +64,12 @@ export const launchLinks = new Map<string, string>();
 
 /** Asks the shell's router to open a live file (Layout listens). */
 export const OPEN_LIVE_FILE = "appos:open-live-file";
-/** Asks the shell's router to open Settings (Layout listens). */
+/** Asks the shell to open Settings: detail is the pane to show (Layout listens). */
 export const OPEN_SETTINGS = "appos:open-settings";
+/** Settings' panes (src/components/Settings.tsx). */
+export type SettingsPane = "ai" | "roles" | "connections" | "permissions" | "accounts";
+/** Opens Settings, a dialog over the page that is open, at a pane. */
+export const openSettings = (pane: SettingsPane = "ai") => void window.dispatchEvent(new CustomEvent(OPEN_SETTINGS, { detail: pane }));
 /** Asks the shell to show a file's Share sheet: detail { appId, LiveWorker } (Layout listens). */
 export const OPEN_SHARE = "appos:open-share";
 
@@ -1376,7 +1380,7 @@ export function launch(
           post({ type: "appos:open-settings:reply", id, error: "rate-limited", message: RATE_LIMITED });
           break;
         }
-        window.dispatchEvent(new CustomEvent(OPEN_SETTINGS));
+        openSettings();
         post({ type: "appos:open-settings:reply", id });
         break;
       }

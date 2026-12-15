@@ -292,6 +292,10 @@ function seal(real, over, call) {
 const forward = (fn, real) => (...args) => apply(fn, real, args);
 /** The storage, SQL and KV methods that only read or remove: nothing they do grows the file. */
 const READS = { __proto__: null, get: true, list: true, delete: true, deleteAll: true, getAlarm: true, deleteAlarm: true, sync: true, getCurrentBookmark: true, getBookmarkForTime: true };
+// The storage method app code never gets: a rewind. A facet's history is its whole Durable Object's, so a restore it
+// schedules rewinds its supervisor's storage too, who may open the file among it, at that object's next restart (on
+// Cloudflare, Dec 13).
+const NO_REWIND = { __proto__: null, onNextSessionRestoreBookmark: null };
 /** Whether an exec's query is one SELECT and nothing after it (a ; only at its end), which writes nothing. */
 const SELECT_ONLY = /^\s*SELECT\b[^;]*;?\s*$/i;
 const oneSelect = (query) => typeof query === "string" && matches(SELECT_ONLY, query);
@@ -391,6 +395,8 @@ function sealCtx(ctx, acceptWebSocket) {
     storage,
     {
       __proto__: null,
+      // No rewind (NO_REWIND).
+      onNextSessionRestoreBookmark: null,
       sql: { get: () => sealedSql },
       kv: { get: () => sealedKv },
       // A transaction is one unit: whatever it wrote (txn.put, sql.exec, …) is checked as it ends, and rolled back with it.
@@ -972,7 +978,13 @@ function wrap(Base, name) {
         }
         return r;
       };
-      const sealed = STORAGE_BYTES !== null ? sealCtx(ctx, accept) : seal(ctx, { __proto__: null, acceptWebSocket: accept }, forward);
+      let sealed;
+      if (STORAGE_BYTES !== null) sealed = sealCtx(ctx, accept);
+      else {
+        // A host without a quota (app-stub, a host-kit host that sets none) still seals storage, for its rewind alone.
+        const storage = seal(read(REAL.storage, ctx, "storage"), NO_REWIND, forward);
+        sealed = seal(ctx, { __proto__: null, storage: { get: () => storage }, acceptWebSocket: accept }, forward);
+      }
       unsealing = { real: ctx, sealed };
       try {
         this.#app = construct(Base, [sealed, { ...env, appos: makeAppos(state) }]);

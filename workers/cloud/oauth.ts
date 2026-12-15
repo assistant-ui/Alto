@@ -202,8 +202,9 @@ export interface ClientInfo {
 
 /**
  * appOS's own clients, built in with fixed ids: the consent page shows them as appOS's, and Deny returns to them. Its
- * own hosts can't publish a metadata document (clientOf), and its own tools don't register themselves. The git
- * credential helper (packages/appos-cli/dev/commands.mjs) is a native client on a loopback port.
+ * own hosts can't publish a metadata document (clientOf) or be another client's redirect URI (authorizeRequest), and
+ * its own tools don't register themselves. The git credential helper (packages/appos-cli/dev/commands.mjs) is a native
+ * client on a loopback port.
  */
 export const APPOS_CLIENTS: Readonly<Record<string, ClientInfo>> = {
   "appos-git": {
@@ -284,7 +285,10 @@ export function clientDocUrl(raw: unknown): URL | undefined {
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 export const isLoopback = (u: URL) => u.protocol === "http:" && LOOPBACK.has(u.hostname);
 
-/** A redirect URI a client may register: https, or http on a loopback host; no fragment, no credentials. */
+/**
+ * A redirect URI a client may register: https, or http on a loopback host; no fragment, no credentials. Only appOS's
+ * own clients return to appOS's own hosts (oauth-routes.ts authorizeRequest).
+ */
 function checkRedirectUri(raw: unknown): string | undefined {
   if (typeof raw !== "string" || raw.length > 2048) return undefined;
   let u: URL;

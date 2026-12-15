@@ -1,7 +1,7 @@
 // The "ai" service a host gives an embedded app. The app calls appos.LanguageModel exactly as inside appOS; each call
 // reaches the host as one AiService invocation.
 import { AiError, plainAiError, plainPart, portSender, sanitizeAiOptions, type AiErrorData, type AiStreamPart } from "../../../workers/dashboard/src/lib/ai-call.ts";
-import { callMeter, DEFAULT_OUTPUT_TOKENS, fitOutput, formatLimit, holdSpend, limitMicros, utcDay, withCost, type CallCost, type SpendLimit } from "../../../workers/dashboard/src/lib/ai-spend.ts";
+import { callMeter, DEFAULT_LIMIT, DEFAULT_OUTPUT_TOKENS, fitOutput, formatLimit, holdSpend, limitMicros, MAX_LIMIT, parseLimit, utcDay, withCost, type CallCost, type SpendLimit } from "../../../workers/dashboard/src/lib/ai-spend.ts";
 
 export type { AiStreamPart };
 
@@ -149,6 +149,19 @@ interface AiBudget {
    * charges what it cost.
    */
   start(cost: CallCost, fit: (maxOutputTokens: number) => void): (cost: number) => void;
+}
+
+/**
+ * The page's `spendLimit`: $5 (DEFAULT_LIMIT) when missing, null for none, 0 for no AI spend at all. Anything else that
+ * isn't a limit (negative, NaN, over MAX_LIMIT) throws: it never quietly becomes the default.
+ */
+export function pageSpendLimit(v: unknown): SpendLimit {
+  if (v === undefined) return DEFAULT_LIMIT;
+  // parseLimit is the shell's, where 0 isn't a limit anyone picks; here it is how a page says "none of my AI".
+  if (v === 0) return 0;
+  const l = parseLimit(v);
+  if (l === undefined) throw new RangeError(`spendLimit is US dollars per UTC day: 0 (no AI spend), 0.01 to ${MAX_LIMIT}, or null (no limit). It was ${String(v)}.`);
+  return l;
 }
 
 /** What an embedded app sees over its limit. */
