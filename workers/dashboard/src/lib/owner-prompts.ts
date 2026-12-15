@@ -1,6 +1,7 @@
 // appOS's own questions to a file's owner about that one file, one at a time (PermissionPrompts shows them): opening
-// it to the open web (src/lib/open-web.ts) and giving it more room for its files (src/lib/storage.ts). The app only
-// asks; the answer becomes a grant on the file's LiveWorker, never with the app.
+// it to the open web (src/lib/open-web.ts), giving it more room for its files (src/lib/storage.ts) and copying it into
+// a fork of its app (src/lib/files-app.ts). The app only asks; the answer becomes a grant on the file's LiveWorker,
+// or the copy, never something the app holds.
 
 import { shownName } from "./shown-name";
 import { promptQueue } from "./prompt-queue";
@@ -11,8 +12,10 @@ export interface OwnerPrompt {
   icon?: string;
   appKey: string;
   fileName: string;
-  /** More room: the bytes asked for, and what the file has now. Absent: opening it to the open web. */
+  /** More room: the bytes asked for, and what the file has now. Absent, with no `fork`: opening it to the open web. */
   storage?: { bytes: number; has: number };
+  /** A copy of the file into `appName`, a fork of the file's app, which then reads everything in it. */
+  fork?: true;
   answer: (allow: boolean) => void;
 }
 

@@ -146,7 +146,7 @@ export default {
     ],
   });
   for (const b of [app, fork, stranger]) {
-    const res = await mf.dispatchFetch(`http://cloud/put?did=${encodeURIComponent(b.did)}`, { method: "POST", body: b.swbn });
+    const res = await mf.dispatchFetch(`http://cloud/put?did=${encodeURIComponent(b.did)}`, { method: "POST", body: b.swbn as Uint8Array<ArrayBuffer> });
     assert.equal(res.status, 200, await res.text());
   }
 });

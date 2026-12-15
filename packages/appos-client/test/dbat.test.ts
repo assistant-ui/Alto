@@ -75,6 +75,19 @@ test("onShellHost: a cloud file or none is the shell's host's (its signed-out sh
   assert.equal(onShellHost("home.example.com-Mail-k1"), false);
 });
 
+test("a host this appOS couldn't reach: connected, then its sign-in, then the token", async () => {
+  const calls: string[] = [];
+  const answers = [new DbatError("no_broker"), new DbatError("login_required"), "token"];
+  const ask = async () => {
+    const a = answers.shift();
+    calls.push(`ask:${a instanceof DbatError ? a.code : a}`);
+    if (a instanceof DbatError) throw a;
+    return a as string;
+  };
+  assert.equal(await withConnect(ask, async () => (calls.push("connect"), true), ask), "token");
+  assert.deepEqual(calls, ["ask:no_broker", "connect", "ask:login_required", "connect", "ask:token"]);
+});
+
 test("a host that wants the person first: the shell connects it, and the token ask goes once more", async () => {
   const calls: string[] = [];
   const refuse = (code: string) => async () => {
@@ -94,7 +107,7 @@ test("a host that wants the person first: the shell connects it, and the token a
   await assert.rejects(withConnect(refuse("consent_required"), connect(false), again), (e: unknown) => e instanceof DbatError && e.code === "consent_required");
   assert.deepEqual(calls, ["ask:consent_required", "connect"]);
   // Another refusal isn't the person's to fix: no question.
-  for (const code of ["wrong_origin", "timeout", "no_broker"]) {
+  for (const code of ["wrong_origin", "timeout"]) {
     calls.length = 0;
     await assert.rejects(withConnect(refuse(code), connect(true), again), (e: unknown) => e instanceof DbatError && e.code === code);
     assert.deepEqual(calls, [`ask:${code}`]);

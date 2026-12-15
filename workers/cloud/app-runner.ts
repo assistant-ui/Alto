@@ -969,8 +969,8 @@ export class AppRunner extends DurableObject<Env> {
 
   /**
    * Switches the instance to a stored bundle: the DID's current keys must
-   * include a signer the instance already trusts (pinned, or endorsed by a
-   * pinned key), and the version must be higher. A build whose appos.network lists a host the running one doesn't
+   * include a signer (a did:plc's one the instance already trusts: pinned, or
+   * endorsed by a pinned key; a did:web pins nothing), and the version must be higher. A build whose appos.network lists a host the running one doesn't
    * moves it only when the owner said so (`ownerSaid`: their own newer client, which their device installed only once
    * they allowed those hosts, or their approval): a feed alone never widens what the file's backend may reach. Its
    * onUpgrade runs before the next call into the facet (#upgraded), whichever call that is. False when refused; throws

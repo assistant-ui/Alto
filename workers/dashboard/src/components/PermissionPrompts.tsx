@@ -278,6 +278,7 @@ function PromptDialog({ prompt }: { prompt: Prompt }) {
  * - "Allow connections from the open web to <file>?": anyone may then send requests to the file, at its address, its
  *   webhook URL or a URL it signed; the app decides who gets in.
  * - "Let <app> keep up to <amount> of files in <file>?": more room for its blobs, within what its host gives.
+ * - "Fork <file> into your fork of <app>?": a copy of the file's data becomes a file of that app (a fork of its own).
  */
 function OwnerDialog({ prompt }: { prompt: OwnerPrompt }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -302,10 +303,19 @@ function OwnerDialog({ prompt }: { prompt: OwnerPrompt }) {
       <div className="app-info-head">
         <AppIcon name={prompt.appName} icon={prompt.icon} appKey={prompt.appKey} />
         <h2 id="owner-prompt-title">
-          {room ? `Let ${prompt.appName} keep up to ${gb(room.bytes)} of files in ${prompt.fileName}?` : `Allow connections from the open web to ${prompt.fileName}?`}
+          {prompt.fork
+            ? `Fork ${prompt.fileName} into your fork of ${prompt.appName}?`
+            : room
+              ? `Let ${prompt.appName} keep up to ${gb(room.bytes)} of files in ${prompt.fileName}?`
+              : `Allow connections from the open web to ${prompt.fileName}?`}
         </h2>
       </div>
-      {room ? (
+      {prompt.fork ? (
+        <>
+          <p className="notice">That app will read everything in it.</p>
+          <p className="notice">It gets a copy. {prompt.fileName} stays as it is, and its sign-ins and the people it is shared with aren't copied.</p>
+        </>
+      ) : room ? (
         <>
           <p className="notice">It has room for {gb(room.has)} now.</p>
           <p className="notice">You can take it back in App info. Nothing is deleted then: {prompt.appName} can't add more until it is back under the limit.</p>
@@ -321,10 +331,10 @@ function OwnerDialog({ prompt }: { prompt: OwnerPrompt }) {
       )}
       <div className="app-info-actions permission-actions">
         <button type="button" className="ghost" autoFocus onClick={() => answer(false)}>
-          Don't allow
+          {prompt.fork ? "Cancel" : "Don't allow"}
         </button>
-        <button type="button" disabled={!armed} onClick={() => answer(true)}>
-          Allow
+        <button type="button" disabled={!armed} data-owner-allow onClick={() => answer(true)}>
+          {prompt.fork ? "Fork" : "Allow"}
         </button>
       </div>
     </dialog>
@@ -503,8 +513,8 @@ function LeaveDialog({ prompt }: { prompt: LeavePrompt }) {
 
 /**
  * "Connect home.example.com": an app opened a file on that host, and the host wants the person to sign in there, or to
- * let this appOS use their account there, before the app's own calls get a token. Continue's click opens the host's
- * sign-in in a window of its own; the app tries again once it's done. Escape or Cancel: the app's call fails as it was.
+ * let this appOS use their account there, before the app's own calls get a token. Continue takes the tab to the host's
+ * sign-in and back here; the app tries again then. Escape or Cancel: the app's call fails as it was.
  */
 function ConnectHostDialog({ prompt }: { prompt: ConnectPrompt }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -525,11 +535,15 @@ function ConnectHostDialog({ prompt }: { prompt: ConnectPrompt }) {
         <h2 id="connect-host-title">Connect {prompt.host}</h2>
       </div>
       <p className="notice">
-        {prompt.reason === "login_required"
-          ? `An app here opened a file on ${prompt.host}. Sign in there so it can reach the file.`
-          : `An app here opened a file on ${prompt.host}. Let this appOS use your account there so it can reach the file.`}
+        {prompt.reason === "unreachable"
+          ? prompt.blocked
+            ? `An app here opened a file on ${prompt.host}, which is on your local network. Your browser blocks this appOS from your local network: allow Local network access for this site in the browser's site settings, then Continue.`
+            : `An app here opened a file on ${prompt.host}, which this appOS can't reach yet. If your browser asks, allow it to reach devices on your local network.`
+          : prompt.reason === "login_required"
+            ? `An app here opened a file on ${prompt.host}. Sign in there so it can reach the file.`
+            : `An app here opened a file on ${prompt.host}. Let this appOS use your account there so it can reach the file.`}
       </p>
-      <p className="notice">A window opens on {prompt.host}, and closes when you're done.</p>
+      {prompt.reason !== "unreachable" && <p className="notice">You go to {prompt.host} to sign in, then come back here.</p>}
       <div className="app-info-actions permission-actions">
         <button type="button" className="ghost" autoFocus onClick={() => answer(false)}>
           Cancel

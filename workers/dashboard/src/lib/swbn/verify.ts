@@ -2,8 +2,9 @@
 // before it is served:
 //   1. a valid integrity block (version 2b), every signature valid;
 //   2. if the manifest has appos.did, it equals the webBundleId;
-//   3. the webBundleId is a DID whose current keys include a signer, and
-//      that signer is pinned here or endorsed by a pinned key (identity.ts);
+//   3. the webBundleId is a DID whose current keys include a signer, and for
+//      a did:plc that signer is pinned here or endorsed by a pinned key
+//      (identity.ts; a did:web pins nothing);
 //   4. the DID runs on this origin: each caller checks that before it asks
 //      (the sandbox's labelFor);
 //   5. the build (none is 0) is not

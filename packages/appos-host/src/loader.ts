@@ -94,7 +94,7 @@ export interface LoadOptions {
   /** The page's route to land on. Default: the app's own start page. */
   path?: string;
   /**
-   * Where this page keeps what the sandbox checks its copy of a signed app against (TrustStore): the keys it pinned,
+   * Where this page keeps what the sandbox checks its copy of a signed app against (TrustStore): the keys it trusts (a did:plc's pinned),
    * and when the app's DID was last read. Default: localStorage.
    */
   trustStore?: TrustStore;
@@ -126,7 +126,7 @@ export interface LoadOptions {
   onPainted?: (app: EmbeddedApp) => void;
   onError?: (error: EmbedError) => void;
   /**
-   * The app's DID now lists keys that never signed this page's copy. Yes runs the new one and erases this page's copy of
+   * The app's did:plc now lists keys that never signed this page's copy (a did:web's new key is just accepted). Yes runs the new one and erases this page's copy of
    * the old one first; no (or none) fails with "keys-changed".
    */
   onKeysChanged?: (app: EmbeddedApp) => boolean | Promise<boolean>;

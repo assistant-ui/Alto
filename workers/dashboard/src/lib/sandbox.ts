@@ -20,6 +20,7 @@ import { DEVICE, hostLabel, moveToHost, newFromDialog, openHomeFile } from "./fi
 import { listOwn, loadOwnFiles, ownAt, recentOwn } from "./app-files";
 import { createFile, pickFiles } from "./picker";
 import { allFiles, closeOpenWebOf, filesChange, liveFileToOpen, mayListFiles } from "./files-app";
+import { askOwner } from "./owner-prompts";
 import { requestOpenWeb } from "./open-web";
 import { requestInstall } from "./app-install";
 import { openApp } from "./files";
@@ -44,7 +45,7 @@ import { ERASE_PATH, KEEP_LABEL } from "../../../sandbox/src/config";
 import { SDK_REQUESTS } from "./sdk-requests";
 import { serveEmbeds, type EmbedOf, type EmbedShell } from "./embeds";
 import { addShellPart, askToLeave, signInWith } from "./dbcr";
-import { brokerHello, brokerHelloFor, connectHost } from "./dbat";
+import { brokerHello, brokerHelloFor, connectHost, hostOffline } from "./dbat";
 import { onShellHost } from "../../../../packages/appos-client/src/dbat";
 import { hostSignIn } from "./sign-in-start";
 
@@ -312,13 +313,14 @@ async function cloudRequest(
       return {};
     }
     case "appos:files-do": {
-      // The Files app only: rename, move, delete, share, history and Trash, and its hosts' folders (src/lib/files-app.ts).
+      // The Files app only: rename, move, delete, share, history, fork and Trash, and its hosts' folders (src/lib/files-app.ts).
       if (!mayListFiles(did)) throw new CloudError("forbidden", "Only the Files app changes other apps' files.");
       return filesChange(did, msg, {
         erase: eraseAppData,
         share: (appId, liveWorker, title) => window.dispatchEvent(new CustomEvent(OPEN_SHARE, { detail: { appId, liveWorker, title } })),
         history: (appId, liveWorker, title) => window.dispatchEvent(new CustomEvent(OPEN_HISTORY, { detail: { appId, liveWorker, title } })),
         open: (id) => window.dispatchEvent(new CustomEvent(OPEN_LIVE_FILE, { detail: id })),
+        askFork: (fork, fileName) => askOwner({ appName: fork.name, icon: fork.icon, appKey: fork.key, fileName, fork: true }),
       });
     }
     case "appos:files-all":
@@ -400,7 +402,12 @@ async function cloudRequest(
     case "appos:dbat-connect":
       // An app whose target's host refused its token (login_required, consent_required): "Connect <host>", then its
       // broker again. Only the shell's question and the host's own page: the app learns only whether to ask again.
-      return { connected: await connectHost(callActor(msg.to, liveFile?.actor)) };
+      {
+        const actor = callActor(msg.to, liveFile?.actor);
+        const connected = await connectHost(actor);
+        // Out of reach for no reason the person can fix here: the app shows its plain offline state, not a sheet.
+        return connected ? { connected } : { connected, ...((await hostOffline(actor)) ? { offline: true } : {}) };
+      }
     case "appos:dbat-build":
       // The build the app's own calls to a host name, held by that host first. Only that: the calls themselves go from
       // the app's origin with its own token, never through here.
@@ -882,7 +889,7 @@ export function launch(
       const url = loadedApp.followsUrl ? loadedApp.bundleUrl : undefined;
       const check = await checkLoadedBuild(data, { hash: expected, bundleHash }, url ? {
         did: loadedApp.bundleId,
-        // Its keys as its DID lists them now: the keys this app pinned are confirmTrust's to check, below, so a key
+        // Its keys as its DID lists them now: a did:plc's pinned keys are confirmTrust's to check, below, so a key
         // change the person accepted (takeover) or the publisher's rotation goes through.
         read: async () => {
           const read = await readHosted(url, loadedApp.bundleId);

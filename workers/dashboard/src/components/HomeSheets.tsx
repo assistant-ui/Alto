@@ -1,70 +1,10 @@
-// Home's apps grid, menus and sheets: Trash, built-ins and a confirm dialog;
+// Home's apps grid and sheets: Trash, built-ins and a confirm dialog;
 // and the header's Open by URL. Native <dialog>s, styled like App info.
-import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { AppIcon } from "./AppIcon";
+import { Skeleton } from "./SkeletonReveal";
 import { type TrashFile } from "../lib/files";
 import { daysLeft, TRASH_DAYS } from "../lib/live-workers/model";
-
-export interface MenuItem {
-  label: string;
-  run: () => void;
-  danger?: boolean;
-  /** A rule above this item. */
-  separator?: boolean;
-}
-
-/** A context menu at (x, y), kept on screen. */
-export function Menu({ label, items, x, y, onClose }: { label: string; items: MenuItem[]; x: number; y: number; onClose: () => void }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ left: x, top: y });
-
-  useEffect(() => {
-    const el = ref.current!;
-    const { width, height } = el.getBoundingClientRect();
-    setPos({
-      left: Math.max(8, Math.min(x, window.innerWidth - width - 8)),
-      top: Math.max(8, Math.min(y, window.innerHeight - height - 8)),
-    });
-    el.querySelector("button")?.focus();
-    const onDown = (e: Event) => {
-      if (!el.contains(e.target as Node)) onClose();
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    document.addEventListener("pointerdown", onDown);
-    document.addEventListener("keydown", onKey);
-    window.addEventListener("blur", onClose);
-    return () => {
-      document.removeEventListener("pointerdown", onDown);
-      document.removeEventListener("keydown", onKey);
-      window.removeEventListener("blur", onClose);
-    };
-  }, [x, y, onClose]);
-
-  // In <body>, so no transformed ancestor makes position: fixed relative to it.
-  return createPortal(
-    <div ref={ref} className="menu" role="menu" aria-label={label} style={{ left: pos.left, top: pos.top }}>
-      {items.map((item) => (
-        <div key={item.label} role="none">
-          {item.separator && <hr />}
-          <button
-            role="menuitem"
-            className={item.danger ? "danger" : undefined}
-            onClick={() => {
-              onClose();
-              item.run();
-            }}
-          >
-            {item.label}
-          </button>
-        </div>
-      ))}
-    </div>,
-    document.body,
-  );
-}
 
 /** A modal sheet: opens on mount, closes on Escape or a click outside. */
 export function useSheet(onClose: () => void) {
@@ -90,6 +30,8 @@ export interface AppsItem {
   appKey: string;
   /** "Update available", with a badge. */
   update?: string;
+  /** One line under the name, in Home's list (AppList). */
+  description?: string;
   open: () => void;
   /** A press that may become a click: starts what opening takes (src/lib/opening.ts). */
   press?: () => void;
@@ -99,7 +41,8 @@ export interface AppsItem {
   hover?: () => void;
   /** Mouse left the tile without pressing. */
   unhover?: () => void;
-  menu?: (x: number, y: number) => void;
+  /** The app's menu at (x, y), or under `anchor` (its More button). */
+  menu?: (x: number, y: number, anchor?: HTMLElement) => void;
 }
 
 /**
@@ -146,51 +89,120 @@ export function AppGrid({ items, className = "", label = "Apps" }: { items: Apps
   const longPress = useLongPress();
   return (
     <ul className={`app-grid ${className}`.trim()} aria-label={label}>
-      {items.map((a) => {
-        const lp = longPress.handlers(a.menu);
-        return (
-        <li key={a.key}>
-          <button
-            type="button"
-            className="app-icon"
-            aria-description={a.update ? "Update available" : undefined}
-            onClick={(e) => {
-              if (longPress.swallowClick()) return e.preventDefault();
-              a.open();
-            }}
-            onContextMenu={(e) => {
-              if (!a.menu) return;
-              e.preventDefault();
-              const r = e.currentTarget.getBoundingClientRect();
-              a.menu(e.clientX || r.left + r.width / 2, e.clientY || r.bottom);
-            }}
-            onPointerMove={(e) => {
-              lp.onPointerMove(e);
-              if (e.pointerType === "mouse" && e.buttons === 0) a.hover?.();
-            }}
-            onPointerLeave={(e) => {
-              if (e.pointerType === "mouse" && e.buttons === 0) a.unhover?.();
-            }}
-            onPointerDown={(e) => {
-              if (e.button === 0) a.press?.();
-              lp.onPointerDown(e);
-            }}
-            onPointerUp={lp.onPointerUp}
-            onPointerCancel={() => {
-              lp.onPointerCancel();
-              a.unhover?.();
-              a.unpress?.();
-            }}
-          >
+      {items.map((a, i) => (
+        <li key={a.key} style={{ "--i": i } as CSSProperties}>
+          <button type="button" className="app-icon" aria-description={a.update ? "Update available" : undefined} {...openHandlers(a, longPress)}>
             <AppIcon name={a.name} icon={a.icon} appKey={a.appKey} />
             {a.update && <span className="update-badge" aria-hidden="true" title={`Update available: ${a.update}`} />}
             <span className="app-label">{a.name}</span>
           </button>
         </li>
-        );
-      })}
+      ))}
     </ul>
   );
+}
+
+/**
+ * Home's apps as list rows (the design system's ListRow): the icon in a 36px outlined tile, the name, one line under
+ * it, and More for the app's menu. Two columns where there is room.
+ */
+export function AppList({ items, label = "Apps" }: { items: AppsItem[]; label?: string }) {
+  const longPress = useLongPress();
+  return (
+    <ul className="app-list" aria-label={label}>
+      {items.map((a, i) => (
+        <li key={a.key} className="app-row" style={{ "--i": i } as CSSProperties}>
+          <button type="button" className="app-row-open" aria-description={a.update ? "Update available" : undefined} {...openHandlers(a, longPress)}>
+            <span className="app-row-media">
+              <AppIcon name={a.name} icon={a.icon} appKey={a.appKey} />
+            </span>
+            <span className="app-row-text">
+              <span className="app-row-title">{a.name}</span>
+              {(a.update || a.description) && (
+                <span className={a.update ? "app-row-desc update" : "app-row-desc"}>{a.update ? `Update available: ${a.update}` : a.description}</span>
+              )}
+            </span>
+          </button>
+          {a.menu && (
+            <button
+              type="button"
+              className="app-row-more"
+              aria-label={`More for ${a.name}`}
+              aria-haspopup="menu"
+              onClick={(e) => a.menu!(0, 0, e.currentTarget)}
+            >
+              <svg viewBox="0 0 18 18" width="18" height="18" aria-hidden>
+                <circle cx="4" cy="9" r="1.4" fill="currentColor" />
+                <circle cx="9" cy="9" r="1.4" fill="currentColor" />
+                <circle cx="14" cy="9" r="1.4" fill="currentColor" />
+              </svg>
+            </button>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Home's apps while they load: placeholders in the shape of the list's rows, or of the grid's icons and names. */
+export function AppsSkeleton({ view }: { view: "list" | "grid" }) {
+  const widths = [72, 96, 64, 88, 80, 104];
+  return view === "grid" ? (
+    <ul className="app-grid home-grid">
+      {[...widths, 72, 88].map((w, i) => (
+        <li key={i} className="app-icon">
+          <Skeleton width="var(--icon)" height="var(--icon)" radius="22.5%" />
+          <Skeleton width={w * 0.6} />
+        </li>
+      ))}
+    </ul>
+  ) : (
+    <ul className="app-list">
+      {widths.map((w, i) => (
+        <li key={i} className="app-row">
+          <Skeleton width={36} height={36} radius={10} />
+          <span className="app-row-text skeleton-lines">
+            <Skeleton width={w} />
+            <Skeleton width={w + 80} />
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** An app's open, menu (right-click, long press) and warm-up (press, hover) on whatever opens it. */
+function openHandlers(a: AppsItem, longPress: ReturnType<typeof useLongPress>) {
+  const lp = longPress.handlers(a.menu);
+  return {
+    onClick: (e: React.MouseEvent) => {
+      if (longPress.swallowClick()) return e.preventDefault();
+      a.open();
+    },
+    onContextMenu: (e: React.MouseEvent<HTMLElement>) => {
+      if (!a.menu) return;
+      e.preventDefault();
+      const r = e.currentTarget.getBoundingClientRect();
+      a.menu(e.clientX || r.left + r.width / 2, e.clientY || r.bottom);
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      lp.onPointerMove(e);
+      if (e.pointerType === "mouse" && e.buttons === 0) a.hover?.();
+    },
+    onPointerLeave: (e: React.PointerEvent) => {
+      if (e.pointerType === "mouse" && e.buttons === 0) a.unhover?.();
+    },
+    onPointerDown: (e: React.PointerEvent) => {
+      if (e.button === 0) a.press?.();
+      lp.onPointerDown(e);
+    },
+    onPointerUp: lp.onPointerUp,
+    onPointerCancel: () => {
+      lp.onPointerCancel();
+      a.unhover?.();
+      a.unpress?.();
+    },
+  };
 }
 
 /** Trash: the cloud files the user deleted, each with its days left, Restore and Delete now. */

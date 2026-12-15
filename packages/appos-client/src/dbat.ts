@@ -105,11 +105,19 @@ export function askBroker(info: BrokerInfo, proof: { did: string; chain: string 
  * connect that didn't happen, or a second refusal is the caller's.
  */
 export async function withConnect<T>(first: () => Promise<T>, connect: () => Promise<boolean>, again: () => Promise<T>): Promise<T> {
-  try {
-    return await first();
-  } catch (e) {
-    if (!(e instanceof DbatError) || (e.code !== "login_required" && e.code !== "consent_required") || !(await connect())) throw e;
-    return again();
+  // Twice at most: a host this appOS couldn't reach (no_broker), then the sign-in it wants once it's reached.
+  // The same refusal after connecting surfaces: it doesn't loop.
+  let ask = first;
+  const connected = new Set<string>();
+  for (;;) {
+    try {
+      return await ask();
+    } catch (e) {
+      const connectable = e instanceof DbatError && (e.code === "login_required" || e.code === "consent_required" || e.code === "no_broker");
+      if (!connectable || connected.has(e.code) || connected.size >= 2 || !(await connect())) throw e;
+      connected.add(e.code);
+      ask = again;
+    }
   }
 }
 

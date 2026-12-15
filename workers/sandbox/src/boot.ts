@@ -92,7 +92,7 @@ import { bundleBatch, cacheStorageBytes, checkedBundleUrl, DEV_ORIGINS, primeScr
 //                     (the first it gave), or `salt` kept now; boot -> parent appos:salt { salt? }
 //
 // `trust` (on appos:open, appos:load, appos:load-range, appos:stage; identity.ts Trust): what the parent keeps for its
-// copy, the identity it trusts (pinned keys, when the DID was last read). When a parent sends it, it is all this page
+// copy, the identity it trusts (its keys, a did:plc's pinned, and when the DID was last read). When a parent sends it, it is all this page
 // checks keys against: the app could pin its own keys, or put off the next read of its DID for ever. appos:loaded and
 // appos:staged answer with `trust` to keep, and `bundleHash`, the build the service worker serves (sw.ts's quick
 // open). A parent that sends none gets nothing from this origin's identity record: every bundle is checked as on a

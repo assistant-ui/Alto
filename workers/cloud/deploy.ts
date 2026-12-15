@@ -103,8 +103,8 @@ export class DeployError extends Error {
  * whose main module exists (unless `frontendOnly`).
  *
  * With `previous` (a personal host's one deployed build, through
- * packages/host-kit) the deployed keys are pinned too and the version may
- * not be lower than the highest deployed. The cloud's AppStore passes none:
+ * packages/host-kit) a did:plc's deployed keys are pinned too (a did:web
+ * takes any key its document lists now) and the version may not be lower than the highest deployed. The cloud's AppStore passes none:
  * it keeps every build of a DID by hash, so the DID's keys now decide, and
  * a LiveWorker moves to a build only when its keys follow from the running
  * one's and its release is higher (AppRunner #upgradeTo).

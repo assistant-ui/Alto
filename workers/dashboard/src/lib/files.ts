@@ -7,6 +7,7 @@
 // Any other app follows the home rule: an app with appos.home opens its home
 // file on the default host, made on first open; others open their last-used
 // file (or workspace), or a new one.
+import { forksOf, mayFork } from "./file-fork";
 import { CLOUD, parseLiveWorkerId, type Role } from "./live-workers/model";
 import { liveWorkerHosts, defaultLiveWorkerHost, type LiveWorkerEntry, type AppRef, type HostFile } from "./live-workers/hosts";
 import { getApp, listApps, type AppSummary, type InstalledApp } from "./apps";
@@ -18,6 +19,7 @@ import { parseUpdateManifest, pickUpdate } from "./swbn/updates";
 import { canMakeOnHosts, classesOf, createFile } from "./picker";
 import { getTabs } from "./tabs";
 import { startId } from "./tab-ids";
+import { movesIn } from "./moves-in";
 // What the shell answers appos.files.all(): the SDK's published types (packages/appos-client).
 import type { FileIndex } from "../../../../packages/appos-client/src/index.ts";
 
@@ -406,20 +408,6 @@ export async function newFile(app: InstalledApp): Promise<string> {
   }
 }
 
-/**
- * The apps whose device files move to a host (moveToHost): the ones whose released build moves in what its frame kept
- * for the file. Any other app with LiveWorkers may keep what a device file is somewhere the move doesn't reach (Draw's
- * board id in localStorage, a home app's home file), so its files stay until it is checked and added here.
- */
-const MOVES_IN: ReadonlySet<string> = new Set([
-  "did:web:appos.assistant-ui.workers.dev:apps:markdown",
-  "did:web:appos.assistant-ui.workers.dev:apps:frame",
-  "did:web:appos.assistant-ui.workers.dev:apps:braindump",
-  "did:key:z6MkphCSiNbuFPvgykkCGAQa2tnw7MqWx3P9y7Y2h7dWER6E", // PR Summaries
-  "did:key:z6MkvtRyWNF8kyho8pikh4n4vaAnPxyFMHjymGKNYgdYjXFx", // Riff
-  "did:web:appos.assistant-ui.workers.dev:apps:codestorage",
-]);
-
 /** A host that can't take a new file now: signed out, no cloud here, or it doesn't answer. */
 const NO_HOST = new Set(["signed-out", "no-cloud", "unreachable", "cloud-unavailable", "unavailable", "no-host"]);
 
@@ -433,7 +421,7 @@ const NO_HOST = new Set(["signed-out", "no-cloud", "unreachable", "cloud-unavail
  * a second finds the first's.
  */
 export async function moveToHost(app: InstalledApp, id: string): Promise<string | undefined> {
-  const cls = app.remote || !MOVES_IN.has(app.bundleId) ? undefined : firstClass(app);
+  const cls = app.remote || !movesIn(app) ? undefined : firstClass(app);
   if (!cls || !(await canMakeOnHosts())) return undefined;
   const move = async () => {
     const g = await getLiveFile(id);
@@ -474,7 +462,7 @@ export function fileUrl(f: Pick<HomeFile, "path" | "host" | "app">, origin: stri
 }
 
 /** What appos.files.all() answers: every file, read-only, and every host, this device first. */
-export function fileIndex(files: HomeFile[], savedHosts: string[], folders: HostFolder[]): FileIndex {
+export function fileIndex(files: HomeFile[], savedHosts: string[], folders: HostFolder[], apps: Pick<AppSummary, "bundleId" | "name" | "heritage">[] = []): FileIndex {
   const ids = [DEVICE, CLOUD, ...savedHosts];
   for (const f of files) if (!ids.includes(f.host)) ids.push(f.host);
   return {
@@ -496,6 +484,8 @@ export function fileIndex(files: HomeFile[], savedHosts: string[], folders: Host
       ...(f.role ? { role: f.role } : {}),
       ...(f.folder ? { folder: f.folder } : {}),
       ...(fileUrl(f, location.origin) ? { url: fileUrl(f, location.origin) } : {}),
+      // The installed forks of its app, for a file that can be forked (appos.files.fork).
+      ...(mayFork(f) && forksOf(f.app, apps).length ? { forks: forksOf(f.app, apps).map((a) => ({ did: a.bundleId, name: a.name })) } : {}),
     })),
   };
 }

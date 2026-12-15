@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { notifications, signIn, signOut } from "../lib/cloud";
 import { useAccounts } from "../lib/accounts";
@@ -8,6 +8,7 @@ import { openRemoteApp } from "../lib/remote-apps";
 import { PRODUCT_NAME, PRODUCT_VERSION } from "../name";
 import { Avatar } from "./Avatar";
 import { OpenUrlSheet } from "./HomeSheets";
+import { Menu } from "./Menu";
 import { SHOW_IOS_HINT } from "./PwaPrompts";
 
 type Notice = Awaited<ReturnType<typeof notifications>>[number];
@@ -22,107 +23,42 @@ export function HeaderMenus() {
   );
 }
 
-/**
- * A header button's dropdown menu: closes on a press outside or when the
- * window loses focus (a press in an app's frame); arrow keys, Home and End
- * move between its items, Escape closes it and gives focus back to the button.
- */
-function useMenu() {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    ref.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
-    const onDown = (e: Event) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const onBlur = () => setOpen(false);
-    document.addEventListener("pointerdown", onDown);
-    window.addEventListener("blur", onBlur);
-    return () => {
-      document.removeEventListener("pointerdown", onDown);
-      window.removeEventListener("blur", onBlur);
-    };
-  }, [open]);
-
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (!open) return;
-    if (e.key === "Escape") {
-      setOpen(false);
-      return void button.current?.focus();
-    }
-    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
-    e.preventDefault();
-    const items = [...(ref.current?.querySelectorAll<HTMLElement>("[role=menu] [role=menuitem]") ?? [])];
-    const at = items.indexOf(document.activeElement as HTMLElement);
-    const step = e.key === "ArrowDown" ? 1 : -1;
-    const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : (at + step + items.length) % items.length;
-    items[next]?.focus();
-  };
-
-  /** The menu, fixed under the button and flush with its right edge: the header clips its overflow. */
-  const list = (label: string, children: ReactNode) => {
-    const r = button.current?.getBoundingClientRect();
-    return (
-      <div
-        className="menu header-menu"
-        role="menu"
-        aria-label={label}
-        style={{ right: Math.max(12, window.innerWidth - (r?.right ?? window.innerWidth)), top: (r?.bottom ?? 40) + 8 }}
-      >
-        {children}
-      </div>
-    );
-  };
-
-  /** An item that closes the menu, then acts. */
-  const item = (label: ReactNode, action: () => void) => (
-    <button
-      role="menuitem"
-      onClick={() => {
-        setOpen(false);
-        action();
-      }}
-    >
-      {label}
-    </button>
-  );
-
-  return { open, setOpen, ref, button, onKeyDown, list, item };
-}
-
 /** New: Dev (the person's own apps, and new ones) and Open by URL (an app from its address). */
 function NewMenu() {
   const navigate = useNavigate();
-  const menu = useMenu();
+  const button = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
   const [openUrl, setOpenUrl] = useState(false);
   const go = (id: string) => openWhenReady(id, () => navigate(`/apps/${id}`));
 
   return (
-    <div ref={menu.ref} onKeyDown={menu.onKeyDown}>
+    <div>
       <button
-        ref={menu.button}
+        ref={button}
         className="ghost header-new"
         aria-label="New"
         aria-haspopup="menu"
-        aria-expanded={menu.open}
-        onClick={() => menu.setOpen((o) => !o)}
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
       >
         <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden>
           <path d="M6 1.5v9M1.5 6h9" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
         </svg>
         <span>New</span>
       </button>
-      {menu.open &&
-        menu.list(
-          "New",
-          <>
-            {menu.item("Dev", () => navigate("/dev"))}
-            {menu.item("Open by URL…", () => setOpenUrl(true))}
-          </>,
-        )}
+      {open && (
+        <Menu
+          label="New"
+          anchor={button.current}
+          align="end"
+          className="header-menu"
+          onClose={() => setOpen(false)}
+          items={[
+            { label: "Dev", run: () => navigate("/dev") },
+            { label: "Open by URL…", run: () => setOpenUrl(true) },
+          ]}
+        />
+      )}
       {openUrl && <OpenUrlSheet onClose={() => setOpenUrl(false)} onOpen={async (url) => go((await openRemoteApp(url)).id)} />}
     </div>
   );
@@ -137,20 +73,21 @@ function NewMenu() {
 function AccountMenu() {
   const { accounts, cloud } = useAccounts();
   const navigate = useNavigate();
-  const menu = useMenu();
+  const button = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
   const { canInstall } = usePwa();
   const installable = canInstall || (isIosSafari() && !isStandalone());
   const first = accounts[0];
 
   return (
-    <div ref={menu.ref} onKeyDown={menu.onKeyDown}>
+    <div>
       <button
-        ref={menu.button}
+        ref={button}
         className="header-avatar"
         aria-label={first ? `${PRODUCT_NAME} menu: ${first.label}` : `${PRODUCT_NAME} menu: not signed in`}
         aria-haspopup="menu"
-        aria-expanded={menu.open}
-        onClick={() => menu.setOpen((o) => !o)}
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
       >
         {first ? (
           <Avatar label={first.label} image={first.image} />
@@ -163,41 +100,58 @@ function AccountMenu() {
           </span>
         )}
       </button>
-      {menu.open &&
-        menu.list(
-          PRODUCT_NAME,
-          <>
-            {menu.item(
-              <>
-                {accounts.length > 0 && (
-                  <span className="avatar-stack" aria-hidden>
-                    {accounts.slice(0, 3).map((a) => (
-                      <Avatar key={a.host} label={a.label} image={a.image} small />
-                    ))}
+      {open && (
+        <Menu
+          label={PRODUCT_NAME}
+          anchor={button.current}
+          align="end"
+          className="header-menu account-menu"
+          onClose={() => setOpen(false)}
+          items={[
+            {
+              key: "accounts",
+              label: (
+                <>
+                  {accounts.length > 0 && (
+                    <span className="avatar-stack" aria-hidden>
+                      {accounts.slice(0, 3).map((a) => (
+                        <Avatar key={a.host} label={a.label} image={a.image} small />
+                      ))}
+                    </span>
+                  )}
+                  <span className="header-menu-accounts">
+                    Manage accounts
+                    <small>
+                      {accounts.length === 0 ? "Not signed in" : accounts.length === 1 ? accounts[0].label : `${accounts.length} accounts`}
+                    </small>
                   </span>
-                )}
-                <span className="header-menu-accounts">
-                  Manage accounts
-                  <small>
-                    {accounts.length === 0 ? "Not signed in" : accounts.length === 1 ? accounts[0].label : `${accounts.length} accounts`}
-                  </small>
-                </span>
-              </>,
-              () => navigate("/accounts"),
-            )}
-            {cloud.status === "signed-in" && <Notifications />}
-            {installable &&
-              menu.item(`Install ${PRODUCT_NAME}`, () =>
-                canInstall ? void promptInstall() : window.dispatchEvent(new Event(SHOW_IOS_HINT)),
-              )}
-            {menu.item("Settings", () => navigate("/settings"))}
-            {cloud.status === "signed-out" && menu.item("Sign in", () => signIn())}
-            {cloud.status === "signed-in" && menu.item("Sign out", signOut)}
-            <p className="header-menu-version">
-              {PRODUCT_NAME} {PRODUCT_VERSION}
-            </p>
-          </>,
-        )}
+                </>
+              ),
+              run: () => navigate("/accounts"),
+            },
+            ...(cloud.status === "signed-in" ? [{ key: "notes", node: <Notifications /> }] : []),
+            ...(installable
+              ? [
+                  {
+                    label: `Install ${PRODUCT_NAME}`,
+                    run: () => (canInstall ? void promptInstall() : void window.dispatchEvent(new Event(SHOW_IOS_HINT))),
+                  },
+                ]
+              : []),
+            { label: "Settings", run: () => navigate("/settings") },
+            ...(cloud.status === "signed-out" ? [{ label: "Sign in", run: () => void signIn() }] : []),
+            ...(cloud.status === "signed-in" ? [{ label: "Sign out", run: () => void signOut() }] : []),
+            {
+              key: "version",
+              node: (
+                <p className="header-menu-version">
+                  {PRODUCT_NAME} {PRODUCT_VERSION}
+                </p>
+              ),
+            },
+          ]}
+        />
+      )}
     </div>
   );
 }

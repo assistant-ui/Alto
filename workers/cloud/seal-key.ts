@@ -10,7 +10,7 @@ const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replac
 /** 32 bytes, base64url: the app's sealing key for `owner`'s files on the host whose master secret is `master`. */
 export async function appSealKey(master: Uint8Array, app: string, owner: string): Promise<string> {
   if (master.length < 32) throw new Error("A sealing master secret is at least 32 bytes.");
-  const base = await crypto.subtle.importKey("raw", master, "HKDF", false, ["deriveBits"]);
+  const base = await crypto.subtle.importKey("raw", master as Uint8Array<ArrayBuffer>, "HKDF", false, ["deriveBits"]);
   const bits = await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: new TextEncoder().encode(SALT), info: new TextEncoder().encode(`${app}\n${owner}`) }, base, 256);
   return b64url(new Uint8Array(bits));
 }

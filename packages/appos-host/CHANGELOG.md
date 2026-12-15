@@ -2,9 +2,6 @@
 
 ## Unreleased
 
-- `unstable_dbatBroker`'s `signIn({ popup: true })` opens the host's sign-in in a window of its own (call it from a
-  click), closes it once the host sends it back to `redirectUri`, and has the broker ask again; it resolves true if it
-  came back. `signIn()` now returns a promise (false for the top-level sign-in).
 - An app gets `unstable_dbat`'s broker only once the broker's page has loaded and answered: a broker frame that never
   loads isn't handed to apps (their token asks fail with `no-broker` instead of waiting on it).
 - A `did:plc` app is signed by the one Ed25519 key `<did>#appos` in its document's `verificationMethod` (plc.directory

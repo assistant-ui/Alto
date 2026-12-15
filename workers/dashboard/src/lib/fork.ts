@@ -3,8 +3,8 @@
 // its publisher ("Made on this device"). The original stays installed and keeps updating. Nothing the original kept
 // under its DID comes along: the fork starts with empty storage, signed out, and asks for its permissions again.
 //
-// A file is forked on its host (POST /actor/<id>/_fork, workers/cloud/fork.ts): a copy of its data, here into the fork
-// just made, once the person says yes to "Also fork your N files?". The vault is never copied, nor who the file is shared with.
+// A file is forked on its host (POST /actor/<id>/_fork, workers/cloud/fork.ts): a copy of its data, into the fork just
+// made once the person says yes to "Also fork your N files?", or from the Files app (appos.files.fork, files-app.ts). The vault is never copied, nor who the file is shared with.
 import { appWithBundleId, getApp, installBundle, type AppSummary, type InstalledApp } from "./apps";
 import { backendApp, forkStep, listLiveWorkers, uploadedBuild } from "./backend";
 import { appBytes } from "./hosted";
@@ -70,20 +70,20 @@ export async function ownedFiles(app: InstalledApp): Promise<{ id: string; title
 }
 
 /**
- * Forks one file of the app `fromId` into `intoId`, a fork of it: a copy that belongs to the fork. The caller asked the
- * file's owner first, naming that app (filesForkConfirm). The copy's id on its host and its name there.
+ * Forks one file of the app `fromId`: a duplicate, or with `intoId` a copy that belongs to that app, a fork of it. The
+ * caller asked the file's owner first when it names another app. The copy's id on its host and its name there.
  */
-async function forkFile(fromId: string, liveWorker: string, intoId: string): Promise<{ id: string; title: string }> {
-  const [from, into] = await Promise.all([getApp(fromId), getApp(intoId)]);
-  if (!from || !into) throw new Error("The app is no longer installed.");
+export async function forkFile(fromId: string, liveWorker: string, intoId?: string): Promise<{ id: string; title: string }> {
+  const [from, into] = await Promise.all([getApp(fromId), intoId ? getApp(intoId) : undefined]);
+  if (!from || (intoId && !into)) throw new Error("The app is no longer installed.");
   const app = backendApp(from);
-  // The host runs the copy on the fork's build, so it holds that build first.
-  const target = { app: into.bundleId, hash: await uploadedBuild(backendApp(into)) };
+  // The host runs a fork's copy on the fork's build, so it holds that build first.
+  const target = into ? { app: into.bundleId, hash: await uploadedBuild(backendApp(into)) } : {};
   let step = await forkStep(app, liveWorker, target);
   // A big file is copied over several calls; each goes on where the last stopped.
   for (let n = 0; "more" in step; n++) {
     if (n > 10_000) throw new Error("The copy didn't finish. Try again.");
-    step = await forkStep(app, liveWorker, { app: target.app, fork: step.more });
+    step = await forkStep(app, liveWorker, { ...(into ? { app: into.bundleId } : {}), fork: step.more });
   }
   return step;
 }

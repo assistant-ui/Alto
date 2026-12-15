@@ -242,6 +242,24 @@ test("CodeStorage: a repository kept on this device moves into its file, in plac
   }
 });
 
+test("CodeStorage: a file an older build already moved elsewhere says so and takes nothing in", async () => {
+  const { url, close } = await startStub("codestorage");
+  try {
+    await inBrowser(async (page) => {
+      await page.goto(`${url}/?local=c2&signedout`);
+      await page.waitForTimeout(1500);
+      await page.evaluate(async () => (await import("/src/store.ts")).putMeta({ id: "c2", name: "Gone repo", movedTo: "c9" }));
+      await page.goto(`${url}/?local=c2`);
+      await page.getByText("Gone repo moved to the server").waitFor({ timeout: 20000 });
+      const refs = await page.evaluate(() => fetch("/__appos/actor/stub/api/refs").then((r) => r.json()));
+      assert.deepEqual(Object.keys(refs.branches ?? {}), [], JSON.stringify(refs));
+      assert.equal((await page.evaluate(async () => (await import("/src/store.ts")).getMeta("c2")))?.movedTo, "c9");
+    });
+  } finally {
+    await close();
+  }
+});
+
 test("Riff: a recording saved in the first build's parts opens whole, as items", async () => {
   const { url, storage, close } = await startStub("riff");
   const state = { subjectsText: '{"subjects":[],"timeline":[]}', transcript: [{ id: "s1", speaker: 0, text: "Saved in parts «سلام» 🎙️", start: 0, end: 1000 }, { id: "s2", speaker: 0, text: "Second line", start: 1000, end: 2000 }], partial: null, runs: [], processed: 2, updaterModel: "claude-haiku-5-5", failing: null };

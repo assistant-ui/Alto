@@ -112,7 +112,7 @@ export interface InstalledApp {
   runsOn?: string;
   /**
    * What its sandbox origin checks its keys against, kept here (swbn/identity.ts Trust): the identity the sandbox last
-   * verified, with the keys pinned and when its DID was last read. Sent with every boot (sandboxTrust); the boot page
+   * verified, with the keys it trusts (a did:plc's pinned) and when its DID was last read. Sent with every boot (sandboxTrust); the boot page
    * answers with the next. It outlives the origin's data. (Which builds may run there, the origin keeps itself.)
    */
   trust?: Trust;
@@ -120,7 +120,7 @@ export interface InstalledApp {
 
 /**
  * What the app's boot page checks its keys against (InstalledApp.trust). An app from before the shell kept one: no
- * identity, so the sandbox reads and checks the bundle as on a first install (its keys pinned anew). That path goes
+ * identity, so the sandbox reads and checks the bundle as on a first install (a did:plc's keys pinned anew). That path goes
  * after Dec 19, 2026: `trust` becomes required. Which builds may
  * run there is the origin's own record (workers/sandbox/src/boot.ts checkRan).
  */
@@ -287,7 +287,7 @@ function readMetaOrThrow(bundle: Uint8Array) {
  * The sandbox's install checks (verifyBundle, swbn/verify.ts), run by the shell on a signed bundle before it is stored
  * or offered in a prompt: every signature valid, appos.did its DID, a release a sandbox runs, and a signer among the
  * keys its DID lists now (the did:key itself, or the did:web or did:plc document). The sandbox checks again, against
- * the keys it pinned, before it runs anything.
+ * a did:plc's pinned keys too, before it runs anything.
  */
 export async function verifySigned(bytes: Uint8Array): Promise<VerifiedBundle> {
   const did = parseSignedBundle(bytes).webBundleId;

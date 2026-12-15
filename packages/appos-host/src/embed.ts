@@ -95,7 +95,7 @@ export interface EmbedOptions {
   /** Where spend is kept. Default: localStorage. */
   spendStore?: SpendStore;
   /**
-   * Where this page keeps what the sandbox checks its copy of a signed app against (TrustStore): the keys it pinned,
+   * Where this page keeps what the sandbox checks its copy of a signed app against (TrustStore): the keys it trusts (a did:plc's pinned),
    * and when the app's DID was last read. Sent with every open and kept from each answer.
    * Default: localStorage.
    */
@@ -117,7 +117,7 @@ export interface EmbedOptions {
   /** Answers a "prompt" permission. Without it, "prompt" is a no. */
   onPermissionRequest?: (request: PermissionRequest) => boolean | Promise<boolean>;
   /**
-   * The app's DID now lists keys that never signed this page's copy: it was handed to someone else, or its keys were
+   * The app's did:plc now lists keys that never signed this page's copy (a did:web's new key is just accepted): it was handed to someone else, or its keys were
    * lost. Answering yes runs the new one and erases this page's copy of the old one first; no (or no answer) leaves the
    * copy as it is and fails with "keys-changed".
    */

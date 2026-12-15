@@ -7,6 +7,7 @@ import { CLOUD } from "../lib/live-workers/model";
 import { addHost, endHostLogin, finishAddHost, hostLogins, removeHost, setDefaultHost } from "../lib/live-workers/saved-hosts";
 import type { HostLogin } from "../lib/live-workers/host-client";
 import { AGENT_SCOPES, AGENT_VIA } from "../lib/agent-scopes";
+import { takeConnectReturn } from "../lib/dbat";
 
 /** A host's answer to Add account → Custom, read once at load (it's in the URL). */
 let answer: ReturnType<typeof finishAddHost> | undefined;
@@ -25,8 +26,11 @@ export function Accounts() {
     answer ??= finishAddHost(location.search);
     answer
       .then(
-        // Added from a file's link: back to it.
-        (added) => added?.then && navigate(added.then, { replace: true }),
+        // Added from a file's link: back to it. Back from a host's sign-in (Connect): back to the page it left.
+        (added) => {
+          const then = added ? added.then : takeConnectReturn();
+          if (then) navigate(then, { replace: true });
+        },
         (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
       )
       .finally(() => (answer = undefined));

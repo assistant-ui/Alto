@@ -34,8 +34,12 @@
 //   about 2^65 hashes (workers/sandbox/src/move.ts moves those copies' data).
 //
 // Keys over time
-//   The first keys that sign an app are pinned on its origin. An update must
-//   be signed by a key the DID document lists now, and that key must be
+//   Every bundle must be signed by a key the DID document lists now. A
+//   did:web is its domain, as a website is: any key its document lists now
+//   signs for it, and nothing is pinned, so a publisher who changes the key
+//   changes it everywhere (Simon, Dec 14 2026: "if you want key pinning, do
+//   did:key, otherwise do did:web"). A did:key is its one key. A did:plc
+//   pins the first keys that sign it on its origin: an update's key must be
 //   pinned already or the update must also carry a signature from a pinned
 //   key (a rotation: the old key co-signs the first bundle under the new
 //   one). Otherwise it is refused as "keys changed" unless the user chooses
@@ -435,9 +439,12 @@ export interface VerifiedIdentity {
   signers: string[];
   /** Keys the DID allows now. */
   keys: string[];
-  /** The key list seen at first install. */
+  /**
+   * The keys this copy trusts: a did:plc's pinned at first install (and rotations since); a did:web's or did:key's,
+   * the signers its document lists now, as nothing is pinned for them.
+   */
   pinnedKeys: string[];
-  /** The current key list differs from the pinned one. */
+  /** A did:plc's current key list differs from the pinned one. Never for a did:web or did:key. */
   keysChanged: boolean;
   verifiedAt: number;
   /**
@@ -487,7 +494,7 @@ function publisherUnreachable(id: string): string {
 
 /**
  * What a parent keeps for its copy of an app, and hands the boot page with every open, load and update
- * (workers/sandbox/src/boot.ts): the identity it last verified there (the keys it pinned, and when the DID was last
+ * (workers/sandbox/src/boot.ts): the identity it last verified there (the keys it trusts, a did:plc's pinned, and when the DID was last
  * read). The boot page answers with the next one, to keep. Which builds may run in the copy, the copy's own origin
  * keeps (boot.ts checkRan): the page around it can't roll it back.
  */
@@ -516,7 +523,8 @@ export function asTrust(raw: unknown): Trust | undefined {
           signers: i.signers,
           keys: i.keys,
           pinnedKeys: i.pinnedKeys,
-          keysChanged: i.keysChanged === true,
+          // A did:web stored from before AUI-942, when its keys were pinned too, has no changed keys to note.
+          keysChanged: i.keysChanged === true && did.method === "plc",
           verifiedAt: i.verifiedAt >= 0 && i.verifiedAt <= Date.now() ? i.verifiedAt : 0,
         }
       : undefined;
@@ -538,7 +546,7 @@ export class PublisherUnavailableError extends Error {
   }
 }
 
-/** The signer is listed by the DID but not trusted from before: needs a takeover. */
+/** A did:plc's signer is listed by its document but not trusted from before: needs a takeover. */
 export class KeysChangedError extends IdentityError {
   override code = "keys-changed";
 }
@@ -549,8 +557,9 @@ function sameSet(a: string[], b: string[]) {
 
 /**
  * Decides whether `signers` may run as the DID `id`. The caller has checked that `id` runs on its origin.
- * `previous` is what the origin stored last time, for pinning. A publisher that can't be reached throws
- * PublisherUnavailableError: only an already verified copy reopens without it (canOpenCached).
+ * `previous` is what the origin stored last time, for a did:plc's pins (a did:web or did:key has none). A publisher
+ * that can't be reached throws PublisherUnavailableError: only an already verified copy reopens without it
+ * (canOpenCached).
  */
 export async function checkIdentity(
   id: string,
@@ -570,7 +579,8 @@ export async function checkIdentity(
 ): Promise<VerifiedIdentity> {
   const did = parseDid(id);
   if (!did) throw new IdentityError(`"${id}" is not a supported DID (did:key, did:web or did:plc).`);
-  const prev = previous?.id === id ? previous : undefined;
+  // Only a did:plc keeps pins. A did:web trusts what its document lists now; a did:key's one key never changes.
+  const prev = previous?.id === id && did.method === "plc" ? previous : undefined;
 
   const found = await allowedKeys(did, fetcher);
   // An outage, not a removed key: nothing is decided without the publisher.
@@ -582,7 +592,8 @@ export async function checkIdentity(
         ? `This bundle is not signed by the key its DID (${id}) names.`
         : keys.length === 0
           ? did.method === "plc"
-            ? `${id}'s document (${did.url}) has no Ed25519 key at #appos, so nothing may sign it.`
+            ? `${id}'s document (${did.url}) has no Ed25519 key at #appos, so nothing may sign it. ` +
+              "Its publisher adds one with a PLC operation that sets verificationMethods.appos to the signing key's did:key."
             : `${id} lists no Ed25519 keys in ${did.url}, so nothing may sign it.`
           : `${id} does not list the key that signed this bundle (${signers.join(", ")}).`,
     );

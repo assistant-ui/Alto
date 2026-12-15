@@ -79,13 +79,40 @@ const ws = await backend.connect(`/actor/${id}/live`);
 - `backend.connect(path, protocols?)` answers a `WebSocket` to the backend. Binary messages arrive as `ArrayBuffer`s, and `protocol` is the one your backend chose, or `""`. Live connections reach files in the appOS cloud; another host answers whether it takes them.
 - `backend.token()` answers `{ token, expires_in }`: the app's own token from its file's host, for a backend outside appOS that checks it (DBAT).
 
-Your app's data goes straight from its page to the host its file is on, never through appOS's shell. The page asks the host's broker (a frame appOS shows beside the app) for a short token of the app's own, bound to its DID and its origin, and sends it with each call. The host checks it. The shell only makes sure the host has the build the page runs.
+Your app's data goes straight from its page to the host of what the call reaches, never through appOS's shell: a file's routes to the host that file is on, the app's server to the appOS cloud. The host comes from the file's own id, never from what the page around the app says, and a token goes only to the host that made it (CloudError `wrong-host` otherwise). The page asks the host's broker (a frame appOS shows beside the app) for a short token of the app's own, bound to its DID and its origin, and sends it with each call. The host checks it. The shell only makes sure the host has the build the page runs.
 
-appOS's controls go through the shell, which answers or refuses them itself: `/actors` and `/trash`, and a file's `_info`, `_members`, `_profiles`, `_upgrade`, `_invite` and `_join`. So do the calls only appOS makes, like deleting, sharing and room. With nobody signed in, or a host that hands out no tokens, `backend.fetch` rejects with CloudError `no-broker`, and appOS shows its Sign in. A host that wants the person first (`login_required`, `consent_required`) gets appOS's "Connect <host>" sheet, and the call goes again after it.
+appOS's controls go through the shell, which answers or refuses them itself: `/actors` and `/trash`, and a file's `_info`, `_members`, `_profiles`, `_upgrade`, `_invite` and `_join`. So do the calls only appOS makes, like deleting, sharing and room. With nobody signed in, or a host that hands out no tokens, `backend.fetch` rejects with CloudError `no-broker`, and appOS shows its Sign in. It never falls back to the shell. A host that wants the person first (`login_required`, `consent_required`) gets appOS's "Connect <host>" sheet, and the call goes again after it.
 
 LiveWorkers follow the same rule. They reach appOS through `env.appos`, never through a host name. `network` can't list appOS's own hosts.
 
 The exception is a public URL to a file: git at its address, its webhook URL ([LiveWorkers](08-live-workers.md#webhooks)), or a URL it signs. Each works only once the file's owner opened it to the web (below).
+
+## Sign in to a provider (experimental)
+
+A file signs its owner in to an OAuth provider (Google, GitHub) through the host it is on. The app describes the provider once, and the page and the backend pass the same object:
+
+```js
+export const google = {
+  authorize: "https://accounts.google.com/o/oauth2/v2/auth",
+  token: "https://oauth2.googleapis.com/token",
+  revoke: "https://oauth2.googleapis.com/revoke",
+  scopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+  clientId: "GOOGLE_CLIENT_ID", // the name of a config value, never the id
+  clientSecret: "GOOGLE_CLIENT_SECRET",
+};
+
+const state = await liveWorker.oauth(google); // the page
+const token = await this.env.appos.oauth(google).token(); // the backend; undefined when signed out
+```
+
+- `liveWorker.oauth(client)` answers where the sign-in stands, with only what can be done next: `needs-client` (`redirectUri`, `setClient({ id, secret? })`), `signed-out` (`signIn()` from a tap, `error?`, `forgetClient?()`) or `signed-in` (`signOut()`).
+- **The provider sends its code to the host**, at `https://<host>/dbcr/<app DID>/callback`. Registering that URL on an OAuth client allows exactly that app on that host: the provider's redirect list is the trust list, and the host keeps none of its own.
+- **The host only routes the code.** The file's runtime makes the PKCE verifier, redeems the code at the token URL, and keeps the tokens sealed in the file ([`sealKey`](#write-it)). It refreshes them, and revokes them on sign-out when the client names `revoke`. The page and the shell never see a code, a verifier or a token; the backend asks `token()` for an access token.
+- **The client's id and secret** are the publisher's secrets under the names the object gives (`appos secrets`), else a client the file's owner gives this host (`setClient`, bring your own client). No client id is in an app's code.
+- **A client the owner gives is bound** to the token URL and the authorize origin it was given for. A definition with another of either gets `needs-client`, never that secret. The token and revoke URLs must be https on a host in the build's `appos.network`.
+- **Only the file's owner signs it in**, in the app: not an editor, a CLI or an agent. Anyone who may call the file reads the state. The calls go from the app's own origin with its own token, never through the shell (`direct-only`).
+- **A sign-in is one flow**: 10 minutes, used once, finished in the browser that started it by the person who started it. The shell takes the tab to the host's `/dbcr/<DID>/start`, which goes on to the provider, so the shell never sees the provider's page address.
+- **Sign-ins kept another way end.** Mail and Calendar kept Google sign-ins themselves before this (`appos.relay`, deprecated, gone in the next release). On first use after the move each file revokes that refresh token at Google, then deletes it with the client kept beside it. A revoke Google can't take now is tried again next time; the token is deleted only once it is revoked or Google says it is already gone.
 
 ## Open a file to the web
 

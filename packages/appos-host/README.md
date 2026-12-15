@@ -381,8 +381,8 @@ A report carries what failed, never what people wrote. Without
   fails with code `below-floor`, until it gets a newer build). It runs no build below it, and no other
   bundle under a build number that already ran there. Your page can't move it, with or without its records. Erasing the
   copy resets it, with the copy's data.
-- **Your page keeps the identity.** What the boot page checks your copy's keys against (the keys it pinned, when it
-  last read the app's DID) is kept by your page, in `localStorage` or your `trustStore`, keyed by the copy's origin,
+- **Your page keeps the identity.** What the boot page checks your copy's keys against (the keys it trusts, pinned
+  for a `did:plc`, and when it last read the app's DID) is kept by your page, in `localStorage` or your `trustStore`, keyed by the copy's origin,
   and sent with every open and update: the app's own origin can't hold them, since the app could pin its own keys
   there. Lose them and the next open checks the app's keys as on a first install.
 - **Unsigned bundles.** The sandbox takes a `.wbn` only with a URL on the
@@ -419,7 +419,7 @@ copy only.
 origin the browser names for the page's messages (`event.origin`), never against anything the page says. So two pages
 never share a copy, same-site ones included (two `localhost` ports, `a.example.com` and `b.example.com`), and a page
 can't open, erase or take over another's. Takeover only goes through when the app's DID really lists new keys, and it
-erases the copy first.
+erases the copy first. Only a `did:plc` app can need one: a `did:web` app takes whatever key its document lists now.
 
 **With a salt.** `salt` (a secret of your page: 32 random bytes, `keepSalt()`) runs the app on
 `labelInSalted(id, your origin, salt)` instead: still your page's alone, since the origin is checked too, but the label

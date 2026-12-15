@@ -113,7 +113,7 @@ export async function copyOf(id: string, sandbox: string | undefined, salt: stri
 
 /**
  * Where this page keeps what the sandbox checks each of its copies of an app against: the identity it last verified
- * there (the keys pinned, when its DID was last read). The sandbox can't keep it: the app writes everything its own
+ * there (the keys it trusts, a did:plc's pinned, and when its DID was last read). The sandbox can't keep it: the app writes everything its own
  * origin stores, so it could pin its own keys. (Which builds may run there, the copy keeps itself.) Each record
  * is a string, kept as given, under its copy's origin (one per app, page and salt). Default: this page's localStorage.
  * A record lost (storage cleared) makes the copy's next open check the app as a first install.

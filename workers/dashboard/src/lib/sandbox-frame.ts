@@ -485,7 +485,7 @@ const sameKeys = (a: VerifiedIdentity, b: VerifiedIdentity) =>
 /**
  * The trust to keep from a boot page's answer (AUI-888). The boot page shares its origin with the app's code, which
  * can answer in its place, so its identity goes in only as the parent's own read of the DID confirms it (checkIdentity
- * against the keys the parent pinned, at the parent's clock); an answer for another DID, or one the parent can't
+ * against a did:plc's keys the parent pinned, at the parent's clock); an answer for another DID, or one the parent can't
  * confirm, keeps what the parent had. The same keys as kept confirm nothing new: the kept read (and its time) stays,
  * and the parent's own checks (watchKeys) renew it. `takeover`: the person chose to accept the app's new keys.
  */
