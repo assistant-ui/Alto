@@ -16,11 +16,13 @@ one, its log as a conversation drawn with assistant-ui.
   and the owner's `copy`. A runner wakes on `queued` over the file's event stream (statewire's events/stream).
 - **The runner** (`runner/runner.ts`, `pnpm exec vite build -c apps/bakeoff/runner/vite.config.ts` builds it into one
   file): an agent on the file signed in as the appOS CLI is, which runs each run in a Docker container that sees only
-  the run's folder and the internet. A firewall set before the agent starts (`runner/firewall.sh`) refuses this
-  machine, its LAN, its tailnet and host.docker.internal, and the agent runs as an unprivileged user with every
-  capability dropped, so it can't undo it. Its only credential is the agent's own. What it built, and its trace, are
-  read in a second container with no network (`runner/collect.mjs`); nothing of a run's is read on the machine itself.
-  `bakeoff-runner copy <from> <to>` copies one file's ended runs into another.
+  the run's folder and the internet. A firewall set before the agent starts (`runner/firewall.sh`) refuses this machine,
+  its LAN, its tailnet and host.docker.internal, and the agent runs as an unprivileged user with every capability
+  dropped, so it can't undo it. Its only credential is the agent's own. What it built, and its trace, are read in a
+  second container with no network (`runner/collect.mjs`); nothing of a run's is read on the machine itself. It claims
+  no run while less than `BAKEOFF_MIN_FREE_MB` (2,048) is free where its runs' folders are, and stops the run with the
+  largest folder if space drops under that. Its helpers on a run's folder (collect, sign) are killed after 5 minutes, by
+  a timer the run can't reach. `bakeoff-runner copy <from> <to>` copies one file's ended runs into another.
 - **Play** (a convert run): Play on a finished run queues a run that makes its files an appOS app. Its agent also gets
   appOS's kit read-only at `/appos` (`runner/kit.ts`: the docs, the SDK and two example apps), and the app it leaves
   in `dist/` is packed and signed in a container of its own (`runner/sign.mjs`), for the run's page to open.
@@ -30,6 +32,23 @@ one, its log as a conversation drawn with assistant-ui.
   this computer's runner, which drives `craft-anything-cli mcp` in the run's container (the image has it and
   Chromium), shows its four steps, turns its questions and approvals into cards you answer on the page, keeps its check
   pictures, and on Ready signs the site it built as an appOS app you can open.
+- **The key proxy** (`runner/keyproxy.ts`): a craft run's builder studies a site anyone can name, which can steer it, so
+  it holds no credential. Its Claude Code reaches Claude through a proxy in the runner, with a token good for that run
+  alone, and the run's firewall opens only the proxy's port on host.docker.internal. Craft runs need `ANTHROPIC_API_KEY`
+  in the runner's environment, a key in a Console workspace of its own with a monthly spend limit; without it they fail
+  at once. `BAKEOFF_RUN_TOKENS` is each craft run's budget, 2,000,000 unless set: input, cache writes and output, and
+  cache reads at a tenth (5-minute cache writes at 1.25 times, 1-hour ones twice, a Haiku prompt past 100,000 tokens
+  five times, every step of a compacting request, and a count_tokens request, or one Anthropic refuses for itself, a
+  token per 30 bytes of it), as each answer reports them (no real run has been measured against it yet; tune it after
+  the first). A request reserves what it could cost before it goes, less what the run's largest cache read says it will
+  likely read from cache again, and one cut off before Anthropic reports its usage counts its whole prompt, as
+  Anthropic's free count_tokens counts it. With four requests of a run in flight at once, a hostile run can still end up
+  to about four uncached prompts past its budget, so the Console workspace's limit is the hard cap. A run that uses its
+  budget up is stopped and fails, and the proxy refuses its builder from then on. It also takes only Opus 5.5 and Haiku
+  5.5, which a craft run's Claude Code is pinned to (a subagent it asks for as Sonnet or Fable runs on Opus), paces a
+  run's requests (a burst of 20, then one a second), and ends a run whose builder sends three requests Claude Code never
+  would. Build and convert runs, and Antigravity's sign-in, still hold the agent's own subscription credential in a
+  container with the internet open.
 
 In the App Store. Release: `pnpm app publish bakeoff` (key `~/.config/appos/keys/appos-bakeoff.pem`) uploads it.
 Install: `https://appos.assistant-ui.workers.dev/?install=/apps/bakeoff/bakeoff.swbn`.

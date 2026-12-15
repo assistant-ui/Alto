@@ -11,6 +11,8 @@ RUN apt-get update \
 # it: the container is its sandbox (no capabilities, the run's firewall, only the run's folder). Debian's chromium
 # reads its flags from /etc/chromium.d.
 RUN echo 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-sandbox"' > /etc/chromium.d/bakeoff-no-sandbox
+# A craft run's settings for Claude Code (craft.ts, proxyEnv) and the key proxy's request checks (keyproxy.ts) were
+# measured on this version: check both again when it changes.
 RUN npm install -g @anthropic-ai/claude-code@2.1.337 && npm cache clean --force
 # Antigravity's CLI (agy), its Linux build of one version, checked against the sha512 its release manifest gives
 # (antigravity.google/cli/install.sh reads the same manifests). No sign-in in the image: a run of it gets one read-only
