@@ -160,6 +160,11 @@ into `dist/`.
   it loads. The frame's `allow` is set as it loads, so the app then restarts
   (`appos.restart()`) and the frame loads again; the browser asks the
   visitor too.
+- Your `permissions` win over the visitor's answers. Change one to
+  `"granted"` or `"denied"` (a sign-out, a plan change) and the app's next
+  ask and next call get it, whatever the visitor answered; their answer
+  counts again if you go back to `"prompt"`. A call already running
+  finishes, as in appOS when someone turns AI off.
 - Asks are per capability and can overlap: an app may ask for `clipboard`
   while its `ai` question still shows. The built-in dialog shows one at a
   time; a newer question answers the one it replaces no and waits its own

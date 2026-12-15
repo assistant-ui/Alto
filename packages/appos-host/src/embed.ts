@@ -206,10 +206,12 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
   window.addEventListener("pagehide", reports.flushNow);
   document.addEventListener("visibilitychange", onHidden);
 
+  // The page's own "granted" or "denied" wins, as it is now; the visitor's answer counts only while the page says "prompt".
   const state = (cap: Capability): PermissionState => {
+    const set = live.permissions?.[cap] ?? "prompt";
+    if (set !== "prompt") return set;
     const answer = answered.get(cap);
-    if (answer !== undefined) return answer ? "granted" : "denied";
-    return live.permissions?.[cap] ?? "prompt";
+    return answer === undefined ? "prompt" : answer ? "granted" : "denied";
   };
 
   const allowed = (app: EmbeddedApp, cap: Capability): Promise<boolean> => {
@@ -223,7 +225,8 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
         .catch(() => false)
         .then((yes) => {
           answered.set(cap, yes === true);
-          return yes === true;
+          // The page may have changed its setting while the visitor was answering.
+          return state(cap) === "granted";
         })
         .finally(() => asking.delete(cap));
       asking.set(cap, p);

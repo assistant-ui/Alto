@@ -395,8 +395,7 @@ function sealCtx(ctx, acceptWebSocket) {
     storage,
     {
       __proto__: null,
-      // No rewind (NO_REWIND).
-      onNextSessionRestoreBookmark: null,
+      ...NO_REWIND,
       sql: { get: () => sealedSql },
       kv: { get: () => sealedKv },
       // A transaction is one unit: whatever it wrote (txn.put, sql.exec, …) is checked as it ends, and rolled back with it.
