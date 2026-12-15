@@ -8,7 +8,7 @@ import { dirname, join, resolve, sep } from "node:path";
 
 /**
  * The runner's folder on this machine: kits, docs.json, runs/ and secrets/ (runner.ts). appOS Cloud's image sets
- * BAKEOFF_HOME to a folder its slots' users can reach, which root's home isn't (Dockerfile, cloud stage).
+ * BAKEOFF_HOME to a folder its run user can reach, which root's home isn't (Dockerfile, cloud stage).
  */
 export const HOME = process.env.BAKEOFF_HOME || join(homedir(), ".bakeoff");
 

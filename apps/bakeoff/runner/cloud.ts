@@ -1,34 +1,41 @@
 // appOS Cloud's runner: `bakeoff-runner --kind cloud <the Bakeoff file's link>`, in the runner image (Dockerfile's
-// cloud stage) on a container host. It takes only craft runs queued for appOS Cloud, and runs each in its own folder
-// in that one container, which started behind the run's firewall (firewall.sh), so nothing in it reaches the host, its
-// LAN or its tailnet. Each slot has a user of its own (bakeoff1 to bakeoff8, the image's): a run's Craft Anything and
-// the runner's scripts on it run as that user, in the run's folder, which only that user can enter, with a home and a
-// temporary folder there (craft.sh), so one person's run can't read or change another's. When a run ends, whatever its
-// user still runs is killed. The runner itself runs as root and keeps its appOS sign-in in a folder only root can read.
+// cloud stage) on a container host. It takes only craft runs queued for appOS Cloud, one at a time; more runs at once
+// are more containers, each a runner of its own name and sign-in (README). Its container started behind the run's
+// firewall (firewall.sh), so nothing in it reaches the host's private addresses, its LAN or its tailnet (the host's
+// public address is the deploy's to keep closed: README). The runner runs as root, holding the key (in its key proxy)
+// and its appOS sign-in in a folder only root can read; a run's Craft Anything and the runner's scripts on it run as the
+// image's run user, behind the runner for CPU and memory and capped in processes (RUN_USER, BEHIND, CAPPED), so the
+// run can't read the runner's environment or starve it. When a run ends, whatever the run user still runs is killed,
+// and what it left in SysV IPC, /tmp, /var/tmp, /dev/shm, /run/lock and /dev/mqueue is removed before the next claim;
+// if anything of it won't go, the runner exits, and the container restarts clean.
 //
-// assistant-ui is the party running Claude here, so Claude Code authenticates with an API key from the environment
-// (ANTHROPIC_API_KEY, or ANTHROPIC_BASE_URL for a gateway), never a person's subscription: the runner won't start with
-// CLAUDE_CODE_OAUTH_TOKEN set. What it takes on is held to limits: at most BAKEOFF_CONCURRENCY runs at once, each
-// stopped past BAKEOFF_RUN_MINUTES or BAKEOFF_RUN_TOKENS, and only a Clean room craft of a web address: anything else
-// fails at once, saying why. The time is the runner's own clock. The token count is Craft Anything's, kept in the run's
-// folder, which the builder could change: it stops a run that runs away, not one that means to get past it. The API
-// key's own spend limit is the hard one, until a gateway that meters each person's runs (the AI capability) is.
+// assistant-ui is the party running Claude here, so Claude Code is paid from an API key (ANTHROPIC_API_KEY, or a
+// gateway at ANTHROPIC_BASE_URL), never a person's subscription: the runner won't start with CLAUDE_CODE_OAUTH_TOKEN
+// set. The key never reaches a run: the runner's key proxy (keyproxy.ts) holds it, and a run gets a token of its own.
+// What it takes on is held to limits: each run is stopped past BAKEOFF_RUN_MINUTES (the runner's own clock) or
+// BAKEOFF_RUN_TOKENS (counted by the proxy from Anthropic's answers), and only a Clean room craft of a web address runs:
+// anything else fails at once, saying why. The key's Console workspace spend limit (or a gateway's own) is the one past
+// which nothing on this host can spend.
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, chownSync, mkdirSync } from "node:fs";
+import { chmodSync, chownSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import type { Run } from "../backend/src/store.ts";
+import { LIMITS, type Run } from "../backend/src/store.ts";
 import collect from "./collect.mjs?raw";
 import craftSh from "./craft.sh?raw";
 import { runCraft, type Claude, type Sandbox } from "./craft.ts";
 import sign from "./sign.mjs?raw";
 import { ensureKit } from "./kit.ts";
-import { collectArgs, uploadApp, type Bakeoff, type Built } from "./runner.ts";
+import { RUNS, SCRIPT_MS, collectArgs, helper, say, sleep, uploadApp, type Bakeoff, type Built } from "./runner.ts";
 
 /** What appOS Cloud's runner runs with, from its environment. */
 interface CloudSettings {
-  /** What Claude Code gets to reach Claude with, and nothing else of the runner's. */
-  claude: Record<string, string>;
-  concurrency: number;
+  /** The runner's name, the same at every start, so a claim fails the runs it left running when it stopped. */
+  name: string;
+  /** The run user's uid, which no other container on the host has (firewall.sh sets it): the kernel's per-uid limits are the host's. */
+  runUid: number;
+  /** Where Claude is (Anthropic's API, or a gateway), and the key it's sent, which only the key proxy holds. */
+  upstream: string;
+  apiKey?: string;
   timeoutMs: number;
   tokens: number;
 }
@@ -39,20 +46,30 @@ const whole = (value: string | undefined, fallback: number, min: number, max: nu
   return Number.isSafeInteger(n) && n >= min && n <= max ? n : `${name} is a whole number from ${min} to ${max}.`;
 };
 
-/** The settings in `env`, or why it can't run with them. */
+/** The settings in `env`, or why it can't run with them; the key and the upstream are gone from `env` after. */
 export function cloudSettings(env: Record<string, string | undefined>): CloudSettings | { error: string } {
+  if (!env.BAKEOFF_RUNNER_NAME) return { error: "Give each appOS Cloud runner a name of its own that stays the same when its container restarts: BAKEOFF_RUNNER_NAME." };
+  if (!env.BAKEOFF_RUN_UID) return { error: "Give each appOS Cloud runner on a host a uid of its own for its runs, the same when its container restarts: BAKEOFF_RUN_UID." };
   if (env.CLAUDE_CODE_OAUTH_TOKEN) return { error: "appOS Cloud's runner never uses a Claude Code sign-in: unset CLAUDE_CODE_OAUTH_TOKEN and give it ANTHROPIC_API_KEY (or ANTHROPIC_BASE_URL for a gateway)." };
   if (!env.ANTHROPIC_API_KEY && !env.ANTHROPIC_BASE_URL) return { error: "Give appOS Cloud's runner ANTHROPIC_API_KEY, or ANTHROPIC_BASE_URL for a gateway: the account its builds are paid from." };
-  const concurrency = whole(env.BAKEOFF_CONCURRENCY, 2, 1, 8, "BAKEOFF_CONCURRENCY");
+  // The run shares the container's loopback: over plain http, it could listen where a gateway should be and take the key.
+  if (env.ANTHROPIC_BASE_URL && !(URL.canParse(env.ANTHROPIC_BASE_URL) && new URL(env.ANTHROPIC_BASE_URL).protocol === "https:")) return { error: "ANTHROPIC_BASE_URL is an https address here." };
   const minutes = whole(env.BAKEOFF_RUN_MINUTES, 30, 1, 120, "BAKEOFF_RUN_MINUTES");
   const tokens = whole(env.BAKEOFF_RUN_TOKENS, 2_000_000, 10_000, 50_000_000, "BAKEOFF_RUN_TOKENS");
-  for (const v of [concurrency, minutes, tokens]) if (typeof v === "string") return { error: v };
-  return {
-    claude: Object.fromEntries((["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"] as const).filter((k) => env[k]).map((k) => [k, env[k]!])),
-    concurrency: concurrency as number,
+  const runUid = whole(env.BAKEOFF_RUN_UID, 0, 2000, 59999, "BAKEOFF_RUN_UID");
+  for (const v of [minutes, tokens, runUid]) if (typeof v === "string") return { error: v };
+  const settings = {
+    name: env.BAKEOFF_RUNNER_NAME.slice(0, 100),
+    runUid: runUid as number,
+    upstream: env.ANTHROPIC_BASE_URL || "https://api.anthropic.com",
+    ...(env.ANTHROPIC_API_KEY && { apiKey: env.ANTHROPIC_API_KEY }),
     timeoutMs: (minutes as number) * 60_000,
     tokens: tokens as number,
   };
+  // Before anything is started, which would inherit them (keyproxy.ts).
+  delete env.ANTHROPIC_API_KEY;
+  delete env.ANTHROPIC_BASE_URL;
+  return settings;
 }
 
 /** Why appOS Cloud won't run `run`, or undefined: only a Clean room craft of a web address. */
@@ -63,31 +80,54 @@ function cloudRefusal(run: Run): string | undefined {
   return undefined;
 }
 
-/** A slot's user: the image has one for each slot (Dockerfile, cloud stage). */
-const slotUser = (slot: number) => `bakeoff${slot}`;
-const idsOf = (user: string) => ({ uid: Number(execFileSync("id", ["-u", user], { encoding: "utf8" })), gid: Number(execFileSync("id", ["-g", user], { encoding: "utf8" })) });
-/** setpriv to `user` with every capability dropped, as craft.sh runs Craft Anything. */
-const as = (user: string) => [`--reuid=${user}`, `--regid=${user}`, "--init-groups", "--inh-caps=-all", "--bounding-set=-all", "--no-new-privs", "--"];
+/** The user a run runs as (Dockerfile, cloud stage), which nothing else runs as. */
+const RUN_USER = "bakeoff";
+/** What a process the runner starts gets of its environment, unless it says more: none of the runner's own. */
+const bare = () => ({ PATH: process.env.PATH ?? "" });
+const idsOf = (user: string) => ({ uid: Number(execFileSync("id", ["-u", user], { encoding: "utf8", env: bare() })), gid: Number(execFileSync("id", ["-g", user], { encoding: "utf8", env: bare() })) });
+/**
+ * What everything the runner starts as the run user starts behind (prlimit's arguments): at most 2,048 processes, the
+ * run's and the runner's scripts on it together (the kernel counts them per uid, across the host: hence each container's
+ * own BAKEOFF_RUN_UID), so the run can't take the pids the runner needs. The README's --pids-limit is sized by it.
+ */
+const CAPPED = ["--nproc=2048", "--"];
+/** setpriv's arguments to the run user with every capability dropped, as craft.sh runs Craft Anything; after CAPPED. */
+const AS_RUN = ["setpriv", `--reuid=${RUN_USER}`, `--regid=${RUN_USER}`, "--init-groups", "--inh-caps=-all", "--bounding-set=-all", "--no-new-privs", "--"];
+/**
+ * What the run's long-running processes start behind (nice's arguments): niced, which they can't undo, and the first
+ * the kernel kills when memory runs out, at a floor they can't lower (the runner holds CAP_SYS_RESOURCE, README), so a
+ * run that hogs CPU or memory can't starve or take down the runner and its proxy.
+ */
+const BEHIND = ["-n", "10", "choom", "-n", "1000", "--"];
+/** Kills every process of the run user. */
+const killAll = () => void spawnSync("prlimit", [...CAPPED, ...AS_RUN, "kill", "-KILL", "-1"], { stdio: "ignore", env: bare() });
+/** Whether a process (not a zombie) still runs as `uid`, really or in effect. */
+const runsAs = (uid: number) =>
+  readdirSync("/proc")
+    .filter((pid) => /^\d+$/.test(pid))
+    .some((pid) => {
+      try {
+        const status = readFileSync(`/proc/${pid}/status`, "utf8");
+        const [real, effective] = /^Uid:\s+(\d+)\s+(\d+)/m.exec(status)!.slice(1).map(Number);
+        return !/^State:\s+Z/m.test(status) && (real === uid || effective === uid);
+      } catch {
+        return false; // Gone since.
+      }
+    });
 
 /**
- * Runs a Node script as `user` in `cwd`, with only PATH, a home and a temporary folder: none of the runner's own
- * environment (its API key, its sign-in's folder). Its stdout; a failure says what it printed last, as dockerAsync's
- * does.
+ * Runs a Node script as the run user in `cwd`, with only PATH, a home and a temporary folder: none of the runner's own
+ * environment (its API key, its sign-in's folder). Its stdout, held to what helper keeps.
  */
-const asUser = (user: string, args: string[], cwd: string, home: string, input = ""): Promise<string> =>
-  new Promise((resolve, reject) => {
-    const child = execFile("setpriv", [...as(user), "node", "--input-type=module", "-e", ...args], { cwd, env: { PATH: process.env.PATH ?? "", HOME: home, TMPDIR: join(home, "..", ".tmp") }, encoding: "utf8", maxBuffer: 1 << 30 }, (error, stdout, stderr) =>
-      error ? reject(new Error(stderr.trim().split("\n").slice(-3).join(" ") || `It exited with ${error.code ?? error.signal}.`)) : resolve(stdout),
-    );
-    child.stdin?.end(input);
-  });
+const asRun = (args: string[], cwd: string, home: string, input = ""): Promise<string> =>
+  helper("nice", [...BEHIND, "prlimit", ...CAPPED, ...AS_RUN, "node", "--input-type=module", "-e", ...args], input, { cwd, env: { ...bare(), HOME: home, TMPDIR: join(home, "..", ".tmp") }, timeoutMs: SCRIPT_MS });
 
 /**
- * The sandbox in appOS Cloud's container: Craft Anything as the slot's user on the run's folder, which only that user
- * can enter, with `env` (what Claude Code gets) and nothing else of the runner's.
+ * The sandbox in appOS Cloud's container: Craft Anything as the run user on the run's folder, with `env` (what Claude
+ * Code gets) and nothing else of the runner's.
  */
-function processSandbox(run: Run, dir: string, env: Record<string, string>, user: string): Sandbox {
-  const { uid, gid } = idsOf(user);
+function processSandbox(run: Run, dir: string, env: Record<string, string>): Sandbox {
+  const { uid, gid } = idsOf(RUN_USER);
   const home = join(dir, ".home");
   const tmp = join(dir, ".tmp");
   const app = join(dir, "project", "app");
@@ -98,27 +138,71 @@ function processSandbox(run: Run, dir: string, env: Record<string, string>, user
   chmodSync(dir, 0o700);
   return {
     server: {
-      command: "bash",
-      args: ["-c", craftSh, "craft", run.craft!.mode],
-      env: { PATH: process.env.PATH ?? "", WORK: dir, RUN_USER: user, ...env },
+      command: "prlimit",
+      args: [...CAPPED, "bash", "-c", craftSh, "craft", run.craft!.mode],
+      env: { ...bare(), WORK: dir, RUN_USER, ...env },
       stderr: "pipe",
     },
     work: dir,
-    run: (source, args) => asUser(user, [source, JSON.stringify(args)], dir, home),
-    built: async () => JSON.parse(await asUser(user, [collect, collectArgs(true, true)], app, home, "{}")) as Built,
-    sign: async (file, id, name, redact) => uploadApp(file, id, await asUser(user, [sign, JSON.stringify({ craft: name, work: app, kit: await ensureKit({ docs: false }) })], dir, home), redact),
-    // Whatever the run left running (a preview server, a browser) goes: every process of its slot's user, which
-    // nothing else runs as.
-    stop: () => void spawnSync("setpriv", [...as(user), "kill", "-KILL", "-1"], { stdio: "ignore" }),
+    run: (source, args) => asRun([source, JSON.stringify(args)], dir, home),
+    built: async () => JSON.parse(await asRun([collect, collectArgs(true, true)], app, home, "{}")) as Built,
+    sign: async (file, id, name, redact) => uploadApp(file, id, await asRun([sign, JSON.stringify({ craft: name, work: app, kit: await ensureKit({ docs: false }), max: LIMITS.app })], dir, home), redact),
+    // Whatever the run left running (a preview server, a browser) goes.
+    stop: killAll,
   };
 }
 
-/** Runs one craft run claimed for appOS Cloud by slot `slot`, or fails it at once if it isn't one appOS Cloud runs. */
-export async function runCloud(file: Pick<Bakeoff, "call">, run: Run, settings: CloudSettings, claude: Claude, slot: number): Promise<void> {
+/** How long the cleanup waits for the run user's processes to go: one killed in the kernel (in sync) dies once it's back. */
+const CLEAN_MS = 30_000;
+
+/**
+ * Clears what a run left before the next claim: no process of the run user (killed again while one is, for up to
+ * CLEAN_MS), none of its SysV shared memory, semaphores or message queues, and none of its files in the folders every
+ * user can write. If a process won't go, the runner exits, and its container restarts clean.
+ */
+export async function cleanUp(): Promise<void> {
+  const { uid } = idsOf(RUN_USER);
+  for (const until = Date.now() + CLEAN_MS; runsAs(uid); await sleep(200)) {
+    if (Date.now() > until) {
+      say(`A process of ${RUN_USER} outlived its run and its kill: the runner exits, so its container restarts clean.`);
+      process.exit(1);
+    }
+    killAll();
+  }
+  spawnSync("prlimit", [...CAPPED, ...AS_RUN, "ipcrm", "--all"], { stdio: "ignore", env: bare() });
+  await new Promise((resolve) => execFile("find", ["/tmp", "/var/tmp", "/dev/shm", "/run/lock", "/dev/mqueue", "-xdev", "-user", String(uid), "-delete"], { env: bare() }, resolve));
+}
+
+/** A script that tries to lower its own oom_score_adj: "lowered" if it could. */
+const LOWER = `import { writeFileSync } from "node:fs";
+try { writeFileSync("/proc/self/oom_score_adj", "0"); process.stdout.write("lowered"); } catch { process.stdout.write("kept"); }`;
+
+/**
+ * Starts the runner clean: the run user at `runUid` (firewall.sh set it), no run folders a restarted container kept,
+ * nothing of the run user left, and the run held behind the runner (it can't lower its oom_score_adj: the runner needs
+ * CAP_SYS_RESOURCE for that, README). Throws if not.
+ */
+export async function startClean(runUid: number): Promise<void> {
+  if (idsOf(RUN_USER).uid !== runUid) throw new Error(`appOS Cloud's run user isn't at BAKEOFF_RUN_UID (${runUid}): start the runner with its image's entrypoint, whose firewall.sh sets it.`);
+  rmSync(RUNS, { recursive: true, force: true });
+  mkdirSync(RUNS, { recursive: true });
+  await cleanUp();
+  if ((await asRun([LOWER], "/", "/tmp")) !== "kept") throw new Error("appOS Cloud's runner can't keep a run behind it on this host: the run can lower its oom_score_adj (run it with --cap-add SYS_RESOURCE, README).");
+}
+
+/**
+ * Runs one craft run claimed for appOS Cloud, or fails it at once if it isn't one appOS Cloud runs; then cleans up,
+ * whether the run ended or threw.
+ */
+export async function runCloud(file: Pick<Bakeoff, "call">, run: Run, settings: CloudSettings, claude: Claude): Promise<void> {
   const refused = cloudRefusal(run);
   if (refused) {
     await file.call("finish", { id: run.id, status: "failed", commits: [], error: refused });
     return;
   }
-  await runCraft(file, run, claude, { open: (dir, env) => processSandbox(run, dir, env, slotUser(slot)), timeoutMs: settings.timeoutMs });
+  try {
+    await runCraft(file, run, claude, { open: (dir, env) => processSandbox(run, dir, env), timeoutMs: settings.timeoutMs });
+  } finally {
+    await cleanUp();
+  }
 }

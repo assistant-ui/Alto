@@ -58,15 +58,18 @@ WORKDIR /work
 
 # appOS Cloud's runner, built from this folder after the runner's own build (vite.config.ts). Its firewall is set once,
 # as it starts, for the whole container; then the runner runs as root, keeping its appOS sign-in in /data (a volume
-# only root can read), and each run's Craft Anything as its slot's own user (bakeoff1 to bakeoff8, one per slot of
-# BAKEOFF_CONCURRENCY) in a folder only that user can enter, under /var/lib/bakeoff.
+# only root can read), and each run's Craft Anything, one at a time, as the run user bakeoff in a folder under
+# /var/lib/bakeoff. bakeoff's uid here is a placeholder: firewall.sh gives it the container's own, BAKEOFF_RUN_UID.
 FROM sandbox AS cloud
 COPY dist/bakeoff-runner.mjs firewall.sh /opt/bakeoff/
+# The run shares /dev/shm with the runner, and its pages count against the container's memory (README keeps it small):
+# Chromium keeps its shared memory in the run's own temporary folder instead.
+RUN echo 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --disable-dev-shm-usage"' > /etc/chromium.d/bakeoff-no-dev-shm
 ENV XDG_CONFIG_HOME=/data/config BAKEOFF_HOME=/var/lib/bakeoff
-# tini is the container's first process: it reaps what a run leaves behind when its slot's processes are killed, which
+# tini is the container's first process: it reaps what a run leaves behind when its processes are killed, which
 # the runner (a child of it) can't, so they don't pile up as zombies.
 RUN apt-get update && apt-get install -y --no-install-recommends tini && rm -rf /var/lib/apt/lists/* \
   && mkdir -m 700 /data && mkdir -p /var/lib/bakeoff \
-  && for slot in 1 2 3 4 5 6 7 8; do useradd --no-create-home --shell /usr/sbin/nologin --uid $((2000 + slot)) "bakeoff$slot"; done
+  && useradd --no-create-home --shell /usr/sbin/nologin --uid 2001 bakeoff
 VOLUME /data
 ENTRYPOINT ["/usr/bin/tini", "--", "/bin/bash", "-c", "bash /opt/bakeoff/firewall.sh && exec node /opt/bakeoff/bakeoff-runner.mjs \"$@\"", "bakeoff-runner"]

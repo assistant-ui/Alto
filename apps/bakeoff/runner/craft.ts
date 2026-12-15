@@ -39,6 +39,11 @@ import { CLAUDE_SETTINGS, FLUSH_MS, IMAGE, Refused, SANDBOX, containerName, cut,
 const POLL_MS = 3_000;
 /** How long a craft run may take before it's stopped. */
 const TIMEOUT_MS = 60 * 60_000;
+/**
+ * How long past its deadline a run that hasn't stopped (its loop held up: a helper the run stopped, say) is torn down
+ * whatever it waits on: its sandbox stopped, its token revoked.
+ */
+const GRACE_MS = 60_000;
 /** How long one call to Craft Anything may take: rebuild_start waits for its approval and makes the project. */
 const CALL_MS = 5 * 60_000;
 /**
@@ -296,6 +301,17 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, claude: Cl
   let stderr = "";
   let failed: string | undefined;
   let commits: Commit[] = [];
+  const late = `Stopped after ${Math.round(timeoutMs / 60_000)} minutes.`;
+  // One deadline, its setup included; the backstop goes once the loop is done with, so what it built is read and
+  // signed whatever the time (each of those steps has its own limit).
+  const deadline = Date.now() + timeoutMs;
+  let tornDown = false;
+  const backstop = setTimeout(() => {
+    tornDown = true;
+    sandbox?.stop();
+    proxy.revoke(token);
+    void client.close();
+  }, timeoutMs + GRACE_MS);
   /** Why the runner wants this run stopped (watchDisk), once it does. */
   let stopFor: string | undefined;
   live.set(dir, (why) => (stopFor = why));
@@ -321,7 +337,6 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, claude: Cl
 
     const parse = activityParser();
     const images = new Map<string, string>();
-    const deadline = Date.now() + timeoutMs;
     let seen = 0;
     let missed = 0;
     let shown: Shown | undefined;
@@ -404,7 +419,7 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, claude: Cl
         await call("rebuild_stop", { project }).catch(() => {});
         break;
       }
-      const stopped = Date.now() > deadline ? `Stopped after ${Math.round(timeoutMs / 60_000)} minutes.` : stopFor;
+      const stopped = Date.now() > deadline ? late : stopFor;
       if (stopped) {
         failed = stopped;
         await call("rebuild_stop", { project }).catch(() => {});
@@ -412,6 +427,7 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, claude: Cl
       }
     }
 
+    clearTimeout(backstop);
     // Done with the run itself: what it built is read and signed with nothing of it running and its token gone.
     box.stop();
     proxy.revoke(token);
@@ -434,10 +450,11 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, claude: Cl
       }
     }
   } catch (error) {
-    failed = `The runner failed: ${error instanceof Error ? error.message : String(error)}`;
+    failed = tornDown ? late : `The runner failed: ${error instanceof Error ? error.message : String(error)}`;
     for (const line of stderr.trim().split("\n").filter(Boolean).slice(-20)) pending.push({ kind: "note", text: line });
   } finally {
     clearInterval(ticker);
+    clearTimeout(backstop);
     await client.close().catch(() => {});
     sandbox?.stop();
     proxy.revoke(token);

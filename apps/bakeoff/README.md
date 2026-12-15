@@ -50,22 +50,40 @@ one, its log as a conversation drawn with assistant-ui.
   would. Build and convert runs, and Antigravity's sign-in, still hold the agent's own subscription credential in a
   container with the internet open.
 
-**appOS Cloud's runner** takes the craft runs queued for appOS Cloud (`runner/cloud.ts`). It runs only Clean room
-crafts of a web address and fails anything else at once. Claude Code there pays from an API key, never anyone's Claude
-subscription, and the runner won't start with `CLAUDE_CODE_OAUTH_TOKEN` set. It takes at most `BAKEOFF_CONCURRENCY`
-runs at once (2 unless set, at most 8), each as a user of its own that no other run can reach, and stops each past
-`BAKEOFF_RUN_MINUTES` (30) or `BAKEOFF_RUN_TOKENS` (2,000,000). The token count is Craft Anything's, kept where the
-builder could change it, so give the key a spend limit of its own: that one the builder can't get past. Build its image
-with `pnpm exec vite build -c apps/bakeoff/runner/vite.config.ts && docker build --target cloud -t bakeoff-cloud-runner apps/bakeoff/runner`,
-then on a container host, with the key in the environment:
+**appOS Cloud's runner** takes the craft runs queued for appOS Cloud (`runner/cloud.ts`), one at a time; run more of
+its containers to take more at once. It runs only Clean room crafts of a web address and fails anything else at once.
+Claude Code there is paid from an API key, never anyone's Claude subscription, and the runner won't start with
+`CLAUDE_CODE_OAUTH_TOKEN` set. The key never reaches a run: the runner's key proxy holds it, as on a Mac, and counts
+each run's tokens against `BAKEOFF_RUN_TOKENS` (2,000,000) from Anthropic's own answers. Give the key a Console
+workspace of its own with a monthly spend limit, the one limit nothing on the host can get past; with
+`ANTHROPIC_BASE_URL` set, runs go through that gateway instead, which must be https and hold its own spend limit. It
+stops each run past `BAKEOFF_RUN_MINUTES` (30). A run runs as the image's user `bakeoff`, behind the runner (root), and
+the firewall limits how fast it opens connections, which needs a Linux kernel with netfilter's `owner`, `conntrack`,
+`limit` and `multiport` matches, for IPv4 and IPv6 (the IPv6 rules load even with IPv6 off); without them the
+container stops as it starts. The firewall refuses private addresses only: the host must not offer services on its
+public address to its containers, or that address goes in firewall.sh too.
+Build its image with `pnpm exec vite build -c apps/bakeoff/runner/vite.config.ts && docker build --target cloud -t bakeoff-cloud-runner apps/bakeoff/runner`,
+then on a container host, with the key in the environment, start as many as should run at once, each with a name and
+a sign-in of its own:
 
 ```sh
-docker run -d --name bakeoff-cloud --restart unless-stopped --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=1 --shm-size 2g -e ANTHROPIC_API_KEY -e ANTHROPIC_BASE_URL -e BAKEOFF_CONCURRENCY -e BAKEOFF_RUN_MINUTES -e BAKEOFF_RUN_TOKENS -v bakeoff-cloud:/data bakeoff-cloud-runner --kind cloud <the Bakeoff file's CLI URL>
+for n in 1 2; do
+  docker run -d --name bakeoff-cloud-$n --restart unless-stopped --cap-add NET_ADMIN --cap-add SYS_RESOURCE --oom-score-adj -1000 --memory 2g --pids-limit 2500 --shm-size 64m --tmpfs /tmp:size=512m --tmpfs /var/tmp:size=512m --sysctl net.ipv6.conf.all.disable_ipv6=1 --sysctl kernel.shm_rmid_forced=1 --log-opt max-size=50m --log-opt max-file=3 -e BAKEOFF_RUNNER_NAME=appos-cloud-$n -e BAKEOFF_RUN_UID=$((2000 + n)) -e ANTHROPIC_API_KEY -e ANTHROPIC_BASE_URL -e BAKEOFF_RUN_MINUTES -e BAKEOFF_RUN_TOKENS -e BAKEOFF_MIN_FREE_MB -v bakeoff-cloud-$n:/data bakeoff-cloud-runner --kind cloud <the Bakeoff file's CLI URL>
+done
 ```
 
-On its first start it signs in as the appOS CLI does: `docker logs bakeoff-cloud` shows the link and code to approve.
-The sign-in stays in the `bakeoff-cloud` volume. Leave `ANTHROPIC_API_KEY` unset and set `ANTHROPIC_BASE_URL` to go
-through a gateway.
+On its first start each signs in as the appOS CLI does: `docker logs bakeoff-cloud-1` shows the link and code to
+approve, and the sign-in stays in its own `bakeoff-cloud-1` volume. `BAKEOFF_RUNNER_NAME` must stay the same across
+restarts (a claim fails the runs its name left running) and differ between containers. So must `BAKEOFF_RUN_UID`
+(2000 to 59999), the uid the container's run user takes, which no other container or user on the host may have: the
+kernel counts a uid's processes and other limits across the host, so runs sharing one would share them. `--memory 2g` and `--pids-limit
+2500` are a start for one run, a Chromium and a Claude Code and at most 2,048 processes (cloud.ts caps the run user);
+check `docker stats` on the first runs. The runner stays out of the kernel's way (`--oom-score-adj -1000`) and puts the
+run behind it, which `SYS_RESOURCE` lets it make stick. Leave out `--cpus`: a quota throttles the runner along with the
+run that used it up. `--shm-size 64m` and the sized tmpfs keep a run from parking memory or filling the disk in the
+folders it shares with the runner (the image's Chromium doesn't use /dev/shm). Run folders are on the container's own
+disk: put `/var/lib/bakeoff` on a volume of its own, sized for a run, so a run can't fill the host's; the runner claims
+nothing while less than `BAKEOFF_MIN_FREE_MB` (2,048) is free there, and stops a run that takes it below that.
 
 In the App Store. Release: `pnpm app publish bakeoff` (key `~/.config/appos/keys/appos-bakeoff.pem`) uploads it.
 Install: `https://appos.assistant-ui.workers.dev/?install=/apps/bakeoff/bakeoff.swbn`.

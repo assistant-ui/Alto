@@ -21,4 +21,19 @@ done
 # No IPv6 at all: the container's v6 network reaches the host too.
 ip6tables -P OUTPUT DROP
 ip6tables -A OUTPUT -o lo -j ACCEPT
-
+# No mail from here.
+iptables -A OUTPUT -p tcp -m multiport --dports 25,465,587 -j REJECT
+# appOS Cloud: its run (the image's user bakeoff) opens at most 25 new connections a second, after a burst of 250, on
+# any interface: a closed one keeps its entry in the host's connection-tracking table for up to 2 minutes, and other
+# containers need room in it too. A kernel without the owner, conntrack or limit matches stops the container here.
+# First the run user takes this container's own uid (BAKEOFF_RUN_UID, README; the runner won't start without it), since
+# the kernel counts a uid's processes and other limits across the host, not per container.
+if id bakeoff >/dev/null 2>&1; then
+  [ -z "${BAKEOFF_RUN_UID:-}" ] || usermod -u "$BAKEOFF_RUN_UID" bakeoff
+  for t in iptables ip6tables; do
+    $t -N RUNNEW
+    $t -A RUNNEW -m limit --limit 25/second --limit-burst 250 -j RETURN
+    $t -A RUNNEW -j REJECT
+    $t -I OUTPUT 1 -m owner --uid-owner bakeoff -m conntrack --ctstate NEW -j RUNNEW
+  done
+fi
