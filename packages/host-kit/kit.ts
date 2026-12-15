@@ -106,7 +106,6 @@ export {
   OAUTH_FLOW_MS,
   backToShell,
   callbackPage,
-  clientFor,
   clientInput,
   cookieOf,
   dbcrRoute,

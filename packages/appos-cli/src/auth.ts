@@ -151,7 +151,8 @@ export function guardRefresh(host: string, fetcher: typeof fetch = fetch, sleep:
  * (a personal host) signs a CLI in as an agent for one app, so there the CLI
  * keeps one sign-in per app and names the app as the grant's resource, which the host's approve page shows. The one
  * sign-in kept for such a host before still answers for an app that has none of its own, until it gets one (the host
- * refuses it for any app but its own: `bearer`). Signing out ends the sign-in that answers for the app.
+ * refuses it for any app but its own: `bearer`). Signing out ends the sign-in that answers for the app; for the host
+ * itself (the Board's), the one kept for the whole host before too, since `signIns` names both by the host.
  */
 export async function auth(url: string, fetcher: typeof fetch = fetch, sleep?: (ms: number) => Promise<void>) {
   const host = hostOf(url);
@@ -169,7 +170,10 @@ export async function auth(url: string, fetcher: typeof fetch = fetch, sleep?: (
     token: () => current().token(),
     headers: (method: string, to: string | URL) => current().headers(method, to),
     whoami: () => current().whoami(),
-    logout: () => current().logout(),
+    logout: async () => {
+      await current().logout();
+      if (app === BOARD_APP) await hostWide.logout();
+    },
   };
 }
 

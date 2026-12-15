@@ -2,7 +2,6 @@
 //   did:web:x                      follows the domain: the feed its DID document names (AppOSUpdates). A did:plc is
 //                                  the same.
 //   did:key:z                      a did:key app: the feed in its bundle (appos.update), if it names one.
-//   did:key:z?updateFeed=did:web:x pinned to a key: x's feed, but only builds key z signed (not built yet).
 //   Uploaded file                  an uploaded build with nothing to follow (a did:key bundle without appos.update):
 //                                  it changes only when installed again.
 // An upload is an install like any other: a did:web build uploaded is did:web:x and follows its feed (an update still
@@ -35,14 +34,6 @@ export function didOfBundleUrl(url: string): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-/** What a source says: the app's DID and, for one pinned to a key, the DID whose feed it reads (?updateFeed=). */
-export function parseSource(value: string): { did: string; updateFeed?: string } | undefined {
-  const [did, query = ""] = value.split("?", 2);
-  if (!parseDid(did)) return undefined;
-  const updateFeed = new URLSearchParams(query).get("updateFeed");
-  return updateFeed && parseDid(updateFeed) ? { did, updateFeed } : { did };
 }
 
 type Sourced = { bundleId: string; source?: AppSource; remote?: unknown; bundleUrl?: string; updateUrl?: string; signedHere?: string };
@@ -90,13 +81,15 @@ export async function didFeeds(did: string, fetcher: Fetch = browserDidFetch): P
 }
 
 /**
- * The newest build a DID's feeds list (didFeeds), the first feed that lists one, or undefined. What it names is still
- * checked like any install: signed by a key the DID lists, and the build `entry.hash` names.
+ * The app a DID's feeds give (didFeeds): each feed's newest build, in turn, handed to `take`, until one gives an answer
+ * (a build that can't be got there gives undefined, and the next feed is tried). What it names is still checked like
+ * any install: signed by a key the DID lists, and the build `entry.hash` names.
  */
-export async function newestByDid(
+export async function fromDidFeeds<T>(
   did: string,
+  take: (entry: UpdateEntry, feed: string) => Promise<T | undefined>,
   { fetcher, readFeed = (url) => fetchPublished(url, "manifest") }: { fetcher?: Fetch; readFeed?: (url: URL) => Promise<Uint8Array> } = {},
-): Promise<{ feed: string; entry: UpdateEntry } | undefined> {
+): Promise<T | undefined> {
   for (const feed of await didFeeds(did, fetcher)) {
     const url = checkUpdateUrl(feed);
     if (typeof url === "string") continue;
@@ -108,7 +101,8 @@ export async function newestByDid(
     } catch {
       continue;
     }
-    if (entry) return { feed, entry };
+    const got = entry && (await take(entry, feed));
+    if (got !== undefined) return got;
   }
   return undefined;
 }

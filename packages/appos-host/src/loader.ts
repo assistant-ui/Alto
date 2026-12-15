@@ -148,6 +148,11 @@ export interface LoadedApp {
   navigate(path: string): void;
   /** Loads the app again, at `path` (default: where it is). */
   reboot(path?: string): void;
+  /**
+   * Loads the app again, where it is, when the frame's allow lost a feature since it loaded (`allow` answers otherwise
+   * now: a permission taken back); a frame keeps what it loaded with until it loads again.
+   */
+  recheckAllow(): void;
   setColorScheme(next: ColorSchemePreference): void;
   /** Erases this page's copy of the app (its data and the sandbox's stored bundle); the frame goes blank first. */
   erase(): Promise<void>;
@@ -535,19 +540,21 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       if (bootOpen && tries < bootTries && bootUrl) {
         tries++;
         unload();
-        frame.openBoot(bootUrl, { allow: allowFor(bundle?.permissions ?? bootPermissions) });
+        frame.openBoot(bootUrl, { allow: (loadedAllow = allowFor(bundle?.permissions ?? bootPermissions)) });
         return armSilent(origin);
       }
       fail(new EmbedError("no-sandbox", `The sandbox at ${origin} did not answer${tries > 1 ? ` (${tries} tries)` : ""}. Check that it is reachable and lets ${location.origin} frame it.`));
     }, timeoutMs);
   };
+  /** The allow the frame's last load took: a browser reads it at navigation, so it holds until the next load. */
+  let loadedAllow = "";
   const openBoot = (url: string, permissions?: FramePermission[]) => {
     bootOpen = true;
-    frame.openBoot(url, { allow: allowFor(permissions) });
+    frame.openBoot(url, { allow: (loadedAllow = allowFor(permissions)) });
   };
   const openDirect = (url: string, permissions?: FramePermission[]) => {
     bootOpen = false;
-    frame.openDirect(url, { allow: allowFor(permissions) });
+    frame.openDirect(url, { allow: (loadedAllow = allowFor(permissions)) });
   };
 
   const setApp = (next: EmbeddedApp, permissions?: FramePermission[]) => {
@@ -809,8 +816,9 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
         early !== undefined &&
         early.origin === origin &&
         early.did === bundle.id &&
-        // The same allow, not the same declared list: a load that gains no feature reuses the early boot page.
-        allowFor(early.permissions) === allowFor(bundle.permissions);
+        // The same allow, not the same declared list: a load that gains no feature reuses the early boot page. The allow
+        // that page loaded with, not one worked out now: a permission taken back since must not stay in it.
+        loadedAllow === allowFor(bundle.permissions);
       if (reusedEarly) {
         if (early.ready) {
           clearTimeout(silent);
@@ -886,6 +894,13 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       frame.post({ type: "appos:navigate", path });
     },
     reboot,
+    recheckAllow() {
+      // Before the app checked out, its boot compares the early page's allow with the app's when it opens it.
+      if (destroyed || !loadedAllow || (!bundle && !directTarget)) return;
+      const features = (allow: string) => allow.split(";").map((f) => f.trim()).filter(Boolean);
+      const now = new Set(features(allowFor(bundle?.permissions ?? bootPermissions)));
+      if (features(loadedAllow).some((f) => !now.has(f))) reboot();
+    },
     setColorScheme: (next) => frame.setColorScheme(next),
     async erase() {
       if (!copy) throw new EmbedError("not-ready", "The app hasn't checked out yet: there is no copy to erase.");
@@ -895,6 +910,7 @@ export function loadApp(iframe: HTMLIFrameElement, options: LoadOptions): Loaded
       resetReveal();
       unload();
       frame.clear(null);
+      loadedAllow = "";
       await eraseCopy(copy.id, options.sandbox, copy.salt);
     },
     destroy() {

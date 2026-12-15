@@ -142,7 +142,7 @@ export const LIMITS = {
   requestBytes: 1024 * 1024,
   /** LiveWorkers one user may own per app. */
   liveWorkersPerUser: 50,
-  /** Bundles the cloud keeps per app; a new one past it prunes builds no LiveWorker runs (AppStore.#makeRoom). */
+  /** Bundles the cloud keeps per app; a new one past it prunes builds no LiveWorker runs, no App Store feed lists and Mint's production isn't (AppStore.#makeRoom). */
   bundlesPerApp: 50,
   /** Apps ShellEntry GET /actors lists one user's LiveWorkers of (the most recent). */
   appsPerUser: 200,

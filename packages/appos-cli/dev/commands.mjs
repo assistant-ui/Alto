@@ -74,6 +74,7 @@ const USAGE =
   "             a manifest without appos.build gets 1 + the highest build its feeds list\n" +
   "  appos prune <dir|feed.json> --keep <n>\n" +
   "             a feed keeps its newest n builds and those marked \"pinned\": true; the others' bundles go\n" +
+  "             unless another .json feed in the folder lists them\n" +
   "  appos promote <dir> --from <channel|feed.json> --to <channel|feed.json> [--build <n>]\n" +
   "  appos keygen [<keyfile>] [--did did:web:<host>[:path]]\n" +
   "  appos origin <did> --parent <origin> [--sandbox <origin template>]\n" +
@@ -580,12 +581,22 @@ const sortEntries = (list) => [...list].sort((a, b) => compareReleases(asRelease
 
 const sameEntry = (v, r) => sameRelease(asRelease(v), r);
 
-/** Every build any feed in `dir` lists. */
+/**
+ * Every build any feed in `dir` lists: each .json there that is { "versions": [...] }, since publish and promote name a
+ * feed after its URL (stable.json). Other JSON (a DID document) is no feed; a file that isn't JSON at all could be a
+ * broken one, so readFeed stops on it.
+ */
 function feedsIn(dir) {
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
-    .filter((f) => /^updates(-[a-z][a-z0-9-]*)?\.json$/.test(f))
-    .map((f) => ({ file: join(dir, f), list: readFeed(join(dir, f)) }));
+    .filter((f) => /\.json$/i.test(f))
+    .map((f) => join(dir, f))
+    .filter((file) => {
+      if (!statSync(file, { throwIfNoEntry: false })?.isFile()) return false;
+      const json = readJson(file);
+      return json === undefined || Array.isArray(json?.versions);
+    })
+    .map((file) => ({ file, list: readFeed(file) }));
 }
 
 /**
@@ -734,7 +745,7 @@ function prune(target, opts) {
   const path = pathArg(target);
   if (!existsSync(path)) die(`No feed or folder at ${path}.`);
   const files = statSync(path).isDirectory() ? feedsIn(path).map((f) => f.file) : [path];
-  if (files.length === 0) die(`${path} has no updates*.json feed.`);
+  if (files.length === 0) die(`${path} has no .json feed.`);
   if (pruneFeeds(files, keep).length === 0) console.log("Nothing to delete.");
 }
 

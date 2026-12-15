@@ -103,7 +103,6 @@ export class Hostile extends DurableObject {
   seen() { return seen; }
 }
 `;
-const hostileModules = backendModules(hostile, ["Hostile"], { storageBytes: 1 << 20 });
 const probe = `export default {
   async fetch(req, env) {
     const failures = [];
@@ -124,48 +123,53 @@ const probe = `export default {
   },
 };`;
 const esm = (files) => Object.fromEntries(files.map(([path, contents]) => [path, { type: "esm", contents }]));
-const hostileMf = new Miniflare({
-  workers: [
-    {
-      config: {
-        name: "runtime-probe",
-        compatibilityDate: COMPATIBILITY_DATE,
-        compatibilityFlags: [...COMPATIBILITY_FLAGS],
-        manifest: { mainModule: "probe.js", modules: esm([["probe.js", probe]]) },
-        env: { D: { type: "durable-object", worker: "runtime-hostile", exportName: "Hostile" } },
-      },
-    },
-    {
-      config: {
-        name: "runtime-hostile",
-        compatibilityDate: COMPATIBILITY_DATE,
-        compatibilityFlags: [...COMPATIBILITY_FLAGS],
-        manifest: {
-          mainModule: "main.js",
-          modules: esm([
-            ["main.js", `export { Hostile } from "./appos.js";\nexport default { fetch() { return new Response("app"); } };`],
-            ...Object.entries(hostileModules).map(([path, { js }]) => [path, js]),
-          ]),
+// Both ways the runtime seals an app's ctx: with a storage quota (sealCtx) and without one (wrap's own seal, which
+// app-stub and host-kit hosts without a quota run).
+for (const [mode, options] of [["with a storage quota", { storageBytes: 1 << 20 }], ["without a storage quota", {}]]) {
+  const hostileModules = backendModules(hostile, ["Hostile"], options);
+  const hostileMf = new Miniflare({
+    workers: [
+      {
+        config: {
+          name: "runtime-probe",
+          compatibilityDate: COMPATIBILITY_DATE,
+          compatibilityFlags: [...COMPATIBILITY_FLAGS],
+          manifest: { mainModule: "probe.js", modules: esm([["probe.js", probe]]) },
+          env: { D: { type: "durable-object", worker: "runtime-hostile", exportName: "Hostile" } },
         },
-        exports: { Hostile: { type: "durable-object", storage: "sqlite" } },
       },
-    },
-  ],
-});
-try {
-  const text = await (await hostileMf.dispatchFetch("http://check/")).text();
+      {
+        config: {
+          name: "runtime-hostile",
+          compatibilityDate: COMPATIBILITY_DATE,
+          compatibilityFlags: [...COMPATIBILITY_FLAGS],
+          manifest: {
+            mainModule: "main.js",
+            modules: esm([
+              ["main.js", `export { Hostile } from "./appos.js";\nexport default { fetch() { return new Response("app"); } };`],
+              ...Object.entries(hostileModules).map(([path, { js }]) => [path, js]),
+            ]),
+          },
+          exports: { Hostile: { type: "durable-object", storage: "sqlite" } },
+        },
+      },
+    ],
+  });
   try {
-    failures = JSON.parse(text).failures;
-  } catch {
-    failures = [`the hostile app's check didn't run: ${text.slice(0, 500)}`];
+    const text = await (await hostileMf.dispatchFetch("http://check/")).text();
+    try {
+      failures = JSON.parse(text).failures;
+    } catch {
+      failures = [`the hostile app's check didn't run: ${text.slice(0, 500)}`];
+    }
+  } catch (e) {
+    failures = [`the hostile app's check didn't run: ${e instanceof Error ? e.message : String(e)}`];
+  } finally {
+    await hostileMf.dispose().catch(() => {});
   }
-} catch (e) {
-  failures = [`the hostile app's check didn't run: ${e instanceof Error ? e.message : String(e)}`];
-} finally {
-  await hostileMf.dispose().catch(() => {});
+  if (failures.length) {
+    console.error(`A hostile app gets past the runtime (${mode}):\n  ${failures.join("\n  ")}`);
+    process.exit(1);
+  }
 }
-if (failures.length) {
-  console.error(`A hostile app gets past the runtime:\n  ${failures.join("\n  ")}`);
-  process.exit(1);
-}
-console.log(`runtime modules load in workerd (${COMPATIBILITY_DATE}): ${Object.keys(sources).join(", ")}; appos.js exports ${exports.join(", ")}; a hostile app gets no real ctx, no storage rewind and no untagged socket`);
+console.log(`runtime modules load in workerd (${COMPATIBILITY_DATE}): ${Object.keys(sources).join(", ")}; appos.js exports ${exports.join(", ")}; a hostile app, with or without a quota, gets no real ctx, no storage rewind and no untagged socket`);

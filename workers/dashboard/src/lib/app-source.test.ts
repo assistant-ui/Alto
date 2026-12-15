@@ -4,7 +4,7 @@
 // stored its URL or file name, reads as its DID.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asDidSource, didOfBundleUrl, didSource, newestByDid, parseSource, sourceDid } from "./app-source.ts";
+import { asDidSource, didOfBundleUrl, didSource, fromDidFeeds, sourceDid } from "./app-source.ts";
 import { bundleUrl } from "./bundle-url.ts";
 import { didKeyFor } from "./swbn/identity.ts";
 
@@ -22,19 +22,27 @@ const readFeed = async () => new TextEncoder().encode(JSON.stringify({
   ],
 }));
 
+const MIRROR_FEED = "https://mirror.example.org/calendar/updates.json";
 const publisher = async (url: string) => {
   assert.equal(url, `/__appos/did?id=${encodeURIComponent(DID)}`);
-  return Response.json({ id: DID, service: [{ id: `${DID}#updates`, type: "AppOSUpdates", serviceEndpoint: DID_FEED }] });
+  return Response.json({ id: DID, service: [DID_FEED, MIRROR_FEED].map((serviceEndpoint, n) => ({ id: `${DID}#updates${n}`, type: "AppOSUpdates", serviceEndpoint })) });
 };
 
 test("a did:web gives its app through its document's feed", async () => {
-  const got = await newestByDid(DID, { fetcher: publisher, readFeed });
+  const got = await fromDidFeeds(DID, async (entry, feed) => ({ entry, feed }), { fetcher: publisher, readFeed });
   assert.equal(got?.feed, DID_FEED);
   assert.equal(got?.entry.build, 2);
   assert.equal(got?.entry.src, "https://example.com/apps/calendar/app-2.swbn");
   assert.equal(got?.entry.hash, HASH);
   // A did:key has no document: its feed is the one in its bundle (updates.ts withStable).
-  assert.equal(await newestByDid(DID_KEY, { fetcher: async () => assert.fail("no document"), readFeed }), undefined);
+  assert.equal(await fromDidFeeds(DID_KEY, async () => assert.fail("no feed"), { fetcher: async () => assert.fail("no document"), readFeed }), undefined);
+});
+
+test("a build that can't be got from one feed falls through to the next", async () => {
+  const tried: string[] = [];
+  const got = await fromDidFeeds(DID, async (entry) => (tried.push(entry.src), entry.src.startsWith("https://mirror.") ? entry.src : undefined), { fetcher: publisher, readFeed });
+  assert.deepEqual(tried, ["https://example.com/apps/calendar/app-2.swbn", "https://mirror.example.org/calendar/app-2.swbn"]);
+  assert.equal(got, "https://mirror.example.org/calendar/app-2.swbn");
 });
 
 test("an install stores its DID as its source", () => {
@@ -47,12 +55,6 @@ test("an install stores its DID as its source", () => {
   assert.deepEqual(didSource(file, DID_KEY), file);
   // A push, a dev app and a fork keep theirs.
   assert.deepEqual(didSource({ kind: "push", value: "mail" }, DID_KEY, KEY_FEED), { kind: "push", value: "mail" });
-});
-
-test("the source names the DID, and a pin the DID whose feed it reads", () => {
-  assert.deepEqual(parseSource(DID), { did: DID });
-  assert.deepEqual(parseSource(`${DID_KEY}?updateFeed=${DID}`), { did: DID_KEY, updateFeed: DID });
-  assert.equal(parseSource("Uploaded file"), undefined);
 });
 
 test("an old install that stored its bundle URL or file name reads as its DID", () => {

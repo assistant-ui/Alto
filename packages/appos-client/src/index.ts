@@ -1628,8 +1628,9 @@ const connections = {
   /**
    * Asks the person to connect this app to the server at `url`, in appOS's own dialog: they sign in at the server
    * (MCP's OAuth) or type a key there, never into the app's page. Answers the new connection's { id }; throws
-   * "denied" when they don't. `liveWorker`: the file whose LiveWorker is to use it (env.appos.connections), for
-   * the file's owner and editors; by default the file this page runs.
+   * "denied" when they don't, and "rate-limited", with no dialog, past 5 of what the app asks appOS to show in 10
+   * seconds. `liveWorker`: the file whose LiveWorker is to use it (env.appos.connections), for the file's owner and
+   * editors; by default the file this page runs.
    */
   async add(input: { url: string; label?: string; liveWorker?: string }): Promise<{ id: string }> {
     return (await ask<{ connection: { id: string } }>("appos:connections", { op: "add", url: input.url, label: input.label, liveWorker: input.liveWorker }, 15 * 60_000)).connection;

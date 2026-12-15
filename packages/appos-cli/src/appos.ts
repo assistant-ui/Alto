@@ -6,11 +6,9 @@
  *
  * The first command on a machine that ran the Board CLI copies its config folder (setup.ts migrateConfig).
  */
-import { join } from "node:path";
 import { Usage, flag, has, parseArgs } from "./args.ts";
-import { SignedOut, auth, hostOf, saveToken, signIns, signInAt, userName } from "./auth.ts";
+import { SignedOut } from "./auth.ts";
 import { main as board } from "./cli.ts";
-import { boards, configDir, readJson } from "./config.ts";
 import { runMcp } from "./mcp-app.ts";
 import { ITEM_ID, dismiss, inboxOf, inboxText } from "./agent-inbox.ts";
 import { attached } from "./boards.ts";
@@ -138,7 +136,6 @@ export async function appos(given: string[], io: Out = std): Promise<number> {
     if (DEV_COMMANDS.has(command)) return await runDevTool(argv, io);
     if (APPS.has(command)) return await board(rest, io);
     if (command === "files") return listFiles(rest, io);
-    if ((command === "logout" || command === "whoami") && rest.every((a) => a === "--json")) return await everySignIn(command, rest.length > 0, io);
     if (command === "inbox") {
       const { found, more } = await inboxOf(attached());
       io.out(rest.includes("--json") ? JSON.stringify({ items: found.map(({ board, item }) => ({ board: board.prefix, ...item })), more }) : inboxText(found, more));
@@ -256,30 +253,3 @@ function listFiles(argv: string[], io: Out): number {
   return 0;
 }
 
-/**
- * `appos logout` and `appos whoami` with no URL: every app sign-in kept here (`signIns`), beside the attached boards'
- * hosts the Board module's own cover, since `appos attach` signs in with a file's host too (attachFile). Each sign-out is
- * the Board module's for that URL; then the app tokens cached on those hosts go, which on a personal host are per file.
- */
-async function everySignIn(command: "logout" | "whoami", json: boolean, io: Out): Promise<number> {
-  const attachedBoards = Object.entries(boards());
-  const at = [...new Set([...attachedBoards.flatMap(([, b]) => (b.dev === undefined ? [signInAt(b.url)] : [])), ...signIns()])];
-  if (command === "logout") {
-    if (!at.length) io.out("No app sign-in is kept here.");
-    let code = 0;
-    for (const url of at) code = (await board(["logout", url], io)) || code;
-    const ended = new Set(at.map(hostOf));
-    for (const url of Object.keys(readJson<Record<string, unknown>>(join(configDir(), "tokens.json"), {}))) if (ended.has(hostOf(url))) saveToken(url, undefined);
-    return code;
-  }
-  const hosts: Record<string, unknown> = {};
-  for (const url of at) hosts[url] = (await (await auth(url)).whoami()) ?? null;
-  const local = Object.fromEntries(attachedBoards.flatMap(([prefix, b]) => (b.dev === undefined ? [] : [[prefix, b.dev]])));
-  if (json) io.out(JSON.stringify({ hosts, local }));
-  else {
-    for (const [url, user] of Object.entries(hosts)) io.out(user ? `${url}: signed in as ${userName(user)}.` : `${url}: not signed in. Run: appos login ${url}`);
-    for (const [prefix, as] of Object.entries(local)) io.out(`${prefix}: a board on this machine, as ${as}.`);
-    if (!at.length && !Object.keys(local).length) io.out("No app sign-in is kept here. Sign in: appos login <url>");
-  }
-  return Object.values(hosts).some(Boolean) || Object.keys(local).length ? 0 : 1;
-}

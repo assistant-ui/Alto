@@ -395,22 +395,25 @@ export function withFileNetwork(allow: string, onLocalNetwork: boolean): string 
 /** The prompt's answer; called by PermissionPrompts. */
 export const answerPrompt = prompts.answer;
 
-// --- "Set up AI": an app's AI call failed because no provider is set up.
+// --- "Set up AI": an app's AI call failed because no provider is set up; or
+// "Connect GitHub": its call through a provider found none connected.
 // The shell offers Settings itself, so apps need no button for it. One
 // notice at a time; more failures while it shows change nothing.
 
 /**
- * `${did} setup` and `${did} limit`: AI notices the person closed ("Not now", "Dismiss", Escape) in this page. Like a
- * dismissed permission prompt, an app's retries don't bring one back; it shows again once the person acts: opens the
- * app again or brings it into view (forgetAiNotNow, from AppView), or changes the app's AI grant or limit. A limit
- * notice's holds for the UTC day it was closed on (the value), since limits reset at midnight UTC.
+ * `${did} setup`, `${did} limit` and `${did} ${provider}`: AI and Connect notices the person closed ("Not now",
+ * "Dismiss", Escape) in this page. Like a dismissed permission prompt, an app's retries don't bring one back; it shows
+ * again once the person acts: opens the app again or brings it into view (forgetAiNotNow, from AppView), or changes the
+ * app's AI grant or limit. A limit notice's holds for the UTC day it was closed on (the value), since limits reset at
+ * midnight UTC.
  */
 const aiNotNow = new Map<string, string>();
 
-/** The person opened the app, or changed its AI: its AI notices may show again. */
+/** The person opened the app, or changed its AI: its AI and Connect notices may show again. */
 export function forgetAiNotNow(did: string) {
   aiNotNow.delete(`${did} setup`);
   aiNotNow.delete(`${did} limit`);
+  for (const kind of Object.keys(PROVIDERS)) aiNotNow.delete(`${did} ${kind}`);
 }
 
 onBudgetChanged((did, what) => {
@@ -421,7 +424,7 @@ onBudgetChanged((did, what) => {
 });
 
 export interface SetupNotice {
-  /** The app's DID: an AI notice closed is remembered for it (aiNotNow). Unset for a provider's. */
+  /** The app's DID: a notice closed is remembered for it (aiNotNow). */
   did?: string;
   appName: string;
   icon?: string;
@@ -445,18 +448,18 @@ export function askToSetUpAi(app: { bundleId: string; name: string; icon?: strin
 }
 
 /** "PR Summaries wants to use your GitHub. Connect GitHub in Settings." An app's call through a provider found none connected. */
-export function askToConnect(app: { name: string; icon?: string; key: string }, kind: ProviderCapability, signedOut = false) {
-  if (setup) return;
-  setup = { appName: shownName(app.name), icon: app.icon, appKey: app.key, kind, ...(signedOut ? { signedOut } : {}) };
+export function askToConnect(app: { bundleId: string; name: string; icon?: string; key: string }, kind: ProviderCapability, signedOut = false) {
+  if (setup || aiNotNow.has(`${app.bundleId} ${kind}`)) return;
+  setup = { did: app.bundleId, appName: shownName(app.name), icon: app.icon, appKey: app.key, kind, ...(signedOut ? { signedOut } : {}) };
   changed();
 }
 
 /**
- * The setup notice closed: Not now, Escape, or Set up AI (Settings opens over the app, whose retries stay quiet under
- * it). An AI one is remembered for its app (aiNotNow).
+ * The setup notice closed: Not now, Escape, Set up AI or Connect (Settings opens over the app, whose retries stay quiet
+ * under it). It is remembered for its app (aiNotNow).
  */
 export function dismissSetupNotice() {
-  if (setup?.did && !setup.kind) aiNotNow.set(`${setup.did} setup`, "");
+  if (setup?.did) aiNotNow.set(`${setup.did} ${setup.kind ?? "setup"}`, "");
   setup = undefined;
   changed();
 }

@@ -2,9 +2,15 @@
 
 ## Unreleased
 
+- `update()` with `permissions.clipboard` no longer `"granted"` loads the app again, where it was, when its frame
+  loaded able to read the clipboard: a frame keeps the `allow` it loaded with, so it could read on after the page took
+  it back. An app still booting opens without it. `LoadedApp.recheckAllow()` does this for a `loadApp` frame.
 - `spendLimit: 0` allows the app no AI spend: its calls fail with `over-limit`. It used to get the `5` default. A
   `spendLimit` that isn't a limit (negative, `NaN`, over `10000`) throws a `RangeError` from `embedApp` and `update`
   instead of quietly becoming `5`.
+- An app's AI call that sets no `maxOutputTokens` is sent `maxOutputTokens: 4096`, cut to what its `spendLimit` has
+  left: the output its hold counts, as inside appOS. It used to go out with none, so the service wrote the provider's
+  default (128,000 tokens on current Claude models) and calls running at once could pass the limit many times over.
 - `unstable_dbatBroker` takes `onAllowNeeded(needed)`: given, the page shows the broker's frame itself while it waits for
   a tap for storage access (its button now says "Allow"); without it the broker shows its bar at the foot of the page.
 - Breaking: `onKeysChanged` is gone from `embedApp` and `loadApp`, with the `keys-changed` error and the takeover that

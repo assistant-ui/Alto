@@ -128,7 +128,7 @@ body {
   box-shadow: 0 0 0 2px var(--muted);
 }
 
-/* New and the avatar, last in the header (src/components/HeaderMenus.tsx), and their menus. */
+/* New (a link) and the avatar, last in the header (src/components/HeaderMenus.tsx), and the avatar's menu. */
 .header-menus {
   flex: none;
   margin-left: auto;
@@ -138,7 +138,7 @@ body {
   gap: 8px;
 }
 
-button.ghost.header-new {
+a.ghost.header-new {
   height: 30px;
   gap: 6px;
   border-color: var(--border);
@@ -146,7 +146,7 @@ button.ghost.header-new {
   color: var(--fg);
 }
 
-button.ghost.header-new[aria-expanded="true"] {
+a.ghost.header-new[aria-current="page"] {
   background: var(--subtle);
 }
 
@@ -436,7 +436,7 @@ button.ghost.header-new[aria-expanded="true"] {
     max-width: 96px;
   }
   /* New is its plus alone. */
-  button.ghost.header-new {
+  a.ghost.header-new {
     width: 30px;
     padding: 0;
     justify-content: center;
@@ -1023,24 +1023,6 @@ select:disabled {
   font-size: 16px;
 }
 
-.app-info dl {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 8px 16px;
-  margin: 20px 0;
-  font-size: 13px;
-}
-
-.app-info dt {
-  color: var(--muted);
-}
-
-.app-info dd {
-  margin: 0;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
 .app-info code {
   font-size: 12px;
 }
@@ -1371,6 +1353,229 @@ input.sharing-manual {
   margin-right: auto;
 }
 
+/* App info (src/components/AppInfo.tsx): a soft sheet with a close button. Each section is a quiet label over a card
+   of rows: a glyph and a name on the left, what it is on the right. */
+.app-about {
+  width: min(480px, calc(100vw - 32px));
+  border: none;
+  border-radius: 22px;
+  box-shadow:
+    var(--menu-shadow),
+    0 24px 64px rgb(0 0 0 / 0.16);
+  font-size: 13px;
+}
+
+.app-about .app-info-head > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.app-about .app-info-head .icon-button {
+  align-self: flex-start;
+  margin: -6px -6px 0 0;
+}
+
+.app-about h2 {
+  font-size: 17px;
+  font-weight: 500;
+}
+
+.app-about .app-info-problem {
+  overflow-wrap: anywhere;
+}
+
+.app-about h3,
+.info-head {
+  margin: 20px 0 8px;
+}
+
+.app-about h3 {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+/* A section's label with its one action (Files, New). */
+.info-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.info-head h3 {
+  margin: 0;
+}
+
+.info-head button.ghost {
+  height: 24px;
+  gap: 4px;
+  margin-right: -4px;
+  padding: 0 6px;
+  font-size: 13px;
+}
+
+.info-card {
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+/* Download, a card with no label over it. */
+.app-about > .info-card {
+  margin-top: 20px;
+}
+
+.info-card ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.info-row,
+.info-card .grant-list li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  min-height: 40px;
+  margin: 0;
+  padding: 6px 14px;
+  font-size: 13px;
+}
+
+/* A line under every row, short of the card's edges; the card cuts off its last one. */
+.info-row::after,
+.info-card .grant-list li::after {
+  content: "";
+  position: absolute;
+  inset: auto 14px 0;
+  height: 1px;
+  background: var(--border);
+}
+
+.info-card > :last-child {
+  margin-bottom: -1px;
+}
+
+/* A row's name, after its glyph. */
+.info-row > :has(> svg) {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.info-row > dd,
+.info-row > code,
+.info-row > :has(> svg) ~ span,
+.info-card .grant-list .settings-hint,
+p.info-row {
+  min-width: 0;
+  margin: 0;
+  color: var(--muted);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+p.info-row {
+  text-align: left;
+}
+
+/* A row that does something: a file to open, Download. */
+button.info-row {
+  height: auto;
+  border: none;
+  border-radius: 0;
+  background: none;
+  color: var(--fg);
+  font-weight: 400;
+  text-align: left;
+  transition: background-color 150ms ease-in-out;
+}
+
+button.info-row:hover {
+  background: var(--fill);
+}
+
+button.info-row:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+/* One width for every picker here, so they line up whatever their options are. */
+.info-row > select {
+  flex: none;
+  width: 168px;
+}
+
+.info-row button.ghost,
+.info-card .grant-list button.ghost {
+  flex: none;
+  height: 26px;
+  font-size: 13px;
+}
+
+/* Files: five and a half rows, then it scrolls. */
+.app-files {
+  max-height: 220px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* A file's name gives way before where it is stored does. */
+.app-files .info-row > :has(> svg) {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.app-files .info-row > span > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-files .info-row > span + span,
+.info-card .grant-list li > span:first-child {
+  flex: none;
+}
+
+/* What its owner can undo on a file (open to the web, extra room), under the file and level with its name. */
+.app-files div.info-row {
+  padding-left: 40px;
+  color: var(--muted);
+}
+
+/* The feed URL takes the select's field look, since it opens from the channel picker. */
+.app-updates-feed input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border-color: var(--input);
+  border-radius: 8px;
+  background: var(--fill);
+  font-size: 13px;
+}
+
+/* What the last check found, with Check for updates beside it. */
+.app-updates-status > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.app-updates-status p {
+  margin: 0;
+}
+
+.app-updates-status p + p {
+  color: var(--muted);
+}
+
 /* Updates */
 
 .app-icon:has(.update-badge) {
@@ -1387,79 +1592,6 @@ input.sharing-manual {
   border: 2px solid var(--bg);
   border-radius: 50%;
   background: var(--badge);
-}
-
-.app-updates {
-  margin: 0 0 20px;
-  padding-top: 16px;
-  border-top: 1px solid var(--border);
-  font-size: 13px;
-}
-
-.app-updates h3 {
-  margin: 0 0 10px;
-  font-size: 13px;
-}
-
-.app-updates-mode {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  color: var(--muted);
-}
-
-.app-updates-mode + .app-updates-mode {
-  margin-top: 8px;
-}
-
-/* One width for every picker here, so they line up whatever their options are. */
-.app-updates-mode select {
-  width: 168px;
-}
-
-.app-updates-feed {
-  display: flex;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-/* The feed URL takes the select's field look, since it opens from the channel picker. */
-.app-updates-feed input {
-  flex: 1;
-  min-width: 0;
-  padding: 0 10px;
-  border-color: var(--input);
-  border-radius: 8px;
-  background: var(--fill);
-  font-size: 13px;
-}
-
-.app-updates-status,
-.app-updates-last {
-  margin: 10px 0 0;
-  overflow-wrap: anywhere;
-}
-
-.app-updates-status.error {
-  color: var(--danger);
-}
-
-.app-updates-last,
-.app-updates-url {
-  color: var(--muted);
-}
-
-.app-updates-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
-}
-
-.app-updates-url {
-  margin: 10px 0 0;
-  overflow-wrap: anywhere;
 }
 
 /* Drop to install */
@@ -2652,52 +2784,6 @@ button.app-row-more:hover,
 button.app-row-more[aria-expanded="true"] {
   background: var(--fill);
   color: var(--fg);
-}
-
-/* App info's Files: the app's files and where each is stored. */
-.app-files-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.app-files-head h3 {
-  margin: 0;
-}
-.app-files-head button {
-  font-size: 12px;
-}
-.app-files .file-list {
-  margin-top: 8px;
-  max-height: 240px;
-  overflow-y: auto;
-}
-.app-files .file-meta {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* A file its owner opened to the web (src/lib/open-web.ts): says so, with Close. */
-.file-open-web {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding-right: 4px;
-  font-size: 12px;
-  color: var(--muted);
-  white-space: nowrap;
-}
-.file-open-web button {
-  height: 24px;
-  padding: 0 8px;
-  font-size: 12px;
-}
-.app-files-empty {
-  margin: 8px 0 0;
-  font-size: 13px;
-  color: var(--muted);
 }
 
 /* Sheets: Trash, confirm and Open by URL (HomeSheets.tsx). */

@@ -1,7 +1,7 @@
 // The "ai" service a host gives an embedded app. The app calls appos.LanguageModel exactly as inside appOS; each call
 // reaches the host as one AiService invocation.
 import { AiError, plainAiError, plainPart, portSender, sanitizeAiOptions, type AiErrorData, type AiStreamPart } from "../../../workers/dashboard/src/lib/ai-call.ts";
-import { callMeter, DEFAULT_LIMIT, DEFAULT_OUTPUT_TOKENS, fitOutput, formatLimit, holdSpend, limitMicros, MAX_LIMIT, parseLimit, utcDay, withCost, type CallCost, type SpendLimit } from "../../../workers/dashboard/src/lib/ai-spend.ts";
+import { callMeter, DEFAULT_LIMIT, fitOutput, formatLimit, holdSpend, limitMicros, MAX_LIMIT, parseLimit, utcDay, withCost, type CallCost, type SpendLimit } from "../../../workers/dashboard/src/lib/ai-spend.ts";
 
 export type { AiStreamPart };
 
@@ -229,11 +229,9 @@ export function serveAiPort(
       const meter = callMeter(options);
       // The site's service picks the model, and the hint may name a cheap one: the hold is priced as the dearest.
       const cost = meter.costOf("");
-      // Set only when the app asked, the limit cut it or it names a thinking budget (always held): else the site's
-      // service writes what it writes by default.
-      const end = budget?.start(cost, (most) => {
-        if (options.maxOutputTokens !== undefined || most < cost.asked || cost.asked !== DEFAULT_OUTPUT_TOKENS) fitOutput(options, "", most);
-      });
+      // Always set, as appOS's shell does: a call that sets none is held for DEFAULT_OUTPUT_TOKENS, but the site's
+      // service would write the provider's default (the model's most), many times what was held.
+      const end = budget?.start(cost, (most) => fitOutput(options, "", most));
       // Charged once the model answered, or the call was stopped after it went out: either may have been billed.
       let answered = false;
       // A stop ends the hold at once, as charged; a service slow to see its signal (or an async iterable, which

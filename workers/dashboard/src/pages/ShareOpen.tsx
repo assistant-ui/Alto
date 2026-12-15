@@ -15,7 +15,7 @@ import { findOrCreateLiveFile } from "../lib/live-files";
 import { parseLiveWorkerId } from "../lib/live-workers/model";
 import { launchLinks } from "../lib/sandbox";
 import { parseDid } from "../lib/swbn/identity";
-import { newestByDid } from "../lib/app-source";
+import { fromDidFeeds } from "../lib/app-source";
 import { compareReleases } from "../lib/swbn/release";
 import { checkUpdateUrl, fetchPublished } from "../lib/swbn/updates";
 import { closeTab, getTabs, setStartPath } from "../lib/tabs";
@@ -47,17 +47,18 @@ import { cleanAppPath } from "../lib/app-url";
 // page of the app (its own hash route: /a/<gallery's DID>#/agents opens the examples gallery's Agents page).
 
 /**
- * The app by its DID (app-source.ts newestByDid): the highest build its document's AppOSUpdates feed lists, read by
- * range from its URL where it can be (src/lib/hosted.ts), else downloaded straight from its host (which must send CORS).
+ * The app by its DID (app-source.ts fromDidFeeds): the highest build its document's AppOSUpdates feeds list, the next
+ * feed's when one's can't be got, read by range from its URL where it can be (src/lib/hosted.ts), else downloaded
+ * straight from its host (which must send CORS).
  */
-async function fromFeed(did: string, link: string): Promise<AppSummary | undefined> {
-  const best = (await newestByDid(did))?.entry;
-  if (!best) return undefined;
-  const bundleUrl = checkUpdateUrl(best.src);
-  return linkedApp(did, best.src, best.hash, link, async () => {
-    if (typeof bundleUrl === "string") throw new Error(bundleUrl);
-    const b = await fetchPublished(bundleUrl, "bundle");
-    return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
+function fromFeed(did: string, link: string): Promise<AppSummary | undefined> {
+  return fromDidFeeds(did, (best) => {
+    const bundleUrl = checkUpdateUrl(best.src);
+    return linkedApp(did, best.src, best.hash, link, async () => {
+      if (typeof bundleUrl === "string") throw new Error(bundleUrl);
+      const b = await fetchPublished(bundleUrl, "bundle");
+      return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
+    });
   });
 }
 
