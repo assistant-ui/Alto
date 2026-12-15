@@ -46,7 +46,7 @@ import { gatewayResponse, isApposGatewayCall, refusalResponse, type CallBudget, 
 import { declares, notDeclared, type Api } from "../dashboard/src/lib/swbn/manifest";
 import { AiAccount } from "./ai-account";
 import { aiByRole } from "./roles";
-import { mayHoldRole, type RoleName, type RolesState } from "../dashboard/src/lib/roles";
+import { listedHolders, type RoleName, type RolesState } from "../dashboard/src/lib/roles";
 import { MintStore, mintOrigin, mintPublic } from "./mint";
 import { parseMintPath } from "./mint-core";
 import { ConnectionsAccount } from "./connections-account";
@@ -641,10 +641,12 @@ export class Workspace extends DurableObject<Env> {
     this.ctx.storage.kv.delete(`fileagent:${n.app}\n${n.lw}\n${n.grant}`);
   }
 
-  /** Which app holds each of this person's OS roles (none: the built-in one), and developer mode (roles.ts). */
+  /**
+   * Which app holds each of this person's OS roles (none: the built-in one; roles.ts). A holder appOS doesn't list,
+   * picked while it had a developer mode, reads as none; its row and the old "roles-dev" flag stay as they are.
+   */
   roles(): RolesState {
-    const kv = this.ctx.storage.kv;
-    return { holders: kv.get<RolesState["holders"]>("roles") ?? {}, devMode: kv.get<boolean>("roles-dev") === true };
+    return { holders: listedHolders(this.ctx.storage.kv.get("roles")) };
   }
   /** Gives `role` to `app`, or with null back to the built-in one. The checks are pickHolder's (roles.ts). */
   setRole(role: RoleName, app: string | null): RolesState {
@@ -652,18 +654,6 @@ export class Workspace extends DurableObject<Env> {
     if (app) holders[role] = app;
     else delete holders[role];
     this.ctx.storage.kv.put("roles", holders);
-    return this.roles();
-  }
-  /** Developer mode on or off; off, each role held by an app that needs it goes back to the built-in one. */
-  setRolesDevMode(on: boolean): RolesState {
-    const kv = this.ctx.storage.kv;
-    if (on) kv.put("roles-dev", true);
-    else {
-      kv.delete("roles-dev");
-      const holders = this.roles().holders;
-      for (const [role, app] of Object.entries(holders)) if (!mayHoldRole(role as RoleName, app, false)) delete holders[role as RoleName];
-      kv.put("roles", holders);
-    }
     return this.roles();
   }
 }

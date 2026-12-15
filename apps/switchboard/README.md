@@ -8,8 +8,10 @@ agent that signs in at the file's address plus `/mcp` (appOS's OAuth) sees every
 
 - **The file** (`backend/`): connections, each one's tool list and the log live in its SQLite (`store.ts`). It holds
   no key: each connection is an appOS connection added for the file, and the file keeps its id. The owner adds,
-  changes and removes connections; owner and editors call tools; viewers read. `switchboard.connect { name, url }`
-  lets the owner's agent add a connection, which waits until the owner connects it on the page.
+  changes and removes connections; owner and editors call tools; viewers read. Only the owner's page gets a
+  connection's address, which can carry its server's key; editors and viewers see its host.
+  `switchboard.connect { name, url }` lets the owner's agent add a connection, which waits until the owner connects it
+  on the page.
 - **Which tools agents get** is the owner's choice on the page. Each tool has a switch, and a connection can be
   limited to the tools its server marks read-only (MCP's `readOnlyHint`; a tool with no hint counts as one that
   writes). A tool that's off leaves `tools/list`, and a call to it is refused. The hint only ever takes tools away,

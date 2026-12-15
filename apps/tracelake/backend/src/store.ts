@@ -7,9 +7,10 @@
 // way in: the raw file is the truth, and the ATIF view is made from it whenever someone reads it (packages/atif).
 //
 //   files     one row per file: where it came from (machine, agent, path in the agent's store), the session the
-//             agent's converter says it belongs to, the raw bytes held (size), the blob's bytes and frames, the last
-//             4 KB of raw bytes (so the CLI can tell an append from a rewrite), and for a log, its summary (the
-//             converter's FileSummary), with the unfinished line at its end so the next frame can complete it.
+//             agent's converter says it belongs to, who imported it (the appOS user whose append made the row), the
+//             raw bytes held (size), the blob's bytes and frames, the last 4 KB of raw bytes (so the CLI can tell an
+//             append from a rewrite), and for a log, its summary (the converter's FileSummary), with the unfinished line
+//             at its end so the next frame can complete it.
 //   sessions  one row per session: the sums and picks of its files' summaries.
 //
 // An append at offset 0 replaces the file (a new file, or one rewritten in place, such as a SQLite store). An append
@@ -17,6 +18,10 @@
 // after a failure picks up where the file is, and two runs at once can't interleave. The blob part goes first and the
 // row after: if the LiveWorker stops between them, the blob has a frame the row doesn't count; the next append finds
 // the blob's parts and the row's frames apart, and starts that file over from 0.
+//
+// Only a file's importer, or the Tracelake file's owner, appends to it: another member's append is refused, so no one
+// replaces or adds to a session someone else imported (a machine is only a name the CLI sends). A row from before
+// importers were kept has none; the next import that appends to it becomes its importer.
 import { agentFiles, emptySummary, isoTime, modelsOf, usageOf, type FileSummary } from "atif";
 import { decompress } from "fzstd";
 
@@ -127,8 +132,14 @@ export class Store {
     sql(`CREATE TABLE IF NOT EXISTS files (
       key TEXT PRIMARY KEY, machine TEXT NOT NULL, agent TEXT NOT NULL, path TEXT NOT NULL, session TEXT NOT NULL, role TEXT NOT NULL,
       size INTEGER NOT NULL, stored INTEGER NOT NULL, frames INTEGER NOT NULL, tail BLOB NOT NULL, tail_hash TEXT NOT NULL,
-      summary TEXT, carry BLOB, skip INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL,
+      summary TEXT, carry BLOB, skip INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL, importer TEXT,
       UNIQUE (machine, agent, path))`);
+    // Files from before importers were kept.
+    try {
+      sql(`SELECT importer FROM files LIMIT 0`);
+    } catch {
+      sql(`ALTER TABLE files ADD COLUMN importer TEXT`);
+    }
     sql(`CREATE INDEX IF NOT EXISTS files_session ON files (machine, agent, session)`);
     sql(`CREATE TABLE IF NOT EXISTS sessions (
       machine TEXT NOT NULL, agent TEXT NOT NULL, session TEXT NOT NULL, cwd TEXT, title TEXT, model TEXT, first TEXT, last TEXT,
@@ -170,11 +181,12 @@ export class Store {
   }
 
   /**
-   * Appends one zstd frame of a file's bytes at `offset`: 0 replaces the file, anything else must be what is held.
-   * Answers the raw size held after it. Refuses (Refusal) a frame at the wrong offset with what is held, a path no
-   * converter knows, and a frame that isn't one or holds too much.
+   * Appends one zstd frame of a file's bytes at `offset`, for `by` (the caller: their appOS user, and whether they own
+   * the Tracelake file): 0 replaces the file, anything else must be what is held. Answers the raw size held after it.
+   * Refuses (Refusal) a frame at the wrong offset with what is held, a file someone else imported (unless `by` is the
+   * owner), a path no converter knows, and a frame that isn't one or holds too much.
    */
-  async append(blobs: Blobs, input: { machine: unknown; agent: unknown; path: unknown; offset: unknown }, frame: Uint8Array): Promise<{ size: number }> {
+  async append(blobs: Blobs, input: { machine: unknown; agent: unknown; path: unknown; offset: unknown }, frame: Uint8Array, by: { user: string; owner: boolean }): Promise<{ size: number }> {
     const now = Date.now();
     const { machine, agent, path } = input;
     const offset = Number(input.offset);
@@ -195,6 +207,10 @@ export class Store {
     const p = path as string;
     const key = `f${(await sha256(new TextEncoder().encode(`${machine}\n${agent}\n${p}`))).slice(0, 40)}`;
     let row: Record<string, unknown> | undefined = this.#sql(`SELECT * FROM files WHERE key = ?`, key)[0];
+    const importer = row?.importer == null ? by.user : String(row.importer);
+    if (importer !== by.user && !by.owner) {
+      throw new Refusal("not-yours", `Someone else imported ${p} from ${machine}: only they and this file's owner replace or add to it. To import it yourself, use another --machine.`, 403);
+    }
     if (row && offset !== 0) {
       const blob = await blobs.head(key);
       if (!blob || blob.parts !== Number(row.frames) || blob.size !== Number(row.stored)) {
@@ -240,11 +256,12 @@ export class Store {
       throw error;
     }
     this.#sql(
-      `INSERT INTO files (key, machine, agent, path, session, role, size, stored, frames, tail, tail_hash, summary, carry, skip, updated)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO files (key, machine, agent, path, session, role, size, stored, frames, tail, tail_hash, summary, carry, skip, updated, importer)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (key) DO UPDATE SET size = excluded.size, stored = excluded.stored, frames = excluded.frames, tail = excluded.tail,
-         tail_hash = excluded.tail_hash, summary = excluded.summary, carry = excluded.carry, skip = excluded.skip, updated = excluded.updated`,
-      key, machine, agent, p, role.session, role.role, size, put.size, put.parts, tail, await sha256(tail), summary ? JSON.stringify(summary) : null, carry ?? null, skip ? 1 : 0, now,
+         tail_hash = excluded.tail_hash, summary = excluded.summary, carry = excluded.carry, skip = excluded.skip, updated = excluded.updated,
+         importer = coalesce(files.importer, excluded.importer)`,
+      key, machine, agent, p, role.session, role.role, size, put.size, put.parts, tail, await sha256(tail), summary ? JSON.stringify(summary) : null, carry ?? null, skip ? 1 : 0, now, importer,
     );
     this.#refresh(machine, agent as string, role.session);
     return { size };

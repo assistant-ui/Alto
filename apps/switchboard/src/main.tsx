@@ -103,6 +103,8 @@ function ConnectionRow({ c, worker, run, commands }: { c: ShownConnection; worke
   const off = c.tools.filter((t) => !t.on).length;
   const status = c.status === "ok" ? `${c.tools.length} tool${c.tools.length === 1 ? "" : "s"}${off ? `, ${off} off` : ""}` : (c.error ?? "Not reached yet");
   const reconnect = async () => {
+    // Only the owner's page has the address, as only the owner changes a connection.
+    if (!c.url) throw new Error("Only the file's owner changes connections.");
     const id = await connect(worker, c.url, c.name);
     if (!id) return;
     const r = await commands.change({ slug: c.slug, connection: id }).catch((e) => forget(id).then(() => Promise.reject(e)));
@@ -133,7 +135,7 @@ function ConnectionRow({ c, worker, run, commands }: { c: ShownConnection; worke
       </div>
       {open && (
         <div className="mt-2 ml-1 text-meta text-muted-foreground">
-          <p className="font-mono [overflow-wrap:anywhere]">{c.url}</p>
+          <p className="font-mono [overflow-wrap:anywhere]">{c.url ?? c.host}</p>
           {c.tools.length > 0 && <Tools c={c} run={run} commands={commands} />}
         </div>
       )}

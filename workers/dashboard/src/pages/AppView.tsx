@@ -45,7 +45,6 @@ import { allowedKeys, parseDid } from "../lib/swbn/identity";
 import { takeStoreBoot } from "../lib/store-boot";
 import { opened, ready, useOpenings } from "../lib/opening";
 import { getLiveFile, liveFileTitle, listLiveFiles, onLiveFilesChanged, removeAppConfirm, removeAppWithFiles, updateLiveFile, type LiveFile } from "../lib/live-files";
-import { loadRoles } from "../lib/roles-account";
 import { isStartId } from "../lib/tab-ids";
 import { forgetAiNotNow, frameAllowFor, grantsOf, onPermissionsChanged, requestPermission, withFileNetwork, type Grants } from "../lib/permissions";
 import { fileOnLocalNetwork } from "../lib/live-workers/saved-hosts";
@@ -670,19 +669,11 @@ function AppPane({ id, active, side, behind }: PaneProps) {
 /**
  * An installed app that can no longer open (error-filing.ts noLongerOpens): this copy can't be verified anymore. The
  * person can remove it, or fork it (the build that is here becomes their own app, without the publisher's sign-ins:
- * ForkButton); the check's words (a re-sign hint) show only to a developer:
- * developer mode, or an app from `appos dev`.
+ * ForkButton); the check's words (a re-sign hint) show only for an app from `appos dev`.
  */
 function NoLongerOpens({ app, detail }: { app: InstalledApp; detail: string }) {
-  const [dev, setDev] = useState(app.id.startsWith("dev-"));
+  const dev = app.id.startsWith("dev-");
   const [failed, setFailed] = useState<string>();
-  useEffect(() => {
-    let live = true;
-    loadRoles().then((r) => live && r?.devMode && setDev(true), () => {});
-    return () => {
-      live = false;
-    };
-  }, []);
   const [asking, setAsking] = useState<{ title: string; text: string; action: string; local: string[] }>();
   // Removing erases the app's origin in a hidden sandbox frame first, which can take many seconds (its companion
   // origin alone may take 10): the button says so meanwhile, or a closed dialog over an unchanged page reads as a

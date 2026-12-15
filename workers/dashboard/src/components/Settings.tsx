@@ -32,7 +32,7 @@ import {
 } from "../lib/connections-account";
 import { stopVoice } from "../lib/capabilities/voice";
 import { ROLES, mayHoldRole, type RoleName, type RolesState } from "../lib/roles";
-import { loadRoles, onRolesChanged, setRoleHolder, setRolesDevMode } from "../lib/roles-account";
+import { loadRoles, onRolesChanged, setRoleHolder } from "../lib/roles-account";
 import type { SettingsPane } from "../lib/sandbox";
 import { DEVICE_PUSH_TEXT, PUSH_READY, turnOffPush, turnOnPush, useDevicePush } from "../lib/push";
 
@@ -203,8 +203,7 @@ const AI_GATEWAY_INSTALL = "/home?install=/apps/aigateway/aigateway.swbn";
 
 /**
  * Roles (src/lib/roles.ts): for each OS role, the app that holds it for this person, changed here and nowhere else.
- * The list offers installed apps that declare the role, and of those only the ones appOS lists for it unless developer
- * mode is on. Signed in only: the account keeps the choice, and the cloud sends each call to the holder.
+ * The list offers installed apps that declare the role, and of those only the ones appOS lists for it. Signed in only: the account keeps the choice, and the cloud sends each call to the holder.
  */
 function RolesSection() {
   const account = useAccount();
@@ -237,8 +236,7 @@ function RolesSection() {
         (Object.keys(ROLES) as RoleName[]).map((role) => {
           const holder = state.holders[role];
           const declaring = apps.filter((a) => a.roles?.includes(role) && a.bundleId.startsWith("did:"));
-          const offered = declaring.filter((a) => mayHoldRole(role, a.bundleId, state.devMode));
-          const needDev = declaring.length - offered.length;
+          const offered = declaring.filter((a) => mayHoldRole(role, a.bundleId));
           const shown = holder && !offered.some((a) => a.bundleId === holder) ? (apps.find((a) => a.bundleId === holder)?.name ?? "An app not installed here") : undefined;
           return (
             <Fragment key={role}>
@@ -257,8 +255,7 @@ function RolesSection() {
               <p className="settings-hint">
                 {ROLES[role].hint}
                 {role === "ai-gateway" && holder ? " It keeps its own keys: your AI key and each app's daily limit here serve only while you're signed out. Each app still needs your OK to use AI." : ""}
-                {needDev > 0 ? ` ${needDev === 1 ? "One more app" : `${needDev} more apps`} can do this with developer mode on.` : ""}
-                {role === "ai-gateway" && declaring.length === 0 && (
+                {role === "ai-gateway" && offered.length === 0 && (
                   <>
                     {" "}
                     <a href={AI_GATEWAY_INSTALL}>Get AI Gateway</a> to use your OpenAI, Anthropic or Google keys.
@@ -268,15 +265,6 @@ function RolesSection() {
             </Fragment>
           );
         })
-      )}
-      {signedIn && state && (
-        <label className="settings-row">
-          <span>Developer mode</span>
-          <input type="checkbox" checked={state.devMode} disabled={!armed} onChange={(e) => done(setRolesDevMode(e.target.checked))} aria-label="Developer mode" />
-        </label>
-      )}
-      {signedIn && state && (
-        <p className="settings-hint">Lets any app that says it can do a job hold it, not only the ones appOS picked. Turning it off gives those jobs back to appOS.</p>
       )}
       {error && (
         <p className="settings-hint" role="alert">

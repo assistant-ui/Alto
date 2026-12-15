@@ -256,9 +256,10 @@ async function aiRoute(request: Request, path: string, user: string, env: Env, e
 }
 
 /**
- * The person's OS roles (workers/cloud/roles.ts), for Settings alone: GET /roles (each role's holder, developer mode),
- * PUT /roles { role, app } (app null: appOS's own), PUT /roles/dev-mode { on }. No app reaches these: an app's origin
- * has no path to ShellEntry, so a role changes only in Settings.
+ * The person's OS roles (workers/cloud/roles.ts), for Settings alone: GET /roles (each role's holder), PUT /roles
+ * { role, app } (app null: appOS's own). No app reaches these: an app's origin has no path to ShellEntry, so a role
+ * changes only in Settings. PUT /roles/dev-mode, from a shell built before developer mode was removed, changes nothing
+ * and answers the roles; remove it once those shells are gone.
  */
 async function rolesRoute(request: Request, path: string, user: string, exports: any): Promise<Response> {
   const workspace = exports.Workspace.getByName(user);
@@ -270,10 +271,7 @@ async function rolesRoute(request: Request, path: string, user: string, exports:
   } catch {
     return fail("bad-request", "Send a JSON object.", 400);
   }
-  if (path === "/roles/dev-mode") {
-    if (typeof body.on !== "boolean") return fail("bad-request", "Send { on: true | false }.", 400);
-    return json(await workspace.setRolesDevMode(body.on));
-  }
+  if (path === "/roles/dev-mode") return json(await workspace.roles());
   const r = await pickHolder(exports, user, body.role, body.app ?? null);
   if (r instanceof Response) return r;
   log("role-set", { role: body.role, app: body.app ?? null });
