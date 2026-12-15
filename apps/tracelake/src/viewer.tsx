@@ -73,15 +73,14 @@ async function load(worker: LiveWorker, session: Session, signal: AbortSignal, s
 export function SessionPage({ worker, session }: { worker: LiveWorker; session: Session }) {
   const [shown, setShown] = useState<{ document: AtifTrajectoriesDocument; pending: number }>();
   const [problem, setProblem] = useState<string>();
-  // Again when an import changes the session (its row: a file rewritten at the same size still changes its stored
-  // bytes, tokens, title or times): the load before it is aborted, so the transcript and the list's row describe the
-  // same import.
+  // Again when an import changes the session (its row's updated: a file rewritten at the same size, tokens and times
+  // too): the load before it is aborted, so the transcript and the list's row describe the same import.
   useEffect(() => {
     const gone = new AbortController();
     setProblem(undefined);
     load(worker, session, gone.signal, (document, pending) => setShown({ document, pending })).catch((e) => !gone.signal.aborted && setProblem(errorText(e)));
     return () => gone.abort();
-  }, [worker, session.machine, session.agent, session.session, session.bytes, session.stored, session.input, session.output, session.title, session.first, session.last]);
+  }, [worker, session.machine, session.agent, session.session, session.bytes, session.stored, session.input, session.output, session.title, session.first, session.last, session.updated]);
 
   return (
     <div className="mx-auto flex max-w-4xl min-w-0 flex-col">

@@ -172,9 +172,11 @@ export class Tree {
     if (folder !== ROOT && !this.#folder(folder)) throw new DriveError("That folder is gone.", "no-folder", 404);
   }
 
-  #needFile(app: string, id: string): DriveFile {
+  /** The file, in the person's files; with `from`, only while it is still called that (what they were shown). */
+  #needFile(app: string, id: string, from?: string): DriveFile {
     const f = this.get(app, id);
     if (!f || f.trashed !== undefined) throw new DriveError("That file isn't in your files here.", "no-file", 404);
+    if (from !== undefined && f.name !== from) throw new DriveError(`That file is called ${f.name} now. Nothing was done.`, "changed", 409);
     return f;
   }
 
@@ -192,8 +194,8 @@ export class Tree {
    * Renames a file. A person's name (`auto` false) is refused on a taken name and sticks; an app's
    * (appos.setTitle, `auto`) takes the next free one, and only while nobody renamed the file.
    */
-  rename(app: string, id: string, raw: unknown, { auto = false }: { auto?: boolean } = {}): DriveFile {
-    const f = this.#needFile(app, id);
+  rename(app: string, id: string, raw: unknown, { auto = false, from }: { auto?: boolean; from?: string } = {}): DriveFile {
+    const f = this.#needFile(app, id, from);
     if (auto && f.named) return f;
     const wanted = cleanName(raw);
     if (wanted === f.name) {
@@ -208,8 +210,8 @@ export class Tree {
   }
 
   /** Moves a file into a folder (ROOT: the top). Refused when its name is taken there. */
-  move(app: string, id: string, folder: string): DriveFile {
-    const f = this.#needFile(app, id);
+  move(app: string, id: string, folder: string, from?: string): DriveFile {
+    const f = this.#needFile(app, id, from);
     this.#needFolder(folder);
     if (f.folder === folder) return f;
     if (this.#taken(folder).has(key(f.name))) throw new DriveError(`There's already "${f.name}" there.`, "name-taken", 409);

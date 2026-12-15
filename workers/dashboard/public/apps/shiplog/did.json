@@ -1,0 +1,25 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/did/v1",
+    "https://w3id.org/security/multikey/v1"
+  ],
+  "id": "did:web:appos.assistant-ui.workers.dev:apps:shiplog",
+  "verificationMethod": [
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:shiplog#appos",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:apps:shiplog",
+      "publicKeyMultibase": "z6MkmFhdMKTD2y3mvvhca8JG2dZbYVYrqw1LBicCbpy1Wvdi"
+    }
+  ],
+  "assertionMethod": [
+    "did:web:appos.assistant-ui.workers.dev:apps:shiplog#appos"
+  ],
+  "service": [
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:shiplog#updates",
+      "type": "AppOSUpdates",
+      "serviceEndpoint": "https://appos.assistant-ui.workers.dev/apps/shiplog/updates.json"
+    }
+  ]
+}

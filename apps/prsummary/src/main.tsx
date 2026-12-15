@@ -1,13 +1,13 @@
 // PR Summaries' page: a PR link in, pr-summary's one-page summary out, drawn with its review blocks. GitHub comes
-// through appOS's GitHub service (src/github.ts), or a pasted token while appOS has none connected; summaries stay
-// in this app's storage on this device; Claude runs through appOS (src/agent.ts).
+// through appOS's GitHub service (src/github.ts), or a pasted token while appOS has none connected; summaries and the
+// token are kept in the person's file on their host (src/store.ts); Claude runs through appOS (src/agent.ts).
 import "./styles.css";
 import { appos } from "@assistant-ui/appos";
 import { ArrowUpRight, GitPullRequest, KeyRound, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { APPOS_TOKEN, isUnavailable, routeGithubThroughAppos } from "./github";
-import { loadSummaries, loadToken, sameRef, saveToken, updateSummaries, watchSummaries, type Saved } from "./store";
+import { openStore, sameRef, type Saved, type Store } from "./store";
 import { fetchPr, parsePrRef, type PrRef } from "../vendor/src/github";
 import { Markdown } from "../vendor/web/src/markdown";
 
@@ -41,7 +41,7 @@ const QUIET = "h-9 shrink-0 rounded-md border border-border px-3 text-[13.5px] f
 const INPUT =
   "h-9 min-w-0 flex-1 rounded-md border border-border bg-background px-3 font-mono text-[13px] outline-none placeholder:font-sans placeholder:text-muted-foreground/70 focus:border-foreground/30 focus:ring-2 focus:ring-ring/30";
 
-function TokenForm({ onSaved, onCancel, why }: { onSaved: (token: string) => void; onCancel?: () => void; why?: string }) {
+function TokenForm({ store, onSaved, onCancel, why }: { store: Store; onSaved: (token: string) => void; onCancel?: () => void; why?: string }) {
   const [value, setValue] = useState("");
   const [problem, setProblem] = useState<string>();
   const [checking, setChecking] = useState(false);
@@ -53,7 +53,7 @@ function TokenForm({ onSaved, onCancel, why }: { onSaved: (token: string) => voi
     try {
       const res = await fetch("https://api.github.com/user", { headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json" } });
       if (!res.ok) throw new Error(res.status === 401 ? "GitHub doesn't accept this token." : `GitHub answered ${res.status}.`);
-      saveToken(token);
+      await store.setToken(token);
       onSaved(token);
     } catch (err) {
       setProblem(message(err));
@@ -72,8 +72,8 @@ function TokenForm({ onSaved, onCancel, why }: { onSaved: (token: string) => voi
         <a href={TOKEN_URL} className="text-brand underline underline-offset-2">
           fine-grained token
         </a>{" "}
-        with read access to Contents and Pull requests on your repos, or paste the output of <code className="font-mono">gh auth token</code>. It stays in this app on
-        this device.
+        with read access to Contents and Pull requests on your repos, or paste the output of <code className="font-mono">gh auth token</code>. It is kept sealed in
+        your PR Summaries file, and signed out only until you close the app.
       </p>
       <div className="mt-4 flex gap-2">
         <input type="password" autoComplete="off" aria-label="Token" placeholder="github_pat_…" value={value} onChange={(e) => setValue(e.target.value)} className={INPUT} />
@@ -120,12 +120,12 @@ function SummaryView({ s, onAgain, busy }: { s: Saved; onAgain: () => void; busy
   );
 }
 
-function App() {
+function App({ store }: { store: Store }) {
   // A pasted token, the fallback; used only while appOS has no GitHub for this app (`needToken` says why).
-  const [token, setToken] = useState(loadToken);
+  const [token, setToken] = useState("");
   const [needToken, setNeedToken] = useState<string>();
   const [editingToken, setEditingToken] = useState(false);
-  const [saved, setSaved] = useState(loadSummaries);
+  const [saved, setSaved] = useState<Saved[]>([]);
   const [input, setInput] = useState("");
   const [shown, setShown] = useState<string>();
   const [log, setLog] = useState<string[]>([]);
@@ -133,7 +133,11 @@ function App() {
   const [problem, setProblem] = useState<string>();
   const abort = useRef<AbortController>(undefined);
 
-  useEffect(() => watchSummaries(setSaved), []);
+  useEffect(() => {
+    void store.summaries().then(setSaved, (e: unknown) => setProblem(`Couldn't read your summaries: ${message(e)}`));
+    void store.token().then(setToken, () => {});
+    return store.watch(setSaved);
+  }, [store]);
   useEffect(() => {
     void appos.setTitle(saved.find((s) => s.key === shown)?.ref ?? "PR Summaries").catch(() => {});
   }, [shown, saved]);
@@ -186,9 +190,8 @@ function App() {
       // When the read this summary rests on began: a read started over (the PR changed under it) is newer than the first.
       const entry: Saved = { key: `${name}@${pr.meta.headSha}`, ref: name, ...pr.meta, markdown, at: Date.now(), read: pr.read };
       // A summary of this PR from a read that started later (another window's) is newer than this one: it stays. The
-      // one there before this run began never is, whatever the clock said then.
-      const newer = (p: Saved) => sameRef(p.ref, name) && (p.read ?? p.at) > pr.read && !(existing && p.key === existing.key && p.at === existing.at);
-      const list = updateSummaries((list) => (list.some(newer) ? list : [entry, ...list.filter((p) => !sameRef(p.ref, name))]));
+      // one there before this run began never is, whatever the clock said then (store.put).
+      const list = await store.put(entry, existing);
       setSaved(list);
       setShown(list.find((p) => sameRef(p.ref, name))?.key);
     } catch (e) {
@@ -219,6 +222,7 @@ function App() {
   if ((needToken && !token) || editingToken)
     body = (
       <TokenForm
+        store={store}
         why={needToken}
         onSaved={(t) => {
           setToken(t);
@@ -254,7 +258,7 @@ function App() {
         {current && <SummaryView s={current} busy={!!busy} onAgain={() => void run(parsePrRef(current.ref), true)} />}
         {!busy && !current && saved.length > 0 && (
           <section className="mx-auto mt-8 max-w-3xl" aria-label="Summaries">
-            <h2 className="mb-2 text-[12.5px] font-medium text-muted-foreground">Summaries on this device</h2>
+            <h2 className="mb-2 text-[12.5px] font-medium text-muted-foreground">Summaries</h2>
             <ul className="divide-y divide-border rounded-lg border border-border bg-card">
               {saved.map((s) => (
                 <li key={s.key} className="flex items-center gap-3 px-4 py-2.5">
@@ -262,7 +266,7 @@ function App() {
                     <span className="block truncate text-[13.5px] font-medium">{s.markdown.match(/^# (.+)$/m)?.[1] ?? s.title}</span>
                     <span className="block truncate font-mono text-[12px] text-muted-foreground">{s.ref}</span>
                   </button>
-                  <button type="button" aria-label={`Remove ${s.ref}`} onClick={() => setSaved(updateSummaries((list) => list.filter((p) => p.key !== s.key)))} className="text-muted-foreground hover:text-foreground">
+                  <button type="button" aria-label={`Remove ${s.ref}`} onClick={() => void store.remove(s.key).then(setSaved, (e: unknown) => setProblem(message(e)))} className="text-muted-foreground hover:text-foreground">
                     <Trash2 className="size-3.5" />
                   </button>
                 </li>
@@ -299,4 +303,8 @@ function App() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+const root = createRoot(document.getElementById("root")!);
+openStore().then(
+  (store) => root.render(<App store={store} />),
+  (e: unknown) => root.render(<p className="mx-auto mt-16 max-w-md px-4 text-center text-[13.5px] text-muted-foreground">Your summaries can't be opened right now: {message(e)}</p>),
+);

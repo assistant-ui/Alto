@@ -24,7 +24,14 @@ async function shell(): Promise<"site" | LiveFile | undefined> {
   return appos.liveFile().catch(() => undefined);
 }
 
-const db = await openStore();
+const opening = openStore();
+// A file deleted in appOS takes its workspace with it. Deleting the app's last file erases the whole origin anyway.
+// Set before any other appOS call, so the shell keeps the ids until these deletes are done (onLiveFileRemoved).
+appos.onLiveFileRemoved(async (ids) => {
+  const store = await opening;
+  for (const id of ids) await remove(store, `/${id}`).catch(() => {});
+});
+const db = await opening;
 const devHost = await devHostOf();
 const file = devHost ? undefined : await shell();
 
@@ -53,10 +60,6 @@ if (devHost) {
     post: (message) => parent && window.parent.postMessage(message, parent),
   });
 } else {
-  // A file deleted in appOS takes its workspace with it. Deleting the app's last file erases the whole origin anyway.
-  appos.onLiveFileRemoved(async (ids) => {
-    for (const id of ids) await remove(db, `/${id}`).catch(() => {});
-  });
   // Under the id, so the Explorer and the title show a name rather than the id.
   const url = new URL(location.href);
   const asked = url.searchParams.get("folder");

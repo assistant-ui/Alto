@@ -1,60 +1,86 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AppIcon } from "./AppIcon";
 import {
   CAPABILITIES,
   GITHUB_WRITE_DETAIL,
   atprotoDetail,
   answerPrompt,
-  currentPrompt,
-  currentSetupNotice,
   dismissSetupNotice,
-  onPrompts,
   PROVIDERS,
   type Prompt,
   type SetupNotice,
 } from "../lib/permissions";
 import { OPEN_SETTINGS } from "../lib/sandbox";
-import { answerOwnerPrompt, currentOwnerPrompt, onOwnerPrompts, type OwnerPrompt } from "../lib/owner-prompts";
-import { answerInstallPrompt, currentInstallPrompt, onInstallPrompts, type InstallPrompt } from "../lib/app-install";
-import { answerUrlInstallPrompt, currentUrlInstallPrompt, onUrlInstallPrompts, type UrlInstallPrompt } from "../lib/install-question";
-import { addWithKey, addWithSignIn, answerConnectionPrompt, currentConnectionPrompt, onConnectionPrompts, type ConnectionPrompt } from "../lib/connections-account";
+import { answerOwnerPrompt, type OwnerPrompt } from "../lib/owner-prompts";
+import { answerInstallPrompt, type InstallPrompt } from "../lib/app-install";
+import { answerUrlInstallPrompt, type UrlInstallPrompt } from "../lib/install-question";
+import { answerNetworkPrompt, promptLayerMounted, type NetworkUpdatePrompt } from "../lib/network-question";
+import { onAnyPrompt, shownPrompt, shownValue, type PromptKind } from "../lib/prompt-kinds";
+import { addWithKey, addWithSignIn, answerConnectionPrompt, type ConnectionPrompt } from "../lib/connections-account";
 import { gb } from "../../../cloud/blobs";
 import { DEFAULT_LIMIT, type SpendLimit } from "../lib/ai-spend";
 import { LimitNoticeBar, LimitPicker } from "./SpendLimit";
 import { useArmed } from "./useArmed";
+import { answerLeavePrompt, type LeavePrompt } from "../lib/dbcr";
+import { answerConnectPrompt, type ConnectPrompt } from "../lib/dbat";
 
 /**
- * The shell's own permission prompt: "Riff wants to use your microphone". One
- * at a time. Then, if an app's AI call found no provider, "Set up AI". Then a
- * file's owner's own questions about it (src/lib/owner-prompts.ts). Then an app
- * handing appOS an app to install (src/lib/app-install.ts). Then an app asking
- * for a connection to a server (src/lib/connections-account.ts).
+ * appOS's own questions, one at a time, in src/lib/prompt-kinds.ts's order: "Riff wants to use your microphone",
+ * "Set up AI", a file owner's questions, an app to install, a connection, a sign-in that leaves the tab, an update
+ * that wants to reach new hosts. Then the AI spend limit's notice bar.
  */
 export function PermissionPrompts() {
-  const [prompt, setPrompt] = useState<Prompt | undefined>(currentPrompt);
-  const [setup, setSetup] = useState<SetupNotice | undefined>(currentSetupNotice);
-  const [owner, setOwner] = useState<OwnerPrompt | undefined>(currentOwnerPrompt);
-  useEffect(
-    () =>
-      onPrompts(() => {
-        setPrompt(currentPrompt());
-        setSetup(currentSetupNotice());
-      }),
-    [],
-  );
-  useEffect(() => onOwnerPrompts(() => setOwner(currentOwnerPrompt())), []);
-  const [install, setInstall] = useState<InstallPrompt | undefined>(currentInstallPrompt);
-  useEffect(() => onInstallPrompts(() => setInstall(currentInstallPrompt())), []);
-  const [fromUrl, setFromUrl] = useState<UrlInstallPrompt | undefined>(currentUrlInstallPrompt);
-  useEffect(() => onUrlInstallPrompts(() => setFromUrl(currentUrlInstallPrompt())), []);
-  const [connection, setConnection] = useState<ConnectionPrompt | undefined>(currentConnectionPrompt);
-  useEffect(() => onConnectionPrompts(() => setConnection(currentConnectionPrompt())), []);
+  // Re-rendered whenever the question on screen changes, of whatever kind (src/lib/prompt-kinds.ts keeps the order).
+  useSyncExternalStore(onAnyPrompt, shownValue, shownValue);
+  // The questions that wait for this layer know it is here (network-question.ts).
+  useEffect(() => promptLayerMounted(), []);
+  const shown = shownPrompt();
   return (
     <>
-      {prompt ? <PromptDialog key={prompt.id} prompt={prompt} /> : setup ? <SetupDialog notice={setup} /> : owner ? <OwnerDialog key={owner.id} prompt={owner} /> : install ? <InstallDialog key={install.id} prompt={install} /> : fromUrl ? <UrlInstallDialog key={fromUrl.id} prompt={fromUrl} /> : connection ? <ConnectionDialog key={connection.id} prompt={connection} /> : null}
+      {shown && <ShownDialog {...shown} />}
       <LimitNoticeBar />
     </>
   );
+}
+
+/** The dialog for the question on screen, by its kind. */
+function ShownDialog({ kind, value }: { kind: PromptKind; value: object }) {
+  switch (kind) {
+    case "permission": {
+      const p = value as Prompt;
+      return <PromptDialog key={p.id} prompt={p} />;
+    }
+    case "setup":
+      return <SetupDialog notice={value as SetupNotice} />;
+    case "owner": {
+      const p = value as OwnerPrompt;
+      return <OwnerDialog key={p.id} prompt={p} />;
+    }
+    case "install": {
+      const p = value as InstallPrompt;
+      return <InstallDialog key={p.id} prompt={p} />;
+    }
+    case "url-install": {
+      const p = value as UrlInstallPrompt;
+      return <UrlInstallDialog key={p.id} prompt={p} />;
+    }
+    case "connection": {
+      const p = value as ConnectionPrompt;
+      return <ConnectionDialog key={p.id} prompt={p} />;
+    }
+    case "leave": {
+      const p = value as LeavePrompt;
+      return <LeaveDialog key={p.id} prompt={p} />;
+    }
+    case "connect-host": {
+      const p = value as ConnectPrompt;
+      return <ConnectHostDialog key={p.id} prompt={p} />;
+    }
+    case "network": {
+      const p = value as NetworkUpdatePrompt;
+      return <NetworkUpdateDialog key={p.id} prompt={p} />;
+    }
+  }
 }
 
 /**
@@ -252,6 +278,8 @@ function PromptDialog({ prompt }: { prompt: Prompt }) {
  * - "Allow connections from the open web to <file>?": anyone may then send requests to the file, at its address, its
  *   webhook URL or a URL it signed; the app decides who gets in.
  * - "Let <app> keep up to <amount> of files in <file>?": more room for its blobs, within what its host gives.
+ * - "Fork <file> into your fork of <app>?": a copy of the file's data becomes a file of that app, a fork of the
+ *   file's app that the person made on this device (file-fork.ts; never an app that only says it is a fork).
  */
 function OwnerDialog({ prompt }: { prompt: OwnerPrompt }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -276,10 +304,19 @@ function OwnerDialog({ prompt }: { prompt: OwnerPrompt }) {
       <div className="app-info-head">
         <AppIcon name={prompt.appName} icon={prompt.icon} appKey={prompt.appKey} />
         <h2 id="owner-prompt-title">
-          {room ? `Let ${prompt.appName} keep up to ${gb(room.bytes)} of files in ${prompt.fileName}?` : `Allow connections from the open web to ${prompt.fileName}?`}
+          {prompt.fork
+            ? `Fork ${prompt.fileName} into your fork of ${prompt.appName}?`
+            : room
+              ? `Let ${prompt.appName} keep up to ${gb(room.bytes)} of files in ${prompt.fileName}?`
+              : `Allow connections from the open web to ${prompt.fileName}?`}
         </h2>
       </div>
-      {room ? (
+      {prompt.fork ? (
+        <>
+          <p className="notice">You made this fork on this device. It will read everything in {prompt.fileName}.</p>
+          <p className="notice">It gets a copy. {prompt.fileName} stays as it is, and its sign-ins and the people it is shared with aren't copied.</p>
+        </>
+      ) : room ? (
         <>
           <p className="notice">It has room for {gb(room.has)} now.</p>
           <p className="notice">You can take it back in App info. Nothing is deleted then: {prompt.appName} can't add more until it is back under the limit.</p>
@@ -295,10 +332,10 @@ function OwnerDialog({ prompt }: { prompt: OwnerPrompt }) {
       )}
       <div className="app-info-actions permission-actions">
         <button type="button" className="ghost" autoFocus onClick={() => answer(false)}>
-          Don't allow
+          {prompt.fork ? "Cancel" : "Don't allow"}
         </button>
-        <button type="button" disabled={!armed} onClick={() => answer(true)}>
-          Allow
+        <button type="button" disabled={!armed} data-owner-allow onClick={() => answer(true)}>
+          {prompt.fork ? "Fork" : "Allow"}
         </button>
       </div>
     </dialog>
@@ -417,6 +454,135 @@ function InstallDialog({ prompt }: { prompt: InstallPrompt }) {
             </button>
           </>
         )}
+      </div>
+    </dialog>
+  );
+}
+
+/**
+ * "Mail wants to sign you in": an app sends the tab to its file's host's sign-in start (liveWorker.oauth), with the file
+ * the sign-in is for, on its host. Continue's click takes the tab there; Escape or Cancel: it stays.
+ */
+function LeaveDialog({ prompt }: { prompt: LeavePrompt }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const answered = useRef(false);
+  useEffect(() => {
+    ref.current?.showModal();
+  }, []);
+  const armed = useArmed();
+  const answer = (went: boolean) => {
+    if (answered.current) return;
+    answered.current = true;
+    if (went) prompt.go();
+    answerLeavePrompt(prompt.id, went);
+  };
+  return (
+    <dialog ref={ref} className="app-info permission-prompt" aria-labelledby="leave-title" onClose={() => answer(false)}>
+      <div className="app-info-head">
+        <AppIcon name={prompt.appName} icon={prompt.icon} appKey={prompt.appKey} />
+        <h2 id="leave-title">
+          {prompt.appName} wants to sign you in
+        </h2>
+      </div>
+      {prompt.file && (
+        <p className="notice" id="leave-file">
+          It is for {prompt.file.name} on {prompt.file.host}.
+        </p>
+      )}
+      <p className="notice">This tab goes to the sign-in page {prompt.appName} uses, and comes back to appOS after.</p>
+      <div className="app-info-actions permission-actions">
+        <button type="button" className="ghost" autoFocus onClick={() => answer(false)}>
+          Cancel
+        </button>
+        <button type="button" disabled={!armed} onClick={() => answer(true)}>
+          Continue
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
+/**
+ * "Connect home.example.com": an app opened a file on that host, and the host wants the person to sign in there, or to
+ * let this appOS use their account there, before the app's own calls get a token. Continue takes the tab to the host's
+ * sign-in and back here; the app tries again then. Escape or Cancel: the app's call fails as it was.
+ */
+function ConnectHostDialog({ prompt }: { prompt: ConnectPrompt }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const answered = useRef(false);
+  useEffect(() => {
+    ref.current?.showModal();
+  }, []);
+  const armed = useArmed();
+  const answer = (went: boolean) => {
+    if (answered.current) return;
+    answered.current = true;
+    if (went) prompt.go();
+    answerConnectPrompt(prompt.id, went);
+  };
+  return (
+    <dialog ref={ref} className="app-info permission-prompt" aria-labelledby="connect-host-title" onClose={() => answer(false)}>
+      <div className="app-info-head">
+        <h2 id="connect-host-title">Connect {prompt.host}</h2>
+      </div>
+      <p className="notice">
+        {prompt.reason === "unreachable"
+          ? prompt.blocked
+            ? `An app here opened a file on ${prompt.host}, which is on your local network. Your browser blocks this appOS from your local network: allow Local network access for this site in the browser's site settings, then Continue.`
+            : `An app here opened a file on ${prompt.host}, which this appOS can't reach yet. If your browser asks, allow it to reach devices on your local network.`
+          : prompt.reason === "login_required"
+            ? `An app here opened a file on ${prompt.host}. Sign in there so it can reach the file.`
+            : `An app here opened a file on ${prompt.host}. Let this appOS use your account there so it can reach the file.`}
+      </p>
+      {prompt.reason !== "unreachable" && <p className="notice">You go to {prompt.host} to sign in, then come back here.</p>}
+      <div className="app-info-actions permission-actions">
+        <button type="button" className="ghost" autoFocus onClick={() => answer(false)}>
+          Cancel
+        </button>
+        <button type="button" disabled={!armed} onClick={() => answer(true)}>
+          Continue
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
+/**
+ * "Mail's update wants to reach: api.example.com": a newer build of the app whose backend may reach hosts the
+ * installed one may not (appos.network). Allow installs it; Not now (or Escape) keeps the installed build, and appOS
+ * asks again the next time the app opens.
+ */
+function NetworkUpdateDialog({ prompt }: { prompt: NetworkUpdatePrompt }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const answered = useRef(false);
+  useEffect(() => {
+    ref.current?.showModal();
+  }, []);
+  const armed = useArmed();
+  const answer = (allow: boolean) => {
+    if (answered.current) return;
+    answered.current = true;
+    answerNetworkPrompt(prompt.id, allow);
+  };
+  return (
+    <dialog ref={ref} className="app-info permission-prompt" aria-labelledby="network-update-title" onClose={() => answer(false)}>
+      <div className="app-info-head">
+        <AppIcon name={prompt.appName} icon={prompt.icon} appKey={prompt.appKey} />
+        <h2 id="network-update-title">
+          {prompt.appName}'s update wants to reach: {prompt.hosts}
+        </h2>
+      </div>
+      <p className="notice">
+        With {prompt.to}, {prompt.appName}'s backend could send your data there; {prompt.from} can't. Not now keeps {prompt.from}, and appOS asks again the
+        next time you open {prompt.appName}.
+      </p>
+      <div className="app-info-actions permission-actions">
+        <button type="button" className="ghost" autoFocus onClick={() => answer(false)}>
+          Not now
+        </button>
+        <button type="button" disabled={!armed} onClick={() => answer(true)}>
+          Allow
+        </button>
       </div>
     </dialog>
   );

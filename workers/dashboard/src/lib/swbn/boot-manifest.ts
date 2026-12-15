@@ -17,13 +17,29 @@ export interface BootManifestInfo {
 }
 
 /**
+ * `html` without what a browser never reads as the page's own elements: comments, <script> and <style> text (a
+ * markup example in a text/plain script), and <template> contents, templates nested in templates included. What the
+ * page's <link rel="manifest"> and <title> are looked up in.
+ */
+export function liveHtml(html: string): string {
+  let live = "";
+  let depth = 0;
+  let at = 0;
+  for (const m of html.matchAll(/<!--[\s\S]*?(?:-->|$)|<(script|style)(?=[\s/>])[\s\S]*?(?:<\/\1\s*>|$)|<(\/?)template(?=[\s/>])[^>]*>/gi)) {
+    if (!depth) live += html.slice(at, m.index);
+    at = m.index + m[0].length;
+    if (m[2] !== undefined) depth = m[2] ? Math.max(0, depth - 1) : depth + 1;
+  }
+  return depth ? live : live + html.slice(at);
+}
+
+/**
  * Where an app's manifest is, as the web finds it: the first `<link rel="manifest" href>` of its primary document.
  * undefined when the page links none.
  */
 export function manifestPath(html: string, primary: string): string | undefined {
-  // A link in a comment or a <template> is no link; an attribute is its own name, not the end of data-href.
-  const live = html.replace(/<!--[\s\S]*?(?:-->|$)|<template\b[\s\S]*?(?:<\/template\s*>|$)/gi, "");
-  for (const tag of live.match(/<link\b[^>]*>/gi) ?? []) {
+  // An attribute is its own name, not the end of data-href.
+  for (const tag of liveHtml(html).match(/<link\b[^>]*>/gi) ?? []) {
     const rel = /\srel\s*=\s*["']?([^"'>]+)/i.exec(tag)?.[1] ?? "";
     const href = /\shref\s*=\s*["']?([^"'\s>]+)/i.exec(tag)?.[1];
     if (href && rel.toLowerCase().split(/\s+/).includes("manifest")) return pathOfUrl(href.replace(/&amp;/g, "&"), primary);

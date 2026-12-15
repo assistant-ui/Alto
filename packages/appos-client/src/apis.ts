@@ -19,6 +19,7 @@ const USES: [Api, RegExp, string][] = [
     "appos.files",
   ],
   ["install", /\bappos\s*\.\s*install\s*\(/, "appos.install"],
+  ["sign-in", /\.\s*oauth\s*\(/, "liveWorker.oauth"],
 ];
 
 /**

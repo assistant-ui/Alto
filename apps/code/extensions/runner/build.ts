@@ -229,10 +229,14 @@ export async function runBuild(workspace: Workspace, log: (text: string) => void
   // What a step names to build from is a source, though an earlier build (another script) wrote it, unless a step
   // before it in this script makes it.
   const inputs = new Set(steps.flatMap((step, i) => ((step.options.entryPoints ?? []) as string[]).map(relative).filter((path) => !madeBefore(path, i))));
-  // An --outdir's folder is all output; an --outfile is that file (and its map), not the folder it's in, which may hold the sources too.
+  // An --outdir's output is what the last build wrote into its folder, less what a step now builds from: the folder may
+  // hold the sources too (--outdir=src). An --outfile is that file (and its map), not the folder it's in.
   const isWritten = (path: string) =>
     path === stamp ||
-    steps.some((step, i) => (step.options.outfile === undefined ? path.startsWith(places[i]) : [step.output.replace(/^\.\//, ""), `${step.output.replace(/^\.\//, "")}.map`].includes(path)));
+    steps.some((step, i) =>
+      step.options.outfile === undefined
+        ? path.startsWith(places[i]) && outputs.includes(path) && !inputs.has(path)
+        : [step.output.replace(/^\.\//, ""), `${step.output.replace(/^\.\//, "")}.map`].includes(path));
   const isOutput = (path: string) => isWritten(path) || (outputs.includes(path) && !inputs.has(path));
   // A dependency's own files would mean reading all of node_modules on every build; its manifest changes with its
   // version, and node_modules' top files (npm's .package-lock.json, pnpm's .modules.yaml) with any install.

@@ -1,4 +1,4 @@
-import { toBase64Url } from "../dashboard/src/lib/swbn/keys";
+import { toBase64Url } from "../dashboard/src/lib/swbn/keys.ts";
 
 /** Base64 of `bytes`, in chunks: spreading a large array into one call passes the engine's argument limit. */
 export function b64(bytes: Uint8Array): string {

@@ -1,0 +1,12 @@
+{
+  "name": "appos-example-pack-app",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "appos-pack site --out dist/app.wbn"
+  },
+  "devDependencies": {
+    "@assistant-ui/appos": "workspace:*"
+  }
+}
