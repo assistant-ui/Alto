@@ -35,8 +35,8 @@ import { ownSandbox, stageBundle, EmbedError, type StageOptions, type TrustStore
 import { loadApp, loadBundle, type EmbeddedApp, type RemoteSrc, type AppSource } from "./loader.ts";
 import { BASE_FRAME_ALLOW, frameAllow, type FramePermission } from "../../../workers/dashboard/src/lib/swbn/manifest.ts";
 import { type ColorSchemePreference } from "../../../workers/dashboard/src/lib/color-scheme.ts";
-import { aiBudget, browserSpendStore, serveAiPort, type AiService, type SpendStore } from "./ai.ts";
-import { DEFAULT_LIMIT, parseLimit, type SpendLimit } from "../../../workers/dashboard/src/lib/ai-spend.ts";
+import { aiBudget, browserSpendStore, pageSpendLimit, serveAiPort, type AiService, type SpendStore } from "./ai.ts";
+import { type SpendLimit } from "../../../workers/dashboard/src/lib/ai-spend.ts";
 import { errorFiler, type ErrorDest, type ErrorReport } from "../../../workers/dashboard/src/lib/error-reports.ts";
 import { withKeepalive } from "../../../workers/dashboard/src/lib/keepalive.ts";
 import { brokerHello, type DbatBroker } from "./dbat.ts";
@@ -86,7 +86,8 @@ export interface EmbedOptions {
   permissions?: Permissions;
   /**
    * The app's daily AI spend limit in US dollars, per UTC day, as in appOS:
-   * $5 (DEFAULT_LIMIT) when missing, null for none, at most $10,000. Metered in this page per
+   * $5 (DEFAULT_LIMIT) when missing, null for none, 0 for no AI spend at all, at most $10,000.
+   * Anything else (negative, NaN, over $10,000) throws a RangeError from embedApp and update. Metered in this page per
    * visitor (localStorage, per app), from each call's token usage and the
    * model's list price. It stops a runaway app; it doesn't protect your
    * gateway from callers that skip the page.
@@ -174,6 +175,8 @@ export async function stageApp(src: string | URL | ArrayBuffer | Uint8Array, opt
  */
 export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embed {
   let live: LiveOptions = options;
+  // Before anything starts: a spendLimit that isn't one throws here, as it does in update().
+  let spendLimit = pageSpendLimit(options.spendLimit);
   const cleanups: (() => void)[] = [];
   /** Answers given to prompts in this embed; a reload asks again. */
   const answered = new Map<Capability, boolean>();
@@ -265,12 +268,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
   let budget: { id: string; meter: ReturnType<typeof aiBudget> } | undefined;
   const budgetOf = (app: EmbeddedApp) => {
     if (budget?.id !== app.id) {
-      // Not a limit (missing, NaN, over MAX_LIMIT): the default, never none.
-      const limit = () => {
-        const l = parseLimit(live.spendLimit);
-        return l === undefined ? DEFAULT_LIMIT : l;
-      };
-      budget = { id: app.id, meter: aiBudget(app.id, limit, options.spendStore ?? browserSpendStore()) };
+      budget = { id: app.id, meter: aiBudget(app.id, () => spendLimit, options.spendStore ?? browserSpendStore()) };
     }
     return budget.meter;
   };
@@ -379,6 +377,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
 
   return {
     update(next) {
+      spendLimit = pageSpendLimit(next.spendLimit);
       live = next;
       loader.setColorScheme(next.colorScheme ?? "system");
     },

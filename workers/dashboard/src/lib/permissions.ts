@@ -455,8 +455,8 @@ export function askToConnect(app: { bundleId: string; name: string; icon?: strin
 }
 
 /**
- * The setup notice closed: Not now, Escape, Set up AI or Connect (Settings is a page of its own, so the app's retries
- * stay quiet there, and coming back to the app lets the notice show again). It is remembered for its app (aiNotNow).
+ * The setup notice closed: Not now, Escape, Set up AI or Connect (Settings opens over the app, whose retries stay quiet
+ * under it). It is remembered for its app (aiNotNow).
  */
 export function dismissSetupNotice() {
   if (setup?.did) aiNotNow.set(`${setup.did} ${setup.kind ?? "setup"}`, "");

@@ -1,7 +1,7 @@
 // This shell's part in an app's sign-in, which is host-only (liveWorker.oauth: the tab goes to the file's host's
 // /dbcr/<DID>/start, workers/cloud/oauth-signin.ts; sign-in-start.ts is the only address it may go to). An app asks it
-// to start a sign-in, and it adds where the tab comes back, which the host checks against this shell's client metadata
-// (/oauth-client.json, dbcr_redirect_uris). Back at /dbcr/callback (pages/DbcrCallback.tsx), the shell reopens the
+// to start a sign-in, and it adds where the tab comes back, which the host checks against the shells it knows
+// (workers/cloud/oauth-signin.ts, shellReturn). Back at /dbcr/callback (pages/DbcrCallback.tsx), the shell reopens the
 // window the state names and passes on how it went. Nothing here is secret: the host never tells the shell the code.
 
 import { DBCR_CALLBACK } from "../../client-metadata";
@@ -12,12 +12,9 @@ const KEY = "appos:dbcr:";
 /** As long as the host keeps a sign-in in progress. */
 const KEEP_MS = 10 * 60_000;
 
-/** The shell's client metadata: its client_id, and the document the relay reads. */
-export const shellClientId = () => `${location.origin}/oauth-client.json`;
-
 /**
- * Adds the shell's part to a relay's /start URL: `shell`, `redirect_uri` and `state`, a random id for the window to
- * reopen (`href`, this tab's address now), kept in this tab's sessionStorage, which outlives the trip to the relay.
+ * Adds the shell's part to a host's /dbcr/<DID>/start URL: `redirect_uri` and `state`, a random id for the window to
+ * reopen (`href`, this tab's address now), kept in this tab's sessionStorage, which outlives the trip to the provider.
  */
 export function addShellPart(url: URL, href: string) {
   const state = crypto.randomUUID();
@@ -26,7 +23,6 @@ export function addShellPart(url: URL, href: string) {
   } catch {
     // Without sessionStorage the callback opens appOS's home.
   }
-  url.searchParams.set("shell", shellClientId());
   url.searchParams.set("redirect_uri", `${location.origin}${DBCR_CALLBACK}`);
   url.searchParams.set("state", state);
 }

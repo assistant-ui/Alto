@@ -1,5 +1,5 @@
 // The accounts this shell holds on hosts other than the appOS cloud (Manage
-// accounts, src/pages/Accounts.tsx): one per host, each with its URL, host
+// accounts, src/components/Accounts.tsx): one per host, each with its URL, host
 // token, DPoP key and who signed in, and the default host, kept in the shell's
 // IndexedDB on the dashboard origin. App frames run on their own origins and
 // never read them; requests to a host go from this page (host-client.ts).

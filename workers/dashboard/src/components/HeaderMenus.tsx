@@ -7,6 +7,7 @@ import { shownName } from "../lib/shown-name";
 import { openWhenReady } from "../lib/opening";
 import { isIosSafari, isStandalone, promptInstall, usePwa } from "../lib/pwa";
 import { openRemoteApp } from "../lib/remote-apps";
+import { openSettings } from "../lib/sandbox";
 import { PRODUCT_NAME, PRODUCT_VERSION } from "../name";
 import { Avatar } from "./Avatar";
 import { OpenUrlSheet } from "./HomeSheets";
@@ -66,7 +67,7 @@ function NewMenu() {
 
 /**
  * The person's avatar (the first signed-in account's face, or a blank one) and
- * appOS's menu: Manage accounts (the accounts the shell is signed in to), the
+ * appOS's menu: Manage accounts (the accounts the shell is signed in to, in Settings), the
  * notifications apps sent, Install appOS (Chromium's install dialog, or the
  * iOS hint), Settings, and Sign in or Sign out of the appOS Cloud (where it has a sign-in).
  */
@@ -127,7 +128,7 @@ function AccountMenu() {
                   </span>
                 </>
               ),
-              run: () => navigate("/accounts"),
+              run: () => openSettings("accounts"),
             },
             ...(cloud.status === "signed-in"
               ? [
@@ -152,7 +153,7 @@ function AccountMenu() {
                   },
                 ]
               : []),
-            { label: "Settings", run: () => navigate("/settings") },
+            { label: "Settings", run: () => openSettings() },
             ...(cloud.status === "signed-out" ? [{ label: "Sign in", run: () => void signIn() }] : []),
             ...(cloud.status === "signed-in" ? [{ label: "Sign out", run: () => void signOut() }] : []),
             {

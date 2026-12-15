@@ -2,6 +2,8 @@
 // <name>[.<extension>] (the Files app's link), so a copied URL opens it on any device it is shared to (PathOpen); the
 // app's page follows after "/-" (/simon/plans/q3.board/-/runs/3). Any other file shows /apps/<live file id>[/<page>],
 // which only this device knows. A tab's address is learned once its frame opens; a URL of either kind names the tab.
+// The cloud's addresses come percent-encoded already (src/lib/address.ts addressPath), and go in the URL as they are:
+// encoding them again made a name with a space or a "·" an address nothing is at once reloaded.
 
 import { parseLiveWorkerId } from "./live-workers/model";
 
@@ -16,7 +18,7 @@ const decoded = (p: string) => {
   }
 };
 
-/** Live file `id` is the cloud file at `path`, shown as `shown` (with its app's extension); undefined: none. */
+/** Live file `id` is the cloud file at `path`, shown as `shown` (with its app's extension), both percent-encoded as the cloud gives them; undefined: none. */
 export function setFileAddress(id: string, address: { path: string; shown: string } | undefined): void {
   if (address) byId.set(id, address);
   else byId.delete(id);
@@ -24,8 +26,7 @@ export function setFileAddress(id: string, address: { path: string; shown: strin
 
 /** The address live file `id`'s tab shows, percent-encoded, if it is a cloud file whose address is known. */
 export function fileAddress(id: string): string | undefined {
-  const a = byId.get(id);
-  return a && a.shown.split("/").map(encodeURIComponent).join("/");
+  return byId.get(id)?.shown;
 }
 
 /** A pathname as a file's address (what the cloud resolves) and the app's page after "/-" ("/runs/3"; none at the root). */
@@ -46,6 +47,6 @@ export function tabAt(pathname: string): { id: string; page?: string } | undefin
   if (m) return parseLiveWorkerId(m[1]) ? undefined : { id: m[1], page: m[2] };
   const { address, page } = splitAddress(pathname);
   const want = decoded(address);
-  for (const [id, a] of byId) if (a.path === want || a.shown === want) return { id, page };
+  for (const [id, a] of byId) if (decoded(a.path) === want || decoded(a.shown) === want) return { id, page };
   return undefined;
 }

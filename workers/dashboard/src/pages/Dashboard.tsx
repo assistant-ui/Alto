@@ -39,7 +39,7 @@ import {
   type TrashFile,
 } from "../lib/files";
 import { hiddenLiveWorkers, listLiveFiles, onLiveFilesChanged, removeAppConfirm, removeAppWithFiles, type LiveFile } from "../lib/live-files";
-import { eraseAppData } from "../lib/sandbox";
+import { eraseAppData, openSettings } from "../lib/sandbox";
 import { hover, openWhenReady, press, unhover, unpress } from "../lib/opening";
 import { releaseLabel } from "../lib/swbn/release";
 import { BUILTIN_APPS, STORE_ID } from "../lib/tab-ids";
@@ -344,7 +344,7 @@ export function Dashboard() {
             },
           ]
         : []),
-    { key: "settings", name: "Settings", icon: "/icons/settings.svg", appKey: "settings", open: () => navigate("/settings") },
+    { key: "settings", name: "Settings", icon: "/icons/settings.svg", appKey: "settings", open: () => openSettings() },
     { key: "trash", name: "Trash", icon: "/icons/trash.svg", appKey: "trash", open: () => setSheet({ kind: "trash" }) },
   ];
 

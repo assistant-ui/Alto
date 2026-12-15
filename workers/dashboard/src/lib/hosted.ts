@@ -22,6 +22,7 @@ import { compareReleases, releaseLabel } from "./swbn/release";
 import { HttpRangeSource, KeptSource, RangeBundle, rangeHash, readHead, type KeptPart } from "./swbn/range";
 import { supplyReact } from "./react-runtime";
 import { readBundleAt, readIcon, type BundleAt } from "./read-hosted";
+import { didSource } from "./app-source";
 
 /**
  * Whether an app's sandbox can read a bundle at `url` itself: https on a public host (or a dev server's), and not in
@@ -286,7 +287,8 @@ export async function saveHosted(
     bundleId: read.did,
     name: read.name ?? new URL(read.url).pathname.split("/").pop()!.replace(/\.swbn$/i, ""),
     icon: read.icon,
-    source,
+    // its DID, not this URL: the DID gives its builds (src/lib/app-source.ts). bundleUrl is where this build is.
+    source: didSource(source, read.did, read.manifest.update),
     bundleUrl: read.url,
     bundleHash: read.hash,
     // What the sandbox calls this build once it checked it (boot.ts loadRange): so a launch can go straight to it.

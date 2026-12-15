@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `spendLimit: 0` allows the app no AI spend: its calls fail with `over-limit`. It used to get the `5` default. A
+  `spendLimit` that isn't a limit (negative, `NaN`, over `10000`) throws a `RangeError` from `embedApp` and `update`
+  instead of quietly becoming `5`.
 - `unstable_dbatBroker` takes `onAllowNeeded(needed)`: given, the page shows the broker's frame itself while it waits for
   a tap for storage access (its button now says "Allow"); without it the broker shows its bar at the foot of the page.
 - Breaking: `onKeysChanged` is gone from `embedApp` and `loadApp`, with the `keys-changed` error and the takeover that
