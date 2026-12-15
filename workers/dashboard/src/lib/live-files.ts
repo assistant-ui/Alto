@@ -152,6 +152,20 @@ export async function updateLiveFile(id: string, patch: Partial<Pick<LiveFile, "
   notifyLiveFilesChanged();
 }
 
+/**
+ * A file on this device moved to a host (files.ts moveToHost): from now on it is LiveWorker `actor`, under the same
+ * id, so its app finds what its frame kept for it and moves that in. Answers the file as it is now.
+ */
+export async function moveLiveFileTo(id: string, actor: string): Promise<LiveFile | undefined> {
+  const g = await getLiveFile(id);
+  if (!g || g.kind !== "local" || g.live || g.actors) return g;
+  const { link: _link, ...rest } = g;
+  const moved: LiveFile = { ...rest, kind: "cloud", actor };
+  await putLiveFile(moved);
+  notifyLiveFilesChanged();
+  return moved;
+}
+
 /** A new file on this device. New (on Home, or appos.newLiveFile()) makes a LiveWorker instead when the app has them (src/lib/files.ts). */
 export function newLiveFile(app: Pick<InstalledApp, "id" | "bundleId" | "name">) {
   return createLiveFile(app, { from: "new" });
@@ -228,13 +242,15 @@ const localIds = (files: LiveFile[]) => files.filter((f) => f.kind === "local").
 export async function removeAppWithFiles(appId: string, erase: Eraser, confirmed?: string[]): Promise<void> {
   const app = (await listApps()).find((a) => a.id === appId);
   if (confirmed && localIds(await liveFilesOf(appId)).join("\n") !== [...confirmed].sort().join("\n")) {
-    throw new Error(`${app?.name ?? "The app"}'s files on this device changed since you were asked. Nothing was removed; remove it again to see what goes.`);
+    throw Object.assign(new Error(`${app?.name ?? "The app"}'s files on this device changed since you were asked. Nothing was removed; remove it again to see what goes.`), { code: "files-changed" });
   }
   // Its data first, once: if that fails, nothing is gone. Then its files' rows, and the note of removed files that
   // only the app itself would have read.
   if (app) {
     await erase(app).catch((e: unknown) => {
-      throw new Error(`Couldn't delete ${app.name}'s data on this device, so it wasn't removed: ${e instanceof Error ? e.message : String(e)}`);
+      // The erase's code goes with it (sandbox.ts eraseOrigin): a timeout or the sandbox's refusal.
+      const code = (e as { code?: unknown } | null)?.code;
+      throw Object.assign(new Error(`Couldn't delete ${app.name}'s data on this device, so it wasn't removed: ${e instanceof Error ? e.message : String(e)}`, { cause: e }), { code: typeof code === "string" ? code : "erase" });
     });
   }
   const ids = (await liveFilesOf(appId)).map((g) => g.id);
@@ -271,10 +287,13 @@ export async function deleteLiveWorkerLiveFiles(liveWorker: string, erase: Erase
   notifyLiveFilesChanged();
 }
 
+/** At most this many removed files wait for an app (the oldest go first): a launch hands them all over. */
+const REMOVED_MAX = 5000;
+
 async function noteRemoved(appId: string, liveFileId: string) {
   const s = await store("readwrite", META);
   const list = ((await req(s.get(REMOVED_PREFIX + appId))) as string[] | undefined) ?? [];
-  await req(s.put([...new Set([...list, liveFileId])].slice(-200), REMOVED_PREFIX + appId));
+  await req(s.put([...new Set([...list, liveFileId])].slice(-REMOVED_MAX), REMOVED_PREFIX + appId));
 }
 
 /** Live files of this app deleted since it last ran, without clearing them (used by `<head>` `appos:hello` preflight). */
@@ -283,7 +302,18 @@ export async function peekRemoved(appId: string): Promise<string[]> {
   return ((await req(s.get(REMOVED_PREFIX + appId))) as string[] | undefined) ?? [];
 }
 
-/** Live files of this app deleted since it last ran; cleared once the app has them. */
+/** Forgets removed files the app says it deleted the data of (appos:removed-done, from an SDK that says so). */
+export async function ackRemoved(appId: string, ids: readonly string[]): Promise<void> {
+  const done = new Set(ids);
+  const s = await store("readwrite", META);
+  const list = ((await req(s.get(REMOVED_PREFIX + appId))) as string[] | undefined) ?? [];
+  const left = list.filter((id) => !done.has(id));
+  if (left.length === list.length) return;
+  if (left.length) await req(s.put(left, REMOVED_PREFIX + appId));
+  else await req(s.delete(REMOVED_PREFIX + appId));
+}
+
+/** Live files of this app deleted since it last ran; cleared once the app has them (an older SDK, which says nothing back). */
 export async function takeRemoved(appId: string): Promise<string[]> {
   if (!(await peekRemoved(appId)).length) return [];
   const s = await store("readwrite", META);

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { applyUpdate, dismissIosHint, shouldShowIosHint, usePwa } from "../lib/pwa";
 import { PRODUCT_NAME } from "../name";
 
-/** Shows the iOS hint again (the Install appOS menu item, src/components/HomeTab.tsx). */
+/** Shows the iOS hint again (the Install appOS menu item, src/components/HeaderMenus.tsx). */
 export const SHOW_IOS_HINT = "appos:show-ios-hint";
 
 /** "Update available" when a new version is waiting, and the one-time iOS

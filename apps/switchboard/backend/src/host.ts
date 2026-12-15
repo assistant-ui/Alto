@@ -1,9 +1,12 @@
 // Switchboard's Statewire host: the file's state for the page, its commands, and its MCP server for agents, one
 // instance, served by appos-statewire's statewireFile as the baseline app serves its own.
 //
-//   State     { connections: [{ slug, name, url, connection?, status, error?, tools: [{ name, title?,
-//               description? }], addedAt }], log: [{ id, kind, connection, name, by, at, ok, ms, detail }] }
-//               newest log first; `connection` is the id of the appOS connection, never a key
+//   State     { connections: [{ slug, name, url, connection?, status, error?, limit?, tools: [{ name, title?,
+//               description?, on, off?, readOnly?, destructive? }], addedAt }], log: [{ id, kind, connection, name,
+//               by, at, ok, ms, detail }] }
+//               newest log first; `connection` is the id of the appOS connection, never a key; `on` is whether
+//               agents get the tool now, `off` that the owner turned it off, and readOnly and destructive are what
+//               its server says of it (MCP's annotations), which nothing checks
 //   Commands  add { name, url, connection? }      owner: a new connection; with its appOS connection, its tools are
 //                                                 read at once, and without one it waits to be connected
 //             change { slug, url?, connection? }  owner: a new URL (which clears the appOS connection unless a new one
@@ -11,10 +14,14 @@
 //                                                 connection it no longer uses, for the page to remove in appOS
 //             remove { slug }                     owner; answers the appOS connection it used, for the same reason
 //             refresh { slug }                    owner, editor: read the connection's tools again
-//             call { connection, tool, arguments }   owner, editor: what `<connection>.<tool>` runs
-//   Tools     <connection>.<tool>            every tool of every connection that answered, as it describes itself;
-//                                            owner and editors call them (through the file's appOS connections),
-//                                            viewers don't
+//             call { connection, tool, arguments }   owner, editor: what `<connection>.<tool>` runs, for a tool that is on
+//             setTool { connection, tool, on }    owner: turns one tool off for agents, or back on
+//             setLimit { slug, limit }            owner: "read-only" gives agents only the connection's tools its
+//                                                 server marks read-only; null, every tool not turned off
+//                                                 (RFC-read-only-hints.md)
+//   Tools     <connection>.<tool>            every tool of every connection that answered, as it describes itself,
+//                                            that is on; owner and editors call them (through the file's appOS
+//                                            connections), viewers don't
 //             switchboard.connect { name, url }   owner: adds a connection that waits for the owner to connect it on
 //                                            the page (keys and sign-ins never go through agents)
 //             wait_for_events                statewire's: waits for `called`
@@ -31,11 +38,16 @@ import { StatewireReject, useStatewireCommands, useStatewireState, type Statewir
 import { useEffect, useState } from "react";
 import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
 import { tool, toolResult } from "toolport";
-import { LOG_DETAIL_CHARS, LOG_SHOWN, MAX_CONNECTIONS, parseConnectionUrl, slugFor, type Connection, type LogEntry, type Store } from "./store";
+import { isOn, isReadOnly, LOG_DETAIL_CHARS, LOG_SHOWN, MAX_CONNECTIONS, parseConnectionUrl, slugFor, type Connection, type LogEntry, type Store } from "./store";
 import { connectionFetch, mcpUpstream, NOT_CONNECTED, UpstreamError, type CallToolResult, type Connections, type Upstream } from "./upstream";
 
-/** A connection on the page: its tools by name only (their schemas are the agents'). */
-export type ShownConnection = Omit<Connection, "tools"> & { tools: { name: string; title?: string; description?: string }[] };
+/**
+ * A tool on the page, by name (its schema is the agents'): whether agents get it now (`on`), whether the owner turned it
+ * off, and what its server says of it.
+ */
+export type ShownTool = { name: string; title?: string; description?: string; on: boolean; off?: true; readOnly?: true; destructive?: true };
+/** A connection on the page. */
+export type ShownConnection = Omit<Connection, "tools"> & { tools: ShownTool[] };
 export type State = { connections: ShownConnection[]; log: LogEntry[] };
 export type Commands = {
   add(input: { name: string; url: string; connection?: string }): Promise<{ slug: string; tools: number; error?: string }>;
@@ -44,6 +56,10 @@ export type Commands = {
   refresh(input: { slug: string }): Promise<{ slug: string; tools: number; error?: string }>;
   /** One tool call, as an agent's `<connection>.<tool>` makes it: the connection's answer as it gave it. */
   call(input: { connection: string; tool: string; arguments?: Record<string, unknown> }): Promise<CallToolResult>;
+  /** Turns one tool off for agents, or back on (the owner only). */
+  setTool(input: { connection: string; tool: string; on: boolean }): { connection: string; tool: string; on: boolean };
+  /** Limits a connection to the tools its server marks read-only, or lifts that (null; the owner only). */
+  setLimit(input: { slug: string; limit: "read-only" | null }): { slug: string; limit: "read-only" | null };
 };
 
 /** Switchboard's own tools go under this name, which no connection takes. */
@@ -76,11 +92,19 @@ const toolName = (slug: string, name: string) => (TOOL_NAME.test(`${slug}.${name
 const usable = <T extends { name: string }>(slug: string, tools: T[]) =>
   tools.filter((t, i) => toolName(slug, t.name) && tools.findIndex((o) => o.name === t.name) === i);
 
-/** A connection without an appOS connection reads as an error, whatever was last read from it. */
-const shown = (c: Connection): ShownConnection => ({
+/** A connection without an appOS connection reads as an error, whatever was last read from it. `off`: the tools turned off. */
+const shown = (c: Connection, off: ReadonlySet<string> | undefined): ShownConnection => ({
   ...c,
   ...(waiting(c) && { status: "error" as const, error: waiting(c) }),
-  tools: usable(c.slug, c.tools).map((t) => ({ name: t.name, ...(t.title && { title: t.title }), ...(t.description && { description: t.description.slice(0, 300) }) })),
+  tools: usable(c.slug, c.tools).map((t) => ({
+    name: t.name,
+    ...(t.title && { title: t.title }),
+    ...(t.description && { description: t.description.slice(0, 300) }),
+    on: isOn(c, t, off?.has(t.name) === true),
+    ...(off?.has(t.name) && { off: true as const }),
+    ...(isReadOnly(t) && { readOnly: true as const }),
+    ...(t.annotations?.destructiveHint === true && { destructive: true as const }),
+  })),
 });
 
 const detailOf = (args: unknown, error?: string) => {
@@ -107,7 +131,11 @@ const LOG_ENTRY = {
 
 const SwitchboardHost = resource((file: SwitchboardFile) => {
   const store = file.store;
-  const [state] = useStatewireState<State>(() => ({ connections: store.connections().map(shown), log: store.recent() }));
+  const connectionsShown = () => {
+    const off = store.off();
+    return store.connections().map((c) => shown(c, off.get(c.slug)));
+  };
+  const [state] = useStatewireState<State>(() => ({ connections: connectionsShown(), log: store.recent() }));
   // Set below, once the tools exist: the catalog changes outside render (a command, after a connection answers).
   let rebuild = () => {};
   const [upstreams] = useState(() => new Map<string, Upstream>());
@@ -127,7 +155,7 @@ const SwitchboardHost = resource((file: SwitchboardFile) => {
     await u?.close();
   };
   const changed = () => {
-    state.connections = store.connections().map(shown);
+    state.connections = connectionsShown();
     rebuild();
   };
 
@@ -246,6 +274,11 @@ const SwitchboardHost = resource((file: SwitchboardFile) => {
     async call(input: { connection: string; tool: string; arguments?: Record<string, unknown> }) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors call tools through this Switchboard.", { code: "forbidden" });
       const c = connection(input?.connection);
+      // Checked here too, not only in the catalog: a client may call a tool it listed before the owner changed it.
+      const name = String(input?.tool);
+      if (store.isOff(c.slug, name)) throw new StatewireReject(`${c.slug}.${name} is turned off in this Switchboard. Its owner can turn it on on Switchboard's page.`, { code: "off" });
+      if (!isOn(c, c.tools.find((t) => t.name === name) ?? {}, false))
+        throw new StatewireReject(`${c.slug} gives agents only the tools its server marks read-only, and ${name} isn't one.`, { code: "read-only" });
       const args = input?.arguments ?? {};
       const by = typeof this.caller.auth === "string" ? this.caller.auth : "unknown";
       const at = Date.now();
@@ -274,6 +307,24 @@ const SwitchboardHost = resource((file: SwitchboardFile) => {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors refresh connections.", { code: "forbidden" });
       return read(connection(input?.slug).slug);
     },
+    setTool(input: { connection: string; tool: string; on: boolean }) {
+      ownerOnly(this, "turns tools on and off");
+      const c = connection(input?.connection);
+      if (typeof input?.on !== "boolean") throw new StatewireReject("Send on: true or false.", { code: "bad-on" });
+      const t = usable(c.slug, c.tools).find((x) => x.name === input?.tool);
+      if (!t) throw new StatewireReject(`${c.name} has no tool named ${String(input?.tool)}. Refresh the connection to read its tools again.`, { code: "not-found" });
+      store.setOff(c.slug, t.name, !input.on);
+      changed();
+      return { connection: c.slug, tool: t.name, on: input.on };
+    },
+    setLimit(input: { slug: string; limit: "read-only" | null }) {
+      ownerOnly(this, "limits connections");
+      const c = connection(input?.slug);
+      if (input?.limit !== "read-only" && input?.limit !== null) throw new StatewireReject('Send limit: "read-only", or null for no limit.', { code: "bad-limit" });
+      store.setLimit(c.slug, input.limit ?? undefined);
+      changed();
+      return { slug: c.slug, limit: input.limit };
+    },
   });
 
   // Every tool of every connection that answered, as `<connection>.<tool>`, in one object the MCP server reads on each
@@ -281,11 +332,12 @@ const SwitchboardHost = resource((file: SwitchboardFile) => {
   const [tools] = useState(() => ({}) as Record<string, ReturnType<typeof tool>>);
   rebuild = () => {
     for (const name of Object.keys(tools)) if (name !== "wait_for_events" && name !== `${RESERVED}.connect`) delete tools[name];
+    const off = store.off();
     for (const c of store.connections()) {
       if (c.status !== "ok" || waiting(c)) continue;
       for (const t of c.tools) {
         const name = toolName(c.slug, t.name);
-        if (!name || name in tools) continue;
+        if (!name || name in tools || !isOn(c, t, off.get(c.slug)?.has(t.name) === true)) continue;
         tools[name] = tool({
           ...(t.title && { title: t.title }),
           description: `[${c.slug}] ${t.description ?? ""}`.trim(),

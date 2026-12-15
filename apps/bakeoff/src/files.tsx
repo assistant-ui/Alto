@@ -62,7 +62,8 @@ export function Files({ run, runs, detail, base, fallback, baseRun, baseFiles, o
   const ordered = useMemo(() => (tree ? inOrder(tree) : []), [tree]);
   const opened = useMemo(() => openAtFirst(ordered.filter((c) => c.change !== "same").map(counted)), [ordered]);
   const running = run.status === "running";
-  if (!detail.files.length && !(run.status === "done" && (baseFiles === undefined || baseFiles.length > 0))) {
+  // A done run with no files still shows its base's pick and its commits: it may have removed what another base has.
+  if (!detail.files.length && run.status !== "done") {
     return (
       <p className="py-10 text-center text-muted-foreground">
         {running ? "No files yet. They show here as the agent writes them." : run.status === "queued" ? "The run waits for a runner." : "The agent left no files."}
@@ -115,6 +116,7 @@ export function Files({ run, runs, detail, base, fallback, baseRun, baseFiles, o
           )}
         </nav>
         <div className="flex min-w-0 flex-col gap-4">
+          {ordered.length === 0 && <p className="py-10 text-center text-muted-foreground">The agent left no files.</p>}
           {ordered.map((c) => (
             <FileBox key={c.path} c={c} open={isOpen(c)} onToggle={() => set(c.path, !isOpen(c))} />
           ))}
@@ -347,7 +349,8 @@ function FileBody({ file }: { file: File }) {
   }, [file.text, file.path]);
   if (file.text === undefined) return <p className="px-4 py-3 text-meta text-muted-foreground">{file.skipped === "binary" ? "A binary file." : "Too large to show here."}</p>;
   if (!file.text) return <p className="px-4 py-3 text-meta text-muted-foreground">This file is empty.</p>;
-  const numbers = Array.from({ length: file.text.endsWith("\n") ? file.lines : file.lines + 1 }, (_, i) => i + 1).join("\n");
+  // Counted from the text, as the collector counts lines: a last line without a newline is still one line.
+  const numbers = Array.from({ length: file.text.replace(/\n$/, "").split("\n").length }, (_, i) => i + 1).join("\n");
   return (
     <div className="flex overflow-x-auto font-mono text-meta leading-5">
       <pre aria-hidden className="sticky left-0 shrink-0 bg-background py-3 pr-3 pl-4 text-right text-muted-foreground/60 select-none">

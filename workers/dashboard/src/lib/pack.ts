@@ -159,6 +159,19 @@ export function withBuild(wbn: Uint8Array, build: number): Uint8Array | undefine
 
 /** withBuild's check done once: a function that packs `wbn` again under any build, or undefined when it can't. */
 export function buildRewriter(wbn: Uint8Array): ((build: number) => Uint8Array) | undefined {
+  const rewrite = manifestRewriter(wbn);
+  return rewrite && ((build) => rewrite((manifest) => ({ ...manifest, appos: { ...apposOf(manifest), build } })));
+}
+
+const apposOf = (manifest: Record<string, unknown>): Record<string, unknown> =>
+  manifest.appos && typeof manifest.appos === "object" ? (manifest.appos as Record<string, unknown>) : {};
+
+/**
+ * A function that packs `wbn` again with its manifest as `edit` makes it (withBuild's build, a fork's identity:
+ * src/lib/fork.ts), every other file as it was. Only for a bundle packFiles wrote, checked by packing it again to the
+ * same bytes; undefined for any other, or one without a manifest.
+ */
+export function manifestRewriter(wbn: Uint8Array): ((edit: (manifest: Record<string, unknown>) => Record<string, unknown>) => Uint8Array) | undefined {
   const wbnRead = readWbn(wbn);
   const { primary, responses, byPath } = wbnRead;
   const found = findManifestAt(wbnText(wbnRead), primary ?? "/");
@@ -174,9 +187,8 @@ export function buildRewriter(wbn: Uint8Array): ((build: number) => Uint8Array) 
     files.push({ path: STARTUP_INPUT, body: JSON.stringify(startup) });
   }
   if (!sameBytes(packFiles(files), wbn)) return undefined;
-  const appos = found.manifest.appos && typeof found.manifest.appos === "object" ? found.manifest.appos : {};
-  return (build) => {
-    const body = `${JSON.stringify({ ...found.manifest, appos: { ...appos, build } }, null, 2)}\n`;
+  return (edit) => {
+    const body = `${JSON.stringify(edit(found.manifest as Record<string, unknown>), null, 2)}\n`;
     return packFiles(files.map((f) => (f.path === found.path ? { path: f.path, body } : f)));
   };
 }

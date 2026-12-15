@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/replay.ts at bd2b237685a5ab38f777eaadf56194055333f667: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/replay.ts at 69acaad0e8585a29173394fb6de4ea4663cbdc20: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * Restarts and catch-up (appOS docs/appos-cli.md, "Restarts and catch-up"; the appOS CLI only, edition.ts). A restart is a session's stream starting again
  * after it stopped (a resumed session, the CLI or Claude Code crashing, the machine sleeping), and every restart
@@ -116,7 +116,8 @@ export function writeRecap(session: string, recap: { downMs: number; waiting: st
   const dir = recapDir();
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   pruneIn(dir, RECAPS_KEPT_MS, now);
-  const path = join(dir, `${safe(session)}-${new Date(now).toISOString().replace(/[:.]/g, "-")}.md`);
+  // The board in the name: each board's lane writes its own recap, and two can in the same millisecond.
+  const path = join(dir, `${safe(session)}-${safe(recap.board)}-${new Date(now).toISOString().replace(/[:.]/g, "-")}.md`);
   const shown = recap.missed.slice(0, RECAP_MAX);
   const out = [
     `# What you missed`,

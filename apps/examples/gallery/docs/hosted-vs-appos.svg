@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 400" role="img" aria-labelledby="hva-title hva-desc">
+  <title id="hva-title">Hosted web apps compared with appOS</title>
+  <desc id="hva-desc">On the left, each vendor runs its app, its login and billing, your data and its AI keys. On the right, apps are signed files; the appOS shell runs each in its own sandbox and provides AI, voice, permissions and spend limits; your files live as LiveWorkers on a host you pick, and your agents reach them through MCP and the appos CLI.</desc>
+  <style>
+    .t { fill: var(--fg, #1c1c1e); font: 600 15px system-ui, sans-serif; }
+    .l { fill: var(--fg, #1c1c1e); font: 13px system-ui, sans-serif; }
+    .s { fill: var(--muted, #6b6b72); font: 12px system-ui, sans-serif; }
+    .b { fill: var(--muted, #6b6b72); font: 600 12px system-ui, sans-serif; letter-spacing: 0.04em; }
+    .box { fill: var(--surface, #f5f5f7); stroke: var(--border, #e4e4e8); }
+    .item { fill: var(--bg, #fff); stroke: var(--border, #e4e4e8); }
+    .key { fill: var(--bg, #fff); stroke: var(--accent, #2f5fd0); }
+    .arrow { stroke: var(--muted, #6b6b72); stroke-width: 1.5; fill: none; marker-end: url(#hva-head); }
+  </style>
+  <defs>
+    <marker id="hva-head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="var(--muted, #6b6b72)" />
+    </marker>
+  </defs>
+
+  <text class="t" x="170" y="22" text-anchor="middle">Hosted web apps</text>
+  <rect class="box" x="10" y="40" width="155" height="300" rx="10" />
+  <text class="b" x="87.5" y="64" text-anchor="middle">VENDOR A</text>
+  <rect class="box" x="175" y="40" width="155" height="300" rx="10" />
+  <text class="b" x="252.5" y="64" text-anchor="middle">VENDOR B</text>
+  <g>
+    <rect class="item" x="20" y="80" width="135" height="50" rx="7" /><text class="l" x="87.5" y="110" text-anchor="middle">App + servers</text>
+    <rect class="item" x="20" y="142" width="135" height="50" rx="7" /><text class="l" x="87.5" y="172" text-anchor="middle">Login and billing</text>
+    <rect class="key" x="20" y="204" width="135" height="50" rx="7" /><text class="l" x="87.5" y="234" text-anchor="middle">Your data</text>
+    <rect class="item" x="20" y="266" width="135" height="50" rx="7" /><text class="l" x="87.5" y="296" text-anchor="middle">AI keys</text>
+    <rect class="item" x="185" y="80" width="135" height="50" rx="7" /><text class="l" x="252.5" y="110" text-anchor="middle">App + servers</text>
+    <rect class="item" x="185" y="142" width="135" height="50" rx="7" /><text class="l" x="252.5" y="172" text-anchor="middle">Login and billing</text>
+    <rect class="key" x="185" y="204" width="135" height="50" rx="7" /><text class="l" x="252.5" y="234" text-anchor="middle">Your data</text>
+    <rect class="item" x="185" y="266" width="135" height="50" rx="7" /><text class="l" x="252.5" y="296" text-anchor="middle">AI keys</text>
+  </g>
+  <text class="s" x="170" y="368" text-anchor="middle">Each vendor runs its app and keeps your data.</text>
+
+  <text class="t" x="550" y="22" text-anchor="middle">appOS</text>
+  <rect class="item" x="390" y="40" width="150" height="50" rx="7" /><text class="l" x="465" y="62" text-anchor="middle">App A</text><text class="s" x="465" y="79" text-anchor="middle">signed .swbn file</text>
+  <rect class="item" x="560" y="40" width="150" height="50" rx="7" /><text class="l" x="635" y="62" text-anchor="middle">App B</text><text class="s" x="635" y="79" text-anchor="middle">signed .swbn file</text>
+  <path class="arrow" d="M465 92 V126" />
+  <path class="arrow" d="M635 92 V126" />
+  <rect class="box" x="390" y="130" width="320" height="86" rx="10" />
+  <text class="l" x="550" y="156" text-anchor="middle" font-weight="600">appOS shell</text>
+  <text class="s" x="550" y="178" text-anchor="middle">a sandbox for each app · AI and voice</text>
+  <text class="s" x="550" y="197" text-anchor="middle">permissions · a daily spend limit per app</text>
+  <path class="arrow" d="M490 218 V252" />
+  <rect class="key" x="390" y="256" width="200" height="84" rx="10" />
+  <text class="l" x="490" y="281" text-anchor="middle" font-weight="600">Your files</text>
+  <text class="s" x="490" y="302" text-anchor="middle">appOS Cloud, a host</text>
+  <text class="s" x="490" y="320" text-anchor="middle">of your own, or this device</text>
+  <rect class="item" x="620" y="256" width="90" height="84" rx="10" />
+  <text class="l" x="665" y="281" text-anchor="middle" font-weight="600">Your agents</text>
+  <text class="s" x="665" y="302" text-anchor="middle">MCP</text>
+  <text class="s" x="665" y="320" text-anchor="middle">appos CLI</text>
+  <path class="arrow" d="M618 298 H594" />
+  <text class="s" x="550" y="368" text-anchor="middle">Apps are files. Your data lives where you choose.</text>
+</svg>

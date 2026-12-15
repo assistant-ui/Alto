@@ -1,4 +1,4 @@
-// The appOS host kit: what a host (appos-examples/gallery/docs/01-spec/08-live-workers.md,
+// The appOS host kit: what a host (apps/examples/gallery/docs/01-spec/08-live-workers.md,
 // "Hosts") needs from appOS, as one self-contained ES module for Node.
 // `pnpm host:kit` builds it into dist-host/; a host vendors that file (nomOS
 // keeps it in apps/web/server/appos-host/kit.js), so the checks run as the
@@ -74,8 +74,65 @@ export { RELAY_LIMITS, RelayExpired, relayClient, type RelayDelivery } from "../
 export { BLOB_KEY, BLOB_LIMITS, BlobError, Blobs, memoryBlobObjects, type BlobExec, type BlobInfo, type BlobObjects, type BlobRoom } from "../../workers/cloud/blobs";
 export { fileBlobObjects } from "./file-blobs";
 
+// DBAT (DID-Bound App Tokens; the spec's Section 4): a host's broker, its record and keys, and the checks on an app's
+// own calls to its backend, as appOS cloud runs them. The host signs tokens with a key of its own (never its app-token
+// key), keeps a record per person over its SQLite (DbatRecord on DBAT_TABLES), serves dbatRoute, puts the broker cookie
+// next to its sign-in on its own pages (syncBrokerCookie, endBrokerCookie), and checks an app's token at
+// /api/cloud/app/v1 (verifyDbatToken, the request's Origin against the token's, CORS for the web shims' origins).
+export {
+  DBAT_TABLES,
+  DBAT_TOKEN_S,
+  DBAT_TOKEN_TYPE,
+  DbatRecord,
+  checkingSessions,
+  closeBroker,
+  mintFor,
+  openBroker,
+  verifyDbatToken,
+  type DbatClaims,
+  type DbatSql,
+  type DbatSessionStore,
+  type DbatStoreLike,
+  type MintResult,
+  type Requester,
+} from "../../workers/cloud/dbat-record";
+export { BROKER_COOKIE, REFRESH_COOKIE, dbatRoute, endBrokerCookie, isDbatPath, syncBrokerCookie, type DbatCloud, type DbatDeps, type DbatSession } from "../../workers/dashboard/dbat";
+export { appPreflight, directAppOrigin, onSandbox, withAppCors } from "../../workers/dashboard/app-direct";
+export { shellOnlyCall } from "../../workers/dashboard/src/lib/shell-calls";
+// Host-owned sign-in (workers/cloud/oauth-signin.ts; kit 23): the provider sends the code to https://<host>/dbcr/<DID>/callback,
+// and the host hands it to the file's runtime (env.appos.oauth, the runtime's __apposOAuth), as the cloud does.
+export {
+  FLOW_COOKIE,
+  OAUTH_FLOW_MS,
+  backToShell,
+  callbackPage,
+  clientFor,
+  clientInput,
+  cookieOf,
+  dbcrRoute,
+  errorCode as oauthErrorCode,
+  fileRef as oauthFileRef,
+  flowCookie,
+  keepFlow,
+  keptClient,
+  networkRefusal,
+  newNonce as oauthNonce,
+  oauthDefinition,
+  parseFileRef as parseOauthFileRef,
+  redirectUriFor,
+  shellReturn,
+  startFlow,
+  takeFlow,
+  type Flow,
+  type FlowStore,
+  type KeptClient,
+  type OAuthDefinition,
+} from "../../workers/cloud/oauth-signin";
+/** The web shim apps run on (APPOS_SANDBOXES' default): `{key}` is an app's label. */
+export const APP_SANDBOXES = ["https://{key}.apps.auiusercontent.com"] as const;
+
 /** Bumped when the kit's API or wire changes; a host may check it. */
-export const KIT_VERSION = 19;
+export const KIT_VERSION = 27;
 
 /**
  * The cloud's deploy checks, plus one of a host's own: it refuses an app whose backend may reach any public host
@@ -106,7 +163,9 @@ type Holds<T extends true> = T;
 type Kit = typeof import("./kit");
 type Declared = typeof import("./appos-host-kit");
 // Every declared value: what the kit exports is one (its constants' literal types widen to the declared ones).
-type Satisfies<A, B> = [A] extends [B] ? true : false;
+// A class compares by its public side: a protected member (DbatRecord's sql) makes two declarations of one class never assignable.
+type Public<T> = T extends abstract new (...args: infer P) => infer I ? { [K in Exclude<keyof T, "prototype">]: T[K] } & (new (...args: P) => { [K in keyof I]: I[K] }) : T;
+type Satisfies<A, B> = [Public<A>] extends [Public<B>] ? true : false;
 type ValuesSatisfy = { [K in keyof Kit & keyof Declared]: Satisfies<Kit[K], Declared[K]> }[keyof Kit & keyof Declared];
 export type _KitTypesMatch = [
   Holds<Same<keyof Declared, keyof Kit>>,

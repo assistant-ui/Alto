@@ -2,7 +2,7 @@
 // file in the appOS cloud), the file's LiveWorker holds it and is its git
 // server (backend/); this page reads and writes it there (server.ts). A file
 // from before, on this device, keeps its repository here (git.ts over
-// IndexedDB) until Move to server.
+// IndexedDB) until it is opened signed in, when it moves to the server in place.
 //
 // The pages are a code host's: Code is the repository's home (its files, each
 // with the commit that last changed it, the README under them, and About on
@@ -18,8 +18,16 @@
 // file, counts) fill in as they come.
 import "./buffer";
 import "./styles.css";
-import { appos, CloudError, type AppFile, type LiveWorker } from "@assistant-ui/appos";
+import { appos, type AppFile, type LiveWorker } from "@assistant-ui/appos";
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
   copyText,
   Button,
   cn,
@@ -72,17 +80,19 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { asText, formatSize, imageType } from "./content";
 import { DiffRows, LineCounts } from "appos-ui/diff";
+import { composing } from "appos-ui/keys";
 import { openAtFirst } from "appos-ui/diff-counts";
 import { fileDiff } from "./file-diff";
 import type { RepoFs } from "./fs";
 import { cleanPath, DEFAULT_BRANCH, isSubmodule, Repo, type Activity, type Author, type Commit, type Entry, type FileChange, type LanguageBytes } from "./git";
 import { highlight } from "appos-ui/highlight";
+import { keep, kept } from "appos-ui/kept";
 import { filesFromPick, filesFromZip, nameFrom } from "./importer";
 import { CommitsChart, ContributorsList, LanguageBar } from "./insights";
 import { renderMarkdown, scrollToSection } from "./markdown";
 import { bringIn, MoveFailed } from "./move";
 import { ServerRepo, type GitToken } from "./server";
-import { channel, deleteRepo, getMeta, loadDraft, loadFiles, openFs, putMeta, putMove, saveDraft, takeMove, type RepoMeta } from "./store";
+import { channel, deleteRepo, getMeta, hasRepo, loadDraft, loadFiles, openFs, putMeta, saveDraft, type RepoMeta } from "./store";
 import { ago } from "appos-ui/ago";
 import { Avatar, fullDate, plural, When } from "./ui";
 
@@ -158,8 +168,11 @@ let draftTimer: ReturnType<typeof setTimeout> | undefined;
 let page: { place: string; node: ReactNode } = { place: "", node: null };
 let bar: { n: number; items: { path: string; status: Status }[] } | undefined;
 let started = false;
+/** An upload waits on this question: it would replace files with changes not committed yet. */
+let asking: { paths: string[]; answer: (a: Answer) => void } | undefined;
+type Answer = "replace" | "both" | "cancel";
 
-const snapshot = () => ({ status, naming, view, page, bar, started, name: meta?.name ?? "", branches: branchNames.length, moved: !!meta?.movedTo });
+const snapshot = () => ({ status, naming, view, page, bar, started, asking, name: meta?.name ?? "", branches: branchNames.length, moved: !!meta?.movedTo });
 let shown = snapshot();
 const redraws = new Set<() => void>();
 function redraw() {
@@ -340,6 +353,7 @@ async function undo(p: string) {
 
 function discard() {
   edits++;
+  keepEdit(undefined);
   changes = new Map();
   message = "";
   editing = false;
@@ -419,9 +433,60 @@ function download(name: string, bytes: Uint8Array, type = "application/octet-str
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-async function stageFiles(files: Map<string, Uint8Array>, into: string, label: string) {
-  if (!files.size) return say("There were no files to add.");
-  for (const [p, data] of files) changes.set(into ? `${into}/${p}` : p, data);
+const sameBytes = (a: Uint8Array, b: Uint8Array) => a.byteLength === b.byteLength && a.every((x, i) => x === b[i]);
+
+/** Asks whether an upload replaces `paths`, files with changes not committed yet, goes beside them, or doesn't happen. */
+function ask(paths: string[]): Promise<Answer> {
+  return new Promise((resolve) => {
+    asking = {
+      paths,
+      answer: (a) => {
+        asking = undefined;
+        redraw();
+        resolve(a);
+      },
+    };
+    redraw();
+  });
+}
+
+/** `p` renamed "name (copy).ext", or "(copy 2)" and on, to a path nothing has: no committed file, change or upload. */
+async function copyPath(p: string, taken: Map<string, Uint8Array>): Promise<string> {
+  const dir = parentDir(p);
+  const name = baseName(p);
+  const dot = name.lastIndexOf(".");
+  const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+  const there = await committed(dir);
+  for (let n = 1; ; n++) {
+    const next = `${dir ? `${dir}/` : ""}${stem} (copy${n > 1 ? ` ${n}` : ""})${ext}`;
+    if (!taken.has(next) && changes.get(next) == null && !there.has(baseName(next))) return next;
+  }
+}
+
+/** Stages uploaded files; a file with changes not committed yet is replaced only once the person says so. False: cancelled. */
+async function stageFiles(files: Map<string, Uint8Array>, into: string, label: string): Promise<boolean> {
+  if (!files.size) {
+    say("There were no files to add.");
+    return false;
+  }
+  const at = new Map([...files].map(([p, data]) => [into ? `${into}/${p}` : p, data]));
+  const clash = [...at].filter(([p, data]) => {
+    const had = changes.get(p);
+    return had != null && !sameBytes(had, data);
+  });
+  if (clash.length) {
+    const answer = await ask(clash.map(([p]) => p));
+    if (answer === "cancel") {
+      say("Nothing was uploaded.");
+      return false;
+    }
+    if (answer === "both")
+      for (const [p, data] of clash) {
+        at.delete(p);
+        at.set(await copyPath(p, at), data);
+      }
+  }
+  for (const [p, data] of at) changes.set(p, data);
   if (!message) message = label;
   draftSoon();
   say(`${files.size} ${files.size === 1 ? "file" : "files"} ready to commit.`);
@@ -432,6 +497,7 @@ async function stageFiles(files: Map<string, Uint8Array>, into: string, label: s
     creating = undefined;
     editing = false;
   });
+  return true;
 }
 
 /** A repository named "New repository" takes the name of what was imported into it. */
@@ -445,8 +511,7 @@ const imports = {
     const [file] = await pick({ accept: ".zip,application/zip" });
     if (!file) return;
     try {
-      await stageFiles(filesFromZip(new Uint8Array(await file.arrayBuffer())), into, `Import ${file.name}`);
-      await nameAfter(file.name);
+      if (await stageFiles(filesFromZip(new Uint8Array(await file.arrayBuffer())), into, `Import ${file.name}`)) await nameAfter(file.name);
     } catch (e) {
       fail(e);
     }
@@ -457,8 +522,7 @@ const imports = {
     const top = (files[0]!.webkitRelativePath || files[0]!.name).split("/")[0]!;
     try {
       // Into an empty repository the folder is the project; into a folder of one, it keeps its name.
-      await stageFiles(await filesFromPick(files, { keepTop: !!head }), into, `Import ${top}`);
-      if (!head) await nameAfter(top);
+      if ((await stageFiles(await filesFromPick(files, { keepTop: !!head }), into, `Import ${top}`)) && !head) await nameAfter(top);
     } catch (e) {
       fail(e);
     }
@@ -646,7 +710,7 @@ function BranchPicker() {
             value={q}
             className="h-control"
             onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && list[0] && choose(list[0])}
+            onKeyDown={(e) => e.key === "Enter" && !composing(e) && list[0] && choose(list[0])}
           />
         </div>
         <div className="max-h-72 overflow-y-auto">
@@ -1135,6 +1199,7 @@ function About({ readmePath }: { readmePath?: string }) {
               placeholder="What this repository is"
               defaultValue={desc}
               onKeyDown={(e) => {
+                if (composing(e)) return;
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
                   e.currentTarget.form?.requestSubmit();
@@ -1230,12 +1295,29 @@ function CodeBlock({ text, html }: { text: string; html?: string }) {
 }
 
 /** A text box for a file: ⌘S keeps it, Tab types a tab. */
-function Editor({ text, label, placeholder, onDone, autoFocus = true, ref }: { text: string; label: string; placeholder?: string; onDone: (text: string) => Promise<void>; autoFocus?: boolean; ref?: React.Ref<HTMLTextAreaElement> }) {
+function Editor({
+  text,
+  label,
+  placeholder,
+  onDone,
+  onInput,
+  autoFocus = true,
+  ref,
+}: {
+  text: string;
+  label: string;
+  placeholder?: string;
+  onDone: (text: string) => Promise<void>;
+  onInput?: (text: string) => void;
+  autoFocus?: boolean;
+  ref?: React.Ref<HTMLTextAreaElement>;
+}) {
   return (
     <Textarea
       ref={ref}
       autoFocus={autoFocus}
       defaultValue={text}
+      onInput={onInput && ((e) => onInput(e.currentTarget.value))}
       spellCheck={false}
       aria-label={label}
       placeholder={placeholder}
@@ -1277,6 +1359,21 @@ async function fileView(p: string): Promise<ReactNode> {
   );
 }
 
+/** The file being edited and its text, kept (appos-ui/kept) until Done or Cancel: one per repository. */
+type KeptEdit = { branch: string; path: string; was: string; text: string };
+const editKey = () => `codestorage:edit:${id}`;
+const keepEdit = (edit: KeptEdit | undefined) => keep(editKey(), edit);
+function keptEdit(p?: string): KeptEdit | undefined {
+  const k = kept<KeptEdit>(editKey());
+  return k && k.branch === branch && (p === undefined || k.path === p) ? k : undefined;
+}
+
+/**
+ * The file's text each open editor began from (a kept edit's `was`, else the text it opened with): another window's
+ * draft can change the file under an editor whose text stays as it was.
+ */
+const began = new WeakMap<HTMLTextAreaElement, { path: string; text: string }>();
+
 const Editing = ({ children }: { children: ReactNode }) => <span className="flex items-center gap-2 text-muted-foreground [&_svg]:size-4">{children}</span>;
 
 async function fileBox(p: string, data: Uint8Array | null, st: Status | undefined): Promise<ReactNode> {
@@ -1298,11 +1395,18 @@ async function fileBox(p: string, data: Uint8Array | null, st: Status | undefine
       </Box>
     );
   const text = asText(data);
+  // An edit left open when appOS put the tab to sleep (or the page went): its editor again, with what was typed.
+  const left = keptEdit(p);
+  if (text !== undefined && left && canWrite) editing = true;
   if (text !== undefined && editing) {
     let area: HTMLTextAreaElement | null = null;
+    const from = () => (area && began.get(area)?.path === p ? began.get(area)!.text : text.replace(/\r\n?/g, "\n"));
     const done = async (value: string) => {
-      // Untouched (a text box reads CRLF as LF): nothing to stage. A later edit or Cancel came first: it stands.
-      if (value !== text.replace(/\r\n?/g, "\n") && !(await stageText(p, value, data))) return;
+      // Back at the text it began from (a text box reads CRLF as LF): nothing to stage, and a save still finishing
+      // stages nothing either, as with Cancel; a draft another window kept meanwhile stands. A later edit came first: it stands.
+      if (value === from()) edits++;
+      else if (!(await stageText(p, value, data))) return;
+      keepEdit(undefined);
       editing = false;
       await render();
     };
@@ -1318,7 +1422,8 @@ async function fileBox(p: string, data: Uint8Array | null, st: Status | undefine
               </span>
             </Editing>
             <Grow />
-            <Button variant="ghost" size="sm" onClick={() => (edits++, (editing = false), void render())}>
+            {left && left.was !== text.replace(/\r\n?/g, "\n") && <span className={NOTE}>The file changed since you began this edit.</span>}
+            <Button variant="ghost" size="sm" onClick={() => (edits++, keepEdit(undefined), (editing = false), void render())}>
               Cancel
             </Button>
             <Button size="sm" title="Keep this edit with your changes (⌘S)" onClick={() => void done(area?.value ?? text)}>
@@ -1327,7 +1432,16 @@ async function fileBox(p: string, data: Uint8Array | null, st: Status | undefine
           </>
         }
       >
-        <Editor ref={(e) => void (area = e)} text={text} label={`Edit ${p}`} onDone={done} />
+        <Editor
+          ref={(e) => {
+            area = e;
+            if (e && began.get(e)?.path !== p) began.set(e, { path: p, text: left?.was ?? text.replace(/\r\n?/g, "\n") });
+          }}
+          text={left?.text ?? text}
+          label={`Edit ${p}`}
+          onDone={done}
+          onInput={(value) => keepEdit({ branch, path: p, was: from(), text: value })}
+        />
       </Box>
     );
   }
@@ -1438,7 +1552,7 @@ function NewFile({ dir }: { dir: string }) {
               spellCheck={false}
               className="h-control w-64 font-mono text-meta"
               onKeyDown={(e) => {
-                if (e.key === "Enter") {
+                if (e.key === "Enter" && !composing(e)) {
                   e.preventDefault();
                   area.current?.focus();
                 }
@@ -2060,7 +2174,8 @@ function CommitBar({ items }: { items: { path: string; status: Status }[] }) {
   const asking = !author || editingAuthor;
   const run = () => void commit(asking ? { name: name.current!, email: email.current! } : undefined);
   const enter = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter") {
+    // Enter while an input method composes is its own.
+    if (e.key === "Enter" && !composing(e)) {
       e.preventDefault();
       run();
     }
@@ -2179,47 +2294,25 @@ async function readHeader() {
 // --- On the server, or on this device
 
 /**
- * Starts Move to server: a new file of this app in the cloud takes this repository in (adopt()), then this one empties.
- * Opening a v1 repository starts it once by itself (`opening`); after that, the button does.
+ * This file, just moved to the server and empty there, takes in the repository this device kept for it: its history,
+ * name and description (its draft stays this file's). The copy here is deleted only once the server's reads back whole
+ * (bringIn); if anything fails, it stays as it was, the next open tries again, and appOS hears of it.
  */
-async function moveToServer(opening = false) {
-  try {
-    await appos.liveWorkers.list();
-  } catch (e) {
-    if (e instanceof CloudError && e.code === "signed-out") return say("Sign in to the appOS cloud first: appOS menu → Manage accounts.", 6000);
-  }
-  await saveDraft({ id, changes: [...changes], message });
-  await putMove(id);
-  try {
-    await appos.newLiveFile();
-    say("Moving to the server: it opens as a new repository.", 6000);
-  } catch {
-    if (!opening) return say("Open CodeStorage from appOS to move repositories.");
-  }
-  if (opening) await putMeta((meta = { ...meta, moveAsked: Date.now() }));
-}
-
-/**
- * A new, empty repository on the server takes in the one waiting to move here: its history, name, description and
- * draft. The one on this device is deleted only once the server's copy is read back whole (bringIn); if anything fails,
- * it stays as it was, Move to server still offered, and appOS hears of it.
- */
-async function adopt(from: string) {
-  const was = await getMeta(from);
+async function adopt() {
+  const was = await getMeta(id);
   const named = was && was.name !== NEW_NAME ? was.name : undefined;
   try {
-    await bringIn(await Repo.open(await openFs(from)), server!);
+    await bringIn(await Repo.open(await openFs(id)), server!);
     if (named) await server!.setName(named);
-    const draft = await loadDraft(from);
-    if (draft) await saveDraft({ ...draft, id });
   } catch (e) {
     // Only which step failed goes to appOS: an error's words can name a branch.
     appos.reportError("move-to-server-failed", e instanceof MoveFailed ? e.step : "finish");
     return say(`Couldn't move ${named ?? "the repository"} to the server: it stays on this device. ${e instanceof Error ? e.message : String(e)}`, 0);
   }
-  // Nothing of it stays on this device; its file says where it went.
-  await deleteRepo(from);
-  await putMeta({ id: from, name: was?.name ?? NEW_NAME, movedTo: id });
+  // Nothing of it stays on this device; its file says where it went (moved in place: it is this file).
+  const draft = await loadDraft(id);
+  await deleteRepo(id);
+  if (draft) await saveDraft(draft);
   say(`Moved ${named ?? "the repository"} to the server.`, 4000);
   if (named) await rename(named);
 }
@@ -2275,10 +2368,7 @@ async function cloneView(): Promise<ReactNode> {
       <section aria-label="Clone" className={NARROW}>
         {title}
         <Box className={cn(BOX_BODY, "grid gap-3")}>
-          <p>This repository is only on this device. Move it to the server to clone and push it with git from any computer.</p>
-          <div>
-            <Button onClick={() => void moveToServer()}>Move to server</Button>
-          </div>
+          <p>This repository is only on this device. Open it signed in to appOS and it moves to the server, where git clones and pushes it from any computer.</p>
           <p className={NOTE}>
             Or download it as a git bundle (Code → Clone → Download bundle) and <Code_>git clone</Code_> the file.
           </p>
@@ -2423,7 +2513,7 @@ function Header({ v }: { v: typeof shown }) {
                 className="h-control w-64 text-title"
                 onFocus={(e) => e.target.select()}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") e.currentTarget.blur();
+                  if (e.key === "Enter" && !composing(e)) e.currentTarget.blur();
                   else if (e.key === "Escape") setNaming(false);
                 }}
                 onBlur={(e) => {
@@ -2468,18 +2558,53 @@ function Header({ v }: { v: typeof shown }) {
   );
 }
 
-/** Under the header: a repository on this device can move to the server. */
+/** Under the header: a repository on this device moves to the server when it's opened signed in. */
 const Notice = () => (
   <div role="note" className="shrink-0 border-b bg-sidebar">
     <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-3 gap-y-2 px-gutter py-2.5 text-muted-foreground">
       <Laptop className="size-4 shrink-0" />
-      <span className="min-w-0 flex-1">This repository is only on this device. On the server, git clones and pushes it, and your other devices open it.</span>
-      <Button size="sm" onClick={() => void moveToServer()}>
-        Move to server
-      </Button>
+      <span className="min-w-0 flex-1">This repository is only on this device. Sign in to appOS and open it again: it moves to the server, where git clones and pushes it, and your other devices open it.</span>
     </div>
   </div>
 );
+
+/** Before an upload replaces files with changes not committed yet: replace them, keep both, or upload nothing. */
+function UploadAsk({ paths, answer }: { paths: string[]; answer: (a: Answer) => void }) {
+  const one = paths.length === 1;
+  return (
+    <AlertDialog open onOpenChange={(open) => !open && answer("cancel")}>
+      <AlertDialogContent className="sm:max-w-md">
+        <AlertDialogHeader>
+          <AlertDialogTitle>{one ? `Replace your changes to ${baseName(paths[0]!)}?` : `Replace your changes to ${paths.length} files?`}</AlertDialogTitle>
+          <AlertDialogDescription asChild>
+            <div className="grid gap-2">
+              <p>{one ? "This file has changes you haven't committed. The upload would replace them." : "These files have changes you haven't committed. The upload would replace them."}</p>
+              {!one && (
+                <ul className="max-h-40 overflow-y-auto font-mono text-meta">
+                  {paths.map((p) => (
+                    <li key={p} className="truncate">
+                      {p}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p>{`Keep both puts the upload beside ${one ? "it" : "each"}, named "(copy)".`}</p>
+            </div>
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction variant="outline" onClick={() => answer("both")}>
+            Keep both
+          </AlertDialogAction>
+          <AlertDialogAction variant="destructive" onClick={() => answer("replace")}>
+            Replace
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
 
 const subscribe = (r: () => void) => (redraws.add(r), () => void redraws.delete(r));
 
@@ -2496,6 +2621,7 @@ function CodeStorage() {
         </div>
       </main>
       {v.bar && <CommitBar key={v.bar.n} items={v.bar.items} />}
+      {v.asking && <UploadAsk paths={v.asking.paths} answer={v.asking.answer} />}
     </div>
   );
 }
@@ -2548,6 +2674,8 @@ async function start() {
   }
   const had = await getMeta(id);
   meta = had ?? { id, name: NEW_NAME };
+  // appOS moves a file on this device to the person's host as soon as one takes it (signed in), keeping its id: the
+  // repository this origin kept for it moves into it below. Signed out, it stays here.
   // A file in the appOS cloud: its LiveWorker holds the repository. Anything else keeps it on this device.
   if (file?.kind === "cloud" && file.actor) {
     worker = await appos.liveWorkers.open(file.actor);
@@ -2565,12 +2693,13 @@ async function start() {
       if (canWrite) await server.setName(typed).catch(() => {});
     }
     await putMeta(meta);
-    if (!Object.keys(refs.branches).length) {
-      const from = await takeMove();
-      if (from) await adopt(from);
+    // Only into the person's own, empty repository, never one shared with them. The copy here goes once the server's
+    // reads back whole, so a move cut short runs again on the next open.
+    if (!Object.keys(refs.branches).length && worker.roles.includes("owner")) {
+      if (had && !had.movedTo && (await hasRepo(id))) await adopt();
     }
   } else {
-    // v1, a repository on this device. Remove this path on Jan 12, 2027 (fs.ts, store.ts's git and moves, moveToServer,
+    // v1, a repository on this device. Remove this path on Jan 12, 2027 (fs.ts, store.ts's git and moves,
     // adopt, move.ts, the Moved screen, Repo's bundle and pack code): until then, each one moves itself to the server
     // the first time it is opened (below).
     if (!had) await putMeta(meta);
@@ -2593,8 +2722,12 @@ async function start() {
   }
   void nameFile();
   started = true;
+  const left = keptEdit();
+  if (left) {
+    path = left.path;
+    isFile = true;
+  }
   await render();
-  if (local && file && !meta.movedTo && !meta.moveAsked) await moveToServer(true);
 }
 
 createRoot(document.getElementById("root")!).render(<CodeStorage />);

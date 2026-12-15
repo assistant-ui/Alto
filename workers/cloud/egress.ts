@@ -12,13 +12,15 @@
 // redirect to a private host is checked like any other request. The check and the fetch resolve the name separately,
 // since a Worker can't pin the address it connects to, so a name that changes its answer in between (DNS rebinding)
 // is caught only when its first answer is private; Cloudflare's network doesn't route to private addresses either.
+// A host that can connect to the address it checked (nomOS, on Node) passes its own `lookup` and connects only to the
+// addresses the verdict answers, so no second answer is ever used.
 
 import { isPlatformHost, isPublicHost } from "../dashboard/src/lib/swbn/identity";
 
 export type Network = "public" | readonly string[];
 
 
-type EgressVerdict = { ok: true } | { ok: false; status: number; reason: "not-listed" | "not-https" | "platform" | "private-address" | "unresolved"; message: string };
+type EgressVerdict = { ok: true; addresses: string[] } | { ok: false; status: number; reason: "not-listed" | "not-https" | "platform" | "private-address" | "unresolved"; message: string };
 
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
@@ -117,9 +119,10 @@ const isIpLiteral = (host: string) => v4(host) !== undefined || v6(host) !== und
 
 /**
  * Whether app code may send this request. `host` checks come first and need no network; the name is looked up only for
- * a host the rules allow. `isPublicHost` and `isPlatformHost` are appOS's name rules (workers/dashboard/src/lib/swbn/identity.ts).
+ * a host the rules allow (`lookup`: DNS over HTTPS unless the host passes its own), and the verdict names the addresses.
+ * `isPublicHost` and `isPlatformHost` are appOS's name rules (workers/dashboard/src/lib/swbn/identity.ts).
  */
-export async function checkEgress(url: URL, network: Network): Promise<EgressVerdict> {
+export async function checkEgress(url: URL, network: Network, lookup: (host: string) => Promise<string[]> = resolve): Promise<EgressVerdict> {
   const host = url.hostname;
   if (url.protocol !== "https:" || url.port !== "") return { ok: false, status: 403, reason: "not-https", message: `appOS: backends fetch https on port 443 only, not ${url.protocol}//${url.host}.` };
   if (network !== "public" && !network.includes(host)) {
@@ -130,7 +133,7 @@ export async function checkEgress(url: URL, network: Network): Promise<EgressVer
   }
   let addresses: string[];
   try {
-    addresses = await resolve(host);
+    addresses = await lookup(host);
   } catch {
     return { ok: false, status: 502, reason: "unresolved", message: `appOS: couldn't look up ${host}.` };
   }
@@ -138,7 +141,7 @@ export async function checkEgress(url: URL, network: Network): Promise<EgressVer
   if (addresses.some(isPrivateAddress)) {
     return { ok: false, status: 403, reason: "private-address", message: `appOS: ${host} resolves to a private address; backends can't fetch it.` };
   }
-  return { ok: true };
+  return { ok: true, addresses };
 }
 
 /** DNS over HTTPS (RFC 8484's JSON form, as Cloudflare's resolver answers it): every A and AAAA, CNAMEs followed. Throws when it can't tell. */

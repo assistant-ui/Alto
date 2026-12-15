@@ -543,16 +543,38 @@ async function inBatches<T>(items: readonly T[], send: (batch: T[]) => Promise<u
  * Copies the ended runs of file `from` that file `to` lacks into it, each as it was there (the file's copy tool): the
  * run and its commits, its output, its files, its trace and its app's bundle (`appOf`), then end. Oldest first, so a
  * convert run's source is there before it. Queued and running runs stay behind, and craft runs: a copy carries none of
- * their steps, cards, checks or pictures. How a file's runs move to a file on another host (`bakeoff-runner copy`).
+ * their steps, cards, checks or pictures. A run `to` has partly (a copy that stopped: still copying) is copied again
+ * from the start. Run ids are kept, so a run whose id `to` has for another run (another file's history), or a convert
+ * run whose source is one, isn't copied: `conflicts`. How a file's runs move to a file on another host
+ * (`bakeoff-runner copy`).
  */
-async function copyRuns(from: Pick<Bakeoff, "call">, to: Pick<Bakeoff, "call">, appOf: (id: number) => Promise<Uint8Array>, tell: (line: string) => void = () => {}): Promise<{ copied: number[]; left: number[]; crafts: number[] }> {
+async function copyRuns(
+  from: Pick<Bakeoff, "call">,
+  to: Pick<Bakeoff, "call">,
+  appOf: (id: number) => Promise<Uint8Array>,
+  tell: (line: string) => void = () => {},
+): Promise<{ copied: number[]; left: number[]; crafts: number[]; conflicts: number[] }> {
   const { runs } = await from.call<{ runs: Run[] }>("list", {});
-  const have = new Set((await to.call<{ runs: Run[] }>("list", {})).runs.map((r) => r.id));
+  const have = new Map((await to.call<{ runs: Run[] }>("list", {})).runs.map((r) => [r.id, r]));
   const copied: number[] = [];
   const left: number[] = [];
   const crafts: number[] = [];
+  const conflicts: number[] = [];
+  // The same run as `to` has under its id: queued at the same moment, by the same agent, on the same prompt.
+  const same = (a: Run, b: Run) => a.created === b.created && a.agent === b.agent && a.prompt === b.prompt;
   for (const listed of [...runs].reverse()) {
-    if (have.has(listed.id)) continue;
+    const there = have.get(listed.id);
+    if (there && !same(there, listed)) {
+      conflicts.push(listed.id);
+      tell(`Run ${listed.id}: not copied, ${listed.id} there is another run.`);
+      continue;
+    }
+    if (listed.from !== undefined && conflicts.includes(listed.from)) {
+      conflicts.push(listed.id);
+      tell(`Run ${listed.id}: not copied, its source run ${listed.from} wasn't.`);
+      continue;
+    }
+    if (there && !there.copying) continue;
     if (listed.craft) {
       crafts.push(listed.id);
       continue;
@@ -576,7 +598,7 @@ async function copyRuns(from: Pick<Bakeoff, "call">, to: Pick<Bakeoff, "call">, 
     copied.push(run.id);
     tell(`Run ${run.id}: copied (${plural(log.length, "entry")}, ${plural(files.length, "file")}${run.app ? `, its app` : ""}).`);
   }
-  return { copied, left, crafts };
+  return { copied, left, crafts, conflicts };
 }
 
 /** The sandbox image, built from Dockerfile the first time this version of it is needed. */
@@ -844,8 +866,10 @@ if (process.argv[2] === "copy") {
     if (!res.ok) throw new Error(`Run ${id}'s app didn't come (${res.status}).`);
     return new Uint8Array(await res.arrayBuffer());
   };
-  const { copied, left, crafts } = await copyRuns(fileAt(from), fileAt(to), appOf, say);
-  say(`Copied ${plural(copied.length, "run")}${left.length ? `; left ${left.join(", ")}, not ended` : ""}${crafts.length ? `; left craft runs ${crafts.join(", ")}, which a copy can't carry whole` : ""}.`);
+  const { copied, left, crafts, conflicts } = await copyRuns(fileAt(from), fileAt(to), appOf, say);
+  say(
+    `Copied ${plural(copied.length, "run")}${left.length ? `; left ${left.join(", ")}, not ended` : ""}${crafts.length ? `; left craft runs ${crafts.join(", ")}, which a copy can't carry whole` : ""}${conflicts.length ? `; left ${conflicts.join(", ")}, whose ids the other file has for its own runs` : ""}.`,
+  );
   process.exit(0);
 } else {
   const [link] = process.argv.slice(2);

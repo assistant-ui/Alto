@@ -1,14 +1,17 @@
 - appOS is an OS on top of web app bundles. It rethinks what software looks like when developers don't host it.
 - Without hosting, apps no longer have to be data islands or walled gardens. They can be simple screens over data people own.
 - Every app still runs on its own; working with other apps is optional.
+- An app's frame storage (cookies, localStorage, IndexedDB) is an ephemeral cache: Safari wipes it at every quit. Real data goes in files or the app's backend.
 
 ## How we build
-
-- Less is more correct; systems naturally accumulate unless there is pressure to cut.
-- Agents check correctness better than people can. People check that it's what they meant.
-- Push to main with `pnpm land`, not git push: it rebases onto main and pushes again when main moved (scripts/land.mjs). No typecheck at land or push (Simon, Dec 12): a build error is caught when the release builds; `pnpm typecheck` is there to run by hand. A code-review bot runs on main and opens GitHub issues; fix them forward.
+- Minimalism: Less is more correct.
+- Agent maintained: People give you direction, but will not supervise the implementation.
+- Optimistic development: Ship as soon as you believe it works; review and telemetry prove you wrong. Develop in main and push to prod.
+- Test only what telemetry can't show: data and migrations, auth and secrets, the public API contract.
+- A breaking change moves its callers in the same change.
+- Eventual correctness: Async review of code changes and prod telemetry flag problems. Bugs, mistakes, build errors, type errors get filed as GitHub issues and agents fix the issues forward.
 - One-way doors (public API, data people own, npm releases other than 0.0.x patches) wait for a person. Everything else ships.
-- No tests in the repo. We test in prod: an automation watches production data and triggers an agent to fix forward when something goes wrong.
+- Push to main with `pnpm land`.
 
 ## Notes for coding agents
 
