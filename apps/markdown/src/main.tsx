@@ -233,7 +233,8 @@ async function place(incoming: string) {
 }
 
 async function importFile(file: File) {
-  if (file.size > 1024 * 1024) return say("That file is over 1 MB.");
+  // The most a document holds (backend/index.ts MAX_BYTES).
+  if (file.size > 900 * 1024) return say("That file is over 900 KB.");
   await place(await file.text());
 }
 
@@ -438,7 +439,7 @@ function Markdown() {
         <span className="min-w-0 flex-1 truncate px-1 text-right text-meta text-muted-foreground" role="status" aria-live="polite">
           {v.message}
         </span>
-        <Button variant={v.editing ? "default" : "outline"} size="sm" className="min-w-16" aria-pressed={v.editing} title="Edit (⌘E)" onClick={() => setEditing(!editing)}>
+        <Button variant={v.editing ? "default" : "outline"} size="sm" className="min-w-16" aria-pressed={v.editing} title={v.editing ? "Done (⌘E or Ctrl+E)" : "Edit (⌘E or Ctrl+E)"} onClick={() => setEditing(!editing)}>
           {v.editing ? "Done" : "Edit"}
         </Button>
         <input

@@ -70,9 +70,18 @@ export function GoogleSetup({ worker, client, account, words, onChange, onSigned
       <section className="space-y-2 py-3">
         <h3 className="font-medium">Your own Google OAuth client</h3>
         <p className="text-meta text-muted-foreground">
-          {app} reads {service} with an OAuth client from your own Google Cloud project, so {yours} goes from Google to you and no one else. In Google Cloud: turn on the {api}, set up the consent screen (External,
-          Testing, yourself as a test user), then Credentials → Create OAuth client ID → Web application, with this authorized redirect URI: <code className="break-all">{state.redirectUri}</code>. {app} asks only for {scope}. This
-          appOS keeps the client for {app}, sealed, and never shows it again.
+          {app} reads {service} with an OAuth client from your own Google Cloud project, so {yours} goes from Google to you and no one else. In Google Cloud:
+        </p>
+        <ol className="list-decimal space-y-1 pl-5 text-meta text-muted-foreground">
+          <li>Turn on the {api}.</li>
+          <li>Set up the consent screen: External, Testing, with yourself as a test user.</li>
+          <li>Under Credentials, create an OAuth client ID of type Web application.</li>
+          <li>
+            Add this authorized redirect URI: <code className="break-all">{state.redirectUri}</code>
+          </li>
+        </ol>
+        <p className="text-meta text-muted-foreground">
+          {app} asks only for {scope}. appOS stores the client sealed and never shows it again.
         </p>
         <form
           className="flex flex-col gap-2"

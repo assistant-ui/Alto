@@ -2,7 +2,7 @@
 // their key). The answer is asked for as JSON, so the page draws it itself: nothing the model writes is shown as HTML.
 import { appos } from "@assistant-ui/appos";
 import type { Kind } from "../backend/src/host";
-import { ask, evaluationItems, read, schema, system, tagged } from "./prompt";
+import { ask, evaluationItems, OPTION_SEP, read, schema, system, tagged } from "./prompt";
 
 /** `note`: something the person should know about how it was made (local development only). */
 export type Formatted = { title: string; items: string[]; note?: string };
@@ -30,7 +30,7 @@ function rough(kind: Kind, text: string, note: string): Formatted {
       items: evaluationItems({
         summary: "This is where the short version goes: what holds up, what doesn't, and where that leaves you.",
         thoughts: sentences.slice(0, 5).map((thought) => ({ thought, take: "A take needs appOS's AI. In appOS this says whether the thought holds up, and why." })),
-        options: ["Option one — a note on it", "Option two", "Option three"],
+        options: [`Option one${OPTION_SEP}a note on it`, "Option two", "Option three"],
         questions: sentences.filter((t) => t.endsWith("?")).slice(0, 2).map((question) => ({ question, guess: "A best guess" })),
       }),
       note,

@@ -37,7 +37,7 @@ const SOURCE_TABS: { source: Source; label: string }[] = [
 /** What a tab shows: a state's items, or (errors and perf) the source's dashboard. */
 type View = State | "overview";
 /** How a mark reads: "Fixed: <note>". */
-const MARKED: Record<State, string> = { new: "Reopened", "in-progress": "In progress", snoozed: "Snoozed", park: "Park", kill: "Kill", fixed: "Fixed", invalid: "Invalid", "needs-owner": "Needs you" };
+const MARKED: Record<State, string> = { new: "Reopened", "in-progress": "In progress", snoozed: "Snoozed", park: "Parked", kill: "Killed", fixed: "Fixed", invalid: "Invalid", "needs-owner": "Needs you" };
 /** How a step of an item's history reads. */
 const STEP: Record<Step["what"], string> = { posted: "Posted", updated: "Updated", marked: "Marked", back: "Back in New" };
 const BY: Record<NonNullable<Step["by"]>, string> = { page: "on this page", agent: "by an agent", harvest: "by Harvest" };
@@ -52,7 +52,7 @@ const ASK: Partial<Record<State, { question: string; button: string }>> = {
   new: { question: "Why put it back in New?", button: "Reopen" },
   park: { question: "Why park it?", button: "Park" },
   kill: { question: "Why kill it?", button: "Kill" },
-  fixed: { question: "Fixed where? The commit or PR's link", button: "Fixed" },
+  fixed: { question: "Fixed where? A link, AUI-1 or owner/repo#n", button: "Fixed" },
 };
 /** A severity's color: critical and high stand out, the rest are quiet. */
 const SEVERITY: Record<NonNullable<Facts["severity"]>, string> = {

@@ -133,11 +133,11 @@ function tagOf(p: Summary): string | undefined {
 function whatOf(p: Proposal): string {
   if (p.edit) {
     if (p.status === "applied") return `Edit, version ${p.version}, in effect: look at it`;
-    if (p.status === "returned") return `Edit, version ${p.version}, back with ${p.by} for your comment`;
+    if (p.status === "returned") return `Edit, version ${p.version}: sent back to ${p.by} with your comment`;
     if (p.status === "acknowledged") return `Edit, version ${p.version}: you said it looks good`;
     return `Edit, version ${p.version}, ${p.status}`;
   }
-  if (p.status === "returned") return `Proposal, back with ${p.by} for your comment`;
+  if (p.status === "returned") return `Proposal: sent back to ${p.by} with your comment`;
   if (p.status !== "pending") return `Proposal, ${p.status}`;
   if (p.kind === "constraint") return p.target === undefined ? "New constraint: waits for you" : p.text ? "Constraint change: waits for you" : "Constraint removal: waits for you";
   if (!p.text) return "Removal: waits for you";

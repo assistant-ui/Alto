@@ -95,7 +95,7 @@ const CHANGE = {
 const BlueprintsHost = resource((file: BlueprintsFile) => {
   const [state] = useStatewireState(() => ({ head: file.store.head() }));
   const proposed = useMcpEvent({ description: "A proposal waits for the owner: a new one, or one its proposer revised.", payload: CHANGE });
-  const decided = useMcpEvent({ description: "The owner decided on a change: acknowledged a proposal (it is the blueprint's next version), rejected it, or commented on a proposal or an edit (it went back to its author).", payload: CHANGE });
+  const decided = useMcpEvent({ description: "The owner decided on a change: acknowledged it (a proposal takes effect; an edit looks good), rejected it (removing a blueprint rejects what was open on it), or commented (it went back to its author).", payload: CHANGE });
   const { emit: emitProposed } = proposed;
   const { emit: emitDecided } = decided;
   useEffect(() => file.events.attach({ proposed: emitProposed, decided: emitDecided }), [file, emitProposed, emitDecided]);
@@ -145,7 +145,7 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
     {
       name: "blueprints",
       instructions:
-        "Blueprints: the owner's philosophies (how they judge work) and the specs of their software (one Markdown text per system, written as how it is now). A spec keeps goals, shape and the decisions the owner cares about, in short plain sentences; details stay in the code. A spec is not a constraint. The only constraints are the records in a blueprint's constraints list (read_blueprint lists them): hard rules the owner made. Nothing else is one, not even his own words, and you never write one into a text. read_blueprint, then edit with the whole new text and a one-line reason (rewrite it in place: never append a log, and prefer cutting to adding). A spec's edit applies at once and the owner reads it as a diff. A philosophy's change waits for the owner as a proposal, and so do propose_constraint (when a constraint is missing, or one doesn't fit) and remove_blueprint. A comment from the owner sends a change back to you: read_proposal, then revise it or reply (or withdraw a proposal). None of these tools decides. wait_for_events waits for proposed and decided.",
+        "Blueprints: the owner's philosophies (how they judge work) and the specs of their software (one Markdown text per system, written as how it is now). A spec keeps goals, shape and the decisions the owner cares about, in short plain sentences; details stay in the code. A spec is not a constraint. The only constraints are the records in a blueprint's constraints list (read_blueprint lists them): hard rules the owner made. Nothing else is one, not even their own words, and you never write one into a text. read_blueprint, then edit with the whole new text and a one-line reason (rewrite it in place: never append a log, and prefer cutting to adding). A spec's edit applies at once and the owner reads it as a diff. A philosophy's change waits for the owner as a proposal, and so do propose_constraint (when a constraint is missing, or one doesn't fit) and remove_blueprint. A comment from the owner sends a change back to you: read_proposal, then revise it or reply (or withdraw a proposal). None of these tools decides. wait_for_events waits for proposed and decided.",
       tools: {
         list_blueprints: tool({
           description: "Every blueprint (its id, title, kind, version, the code it describes, how many changes wait) and the changes still open.",
@@ -206,7 +206,7 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
           execute: ({ blueprint, kind, text, reason, by: who, base }, { commands }) => commands.edit(blueprint, kind, text, reason, who, base),
         }),
         propose_constraint: tool({
-          description: "Proposes one of a blueprint's constraints, a hard rule in a line: a new one (no id), a new wording of one (its id and text), or its removal (its id and remove). It waits for the owner: only an acknowledged proposal, or the owner himself, makes or changes one. Answers its number.",
+          description: "Proposes one of a blueprint's constraints, a hard rule in a line: a new one (no id), a new wording of one (its id and text), or its removal (its id and remove). It waits for the owner: only an acknowledged proposal, or the owner directly, makes or changes one. Answers its number.",
           parameters: {
             type: "object",
             properties: {

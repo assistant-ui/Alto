@@ -84,11 +84,13 @@ function Endpoint({ worker }: { worker: LiveWorker }) {
         <>
           <p className="font-mono text-meta [overflow-wrap:anywhere]">{address}</p>
           <p className="mt-2 text-meta text-muted-foreground">
-            Claude Code: <code className="font-mono [overflow-wrap:anywhere]">{command}</code>, then <code className="font-mono">/mcp</code> to sign in (on a machine without a browser:{" "}
-            <code className="font-mono">claude mcp login switchboard --no-browser</code>).{" "}
+            Claude Code: <code className="font-mono [overflow-wrap:anywhere]">{command}</code>{" "}
             <Button variant="ghost" size="sm" onClick={() => void navigator.clipboard?.writeText(command!)}>
               Copy
             </Button>
+          </p>
+          <p className="mt-1 text-meta text-muted-foreground">
+            Then run <code className="font-mono">/mcp</code> to sign in. No browser on that machine? <code className="font-mono">claude mcp login switchboard --no-browser</code>
           </p>
         </>
       ) : (
@@ -228,7 +230,7 @@ function AddConnection({ worker, run, commands }: { worker: LiveWorker; run: Run
   }
   return (
     <form aria-label="Add a connection" className="grid gap-1 py-3 sm:grid-cols-[1fr_2fr]" onSubmit={add}>
-      <Input aria-label="Name" placeholder="Name (Twenty)" value={name} className="h-control" onChange={(e) => setName(e.target.value)} />
+      <Input aria-label="Name" placeholder="Name (Linear)" value={name} className="h-control" onChange={(e) => setName(e.target.value)} />
       <Input aria-label="MCP server address" placeholder="https://crm.example.com/mcp" value={url} className="h-control" onChange={(e) => setUrl(e.target.value)} />
       <Button type="submit" variant="secondary" disabled={!name.trim() || !url.trim()}>
         Add connection

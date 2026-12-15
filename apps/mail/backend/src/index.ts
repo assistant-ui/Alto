@@ -77,7 +77,7 @@ export class Mail extends DurableObject {
 
   async #needSource(): Promise<MailSource> {
     const s = await this.#source();
-    if (!s) throw new MailError("no-source", "Connect your mail first.");
+    if (!s) throw new MailError("no-source", "Sign in to Gmail first.");
     return s;
   }
 

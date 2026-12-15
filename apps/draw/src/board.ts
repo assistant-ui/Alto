@@ -32,7 +32,11 @@ export type BoardCommands = {
 };
 
 export const COLORS = ["#111111", "#e5484d", "#f76b15", "#ffc53d", "#30a46c", "#0090ff", "#8e4ec6"];
+/** COLORS' names, in order. The first is the page's ink: dark on light paper, light on dark. */
+export const COLOR_NAMES = ["Ink", "Red", "Orange", "Yellow", "Green", "Blue", "Purple"];
 export const SIZES = [0.004, 0.009, 0.018];
+/** SIZES' names, in order. */
+export const SIZE_NAMES = ["Thin", "Medium", "Thick"];
 export const MAX_POINTS = 4000;
 export const MAX_STROKES = 5000;
 /** How far a point may be from the board's top left, in board widths, either way (validStroke). */

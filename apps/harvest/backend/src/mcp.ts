@@ -111,7 +111,7 @@ const ITEM = {
     id: { type: "string" },
     created: { type: "string", description: "When it arrived (ISO 8601)." },
     status: { type: "string", enum: STATES },
-    source: { type: "string", enum: SOURCES, description: "Where it came from: review (a review's finding, and every item from before sources), error (an error case) or perf (a slow-frame group)." },
+    source: { type: "string", enum: SOURCES, description: "Where it came from: review (a review's finding, and older items with no source), error (an error case) or perf (a slow-frame group)." },
     key: { type: "string", description: "An error or perf item's case (ER-12, PF-3): one item per source and key." },
     facts: { type: "object", description: "An error or perf item's case: severity, count, firstSeen, lastSeen, route, app, show (the command that shows it whole), p95 (ms)." },
     cameBack: { type: "object", description: "How often it came back (put back in New from fixed, park, kill or invalid), and when last (ISO 8601).", properties: { times: { type: "integer" }, last: { type: "string" } } },
@@ -136,7 +136,7 @@ const HarvestHost = resource((file: HarvestFile) => {
     payload: ITEM,
   });
   const marked = useMcpEvent({
-    description: `An item's status was set, on the page or with mark, or Harvest put it back to New (in-progress an hour with no mark, or a snooze over: changedBy "harvest"): the item as list shows it (its status, changed and changedBy, its note and links), with its text's first ${PREVIEW_CHARS} characters, and from, the status before.`,
+    description: `An item's status was set, on the page or with mark, or Harvest put it back to New (in-progress an hour with no mark, or a snooze or park that ended: changedBy "harvest"): the item as list shows it (its status, changed and changedBy, its note and links), with its text's first ${PREVIEW_CHARS} characters, and from, the status before.`,
     payload: { ...ITEM, properties: { ...ITEM.properties, from: { type: "string", enum: [...STATES, "keep"], description: "Its status before (keep: an item kept before Keep went away, back in New)." } }, required: [...ITEM.required, "from"] },
   });
   const { emit: emitPosted } = posted;
@@ -186,7 +186,7 @@ const HarvestHost = resource((file: HarvestFile) => {
     {
       name: "harvest",
       instructions:
-        "Harvest: friction, ideas and things worth deleting that coding agents post while they work, review findings, and error cases and slow-frame groups, and their triage. Each item has a source: review (a finding; every item from before sources too), error or perf. post adds one: say it plainly, with the card it came up in and where you are (repo, commit, run: your session); an error or perf case is posted with its source, its key (ER-12) and its facts, and posting that key again updates its item in place. list reads them newest first, each with its whole text; filter by status, source, key, card, since or changedSince (status changes), and pass next as before for the next page. mark triages one: in-progress when you start on it (mark it again within the hour, or it goes back to New), snoozed until a time when it should wait (it comes back to New then), park (optionally until a time, when it comes back), kill, fixed (with a link to the PR, commit or card), invalid or needs-owner, with a note saying why (every status but in-progress needs one). wait_for_events waits for posted, a new item, and marked, a status set on the page, by an agent, or by Harvest itself (back to New).",
+        "Harvest: friction, ideas and things worth deleting that coding agents post while they work, review findings, and error cases and slow-frame groups, and their triage. Each item has a source: review (a finding, and older items with no source), error or perf. post adds one: say it plainly, with the card it came up in and where you are (repo, commit, run: your session); an error or perf case is posted with its source, its key (ER-12) and its facts, and posting that key again updates its item in place. list reads them newest first, each with its whole text; filter by status, source, key, card, since or changedSince (status changes), and pass next as before for the next page. mark triages one: in-progress when you start on it (mark it again within the hour, or it goes back to New), snoozed until a time when it should wait (it comes back to New then), park (optionally until a time, when it comes back), kill, fixed (with a link to the PR, commit or card), invalid or needs-owner, with a note saying why (every status but in-progress needs one). wait_for_events waits for posted, a new item, and marked, a status set on the page, by an agent, or by Harvest itself (back to New).",
       tools: {
         post: tool({
           description: "Posts an item: friction, an idea, or something worth deleting, in plain words, and where it came from: the repository, the commit and your session, as the harvest CLI records them. An error case or slow-frame group comes with its source, key and facts: a key already there updates that item's text and facts, never a second item, and leaves its status as it is. Answers its id, and created (false: an update).",
@@ -234,7 +234,7 @@ const HarvestHost = resource((file: HarvestFile) => {
               id: { type: "string", description: "Only this item (h_…): harvest show. It comes with its history: every post, update, mark and return to New." },
               from: { type: "integer", description: "With id: the item's text from this character on (0-based), to read the rest of an item that came cut." },
               status: { type: "string", enum: STATES, description: "Only items in this status." },
-              source: { type: "string", enum: SOURCES, description: "Only items of this source (review includes every item from before sources)." },
+              source: { type: "string", enum: SOURCES, description: "Only items of this source (review includes older items with no source)." },
               key: { type: "string", description: "Only the item of this case (ER-12)." },
               card: { type: "string", description: "Only items posted with this card." },
               since: { type: "string", description: "Only items that arrived since: 30m, 2h, 3d, 1w, or a date or time (2026-11-20)." },

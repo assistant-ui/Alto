@@ -43,7 +43,7 @@ export function VocabularyDialog({
   const tooLong = lines.filter((line) => line.length > MAX_VOCABULARY_TERM_LENGTH);
   const tooMany = lines.length > MAX_VOCABULARY_TERMS;
   const problem = tooMany
-    ? `At most ${MAX_VOCABULARY_TERMS} words; this has ${lines.length}.`
+    ? `At most ${MAX_VOCABULARY_TERMS} entries. This has ${lines.length}.`
     : tooLong.length > 0
       ? `Each entry can be up to ${MAX_VOCABULARY_TERM_LENGTH} characters: ${tooLong.map((l) => `"${l}"`).join(", ")}.`
       : undefined;

@@ -1,7 +1,7 @@
 {
   "name": "Tracelake",
   "short_name": "Tracelake",
-  "description": "Your coding agents' sessions, kept raw. From Claude Code and Antigravity, as their own files, read as ATIF trajectories. The tracelake CLI imports them from your machines.",
+  "description": "Your coding agents' sessions in one place. The tracelake CLI imports Claude Code and Antigravity sessions from your machines, unchanged, and you read them here.",
   "start_url": "/",
   "display": "standalone",
   "icons": [

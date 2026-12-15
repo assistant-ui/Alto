@@ -97,7 +97,7 @@ const BrainDumpHost = resource((file: BrainDumpFile) => {
     write(text: string) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors change the dump.", { code: "forbidden" });
       if (typeof text !== "string") throw new StatewireReject("Send the dump's text.", { code: "empty" });
-      if (text.length > MAX_CHARS) throw new StatewireReject(`A dump is at most ${MAX_CHARS} characters.`, { code: "too-long" });
+      if (text.length > MAX_CHARS) throw new StatewireReject(`A dump can hold up to ${MAX_CHARS.toLocaleString("en-US")} characters. Shorten it to save.`, { code: "too-long" });
       file.store.write(text);
       state.text = text;
       file.events.emit("changed", { what: "text" }, this.caller);

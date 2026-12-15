@@ -149,7 +149,7 @@ async function load(src: Source) {
     asking = true;
     say(
       blocked
-        ? `Couldn't reach ${src.name}. If it is on your local network or tailnet, allow appOS to access your local network (the browser's prompt, or the site settings), then reload.`
+        ? `Couldn't reach ${src.name}. If it's on your local network, allow local network access for appOS, then reload.`
         : `Couldn't load the scenes: ${e instanceof Error ? e.message : String(e)}`,
     );
     return;
@@ -465,7 +465,7 @@ async function send(comment: string) {
 function openTyped(typed: string) {
   typedUrl = typed;
   const url = normalizeUrl(typed);
-  if (!url) return say("That isn't an http(s) URL.");
+  if (!url) return say("Enter a URL that starts with http:// or https://.");
   opened?.save(url);
   void load(fromUrl(url));
 }
@@ -622,7 +622,7 @@ function Bar({ v }: { v: typeof shown }) {
           {v.pins.length ? `Pins (${v.pins.length})` : "Pins"}
         </Button>
       )}
-      <p role="status" aria-live="polite" className="min-w-0 flex-1 truncate text-meta text-muted-foreground max-sm:order-last max-sm:basis-full">
+      <p role="status" aria-live="polite" title={v.status} className="min-w-0 flex-1 truncate text-meta text-muted-foreground max-sm:order-last max-sm:basis-full">
         {v.status}
       </p>
       <span
@@ -713,7 +713,7 @@ function Pins({ v }: { v: typeof shown }) {
       <h2 className="text-title">Pins</h2>
       {!groups.length && (
         <p className="mt-2 text-muted-foreground">
-          {v.pinsFailed ? "Couldn't read the pins. Open Pins again to retry." : registry?.feedback ? "No pins yet. Press C and click a frame." : "This source takes no pins."}
+          {v.pinsFailed ? "Couldn't read the pins. Open Pins again to retry." : registry?.feedback ? "No pins yet. Choose Comment, then click a frame." : "This source takes no pins."}
         </p>
       )}
       {groups.map((g) => (

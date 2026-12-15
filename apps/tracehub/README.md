@@ -10,8 +10,8 @@ reads at the file's address with the hosted API's own routes (`backend/index.ts`
 
 - **Who:** as on tracehub.aui.dev, a repository's traces are for people with write, maintain or admin access to it on
   GitHub (`backend/access.ts`), asked as each caller through appOS's GitHub (`appos.connections.github` in the manifest), among
-  the people the file is shared with. Uploading also needs the owner or editor role in the file, and only who uploaded a session replaces or retracts it. The page has appOS connect
-  GitHub and ask for it once. Without a GitHub App there are no pull request pages, checks or attached context.
+  the people the file is shared with. Uploading also needs the owner or editor role in the file, and only who uploaded a session replaces or retracts it. When the page opens, appOS
+  asks you to connect GitHub if you haven't, and asks once whether TraceHub may use it. Without a GitHub App there are no pull request pages, checks or attached context.
 - **Room:** traces are kept in the file's own storage, which the cloud caps at 256 MB. A full host refuses every
   upload with a 507 that says what to do. Its owner frees room on the page: the home list shows them every repository
   with what its traces take, those they can't read on GitHub too, and a repository's page has Delete on each trace and
@@ -31,6 +31,6 @@ reads at the file's address with the hosted API's own routes (`backend/index.ts`
   (gzipped, in 1 MB parts) and redacts on write and read as the hosted Worker does. A trace shows as Tracelake shows a
   session: each of its sessions turned into ATIF (`packages/atif`, `fromTracehub`) and drawn with atif-ui, under the
   appOS person who uploaded it. Its pages don't match tracehub.aui.dev's.
-- Install: `https://appos.assistant-ui.workers.dev/?install=/apps/tracehub/tracehub.swbn`, or Get in the App Store.
+- Install: `https://appos.assistant-ui.workers.dev/?install=/apps/tracehub/tracehub.swbn`, or open it from Home's Store tab.
   Release: `pnpm app publish tracehub` signs the next build, with the CLI in it, with
   `~/.config/appos/keys/appos-tracehub.pem` and uploads it to the App Store.

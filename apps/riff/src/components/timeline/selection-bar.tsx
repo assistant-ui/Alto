@@ -23,7 +23,7 @@ export function SelectionBar({
       {/* A phone's header has room for just the count. */}
       <span
         className="text-sm font-medium whitespace-nowrap tabular-nums"
-        title="⌘-click or ⌘-drag to add or take away points; ⌥-click a point for its whole subject, ⌥-drag to keep to one lane"
+        title="⌘/Ctrl-click or ⌘/Ctrl-drag to add or take away points; ⌥/Alt-click a point for its whole subject, ⌥/Alt-drag to keep to one lane"
       >
         {count}
         <span className="max-sm:sr-only"> point{count === 1 ? "" : "s"} selected</span>

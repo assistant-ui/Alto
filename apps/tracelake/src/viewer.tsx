@@ -16,20 +16,20 @@ import { fold } from "cmdfold";
 import { decompress } from "fzstd";
 import { useEffect, useState } from "react";
 import type { Part, Session } from "../backend/src/store";
-import { agentName, projectOf, size, when } from "./words";
+import { agentName, count, projectOf, size, when } from "./words";
 
 const decoder = new TextDecoder();
 
 async function fetchJson<T>(worker: LiveWorker, path: string, signal: AbortSignal): Promise<T> {
   const res = await worker.fetch(path, { signal });
-  if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { message?: string }).message ?? `${res.status}`);
+  if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { message?: string }).message ?? `Couldn't load the session (${res.status}). Reload to try again.`);
   return (await res.json()) as T;
 }
 
 /** One raw file's text: its blob's frames, decompressed. */
 async function raw(worker: LiveWorker, part: Part, signal: AbortSignal): Promise<string> {
   const res = await worker.fetch(`/api/raw/${part.key}`, { signal });
-  if (!res.ok) throw new Error(`${part.path}: ${res.status}`);
+  if (!res.ok) throw new Error(`Couldn't load ${part.path} (${res.status}). Reload to try again.`);
   const bytes = new Uint8Array(await res.arrayBuffer());
   signal.throwIfAborted();
   return decoder.decode(decompress(bytes));
@@ -89,7 +89,7 @@ export function SessionPage({ worker, session }: { worker: LiveWorker; session: 
         <p className="flex flex-wrap gap-x-3 text-meta text-muted-foreground">
           <span>{[projectOf(session), agentName(session.agent), session.machine].filter(Boolean).join(" · ")}</span>
           {session.first && <span>{when(session.first)}</span>}
-          <span>{`${size(session.bytes)} in ${session.files} files`}</span>
+          <span>{`${size(session.bytes)} in ${count(session.files, "file")}`}</span>
         </p>
         {session.cwd && <p className="truncate font-mono text-meta text-muted-foreground">{session.cwd}</p>}
       </div>

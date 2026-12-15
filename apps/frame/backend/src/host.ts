@@ -85,13 +85,19 @@ const invalid = (message: string) => new StatewireReject(message, { code: "inval
  * for one that went, or throws the reject.
  */
 function checkedBatch(nodes: Readonly<Record<string, SceneNode>>, ops: unknown): Record<string, SceneNode | null> {
-  if (Array.isArray(ops) && ops.length > MAX_OPS) throw new StatewireReject(`A change is at most ${MAX_OPS} ops.`, { code: "too-many" });
+  if (Array.isArray(ops) && ops.length > MAX_OPS) throw new StatewireReject("It's too big. Change fewer layers at a time.", { code: "too-many" });
   const parsed = parseOps(ops);
-  if (!parsed.ok) throw invalid(`Not a valid change (${parsed.error}).`);
+  if (!parsed.ok) {
+    console.error("[frame] invalid change:", parsed.error);
+    throw invalid("It isn't a valid change.");
+  }
   // The tree is checked before transact() too: its group fits and auto layout walk parents and children, which a
   // node put inside itself would never let end.
   const raw = treeError(apply({ ...emptyDoc(), nodes }, parsed.value).doc.nodes);
-  if (raw) throw invalid(`That change would break the layers (${raw}).`);
+  if (raw) {
+    console.error("[frame] change breaks the layer tree:", raw);
+    throw invalid("It would break the layer tree.");
+  }
   const after = transact({ ...emptyDoc(), nodes }, parsed.value).doc.nodes;
   const changed: Record<string, SceneNode | null> = {};
   for (const id of new Set([...Object.keys(nodes), ...Object.keys(after)])) {
@@ -102,12 +108,18 @@ function checkedBatch(nodes: Readonly<Record<string, SceneNode>>, ops: unknown):
       continue;
     }
     const checked = parseNode(node);
-    if (!checked.ok) throw invalid(`Not a valid change (node ${id}: ${checked.error}).`);
+    if (!checked.ok) {
+      console.error(`[frame] invalid change, node ${id}:`, checked.error);
+      throw invalid("It isn't a valid change.");
+    }
     changed[id] = node;
   }
   if (Object.keys(after).length > MAX_NODES) throw new StatewireReject(`A design holds at most ${MAX_NODES} layers. Delete some first.`, { code: "full" });
   const broken = treeError(after);
-  if (broken) throw invalid(`That change would break the layers (${broken}).`);
+  if (broken) {
+    console.error("[frame] change breaks the layer tree:", broken);
+    throw invalid("It would break the layer tree.");
+  }
   return changed;
 }
 

@@ -108,8 +108,8 @@ type LanguageModelErrorKind = "NotFound" | "NoPermissions" | "Blocked" | "";
 
 const ERRORS: Record<string, [LanguageModelErrorKind, string?]> = {
   "not-configured": ["NotFound", "Set up AI in appOS Settings."],
-  denied: ["NoPermissions", "appOS AI isn't allowed for this app."],
-  // In appOS's words, which say when to try again, or what the spend limit is and where to change it.
+  // In appOS's words, which say where to turn AI on, when to try again, or what the spend limit is and where to change it.
+  denied: ["NoPermissions"],
   "rate-limited": ["Blocked"],
   "over-limit": ["Blocked"],
   unavailable: ["", "appOS AI isn't available here."],

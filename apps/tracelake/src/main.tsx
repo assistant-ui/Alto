@@ -19,7 +19,7 @@ import type { Commands, State } from "../backend/src/host";
 import type { Session } from "../backend/src/store";
 import { SessionPage } from "./viewer";
 import { ago } from "appos-ui/ago";
-import { agentName, projectOf, size, tokens } from "./words";
+import { agentName, count, projectOf, size, tokens } from "./words";
 
 const NAME = manifest.name;
 document.title = NAME;
@@ -125,7 +125,7 @@ function Sessions({ state, worker }: { state: State; worker: LiveWorker }) {
   return (
     <div className="mx-auto max-w-5xl">
       <p className="flex flex-wrap items-center gap-x-3 gap-y-1 py-4 text-meta text-muted-foreground">
-        <span>{`${sessions.length.toLocaleString("en")} sessions`}</span>
+        <span>{count(sessions.length, "session")}</span>
         {room ? (
           <>
             <span>{`${size(state.stored)} of ${size(room.bytes)} stored, ${state.blobs.toLocaleString("en")} of ${room.blobs.toLocaleString("en")} files`}</span>
@@ -135,7 +135,7 @@ function Sessions({ state, worker }: { state: State; worker: LiveWorker }) {
             {room.owner && full > 0.8 && <MakeRoom room={room} used={state.stored} onMost={setMost} onGrant={reloadRoom} />}
           </>
         ) : (
-          <span>{`${size(state.stored)} stored, ${state.blobs.toLocaleString("en")} files`}</span>
+          <span>{`${size(state.stored)} stored, ${count(state.blobs, "file")}`}</span>
         )}
       </p>
       <table className="w-full table-fixed border-t text-left">
@@ -157,14 +157,14 @@ function Sessions({ state, worker }: { state: State; worker: LiveWorker }) {
                   <span className="truncate text-meta text-muted-foreground">{[projectOf(s), agentName(s.agent), s.machine].filter(Boolean).join(" · ")}</span>
                 </a>
               </td>
-              <td className="hidden truncate py-2.5 pr-3 text-meta text-muted-foreground md:table-cell">{s.model ?? "—"}</td>
+              <td className="hidden truncate py-2.5 pr-3 text-meta text-muted-foreground md:table-cell">{s.model}</td>
               <td className="py-2.5 pr-3 text-right text-meta tabular-nums" title={`${s.input.toLocaleString("en")} in (${s.cacheRead.toLocaleString("en")} cache read, ${s.cacheWrite.toLocaleString("en")} cache write), ${s.output.toLocaleString("en")} out`}>
                 {tokens(s.input + s.output)}
               </td>
-              <td className="hidden py-2.5 pr-3 text-right text-meta tabular-nums text-muted-foreground sm:table-cell" title={`${size(s.stored)} stored, ${s.files} files`}>
+              <td className="hidden py-2.5 pr-3 text-right text-meta tabular-nums text-muted-foreground sm:table-cell" title={`${size(s.stored)} stored, ${count(s.files, "file")}`}>
                 {size(s.bytes)}
               </td>
-              <td className="py-2.5 text-right text-meta text-muted-foreground">{s.last && Number.isFinite(Date.parse(s.last)) ? ago(Date.parse(s.last)) : "—"}</td>
+              <td className="py-2.5 text-right text-meta text-muted-foreground">{s.last && Number.isFinite(Date.parse(s.last)) ? ago(Date.parse(s.last)) : null}</td>
             </tr>
           ))}
         </tbody>

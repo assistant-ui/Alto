@@ -265,7 +265,7 @@ export function originOf(o: Record<string, unknown>): From {
 
 /**
  * A mark as any door sends it: { status, note?, links?, until? }. Every status but in-progress (an agent starting on it)
- * needs a note; fixed also needs a link; snoozed needs until (ms), when it comes back, and nothing else takes one. Keep,
+ * needs a note; fixed also needs a link; snoozed needs until (ms), when it comes back, park may take one, and nothing else does. Keep,
  * gone since build 11, is refused with what to send instead.
  */
 export function parseMark(o: Record<string, unknown>): Omit<Mark, "at"> | { error: string } {
@@ -278,13 +278,14 @@ export function parseMark(o: Record<string, unknown>): Omit<Mark, "at"> | { erro
   if (JSON.stringify(note).length > NOTE_CHARS + 2) return { error: `A note is at most ${NOTE_CHARS} characters.` };
   const links = o.links === undefined ? [] : o.links;
   if (!Array.isArray(links) || links.length > MAX_LINKS || !links.every((l) => typeof l === "string" && l.length <= LINK_CHARS && LINK.test(l)))
-    return { error: `links: up to ${MAX_LINKS}, each a URL, a card key (AUI-1) or owner/repo#n.` };
+    return { error: `A link is a URL, a card key (AUI-1) or owner/repo#n, up to ${MAX_LINKS}.` };
   if (o.status === "fixed" && !links.length) return { error: "fixed needs a link: the PR, commit or card." };
   // A park may say when it ends (a known error case's expiry); a snooze must.
   if (o.status !== "snoozed" && (o.status !== "park" || o.until === undefined)) return o.until === undefined ? { state: o.status, note, links: links as string[] } : { error: "until is for snoozed and park only." };
   const until = o.until;
+  if (until === undefined) return { error: "snoozed needs until: when it comes back to New." };
   if (typeof until !== "number" || !Number.isSafeInteger(until) || until <= now || until > now + MAX_SNOOZE_MS)
-    return { error: `${o.status} needs until: when it comes back to New, within a year.` };
+    return { error: "until is a time within the next year: when it comes back to New." };
   return { state: o.status, note, links: links as string[], until };
 }
 

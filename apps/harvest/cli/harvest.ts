@@ -32,7 +32,7 @@ import type { Client } from "@modelcontextprotocol/client";
 import { SignedOut, auth, hostOf, signIn, signInAt, userName } from "../../../packages/appos-cli/src/auth.ts";
 import { connect, type McpFile } from "../../../packages/appos-cli/src/mcp-app.ts";
 import pkg from "./package.json" with { type: "json" };
-import { lookupFile } from "../../../packages/appos-cli/src/surface.ts";
+import { commandOf, lookupFile } from "../../../packages/appos-cli/src/surface.ts";
 import { MAX_BYTES, SOURCES, STATES, type Listed } from "../backend/src/items.ts";
 
 /** Who calls Harvest's MCP server: this CLI, its version put in at its build (vite inlines package.json). */
@@ -47,8 +47,8 @@ const USAGE = `usage:
   harvest - [--card <KEY>]          the text from stdin
   harvest list [--status <s>] [--source <source>] [--card <KEY>] [--since <2h|3d|date>] [--changed-since <when>] [--json]
                                     items, newest first, each with its whole text;
-                                    --source: review (findings, and every item from
-                                    before sources), error or perf (error cases and
+                                    --source: review (findings, and older items with
+                                    no source), error or perf (error cases and
                                     slow-frame groups); --changed-since: only those
                                     whose status changed since
   harvest show <id> [--json]        one item, with its whole text, its mark and its history
@@ -56,7 +56,8 @@ const USAGE = `usage:
                                     triage one: every status but in-progress needs
                                     a --note; fixed also needs a --link (up to 3);
                                     in-progress goes back to new after an hour unless
-                                    marked again; snoozed needs --until, when it comes back
+                                    marked again; snoozed needs --until, when it comes back;
+                                    park can take one too
   harvest login <link>              sign in, and post to the Harvest file at this link
                                     (Share in appOS, Copy link)
 statuses: ${STATUSES}
@@ -85,8 +86,11 @@ function savedFile(): McpFile {
   return die(`Harvest needs a sign-in, and the file to post to: harvest login <its link> (Share in appOS, Copy link). Harvest has no URL that takes posts without one.`);
 }
 
-/** What to say when this machine isn't signed in: a sign-in needs its owner at their terminal. */
-const signInFirst = (url: string) => `Not signed in to Harvest at ${hostOf(url)}. Ask your owner to run this at their own terminal: harvest login ${url}`;
+/** What to say when this machine isn't signed in: a sign-in needs a person at a terminal, so an agent asks its owner. */
+const signInFirst = (url: string) =>
+  process.stdin.isTTY && process.stdout.isTTY
+    ? `Not signed in to Harvest at ${hostOf(url)}. Run: harvest login ${url}`
+    : `Not signed in to Harvest at ${hostOf(url)}. Ask your owner to run this at their own terminal: harvest login ${url}`;
 
 /** A connected client of the file's MCP server; signed out: what to run. */
 async function open(file: McpFile): Promise<Client> {
@@ -262,13 +266,13 @@ async function login(raw: string) {
   }
   // Only a Harvest file: the machine's failure logs go where this points, so a file of another app (one whose tools
   // are named the same) never takes them.
-  if (found.app !== HARVEST_APP) die(`That file isn't a Harvest: it is ${found.app.slice(0, 200)}'s.`, 2);
+  if (found.app !== HARVEST_APP) die(`That link isn't a Harvest file: it's a ${commandOf(found.app) ?? found.app.slice(0, 200)} file.`, 2);
   const file = asFile(found.url);
   const client = await signingIn(signInAt(found.url), () => connect(file, CALLER)).catch((error: unknown) => die(`Couldn't reach Harvest: ${error instanceof Error ? error.message : String(error)}`));
   try {
     const { tools } = await client.listTools();
     const missing = ["post", "list", "mark"].filter((name) => !tools.some((t) => t.name === name));
-    if (missing.length) die(`That file isn't a Harvest: its MCP server has no ${missing.join(", ")}.`, 2);
+    if (missing.length) die(`That link isn't a Harvest file: it has no ${missing.join(", ")} ${missing.length === 1 ? "tool" : "tools"}.`, 2);
   } finally {
     await client.close().catch(() => {});
   }

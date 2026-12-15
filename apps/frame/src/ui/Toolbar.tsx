@@ -17,8 +17,10 @@ const TOOLS: { tool: Tool; icon: IconName; label: string }[] = [
   { tool: "hand", icon: "hand", label: "Hand (H)" },
 ];
 
-/** The modifier key's symbol in shortcut hints. */
-const MOD = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘" : "Ctrl+";
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.userAgent);
+/** The modifier keys in shortcut hints: Mac glyphs on a Mac, names elsewhere. */
+const MOD = IS_MAC ? "⌘" : "Ctrl+";
+const SHIFT = IS_MAC ? "⇧" : "Shift+";
 
 export type Sheet = "layers" | "properties" | null;
 
@@ -34,10 +36,10 @@ function ZoomMenu() {
     return () => window.removeEventListener("pointerdown", close);
   }, [open]);
   const items: [string, string, () => void][] = [
-    ["Zoom in", `${MOD}+`, () => zoomBy(editor, ZOOM_STEP)],
-    ["Zoom out", `${MOD}−`, () => zoomBy(editor, 1 / ZOOM_STEP)],
-    ["Zoom to fit", "⇧1", () => zoomToFit(editor, false)],
-    ["Zoom to selection", "⇧2", () => zoomToFit(editor, true)],
+    ["Zoom in", IS_MAC ? "⌘+" : "Ctrl+=", () => zoomBy(editor, ZOOM_STEP)],
+    ["Zoom out", IS_MAC ? "⌘−" : "Ctrl+-", () => zoomBy(editor, 1 / ZOOM_STEP)],
+    ["Zoom to fit", `${SHIFT}1`, () => zoomToFit(editor, false)],
+    ["Zoom to selection", `${SHIFT}2`, () => zoomToFit(editor, true)],
     ["Zoom to 100%", `${MOD}0`, () => zoomTo(editor, 1)],
   ];
   return (
@@ -97,7 +99,7 @@ export function HistoryButtons() {
   return (
     <>
       <IconButton icon="undo" label={`Undo (${MOD}Z)`} disabled={!canUndo} onClick={() => editor.undo()} />
-      <IconButton icon="redo" label={`Redo (⇧${MOD}Z)`} disabled={!canRedo} onClick={() => editor.redo()} />
+      <IconButton icon="redo" label={`Redo (${IS_MAC ? "⇧⌘Z" : "Ctrl+Shift+Z"})`} disabled={!canRedo} onClick={() => editor.redo()} />
     </>
   );
 }

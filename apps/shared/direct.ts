@@ -7,8 +7,8 @@
 import { backend, CloudError, type LiveWorker } from "@assistant-ui/appos";
 
 const UNREACHABLE: Record<string, string> = {
-  "no-broker": "This appOS can't hand the app a token of its own for this file's host (signed out, or a host without direct calls), and the app doesn't send your data through appOS.",
-  "wrong-host": "This file's host doesn't take the app's calls directly here, and the app doesn't send your data through appOS.",
+  "no-broker": "Can't reach this file's host. If you're signed out of appOS, sign in and try again. This app never sends your data through appOS.",
+  "wrong-host": "This file's host doesn't accept direct calls from here, and this app never sends your data through appOS.",
 };
 
 /** `worker`'s method `method` with `args`, as `worker.call` does, but straight to the host. Throws a CloudError. */

@@ -145,7 +145,7 @@ function MapBody({
                       </span>
                     </SidebarTrigger>
                   </TooltipTrigger>
-                  <TooltipContent>Show the transcript (⌘J)</TooltipContent>
+                  <TooltipContent>Show the transcript (Ctrl/Cmd+J)</TooltipContent>
                 </Tooltip>
               </span>
             </span>

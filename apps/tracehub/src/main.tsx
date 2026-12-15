@@ -76,10 +76,10 @@ function Connect({ line }: { line?: string | null }) {
       <p className="mb-2 font-medium text-body">Upload traces here from the tracehub CLI</p>
       {line ? (
         <>
-          <p className="mb-2">In a terminal (Node 22 or newer), run</p>
+          <p className="mb-2">In a terminal (Node 22.13 or newer), run</p>
           <CommandLine line={line} />
           <p className="mt-2">
-            It installs tracehub in ~/.local/bin and sets it up for this file: sign in to GitHub, allow the CLI in the browser, and keep its Git hooks. Your next push uploads the traces of its commits here.{" "}
+            It installs tracehub in ~/.local/bin and sets it up for this file: sign in to GitHub, allow the CLI in the browser, and install its Git hooks. Your next push uploads the traces of its commits here.{" "}
             <code className="font-mono">tracehub upgrade</code> updates it from this app.
           </p>
         </>
@@ -182,9 +182,13 @@ function Traces({ worker, host, owner, repo }: { worker: LiveWorker; host: HostS
       <AlertDialog open={asked !== undefined} onOpenChange={(open) => !open && setAsked(undefined)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{asked === "all" ? `Delete all ${traces.length} traces of ${owner}/${repo}?` : "Delete this trace?"}</AlertDialogTitle>
+            <AlertDialogTitle>
+              {asked !== "all" ? "Delete this trace?" : traces.length === 1 ? `Delete the only trace of ${owner}/${repo}?` : `Delete all ${traces.length} traces of ${owner}/${repo}?`}
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              {asked === "all" ? "Every session of them" : "Every session of it"} goes for everyone, whoever uploaded it, and its room in this file is free again. You can't undo this. An uploader can upload a trace again.
+              {asked === "all" && traces.length > 1
+                ? "This deletes every session of these traces, whoever uploaded them, and frees their space. You can't undo this, but uploaders can upload them again."
+                : "This deletes every session of this trace, whoever uploaded it, and frees its space. You can't undo this, but uploaders can upload it again."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

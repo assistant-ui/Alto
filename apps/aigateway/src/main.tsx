@@ -86,7 +86,7 @@ function Gateway() {
         <KeyRow key={p} provider={p} saved={keys?.find((k) => k.provider === p)} onChange={change} />
       ))}
       {problem && <p className="py-2 text-meta text-destructive">{problem}</p>}
-      <h2 className="pt-6 pb-2 text-title">Calls</h2>
+      <h2 className="pt-6 pb-2 text-title">Calls, last 30 days</h2>
       {usage.length === 0 ? (
         <p className="py-2 text-muted-foreground">No app has called through AI Gateway yet.</p>
       ) : (

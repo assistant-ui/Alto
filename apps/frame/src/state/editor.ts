@@ -193,7 +193,7 @@ export class Editor {
    * which holds its inverse, no longer matches what happened and goes too. Says why.
    */
   refused(message: string) {
-    this.set({ history: emptyHistory, notice: `That change wasn't kept: ${message}` });
+    this.set({ history: emptyHistory, notice: `That change wasn't kept. ${message}` });
   }
 
   select(ids: readonly string[]) {

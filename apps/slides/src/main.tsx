@@ -411,7 +411,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
         const merged = back && mine.current !== undefined ? rebase(deck, mine.current, back.text) : undefined;
         if (!back || merged?.lost) {
           setYours(r.text);
-          setProblem("Those lines changed again since, so yours can't go back on their own: copy what you need from your version below.");
+          setProblem("Those lines changed again, so yours can't be put back automatically. Copy what you need from your version below.");
           return;
         }
         const pending = (replacing.current ??= { revs: [], ranges: [] });
@@ -431,7 +431,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
     );
   const notice = lost && (
     <div role="alert" className="mx-gutter mt-3 grid gap-2 rounded-lg border px-3 py-2.5 text-meta">
-      <p>Someone else changed the same lines while you edited, and their edit replaced yours. Yours is kept.</p>
+      <p>Someone else changed the same lines while you edited, and their edit replaced yours. Yours is here until you dismiss this.</p>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="secondary" onClick={() => (yours === undefined ? void show() : setYours(undefined))}>
           {yours === undefined ? "Show yours" : "Hide yours"}

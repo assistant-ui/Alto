@@ -98,7 +98,7 @@ export function ReviewsScreen({ data: { reviews, trust, open } }: { data: Review
             ))}
           </Section>
           <Section title="Calibrate">
-            <Lede>A one-off disagreement is error rate. When one principle diverges again and again, the gardener proposes a philosophy edit.</Lede>
+            <Lede>One disagreement is noise. When you keep disagreeing on one principle, an agent can propose a philosophy edit.</Lede>
             {open.length ? (
               open.map((o) => (
                 <Row
@@ -465,7 +465,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
         </form>
       </Section>
       <Colophon>
-        {"Your answers feed trust per principle and the gardener's look at the philosophy: "}
+        {"Your answers feed trust per principle and future philosophy edits: "}
         <Link to="/r" className="underline underline-offset-2">
           Reviews
         </Link>

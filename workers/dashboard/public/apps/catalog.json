@@ -120,7 +120,7 @@
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:tracelake",
       "name": "Tracelake",
-      "description": "Your coding agents' sessions (Claude Code, Antigravity), kept raw and read as ATIF trajectories.",
+      "description": "Your coding agents' sessions from Claude Code and Antigravity, in one place.",
       "icon": "tracelake/icon.svg",
       "publisher": "appos.assistant-ui.workers.dev",
       "feed": "tracelake/updates.json",

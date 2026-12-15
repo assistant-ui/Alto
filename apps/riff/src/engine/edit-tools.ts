@@ -112,8 +112,8 @@ export function editTools(session: Session, runId: string, fallbackAt: number, o
    * stays unprocessed and the next run retries it.
    */
   const assertApplied = () => {
-    if (gaveUp) throw new Error(`Edits were rejected ${failedBatches} times in a row; the transcript is left for the next run.`);
-    if (retrying) throw new Error("The model ended without resending its rolled-back edits; the transcript is left for the next run.");
+    if (gaveUp) throw new Error("The model's edits didn't apply.");
+    if (retrying) throw new Error("The model's edits didn't apply.");
   };
 
   const tools = {

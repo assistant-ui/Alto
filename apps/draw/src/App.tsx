@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useStatewire } from "statewire";
+import { useStatewire, type StatewireClient } from "statewire";
 import { appos, CloudError, type AppFile, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "appos-statewire/client";
 import { ago } from "appos-ui/ago";
-import { COLORS, EDGE, MAX_POINTS, SIZES, type BoardCommands, type BoardState, type Stroke } from "./board";
+import { COLOR_NAMES, COLORS, EDGE, MAX_POINTS, SIZE_NAMES, SIZES, type BoardCommands, type BoardState, type Stroke } from "./board";
 import { moveBoard } from "./move";
 
 const BOARD_KEY = "draw:board";
@@ -61,6 +61,18 @@ function thin(points: number[]): number[] {
 
 /** The default pen draws in the page's own ink: dark on light paper, light on dark. */
 const INK = COLORS[0];
+
+/** What the bar says about the board's connection: nothing while it waits to start. */
+const connectionText = (c: StatewireClient.ConnectionState) =>
+  c.status === "connecting"
+    ? "Connecting…"
+    : c.status === "connected"
+      ? "Live"
+      : c.status === "retrying"
+        ? "Reconnecting…"
+        : c.status === "stopped"
+          ? `Disconnected${c.message ? `: ${c.message}` : ""}`
+          : "";
 
 function useBoard(): Phase {
   const [phase, setPhase] = useState<Phase>({ kind: "connecting" });
@@ -252,12 +264,12 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
           Boards
         </button>
         <div className="swatches" role="radiogroup" aria-label="Colour">
-          {COLORS.map((c) => (
+          {COLORS.map((c, i) => (
             <button
               key={c}
               role="radio"
               aria-checked={c === color}
-              aria-label={c}
+              aria-label={COLOR_NAMES[i]}
               className="swatch"
               style={{ background: c }}
               onClick={() => setColor(c)}
@@ -265,14 +277,14 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
           ))}
         </div>
         <div className="sizes" role="radiogroup" aria-label="Size">
-          {SIZES.map((s) => (
-            <button key={s} role="radio" aria-checked={s === size} aria-label={`Size ${s}`} className="size" onClick={() => setSize(s)}>
+          {SIZES.map((s, i) => (
+            <button key={s} role="radio" aria-checked={s === size} aria-label={SIZE_NAMES[i]} className="size" onClick={() => setSize(s)}>
               <span style={{ width: 4 + s * 400, height: 4 + s * 400 }} />
             </button>
           ))}
         </div>
         <span className="spacer" />
-        <span className={`status ${connection.status}`}>{state ? connection.status : "connecting"}</span>
+        <span className={`status ${connection.status}`}>{state ? connectionText(connection) : "Connecting…"}</span>
         {writer ? (
           <>
             {/* Only over a board that shows: one still connecting, or hidden behind Boards, isn't what they'd undo or clear. */}

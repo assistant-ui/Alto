@@ -12,7 +12,7 @@ import { createRoot } from "react-dom/client";
 import { StatewireSendError, useStatewire } from "statewire";
 import type { Commands, Kind, Output, State } from "../backend/src/host";
 import { format } from "./format";
-import { evaluationOf, type NoteType, untagged } from "./prompt";
+import { evaluationOf, type NoteType, optionParts, untagged } from "./prompt";
 
 /**
  * A command that failed because the page's stream to the file stopped: the one in flight then ("command lost
@@ -97,7 +97,7 @@ function asText(o: Output): string {
         (t) => `- ${t.thought}${t.take ? `\n  Take: ${t.take}` : ""}`,
       ),
       e.options.length
-        ? `Worth considering:\n${e.options.map((x) => `- ${x}`).join("\n")}`
+        ? `Worth considering:\n${e.options.map(optionParts).map(({ name, note }) => `- ${name}${note ? `: ${note}` : ""}`).join("\n")}`
         : "",
       e.questions.length
         ? `Open questions:\n${e.questions.map((q) => `- ${q.question}${q.guess ? ` (best guess: ${q.guess})` : ""}`).join("\n")}`
@@ -213,11 +213,11 @@ function Evaluation({ title, items }: { title: string; items: string[] }) {
           <h3 className="eval-stage">Worth considering</h3>
           <ul className="eval-branch eval-options">
             {e.options.map((o, i) => {
-              const [name, ...note] = o.split(" — ");
+              const { name, note } = optionParts(o);
               return (
                 <li key={i}>
                   <strong>{name}</strong>
-                  {note.length > 0 && <span>{note.join(" — ")}</span>}
+                  {note && <span>{note}</span>}
                 </li>
               );
             })}

@@ -39,7 +39,7 @@ export class Tracelake extends DurableObject<Env> {
 
   get #blobs(): Blobs {
     const blobs = this.env.appos?.blobs;
-    if (!blobs) throw new Refusal("no-blobs", "This host keeps no blobs, and Tracelake keeps its files in them.", 501);
+    if (!blobs) throw new Refusal("no-blobs", "This host has no file storage, which Tracelake needs.", 501);
     return blobs;
   }
 

@@ -178,7 +178,7 @@ export class Host extends DurableObject<Env> {
       const scope = repoScope({ owner: seg[1]!, repo: seg[2]! });
       if (!scope) return error(400, "owner and repository must be GitHub names");
       if (method !== "GET" && !caller.roles.some((r) => WRITERS.includes(r)))
-        return error(403, "A viewer of this TraceHub host reads its traces: its owner or an editor uploads, retracts and links them.");
+        return error(403, "You can only read this TraceHub host. Ask its owner for edit access to upload, retract or link traces.");
       if (!(await this.#may(scope, caller))) return error(403, refusal(scope));
       if (seg[3] === "traces" && seg[5] === "sessions" && seg.length === 7 && method === "PUT") return this.#upload(request, scope, seg[4]!, seg[6]!, caller);
       if (seg[3] === "traces" && seg.length === 5 && method === "DELETE") return this.#retract(scope, seg[4]!, caller);
@@ -261,7 +261,7 @@ export class Host extends DurableObject<Env> {
     const raw = new Uint8Array(await request.arrayBuffer());
     // The CLI gzips what it sends an app host, which takes 1 MB a request.
     const text = (request.headers.get("content-type") ?? "").startsWith("application/gzip") ? await gunzip(raw, MAX_TRACE_BYTES) : new TextDecoder().decode(raw);
-    if (text === undefined || text.length > MAX_TRACE_BYTES) return error(413, `trace is larger than ${MAX_TRACE_BYTES} bytes`);
+    if (text === undefined || text.length > MAX_TRACE_BYTES) return error(413, "A trace can be at most 8 MB.");
     const upload = parseTraceUpload(JSON.parse(text));
     if (!upload || upload.agent !== ref.agent) return error(400, "body must be a trace: agent, committedAt, turns, sourcemap, title? and model?");
     try {
@@ -277,7 +277,7 @@ export class Host extends DurableObject<Env> {
   async #retract(scope: RepoScope, traceId: string, caller: Caller): Promise<Response> {
     if (!isTraceId(traceId)) return error(400, "id must be a 16-hex trace id");
     const retracted = await retractTrace(this.#bucket, scope, traceId, await this.#uploader(caller.user), new Date());
-    if (retracted === undefined) return error(404, "no session of this trace was uploaded by you");
+    if (retracted === undefined) return error(404, "You uploaded no session of this trace.");
     return json({ retracted });
   }
 
@@ -286,7 +286,7 @@ export class Host extends DurableObject<Env> {
     if (!SHA.test(sha)) return error(400, "sha must be a 40-hex commit");
     if (!isTraceId(traceId)) return error(400, "id must be a 16-hex trace id");
     const mine = this.#sql(`SELECT 1 FROM sessions WHERE owner = ? AND repo = ? AND trace = ? AND uploader = ? LIMIT 1`, scope.owner, scope.repo, traceId, caller.user);
-    if (!mine.length) return error(404, "no session of this trace was uploaded by you");
+    if (!mine.length) return error(404, "You uploaded no session of this trace.");
     this.#sql(`INSERT OR IGNORE INTO commits (owner, repo, sha, trace, at) VALUES (?, ?, ?, ?, ?)`, scope.owner, scope.repo, sha, traceId, new Date().toISOString());
     return json({ sha, traceId, pulls: [] });
   }

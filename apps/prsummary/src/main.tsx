@@ -23,7 +23,9 @@ function githubProblem(e: unknown, ref: PrRef, viaAppos: boolean): string {
     return `GitHub didn't show ${label(ref)} to you through appOS. If it's private, install appOS's GitHub App on ${ref.owner} (appOS Settings → Connections), or check the link.`;
   if (/^GitHub 401/.test(m)) return "GitHub refused the token. Paste a new one under GitHub token.";
   if (/^GitHub 40[34]/.test(m)) return `GitHub didn't show ${label(ref)} to your token. Give the token read access to ${ref.owner}/${ref.repo} (Contents and Pull requests), or check the link.`;
-  return m;
+  if (/^GitHub rate limit/.test(m)) return "GitHub's rate limit was reached. Try again in a few minutes.";
+  const status = /^GitHub (\d{3}) for /.exec(m)?.[1];
+  return status ? `GitHub answered ${status}. Try again.` : m;
 }
 
 routeGithubThroughAppos();
@@ -68,12 +70,12 @@ function TokenForm({ store, onSaved, onCancel, why }: { store: Store; onSaved: (
       </h2>
       {why && <p className="mt-1.5 text-[13.5px] leading-relaxed">{why}</p>}
       <p className="mt-1.5 text-[13.5px] leading-relaxed text-muted-foreground">
-        PR Summaries reads pull requests through appOS once you connect GitHub in appOS Settings → Connections. Until then, it can use your own GitHub token: make a{" "}
+        Until then, use your own GitHub token: a{" "}
         <a href={TOKEN_URL} className="text-brand underline underline-offset-2">
           fine-grained token
         </a>{" "}
-        with read access to Contents and Pull requests on your repos, or paste the output of <code className="font-mono">gh auth token</code>. It is kept sealed in
-        your PR Summaries file, and signed out only until you close the app.
+        with read access to Contents and Pull requests on your repos, or the output of <code className="font-mono">gh auth token</code>. It's kept encrypted in
+        your PR Summaries file. Signed out, it's kept only until you close the app.
       </p>
       <div className="mt-4 flex gap-2">
         <input type="password" autoComplete="off" aria-label="Token" placeholder="github_pat_…" value={value} onChange={(e) => setValue(e.target.value)} className={INPUT} />
@@ -180,7 +182,7 @@ function App({ store }: { store: Store }) {
       log(`Reading ${name} from GitHub…`);
       const shell = import("just-bash");
       // A missing interpreter would turn every command into another failed tool result for the model.
-      void shell.catch(() => controller.abort(new Error("Couldn't load the PR shell. Reconnect and try again.")));
+      void shell.catch(() => controller.abort(new Error("Couldn't finish loading. Check your connection and try again.")));
       const [pr, { runAgent }] = await Promise.all([read(), import("./agent")]);
       signal.throwIfAborted();
       if (!pr) return;

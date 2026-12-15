@@ -121,7 +121,7 @@ function follow(session: Session, runId: string, model: LanguageModel, asked: st
        * run, so its transcript stays for the next one. The model's own finish reason says so, not a token count.
        */
       assertWhole() {
-        if (lastFinish === "length") throw new Error("The model reached its output limit before it finished; the transcript is left for the next run.");
+        if (lastFinish === "length") throw new Error("The model's answer was cut off.");
       },
     },
   );

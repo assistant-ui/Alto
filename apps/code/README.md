@@ -87,7 +87,7 @@ guest changed, for the Explorer. With no process host on the web the workbench
 never opens a default profile itself (Ctrl+` only shows the panel, and New
 Terminal asks which profile), so the extension binds Ctrl+` (while there's no
 terminal) and Ctrl+Shift+` to its New Linux Terminal. The kernel ships gzipped
-in `linux/` (12.7 MB, 4.8 MB so) next to its licenses (`LICENSE`, GPL-2.0, for
+in `linux/` (12.7 MB, 4.8 MB gzipped) next to its licenses (`LICENSE`, GPL-2.0, for
 Linux and BusyBox; `LICENSE-MIT` for unkernel's SDK; `THIRD-PARTY.md`) and
 `SOURCE.md`, which names the complete corresponding source and carries the
 GPL-2.0 written offer (`linux/vite.ts` puts them there, from

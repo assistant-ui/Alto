@@ -52,7 +52,7 @@ function MailHtml({ html }: { html: string }) {
   }, [html]);
   return (
     <>
-      {blocked > 0 && <p className="px-1 pb-2 text-meta text-muted-foreground">{blocked === 1 ? "1 remote image or style wasn't loaded" : `${blocked} remote images or styles weren't loaded`}, so the sender can't see you opened it.</p>}
+      {blocked > 0 && <p className="px-1 pb-2 text-meta text-muted-foreground">{blocked === 1 ? "1 image or style wasn't loaded" : `${blocked} images or styles weren't loaded`}, so the sender can't see you opened it.</p>}
       <div ref={ref} className="overflow-hidden rounded-lg border" />
     </>
   );
@@ -138,7 +138,7 @@ function Reader({ worker, id, onOpen, onBack }: { worker: LiveWorker; id: string
                 </>
               )}
             </p>
-            {shown.stale && <p className="text-destructive">Shown as read {ago(shown.at)}: {shown.stale}</p>}
+            {shown.stale && <p className="text-destructive">Last updated {ago(shown.at)}. {shown.stale}</p>}
           </div>
           <MessageBody key={m.id} message={m} />
           {m.thread.length > 1 && (
@@ -179,7 +179,7 @@ function Row({ m, open, onOpen }: { m: MailSummary; open: boolean; onOpen: () =>
       </span>
       <span className={`block truncate ${m.unread ? "font-medium" : ""}`}>{m.subject || "(No subject)"}</span>
       <span className="block truncate text-meta text-muted-foreground">
-        {labels.length > 0 && <span className="pr-1">{labels.join(" · ")} —</span>}
+        {labels.length > 0 && <span className="pr-1">{labels.join(" · ")}:</span>}
         {m.snippet}
       </span>
     </button>
@@ -245,7 +245,7 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
           <Input aria-label="Search mail" placeholder="Search mail" value={typed} className="h-control flex-1" onChange={(e) => setTyped(e.target.value)} />
         </form>
         <Button variant="ghost" size="sm" onClick={onSettings}>
-          Accounts
+          Account
         </Button>
       </header>
       <div className="flex min-h-0 flex-1">
@@ -275,7 +275,7 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
               </Button>
             ))}
           </div>
-          {(problem || shown?.stale) && <p className="px-gutter py-2 text-meta text-destructive">{shown ? `Shown as read ${ago(shown.at)}. ` : ""}{problem ?? shown?.stale}</p>}
+          {(problem || shown?.stale) && <p className="px-gutter py-2 text-meta text-destructive">{shown ? `Last updated ${ago(shown.at)}. ` : ""}{problem ?? shown?.stale}</p>}
           {shown?.skipped?.map((s) => (
             <p key={s.account} className="px-gutter py-1 text-meta text-muted-foreground">
               {s.account}: {s.error}
@@ -291,6 +291,7 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
               </Button>
             </div>
           )}
+          {shown?.more && limit >= 50 && <p className="px-gutter pt-3 text-meta text-muted-foreground">Showing the first 50. Search to narrow it down.</p>}
           <p className="px-gutter py-3 text-meta text-muted-foreground">
             {`${status.accounts?.[0]?.account ?? "Gmail"}, read-only.`}
           </p>

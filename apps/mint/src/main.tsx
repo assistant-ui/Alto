@@ -68,7 +68,7 @@ function CreateStore({ worker, onMade }: { worker: LiveWorker; onMade: () => voi
     <section className="py-6">
       <h2 className="text-title">Make your store</h2>
       <p className="pt-1 text-muted-foreground">
-        Your store holds your apps. Its name goes into each app's identity, so it can't change later. Lowercase letters, digits and hyphens.
+        Your store holds your apps. Its name is part of each app's identity, so it can't change later. Up to 32 lowercase letters, digits and hyphens, starting with a letter and not ending in one.
       </p>
       <form aria-label="Make your store" className="flex items-center gap-1 pt-3" onSubmit={make}>
         <Input aria-label="Store name" placeholder="acme" value={name} className="h-control flex-1" onChange={(e) => setName(e.target.value)} />
@@ -89,7 +89,7 @@ function Deploy({ store, line }: { store?: string; line?: string }) {
         Sign in with the line below, then run mint deploy in your built app's folder (or pass a .wbn). Mint signs it as your app, and every deploy gets its own link.
         {store ? "" : " The first deploy can name your store, too: --store <name>."}
       </p>
-      {line ? <CommandLine line={line} /> : <p className="text-muted-foreground">The mint CLI's line shows once this app is published.</p>}
+      {line ? <CommandLine line={line} /> : <p className="text-muted-foreground">The install command shows here once Mint is published.</p>}
     </section>
   );
 }
