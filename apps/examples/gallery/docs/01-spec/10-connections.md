@@ -43,6 +43,7 @@ const { id } = await appos.connections.add({ url: "https://mcp.example.com/mcp",
 
 - appOS shows its own dialog, "Connect Switchboard to mcp.example.com?". When the server signs people in itself (MCP's OAuth), the person signs in there in a window appOS opens. Otherwise they type a key into the dialog, or connect with none.
 - The key or sign-in goes from appOS's dialog to the appOS cloud. The app's page gets the connection's `id`. If the person cancels, `add` throws `denied`.
+- Each `add` counts toward the app's limit on what it asks appOS to show (dialogs, pickers, tabs, Settings): at most 5 every 10 seconds. Past it, `add` throws `rate-limited`, and no dialog opens.
 - `label` is the name it shows under in Settings; by default the server's host.
 - `liveWorker`: the file whose LiveWorker is to use the connection; by default the file the page runs. The file's owner and editors then use the connection through the app, so the dialog names the file and says so. Only the file's owner and editors add one for it. Without a file, only the person's own page uses it.
 - A connection for a file lasts as long as its adder's write access to that file. appOS checks on every `fetch` and `list` that whoever added it is still the file's owner or an editor. When they become a viewer, are removed or leave, the connection comes off the file and out of their account at once, and its calls fail with `not-found`. The same happens when the file is deleted for good. A file in Trash keeps its connections and uses none.
