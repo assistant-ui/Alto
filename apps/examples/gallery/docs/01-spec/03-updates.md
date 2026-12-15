@@ -43,6 +43,17 @@ The app's feed is the `updates.json` that lists its builds. For a `did:web` or `
 - `appos.update` in the manifest is the feed for a `did:key` app, which has no DID document, and the fallback when the document names none. The URL is inside the signed bundle, so nobody else can change it. `appos publish` warns when the two differ.
 - Either way it must be `https` on port 443, on a public host: no IP addresses, `localhost`, `.local` or other special-use names. A custom feed or channel picked in App info still comes first, and every build a feed lists is checked against the DID's keys.
 
+## Where an app came from
+
+An installed app's source says where it came from and how it behaves under updates. App info shows it. It is a DID URL:
+
+- **`did:web:x`** (or a `did:plc`). It follows the domain: the feed its DID document names. An app installed from a URL, an install link, the App Store or an uploaded file gets this source, not the URL its build was read from. Installs from before kept that URL, and read as their DID.
+- **`did:key:z`**. A `did:key` app has no DID document, so it follows the feed in its bundle (`appos.update`), if there is one.
+- **`did:key:z?updateFeed=did:web:x`**. Pinned to a key: builds come from `x`'s feed, but only ones key `z` signed are accepted, and the domain's DID document no longer decides. Unpinning sets the source back to `did:web:x`. (Not built yet.)
+- **Uploaded file**. An uploaded build with nothing to follow (a `did:key` bundle without `appos.update`). It changes only when installed again.
+
+An upload is an install like any other: a `did:web` build you upload follows its feed, so a newer published build replaces a local test build. Pinning is the way to keep one.
+
 ## A minimum build
 
 That entry can also carry `"minimumBuild": 42`. Every copy of the app then refuses any build below 42.

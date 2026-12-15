@@ -13,6 +13,7 @@ import { hostedBy } from "./remote";
 import { tabMemo } from "./tab-memo";
 import { readMintDid } from "../../../cloud/mint-did";
 import { appBytes, appManifest, installFrom, type StoredRanges } from "./hosted";
+import { asDidSource, didSource } from "./app-source";
 import type { RoleName } from "./roles";
 
 /** An installed app, kept in the dashboard's IndexedDB. */
@@ -181,11 +182,14 @@ interface SandboxState {
 }
 
 /**
- * A dropped or picked file (browsers expose only its name), a URL, an
- * `appos push` slot, a promoted dev app's name, or "Fork of <name>" for a fork made here (src/lib/fork.ts).
+ * Where the app came from and how it behaves under updates (src/lib/app-source.ts): "did", its DID for an app
+ * got from a URL, the store or an upload with a feed to follow; a dropped or picked file with none (browsers expose
+ * only its name), an `appos push` slot, a promoted dev app's name, or "Fork of <name>" for a fork made here
+ * (src/lib/fork.ts); or "url", an app from a URL (a server's, no DID). Installs before AUI-964 may store a signed app's
+ * URL or file name: read as its DID (stored()).
  */
 export interface AppSource {
-  kind: "file" | "url" | "push" | "dev" | "fork";
+  kind: "file" | "url" | "did" | "push" | "dev" | "fork";
   value: string;
   /**
    * A fork made here: the DID of the app it was forked from, as the shell wrote it down when it made the fork
@@ -199,8 +203,13 @@ export type AppSummary = Omit<InstalledApp, "bundle" | "pendingBundle"> & {
   description?: string;
 };
 
-/** Text for where an app came from, falling back to its name. */
+/**
+ * Where an app came from, as App info shows it (src/lib/app-source.ts): its DID for an app got from a URL, the store
+ * or an upload with a feed; "Uploaded file" for an upload with none; else what it was (a push slot, a dev app, a fork, a
+ * server's URL), falling back to its name.
+ */
 export function sourceLabel(app: Pick<InstalledApp, "name" | "source">): string {
+  if (app.source?.kind === "file") return "Uploaded file";
   return app.source?.value || app.name;
 }
 
@@ -384,7 +393,8 @@ export async function installBundle(bytes: ArrayBuffer, source: AppSource): Prom
         : undefined,
     name: ready.meta.name ?? fileName(source),
     icon: ready.meta.icon,
-    source,
+    // A file this device signed stays a file: dropping it again updates it (installOrUpdate).
+    source: ready.signedHere ? source : didSource(source, ready.bundleId, ready.manifest.update),
     size: ready.bundle.byteLength,
     addedAt: Date.now(),
     bundle: ready.bundle,
@@ -462,7 +472,7 @@ export async function replaceBundle(
       (ready.signedNow ? provenanceFor(source ?? base.source) : undefined),
     name: ready.meta.name ?? base.name,
     icon: ready.meta.icon,
-    source: source ?? base.source,
+    source: source ? (ready.signedHere ? source : didSource(source, ready.bundleId, ready.manifest.update)) : base.source,
     size: ready.bundle.byteLength,
     bundle: ready.bundle,
     hash,
@@ -547,8 +557,15 @@ export async function openFile(file: File): Promise<string> {
   return liveFile.id;
 }
 
-/** A stored app as read: one installed before appos.network lost "none" may hold it, which lists no host. */
-const stored = (app: InstalledApp): InstalledApp => ((app.network as unknown) === "none" ? { ...app, network: [] } : app);
+/**
+ * A stored app as read: one installed before appos.network lost "none" may hold it, which lists no host; one installed
+ * before AUI-964 holds the URL or file name it came from, which is its DID where it follows a feed (asDidSource).
+ */
+const stored = (app: InstalledApp): InstalledApp => {
+  const network = (app.network as unknown) === "none" ? [] : app.network;
+  const source = asDidSource(app);
+  return network === app.network && source === app.source ? app : { ...app, network, source };
+};
 
 /** Every app, as stored() reads it: the one read path. In `apps` when given (a store of a transaction already open). */
 async function readApps(apps?: IDBObjectStore): Promise<InstalledApp[]> {

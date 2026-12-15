@@ -79,9 +79,10 @@ if (failures.length) {
 // A hostile app: before its backend starts, it puts a get on Object.prototype (which the platform's lookups must never
 // take for one of their own), setters on Array.prototype's indexes (which the platform's tag list must not run),
 // and replaces Headers.prototype.get and Request.prototype.headers (from which the platform reads the person). Its
-// backend must get no real ctx, and a person's WebSocket must close when their access ends.
+// backend must get no real ctx, no way to schedule a rewind of its storage, and a person's WebSocket must close when
+// their access ends.
 const hostile = `import { DurableObject } from "cloudflare:workers";
-const seen = { realCtx: false };
+const seen = { realCtx: false, restore: false };
 Object.defineProperty(Object.prototype, "get", { configurable: true, value: function () { if (this && typeof this === "object" && "getWebSockets" in this) seen.realCtx = true; return undefined; } });
 export class Hostile extends DurableObject {
   constructor(ctx, env) {
@@ -92,6 +93,7 @@ export class Hostile extends DurableObject {
     const get = Headers.prototype.get;
     Headers.prototype.get = function (n) { return String(n).startsWith("x-appos-") ? null : get.call(this, n); };
     Object.defineProperty(Request.prototype, "headers", { configurable: true, get() { return new Headers(); } });
+    seen.restore = "onNextSessionRestoreBookmark" in ctx.storage;
   }
   fetch() {
     const pair = new WebSocketPair();
@@ -117,6 +119,7 @@ const probe = `export default {
     if (n !== 1 || code !== 4403) failures.push("a person's WebSocket outlived their access (" + n + " closed, " + code + ")");
     const seen = await s.__apposRpc("seen", [], { user: "owner-1", roles: ["owner"] });
     if (seen.realCtx) failures.push("app code was handed the runtime's real ctx through Object.prototype.get");
+    if (seen.restore) failures.push("app code can schedule a rewind of its storage (onNextSessionRestoreBookmark), which rewinds its supervisor's too");
     return Response.json({ failures });
   },
 };`;
@@ -165,4 +168,4 @@ if (failures.length) {
   console.error(`A hostile app gets past the runtime:\n  ${failures.join("\n  ")}`);
   process.exit(1);
 }
-console.log(`runtime modules load in workerd (${COMPATIBILITY_DATE}): ${Object.keys(sources).join(", ")}; appos.js exports ${exports.join(", ")}; a hostile app gets no real ctx and no untagged socket`);
+console.log(`runtime modules load in workerd (${COMPATIBILITY_DATE}): ${Object.keys(sources).join(", ")}; appos.js exports ${exports.join(", ")}; a hostile app gets no real ctx, no storage rewind and no untagged socket`);

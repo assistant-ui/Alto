@@ -22,7 +22,7 @@ export default defineConfig({
     apposPwa(),
     apposAppIcons(),
     reactTemplate(),
-    // This shell's client metadata (client-metadata.ts), as the worker serves it: a local DBCR relay reads it.
+    // This shell's client metadata (client-metadata.ts), as the worker serves it, for a local host.
     {
       name: "appos-client-metadata",
       configureServer(server) {
