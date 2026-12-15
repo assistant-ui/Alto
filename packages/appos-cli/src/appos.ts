@@ -68,7 +68,8 @@ export const HELP = `appos: the appOS CLI. One install attaches a coding agent (
                                   Call one: a number, a boolean or JSON where its schema says so, else the text.
   appos setup [--no-plugin] [--no-shim]
                                   Install the appos plugin in Claude Code and the board command again.
-  appos board <command> …         The Board's commands (board help lists them). Also: board <command> ….
+  appos board <command> …         The Board's commands (appos board help lists them). board <command> runs the same
+                                  where setup added it.
   appos login [<url>] | logout [<url>] | whoami [<url>]
                                   Sign in with a file's host (without a URL: each attached board's). Without a URL,
                                   logout and whoami cover every app sign-in kept here; appos host logout ends the
@@ -77,11 +78,15 @@ ${HOST_HELP}
 ${DRIVE_HELP}
   appos stream                    The attached boards' events, as the plugin's monitor runs it.
   appos events | ping | hook <Event> | skill | connect | rename '<name>' | leave
-  appos pair <code> | devices     The devices whose signed words this machine trusts (harness-launcher's list,
-                                  /etc/harness-launcher/paired-keys.json).
-  appos agent [--claude | --codex | --antigravity] [<agent arguments>]
+                                  The Board's commands of these names (appos board help describes each).
+  appos pair <code>               Print the command that pairs your device (by the code its Board page shows) with
+                                  this machine.
+  appos devices [remove <code>]   The devices paired with this machine (appos board help says more).
+  appos agent [--claude | --codex | --antigravity] [--channels] [<agent arguments>]
                                   A coding agent on the board: Claude Code with the appos plugin for that run, Codex or
-                                  Antigravity's CLI (in a terminal with no flag, it asks which).
+                                  Antigravity's CLI (in a terminal with no flag, it asks which). --channels (Claude
+                                  Code, a trial): the boards' events through a Claude Code channel. Claude Code may
+                                  ask you to confirm it.
   appos update                    Install the appOS CLI the appOS site serves, when it is a newer signed release. The
                                   CLI does this itself at most once an hour; APPOS_AUTO_UPDATE=0 turns that off.
   ${DEV_HELP}
@@ -228,7 +233,7 @@ async function attachFile(argv: string[], io: Out): Promise<number | undefined> 
   }
   const command = named ?? commandOf(found.app);
   if (!command) throw new Usage(`That file's app has no name to run it by here: attach it with --as <name>.`);
-  if (!/^[a-z][a-z0-9-]{0,31}$/.test(command)) throw new Usage(`${JSON.stringify(command).slice(0, 40)} isn't a name: lowercase letters, digits and dashes, starting with a letter.`);
+  if (!/^[a-z][a-z0-9-]{0,31}$/.test(command)) throw new Usage(`${JSON.stringify(command).slice(0, 40)} isn't a name: up to 32 lowercase letters, digits and dashes, starting with a letter.`);
   const all = files();
   if (TAKEN.has(command)) throw new Usage(`${command} is one of appos's own commands: attach it with --as <name>.`);
   if (all[command] && all[command]!.url !== found.url) throw new Usage(`${command} is attached already, to another file: attach this one with --as <name>, or appos detach ${command} first.`);

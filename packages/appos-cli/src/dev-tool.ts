@@ -11,8 +11,8 @@ const LISTED = ["push", "dev", "sign", "resign", "pack", "publish", "promote", "
 export const DEV_COMMANDS = new Set([...LISTED, "git-credential"]);
 /** What appos help says of them, beside devCommandsFile(), which it describes. */
 export const DEV_HELP = `appos ${LISTED.join(" | ")} …
-                                  The developer commands: appOS's scripts/appos.mjs (the checkout's when this CLI runs
-                                  from one, else the copy this install ships), as node scripts/appos.mjs runs them.`;
+                                  Build, sign, publish and push apps (appos push --help lists them all). A CLI run
+                                  from an appOS checkout runs that checkout's code.`;
 
 type DevCommands = { devCommand(argv: string[]): Promise<void> };
 
@@ -59,7 +59,7 @@ export async function runDevTool(argv: string[], io: { err: (text: string) => vo
   if (!commands) {
     const file = devCommandsFile();
     if (!file) {
-      io.err("appos: this install has no developer tool. Run it from an appOS checkout (node scripts/appos.mjs), or reinstall the appOS CLI.");
+      io.err("appos: this install has no developer commands. Run them from an appOS checkout (node scripts/appos.mjs push …), or reinstall the appOS CLI.");
       return 1;
     }
     commands = (await import(pathToFileURL(file).href)) as DevCommands;

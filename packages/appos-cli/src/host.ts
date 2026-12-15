@@ -56,7 +56,7 @@ const loginFile = (host: string) => defaultCredentialsFile(host, `${host} host`)
 /** The host sign-in (aui-auth/cli) for a personal host: the host is its own provider. */
 async function hostLogin(host: string) {
   const issuer = hostIssuer(host) ?? (await discoverIssuer(host));
-  if (issuer !== host) throw new Usage(`${host} signs in through ${issuer}: host actions are for a personal host, one that is its own sign-in (a Mac's).`);
+  if (issuer !== host) throw new Usage(`${host} signs in through ${issuer}. Host actions only work on a personal host, one that signs you in itself (like appOS on a Mac).`);
   return cli({ issuer: host, clientId: host, app: host, audience: host, scope: SCOPE, file: loginFile(host), fetch: guardRefresh(host) });
 }
 
@@ -155,8 +155,8 @@ async function newFile(host: string, app: string, options: { className?: string 
   return { ...made, link: `${siteOf().replace(/\/+$/, "")}/apps/${made.id}` };
 }
 
-export const HOST_HELP = `  appos host login <host>         Sign this machine's agent in to a personal host for host actions (${HOST_SCOPES.join(", ")}):
-                                  prints the host's approve link and code, then waits for the person to approve it there.
+export const HOST_HELP = `  appos host login <host>         Sign this machine's agent in to a personal host so it can list apps, make files and
+                                  send builds: prints the host's approve link and code, then waits for the person to approve it there.
   appos host apps <host> [--json] The apps the host keeps a build of.
   appos host new <host> <app> [--class <Class>] [--json]
                                   A new file of the app on the host, and its link in appOS. <app> is one the host keeps
@@ -184,9 +184,9 @@ export async function hostCommand(command: "host" | "hosts", argv: string[], io:
       await discoverIssuer(host);
       await (await hostLogin(host)).login((authorization) => {
         const a = authorization as unknown as Record<string, string | undefined>;
-        io.out(`Open ${a.verificationUriComplete ?? a.verification_uri_complete ?? a.verificationUri ?? a.verification_uri} and approve the code ${a.userCode ?? a.user_code} (${HOST_SCOPES.join(", ")}). Waiting…`);
+        io.out(`Open ${a.verificationUriComplete ?? a.verification_uri_complete ?? a.verificationUri ?? a.verification_uri} and approve the code ${a.userCode ?? a.user_code} (list apps, make files, send builds). Waiting…`);
       });
-      io.out(`Signed in to ${host} for ${HOST_SCOPES.join(", ")}.`);
+      io.out(`Signed in to ${host}: this machine's agent can list apps, make files and send builds.`);
       return 0;
     }
     case "logout": {
@@ -220,8 +220,11 @@ export async function hostCommand(command: "host" | "hosts", argv: string[], io:
       io.out(json ? JSON.stringify(kept) : `${host} keeps ${kept.did}'s build ${kept.hash.slice(0, 12)}.`);
       return 0;
     }
-    default:
+    default: {
+      const known = sub === undefined || sub === "help" || sub === "--help";
+      if (!known) io.err(`appos host: no command ${JSON.stringify(sub)}.`);
       io.out(HOST_HELP);
-      return sub === undefined || sub === "help" || sub === "--help" ? 0 : 2;
+      return known ? 0 : 2;
+    }
   }
 }

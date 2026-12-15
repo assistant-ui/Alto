@@ -78,23 +78,23 @@ const USAGE =
   "  appos promote <dir> --from <channel|feed.json> --to <channel|feed.json> [--build <n>]\n" +
   "  appos keygen [<keyfile>] [--did did:web:<host>[:path]]\n" +
   "  appos origin <did> --parent <origin> [--sandbox <origin template>]\n" +
-  "             the app's origin in the page at <origin> that embeds it (a page with a salt: only it knows);\n" +
-  "             in appOS, App info shows it\n" +
+  "             the app's origin in the page at <origin> that embeds it. A page that adds a salt (appOS does)\n" +
+  "             runs it on an origin only it knows: in appOS, App info shows it\n" +
   "  appos secrets <dir> --key <keyfile> [--did <did>] [--env <file>] [--cloud <appOS origin>]\n" +
   "             the app's server env (not NEXT_PUBLIC_*), for its server Worker and LiveWorkers in the appOS\n" +
-  "             cloud: a Next app's .env files, else <dir>/.env or --env\n" +
+  "             cloud: a Next app's .env files, else <dir>/.env; --env <file> (relative to <dir>) reads only that file\n" +
   "  appos git-setup [<appOS origin>]\n" +
   "             git signs in to appOS's files (git clone <appOS>/<handle>/<name>.git) through appos git-credential\n" +
   "  appos git-credential --origin <appOS origin> <get|store|erase>\n" +
   "             git's credential helper (git runs it)\n" +
   "  appos --version\n" +
-  "  token: --token, $APPOS_TOKEN, or .appos-token in the appOS repo\n" +
+  "  token: --token, $APPOS_TOKEN, or a .appos-token file in the appOS repo or this folder\n" +
   "  url:   --url, $APPOS_URL, default http://localhost:10031\n" +
   "  cloud: secrets' --cloud or git-setup's origin, else $APPOS_SITE, else https://appos.assistant-ui.workers.dev\n" +
   "  APPOS_NO_BROWSER=1: git's sign-in (git-credential) asks you to paste the page it lands on, opening no browser\n" +
   "  did:   the key's did:key by default; did:web:… or did:plc:… for published apps\n" +
-  "  build: appos.build in the manifest; appos.minimumBuild (1 to the build) lets a copy that ran this build\n" +
-  "         go back to any build from it; one build number names one bundle";
+  "  build: appos.build in the manifest, one number per bundle. appos.minimumBuild (1 up to the build) is the\n" +
+  "         oldest build a copy that ran this one may go back to";
 
 function usage(code = 1) {
   console.error(USAGE);
@@ -104,8 +104,8 @@ function usage(code = 1) {
 /** The flags that take a value: each one USAGE names with its value (`--key <keyfile>`). */
 const VALUE_FLAGS = new Set([...USAGE.matchAll(/--([a-z]+) </g)].map((m) => m[1]));
 
-/** A flag no command takes: says which, and the command's own lines of USAGE (all of it for an unknown command). */
-function unknownFlag(flag, cmd) {
+/** A command used wrong: says why in one line, then the command's own lines of USAGE (all of it for an unknown command). */
+function misuse(why, cmd) {
   const lines = USAGE.split("\n");
   const at = lines.findIndex((l) => l.startsWith(`  appos ${cmd} `));
   let own = [];
@@ -113,7 +113,7 @@ function unknownFlag(flag, cmd) {
     own = [lines[at]];
     for (let i = at + 1; i < lines.length && /^ {5,}/.test(lines[i]); i++) own.push(lines[i]);
   }
-  console.error(`appos: ${cmd ?? ""} takes no ${flag}.`.replace(":  ", ": "));
+  console.error(`appos: ${why}`);
   console.error(own.length ? `usage:\n${own.join("\n")}` : USAGE);
   process.exit(1);
 }
@@ -134,15 +134,15 @@ function parseArgs(argv, cmd) {
     if (a === "--no-build") out.build = false;
     else if (a === "--build") {
       // A build number (sign, promote), not the build step --no-build skips.
-      if (argv[i + 1] === undefined) usage();
+      if (argv[i + 1] === undefined) misuse("--build needs a value.", cmd);
       out.buildNumber = argv[++i];
     } else if (a.startsWith("--build=")) out.buildNumber = a.slice("--build=".length);
     else if (a === "--no-open") out.open = false;
     else if (a === "-h" || a === "--help") usage(0);
     else if (a.startsWith("--")) {
       const [k, v] = a.includes("=") ? a.slice(2).split(/=(.*)/s) : [a.slice(2), argv[++i]];
-      if (!VALUE_FLAGS.has(k)) unknownFlag(`--${k}`, cmd);
-      if (v === undefined) usage();
+      if (!VALUE_FLAGS.has(k)) misuse(`${cmd ? `${cmd} ` : ""}takes no --${k}.`, cmd);
+      if (v === undefined) misuse(`--${k} needs a value.`, cmd);
       out[k] = v;
     } else out._.push(a);
   }
@@ -156,7 +156,7 @@ function findToken(flag) {
     const f = join(dir, ".appos-token");
     if (existsSync(f)) return readFileSync(f, "utf8").trim();
   }
-  die("No token. Set APPOS_TOKEN (see .appos-token in the appOS repo) or pass --token.");
+  die("No token. Pass --token, set APPOS_TOKEN, or put it in .appos-token in this folder (appOS's dev server writes one at its repo's root).");
 }
 
 function run(cmd, args, cwd, env) {
@@ -489,7 +489,7 @@ async function load(target, opts) {
   const path = pathArg(target);
   if (!existsSync(path)) die(`Not found: ${path}`);
   if (statSync(path).isFile()) {
-    if (!/\.s?wbn$/i.test(path)) usage();
+    if (!/\.s?wbn$/i.test(path)) misuse(`${target} is not a folder, a .wbn or a .swbn.`);
     const bytes = readFileSync(path);
     // A .swbn is sent as it is signed; a .wbn is read like a packed folder.
     const manifest = isSigned(bytes) ? undefined : wbnManifest(bytes);
@@ -768,7 +768,7 @@ function promote(dir, opts) {
   let entry;
   if (opts.buildNumber !== undefined) {
     const want = Number(opts.buildNumber);
-    if (!isBuild(want)) die(`--build must be a whole number from 1, got ${opts.buildNumber}.`);
+    if (!isBuild(want)) die(`--build must be a whole number from 1 to ${MAX_BUILD}, got ${opts.buildNumber}.`);
     entry = builds.find((v) => v.build === want);
     if (!entry) die(`${basename(fromFile)} lists no build ${want}.`);
   } else {
@@ -1829,5 +1829,6 @@ export async function devCommand(argv) {
   else if (cmd === "secrets" && opts._.length === 1) await secrets(opts._[0], opts);
   else if (cmd === "git-credential" && opts._.length === 1) await gitCredential(opts._[0], opts);
   else if (cmd === "git-setup" && opts._.length <= 1) gitSetup(opts._[0]);
-  else usage();
+  else if (!USAGE.includes(`  appos ${cmd} `)) usage();
+  else misuse(`${cmd} takes ${cmd === "keygen" || cmd === "git-setup" ? "at most one argument" : "one argument"}, not ${opts._.length}.`, cmd);
 }

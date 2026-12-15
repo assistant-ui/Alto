@@ -289,7 +289,7 @@ export async function bearer(entry: BoardEntry, fetcher: typeof fetch = fetch, s
   if (response.status === 403 && ((await response.clone().json().catch(() => null)) as { error?: unknown } | null)?.error === "wrong-app") {
     throw new SignedOut(host, `Not signed in to ${host} for this app. Run: ${edition.cli} login ${signInAt(entry.url)}`);
   }
-  if (!response.ok) throw new Error(`${host} refused a token for this board (${response.status}): ${(await response.text()).slice(0, 200)}`);
+  if (!response.ok) throw new Error(`${host} refused a token for this file (${response.status}): ${(await response.text()).slice(0, 200)}`);
   const body = (await response.json()) as { token?: string; expiresAt?: number | string; expires_in?: number };
   if (!body.token) throw new Error(`${host}'s token answer has no token.`);
   const expiresAt = typeof body.expiresAt === "number" ? body.expiresAt : typeof body.expiresAt === "string" ? Date.parse(body.expiresAt) : Date.now() + (body.expires_in ?? 3600) * 1000;

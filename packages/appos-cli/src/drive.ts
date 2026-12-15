@@ -148,11 +148,11 @@ export const DRIVE_HELP = `  appos drive [ls] [--all] [--json]
   appos drive rename <file> <new name>
                                   Rename one of your files: <file> is its id, its path or its name. Refused when the
                                   name is taken in its folder.
-  appos drive rm <file>           Move one of your files to Trash; it is deleted for good after 30 days there. Only
-                                  appOS itself deletes a file at once.
+  appos drive rm <file>           Move one of your files to Trash; it is deleted for good after 30 days. To delete it
+                                  now, use Delete forever in appOS's Trash.
   appos drive restore <file>      Take one of your files back out of Trash (appos drive ls --all lists them).
-                                  All take --host <host> (default: APPOS_SITE, else ${DEFAULT_SITE}), on
-                                  your sign-in there (appos login <host>).`;
+  Every drive command takes --host <host> (default: APPOS_SITE, else ${DEFAULT_SITE}) and uses your
+  sign-in there (appos login <host>).`;
 
 /** `appos drive …`. */
 export async function driveCommand(given: string[], io: Out): Promise<number> {
@@ -212,6 +212,7 @@ export async function driveCommand(given: string[], io: Out): Promise<number> {
       io.out(DRIVE_HELP);
       return 0;
     default:
+      io.err(`appos drive: no command ${JSON.stringify(sub)}.`);
       io.err(DRIVE_HELP);
       return 2;
   }

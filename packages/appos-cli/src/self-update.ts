@@ -11,7 +11,7 @@
  *   - It installs the way npm's global install was made: `npm install --global --prefix <prefix> <package>`. A
  *     checkout's CLI updates with git pull and a build, and one from anywhere else (npx) with npm: neither updates
  *     itself (update.ts installOf).
- *   - Quiet: the next command says it in one line on stderr, "appos updated to 0.1.1 (Nov 27, 2:05 PM)", and nothing
+ *   - Quiet: the next command says it in one line on stderr, "appos updated to 0.1.1 (built Nov 27, 2:05 PM)", and nothing
  *     is said otherwise. An install that fails is said once for that CLI, and tried again a day later.
  *   - `appos update` does it now and says what it did. APPOS_AUTO_UPDATE=0 turns the background one off.
  *   - Safety: only a signed release (release.ts), with no way around it. The site says the release's build number and
@@ -67,9 +67,9 @@ export function newer(a: Cli, b: Cli): boolean {
   return a.stamp !== undefined && (b.stamp === undefined || a.stamp > b.stamp);
 }
 
-/** A CLI as a line says it: `0.1.1 (Nov 27, 2:05 PM)`, the time its code last changed, in this machine's time zone. */
+/** A CLI as a line says it: `0.1.1 (built Nov 27, 2:05 PM)`, the time its code last changed, in this machine's time zone. */
 export const cliName = (cli: Cli) =>
-  cli.stamp === undefined ? cli.version : `${cli.version} (${new Date(cli.stamp * 1000).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })})`;
+  cli.stamp === undefined ? cli.version : `${cli.version} (built ${new Date(cli.stamp * 1000).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })})`;
 
 /** The CLI in `cliDir` now (another process may have updated it since this one started); undefined mid-install. */
 function onDisk(cliDir = CLI_DIR): Cli | undefined {
