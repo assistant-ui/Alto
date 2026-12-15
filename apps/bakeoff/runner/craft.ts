@@ -23,7 +23,6 @@
 // stopped with rebuild_stop and fails.
 import { mkdirSync, rmSync } from "node:fs";
 import { spawn } from "node:child_process";
-import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport, type StdioServerParameters } from "@modelcontextprotocol/client/stdio";
 import { CRAFT_LIMITS, IMAGE_NAME, MODES, STEPS, type Answer, type Check, type Report, type Step } from "../backend/src/craft.ts";
@@ -234,7 +233,9 @@ export const proxyEnv = (base: string, token: string) => ({
 function dockerSandbox(run: Run, dir: string, env: Record<string, string>): Sandbox {
   ensureImage();
   const name = containerName(run);
-  const app = join(dir, "project", "app");
+  // What the run built is read and signed from a mount of the folder the runner made, at its place in the container: a
+  // link the run left as project/app resolves inside the container, never to a folder of this Mac's.
+  const app = "/work/project/app";
   return {
     server: {
       command: "docker",
@@ -248,8 +249,8 @@ function dockerSandbox(run: Run, dir: string, env: Record<string, string>): Sand
     },
     work: "/work",
     run: (source, args) => script([source, JSON.stringify(args)], "", ["-v", `${dir}:/work`]),
-    built: () => readBuilt(app, undefined, {}, {}, true, true),
-    sign: (file, id, appName, redact) => signApp(file, id, app, { craft: appName }, redact),
+    built: () => readBuilt(dir, undefined, {}, {}, true, true, app),
+    sign: (file, id, appName, redact) => signApp(file, id, dir, { craft: appName, work: app }, redact),
     stop: () => void spawn("docker", ["rm", "-f", name], { stdio: "ignore" }),
   };
 }

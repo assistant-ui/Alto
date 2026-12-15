@@ -60,9 +60,11 @@ const HOP = new Set(["connection", "keep-alive", "te", "trailer", "transfer-enco
  */
 const FORWARDED = /^(content-type|accept|user-agent|anthropic-.+|x-claude-code-.+|x-app|x-stainless-.+)$/;
 /**
- * The betas a request may name: those Claude Code 2.1.337 sends on a craft run, and token-counting, which its
- * count_tokens always adds. Another may bill past what the body shows (message threads bill a stored conversation), so
- * it's refused. Recheck with the Claude Code pin (Dockerfile).
+ * The betas passed on: those Claude Code 2.1.337 sends on a short craft run, and token-counting, which its count_tokens
+ * always adds. Any other is dropped from the header, since one may bill past what the body shows (message threads bill
+ * a stored conversation): its feature is off, and a body that needs it gets Anthropic's own 400, billed nothing. Claude
+ * Code sends others on paths a short run doesn't take (fallback-credit when it compacts) and works without them.
+ * Recheck with the Claude Code pin (Dockerfile).
  */
 const BETAS = new Set([
   "advanced-tool-use-2025-11-20",
@@ -204,7 +206,6 @@ const blocksOf = (messages: unknown): Block[] =>
  */
 function shapeOf(path: string, headers: IncomingHttpHeaders, raw: Buffer, models: RegExp): { refused: string } | { body: Buffer; model: string; prompt: number; maxTokens: number } {
   if (headers["content-encoding"] !== undefined) return { refused: "A request body is sent unencoded here." };
-  if (String(headers["anthropic-beta"] ?? "").split(",").some((b) => b.trim() !== "" && !BETAS.has(b.trim()))) return { refused: "Only Claude Code's own betas are allowed here." };
   let request: Record<string, unknown>;
   try {
     request = JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
@@ -332,13 +333,17 @@ export async function startKeyProxy({ upstream, apiKey, hosts, models, say }: { 
     else run.inFlight--;
   };
 
-  /** What a request goes upstream with: Claude Code's own headers (FORWARDED), the key, and its body's length. */
-  const sent = (headers: IncomingHttpHeaders, length: number) => ({
-    ...Object.fromEntries(Object.entries(headers).filter(([name]) => FORWARDED.test(name))),
-    ...(apiKey && { "x-api-key": apiKey }),
-    "accept-encoding": "identity",
-    "content-length": String(length),
-  });
+  /** What a request goes upstream with: Claude Code's own headers (FORWARDED), its betas in BETAS, the key, and its body's length. */
+  const sent = (headers: IncomingHttpHeaders, length: number) => {
+    const betas = String(headers["anthropic-beta"] ?? "").split(",").map((b) => b.trim()).filter((b) => BETAS.has(b));
+    return {
+      ...Object.fromEntries(Object.entries(headers).filter(([name]) => FORWARDED.test(name) && name !== "anthropic-beta")),
+      ...(betas.length && { "anthropic-beta": betas.join(",") }),
+      ...(apiKey && { "x-api-key": apiKey }),
+      "accept-encoding": "identity",
+      "content-length": String(length),
+    };
+  };
 
   /**
    * Passes a request on and its answer back: the answer's status (none if it never came, its client gone first) and

@@ -493,13 +493,16 @@ export const collectArgs = (final: boolean, start = false) => JSON.stringify({ f
 /**
  * Reads a run's repository and trace in a container with no network and no token: the working tree so far, or at the
  * end its last commit, and what is new of the trace (none without `traceDir`: a craft run's). With `start`, a folder
- * that isn't a repository yet becomes one first (collect.mjs).
+ * that isn't a repository yet becomes one first (collect.mjs). `dir` is mounted at /work and the repository is `work`
+ * in it.
  */
-export const readBuilt = (dir: string, traceDir: string | undefined, tree: Built["tree"], traced: Traced, final: boolean, start = false) =>
+export const readBuilt = (dir: string, traceDir: string | undefined, tree: Built["tree"], traced: Traced, final: boolean, start = false, work?: string) =>
   script(
     [collect, collectArgs(final, start)],
     JSON.stringify({ tree, trace: Object.fromEntries(Object.entries(traced).map(([path, [bytes, hash]]) => [path, [bytes, hash]])) }),
     ["-v", `${dir}:/work`, ...(traceDir ? ["-v", `${traceDir}:/trace:ro`] : [])],
+    undefined,
+    work,
   ).then((out) => JSON.parse(out) as Built);
 
 /**
@@ -874,13 +877,13 @@ async function runOne(file: Bakeoff, run: Run, token: string): Promise<void> {
 }
 
 /**
- * Runs a Node script in a container of its own, with no network and no token, with `mounts`, as `node`: its stdout.
- * Past SCRIPT_MS it's killed and its container ends (LIMITED); a container that outlives `timeoutMs` anyway, the runner
- * removes.
+ * Runs a Node script in a container of its own, with no network and no token, with `mounts`, as `node`, in `work`: its
+ * stdout. Past SCRIPT_MS it's killed and its container ends (LIMITED); a container that outlives `timeoutMs` anyway, the
+ * runner removes.
  */
-export const script = (args: string[], input: string, mounts: string[], timeoutMs = SCRIPT_MS + SCRIPT_GRACE_MS) => {
+export const script = (args: string[], input: string, mounts: string[], timeoutMs = SCRIPT_MS + SCRIPT_GRACE_MS, work = "/work") => {
   const name = `bakeoff-helper-${process.pid}-${randomUUID().slice(0, 8)}`;
-  return helper("docker", ["run", "--rm", "-i", "--name", name, "--network", "none", "-e", "HOME=/home/node", ...mounts, "-w", "/work", IMAGE, ...LIMITED, "node", "--input-type=module", "-e", ...args], input, { timeoutMs }).catch((error: unknown) => {
+  return helper("docker", ["run", "--rm", "-i", "--name", name, "--network", "none", "-e", "HOME=/home/node", ...mounts, "-w", work, IMAGE, ...LIMITED, "node", "--input-type=module", "-e", ...args], input, { timeoutMs }).catch((error: unknown) => {
     spawn("docker", ["rm", "-f", name], { stdio: "ignore" });
     throw error;
   });
