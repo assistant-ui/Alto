@@ -236,10 +236,8 @@ signature  = [ key: tstr, alg: tstr, sig: bstr ]`}</Code>
       </p>
       <ul>
         <li>
-          <strong>Keys.</strong> At least one signature must be by a key the DID allows now. The first keys that sign
-          an app are pinned on its origin; a later bundle must be signed by a pinned key, or co-signed by one (a
-          rotation: the old key signs the first bundle under the new one). Otherwise it is refused as "keys changed",
-          unless the person chooses to replace the app, which erases its data and pins the new keys.
+          <strong>Keys.</strong> At least one signature must be by a key the DID allows now. No key is pinned: a
+          publisher who changes its key changes it for every copy, with the app's data kept.
         </li>
         <li>
           <strong>Builds.</strong> The origin remembers the highest build it ran and refuses an older one; an update

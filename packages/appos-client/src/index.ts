@@ -75,26 +75,8 @@ async function originProof(): Promise<{ did: string; chain: string }> {
   const proof = (await fetch("/__appos/proof")
     .then((r) => (r.ok ? r.json() : undefined))
     .catch(() => undefined)) as { did?: string; chain?: string } | undefined;
-  if (!proof?.did || !proof.chain) throw new CloudError("no-proof", "This copy of the app isn't on an origin appOS can vouch for, so it can't sign in through its relay.");
+  if (!proof?.did || !proof.chain) throw new CloudError("no-proof", "This copy of the app isn't on an origin appOS can vouch for, so it can't prove which app it is.");
   return { did: proof.did, chain: proof.chain };
-}
-
-/** RFC 4648 base32, lowercase, no padding. */
-function base32(bytes: Uint8Array): string {
-  const abc = "abcdefghijklmnopqrstuvwxyz234567";
-  let bits = 0;
-  let value = 0;
-  let out = "";
-  for (const b of bytes) {
-    value = ((value << 8) | b) & 0xffff;
-    bits += 8;
-    while (bits >= 5) {
-      out += abc[(value >>> (bits - 5)) & 31];
-      bits -= 5;
-    }
-  }
-  if (bits > 0) out += abc[(value << (5 - bits)) & 31];
-  return out;
 }
 
 /**
@@ -215,6 +197,11 @@ export interface IndexedFile {
   folder?: string;
   /** Its address, for whoever may open it: <host>/<owner's handle>/<folders>/<name>.<ext>. */
   url?: string;
+  /**
+   * The forks of its app that the user made on this device, which it can be forked into (appos.files.fork(key, { into: did })). Only on a
+   * file its owner can fork. Absent when there is none.
+   */
+  forks?: { did: string; name: string }[];
 }
 
 /**
@@ -1836,6 +1823,17 @@ export const appos = {
     async share(key: string): Promise<void> {
       await ask("appos:files-do", { op: "share", key }, 60_000);
     },
+    /**
+     * The Files app only: forks a file, which copies it on its host. The copy has the file's data and one member, the
+     * user; the file's sign-ins and who it is shared with are never copied, and the file itself doesn't change. With no
+     * `into` the copy is a duplicate, a file of the same app. With `into` (a `did` from the file's `forks`) it belongs
+     * to that fork of the app, and appOS asks the user first, naming the fork: when they say no, this rejects with
+     * CloudError "cancelled". Only the owner of a file on the appOS cloud forks it (CloudError "forbidden",
+     * "unsupported"). Resolves to the copy's name. `from`: as for rename().
+     */
+    async fork(key: string, { into, from }: { into?: string; from?: string } = {}): Promise<string> {
+      return (await ask<{ title: string }>("appos:files-do", { op: "fork", key, ...(into !== undefined ? { into } : {}), ...(from !== undefined ? { from } : {}) }, 24 * 3600_000)).title;
+    },
     /** The Files app only: the files in Trash, newest first. */
     async trash(): Promise<TrashedFile[]> {
       return (await ask<{ files: TrashedFile[] }>("appos:files-do", { op: "trash" }, 60_000)).files;
@@ -2036,89 +2034,6 @@ export const appos = {
       return;
     }
     await ask("appos:open-external", { url });
-  },
-  /**
-   * @deprecated liveWorker.oauth replaces it; it goes in the next release after this one.
-   * Experimental. DBCR's Go (the DID-Bound Code Relay, workers/relay in appOS): takes the whole tab to a relay's
-   * `/start` (https), normally through `appos.relay.start`. appOS adds the shell's part: `shell` (its client metadata
-   * URL), `redirect_uri` (its /dbcr/callback, which its metadata lists as a dbcr_redirect_uri) and `state` (which window
-   * to reopen). Back there, appOS reopens this page with `dbcr=ok`, or `dbcr_error=<OAuth error>`, in its address
-   * (`appos.relay.returned()`). appOS first asks the person, naming the relay's origin; a no rejects with code
-   * "declined". Call it from the tap or click itself: without one it rejects with code "needs-user-gesture" and
-   * nothing moves. Outside appOS it goes there itself, with no shell's part.
-   */
-  async signInRedirect(url: string): Promise<void> {
-    await signInRedirect(url);
-  },
-  /**
-   * @deprecated liveWorker.oauth replaces it (no claim frame, so Safari needs no storage access); it goes in the next
-   * release after this one.
-   * Experimental. Sign in to an OAuth provider through this app's own relay (DBCR, workers/relay in appOS): it takes the
-   * provider's code and hands it only to this app's origin, so the shell never sees it. The app keeps its PKCE verifier
-   * and redeems the code itself (its backend, with its client secret).
-   *   - `url()`: this app's own relay, `https://<label>.relay.auiusercontent.com` (label: lowercase base32 of SHA-256 of
-   *     "appos:relay\n" + its DID, all 52 characters). Its `/callback` is the redirect URI to register with the provider.
-   *     A relay serves one app; a developer may serve it from a domain of their own instead.
-   *   - `start(relay, { authorize, claimState })`: from the person's tap. `authorize` is the provider's whole sign-in
-   *     URL (client_id, scope, code_challenge…); the relay sets its redirect_uri and state. `claimState` is the app's
-   *     own, handed back only in the claim. The tab goes to the relay (appos.signInRedirect, so the manifest lists
-   *     "sign-in"), which names the app from its DID, and comes back here (`returned()`).
-   *   - `returned()`: how the last sign-in came back, read once from this page's address and taken out of it:
-   *     `{ ok: true }`, `{ error }` (an OAuth error: access_denied, invalid_request, expired…), or undefined.
-   *   - `claim(relay, frame)`: after `{ ok: true }`, points `frame` (an iframe the app shows, about 48px high) at the
-   *     relay's claim page. Its "Complete sign-in" button asks the browser for storage access and resolves with
-   *     `{ did, claim_state, authorize_hash, result }` (`result.code`: the provider's code); check claim_state is the
-   *     one you sent, and `authorize_hash` (base64url SHA-256 of the `authorize` URL the relay sent the person to) is
-   *     that of the one you made: a shell could have swapped in another sign-in page. It
-   *     rejects with a CloudError ("none": nothing waiting, "wrong_origin", "expired") when the relay has nothing for
-   *     this origin.
-   */
-  relay: {
-    async url(): Promise<string> {
-      const { did } = await originProof();
-      const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`appos:relay\n${did}`)));
-      return `https://${base32(hash)}.relay.auiusercontent.com`;
-    },
-    async start(relay: string, { authorize, claimState }: { authorize: string; claimState: string }): Promise<void> {
-      const base = new URL(relay).origin;
-      const { did } = await originProof();
-      const q = new URLSearchParams({ did, claim_state: claimState, authorize: new URL(authorize).href });
-      await appos.signInRedirect(`${base}/start?${q}`);
-    },
-    returned(): { ok: true } | { error: string } | undefined {
-      const q = new URLSearchParams(location.search);
-      const ok = q.get("dbcr");
-      const error = q.get("dbcr_error");
-      if (ok === null && error === null) return undefined;
-      q.delete("dbcr");
-      q.delete("dbcr_error");
-      history.replaceState(history.state, "", `${location.pathname}${q.size ? `?${q}` : ""}${location.hash}`);
-      return error !== null ? { error: /^[a-z_]{1,64}$/.test(error) ? error : "invalid_request" } : ok === "ok" ? { ok: true } : undefined;
-    },
-    claim(relay: string, frame: HTMLIFrameElement): Promise<{ did: string; claim_state: string; authorize_hash: string; result: { code: string } & Record<string, unknown> }> {
-      const base = new URL(relay).origin;
-      return originProof().then(
-        ({ did, chain }) =>
-          new Promise((resolve, reject) => {
-            const onMessage = (e: MessageEvent) => {
-              if (e.source !== frame.contentWindow || e.origin !== base) return;
-              const d = e.data as { type?: string; did?: string; claim_state?: string; authorize_hash?: string; result?: { code?: unknown }; error?: string } | null;
-              // The browser names this origin to the relay's frame; the DID and chain prove it's this app's.
-              if (d?.type === "dbcr:ready") frame.contentWindow?.postMessage({ type: "dbcr:claim", did, chain }, base);
-              else if (d?.type === "dbcr:result" && typeof d.result?.code === "string") {
-                removeEventListener("message", onMessage);
-                resolve({ did: String(d.did), claim_state: String(d.claim_state ?? ""), authorize_hash: String(d.authorize_hash ?? ""), result: d.result as { code: string } });
-              } else if (d?.type === "dbcr:error") {
-                removeEventListener("message", onMessage);
-                const error = d.error ?? "failed";
-                reject(new CloudError(error, error === "none" ? "No sign-in is waiting at the relay." : error === "expired" ? "That sign-in ran out." : "The relay didn't hand over the sign-in."));
-              }
-            };
-            addEventListener("message", onMessage);
-            frame.src = `${base}/claim`;
-          }),
-      );
-    },
   },
   /**
    * @deprecated backend.fetch, backend.connect and backend.token() do this now: backend.fetch's data goes straight to the

@@ -546,9 +546,17 @@ export async function endFileAgent(a: Pick<FileAgent, "app" | "lw" | "id">): Pro
   await cloudJson("/oauth/agents", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ app: a.app, lw: a.lw, id: a.id }) });
 }
 
-export async function notifications(): Promise<{ app: string; title: string; body?: string; at: number }[]> {
-  return (await cloudJson<{ notifications: { app: string; title: string; body?: string; at: number }[] }>("/notifications"))
-    .notifications;
+/** A notice from the cloud (workers/cloud/worker.ts Notice): `path`, a file's address, opens it when tapped. */
+export interface CloudNotice {
+  app: string;
+  title: string;
+  body?: string;
+  at: number;
+  path?: string;
+}
+
+export async function notifications(): Promise<CloudNotice[]> {
+  return (await cloudJson<{ notifications: CloudNotice[] }>("/notifications")).notifications;
 }
 
 /** A file someone shared with this person that waits on their answer (workers/cloud/worker.ts Invite). */

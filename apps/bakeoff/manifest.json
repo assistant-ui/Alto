@@ -1,7 +1,7 @@
 {
   "name": "Bakeoff",
   "short_name": "Bakeoff",
-  "description": "Runs a coding agent on a prompt in a fresh repository, and shows what it built: its files, its commits and its output.",
+  "description": "Runs a coding agent on a prompt. It works in a fresh repository, and you see what it built: its files, its commits and its output.",
   "start_url": "/",
   "display": "standalone",
   "icons": [

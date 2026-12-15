@@ -1,7 +1,7 @@
 {
   "name": "Lightbox",
   "short_name": "Lightbox",
-  "description": "Every screen of an app as live frames on one canvas. Pin feedback anywhere.",
+  "description": "Every screen of an app on one canvas. Each is a live frame. Pin feedback anywhere.",
   "start_url": "/",
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],

@@ -1,4 +1,4 @@
-// Forking a file: POST /actor/<id>/_fork (experimental). A copy, never a move: the file forked from is not changed.
+// Forking a file: POST /actor/<id>/_fork. A copy, never a move: the file forked from is not changed.
 //
 //   {}                             a duplicate under the same app
 //   { app: "<DID>", hash: "<h>" }  a copy that belongs to another app, a fork of this one, on its build <h>
