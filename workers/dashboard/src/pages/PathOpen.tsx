@@ -69,7 +69,7 @@ export function PathOpen() {
   }, [address, account.status, pathname, search, hash, navigate]);
 
   if (tab) return <AppRoute tab={tab} />;
-  if (!address) return <Navigate to="/" replace />;
+  if (!address) return <Navigate to="/home" replace />;
   if (account.status === "signed-out") {
     return (
       <div className="share-open" role="alert">

@@ -122,6 +122,8 @@ function AccountMenu() {
                 ]
               : []),
             { label: "Settings", run: () => openSettings() },
+            // The landing page, at / (worker.ts shellFile).
+            { label: `About ${PRODUCT_NAME}`, run: () => location.assign("/") },
             ...(cloud.status === "signed-out" ? [{ label: "Sign in", run: () => void signIn() }] : []),
             ...(cloud.status === "signed-in" ? [{ label: "Sign out", run: () => void signOut() }] : []),
             {

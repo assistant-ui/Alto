@@ -53,6 +53,7 @@ import { cleanImage, cleanName } from "./token";
 import { NO_STORE, fail, json } from "./answers";
 import { forkAsk, forkCaller, forkTarget } from "./fork";
 import { copyDatabase, type CopierStub } from "./fork-copy";
+import type { KeysRefusal } from "./app-store";
 import { AGENT_REFUSED, HASH, LIMITS, TooBig, appHeaders, didFetcher, getPublic, jsonBody, listedKey, log, readFeed, shellOrigins, signedOut, urlKey, withoutPlatformHeaders, type Call, type Env, type Invite, type Notice, type Profile, type R2BucketLike } from "./worker";
 
 /** One LiveWorker's objects in the bucket: under a prefix only its supervisor knows how to name. */
@@ -128,6 +129,15 @@ class IdentityOffline extends Error {}
 
 /** The running build's onUpgrade threw: nothing reaches that build until it succeeds (AppRunner #upgraded). */
 class UpgradeFailed extends Error {}
+
+/** The running build may not run (AppStore keysHold): nothing reaches it, and the call answers the refusal. */
+class BuildRefused extends Error {
+  readonly refusal: KeysRefusal;
+  constructor(refusal: KeysRefusal) {
+    super(refusal.message);
+    this.refusal = refusal;
+  }
+}
 
 /** The facet answered __apposUpgrade with nothing attached (runtime.ts FACET_UNATTACHED): #withFacet attaches it and calls again. */
 class FacetUnattached extends Error {}
@@ -259,6 +269,8 @@ export class AppRunner extends DurableObject<Env> {
   #newestChecked = 0;
   /** Feed entries whose bundle or keys were refused: not fetched again this wake. */
   #feedRefused = new Set<string>();
+  /** The running build's DID last stood behind it (AppStore keysHold), until `until`: no call asks again before then (#keysHold). */
+  #keysHeld?: { hash: string; until: number };
   /** Made on first use, as Blobs is: most files never schedule, and its constructor checks its table. */
   #schedulesOnce?: Schedules;
   /** What the running facet called through env.appos, and when to restart it (workers/cloud/facet-budget.ts). */
@@ -337,6 +349,7 @@ export class AppRunner extends DurableObject<Env> {
       return fail("bad-call", "Missing call.", 400);
     }
     const res = await this.#handle(request, call).catch((e) => {
+      if (e instanceof BuildRefused) return fail(e.refusal.error, e.refusal.message, e.refusal.status);
       // A deploy reset this object, Cloudflare dropped its connection, or its facet was replaced for a new build,
       // mid-request: the edge tries a read again (workers/cloud/runner-reset.ts). Not an error of the code's.
       if (isRestart(e)) {
@@ -519,7 +532,7 @@ export class AppRunner extends DurableObject<Env> {
         this.#noteChange();
         return json({ result: result === undefined ? null : result });
       } catch (e) {
-        if (e instanceof UpgradeFailed || isRestart(e)) throw e;
+        if (e instanceof UpgradeFailed || e instanceof BuildRefused || isRestart(e)) throw e;
         const message = e instanceof Error ? e.message : String(e);
         // A write over the storage quota (runtime.ts sealCtx) keeps the platform's code.
         if (message.startsWith("storage-full: ")) return fail("storage-full", message.slice("storage-full: ".length), 507);
@@ -1264,10 +1277,41 @@ export class AppRunner extends DurableObject<Env> {
 
   // --- The facet
 
+  /**
+   * Before the facet starts or takes a call, however its build came to run here (made on it, first started on it,
+   * upgraded to it): the build's DID still lists a key that signed it, as the app's store answers (AppStore keysHold),
+   * asked again once that answer is out of date. Refused, the facet ends, with its WebSockets and streams, and the call
+   * throws BuildRefused.
+   */
+  async #keysHold(running: Deployed) {
+    if (this.#keysHeld?.hash === running.bundleHash && Date.now() < this.#keysHeld.until) return;
+    let held: { until: number } | KeysRefusal;
+    try {
+      held = await this.#store(running.did).keysHold(running.bundleHash);
+    } catch (e) {
+      // A deploy moves each Durable Object to the new code at its own time (runner-reset.ts): for a while this runner
+      // may call a store still on code without keysHold. That decides nothing, as a DID that can't be read doesn't; the
+      // next call asks again. Anything else is the store's error.
+      if (e instanceof Error && e.message.includes('does not implement the method "keysHold"')) {
+        log("keys-hold-missing", { app: running.did });
+        return;
+      }
+      throw e;
+    }
+    if ("until" in held) {
+      this.#keysHeld = { hash: running.bundleHash, until: held.until };
+      return;
+    }
+    log("build-refused", { app: running.did, version: running.version, error: held.error });
+    this.#endFacet(held.message);
+    throw new BuildRefused(held);
+  }
+
   async #facet(): Promise<FacetStub> {
     // A fork is reading this file's database (#asCopier): the app starts again once it is done.
     while (this.#copying) await this.#copying.catch(() => {});
     const running = this.#running()!;
+    await this.#keysHold(running);
     const meta = this.#meta()!;
     // The build a facet runs is its runtime's config and the app's bundle: a facet that outlived a deploy of another
     // runtime (its loaded modules, appos-prims.js among them) is ended like one of an older bundle. It is the loader id

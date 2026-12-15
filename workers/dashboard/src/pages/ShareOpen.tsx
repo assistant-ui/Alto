@@ -167,7 +167,7 @@ export function ShareOpen() {
         if (dead) return;
         const yes = await new Promise<boolean>((answer) => setAsking({ app: app.name ?? "this app", answer }));
         setAsking(null);
-        if (!yes) return void navigate("/", { replace: true });
+        if (!yes) return void navigate("/home", { replace: true });
         try {
           await shareCall(backendApp((await getApp(app.id))!), id, "_join", "POST", { key });
         } catch (e) {

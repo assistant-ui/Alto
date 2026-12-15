@@ -142,7 +142,7 @@ function AiSection() {
 }
 
 /** Where Settings offers AI Gateway, appOS's own AI gateway app, when no installed app can hold the role. */
-const AI_GATEWAY_INSTALL = "/?install=/apps/aigateway/aigateway.swbn";
+const AI_GATEWAY_INSTALL = "/home?install=/apps/aigateway/aigateway.swbn";
 
 /**
  * Roles (src/lib/roles.ts): for each OS role, the app that holds it for this person, changed here and nowhere else.
@@ -262,7 +262,7 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
     void (async () => {
       if (q.get("error")) setError(q.get("error_description") ?? `${name} didn't connect.`);
       else if (code && state) await finishConnect(id, code, state, q.get("iss") ?? undefined).then(() => setError(undefined), (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
-      navigate("/", { replace: true });
+      navigate("/home", { replace: true });
     })();
   }, [location.pathname, location.search, signedIn, navigate, id, name]);
   const act = (fn: () => Promise<void>) => {

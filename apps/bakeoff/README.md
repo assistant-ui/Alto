@@ -32,4 +32,4 @@ one, its log as a conversation drawn with assistant-ui.
   pictures, and on Ready signs the site it built as an appOS app you can open.
 
 In the App Store. Release: `pnpm app publish bakeoff` (key `~/.config/appos/keys/appos-bakeoff.pem`) uploads it.
-Install: `https://appos.assistant-ui.workers.dev/?install=/apps/bakeoff/bakeoff.swbn`.
+Install: `https://appos.assistant-ui.workers.dev/home?install=/apps/bakeoff/bakeoff.swbn`.

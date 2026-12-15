@@ -1401,8 +1401,8 @@ input.sharing-manual {
   margin-right: auto;
 }
 
-/* App info (src/components/AppInfo.tsx): a soft sheet with a close button. Each section is a quiet label over a card
-   of rows: a glyph and a name on the left, what it is on the right. */
+/* App info (src/components/AppInfo.tsx): a soft sheet, with Download and Done at its foot as Open by URL's are. Each section is a quiet label over rows
+   split by lines, like a table's: a glyph and a name on the left, what it is on the right. */
 .app-about {
   width: min(480px, calc(100vw - 32px));
   border: none;
@@ -1418,11 +1418,6 @@ input.sharing-manual {
   min-width: 0;
 }
 
-.app-about .app-info-head .icon-button {
-  align-self: flex-start;
-  margin: -6px -6px 0 0;
-}
-
 .app-about h2 {
   font-size: 17px;
   font-weight: 500;
@@ -1432,7 +1427,6 @@ input.sharing-manual {
   overflow-wrap: anywhere;
 }
 
-.app-about h3,
 .info-head {
   margin: 20px 0 8px;
 }
@@ -1454,6 +1448,54 @@ input.sharing-manual {
   margin: 0;
 }
 
+/* A section's label is its fold: the chevron points down while its rows show, and right once they're folded away. */
+button.info-toggle {
+  height: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  transition: color 150ms ease-in-out;
+}
+
+button.info-toggle:hover {
+  color: var(--fg);
+}
+
+button.info-toggle:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.info-toggle svg {
+  transition: transform 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.info-toggle[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+
+/* The open section's rows: one height for every section (six rows of Details), so switching sections leaves the
+   dialog its size, the one closing as the other opens. Rows past it scroll. With every section folded it is shorter. */
+.info-body {
+  display: grid;
+  grid-template-rows: 252px;
+  transition: grid-template-rows 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.info-body[inert] {
+  grid-template-rows: 0px;
+}
+
+.info-body > * {
+  min-height: 0;
+}
+
 .info-head button.ghost {
   height: 24px;
   gap: 4px;
@@ -1462,16 +1504,11 @@ input.sharing-manual {
   font-size: 13px;
 }
 
+/* Its rows reach 8px past the labels, so a row's hover has room while its words line up with them. */
 .info-card {
-  margin: 0;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  overflow: hidden;
-}
-
-/* Download, a card with no label over it. */
-.app-about > .info-card {
-  margin-top: 20px;
+  margin: 0 -8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .info-card ul {
@@ -1490,22 +1527,24 @@ input.sharing-manual {
   width: 100%;
   min-height: 40px;
   margin: 0;
-  padding: 6px 14px;
+  padding: 6px 8px;
   font-size: 13px;
 }
 
-/* A line under every row, short of the card's edges; the card cuts off its last one. */
+/* A line under every row but the last, as long as its words. */
 .info-row::after,
 .info-card .grant-list li::after {
   content: "";
   position: absolute;
-  inset: auto 14px 0;
+  inset: auto 8px 0;
   height: 1px;
   background: var(--border);
 }
 
-.info-card > :last-child {
-  margin-bottom: -1px;
+.info-card > .info-row:last-child::after,
+.info-card > ul:last-child > li:last-child::after,
+.info-card > ul:last-child > li:last-child > .info-row:last-child::after {
+  content: none;
 }
 
 /* A row's name, after its glyph. */
@@ -1532,11 +1571,11 @@ p.info-row {
   text-align: left;
 }
 
-/* A row that does something: a file to open, Download. */
+/* A row that does something: a file to open. */
 button.info-row {
   height: auto;
   border: none;
-  border-radius: 0;
+  border-radius: 8px;
   background: none;
   color: var(--fg);
   font-weight: 400;
@@ -1566,13 +1605,6 @@ button.info-row:focus-visible {
   font-size: 13px;
 }
 
-/* Files: five and a half rows, then it scrolls. */
-.app-files {
-  max-height: 220px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
 /* A file's name gives way before where it is stored does. */
 .app-files .info-row > :has(> svg) {
   flex: 1 1 0;
@@ -1593,7 +1625,7 @@ button.info-row:focus-visible {
 
 /* What its owner can undo on a file (open to the web, extra room), under the file and level with its name. */
 .app-files div.info-row {
-  padding-left: 40px;
+  padding-left: 34px;
   color: var(--muted);
 }
 

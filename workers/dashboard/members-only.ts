@@ -1,6 +1,6 @@
 // appOS for members only (workers/dashboard/wrangler.jsonc APPOS_MEMBERS_ONLY, set in production for now; AUI-602): the
 // shell's page, its code and the signed-in cloud routes answer only App Store members (workers/dashboard/store.ts). Anyone
-// else gets a page that offers sign-in (signed out at /, the landing page), or 401 or 403 for a file. A CLI's sign-in is checked by the cloud, which the
+// else gets a page that offers sign-in (or at /, the landing page, which is for everyone), or 401 or 403 for a file. A CLI's sign-in is checked by the cloud, which the
 // dashboard asks to (worker.ts membersOnly): 403 not-a-member.
 //
 // What programs fetch stays as it was, since no session reaches it and each has its own credential or is a signed,
@@ -20,8 +20,8 @@ export function isProgramFile(pathname: string): boolean {
 }
 
 /**
- * The landing page and its files (workers/dashboard/landing/, built to dist/about/), for anyone: someone signed out
- * gets it at / (worker.ts shellFile). "about" is a reserved handle, so no file's address is under it.
+ * The landing page and its files (workers/dashboard/landing/, built to dist/about/), for anyone: everyone gets it at /
+ * (worker.ts shellFile), and Home is at /home. "about" is a reserved handle, so no file's address is under it.
  */
 export const LANDING = "/about/";
 export function isLandingFile(pathname: string): boolean {

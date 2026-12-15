@@ -1,4 +1,4 @@
-// appOS's landing page, for someone signed out at / (workers/dashboard/worker.ts shellFile). Ported from
+// appOS's landing page, for everyone at / (workers/dashboard/worker.ts shellFile); Home is at /home. Ported from
 // assistant-ui/appOS.docs (app/page.tsx, by Ellie); its docs are the appOS examples gallery's, which this links to.
 import diagram from "./hosted-vs-appos.svg?raw";
 import { ButtonLink, Footer, Hero, Icon, LearnMore, NavBar, type IconName } from "./parts";
@@ -8,13 +8,16 @@ import { CounterPreview, Showcase, type ShowcaseItem } from "./Showcase";
 const GALLERY = "https://appos-examples.assistant-ui.workers.dev/";
 const DOCS = `${GALLERY}#/what-is-appos`;
 
-/** Sign in comes back to /; the shell puts a #fragment (a link's key) back as it starts (members-only.ts SIGN_IN_JS). */
-const SIGN_IN = "/api/auth/login?return=%2F";
+const HOME = "/home";
+/** Sign in comes back to Home; the shell puts a #fragment (a link's key) back as it starts (members-only.ts SIGN_IN_JS). */
+const SIGN_IN = `/api/auth/login?return=${encodeURIComponent(HOME)}`;
 function keepHash() {
   try {
-    if (location.hash) sessionStorage.setItem("appos:return-hash", JSON.stringify({ path: location.pathname + location.search, hash: location.hash }));
+    if (location.hash) sessionStorage.setItem("appos:return-hash", JSON.stringify({ path: HOME, hash: location.hash }));
   } catch {}
 }
+/** Signed in with access: the worker marks the page (worker.ts landingPage), and its button opens Home. */
+const SIGNED_IN = document.documentElement.hasAttribute("data-signed-in");
 
 const APP_HTML = `<!doctype html>
 <html>
@@ -138,9 +141,15 @@ export function Landing() {
       <NavBar
         links={[{ label: "Docs", href: DOCS }]}
         actions={
-          <ButtonLink href={SIGN_IN} size="sm" onClick={keepHash}>
-            Sign in
-          </ButtonLink>
+          SIGNED_IN ? (
+            <ButtonLink href={HOME} size="sm">
+              Open Home
+            </ButtonLink>
+          ) : (
+            <ButtonLink href={SIGN_IN} size="sm" onClick={keepHash}>
+              Sign in
+            </ButtonLink>
+          )
         }
       />
       <main className="site-home">

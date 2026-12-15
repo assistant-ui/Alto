@@ -66,7 +66,7 @@ async function chunkGone(error: unknown): Promise<boolean | undefined> {
   const named = /(?:https?:\/\/[^\s'"]+?|\/assets\/[^\s'"]+?)\.(?:js|css)\b/.exec(message)?.[0];
   try {
     if (!named) {
-      const page = await fetch("/", { cache: "no-store" });
+      const page = await fetch("/home", { cache: "no-store" });
       if (!page.ok) return undefined;
       const live = BUILD_META.exec(await page.text())?.[1];
       return live === undefined ? undefined : live !== thisBuild();

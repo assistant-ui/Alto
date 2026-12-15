@@ -107,7 +107,7 @@ const note = (who, what) => {
 
 // --- The host
 serve(HOST, (req, res, url) => {
-  // Readable from anywhere, so appOS can install it too: http://localhost:10031/?install=http://localhost:4100/demo.swbn
+  // Readable from anywhere, so appOS can install it too: http://localhost:10031/home?install=http://localhost:4100/demo.swbn
   if (url.pathname === "/demo.swbn") return send(res, 200, "application/octet-stream", readFileSync(join(out, "demo.swbn")), { "access-control-allow-origin": "*" });
   if (url.pathname !== "/") return send(res, 404, "text/plain", "Not found");
   page(

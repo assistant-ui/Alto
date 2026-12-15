@@ -133,7 +133,7 @@ export function Layout() {
   // Closed at one of its addresses: Home is what shows, so that is where the tab is.
   const closeSettings = () => {
     setSettings(null);
-    if (paneAt(window.location.pathname)) navigate("/", { replace: true });
+    if (paneAt(window.location.pathname)) navigate("/home", { replace: true });
   };
   const picking = Boolean(useSyncExternalStore(onPicks, currentPick, currentPick));
   const prompting = useSyncExternalStore(onAnyPrompt, anyPrompt, anyPrompt);
@@ -273,7 +273,7 @@ function AppTab({ id, active, reorder }: { id: string; active: boolean; reorder:
     closeTab(id);
     if (active) {
       const next = lastUsedTab(id);
-      navigate(next ? `/apps/${next}` : "/");
+      navigate(next ? `/apps/${next}` : "/home");
     }
   };
   return (

@@ -43,7 +43,7 @@ export function ForkButton({ app }: { app: InstalledApp }) {
     return (
       <>
         <p role="status" data-forked>
-          Your fork of {state.done} is on <Link to="/">Home</Link>
+          Your fork of {state.done} is on <Link to="/home">Home</Link>
           {files?.state === "done" ? `, with ${files.list.length === 1 ? "a copy of your file" : `copies of your ${files.list.length} files`}.` : "."}
         </p>
         {state.error && <p role="alert">{state.error}</p>}

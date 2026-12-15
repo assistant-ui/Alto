@@ -28,4 +28,4 @@ agent that signs in at the file's address plus `/mcp` (appOS's OAuth) sees every
   in by device code, then `appos switchboard <connection>.<tool> --<arg> <value>`. Switchboard has no CLI of its own.
 
 In the App Store. Release: `pnpm app publish switchboard` (key `~/.config/appos/keys/appos-switchboard.pem`) uploads
-it. Install: `https://appos.assistant-ui.workers.dev/?install=/apps/switchboard/switchboard.swbn`.
+it. Install: `https://appos.assistant-ui.workers.dev/home?install=/apps/switchboard/switchboard.swbn`.

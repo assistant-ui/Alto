@@ -202,7 +202,7 @@ async function authRoute(request: Request, env: Env, ctx: Ctx): Promise<Response
 // STORE_EXTRA_MEMBERS (accounts' staff flag also lets in;
 // workers/dashboard/store.ts). Draw stays public: its install links and
 // update feed predate the store, and anyone's installed copy updates from
-// it. Install links (/?install=<url>) don't go through the store.
+// it. Install links (/home?install=<url>) don't go through the store.
 
 /**
  * Whether the path asks the cloud for the newest build (/api/cloud/bundles/<DID>/latest) of an app only the store lists.
@@ -346,7 +346,7 @@ async function loadShellHtml(env: Env, url: string): Promise<CachedShellHtml | u
   }
 }
 
-const KNOWN_SPA_ROUTE = /^\/(?:a|f|dev|settings|accounts|oauth)(?:\/|$)/;
+const KNOWN_SPA_ROUTE = /^\/(?:home|a|f|dev|settings|accounts|oauth)(?:\/|$)/;
 const APP_TAB_SPA_ROUTE = /^\/apps\/(?:start-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/|$)/i;
 
 /**
@@ -424,19 +424,23 @@ async function cliFile(did: string, hash: string, path: string): Promise<Respons
  * programs fetch is served to anyone, unless the path named no file and fell back to the shell's page.
  */
 async function shellFile(request: Request, env: Env, ctx: Ctx): Promise<Response> {
-  const { pathname } = new URL(request.url);
+  const { pathname, search } = new URL(request.url);
+  const read = request.method === "GET" || request.method === "HEAD";
   // The landing page at its own path, for anyone: with its own Link header, never the shell's.
-  if (pathname === LANDING && (request.method === "GET" || request.method === "HEAD")) return landingPage(request, env);
-  if (!env.APPOS_MEMBERS_ONLY) return appFile(request, env);
+  if (pathname === LANDING && read) return landingPage(request, env);
+  // / is the landing page for everyone; Home is /home. A link from when Home was / (/?install=…, /?side=…) goes there.
+  const atLanding = pathname === "/" && read && isPageLoad(request);
+  if (atLanding && search) return new Response(null, { status: 302, headers: { Location: `/home${search}`, "Cache-Control": "no-store" } });
+  if (!env.APPOS_MEMBERS_ONLY && !atLanding) return appFile(request, env);
   if (isProgramFile(pathname) || isLandingFile(pathname)) {
     const res = await appFile(request, env);
     if (!(res.headers.get("Content-Type") ?? "").startsWith("text/html")) return res;
   }
   // Before the Worker has its key (a new Worker's first deploy), nobody is signed in.
   const { session, setCookies, refused = false, resolvedWithoutWebSession = false } = signInReady(env) ? await sessionOf(request, env, ctx) : { session: null, setCookies: [] };
-  // Signed out at /: the landing page, with Sign in (landing/).
-  if (!session && pathname === "/" && isPageLoad(request)) return withCookies(await landingPage(request, env), setCookies);
   const no = refusal(request, session, env.STORE_EXTRA_MEMBERS, isPageLoad(request));
+  // At /: the landing page, with Sign in, or Open Home for someone Home lets in (members only while the flag is on).
+  if (atLanding) return withCookies(await landingPage(request, env, Boolean(session) && (!env.APPOS_MEMBERS_ONLY || !no)), setCookies);
   if (no && session) noteRefusedSignIn(request, session, env, ctx);
   // DBAT's broker cookie (dbat.ts), next to the sign-in on this host's own pages.
   // A sign-in that couldn't be renewed now (accounts unreachable) isn't a sign-out: its broker is left as it is.
@@ -445,14 +449,21 @@ async function shellFile(request: Request, env: Env, ctx: Ctx): Promise<Response
   return withCookies(no ?? (await appFile(request, env)), [...setCookies, ...broker]);
 }
 
-/** The landing page's own page, from its build at /about/ (landing/vite.config.ts), with its own files to preload. */
-async function landingPage(request: Request, env: Env): Promise<Response> {
+/**
+ * The landing page's own page, from its build at /about/ (landing/vite.config.ts), with its own files to preload.
+ * `member`: signed in and let into Home, so its button opens Home (<html data-signed-in>, landing/Landing.tsx).
+ */
+async function landingPage(request: Request, env: Env, member = false): Promise<Response> {
   const res = await env.ASSETS.fetch(new Request(new URL(LANDING, request.url)));
   if (!res.ok) return res;
-  const html = await res.text();
+  let html = await res.text();
   const headers = new Headers(res.headers);
   const link = extractShellLinks(html, LANDING);
   if (link) headers.set("Link", link);
+  if (member) html = html.replace("<html", "<html data-signed-in");
+  // One page signed in, another signed out: no cache keeps either for the other.
+  headers.delete("ETag");
+  headers.set("Cache-Control", "private, no-cache");
   return new Response(html, { status: 200, headers });
 }
 

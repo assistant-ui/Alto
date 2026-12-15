@@ -162,7 +162,7 @@ export function StartPane({ id, active, side }: { id: string; active: boolean; s
       {app === null ? (
         <div className="app-message">
           <p>This app is no longer here.</p>
-          <Link className="ghost" to="/" onClick={() => closeTab(id)}>
+          <Link className="ghost" to="/home" onClick={() => closeTab(id)}>
             Close tab
           </Link>
         </div>

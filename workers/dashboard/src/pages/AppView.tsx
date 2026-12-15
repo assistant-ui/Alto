@@ -209,7 +209,7 @@ export function AppHost({ side }: { side?: string }) {
             closeTab(t);
             // The route's own tab: its pane goes with it, so Home (an /apps/ link from another device, Back onto a
             // deleted file).
-            if (activeAppId(window.location.pathname) === t) navigate("/", { replace: true });
+            if (activeAppId(window.location.pathname) === t) navigate("/home", { replace: true });
             continue;
           }
           if (!isAwake(t) || !getTabInfo(t)) {
@@ -322,7 +322,7 @@ export function TabPane(props: PaneProps) {
             <h2>This tab stopped</h2>
             <p>{errorText(error)}</p>
             <button onClick={reset}>Open again</button>
-            <Link className="ghost" to="/" onClick={() => closeTab(id)}>
+            <Link className="ghost" to="/home" onClick={() => closeTab(id)}>
               Close tab
             </Link>
           </div>
@@ -610,7 +610,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
       {app === null ? (
         <div className="app-message">
           <p>This file is no longer here.</p>
-          <Link className="ghost" to="/" onClick={() => closeTab(id)}>
+          <Link className="ghost" to="/home" onClick={() => closeTab(id)}>
             Close tab
           </Link>
         </div>

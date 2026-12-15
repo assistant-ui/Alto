@@ -72,7 +72,7 @@ export function DropToInstall() {
     // A drop or Upload puts the app on Home (organizing, like a desktop).
     const install = async (files: File[]) => {
       if (files.length === 0) return;
-      navigate("/");
+      navigate("/home");
       for (const file of files) {
         try {
           const app = await installFromFile(file);

@@ -1,6 +1,6 @@
 import { StrictMode, Suspense, lazy } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router";
 import { Layout } from "./Layout";
 import { AppRoute } from "./pages/AppView";
 import { Dashboard } from "./pages/Dashboard";
@@ -26,6 +26,12 @@ function DbcrCallback() {
   const search = window.location.search;
   if (!dbcrTargets.has(search)) dbcrTargets.set(search, dbcrReturn(search));
   return <Navigate to={dbcrTargets.get(search)!} replace />;
+}
+
+/** Home, with the query and #fragment of a link from when Home was at / (/?install=…, /?side=…). */
+function ToHome() {
+  const { search, hash } = useLocation();
+  return <Navigate to={{ pathname: "/home", search, hash }} replace />;
 }
 
 const PathOpen = lazy(() => import("./pages/PathOpen").then((m) => ({ default: m.PathOpen })));
@@ -61,7 +67,7 @@ function start() {
   startPwa();
   warmSandbox();
   void db().catch(() => {});
-  if (location.pathname === "/") {
+  if (location.pathname === "/home") {
     void listApps().catch(() => {});
     void listLiveFiles().catch(() => {});
   }
@@ -88,7 +94,9 @@ function start() {
               {/* Where a host's DBCR sends the tab back after an app's sign-in (src/lib/dbcr.ts). */}
               <Route path="dbcr/callback" element={<DbcrCallback />} />
               <Route element={<Layout />}>
-                <Route index element={<Dashboard />} />
+                {/* Home. / is the landing page (worker.ts shellFile); the shell at / (offline, or vite dev) goes to Home. */}
+                <Route path="home" element={<Dashboard />} />
+                <Route index element={<ToHome />} />
                 {/* An open file, then the page its app is on (src/lib/app-url.ts). */}
                 <Route path="apps/:id/*" element={<AppRoute />} />
                 <Route path="a/:did/:id" element={<ShareOpen />} />
@@ -104,7 +112,7 @@ function start() {
                 {/* A file's address: /<owner's handle>/<folders>/<name> (src/pages/PathOpen.tsx). Handles never name a route above. */}
                 <Route path=":handle/*" element={<PathOpen />} />
                 {/* Only a path that :handle/* doesn't take (one starting //) lands here; PathOpen sends any other non-address home. */}
-                <Route path="*" element={<Navigate to="/" replace />} />
+                <Route path="*" element={<Navigate to="/home" replace />} />
               </Route>
             </Routes>
           </Suspense>

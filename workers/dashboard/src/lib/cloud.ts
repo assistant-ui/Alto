@@ -203,7 +203,7 @@ export function restoreReturnHash() {
  * token (RFC 7009) and clears its cookies, then sends the browser to accounts'
  * end-session with the token's logout proof, which ends the accounts session
  * (and every app's refresh token under it) and comes back to
- * /api/auth/logout-complete, then Home. A fetch can't follow that redirect:
+ * /api/auth/logout-complete, then the landing page. A fetch can't follow that redirect:
  * accounts' session cookie only goes along on a top-level navigation, so the
  * accounts session stayed and the next sign-in went straight through.
  * POST, because link prefetching runs a GET; same-origin, which aui-auth checks.

@@ -21,7 +21,7 @@ export const SESSION_ANSWER_MS = 3_000;
 export const STARTUP = `if (${STORE_PAGE}.test(location.pathname)) {
   window.apposCatalog = fetch("/apps/catalog.json", { cache: "no-cache" });
   window.apposCatalog.catch(() => {});
-} else if (location.pathname === "/" && !("apposDesktop" in window)) {
+} else if (location.pathname === "/home" && !("apposDesktop" in window)) {
   const changes = typeof BroadcastChannel === "function" ? new BroadcastChannel("appos-account") : undefined;
   if (changes) changes.onmessage = () => {
     changes.close();

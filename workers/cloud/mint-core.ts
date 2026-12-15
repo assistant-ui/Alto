@@ -92,7 +92,7 @@ export const catalogUrl = (origin: string, store: string) => `${origin}/mint/${s
 
 
 /** The link that opens a build in appOS: an install link (workers/dashboard/src/pages/Dashboard.tsx, ?install=). */
-export const openLink = (page: string, bundle: string) => `${page}/?install=${encodeURIComponent(bundle)}`;
+export const openLink = (page: string, bundle: string) => `${page}/home?install=${encodeURIComponent(bundle)}`;
 
 /** A Mint path on its origin: /mint/<store>/<app>/did.json and the rest. */
 export function parseMintPath(pathname: string): { store: string; app?: string; file: string } | undefined {

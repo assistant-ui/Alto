@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { createContext, useContext, useId, useState, type ReactNode } from "react";
 import { AppIcon } from "./AppIcon";
 import { Icon, type IconName } from "./Icon";
 import { useSheet } from "./HomeSheets";
@@ -95,12 +95,40 @@ function Row({ icon, label, children }: { icon: IconName; label: string; childre
   );
 }
 
+/** Which section is open: one at a time, or none. */
+const OpenSection = createContext<[string | null, (title: string | null) => void]>([null, () => {}]);
+
+/** A section: its label, which opens its rows (closing the open one's) or folds them away, with the section's one action (Files' New) beside it. */
+function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  const [shown, show] = useContext(OpenSection);
+  const open = shown === title;
+  const id = useId();
+  return (
+    <section aria-label={title}>
+      <div className="info-head">
+        <h3>
+          <button type="button" className="info-toggle" aria-expanded={open} aria-controls={id} onClick={() => show(open ? null : title)}>
+            {title}
+            <Icon name="arrow-down-01" size={14} />
+          </button>
+        </h3>
+        {action}
+      </div>
+      <div id={id} className="info-body" inert={!open}>
+        {children}
+      </div>
+    </section>
+  );
+}
+
 export function AppInfo({ app, onClose, files }: { app: AppSummary; onClose: () => void; files: AppFilesProps }) {
   const sheet = useSheet(onClose);
   const origin = sandboxOrigin(runsOn(app));
   const publisher = publisherLabel(app);
   const heritage = heritageLine(app.heritage ?? app.manifest?.heritage);
+  const openSection = useState<string | null>("Details");
   return (
+    <OpenSection.Provider value={openSection}>
     <dialog {...sheet} className="app-info app-about" aria-labelledby="app-info-title">
       <div className="app-info-head">
         <AppIcon name={app.name} icon={app.icon} appKey={app.key} />
@@ -110,9 +138,6 @@ export function AppInfo({ app, onClose, files }: { app: AppSummary; onClose: () 
           {/* A fork's credit (appos.heritage): what its own manifest says, so never with a check mark. */}
           {heritage && <p className="app-publisher" data-heritage>{heritage}</p>}
         </div>
-        <button type="button" className="icon-button" aria-label="Close" onClick={() => sheet.ref.current?.close()}>
-          <Icon name="cancel-01" />
-        </button>
       </div>
       {publisher.unsigned && (
         <p className="notice">
@@ -124,8 +149,7 @@ export function AppInfo({ app, onClose, files }: { app: AppSummary; onClose: () 
           {app.problem}
         </p>
       )}
-      <section aria-label="Details">
-        <h3>Details</h3>
+      <Section title="Details">
         <dl className="info-card">
           <Row icon="package" label="Source">
             <code>{sourceLabel(app)}</code>
@@ -154,36 +178,35 @@ export function AppInfo({ app, onClose, files }: { app: AppSummary; onClose: () 
             </code>
           </Row>
         </dl>
-      </section>
+      </Section>
       <AppFiles app={app} {...files} />
       {takesUpdates(app) && <AppUpdates app={app} />}
       <AppPermissions did={app.bundleId} name={app.name} declared={app.permissions} network={app.network} />
-      {!app.remote && (
-        <div className="info-card">
-          <button type="button" className="info-row" onClick={() => void downloadApp(app.id)}>
-            <span>
-              <Icon name="download-01" />
-              Download
-            </span>
-            <span>{appFileName(app)}</span>
+      <form method="dialog" className="open-url-actions">
+        {!app.remote && (
+          <button type="button" className="ghost" title={appFileName(app)} onClick={() => void downloadApp(app.id)}>
+            Download
           </button>
-        </div>
-      )}
+        )}
+        <button>Done</button>
+      </form>
     </dialog>
+    </OpenSection.Provider>
   );
 }
 
 /** The app's files on this device and every host, newest first: where each is stored, and Open. */
 function AppFiles({ app, files, onOpen, onNew }: { app: AppSummary } & AppFilesProps) {
   return (
-    <section aria-label="Files">
-      <div className="info-head">
-        <h3>Files</h3>
+    <Section
+      title="Files"
+      action={
         <button type="button" className="ghost" onClick={onNew}>
           <Icon name="add-01" size={14} />
           New
         </button>
-      </div>
+      }
+    >
       <div className="info-card">
         {files.length === 0 ? (
           <p className="info-row">No files yet.</p>
@@ -210,7 +233,7 @@ function AppFiles({ app, files, onOpen, onNew }: { app: AppSummary } & AppFilesP
           </ul>
         )}
       </div>
-    </section>
+    </Section>
   );
 }
 
@@ -220,8 +243,7 @@ function AppPermissions({ did, name, declared, network }: { did: string; name: s
   const reaches = network === "public" || !!network?.length;
   if (!grants && !declared?.length && !reaches) return null;
   return (
-    <section aria-label="Permissions">
-      <h3>Permissions</h3>
+    <Section title="Permissions">
       <div className="info-card">
         {grants && <GrantList did={did} appName={name} grants={grants} />}
         {declared?.length ? (
@@ -243,7 +265,7 @@ function AppPermissions({ did, name, declared, network }: { did: string; name: s
           </ul>
         ) : null}
       </div>
-    </section>
+    </Section>
   );
 }
 
@@ -275,8 +297,7 @@ function AppUpdates({ app }: { app: AppSummary }) {
     void fn().finally(() => setBusy(false));
   };
   return (
-    <section aria-label="Updates">
-      <h3>Updates</h3>
+    <Section title="Updates">
       <div className="info-card">
         <label className="info-row">
           <span>
@@ -324,7 +345,7 @@ function AppUpdates({ app }: { app: AppSummary }) {
           </button>
         </div>
       </div>
-    </section>
+    </Section>
   );
 }
 
