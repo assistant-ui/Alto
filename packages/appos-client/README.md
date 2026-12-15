@@ -106,7 +106,7 @@ and appOS asks the person nothing.
 | `"microphone"` | `appos.voice.transcribe` | the first time it listens |
 | `"files"` | `appos.files` (the Open and New dialogs, `list`, `recent`, the Files app's calls), `newLiveFile`, `openLiveFile`, `shareFile` | never: declared is enough |
 | `"install"` | `appos.install` | appOS's install prompt, as before |
-| `"sign-in"` | `liveWorker.oauth(client)` (experimental, host-owned sign-in: the provider sends its code to the file's host at `https://<host>/dbcr/<app DID>/callback`, and the file's backend redeems it); deprecated: `appos.signInRedirect` and `appos.relay.start` | each time `signIn()` takes the tab: appOS asks first, naming the app and the file |
+| `"sign-in"` | `liveWorker.oauth(client)` (experimental, host-owned sign-in: the provider sends its code to the file's host at `https://<host>/dbcr/<app DID>/callback`, and the file's backend redeems it) | each time `signIn()` takes the tab: appOS asks first, naming the app and the file |
 
 What has a field of its own is declared there, as before: `appos.network`
 (what its server and LiveWorkers may fetch), `appos.actors` (LiveWorkers, and

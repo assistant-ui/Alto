@@ -3,13 +3,12 @@
 // (boot.ts), for their own copy of the app. The one rule: an app runs on labelIn(its id, the origin of the page right
 // around its frame) (workers/dashboard/src/lib/swbn/identity.ts), or labelInSalted(id, that origin, salt) when the page brings a secret
 // salt. Either way the origin is bound to the page, as the browser names it (event.origin), so a page can only open,
-// load, update, erase or take over its own copy, and two pages, same-site ones included (two localhost ports, or a
+// load, update or erase its own copy, and two pages, same-site ones included (two localhost ports, or a
 // site's subdomains), never share one. A page that is itself an app has such a label, so a chain of apps is folded in
 // one step at a time. Whether the page is the top page matters for an app's page alone: at the top, it frames no apps.
 //
 // What keeps an app's data safe within its copy is unchanged: a page can only run what the app's keys signed (or,
-// unsigned, what its own URL serves), and takeover only replaces an app whose DID's keys really changed, erasing the
-// copy first.
+// unsigned, what its own URL serves).
 //
 // The boot page learns its parent from the parent's own first message (event.origin, which the browser sets) and
 // whether it is the top from window.parent === window.top; it never reads the ancestors' list. The threat model is in

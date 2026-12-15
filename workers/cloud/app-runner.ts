@@ -2,7 +2,7 @@
 // no-sign-in paths, connections, agents, blobs and storage. Moved out of worker.ts as it was.
 import { randomId, timingSafeEqual } from "./b64";
 import { DurableObject, type DurableObjectState, type FacetStub } from "cloudflare:workers";
-import { checkIdentity, IdentityError, KeysChangedError, parseDid, PublisherUnavailableError, updateFeedsFromDidDocument } from "../dashboard/src/lib/swbn/identity";
+import { checkIdentity, IdentityError, parseDid, PublisherUnavailableError, updateFeedsFromDidDocument } from "../dashboard/src/lib/swbn/identity";
 import { BUNDLE_MAX_BYTES, type UpdateEntry } from "../dashboard/src/lib/swbn/updates";
 import { releaseLess, releaseOf, type Deployed, storedDeployed } from "./deploy";
 import { sha256Hex } from "../dashboard/src/lib/swbn/digest";
@@ -17,7 +17,7 @@ import { LIMITS_ACL, keyHash, linkForKey, linkKey, linkState, liveLinks, makeLin
 import { loggedAlarm } from "./alarm-error";
 import { COMPATIBILITY_DATE, COMPATIBILITY_FLAGS, backendModules, configVersion, isUnattached } from "./runtime";
 import { Schedules } from "./schedules";
-import { storageWarning } from "./storage-warning";
+import { storageNotice, storageNoticeKey, storageWarning } from "./storage-warning";
 import { FACET_BUDGET, FacetBudget } from "./facet-budget";
 import { FACET_RESTARTED, FACET_UPGRADED, RUNNER_RESET, isRestart, resetAnswer } from "./runner-reset";
 import { cappedStream, leaving, readRequestCapped } from "./bodies";
@@ -917,8 +917,7 @@ export class AppRunner extends DurableObject<Env> {
 
   /**
    * Switches the instance to a stored bundle: the DID's current keys must
-   * include a signer the instance already trusts (pinned, or endorsed by a
-   * pinned key), and the version must be higher. A build whose appos.network lists a host the running one doesn't
+   * include a signer, and the version must be higher. A build whose appos.network lists a host the running one doesn't
    * moves it only when the owner said so (`ownerSaid`: their own newer client, which their device installed only once
    * they allowed those hosts, or their approval): a feed alone never widens what the file's backend may reach. Its
    * onUpgrade runs before the next call into the facet (#upgraded), whichever call that is. False when refused; throws
@@ -935,13 +934,10 @@ export class AppRunner extends DurableObject<Env> {
     }
     let identity;
     try {
-      identity = await checkIdentity(record.did, record.identity.signers, {
-        previous: running.identity,
-        fetcher: didFetcher(this.env, this.ctx.exports),
-      });
+      identity = await checkIdentity(record.did, record.identity.signers, { fetcher: didFetcher(this.env, this.ctx.exports) });
     } catch (e) {
       if (e instanceof PublisherUnavailableError) throw new IdentityOffline(e.message);
-      if (e instanceof KeysChangedError || e instanceof IdentityError) {
+      if (e instanceof IdentityError) {
         log("upgrade-refused", { app: record.did, version: record.version, message: e.message });
         return false;
       }
@@ -1502,23 +1498,23 @@ export class AppRunner extends DurableObject<Env> {
 
   /**
    * A file filling up is told before it refuses writes (workers/cloud/storage-warning.ts): at STORAGE_WARN of
-   * LIMITS.storageBytes its owner gets one notice in their appOS Inbox and the log has a `storage-warning` line; again
-   * only after it dropped back under STORAGE_WARN_CLEAR.
+   * LIMITS.storageBytes its owner gets one notice in their appOS Inbox, naming the file and opening it when tapped, and
+   * the log has a `storage-warning` line; the notice goes once the file is back under STORAGE_WARN_CLEAR, and only then
+   * can it come again. (kv "usage-warned" marked the notices before they named the file: those are no longer listed.)
    */
   async #storageWarning(meta: Meta, size: number) {
-    const next = storageWarning(size, LIMITS.storageBytes, this.#kv.get<boolean>("usage-warned") === true);
-    if (next === "clear") this.#kv.delete("usage-warned");
+    const next = storageWarning(size, LIMITS.storageBytes, this.#kv.get<boolean>("storage-warned") === true);
+    const inbox = this.ctx.exports.Inbox.getByName(meta.owner);
+    if (next === "clear") {
+      this.#kv.delete("storage-warned");
+      await inbox.remove(storageNoticeKey(meta.app, this.#id(meta)));
+    }
     if (next !== "warn") return;
-    this.#kv.put("usage-warned", true);
-    const share = size / LIMITS.storageBytes;
-    const mb = (n: number) => Math.round(n / (1 << 20));
+    this.#kv.put("storage-warned", true);
+    this.#kv.delete("usage-warned");
     log("storage-warning", { app: meta.app, className: meta.className, name: meta.name, size, limit: LIMITS.storageBytes });
-    await this.ctx.exports.Inbox.getByName(meta.owner).add({
-      app: meta.app,
-      title: `A live file is ${Math.round(share * 100)}% full`,
-      body: `It holds ${mb(size)} MB of its ${mb(LIMITS.storageBytes)} MB. When it's full, it refuses whatever would add to it until something in it is removed.`,
-      at: Date.now(),
-    } satisfies Notice);
+    const [named, path] = await Promise.all([this.#named(meta), this.#addressPath(meta)]);
+    await inbox.add(storageNotice({ app: meta.app, id: this.#id(meta), name: named?.name, path }, size, LIMITS.storageBytes, Date.now()));
   }
 
   // --- Sharing (workers/cloud/acl.ts): grants, the link each came by, share links, and what the app hears
@@ -2505,12 +2501,17 @@ export class AppRunner extends DurableObject<Env> {
    * moves and the owner's handle). Undefined while it has none: its owner has no handle yet, or it isn't in their files.
    */
   async #addressOf(meta: Meta): Promise<string | undefined> {
+    const path = await this.#addressPath(meta);
+    return path && `${shellOrigins(this.env)[0] ?? ""}${path}`;
+  }
+  /** The file's address in the shell, without its origin: /<owner's handle>/<folders>/<name>. */
+  async #addressPath(meta: Meta): Promise<string | undefined> {
     const [handle, named]: [string | null, (DriveFile & { path?: string[] }) | null] = await Promise.all([
       this.ctx.exports.Directory.getByName("all").handleOf(meta.owner),
       this.#named(meta),
     ]);
     const path = named?.path;
-    return handle && path ? `${shellOrigins(this.env)[0] ?? ""}${addressPath(handle, path)}` : undefined;
+    return handle && path ? addressPath(handle, path) : undefined;
   }
 
   /**

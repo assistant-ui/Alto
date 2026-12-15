@@ -164,7 +164,6 @@ function tabInfoOf(
       `DID: ${shown.bundleId}`,
       `From: ${sourceLabel(shown)}`,
       `Origin: ${origin}`,
-      verified?.keysChanged && "Keys changed since install",
       timing && `Opened in ${timing.ms} ms (${timing.path})`,
     ]
       .filter(Boolean)
@@ -353,7 +352,6 @@ function AppPane({ id, active, side, behind }: PaneProps) {
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | undefined>(undefined);
   const [generation, setGeneration] = useState(0);
-  const [takeover, setTakeover] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [timing, setTiming] = useState<OpenTiming | null>(null);
   const [identity, setIdentity] = useState<VerifiedSummary | null>(null);
@@ -478,7 +476,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
   useEffect(() => {
     if (!app || !slot.current || !grantsRead) return;
     const allow = withFileNetwork(frameAllowFor(app.permissions, grants, app.apis), fileNetwork);
-    const early = takeover ? undefined : takeStoreBoot(slot.current, app, allow);
+    const early = takeStoreBoot(slot.current, app, allow);
     const iframe = early?.iframe ?? document.createElement("iframe");
     iframe.className = "app-frame";
     iframe.title = app.name;
@@ -492,8 +490,6 @@ function AppPane({ id, active, side, behind }: PaneProps) {
     setTiming(null);
     setIdentity(null);
     setAccess(null);
-    const run = takeover;
-    setTakeover(false);
     // A share link's landing, else the page the URL names (a reload, a copied link), else the page this tab was last on
     // before hibernating or reloading. After appos.restart(), the page the app was on.
     const linked = restartAt.current === undefined ? takeStartPath(id) : undefined;
@@ -534,7 +530,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
             setGeneration((g) => g + 1);
           }),
       },
-      { takeover: run, startPath, liveFile, early, paints: true, hold: () => holdAwake(id) },
+      { startPath, liveFile, early, paints: true, hold: () => holdAwake(id) },
     );
     return () => {
       // Remove the iframe first so its pagehide handler flushes pending writes before launch() drains its data ports.
@@ -545,7 +541,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
       // link's path goes back; one from the URL or the tab's memory is read again by the next launch.
       if (linked && !ran) returnStartPath(id, linked);
     };
-    // `takeover` is read once per launch; a generation bump starts it. A changed grant waits for the next launch.
+    // A generation bump starts a launch. A changed grant waits for the next launch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [app, generation, grantsRead]);
 
@@ -627,18 +623,6 @@ function AppPane({ id, active, side, behind }: PaneProps) {
         <div className="app-message" role="alert">
           <h2>{app?.name ?? "This app"} can't open</h2>
           <p>{error}</p>
-          {errorCode === "keys-changed" && (
-            <button
-              className="danger"
-              onClick={() => {
-                if (!confirm(`Replace ${app?.name ?? "this app"} with the version signed by the new key? Its data on this device will be erased.`)) return;
-                setTakeover(true);
-                setGeneration((g) => g + 1);
-              }}
-            >
-              Replace and erase data
-            </button>
-          )}
           {/* Its publisher can't be reached to check it: the person may make the build that is here their own. */}
           {errorCode === "publisher-unavailable" && app && <ForkButton app={app} />}
         </div>

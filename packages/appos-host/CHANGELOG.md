@@ -5,9 +5,12 @@
 - `spendLimit: 0` allows the app no AI spend: its calls fail with `over-limit`. It used to get the `5` default. A
   `spendLimit` that isn't a limit (negative, `NaN`, over `10000`) throws a `RangeError` from `embedApp` and `update`
   instead of quietly becoming `5`.
-- `unstable_dbatBroker`'s `signIn({ popup: true })` opens the host's sign-in in a window of its own (call it from a
-  click), closes it once the host sends it back to `redirectUri`, and has the broker ask again; it resolves true if it
-  came back. `signIn()` now returns a promise (false for the top-level sign-in).
+- `unstable_dbatBroker` takes `onAllowNeeded(needed)`: given, the page shows the broker's frame itself while it waits for
+  a tap for storage access (its button now says "Allow"); without it the broker shows its bar at the foot of the page.
+- Breaking: `onKeysChanged` is gone from `embedApp` and `loadApp`, with the `keys-changed` error and the takeover that
+  erased a copy to accept new keys. No app's keys are pinned any more: a `did:web` or `did:plc` app runs when a key its
+  document lists now signed it, so a publisher's new key is simply accepted, with the copy's data kept. A `did:key`
+  app is its one key. Trust your page kept from before (with `pinnedKeys`) still opens; the extra fields are ignored.
 - An app gets `unstable_dbat`'s broker only once the broker's page has loaded and answered: a broker frame that never
   loads isn't handed to apps (their token asks fail with `no-broker` instead of waiting on it).
 - A `did:plc` app is signed by the one Ed25519 key `<did>#appos` in its document's `verificationMethod` (plc.directory

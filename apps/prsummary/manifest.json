@@ -1,7 +1,7 @@
 {
   "name": "PR Summaries",
   "short_name": "PR Summaries",
-  "description": "One-page summaries of GitHub pull requests, written by Claude reading the PR.",
+  "description": "One-page summaries of pull requests. Claude writes each by reading the GitHub PR.",
   "start_url": "/",
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
