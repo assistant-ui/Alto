@@ -1,16 +1,19 @@
 // One recording = one appOS live file. Its whole state (transcript, map,
 // agent runs) is kept in the file's LiveWorker on the person's host (backend/index.ts), or, for a file on this device
 // (signed out), as one record in this origin's IndexedDB, keyed by the live file's id. That storage is only a cache
-// (Safari wipes it at every quit): a file on this device moves to the person's host as soon as one takes it, and its
-// record moves into the file (openFile). The Session (session.ts) runs here in the page: it mutates the state in place, so the state sits
-// behind a proxy that marks it dirty; the page re-renders from snapshots,
-// and the record is saved a moment after each change.
+// (Safari wipes it at every quit): a file on this
+// device moves to the person's host as soon as one takes it, and its record moves into the file (openFile). The Session
+// (session.ts) runs here in the page: it mutates the state in place, so the state sits behind a proxy that marks it
+// dirty; the page re-renders from snapshots, and the record is saved a moment after each change.
 //
 // One tab runs a recording: it holds the recording's Web Lock, runs the updater and saves. Another tab of the same
 // recording shows it read-only, follows the running tab's saves, and takes over once that tab closes. The lock is this
 // browser's: another device or editor runs the recording too. A save names the revision it was made from, the file
-// refuses it once another save landed since, and the page then shows the newer copy, never overwrites it (useRecording).
+// refuses it once another save landed since, and the page then shows the newer copy, never overwrites it, with the lines
+// this page heard since added on top (useRecording). A save that fails otherwise shows, and is tried again while it may
+// still go through.
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { isRetryable } from "appos-ui/retry";
 import { appos, CloudError, type LiveFile, type LiveWorker } from "@assistant-ui/appos";
 import { assemble, batches, diff, fromItems, type Items, toItems } from "./file-state";
 import type { SessionState } from "@shared/protocol";
@@ -22,8 +25,14 @@ const SAVE_MS = 500;
 /** A file on a host is saved less often: each save goes over the network. */
 const HOST_SAVE_MS = 2000;
 const RENDER_MS = 50;
+/** A save that failed but may go through later (the host or network is down) is tried again after this, doubling, */
+const RETRY_MS = 2000;
+/** up to this; it never gives up while the page is open. */
+const MAX_RETRY_MS = 60_000;
 
 type RecordingRecord = { id: string; createdAt: number; state: SessionState };
+/** Why the last save didn't go through, and whether Riff tries it again on its own. */
+export type SaveError = { message: string; retrying: boolean };
 
 /** The running tab says "saved" here after each save, so a read-only tab of the same recording can follow it. */
 const saves = new BroadcastChannel("riff-saves");
@@ -211,6 +220,13 @@ export class Recording {
   private stale = false;
   /** Called once the file turns out to have a newer copy (useRecording shows that copy instead). */
   onNewerCopy = () => {};
+  /** This is the newer copy another device or editor saved, shown in place of this page's older one. */
+  replacedOlder = false;
+  /** The last save failed, and no save has gone through since: the page says so. */
+  saveError: SaveError | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Saves that failed in a row, for the wait before the next try. */
+  private failures = 0;
 
   /**
    * `readOnly`: another tab runs this recording, or the person only views it. This one never runs the updater or saves,
@@ -238,6 +254,17 @@ export class Recording {
     this.session.schedule();
   }
 
+  /**
+   * Takes this page's older copy's transcript lines this newer copy lacks (heard since the older one last saved, and
+   * refused with it), and saves them on top of the newer copy. Lines are only ever appended, so this loses nothing.
+   */
+  takeOver(older: Recording) {
+    const ids = new Set(this.state.transcript.map((line) => line.id));
+    this.session.addLines(plain(older.state.transcript).filter((line) => !ids.has(line.id)));
+    this.replacedOlder = true;
+    return this;
+  }
+
   /** A read-only tab: shows the state the running tab saved. */
   follow(state: SessionState) {
     this.snapshot = restoreSessionState(state, true);
@@ -254,20 +281,37 @@ export class Recording {
     this.saveTimer = setTimeout(() => void this.save(), this.saveMs);
   }
 
+  /** Never rejects: a failed save shows as `saveError`, and one that may go through later is tried again. */
   async save() {
     clearTimeout(this.saveTimer);
+    clearTimeout(this.retryTimer);
     if (this.readOnly || this.stale) return;
     try {
       await this.kept.save({ id: this.id, createdAt: this.createdAt, state: plain(this.state) });
     } catch (e) {
-      if (!(e instanceof NewerCopy)) throw e;
-      if (!this.stale) {
-        this.stale = true;
-        this.onNewerCopy();
+      if (e instanceof NewerCopy) {
+        if (!this.stale) {
+          this.stale = true;
+          this.onNewerCopy();
+        }
+        return;
       }
+      console.error("[riff] couldn't save the recording:", e);
+      // A refusal comes back the same every time: it waits for the next change instead.
+      const retrying = isRetryable(e);
+      if (retrying) this.retryTimer = setTimeout(() => void this.save(), Math.min(MAX_RETRY_MS, RETRY_MS * 2 ** this.failures++));
+      this.setSaveError({ message: e instanceof Error ? e.message : String(e), retrying });
       return;
     }
+    this.failures = 0;
+    this.setSaveError(null);
     saves.postMessage(this.id);
+  }
+
+  private setSaveError(error: SaveError | null) {
+    if (!error && !this.saveError) return;
+    this.saveError = error;
+    this.listeners.forEach((fn) => fn());
   }
 
   subscribe = (fn: () => void) => {
@@ -316,8 +360,9 @@ export function useRecording(writer: boolean): Recording | "failed" | undefined 
       opened?.dispose();
       opened = r;
       // Another device or editor saved since this copy was read: show theirs (listening goes on into it).
+      // Read at the swap, so the lines heard while the newer copy loaded come along too.
       r.onNewerCopy = () =>
-        void openRecording(false).then(show, (e: unknown) => {
+        void openRecording(false).then((newer) => show(newer.takeOver(r)), (e: unknown) => {
           console.error("[riff] couldn't read the newer copy of the recording:", e);
           if (live) setRec("failed");
         });
@@ -354,11 +399,17 @@ export function useRecording(writer: boolean): Recording | "failed" | undefined 
       if (live && !opened) setRec("failed");
     });
     const flush = () => void opened?.save();
+    // The network or the page coming back tries a failed save again at once.
+    const resave = () => document.visibilityState === "visible" && opened?.saveError?.retrying && flush();
     window.addEventListener("pagehide", flush);
+    window.addEventListener("online", resave);
+    document.addEventListener("visibilitychange", resave);
     return () => {
       live = false;
       saves.removeEventListener("message", follow);
       window.removeEventListener("pagehide", flush);
+      window.removeEventListener("online", resave);
+      document.removeEventListener("visibilitychange", resave);
       opened?.dispose();
       release();
     };

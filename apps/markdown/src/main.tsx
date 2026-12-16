@@ -7,10 +7,12 @@
 // A viewer of a file on a host only reads it: no Edit, no Import.
 // Drawn with appos-ui, as nomOS and the Board are.
 import "./styles.css";
-import { appos, type LiveText, type LiveWorker } from "@assistant-ui/appos";
+import { appos, CloudError, type LiveText, type LiveWorker } from "@assistant-ui/appos";
+import { isRetryable } from "appos-ui/retry";
 import { copyText, Button } from "appos-ui";
 import { beginAt, findAgain } from "appos-ui/find-again";
 import { useCanWrite } from "appos-ui/live";
+import { rebase } from "appos-ui/rebase";
 import { useEffect, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { decodeDoc } from "./link";
@@ -36,8 +38,11 @@ let live: LiveText | undefined;
 let worker: LiveWorker | undefined;
 /** False for a viewer of a file on a host (Page says, following role changes): the text is theirs to read only. */
 let writable = true;
-/** The LiveWorker's revision of the text this page last read or wrote. */
+/** The LiveWorker's revision of the text this page last read or wrote, and that text: what the typing here is over. */
 let rev = 0;
+let saved = "";
+/** Someone else changed the lines the typing here changed too: nothing saves over theirs until Save (⌘S). */
+let held = false;
 /** The text box, while editing. */
 let editor: HTMLTextAreaElement | null = null;
 let picker: HTMLInputElement | null = null;
@@ -144,27 +149,57 @@ function setEditing(on: boolean) {
   redraw();
 }
 
+const HELD = "Someone else edited this part too. ⌘S keeps your version.";
+
 /** Saves what is waiting to be saved; `now`: saves the text whether or not a save waits. */
 async function flush(now = false) {
   if (!saveTimer && !now) return;
   clearTimeout(saveTimer);
   saveTimer = undefined;
+  if (held) return say(HELD, 0);
   let stored = true;
   if (worker) {
-    await worker.call<{ rev: number }>("write", text).then(
-      (r) => {
-        rev = r.rev;
-        channel.postMessage({ type: "saved", id });
-      },
-      () => (stored = false),
-    );
+    const sent = text;
+    const r = await worker.call<{ rev: number; text?: string }>("write", sent, rev).catch((e: unknown) => {
+      stored = false;
+      if (isRetryable(e)) return;
+      refused = e instanceof CloudError && e.status === 413 ? "This document is too long." : e instanceof Error ? e.message : String(e);
+    });
+    // Someone else saved since this page read the text: the typing goes over theirs, and saves again.
+    if (r?.text !== undefined) return hear({ text: r.text, rev: r.rev });
+    if (r) {
+      rev = r.rev;
+      saved = sent;
+      channel.postMessage({ type: "saved", id });
+    }
   } else await saveDoc(id, text).catch(() => (stored = false));
   live?.save(text);
   nameFile();
   if (stored) return say("Saved");
+  // Not tried again: the next edit tries once more, and someone else's text goes under it meanwhile (hear).
+  if (refused) return say(`Couldn't save. ${refused}`, 0);
   // Still to be saved: it says so until a save goes through, and Save (or the next try) writes it again.
   saveTimer ??= setTimeout(() => void flush(), RETRY_MS);
   say(worker ? "Couldn't save. Trying again…" : "Couldn't save on this device. Trying again…", 0);
+}
+
+/**
+ * The file's text on its host, someone else's newer than `saved`: the typing not saved yet laid over it (rebase), and
+ * saved, or held when it changed the same lines theirs did.
+ */
+function hear(doc: { text: string; rev: number }) {
+  const merged = rebase(saved, text, doc.text);
+  rev = doc.rev;
+  saved = doc.text;
+  held = !!merged.lost;
+  if (merged.text !== text) {
+    text = merged.text;
+    nameFile();
+    if (editing && editor) showInEditor(editor, true);
+    redraw();
+  }
+  if (held) return say(HELD, 0);
+  if (text !== saved) void flush(true);
 }
 
 /** Someone else changed the live file: show their text, unless we're mid-edit (ours wins then). */
@@ -228,7 +263,8 @@ async function place(incoming: string) {
 }
 
 async function importFile(file: File) {
-  if (file.size > 1024 * 1024) return say("That file is over 1 MB.");
+  // What a document on a host holds (backend/index.ts MAX_BYTES), so it fits there once it moves.
+  if (file.size > 900 * 1024) return say("That file is over 900 KB.");
   await place(await file.text());
 }
 
@@ -272,7 +308,10 @@ document.addEventListener("keydown", (e) => {
     if (writable) setEditing(!editing);
   } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
     e.preventDefault();
-    void flush();
+    // Held: the person chose their version over the lines someone else changed.
+    const over = held;
+    held = false;
+    void flush(over);
   }
 });
 
@@ -320,8 +359,7 @@ async function refresh() {
   if (!worker || saveTimer) return;
   const doc = await worker.call<{ text: string; rev: number }>("read").catch(() => undefined);
   if (!doc || doc.rev === rev || saveTimer) return;
-  rev = doc.rev;
-  applyRemote(doc.text);
+  hear(doc);
 }
 
 /**
@@ -333,8 +371,11 @@ async function moveIn() {
   const rec = await loadDoc(id).catch(() => undefined);
   if (!rec) return;
   if (rev === 0 && !text && rec.text) {
-    const r = await worker.call<{ rev: number }>("write", rec.text);
+    const r = await worker.call<{ rev: number; text?: string }>("write", rec.text, rev);
+    // Someone else wrote it first: the file keeps theirs, and this device its copy.
+    if (r.text !== undefined) return hear({ text: r.text, rev: r.rev });
     rev = r.rev;
+    saved = rec.text;
     applyRemote(rec.text);
     setEditing(false);
   }
@@ -346,7 +387,7 @@ async function startOnHost(actor: string) {
   worker = await appos.liveWorkers.open(actor);
   const doc = await worker.call<{ text: string; rev: number }>("read");
   rev = doc.rev;
-  text = doc.text;
+  text = saved = doc.text;
   await moveIn().catch((e: unknown) => console.error("[markdown] couldn't move this device's copy into the file; it stays here:", e));
   // Changed on another device while this one looked away.
   addEventListener("focus", () => void refresh());

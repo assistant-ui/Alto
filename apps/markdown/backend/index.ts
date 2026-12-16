@@ -1,8 +1,9 @@
 // Markdown's LiveWorker (appos.actors.Doc): one document, its text in the file's own storage, with a revision that goes
 // up on every write. Its title is the first H1, as the page names the file.
 //
-//   The page (main.tsx): read() and write(text) through liveWorker.call; it reads the text whole and writes it whole,
-//     and the last write wins.
+//   The page (main.tsx): read() and write(text, rev) through liveWorker.call; it reads the text whole and writes it
+//     whole, over the revision it read: a write over an older one isn't kept, and gets the text there is now, for the
+//     page to lay its typing over.
 //   Agents: the file's address + /mcp, which the manifest declares (appos.mcp) and the platform hands to onMcp()
 //     (apps/shared/mcp.ts). `appos attach <link>`, then `appos markdown <tool>`.
 //
@@ -26,13 +27,21 @@ export class Doc extends DurableObject<Env> {
     return { text: this.ctx.storage.kv.get<string>("text") ?? "", rev: this.ctx.storage.kv.get<number>("rev") ?? 0 };
   }
 
-  /** Replaces the text (owner and editors). Answers the new revision. */
-  write(text: unknown): { rev: number } {
+  /**
+   * Replaces the text (owner and editors), written over revision `base` (read's). Answers the new revision; when
+   * someone else wrote since `base`, nothing changes, and it answers the text there is now and its revision. Without
+   * `base` (an older page), the write wins as before.
+   */
+  write(text: unknown, base: unknown): { rev: number; text?: string } {
     const roles = this.env.appos.identity.roles;
     if (!roles.includes("owner") && !roles.includes("editor")) throw new Error("Only the document's owner and editors change it.");
     if (typeof text !== "string") throw new Error("A document is text.");
+    if (base !== undefined && typeof base !== "number") throw new Error("Send the revision the text was written over.");
     if (new TextEncoder().encode(text).length > MAX_BYTES) throw new Error(`A document holds at most ${MAX_BYTES / 1024} KB.`);
-    const rev = (this.ctx.storage.kv.get<number>("rev") ?? 0) + 1;
+    const now = this.read();
+    // A page from before revisions (an older build still open) sends none: its write wins, as it did then.
+    if (base !== undefined && base !== now.rev) return now;
+    const rev = now.rev + 1;
     this.ctx.storage.kv.put("text", text);
     this.ctx.storage.kv.put("rev", rev);
     return { rev };
@@ -70,7 +79,7 @@ export class Doc extends DurableObject<Env> {
               if (!canWrite(rolesOf(caller))) throw new StatewireReject("Only the document's owner and editors change it.", { code: "forbidden" });
               const now = this.read().rev;
               if (rev !== now) throw new StatewireReject(`The document is at revision ${now} now, not ${rev}: read it again, then write.`, { code: "conflict" });
-              return this.write(text);
+              return this.write(text, rev);
             },
           }),
         },
