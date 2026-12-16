@@ -2,9 +2,10 @@
 // through appOS's GitHub service (src/github.ts), or a pasted token while appOS has none connected; summaries and the
 // token are kept in the person's file on their host (src/store.ts); Claude runs through appOS (src/agent.ts).
 import "./styles.css";
-import { appos, isRetryable } from "@assistant-ui/appos";
+import { appos } from "@assistant-ui/appos";
 import { confirm } from "appos-ui";
 import { useCanWrite } from "appos-ui/live";
+import { isRetryable } from "appos-ui/retryable";
 import { ArrowUpRight, GitPullRequest, KeyRound, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";

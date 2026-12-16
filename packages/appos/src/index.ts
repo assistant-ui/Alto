@@ -48,8 +48,6 @@ export type {
 } from "./language-model.ts";
 
 const VERSION_KEY = "appos:version";
-/** The longest string the shell keeps as one (appos.keep): workers/dashboard/src/lib/kept.ts MAX_CHARS. */
-const KEPT_CHARS = 1024 * 1024;
 /** Request bodies through the handle, like the cloud's own cap. */
 const MAX_BODY = 1024 * 1024;
 
@@ -64,18 +62,6 @@ export class CloudError extends Error {
     this.status = status;
     this.details = details;
   }
-}
-
-/**
- * Whether a call that failed with `e` may work if sent again: the network failed (fetch's TypeError, "unreachable",
- * "timeout") or the host had a passing problem (5xx). A refusal (4xx: a viewer's write, a LiveWorker's own error) or a
- * full store (507) fails the same way every time, so the page shows its message and keeps what it couldn't save.
- */
-export function isRetryable(e: unknown): boolean {
-  if (e instanceof TypeError) return true;
-  if (!(e instanceof CloudError)) return false;
-  if (e.status) return e.status >= 500 && e.status !== 507;
-  return e.code === "unreachable" || e.code === "timeout";
 }
 
 // --- The shell, over postMessage
@@ -2035,23 +2021,6 @@ export const appos = {
    */
   requestStorage(bytes: number): Promise<{ allowed: boolean; bytes: number }> {
     return ask("appos:storage", { bytes }, 24 * 3600_000);
-  },
-  /**
-   * Keeps `value` under `key` on this device in appOS's own storage, which outlasts a Safari quit (WebKit keeps an
-   * app's localStorage and IndexedDB only while Safari runs). A string or a Blob up to 10 MB (50 MB an app), 500 keys an
-   * app; null forgets it. A string over 1M characters is kept as a Blob, which only kept(keys) answers. One that
-   * doesn't fit isn't kept, and the one before it under `key` goes too. Nothing leaves the device, and nothing comes
-   * back. Outside a shell it does nothing.
-   */
-  keep(key: string, value: string | Blob | null): void {
-    tell("appos:keep", { key, value: typeof value === "string" && value.length > KEPT_CHARS ? new Blob([value]) : value });
-  },
-  /**
-   * What appos.keep kept on this device: every string (no `keys`), or the values of up to 50 `keys`, Blobs too. Rejects
-   * with CloudError "unavailable" when this device's storage can't be read, and "no-shell" outside a shell.
-   */
-  async kept(keys?: string[]): Promise<Record<string, string | Blob>> {
-    return (await ask<{ values: Record<string, string | Blob> }>("appos:keep-ask", keys ? { keys } : {})).values;
   },
   /**
    * Local live files the user deleted since the app last ran: delete their data

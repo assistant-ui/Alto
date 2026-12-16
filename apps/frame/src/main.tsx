@@ -32,10 +32,9 @@ async function page(): Promise<ReactNode> {
     // appOS moves a design on this device to the person's host once one takes it (signed in): this origin's storage
     // is only a cache. Signed out, it stays here.
     const worker = launched ?? (actor ? await appos.liveWorkers.open(actor) : undefined);
-    const design = fileStorage(id, { copy: true });
-    if (!worker) return <App storage={design} backup={(json) => keepUnreadable(id, json)} />;
+    if (!worker) return <App storage={fileStorage(id)} backup={(json) => keepUnreadable(id, json)} />;
     // A design this device kept for the file goes into it (move.ts), then leaves here.
-    const kept = launched ? undefined : await design.load().catch(() => undefined);
+    const kept = launched ? undefined : await fileStorage(id).load().catch(() => undefined);
     // The viewport is this device's, kept beside the file's id so it goes when the file does.
     return <SharedFile worker={worker} viewport={fileStorage(`${id}:viewport`)} {...(kept !== undefined && { moveIn: { json: kept, done: () => forgetDesign(id) } })} />;
   } catch (error) {

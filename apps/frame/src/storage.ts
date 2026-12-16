@@ -1,7 +1,6 @@
 // One design = one appOS live file. A local file's document is one JSON record in this origin's IndexedDB, keyed by the
-// live file's id; every file of the app shares the origin, so the id keeps them apart (as Markdown's store does). WebKit
-// wipes that IndexedDB at every Safari quit, so appOS keeps a copy too (appos.keep), and it comes back when the record
-// is gone. A cloud file's document is its LiveWorker's (SharedFile.tsx), and only its viewport is kept here, beside it.
+// live file's id; every file of the app shares the origin, so the id keeps them apart (as Markdown's store does). A
+// cloud file's document is its LiveWorker's (SharedFile.tsx), and only its viewport is kept here, beside it.
 import { appos, CloudError, type LiveFile } from "@assistant-ui/appos";
 
 const DB = "frame";
@@ -49,29 +48,11 @@ function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T
   return opened ? run(opened, mode, fn) : db().then((d) => run(d, mode, fn));
 }
 
-/** The key of appOS's copy of a local design. */
-const copyKey = (id: string) => `design:${id}`;
-/** Has appOS keep `json` as the design of file `id` (null forgets it). */
-const keepCopy = (id: string, json: string | null) => appos.keep(copyKey(id), json);
-
-/** appOS's copy of the design of file `id`; none outside appOS or when appOS can't read it. */
-async function keptCopy(id: string): Promise<string | undefined> {
-  const copy = (await appos.kept([copyKey(id)]).catch(() => ({}) as Record<string, string | Blob>))[copyKey(id)];
-  return typeof copy === "string" ? copy : copy?.text();
-}
-
-/** The document of live file `id`, in this origin's IndexedDB; with `copy`, appOS keeps a copy for when that is wiped. */
-export function fileStorage(id: string, { copy = false } = {}): Storage {
-  const keep = (json: string) => {
-    if (copy) keepCopy(id, json);
-  };
+/** The document of live file `id`, in this origin's IndexedDB. */
+export function fileStorage(id: string): Storage {
   return {
-    load: async () => (await tx<DocRecord | undefined>("readonly", (s) => s.get(id)))?.json ?? (copy ? await keptCopy(id) : undefined),
-    save: async (json) => {
-      // In the same task as the write: a closing frame runs no later one.
-      keep(json);
-      await tx("readwrite", (s) => s.put({ id, json } satisfies DocRecord));
-    },
+    load: async () => (await tx<DocRecord | undefined>("readonly", (s) => s.get(id)))?.json,
+    save: async (json) => void (await tx("readwrite", (s) => s.put({ id, json } satisfies DocRecord))),
     patch: (fields, json) =>
       tx<void>("readwrite", (s) => {
         const r = s.get(id);
@@ -84,19 +65,14 @@ export function fileStorage(id: string, { copy = false } = {}): Storage {
             /* unreadable: left as it is */
             return;
           }
-          const next = doc ? JSON.stringify({ ...doc, ...fields }) : json;
-          s.put({ id, json: next } satisfies DocRecord);
-          keep(next);
+          s.put({ id, json: doc ? JSON.stringify({ ...doc, ...fields }) : json } satisfies DocRecord);
         };
       }),
   };
 }
 
-/** Deletes the document this device kept for file `id` (it moved into the file's LiveWorker), appOS's copy too. */
-export function forgetDesign(id: string) {
-  keepCopy(id, null);
-  return tx("readwrite", (s) => s.delete(id));
-}
+/** Deletes the document this device kept for file `id` (it moved into the file's LiveWorker). */
+export const forgetDesign = (id: string) => tx("readwrite", (s) => s.delete(id));
 
 /** Keeps a copy of a document the page couldn't read, beside the file's own record, so starting fresh loses nothing. */
 export const keepUnreadable = (id: string, json: string) => fileStorage(`${id}:unreadable:${Date.now()}`).save(json);
@@ -104,7 +80,6 @@ export const keepUnreadable = (id: string, json: string) => fileStorage(`${id}:u
 /** Deletes the designs the person deleted in appOS, with the unreadable copies kept beside them. */
 appos.onLiveFileRemoved(async (ids) => {
   for (const id of ids) {
-    keepCopy(id, null);
     await tx("readwrite", (s) => s.delete(id)).catch(() => {});
     await tx("readwrite", (s) => s.delete(IDBKeyRange.bound(`${id}:`, `${id}:\uffff`))).catch(() => {});
   }

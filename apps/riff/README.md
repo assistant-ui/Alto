@@ -8,7 +8,7 @@ lines it heard since added; a save that fails shows, and one that may still go t
 to listen for), Riff's
 engine runs in the page, AI and voice come from the shell. Signed out, a
 recording lives on this device in the page's IndexedDB, only a cache (Safari
-wipes it at every quit, so appOS keeps a copy too, `appos.keep`), and moves to the person's host the next time it opens
+wipes it at every quit), and moves to the person's host the next time it opens
 signed in. It builds with `apps/static-app.vite.ts` and `pnpm app publish riff`
 signs a release (its did:key, `~/.config/appos/keys/appos-riff.pem`) and
 uploads it to the App Store, like the other store apps. Store installs update

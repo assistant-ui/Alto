@@ -8,11 +8,12 @@
 // A viewer of a file on a host only reads it: no Edit, no Import.
 // Drawn with appos-ui, as nomOS and the Board are.
 import "./styles.css";
-import { appos, CloudError, isRetryable, type LiveText, type LiveWorker } from "@assistant-ui/appos";
+import { appos, CloudError, type LiveText, type LiveWorker } from "@assistant-ui/appos";
 import { copyText, Button } from "appos-ui";
 import { beginAt, findAgain } from "appos-ui/find-again";
 import { useCanWrite } from "appos-ui/live";
 import { rebase } from "appos-ui/rebase";
+import { isRetryable } from "appos-ui/retryable";
 import { useEffect, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { decodeDoc } from "./link";

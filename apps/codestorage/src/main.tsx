@@ -90,13 +90,13 @@ import { fileDiff } from "./file-diff";
 import type { RepoFs } from "./fs";
 import { cleanPath, DEFAULT_BRANCH, isSubmodule, Repo, type Activity, type Author, type Commit, type Entry, type FileChange, type LanguageBytes } from "./git";
 import { highlight } from "appos-ui/highlight";
-import { keep, kept, restored } from "appos-ui/kept";
+import { keep, kept } from "appos-ui/kept";
 import { filesFromPick, filesFromZip, nameFrom } from "./importer";
 import { CommitsChart, ContributorsList, LanguageBar } from "./insights";
 import { renderMarkdown, scrollToSection } from "./markdown";
 import { bringIn, MoveFailed } from "./move";
 import { ServerRepo, type GitToken } from "./server";
-import { channel, deleteRepo, getMeta, hasRepo, keptDraft, loadDraft, loadFiles, openFs, putMeta, saveDraft, type Draft, type RepoMeta } from "./store";
+import { channel, deleteRepo, getMeta, hasRepo, loadDraft, loadFiles, openFs, putMeta, saveDraft, type Draft, type RepoMeta } from "./store";
 import { ago } from "appos-ui/ago";
 import { Avatar, fullDate, plural, When } from "./ui";
 
@@ -2844,9 +2844,7 @@ async function start() {
   }
   branch = remembered && names.includes(remembered) ? remembered : await repo.defaultBranch();
   moveTo(await repo.head(branch));
-  // A Safari quit wipes this origin's storage: the draft and an open edit come back from what appOS kept.
-  await restored;
-  await takeDraft((await loadDraft(id)) ?? (await keptDraft(id).catch(() => undefined)));
+  await takeDraft(await loadDraft(id));
   void nameFile();
   started = true;
   const left = keptEdit();

@@ -1,10 +1,10 @@
 // One recording = one appOS live file. Its whole state (transcript, map,
 // agent runs) is kept in the file's LiveWorker on the person's host (backend/index.ts), or, for a file on this device
 // (signed out), as one record in this origin's IndexedDB, keyed by the live file's id. That storage is only a cache
-// (Safari wipes it at every quit), so appOS keeps a copy too (appos.keep), read when the record is gone. A file on this
-// device moves to the person's host as soon as one takes it, and its record moves into the file (openFile). The Session
-// (session.ts) runs here in the page: it mutates the state in place, so the state sits behind a proxy that marks it
-// dirty; the page re-renders from snapshots, and the record is saved a moment after each change.
+// (Safari wipes it at every quit): a file on this device moves to the person's host as soon as one takes it, and its
+// record moves into the file (openFile). The Session (session.ts) runs here in the page: it mutates the state in place, so the state sits
+// behind a proxy that marks it dirty; the page re-renders from snapshots,
+// and the record is saved a moment after each change.
 //
 // One tab runs a recording: it holds the recording's Web Lock, runs the updater and saves. Another tab of the same
 // recording shows it read-only, follows the running tab's saves, and takes over once that tab closes. The lock is this
@@ -13,7 +13,8 @@
 // this page heard since added on top (useRecording). A save that fails otherwise shows, and is tried again while it may
 // still go through.
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { appos, CloudError, isRetryable, type LiveFile, type LiveWorker } from "@assistant-ui/appos";
+import { appos, CloudError, type LiveFile, type LiveWorker } from "@assistant-ui/appos";
+import { isRetryable } from "appos-ui/retryable";
 import { assemble, batches, diff, fromItems, type Items, toItems } from "./file-state";
 import type { SessionState } from "@shared/protocol";
 import { restoreSessionState, Session } from "./session.ts";
@@ -71,31 +72,10 @@ interface Kept {
   save(rec: RecordingRecord): Promise<void>;
 }
 
-/** The key of appOS's copy of a recording on this device (appos.keep), which outlasts the quit that wipes IndexedDB. */
-const copyKey = (id: string) => `recording:${id}`;
-/** Has appOS keep `rec` as the record of file `id` (null forgets it). */
-const keepCopy = (id: string, rec: RecordingRecord | null) => appos.keep(copyKey(id), rec && JSON.stringify(rec));
-
-/** appOS's copy of the record of file `id`; none outside appOS or when appOS can't read it. */
-async function keptCopy(id: string): Promise<RecordingRecord | undefined> {
-  const copy = (await appos.kept([copyKey(id)]).catch(() => ({}) as Record<string, string | Blob>))[copyKey(id)];
-  return copy === undefined ? undefined : (JSON.parse(typeof copy === "string" ? copy : await copy.text()) as RecordingRecord);
-}
-
-/** Deletes the record this device kept for file `id`, and appOS's copy of it. */
-function forget(id: string) {
-  keepCopy(id, null);
-  return tx("readwrite", (s) => s.delete(id));
-}
-
 function deviceKept(id: string): Kept {
   return {
-    load: async () => ((await tx("readonly", (s) => s.get(id))) as RecordingRecord | undefined) ?? keptCopy(id),
-    save: async (rec) => {
-      // In the same task as the write: a closing frame runs no later one.
-      keepCopy(id, rec);
-      await tx("readwrite", (s) => s.put(rec));
-    },
+    load: async () => (await tx("readonly", (s) => s.get(id))) as RecordingRecord | undefined,
+    save: async (rec) => void (await tx("readwrite", (s) => s.put(rec))),
   };
 }
 
@@ -185,7 +165,7 @@ export const openFile = () =>
         if (!(await kept.load())) await kept.save(here);
         // In the file now (or the file has its own): this device's copy goes only once it's in.
         const there = await kept.load();
-        if (there && !diff(toItems(there.state), toItems(here.state)).length) await forget(file.id);
+        if (there && !diff(toItems(there.state), toItems(here.state)).length) await tx("readwrite", (s) => s.delete(file.id));
       } catch (e) {
         console.error("[riff] couldn't move this device's recording into the file; it stays here:", e);
       }
@@ -195,7 +175,7 @@ export const openFile = () =>
 
 /** Deletes the data of recordings the user deleted in appOS (they share this origin). */
 appos.onLiveFileRemoved(async (ids) => {
-  for (const id of ids) await forget(id).catch(() => {});
+  for (const id of ids) await tx("readwrite", (s) => s.delete(id)).catch(() => {});
 });
 
 /** Wraps `target` so every write anywhere inside it calls `onWrite`. */

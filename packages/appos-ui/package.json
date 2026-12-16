@@ -19,6 +19,7 @@
     "./live": "./src/live.tsx",
     "./markdown": "./src/markdown.tsx",
     "./rebase": "./src/rebase.ts",
+    "./retryable": "./src/retryable.ts",
     "./styles.css": "./src/styles.css",
     "./highlight.css": "./src/highlight.css",
     "./vite": {

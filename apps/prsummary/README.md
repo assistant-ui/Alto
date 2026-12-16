@@ -7,10 +7,9 @@ the app's frame: the PR comes from GitHub through appOS's GitHub service
 (`appos.github.fetch`), with a pasted token only when appOS has no GitHub
 connected. The summaries and that token are kept in the person's PR Summaries
 file on their host (`backend/index.ts`, appos.actors.Summaries), the token
-sealed with the file's vault; signed out, summaries stay in the browser (and
-appOS's copy, `appos.keep`, which outlasts a Safari quit) and a token only in
-memory. What older builds kept in the browser moves into the file the first
-time it opens signed in. just-bash holds the PR's files in
+sealed with the file's vault; signed out, summaries stay in the browser and a
+token only in memory. What older builds kept in the browser moves into the
+file the first time it opens signed in. just-bash holds the PR's files in
 memory, and Claude is appOS's AI capability on their own Anthropic key and
 the app's spend limit. `vendor/` is pr-summary's core and review block
 views: copied at c9f59e2, with its sanitizer from 6972a26 (pr-summary #6), and changed here since pr-summary was archived. Store-only, so its DID is a did:key and its feed is

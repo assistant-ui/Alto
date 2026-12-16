@@ -68,11 +68,6 @@
       "statewireFile"
     ]
   },
-  "pending": {
-    ".": {
-      "isRetryable": "Simon, in the apps-shared-data PR stacked on #1501"
-    }
-  },
   "approvedBy": {
     "./statewire": "Simon, Dec 15, AUI-1009 step 13: Statewire for appOS apps ships as this entry, not as a package of its own"
   }

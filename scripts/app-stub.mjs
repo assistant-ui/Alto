@@ -33,8 +33,7 @@
 // for it, another stub's, as appOS's cloud would find the file for the person; any other address is refused, as one
 // they can't open. The file's app is that stub's (its manifest at <its url>/__appos/manifest): one without
 // appos.embeddableFiles is refused, and one with it runs read-only, its page given ?role=viewer as the shell caps its
-// role. A shown page's hello says it is shown. appos.keep and appos.kept go to the shell's real kept.ts, in the stub
-// origin's "appos-kept" IndexedDB: clear the rest of the origin's storage to see a Safari quit.
+// role. A shown page's hello says it is shown.
 //
 // It listens on the app's dev port, or the next free one, and prints the page's URL. The LiveWorker's env is the app's
 // apps/<app>/.env, if it has one (git ignores it): the secrets `appos secrets` gives it in the cloud, Calendar's
@@ -334,7 +333,6 @@ function stubShell(src, by, files) {
 <script type="module">
 import { serveEmbeds } from "/@fs${join(repo, "workers/dashboard/src/lib/embeds.ts")}";
 import { fileToEmbed } from "/@fs${join(repo, "workers/dashboard/src/lib/embed-file.ts")}";
-import { ask as askKept, keep } from "/@fs${join(repo, "workers/dashboard/src/lib/kept.ts")}";
 const by = ${json(by)};
 const files = ${json(files)};
 const frame = document.querySelector("iframe.app");
@@ -385,9 +383,6 @@ addEventListener("message", (e) => {
   if (!d || typeof d.type !== "string") return;
   if (e.source === frame.contentWindow) {
     if (d.type === "appos:embed" || d.type === "appos:embed-end" || d.type === "appos:selection") return embeds.handle(d);
-    // appos.keep and appos.kept, in this page's IndexedDB as in appOS's.
-    if (d.type === "appos:keep") return void keep(by.did, d);
-    if (d.type === "appos:keep-ask") return void askKept(by.did, d).then((values) => answer(e.source, d, { values }), () => answer(e.source, d, refusal));
     if (d.id !== undefined) answer(e.source, d, d.type === "appos:hello" ? { did: by.did, name: by.name, version: "0" } : refusal);
     return;
   }
