@@ -48,12 +48,21 @@ function MailHtml({ html }: { html: string }) {
     const root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
     const safe = safeMailHtml(html);
     setBlocked(safe.blocked);
-    root.innerHTML = `<style>:host{display:block;color:#111;background:#fff;font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}.mail-body{padding:16px;overflow-x:auto}img{max-width:100%;height:auto}table{max-width:100%}</style><div class="mail-body">${safe.html}</div>`;
+    const style = document.createElement("style");
+    style.textContent = ":host{display:block;color:#111;background:#fff;font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}.mail-body{padding:16px;overflow-x:auto}img{max-width:100%;height:auto}table{max-width:100%}";
+    const body = document.createElement("div");
+    body.className = "mail-body";
+    body.append(safe.body);
+    root.replaceChildren(style, body);
   }, [html]);
   return (
     <>
       {blocked > 0 && <p className="px-1 pb-2 text-meta text-muted-foreground">{blocked === 1 ? "1 remote image or style wasn't loaded" : `${blocked} remote images or styles weren't loaded`}, so the sender can't see you opened it.</p>}
-      <div ref={ref} className="overflow-hidden rounded-lg border" />
+      {/* contain:paint keeps the email's position:fixed boxes inside. On a light-DOM wrapper: the email's own CSS can
+          restyle the host (:host, !important) but never its ancestors. */}
+      <div className="[contain:paint]">
+        <div ref={ref} className="overflow-hidden rounded-lg border" />
+      </div>
     </>
   );
 }
