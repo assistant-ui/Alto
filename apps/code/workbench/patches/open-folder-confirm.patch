@@ -1,0 +1,23 @@
+diff --git a/src/vs/workbench/services/host/browser/browserHostService.ts b/src/vs/workbench/services/host/browser/browserHostService.ts
+index 3c13432..78bd21f 100644
+--- a/src/vs/workbench/services/host/browser/browserHostService.ts
++++ b/src/vs/workbench/services/host/browser/browserHostService.ts
+@@ -501,6 +501,18 @@ export class BrowserHostService extends Disposable implements IHostService {
+ 			return;
+ 		}
+ 
++		// Any extension can open a folder (vscode.openFolder), and an embedder may give extensions what the window's
++		// folder holds: so another folder or workspace opens only once the person says so.
++		if (workspace && !this.contextService.isCurrentWorkspace(isFolderToOpen(workspace) ? workspace.folderUri : workspace.workspaceUri)) {
++			const { confirmed } = await this.dialogService.confirm({
++				message: localize('confirmOpen', "Open '{0}'?", this.getRecentLabel(workspace)),
++				primaryButton: localize({ key: 'open', comment: ['&& denotes a mnemonic'] }, "&&Open")
++			});
++			if (!confirmed) {
++				return;
++			}
++		}
++
+ 		// We know that `workspaceProvider.open` will trigger a shutdown
+ 		// with `options.reuse` so we handle this expected shutdown
+ 		if (options?.reuse) {

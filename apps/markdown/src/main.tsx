@@ -4,12 +4,14 @@
 // document, or open the text as a new one. Copy link moves the document to
 // the appOS cloud as a live file (no account; the link is the key) and copies
 // its short link: anyone who opens it sees the document and edits it live.
+// A viewer of a file on a host only reads it: no Edit, no Import.
 // Drawn with appos-ui, as nomOS and the Board are.
 import "./styles.css";
 import { appos, type LiveText, type LiveWorker } from "@assistant-ui/appos";
 import { copyText, Button } from "appos-ui";
 import { beginAt, findAgain } from "appos-ui/find-again";
-import { useSyncExternalStore } from "react";
+import { useCanWrite } from "appos-ui/live";
+import { useEffect, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { decodeDoc } from "./link";
 import { render, titleOf } from "./render";
@@ -32,6 +34,8 @@ let lastTitle: string | undefined;
 let live: LiveText | undefined;
 /** The file's LiveWorker, when the file is on a host: it holds the text, and this device keeps none. */
 let worker: LiveWorker | undefined;
+/** False for a viewer of a file on a host (Page says, following role changes): the text is theirs to read only. */
+let writable = true;
 /** The LiveWorker's revision of the text this page last read or wrote. */
 let rev = 0;
 /** The text box, while editing. */
@@ -55,10 +59,10 @@ let box = 0;
 let carry: { range: [number, number]; scroll: number; focused: boolean } | undefined;
 /** While an input method composes in the text box: a fresh one would end the composition. */
 let composing = false;
-let view = { text, editing, started, message, failed, box };
+let view = { text, editing, started, message, failed, box, worker };
 const redraws = new Set<() => void>();
 function redraw() {
-  view = { text, editing, started, message, failed, box };
+  view = { text, editing, started, message, failed, box, worker };
   for (const r of redraws) r();
 }
 
@@ -205,7 +209,7 @@ async function place(incoming: string) {
     () => true,
     () => false,
   );
-  if (read && known && !text.trim()) {
+  if (read && known && writable && !text.trim()) {
     text = incoming;
     if (worker) await flush(true);
     else await saveDoc(id, text);
@@ -265,7 +269,7 @@ async function copyLink() {
 document.addEventListener("keydown", (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "e") {
     e.preventDefault();
-    setEditing(!editing);
+    if (writable) setEditing(!editing);
   } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
     e.preventDefault();
     void flush();
@@ -414,24 +418,38 @@ const pickerRef = (el: HTMLInputElement | null) => void (picker = el);
 
 function Markdown() {
   const v = useSyncExternalStore(subscribe, () => view);
+  // A file on this device or shared by link has no roles: anyone who has it edits it.
+  const canEdit = useCanWrite(v.worker);
+  useEffect(() => {
+    writable = canEdit;
+    if (!canEdit) setEditing(false);
+  }, [canEdit]);
+  // An empty file opens editing, before the effect above has turned that off for a viewer.
+  const editing = canEdit && v.editing;
   return (
     <div className="flex h-dvh flex-col">
       <header className="flex min-h-bar shrink-0 items-center gap-1 border-b bg-background px-2 pt-[env(safe-area-inset-top)]">
         <Button variant="ghost" size="sm" title="New document" onClick={() => void newDocument()}>
           New
         </Button>
-        <Button variant="ghost" size="sm" title="Open a .md file into this document" onClick={() => picker?.click()}>
-          Import
-        </Button>
+        {canEdit && (
+          <Button variant="ghost" size="sm" title="Open a .md file into this document" onClick={() => picker?.click()}>
+            Import
+          </Button>
+        )}
         <Button variant="ghost" size="sm" title="Copy a link: anyone with it can open and edit this document" onClick={() => void copyLink()}>
           Copy link
         </Button>
         <span className="min-w-0 flex-1 truncate px-1 text-right text-meta text-muted-foreground" role="status" aria-live="polite">
           {v.message}
         </span>
-        <Button variant={v.editing ? "default" : "outline"} size="sm" className="min-w-16" aria-pressed={v.editing} title="Edit (⌘E)" onClick={() => setEditing(!editing)}>
-          {v.editing ? "Done" : "Edit"}
-        </Button>
+        {canEdit ? (
+          <Button variant={editing ? "default" : "outline"} size="sm" className="min-w-16" aria-pressed={editing} title="Edit (⌘E)" onClick={() => setEditing(!editing)}>
+            {editing ? "Done" : "Edit"}
+          </Button>
+        ) : (
+          <span className="px-2 text-meta text-muted-foreground">View only</span>
+        )}
         <input
           ref={pickerRef}
           type="file"
@@ -454,7 +472,7 @@ function Markdown() {
           </div>
         )}
         {v.started &&
-          (v.editing ? (
+          (editing ? (
             <textarea
               key={v.box}
               ref={editorRef}

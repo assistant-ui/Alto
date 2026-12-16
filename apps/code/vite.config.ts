@@ -14,7 +14,9 @@ import { staticApp } from "../static-app.vite.ts";
 import { type BuiltinAssets, collectBuiltins, type LocalBuiltin, workbenchBuiltins } from "./builtins.ts";
 import { EXTENSION_HOST_PAGE, extensionHostPage } from "./workbench/extension-host-page.ts";
 
-const config = staticApp(import.meta.dirname, 10063);
+// Code-OSS's own pages run blob: and eval'd scripts (extension-host-own-origin.patch's script-src) and its tree-sitter
+// WebAssembly, and the workbench hasn't been run under the shared script-src, so it stays off here.
+const config = staticApp(import.meta.dirname, 10063, { csp: { "script-src": undefined } });
 const dist = config.build?.outDir ?? resolve(import.meta.dirname, "dist");
 const builtins = collectBuiltins(resolve(import.meta.dirname, "extensions"));
 

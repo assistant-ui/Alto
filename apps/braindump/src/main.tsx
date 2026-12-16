@@ -5,7 +5,8 @@
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "@assistant-ui/appos/statewire";
-import { Button, cn } from "appos-ui";
+import { Button, cn, confirm } from "appos-ui";
+import { useCanWrite } from "appos-ui/live";
 import { Copy, Mic, Square, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -294,6 +295,7 @@ type Source = {
 function LiveDump({ worker, moveIn = [] }: { worker: LiveWorker; moveIn?: string[] }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
   const { state, commands } = useStatewire<State | undefined, Commands>({ transport });
+  const canEdit = useCanWrite(worker);
   const moving = useRef(false);
   // Dumps that didn't fit in the file: they stay in this browser, and the person can copy them out.
   const [left, setLeft] = useState<string[]>([]);
@@ -309,7 +311,7 @@ function LiveDump({ worker, moveIn = [] }: { worker: LiveWorker; moveIn?: string
       {left.map((text, i) => (
         <LeftOver key={i} text={text} />
       ))}
-      <Dump state={state} commands={commands} />
+      <Dump state={state} commands={commands} canEdit={canEdit} />
     </>
   );
 }
@@ -426,7 +428,8 @@ function LocalDump({ storage }: { storage: string }) {
   return <Dump state={state} commands={commands} />;
 }
 
-function Dump({ state, commands }: Source) {
+/** `canEdit`: false for a viewer, who reads the dump and its result and changes nothing. */
+function Dump({ state, commands, canEdit = true }: Source & { canEdit?: boolean }) {
   const [text, setText] = useState("");
   /** The text last loaded or saved: a state that equals it is our own echo. */
   const shown = useRef<string | null>(null);
@@ -600,9 +603,10 @@ function Dump({ state, commands }: Source) {
         >
           <textarea
             aria-label="Dump"
-            placeholder="What's on your mind?"
+            placeholder={canEdit ? "What's on your mind?" : undefined}
             value={text}
             disabled={!state}
+            readOnly={!canEdit}
             onChange={(e) => change(e.target.value)}
           />
           {partial && (
@@ -611,101 +615,113 @@ function Dump({ state, commands }: Source) {
             </p>
           )}
           <footer className="dump-foot">
-            <div className="flex items-center gap-1 max-sm:gap-0">
-              <Button
-                variant={listening ? "destructive" : "ghost"}
-                size="icon"
-                aria-label={listening ? "Stop listening" : "Speak"}
-                title={listening ? "Stop listening" : "Speak"}
-                aria-pressed={listening}
-                onClick={() => (listening ? stopVoice.current?.() : listen())}
-                style={
-                  listening
-                    ? ({ "--level": level } as React.CSSProperties)
-                    : undefined
-                }
-                className={cn(
-                  "rounded-full",
-                  listening ? "mic-live" : "text-muted-foreground",
-                )}
-              >
-                {listening ? <Square /> : <Mic />}
-              </Button>
-              {(text || result) && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="rounded-full text-muted-foreground max-sm:px-2"
-                  disabled={busy}
-                  title="Clear"
-                  onClick={() => void clear()}
-                >
-                  <X className="sm:hidden" />
-                  <span className="max-sm:sr-only">Clear</span>
-                </Button>
-              )}
-              {LOCAL && (
-                <div
-                  className="relative max-sm:hidden"
-                  onBlur={(e) =>
-                    !e.currentTarget.contains(e.relatedTarget) &&
-                    setDemos(false)
-                  }
-                >
+            {canEdit ? (
+              <>
+                <div className="flex items-center gap-1 max-sm:gap-0">
                   <Button
-                    variant="ghost"
-                    size="sm"
-                    className="rounded-full text-muted-foreground"
-                    disabled={busy || !state}
-                    aria-haspopup="menu"
-                    aria-expanded={demos}
-                    onClick={() => setDemos(!demos)}
+                    variant={listening ? "destructive" : "ghost"}
+                    size="icon"
+                    aria-label={listening ? "Stop listening" : "Speak"}
+                    title={listening ? "Stop listening" : "Speak"}
+                    aria-pressed={listening}
+                    onClick={() => (listening ? stopVoice.current?.() : listen())}
+                    style={
+                      listening
+                        ? ({ "--level": level } as React.CSSProperties)
+                        : undefined
+                    }
+                    className={cn(
+                      "rounded-full",
+                      listening ? "mic-live" : "text-muted-foreground",
+                    )}
                   >
-                    Demo
+                    {listening ? <Square /> : <Mic />}
                   </Button>
-                  {demos && (
-                    <div
-                      role="menu"
-                      aria-label="Demo dumps"
-                      className="demo-menu"
+                  {(text || result) && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="rounded-full text-muted-foreground max-sm:px-2"
+                      disabled={busy}
+                      title="Clear"
+                      onClick={async () =>
+                        (await confirm({
+                          title: "Clear this dump?",
+                          text: "The text and what Format made of it can't come back.",
+                          action: "Clear",
+                        })) && void clear()
+                      }
                     >
-                      {DEMOS.map((d) => (
-                        <button
-                          key={d.name}
-                          type="button"
-                          role="menuitem"
-                          onClick={() => demo(d.text)}
+                      <X className="sm:hidden" />
+                      <span className="max-sm:sr-only">Clear</span>
+                    </Button>
+                  )}
+                  {LOCAL && (
+                    <div
+                      className="relative max-sm:hidden"
+                      onBlur={(e) =>
+                        !e.currentTarget.contains(e.relatedTarget) &&
+                        setDemos(false)
+                      }
+                    >
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="rounded-full text-muted-foreground"
+                        disabled={busy || !state}
+                        aria-haspopup="menu"
+                        aria-expanded={demos}
+                        onClick={() => setDemos(!demos)}
+                      >
+                        Demo
+                      </Button>
+                      {demos && (
+                        <div
+                          role="menu"
+                          aria-label="Demo dumps"
+                          className="demo-menu"
                         >
-                          {d.name}
-                        </button>
-                      ))}
+                          {DEMOS.map((d) => (
+                            <button
+                              key={d.name}
+                              type="button"
+                              role="menuitem"
+                              onClick={() => demo(d.text)}
+                            >
+                              {d.name}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
-              )}
-            </div>
-            <div className="ml-auto flex items-center gap-1 max-sm:gap-0">
-              <div role="radiogroup" aria-label="Format as" className="shapes">
-                {SHAPES.map((s) => (
-                  <button
-                    key={s.kind}
-                    type="button"
-                    role="radio"
-                    aria-checked={kind === s.kind}
-                    onClick={() => setKind(s.kind)}
+                <div className="ml-auto flex items-center gap-1 max-sm:gap-0">
+                  <div role="radiogroup" aria-label="Format as" className="shapes">
+                    {SHAPES.map((s) => (
+                      <button
+                        key={s.kind}
+                        type="button"
+                        role="radio"
+                        aria-checked={kind === s.kind}
+                        onClick={() => setKind(s.kind)}
+                      >
+                        {s.name}
+                      </button>
+                    ))}
+                  </div>
+                  <Button
+                    className="rounded-full px-4 max-sm:px-3"
+                    disabled={busy || !text.trim()}
+                    onClick={() => void run()}
                   >
-                    {s.name}
-                  </button>
-                ))}
-              </div>
-              <Button
-                className="rounded-full px-4 max-sm:px-3"
-                disabled={busy || !text.trim()}
-                onClick={() => void run()}
-              >
-                {busy ? "Formatting" : "Format"}
-              </Button>
-            </div>
+                    {busy ? "Formatting" : "Format"}
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <p className="px-2 text-meta text-muted-foreground">View only</p>
+            )}
           </footer>
         </section>
         {problem && (

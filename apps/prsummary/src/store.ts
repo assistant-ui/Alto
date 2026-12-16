@@ -14,6 +14,8 @@ const SUMMARIES = "prsummary:summaries";
 const MAX = 100;
 
 export interface Store {
+  /** The file's LiveWorker, once it's on a host: its roles say who may change it. None signed out, where anyone may. */
+  worker?: LiveWorker;
   /** Every summary, newest first. */
   summaries(): Promise<Saved[]>;
   /** Keeps `entry` in place of its PR's, unless a later read's is there (not `replacing`). Answers the list. */
@@ -66,6 +68,7 @@ const channel = new BroadcastChannel("prsummary");
 function fileStore(worker: LiveWorker): Store {
   const said = (list: Saved[]) => (channel.postMessage("changed"), list);
   return {
+    worker,
     summaries: () => worker.call<Saved[]>("list"),
     put: async (entry, replacing) => said(await worker.call<Saved[]>("put", entry, replacing && { key: replacing.key, at: replacing.at })),
     remove: async (key) => said(await worker.call<Saved[]>("remove", key)),

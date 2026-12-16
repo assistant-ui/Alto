@@ -4,7 +4,7 @@
 //
 //   State   { sessions: Session[], stored, blobs }   newest activity first; what the blobs take, and how many
 //   Tools   sessions { limit? }                      anyone on the file: the sessions, newest activity first
-//           session { machine, agent, session,       anyone on the file: one session as the page reads it, an ATIF
+//           session { machine, agent, session,       owner, editor: one session as the page reads it, an ATIF
 //                     from?, limit? }                document (read.ts) with its steps from `from`, at most `limit`
 //                                                    and about STEP_CHARS of them; sub-agents' logs read only when
 //                                                    the window gets past the session's own steps
@@ -12,10 +12,11 @@
 // The bytes don't go through Statewire: the CLI appends them, and the page reads them, through the LiveWorker's own
 // routes (index.ts). The session tool reads them from the blobs itself, so an agent gets the document, not zstd.
 import { resource } from "@assistant-ui/tap";
-import { statewireFile, type AppOSClaims, type Sql as FileSql } from "@assistant-ui/appos/statewire";
+import { canWrite, statewireFile, type Sql as FileSql } from "@assistant-ui/appos/statewire";
 import { StatewireReject, useStatewireCommands, useStatewireState } from "statewire/host";
 import { useEffect } from "react";
 import { tool, useMcpServer } from "statewire/mcp";
+import { rolesOf } from "../../../shared/mcp.ts";
 import { rawText, sessionFiles } from "./read";
 import type { Converter } from "atif";
 import type { Blobs, Part, Session, Store } from "./store";
@@ -116,8 +117,8 @@ const TracelakeHost = resource((file: TracelakeFile) => {
         },
         annotations: { readOnlyHint: true },
         execute: async ({ machine, agent, session, from = 0, limit = STEPS }, { caller }) => {
-          // The page's rule (index.ts's /api): anyone on the file, whatever their role.
-          if (!(caller.claims as AppOSClaims | undefined)?.roles.length) throw new StatewireReject("Only people on this file read it.", { code: "forbidden" });
+          // The page's rule (index.ts's /api/session): sessions are raw and unredacted, so owner and editors only.
+          if (!canWrite(rolesOf(caller))) throw new StatewireReject("Only the file's owner and editors can open sessions.", { code: "forbidden" });
           const files = sessionFiles(agent, file.store.parts(machine, agent, session));
           if (!files || !(files.first.length + files.later.length)) throw new StatewireReject(`No session ${session} from ${agent} on ${machine}.`, { code: "not-found" });
           const blobs = file.blobs();

@@ -105,6 +105,8 @@ const MAX_SNOOZE_MS = 365 * 86_400_000;
 
 /** A technical cap, so a runaway command can't fill the file. */
 export const MAX_BYTES = 1024 * 1024;
+/** All items' text, far past real use and under the file's quota, so a full Harvest still takes marks. */
+export const MAX_TEXT_BYTES = 100 * MAX_BYTES;
 /** How much of each item's text a list carries; get() has all of it. */
 export const PREVIEW_CHARS = 4000;
 /** An agent's note on its mark, and its links (a PR, a card): short, so a list's answer has room for text. */
@@ -360,6 +362,11 @@ export class Items {
   #step(id: string, step: Step) {
     this.#sql(`INSERT INTO steps (id, at, what, state, note, by) VALUES (?, ?, ?, ?, ?, ?)`, id, step.at, step.what, step.state ?? null, step.note ?? null, step.by ?? null);
     this.#sql(`DELETE FROM steps WHERE id = ? AND seq NOT IN (SELECT seq FROM steps WHERE id = ? ORDER BY seq DESC LIMIT ?)`, id, id, MAX_STEPS);
+  }
+
+  /** The items' text has reached MAX_TEXT_BYTES. octet_length reads each row's header, not its text. */
+  full(): boolean {
+    return Number(this.#sql(`SELECT total(octet_length(text)) AS n FROM items`)[0]!.n) >= MAX_TEXT_BYTES;
   }
 
   /** A new item, state `new`. */

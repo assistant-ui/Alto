@@ -213,8 +213,8 @@ export class Recording {
   onNewerCopy = () => {};
 
   /**
-   * `readOnly`: another tab runs this recording. This one never runs the updater or saves, and shows what the running
-   * tab saves (follow).
+   * `readOnly`: another tab runs this recording, or the person only views it. This one never runs the updater or saves,
+   * and shows what the running tab saves (follow).
    */
   constructor(
     readonly id: string,
@@ -286,6 +286,8 @@ export class Recording {
 async function openRecording(readOnly: boolean): Promise<Recording> {
   const { id, kept, worker } = await openFile();
   const rec = await kept.load();
+  // A viewer can't save, so running the updater would only spend their AI on the sharer's text, again at every open.
+  readOnly ||= worker !== undefined && !worker.roles.some((r) => r === "owner" || r === "editor");
   return new Recording(id, rec?.createdAt ?? Date.now(), rec?.state, readOnly, kept, worker ? HOST_SAVE_MS : SAVE_MS);
 }
 
@@ -304,8 +306,9 @@ async function currentFile(): Promise<Pick<LiveFile, "id"> & Partial<Pick<LiveFi
 /**
  * The recording this frame shows, once loaded. The tab holding the recording's Web Lock runs it; any other tab gets
  * it read-only, follows the running tab's saves, and runs it itself once the lock comes free (that tab closed).
+ * `writer`: whether the person may change it. A viewer's tab only ever reads it, and opens it again if that changes.
  */
-export function useRecording(): Recording | "failed" | undefined {
+export function useRecording(writer: boolean): Recording | "failed" | undefined {
   const [rec, setRec] = useState<Recording | "failed">();
   useEffect(() => {
     let live = true;
@@ -337,6 +340,8 @@ export function useRecording(): Recording | "failed" | undefined {
       return held;
     };
     void openFile().then(async ({ id }) => {
+      // A viewer never runs the recording, so it takes no lock.
+      if (!writer) return show(await openRecording(true));
       // Without Web Locks (an old browser), every tab runs the recording, as before.
       if (!navigator.locks) return void run();
       const name = `riff:${id}`;
@@ -358,7 +363,7 @@ export function useRecording(): Recording | "failed" | undefined {
       opened?.dispose();
       release();
     };
-  }, []);
+  }, [writer]);
   return rec;
 }
 

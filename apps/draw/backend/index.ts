@@ -23,7 +23,7 @@ import { useEffect, useRef } from "react";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { canWrite, statewireFile } from "@assistant-ui/appos/statewire";
 import { tool, useMcpServer } from "statewire/mcp";
-import { COLORS, EDGE, MAX_POINTS, MAX_STROKES, SIZES, strokeOf, type BoardState, type Stroke } from "../src/board";
+import { COLORS, EDGE, MAX_BOARD_POINTS, MAX_POINTS, MAX_STROKES, SIZES, strokeOf, type BoardState, type Stroke } from "../src/board";
 
 /** Where @statewire/cloudflare kept a board's state before. */
 const OLD_SNAPSHOT = "statewire:snapshot";
@@ -128,6 +128,8 @@ const BoardHost = resource((store: Strokes) => {
     expire.current = () => void (timer ??= setTimeout(sweep, LIVE_MS));
     return () => clearTimeout(timer);
   }, [state]);
+  /** Whether `stroke` still fits on the board: MAX_STROKES strokes, and MAX_BOARD_POINTS points in all. */
+  const fits = (stroke: Stroke) => state.strokes.length < MAX_STROKES && state.strokes.reduce((n, s) => n + s.points.length, stroke.points.length) <= MAX_BOARD_POINTS;
   const commands = useStatewireCommands({
     draw(sent: Stroke) {
       const me = writer(this);
@@ -146,7 +148,7 @@ const BoardHost = resource((store: Strokes) => {
       // Only the live stroke this one finishes: an agent's stroke, drawn as the person, leaves the one they're drawing.
       if (state.live[me]?.id === stroke.id) delete state.live[me];
       if (state.strokes.some((s) => s.id === stroke.id)) return;
-      if (state.strokes.length >= MAX_STROKES) throw new StatewireReject("This board is full. Clear it to keep drawing.");
+      if (!fits(stroke)) throw new StatewireReject("This board is full. Clear it to keep drawing.");
       const done = { ...stroke, by: me };
       store.add(done);
       state.strokes.push(done);
@@ -162,7 +164,7 @@ const BoardHost = resource((store: Strokes) => {
       for (const s of sent) {
         const stroke = strokeOf(s);
         if (!stroke || state.strokes.some((had) => had.id === stroke.id)) continue;
-        if (state.strokes.length >= MAX_STROKES) throw new StatewireReject("This board is full.");
+        if (!fits(stroke)) throw new StatewireReject("This board is full.");
         const done = { ...stroke, by: me };
         store.add(done);
         state.strokes.push(done);

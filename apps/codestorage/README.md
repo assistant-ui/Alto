@@ -40,7 +40,9 @@ in 1 MB parts (`backend/sqlfs.ts`), written through isomorphic-git
   not push to it."). A token belongs to the one repository that made it: a
   duplicate of the file starts with none of its tokens, and one made before
   tokens were tied to their repository works nowhere (make a new one). A
-  token stops when revoked or when its person loses access to the file. No
+  token is deleted when revoked or when its person loses access to the file,
+  so adding them back later brings none of their old tokens back. The owner
+  sees everyone's tokens under Clone and can revoke a person's all at once. No
   token, a wrong one, or no access: the same 401 with
   a Basic challenge as an address that names nothing. A CLI signed in by
   device login uses git at the file's CLI URL with its app token
