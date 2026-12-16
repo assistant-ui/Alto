@@ -61,19 +61,21 @@ Without it, nothing may sign the app: appOS refuses it and says the document has
 An app runs on an origin made for the page right around its frame: appOS, a site that embeds it, or another app. The label is a hash of the app's id (its DID, or an unsigned bundle's or URL app's URL) and that page's origin, as the browser names it:
 
 ```
-label  = base32(SHA-256(UTF-8 JSON [id, parent origin]))   lowercase, no padding, first 26 characters (128 bits)
+label  = base32(SHA-256(UTF-8 JSON [id, parent origin]))   lowercase, no padding, all 52 characters
 origin = https://<label>.apps.auiusercontent.com
 ```
 
-A page that brings a secret salt (32 random bytes; appOS keeps one per install, `workers/dashboard/src/lib/origins.ts`, and any site may) runs it on:
+A page that brings a secret salt (32 random bytes; appOS keeps one per install, `workers/dashboard/src/lib/origins.ts`, and any site may) runs a signed app, one named by its DID, on a label from the app's key in that salt. An unsigned bundle or URL app keeps the label above.
 
 ```
-label  = base32(SHA-256(UTF-8 JSON ["appos:salted", id, parent origin, salt]))   26 characters
+key    = base64url(HMAC-SHA-256(UTF-8 salt, UTF-8 "appos:copy-key\n" + id))
+chain  = base64url(SHA-256(UTF-8 JSON ["appos:chain", parent origin, key]))
+label  = base32(SHA-256(UTF-8 JSON ["appos:chained", chain, id]))   all 52 characters
 ```
 
-The sandbox checks the label against the page's origin either way, so every page has its own copy of every app, with its own data, and can open, update or erase only that one. The salt only keeps the label from naming the app, or the page, to anyone without it. It reaches the sandbox only in the boot page's fragment (`#appos=`, `workers/dashboard/src/lib/fragment.ts`), which the boot page removes before anything else runs on the origin, and is never stored there. App info shows the origin in appOS; `appos origin <did> --parent <origin>` prints an unsalted one. Labels that don't belong to an app always contain a hyphen, so they can never match one.
+The sandbox checks the label against the page's origin either way, so every page has its own copy of every app, with its own data, and can open, update or erase only that one. The salt only keeps the label from naming the app, or the page, to anyone without it, and never reaches the sandbox: the boot page gets the app's key, in its fragment (`#appos=`, `workers/dashboard/src/lib/fragment.ts`), and removes it before anything else runs on the origin. App info shows the origin in appOS; `appos origin <did> --parent <origin>` prints an unsalted one. Labels that don't belong to an app always contain a hyphen, so they can never match one.
 
-Before AUI-856 an app ran on its id's own label, `base32(SHA-256(UTF-8 DID))` (52 characters), or appOS's `["appos:salted", DID, salt]`. The sandbox no longer opens those (AUI-856's cut); nothing moves from them, and apps start fresh on their new origins.
+Before AUI-856 an app ran on a label of its id alone, `base32(SHA-256(UTF-8 DID))` (52 characters), or on a hash of it with appOS's salt. The sandbox no longer opens those (AUI-856's cut); nothing moves from them, and apps start fresh on their new origins.
 
 ## The manifest
 

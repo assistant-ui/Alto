@@ -31,12 +31,10 @@ Optional on both sides: an app or a shell that leaves them out works as before.
 - `appos.setBadge(count)` asks the shell to show a count on the app's tile or tab; `0` clears it. A shell may ignore it. appOS doesn't show it yet.
 - `await appos.markSpace()`: the CSS px of the shell's own chrome over the start of the app's header, to pad it by. 0 in appOS.
 - `appos.reportError(code, error)` reports an error the app caught and showed (a screen that says something failed). It sends the shell `{ type: "appos:error-report", report: { code, message, route } }`, as the sandbox's script does for uncaught errors: `code` a steady name for what failed (`runs-didnt-load`), `message` the error's first line, `route` the page's path. appOS files it with the host of the file the app has open, or its own log, once per code and message, its repeats as a count. A site that embeds the app with `@assistant-ui/appos-host` gets it at its `forwardErrors` URL, batched the same way. Never put what people wrote in either. Outside a shell it does nothing.
-- A shell can keep its own shortcuts while focus is in the app: the sandbox's script sends `{ type: "appos:key", key, code, meta, ctrl, alt, shift }` for a key with ⌘ or Ctrl held that the app didn't take (`preventDefault()` keeps one the app's). Never plain typing or key repeats. appOS ignores it.
 
 ## Development
 
 - **Dashboard**: `:10031` (`pnpm dev`), with the dev relay for `appos push` and MCP.
 - **Sandbox**: `:10032` (`pnpm sandbox`). On localhost each app gets `<key>.localhost:10032`; on the tailnet all apps share `:10032`.
 - **Other ports**: `VITE_APPOS_SANDBOX_PORT` for the dashboard.
-- **Local app servers**: apps from a URL may also come from the origins in `VITE_APPOS_DEV_REMOTE_ORIGINS` (comma-separated, http allowed; empty by default), for a dev dashboard and the local sandbox. The deployed sandbox takes only public https hosts.
-- **Local update feeds**: a dev dashboard also reads updates, in the browser, from the origins in `VITE_APPOS_DEV_UPDATE_ORIGINS` (comma-separated, any port; `https://mac-mini.taile68139.ts.net:10061` and `http://127.0.0.1:10061` by default), which must send `Access-Control-Allow-Origin: *` like any feed. A production build ignores it. The sandbox fetches no feeds.
+- **Local app servers and update feeds**: a dev dashboard and the local sandbox also take apps, bundles and updates from the origins in `VITE_APPOS_DEV_UPDATE_ORIGINS` (comma-separated, http allowed, any port; none when unset). A feed there must send `Access-Control-Allow-Origin: *` like any feed. A production build ignores it, and the deployed sandbox takes only public https hosts. The sandbox fetches no feeds.

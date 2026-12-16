@@ -74,7 +74,7 @@ That entry can also carry `"minimumBuild": 42`. Every copy of the app then refus
 - **What the person sees.** appOS moves the app to a build at or above the floor from its feed, its file's host or the cloud. If none has one yet, the app says this version is too old to open and stays installed with its data; Update asks again. appOS never tells the person to remove it.
 - **What it doesn't add.** The DID document already decides whether a copy runs: one that stops listing the signing key stops every copy ([Signing](02-signing.md#what-the-sandbox-checks)). The floor is the narrower tool, which stops old builds and keeps the app.
 
-Put the floor in the document only after the build that reaches it is published. `appos publish` and `appos sign` refuse a build below the document's floor.
+Put the floor in the document only after the build that reaches it is published. `appos publish` refuses a build below the document's floor, and so do `appos push` and `appos dev` when they sign it. Neither `appos sign` nor a push of a bundle signed already checks it.
 
 ## updates.json
 

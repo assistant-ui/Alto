@@ -45,7 +45,6 @@ export class Notes extends DurableObject {
 - Agents reach the same LiveWorker at its file's address, `https://…/<handle>/<file>/…`. They sign in through appOS's own OAuth server, and the person allows each agent for each file. The LiveWorker then sees that person, with `caller().via` set to `"mcp"`, `"cli"` or `"git"`, and never a token.
 - An app's server (`appos.server`: a Next.js app's route handlers, or a Vite app's `server.main`) runs in the cloud, one stateless Worker per build. Inside appOS it runs only there: signed out, its routes answer 401 `{ "error": "sign-in-required" }` and appOS shows "Sign in to use this app"; with the cloud unreachable, 503 `{ "error": "cloud-unavailable" }`. Only with no appOS shell (the page in a tab of its own, or embedded in a site with appos-host) does the page run `/_appos/server.js` itself.
 - To make each file an MCP server, declare `"mcp": true` and write `onMcp(request)` ([LiveWorkers](08-live-workers.md#mcp)).
-- A person's workspace, `https://…/<handle>/mcp`, is one MCP server for every file they attach to an agent. Its calls reach each file's `onMcp` as at the file's own address: the same person, the same role ([Your workspace](05-agents.md#your-workspace-over-mcp)).
 - `env.appos.schedule(ms, data)` runs `onSchedule(data)` later. `env.appos.notify({ title })` shows a notification in the account menu, and pushes it to the person's devices once they allow the app ([Notifications](08-live-workers.md#notifications)).
 - `await env.appos.sealKey()` (experimental) is the app's own sealing key on this host: 32 bytes, base64url, for sealing what the LiveWorker keeps that must not be readable at rest, like a person's own OAuth client secret (bring your own client). Every host gives one, derived from its own master secret and the app's DID (in the cloud, the file's owner too): the same on every start, never another app's, never in the bundle. An app may still use a key of its publisher's from its server secrets (`appos secrets`) instead; a value opens only with the key that sealed it, so an app that has both tries each. `undefined` on a host that gives none.
 - Methods are callable from the app. Names starting with `_`, and `fetch`, `alarm`, the `webSocket*` handlers, `onSchedule`, `onUpgrade`, `onWebhook`, `onAccess` and `onMcp`, are not.
@@ -186,7 +185,7 @@ const NotesHost = resource((file) => {
 });
 export class Notes extends DurableObject {
   #file = { notes: new Store(this.ctx.storage.sql), events: fileEvents(this.ctx.storage.sql) };
-  #serve(request) { return (this.host ??= statewireFile(() => NotesHost(this.#file), this.env))(request); }
+  #serve(request) { return (this.host ??= statewireFile(() => NotesHost(this.#file), this.env, this.ctx.storage.sql))(request); }
   onMcp(request) { return this.#serve(request); }   // agents: <file>/mcp
   fetch(request) { return this.#serve(request); }   // the page: /sw (any other path is 404)
 }
@@ -206,4 +205,4 @@ const { state, commands } = useStatewire({ transport: cloudTransport(notes) });
 
 ## Limits
 
-1 MB requests, 5 s of CPU per call, 256 MB per LiveWorker, 50 LiveWorkers per user per app, 100 people per LiveWorker. Not yet: Web Push for notifications.
+1 MB requests, 5 s of CPU per call, 256 MB per LiveWorker, 50 LiveWorkers per user per app, 100 people per LiveWorker.

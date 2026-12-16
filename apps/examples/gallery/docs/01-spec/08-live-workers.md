@@ -47,7 +47,7 @@ const mine = await appos.liveWorkers.list(); // [{ id, name, role, url, home? }]
 - An id on a host the shell isn't signed in to fails with `no-host`.
 - Only `create` makes a LiveWorker. An id that names none is `no-actor`.
 - `url` opens the app on the LiveWorker, for anyone who holds a role in it.
-- A connection has `call(method, ...args)`, `fetch(path)`, `websocket(path)` and `info()`.
+- A connection has `call(method, ...args)`, `fetch(path)`, `oauth(client)` ([Sign in to a provider](04-cloud.md#sign-in-to-a-provider-experimental)), `profiles()` and `info()`. Live sockets go through `appos.backend.connect(path)` ([Cloud backends](04-cloud.md#the-backend-has-no-url)).
 - Open several ids to view several LiveWorkers at once.
 
 ## Hosts
@@ -222,7 +222,7 @@ import { statewireFile } from "@assistant-ui/appos/statewire";
 
 export class Notes extends DurableObject {
   onMcp(request) {
-    this.host ??= statewireFile(() => NotesHost(this), this.env); // or any MCP server library's fetch handler
+    this.host ??= statewireFile(() => NotesHost(this), this.env, this.ctx.storage.sql); // or any MCP server library's fetch handler
     return this.host(request);
   }
 }
@@ -232,8 +232,7 @@ export class Notes extends DurableObject {
 - Standard MCP (streamable HTTP), from any MCP server library. `statewireFile` serves a Statewire host's MCP endpoint (`statewire/mcp`), and the same host's state to the page at `/sw`.
 - appOS does the rest: the agent signs in to that one file (the 401 and the metadata MCP clients read), the token is checked for that file, bodies are capped at 1 MB, and `onMcp` runs with the person in `env.appos.caller()`. The app never sees a token.
 - `/mcp` reaches `onMcp`, never `fetch()`, and only with someone signed in. A build without `mcp` has no `/mcp`. The platform keeps that segment in every spelling (`/MCP`, `/mcp/x`): `fetch()` never sees it, and an agent's token for `…/mcp` reaches `/mcp` alone.
-- `GET <file>/agent`, with a token for the file, answers `{ "surface": "mcp", "mcp": "<file address>/mcp" }`.
-- A person's workspace (`https://…/<handle>/mcp`) serves the tools of every file they attach to an agent, as `<file>.<tool>`. Each call reaches `onMcp` the same way, with the same caller: nothing for the app to do ([Your workspace](05-agents.md#your-workspace-over-mcp)).
+- `GET <file>/agent`, with a token for the file, answers `{ "surface": "mcp", "mcp": "<file address>/mcp" }`, without `mcp` when the file has no address.
 
 ## From a CLI
 
