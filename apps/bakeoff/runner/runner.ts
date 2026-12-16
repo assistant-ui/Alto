@@ -74,6 +74,11 @@ import pkg from "./package.json" with { type: "json" };
 
 /** How long a run may take before its container is stopped. */
 const TIMEOUT_MS = 45 * 60_000;
+/**
+ * The longest line of the agent's output a run may write: readline holds a line until its newline, so a run that
+ * writes past V8's string cap without one would crash the runner. Past this, the run is stopped.
+ */
+const LINE_MAX = 10 * 1024 * 1024;
 /** How much of a tool's result the output keeps: enough to see what happened, not every file it read. */
 const RESULT_MAX = 2_000;
 /** How often the output goes to the file while the agent (or Craft Anything) runs. */
@@ -834,12 +839,24 @@ export async function runOne(file: Bakeoff, run: Run, token: string): Promise<vo
     );
     let stderr = "";
     let failed: string | undefined;
-    live.set(dir, (why) => {
+    const stop = (why: string) => {
       failed = why;
       spawn("docker", ["kill", name], { stdio: "ignore" });
-    });
+    };
+    live.set(dir, stop);
     agent.stderr.on("data", (chunk: Buffer) => void (stderr = stderrTail(redact, stderr, chunk.toString())));
     const lines = createInterface({ input: agent.stdout });
+    let unbroken = 0;
+    agent.stdout.on("data", (chunk: Buffer) => {
+      if (unbroken > LINE_MAX) return;
+      const newline = chunk.lastIndexOf(10);
+      unbroken = newline < 0 ? unbroken + chunk.length : chunk.length - newline - 1;
+      if (unbroken <= LINE_MAX) return;
+      // readline lets go of the line; the rest still drains (resume), unread, until the container is gone.
+      lines.close();
+      agent.stdout.resume();
+      stop(`Stopped: the agent wrote a line of output past ${LINE_MAX / 1024 / 1024} MB.`);
+    });
     lines.on("line", (line) => {
       const parsed = parse(line);
       for (const e of parsed.entries) {
@@ -849,10 +866,7 @@ export async function runOne(file: Bakeoff, run: Run, token: string): Promise<vo
       if (parsed.model) saidModel(parsed.model);
       if (parsed.failed) failed = parsed.failed;
     });
-    const timer = setTimeout(() => {
-      failed = `Stopped after ${TIMEOUT_MS / 60_000} minutes.`;
-      spawn("docker", ["kill", name], { stdio: "ignore" });
-    }, TIMEOUT_MS);
+    const timer = setTimeout(() => stop(`Stopped after ${TIMEOUT_MS / 60_000} minutes.`), TIMEOUT_MS);
     const ticker = setInterval(() => void flush(), FLUSH_MS);
     const snapper = setInterval(snapshot, SNAPSHOT_MS);
     const code = await new Promise<number>((resolve) => agent.on("close", (c) => resolve(c ?? 1)));

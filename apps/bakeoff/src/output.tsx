@@ -5,8 +5,9 @@ import { AssistantRuntimeProvider, MessagePrimitive, ThreadPrimitive, useExterna
 import { MarkdownTextPrimitive, type SyntaxHighlighterProps } from "@assistant-ui/react-markdown";
 import { cn } from "appos-ui";
 import { highlightFence } from "appos-ui/highlight";
+import { Image, Link } from "appos-ui/markdown";
 import { Bot, ChevronRight, CircleCheck, CircleX, FilePenLine, FilePlus2, FileText, FolderSearch, Globe, ListChecks, LoaderCircle, Search, SquareTerminal, Wrench, type LucideIcon } from "lucide-react";
-import { useEffect, useMemo, useState, type ComponentProps } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { fold } from "cmdfold";
 import remarkGfm from "remark-gfm";
 import type { Entry, Run } from "../backend/src/store";
@@ -84,8 +85,6 @@ export function Output({ log, status }: { log: Entry[]; status: Run["status"] })
 
 // --- The parts.
 
-const Link = ({ node: _, ...props }: ComponentProps<"a"> & { node?: unknown }) => <a {...props} target="_blank" rel="noreferrer" />;
-
 /** `code` in color as HTML, once appos-ui/highlight has it; undefined until then, or for a language it doesn't know. */
 function useHighlighted(code: string, language: string): string | undefined {
   const [html, setHtml] = useState<{ code: string; html?: string }>();
@@ -105,8 +104,8 @@ function Code({ components: { Pre, Code }, language, code }: SyntaxHighlighterPr
   return <Pre>{html === undefined ? <Code>{code}</Code> : <Code dangerouslySetInnerHTML={{ __html: html }} />}</Pre>;
 }
 
-/** What the agent said, as Markdown in appos-ui's document look (.prose). Raw HTML in it shows as text. */
-const Markdown = () => <MarkdownTextPrimitive className="prose" smooth={false} remarkPlugins={[remarkGfm]} components={{ a: Link, SyntaxHighlighter: Code }} />;
+/** What the agent said, as Markdown in appos-ui's document look (.prose). Raw HTML in it shows as text, remote images as links. */
+const Markdown = () => <MarkdownTextPrimitive className="prose" smooth={false} remarkPlugins={[remarkGfm]} components={{ a: Link, img: Image, SyntaxHighlighter: Code }} />;
 
 /** A note of the runner's in the middle of the output. */
 const Note = ({ data }: { data: unknown }) => <p className="text-meta whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{String(data)}</p>;
