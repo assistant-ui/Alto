@@ -38,8 +38,11 @@ function iconSize(icon: ManifestIcon): number {
   );
 }
 
-/** Choose the icon using just the file list. A hosted bundle only needs to fetch the chosen file. */
-export function bundleMeta<T extends WbnResponse>(
+/**
+ * Choose the icon using just the file list. A hosted bundle only needs to fetch the chosen file. Its files need no `url`:
+ * a range-read bundle's file list (swbn/range.ts FileEntry) has none.
+ */
+export function bundleMeta<T extends Omit<WbnResponse, "url">>(
   text: (path: string) => string | undefined,
   files: ReadonlyMap<string, T>,
   primaryPath: string,

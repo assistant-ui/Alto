@@ -6,10 +6,10 @@
 //     (appos.mcp) and the platform hands to onMcp(). The appOS CLI reaches the same tools: `appos attach <link>`,
 //     then `appos slides <tool>`.
 //
-// Who calls is the person the platform verified, with their role on the file (appos-statewire's checks); nobody gets
+// Who calls is the person the platform verified, with their role on the file (@assistant-ui/appos/statewire's checks); nobody gets
 // in without one.
 import { DurableObject } from "cloudflare:workers";
-import { fileEvents } from "appos-statewire/server";
+import { fileEvents } from "@assistant-ui/appos/statewire";
 import { slidesHost, Store } from "./host";
 
 export class Slides extends DurableObject {

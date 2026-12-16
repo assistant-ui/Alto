@@ -102,6 +102,36 @@ export async function readRequestCapped(request: Request, max: number): Promise<
   return out;
 }
 
+/**
+ * The first `chars` characters of an answer's body, read from at most 4 × `chars` of its bytes (the most a character
+ * takes in UTF-8): the rest is cancelled unread, so an answer of any size, or one that never ends, costs no more. A
+ * character the cut splits is left out.
+ */
+export async function readTextStart(body: ReadableStream<Uint8Array> | null, chars: number): Promise<string> {
+  if (!body) return "";
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let left = chars * 4;
+  let ended = false;
+  try {
+    while (left > 0) {
+      const next = await reader.read();
+      if (next.done) {
+        ended = true;
+        text += decoder.decode();
+        break;
+      }
+      const part = next.value.byteLength > left ? next.value.subarray(0, left) : next.value;
+      left -= part.byteLength;
+      text += decoder.decode(part, { stream: true });
+    }
+  } finally {
+    if (!ended) await reader.cancel().catch(() => {});
+  }
+  return Array.from(text).slice(0, chars).join("");
+}
+
 /** A JSON body read through readRequestCapped: null when it is not JSON, undefined past `max`. */
 export async function readJson(request: Request, max: number): Promise<unknown> {
   const bytes = await readRequestCapped(request, max).catch(() => new Uint8Array());

@@ -9,6 +9,10 @@ export const RELAY_LIMITS = {
   waiting: 100,
   /** A delivery nobody pulled is dropped after this long. */
   keepMs: 3 * 86400_000,
+  /** The longest a delivery the LiveWorker threw on waits before it is given again. */
+  retryMaxMs: 3600_000,
+  /** Deliveries put aside at once (they don't count toward `waiting`); past it the oldest is dropped. */
+  aside: 20,
   /** Deliveries per minute per relay. */
   perMinute: 120,
   /** The longest a pull waits for a delivery. */
@@ -29,14 +33,25 @@ export interface RelayDelivery {
   headers: [string, string][];
   /** The body's bytes. */
   body: Uint8Array;
+  /** Its last try: keepMs runs out before another. A throw now drops it. */
+  last?: boolean;
 }
 
 /**
  * `register()` once per LiveWorker (keep what it answers: `url` is what env.appos.webhookUrl() gives the app), then
  * `run()` for as long as the host is up. `onDelivery` hands the request to the LiveWorker's onWebhook; when it resolves
- * the delivery is acknowledged, when it throws it comes again (at least once).
+ * the delivery is acknowledged. When it throws, the cloud keeps the delivery aside and gives it again later, waiting
+ * as long as it has waited so far (1 s, 2 s, 4 s, … up to RELAY_LIMITS.retryMaxMs), while the ones behind it come. A
+ * throw on its last try (`last`, before RELAY_LIMITS.keepMs, 3 days, runs out) drops it: logged, and `onDropped` hears
+ * of it (a throw there is run's error like any other; the delivery stays dropped). The cloud keeps the schedule, on its
+ * own clock, so a restart keeps it. Past RELAY_LIMITS.aside put aside at once, the cloud drops the oldest (logged there).
  */
-export function relayClient(options: { cloud: string; token: () => Promise<string | null>; fetch?: typeof fetch }) {
+export function relayClient(options: {
+  cloud: string;
+  token: () => Promise<string | null>;
+  fetch?: typeof fetch;
+  onDropped?: (delivery: RelayDelivery, error: unknown) => void | Promise<void>;
+}) {
   const doFetch = options.fetch ?? fetch;
   const cloud = options.cloud.replace(/\/$/, "");
   const call = async (url: string, init: RequestInit = {}) => {
@@ -48,21 +63,37 @@ export function relayClient(options: { cloud: string; token: () => Promise<strin
     const res = await call(`${relay.pull}?wait=${waitS}`, { signal });
     if (res.status === 410) throw new RelayExpired("The relay expired: nobody pulled it for 30 days.");
     if (!res.ok) throw new Error(`The relay answered ${res.status}.`);
-    const { deliveries } = (await res.json()) as { deliveries: { seq: number; at: number; headers: [string, string][]; body: string }[] };
+    const { deliveries } = (await res.json()) as { deliveries: { seq: number; at: number; headers: [string, string][]; body: string; last?: boolean }[] };
     let handled = 0;
-    let upTo: number | undefined;
+    /** Handled or dropped: acknowledged by seq, never by a range, which would take the ones put aside too. */
+    const seqs: number[] = [];
+    const aside: number[] = [];
+    const post = async (route: string, body: unknown) => {
+      const res = await call(relay.pull.replace(/\/pull$/, `/${route}`), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      // Not taken: the deliveries come again (at least once), and the next round backs off.
+      if (!res.ok) throw new Error(`The relay refused ${route} (${res.status}).`);
+    };
     try {
       for (const d of deliveries) {
-        await onDelivery({ seq: d.seq, at: d.at, headers: d.headers, body: fromBase64(d.body) });
-        upTo = d.seq;
-        handled++;
+        const delivery: RelayDelivery = { seq: d.seq, at: d.at, headers: d.headers, body: fromBase64(d.body), ...(d.last && { last: true }) };
+        try {
+          await onDelivery(delivery);
+          handled++;
+          seqs.push(d.seq);
+        } catch (error) {
+          // The cloud says when it comes again, and which try is the last.
+          if (!d.last) {
+            aside.push(d.seq);
+            continue;
+          }
+          seqs.push(d.seq);
+          console.warn(`relay: dropped delivery ${d.seq}, still failing after ${Math.round(RELAY_LIMITS.keepMs / 3600_000)} h`);
+          await options.onDropped?.(delivery, error);
+        }
       }
     } finally {
-      if (upTo !== undefined) {
-        const ack = await call(relay.pull.replace(/\/pull$/, "/ack"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ upTo }) });
-        // Not acknowledged: they come again (at least once), and the next round backs off.
-        if (!ack.ok) throw new Error(`The relay refused the acknowledgement (${ack.status}).`);
-      }
+      if (seqs.length) await post("ack", { seqs });
+      for (const seq of aside) await post("later", { seq });
     }
     return handled;
   };
@@ -77,7 +108,7 @@ export function relayClient(options: { cloud: string; token: () => Promise<strin
   return {
     /** A new relay. `url` is public; `pull` and `id` are the host's own. */
     register,
-    /** One round: waits for deliveries, hands each over in order, acknowledges what was handled. Returns how many. */
+    /** One round: waits for deliveries, hands each over in order, acknowledges what was handled or dropped and puts aside what threw. Returns how many were handled. */
     once,
     /**
      * Pulls until `signal` aborts (the pull in flight and a backoff end with it), backing off after an error. A relay

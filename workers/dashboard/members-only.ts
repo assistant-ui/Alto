@@ -1,6 +1,6 @@
 // appOS for members only (workers/dashboard/wrangler.jsonc APPOS_MEMBERS_ONLY, set in production for now; AUI-602): the
 // shell's page, its code and the signed-in cloud routes answer only App Store members (workers/dashboard/store.ts). Anyone
-// else gets a page that offers sign-in (signed out at /, the landing page at /home, which is for everyone), or 401 or 403 for a file. A CLI's sign-in is checked by the cloud, which the
+// else gets a page that offers sign-in (signed out at /, the landing page at /explore, which is for everyone), or 401 or 403 for a file. A CLI's sign-in is checked by the cloud, which the
 // dashboard asks to (worker.ts membersOnly): 403 not-a-member.
 //
 // What programs fetch stays as it was, since no session reaches it and each has its own credential or is a signed,
@@ -20,28 +20,19 @@ export function isProgramFile(pathname: string): boolean {
 }
 
 /**
- * The landing page and its files (workers/dashboard/landing/, built to dist/about/), for anyone: everyone gets it at
- * /home (worker.ts shellFile), and Home is at /. "about" is a reserved handle, so no file's address is under it.
+ * The landing page and its files (workers/dashboard/explore/, built to dist/explore/), for anyone: everyone gets it at
+ * /explore (worker.ts shellFile), and Home is at /. "explore" is a reserved handle, so no file's address is under it.
  */
-export const LANDING = "/about/";
-/** The next landing page (workers/dashboard/explore/, built to dist/explore/), for anyone, at /explore. "explore" is reserved too. */
 export const EXPLORE = "/explore/";
 export function isLandingFile(pathname: string): boolean {
-  const p = normalize(pathname);
-  return p === "/about" || p.startsWith(LANDING) || p.startsWith(EXPLORE);
+  return normalize(pathname).startsWith(EXPLORE);
 }
 
 /**
- * The refusal page's one script (script-src 'self'): Sign in keeps the #fragment (a link's key, #k=…) where the shell's
- * own signIn() does, since the sign-in redirect drops it; the shell puts it back as it starts, for every page (restoreReturnHash, src/main.tsx).
+ * The refusal page's one script (script-src 'self'), built with the landing page from explore/members-only.ts: Sign in
+ * is the shell's own signIn() (src/lib/sign-in.ts), once only and keeping the #fragment (a link's key, #k=…).
  */
-export const SIGN_IN_SCRIPT = "/members-only.js";
-export const SIGN_IN_JS = `document.getElementById("sign-in")?.addEventListener("click", () => {
-  try {
-    if (location.hash) sessionStorage.setItem("appos:return-hash", JSON.stringify({ path: location.pathname + location.search, hash: location.hash }));
-  } catch {}
-});
-`;
+export const SIGN_IN_SCRIPT = `${EXPLORE}members-only.js`;
 
 const escape = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -86,5 +77,5 @@ export function refusal(request: Request, session: Session | null | undefined, e
   }
   const url = new URL(request.url);
   const back = encodeURIComponent(url.pathname + url.search);
-  return page(401, `<p>appOS is private for now. Sign in with an account that has access.</p>\n<a id="sign-in" href="/api/auth/login?return=${back}">Sign in</a>\n<script src="${SIGN_IN_SCRIPT}"></script>`);
+  return page(401, `<p>appOS is private for now. Sign in with an account that has access.</p>\n<a id="sign-in" href="/api/auth/login?return=${back}">Sign in</a>\n<script type="module" src="${SIGN_IN_SCRIPT}"></script>`);
 }

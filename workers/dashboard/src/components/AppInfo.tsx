@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useState, type ReactNode } from "react";
 import { AppIcon } from "./AppIcon";
 import { Icon, type IconName } from "./Icon";
 import { Dialog } from "./Dialog";
@@ -14,9 +14,11 @@ import { setOpenWeb } from "../lib/open-web";
 import { setStorage } from "../lib/storage";
 import { gb } from "../../../cloud/blobs";
 import { sandboxOrigin } from "../lib/sandbox";
+import { appManifest } from "../lib/hosted";
 import { runsOn } from "../lib/origins";
 import { releaseLabel } from "../lib/swbn/release";
 import { GrantList, useGrants } from "./Settings";
+import { backendApp, mcpListing, type McpEvent, type McpTool } from "../lib/backend";
 import type { UpdateMode } from "../lib/swbn/updates";
 import { heritageLine, type FramePermission } from "../lib/swbn/manifest";
 import {
@@ -196,6 +198,7 @@ export function AppInfo({ app, onClose, files }: { app: AppSummary; onClose: () 
         </Section>
         <AppFiles app={app} {...files} />
         {takesUpdates(app) && <AppUpdates app={app} />}
+        <AppAgentSurface app={app} files={files.files} />
         <AppPermissions did={app.bundleId} name={app.name} declared={app.permissions} network={app.network} />
       </OpenSection.Provider>
     </Dialog>
@@ -267,6 +270,155 @@ function AppFiles({ app, files, onOpen, onNew }: { app: AppSummary } & AppFilesP
               </li>
             ))}
           </ul>
+        )}
+      </div>
+    </Section>
+  );
+}
+
+const AGENT_SURFACE = "Tools and events";
+
+/** A JSON Schema's top-level shape in a line: its properties, `?` on the optional ones; `none` when it has none. */
+function schemaLine(schema: unknown, none: string): string {
+  const s = schema as { type?: unknown; properties?: Record<string, { type?: unknown }>; required?: string[] } | undefined;
+  const props = Object.entries(s?.properties ?? {});
+  if (!props.length) return s?.type && s.type !== "object" ? [s.type].flat().join(" | ") : none;
+  const required = new Set(s?.required ?? []);
+  return props.map(([k, v]) => `${k}${required.has(k) ? "" : "?"}${v?.type ? `: ${[v.type].flat().join(" | ")}` : ""}`).join(", ");
+}
+
+/** A schema, folded: its shape in a line, and the whole JSON Schema when opened. */
+function SchemaFold({ label, schema, none }: { label: string; schema: unknown; none: string }) {
+  return (
+    <details className="info-schema">
+      <summary>
+        <Icon name="arrow-down-01" size={14} />
+        <span>{label}</span>
+        <code>{schemaLine(schema, none)}</code>
+      </summary>
+      <pre>{JSON.stringify(schema, null, 2)}</pre>
+    </details>
+  );
+}
+
+type Listing = { tools: McpTool[]; events: McpEvent[] } | { error: string };
+
+/** Whether the app's build declares appos.mcp: each of its files serves agents tools and events at /mcp. */
+const servesMcp = (app: InstalledApp): boolean => appManifest(app).mcp === true;
+
+/**
+ * What the app offers agents (appos.mcp): each file's MCP server's tools, with their input schemas, and the events it
+ * emits, with their payloads. Nothing declares them outside the app's code, so they are read from one of its files'
+ * servers (tools/list, events/list) once the section opens, which starts that file. Read-only: nothing is called.
+ */
+function AppAgentSurface({ app, files }: { app: AppSummary; files: HomeFile[] }) {
+  const [shown] = useContext(OpenSection);
+  const open = shown === AGENT_SURFACE;
+  // appos.mcp is in the build's manifest, which App info's summary doesn't carry: the app, once it is known to serve.
+  const [full, setFull] = useState<InstalledApp | null>();
+  useEffect(() => {
+    let gone = false;
+    void getApp(app.id).then(
+      (a) => !gone && setFull(a && servesMcp(a) ? a : null),
+      () => !gone && setFull(null),
+    );
+    return () => {
+      gone = true;
+    };
+  }, [app.id, app.bundleHash, app.version, app.build]);
+  const live = files.filter((f) => f.liveWorker && !f.workspace);
+  const [picked, pick] = useState<string>();
+  const file = live.find((f) => f.key === picked) ?? live.find((f) => f.role === "owner") ?? live[0];
+  const [listings, setListings] = useState<Record<string, Listing>>({});
+  const listing = file && listings[file.key];
+  useEffect(() => {
+    if (!open || !full || !file?.liveWorker || listing) return;
+    const id = file.liveWorker;
+    const key = file.key;
+    let gone = false;
+    void mcpListing(backendApp(full), id).then(
+      (out) => !gone && setListings((l) => ({ ...l, [key]: out })),
+      (e: unknown) => !gone && setListings((l) => ({ ...l, [key]: { error: e instanceof Error ? e.message : String(e) } })),
+    );
+    return () => {
+      gone = true;
+    };
+  }, [open, full, file?.key, file?.liveWorker, listing]);
+  if (!full) return null;
+  return (
+    <Section title={AGENT_SURFACE}>
+      <div className="info-card">
+        {!file ? (
+          <p className="info-row">Each of {app.name}'s files serves tools and events to agents. Make a file to see them.</p>
+        ) : (
+          <>
+            {live.length > 1 ? (
+              <label className="info-row">
+                <span className="info-label">
+                  <Icon name="file-01" />
+                  From
+                </span>
+                <select value={file.key} onChange={(e) => pick(e.target.value)}>
+                  {live.map((f) => (
+                    <option key={f.key} value={f.key}>
+                      {f.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <dl>
+                <Row icon="file-01" label="From">
+                  <span title={fileMeta(file)}>{file.title}</span>
+                </Row>
+              </dl>
+            )}
+            {!listing ? (
+              <p className="info-row" role="status">Reading {file.title}'s tools…</p>
+            ) : "error" in listing ? (
+              <p className="info-row error" role="alert">Couldn't read them: {listing.error}</p>
+            ) : (
+              <>
+                <h4 className="info-subhead">Tools</h4>
+                {listing.tools.length === 0 ? (
+                  <p className="info-row">No tools.</p>
+                ) : (
+                  <ul className="grant-list info-declared info-surface" aria-label="Tools">
+                    {listing.tools.map((t) => (
+                      <li key={t.name}>
+                        <span>
+                          <code>{t.name}</code>
+                          {t.annotations?.readOnlyHint && <span className="info-tag">Read-only</span>}
+                          {t.annotations?.destructiveHint && <span className="info-tag">Destructive</span>}
+                        </span>
+                        {t.description && <span className="settings-hint">{t.description}</span>}
+                        <SchemaFold label="Input" schema={t.inputSchema ?? {}} none="No arguments" />
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <h4 className="info-subhead">Events</h4>
+                {listing.events.length === 0 ? (
+                  <p className="info-row">No events.</p>
+                ) : (
+                  <ul className="grant-list info-declared info-surface" aria-label="Events">
+                    {listing.events.map((e) => (
+                      <li key={e.name}>
+                        <span>
+                          <code>{e.name}</code>
+                        </span>
+                        {e.description && <span className="settings-hint">{e.description}</span>}
+                        <SchemaFold label="Payload" schema={e.payloadSchema ?? {}} none="Nothing" />
+                        {Object.keys((e.inputSchema as { properties?: object } | undefined)?.properties ?? {}).length > 0 && (
+                          <SchemaFold label="Subscribe with" schema={e.inputSchema} none="No arguments" />
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            )}
+          </>
         )}
       </div>
     </Section>

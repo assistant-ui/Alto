@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { defineConfig } from "vite";
-import { cliUrl } from "../../../packages/appos-client/src/cli-line.ts";
+import { cliUrl } from "../../../packages/appos/src/cli-line.ts";
 
 const app = resolve(import.meta.dirname, "..");
 const pinned = /^\/\/ A copy of assistant-ui\/tracehub \S+ at ([0-9a-f]{40}):/.exec(readFileSync(join(app, "upstream/src/protocol/trace.ts"), "utf8"));

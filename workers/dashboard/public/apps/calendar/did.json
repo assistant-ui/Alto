@@ -10,10 +10,17 @@
       "type": "Multikey",
       "controller": "did:web:appos.assistant-ui.workers.dev:apps:calendar",
       "publicKeyMultibase": "z6MkuMeNrfhxFj4ZcT2G5XBZTEo3oprxZVq5arEaaa9M2qhu"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:calendar#mint",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:apps:calendar",
+      "publicKeyMultibase": "z6MkfBGPtoKxmBgVegxnGj5Zag7mc2PVaNP73KagHhPJrEtF"
     }
   ],
   "assertionMethod": [
-    "did:web:appos.assistant-ui.workers.dev:apps:calendar#appos"
+    "did:web:appos.assistant-ui.workers.dev:apps:calendar#appos",
+    "did:web:appos.assistant-ui.workers.dev:apps:calendar#mint"
   ],
   "service": [
     {

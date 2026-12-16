@@ -26,7 +26,7 @@ export default defineConfig({
     reactTemplate(),
     // This shell's client metadata (client-metadata.ts), as the worker serves it, for a local host.
     {
-      name: "appos-client-metadata",
+      name: "oauth-client-metadata",
       configureServer(server) {
         server.middlewares.use((req, res, next) => {
           if (req.url !== "/oauth-client.json") return next();
@@ -37,7 +37,7 @@ export default defineConfig({
         });
       },
     },
-    // The next landing page at /explore, as the worker serves it (worker.ts shellFile): explore/index.html, not the shell.
+    // The landing page at /explore, as the worker serves it (worker.ts shellFile): explore/index.html, not the shell.
     // Its list of the store's apps is a module made from the catalog (explore/store-apps.ts).
     storeApps(),
     docs(),

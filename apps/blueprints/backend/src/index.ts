@@ -52,7 +52,7 @@
 //   Through appOS, for agents: the file's address + /mcp (mcp.ts, the platform hands it to onMcp), which the manifest
 //   declares (appos.mcp).
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
-import { canWrite, fileEvents, type FileEvents } from "appos-statewire/server";
+import { canWrite, fileEvents, type FileEvents } from "@assistant-ui/appos/statewire";
 import { blueprintsHost, callerNow, eventOf } from "./mcp";
 import { ID, Refusal, STATUSES, Store, byOf, ruleText, seenOf, titleOf, type Change, type Proposal, type Sql, type Status } from "./store";
 import { unified } from "./diff";

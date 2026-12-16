@@ -2,12 +2,12 @@
 import type { InstalledApp } from "./apps";
 
 /**
- * The apps whose device files move to a host, each with its first released build that moves in what its frame kept
- * for the file. An older build still installed on a device would open the moved file empty, so its files stay until
- * it updates. Any other app with LiveWorkers may keep what a device file is somewhere the move doesn't reach (a home
- * app's home file), so its files stay until it is checked and added here.
+ * Our apps' builds released before appos.movesIn, each with its first build that moves in what its frame kept for a
+ * file: they move in but don't say so. An older build still installed would open the moved file empty, so its files
+ * stay until it updates. This list can go once each app here has released a build with appos.movesIn: a device still
+ * on an older one then just keeps its files, as any app without the flag does.
  */
-export const MOVES_IN: ReadonlyMap<string, number> = new Map([
+const MOVED_IN_BEFORE_FLAG: ReadonlyMap<string, number> = new Map([
   ["did:web:appos.assistant-ui.workers.dev:apps:markdown", 60],
   ["did:web:appos.assistant-ui.workers.dev:apps:frame", 20],
   ["did:web:appos.assistant-ui.workers.dev:apps:braindump", 2],
@@ -17,8 +17,13 @@ export const MOVES_IN: ReadonlyMap<string, number> = new Map([
   ["did:web:simonfarshid.com:apps:draw", 56],
 ]);
 
-/** True when the shell moves `app`'s device files: it is on MOVES_IN, and the build installed here is new enough. */
-export function movesIn(app: Pick<InstalledApp, "bundleId" | "build">): boolean {
-  const min = MOVES_IN.get(app.bundleId);
+/**
+ * True when the shell moves `app`'s device files: the build installed here says it moves in what its frame kept for
+ * them (appos.movesIn). Any other app may keep what a device file is somewhere the move doesn't reach (a home app's
+ * home file), so its files stay on the device.
+ */
+export function movesIn(app: Pick<InstalledApp, "bundleId" | "build" | "movesIn">): boolean {
+  if (app.movesIn) return true;
+  const min = MOVED_IN_BEFORE_FLAG.get(app.bundleId);
   return min !== undefined && app.build !== undefined && app.build >= min;
 }

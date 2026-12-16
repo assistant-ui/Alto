@@ -38,8 +38,11 @@ export class CborError extends Error {
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const encoder = new TextEncoder();
 
-/** An item's head. `arg` is a number, exact up to Number.MAX_SAFE_INTEGER; readItem reads bigger integers again as BigInt (big). */
-function head(bytes: Uint8Array, at: number): { major: number; arg: number; next: number } {
+/**
+ * An item's first bytes at `at`: its major type, its argument, and where what follows starts. `arg` is a number, exact up
+ * to Number.MAX_SAFE_INTEGER; readItem reads bigger integers again as BigInt (big).
+ */
+export function cborHead(bytes: Uint8Array, at: number): { major: number; arg: number; next: number } {
   if (at >= bytes.length) throw new CborError("CBOR: unexpected end of data", true);
   const first = bytes[at];
   const major = first >> 5;
@@ -70,7 +73,7 @@ function length(arg: number, bytes: Uint8Array, at: number): number {
 
 function readItem(bytes: Uint8Array, at: number, depth: number): CborItem {
   if (depth > MAX_DEPTH) throw new CborError("CBOR: nested too deeply");
-  const { major, arg, next } = head(bytes, at);
+  const { major, arg, next } = cborHead(bytes, at);
   switch (major) {
     case 0:
       return { value: arg <= Number.MAX_SAFE_INTEGER ? arg : big(bytes, at), start: at, end: next, items: undefined };
@@ -205,6 +208,13 @@ function compareBytes(a: number[], b: number[]): number {
     if (a[i] !== b[i]) return a[i] - b[i];
   }
   return a.length - b.length;
+}
+
+/** The head of an item of `major` type with argument `n` (an array's count, a byte string's length): what precedes its contents. */
+export function encodeHead(major: number, n: number): Uint8Array {
+  const out: number[] = [];
+  writeHead(out, major, n);
+  return Uint8Array.from(out);
 }
 
 /** Encodes a value as deterministic CBOR. */

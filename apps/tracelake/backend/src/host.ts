@@ -1,5 +1,5 @@
 // Tracelake's Statewire host: the file's sessions for the page, live as imports land, and its MCP server for agents,
-// one instance, served by appos-statewire's statewireFile (tracelakeHost). The sessions live in the file's SQLite
+// one instance, served by @assistant-ui/appos/statewire's statewireFile (tracelakeHost). The sessions live in the file's SQLite
 // (store.ts); the state is read from there when the host is built and kept in step as appends change a session.
 //
 //   State   { sessions: Session[], stored, blobs }   newest activity first; what the blobs take, and how many
@@ -8,7 +8,7 @@
 // The bytes don't go through Statewire: the CLI appends them, and the page reads them, through the LiveWorker's own
 // routes (index.ts).
 import { resource } from "@assistant-ui/tap";
-import { statewireFile, type Sql as FileSql } from "appos-statewire/server";
+import { statewireFile, type Sql as FileSql } from "@assistant-ui/appos/statewire";
 import { useStatewireCommands, useStatewireState } from "statewire/host";
 import { useEffect } from "react";
 import { tool, useMcpServer } from "statewire/mcp";
@@ -60,7 +60,7 @@ const TracelakeHost = resource((file: TracelakeFile) => {
 });
 
 /**
- * The file's Statewire host as one fetch handler (appos-statewire's statewireFile): its state for the page at /sw, and
+ * The file's Statewire host as one fetch handler (@assistant-ui/appos/statewire's statewireFile): its state for the page at /sw, and
  * its MCP server for onMcp's request. Built once per LiveWorker, on its first request; `env` is the LiveWorker's.
  */
 export const tracelakeHost = (file: TracelakeFile, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => TracelakeHost(file), env, sql);

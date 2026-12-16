@@ -8,13 +8,24 @@ declare global {
 /** Only time the wait for session headers. An unanswered renewal is retried immediately (cloud.ts signedInFetch). */
 export const SESSION_ANSWER_MS = 3_000;
 
-// The build inlines this before the modules. csp.ts permits its exact hash.
+/** Where the shell keeps its Light / Dark choice (src/lib/theme.ts); none is System. */
+export const THEME_KEY = "appos:theme";
+
+// The build inlines this before the modules.
+// First the theme, so the first paint has it: <html data-theme> is the kept choice, else the system's. csp.ts permits its exact hash.
 // On Home start the session, then the Store access check once its cookies are renewed. Until cloud.ts takes
 // the account channel, a change of sign-in in another tab discards both answers.
 // Check React only on reload or if the entry never ran. This also reaches installations still controlled by an
 // older service worker. The browser can also reload from memory without asking the worker for React.
 // Evict only damaged copies. The worker caches the integrity-checked replacement, even from the HTTP cache offline.
-export const STARTUP = `if (location.pathname === "/" && !("apposDesktop" in window)) {
+export const STARTUP = `{
+  let theme = null;
+  try {
+    theme = localStorage.getItem(${JSON.stringify(THEME_KEY)});
+  } catch {}
+  document.documentElement.dataset.theme = theme === "light" || theme === "dark" ? theme : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+if (location.pathname === "/" && !("apposDesktop" in window)) {
   const changes = typeof BroadcastChannel === "function" ? new BroadcastChannel("appos-account") : undefined;
   if (changes) changes.onmessage = () => {
     changes.close();
