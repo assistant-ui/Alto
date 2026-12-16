@@ -1,0 +1,489 @@
+// The host's own sign-in (appOS spec 08-live-workers.md, "Other hosts"): apposd is its own OAuth authorization server.
+// A shell is a public client whose client_id is the URL of its metadata document; the owner approves it here with
+// their password, and the shell trades the code (PKCE S256) for an opaque host token bound to its DPoP key.
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { checkedGet, systemLookup, type Lookup } from "./egress.ts";
+import { b64url, dpopKey, sha256, type ReplayStore } from "./dpop.ts";
+import { checkPassword, lockout } from "./password.ts";
+import type { Sessions } from "./session.ts";
+import type { Store, TokenRow } from "./store.ts";
+
+export const HOST_API = "/appos-host/v1";
+export const DISCOVERY_PATH = "/.well-known/oauth-authorization-server";
+const AUTHORIZE_PATH = "/authorize";
+
+const CODE_MS = 60_000;
+const PENDING_MS = 10 * 60_000;
+const CLIENT_CACHE_MS = 5 * 60_000;
+export const CLIENT_DOC_BYTES = 16 * 1024;
+const CLIENT_FETCH_MS = 5_000;
+/** Client documents kept at once, and fetched at once: what anyone who can reach the page can make the host hold or ask. */
+const MAX_CLIENTS = 100;
+export const MAX_CLIENT_FETCHES = 4;
+
+export interface SignInOptions {
+  store: Store;
+  /** The host's origin as shells reach it: the issuer, and every DPoP proof's htu. */
+  origin: string;
+  replay: ReplayStore;
+  alwaysOn: boolean;
+  localNetwork: boolean;
+  now?: () => number;
+  lookup?: Lookup;
+  /** The owner's sign-ins on the host's own pages: approving a shell, or /login, makes one. */
+  sessions: Sessions;
+  /** Cookies to set next to a sign-in just made (the app tokens' broker cookie). */
+  signedIn?: (request: Request, sid: string) => Promise<string[]>;
+  /** Cookies to set at sign-out. */
+  signedOut?: (request: Request) => Promise<string[]>;
+}
+
+interface Client {
+  id: string;
+  name: string;
+  origin: string;
+  redirectUris: string[];
+}
+
+/** A request the approve page answers: in its form, signed by this process, so the host holds none of them. */
+interface Pending {
+  client: { id: string; name: string; origin: string };
+  redirectUri: string;
+  challenge: string;
+  state: string;
+  expires: number;
+}
+
+interface Code {
+  clientId: string;
+  redirectUri: string;
+  challenge: string;
+  expires: number;
+}
+
+export type Authorized = { hash: string; row: TokenRow };
+
+const isLoopback = (host: string) => host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+
+export function createSignIn(options: SignInOptions) {
+  const { store, origin, replay } = options;
+  const now = options.now ?? Date.now;
+  const lookup = options.lookup ?? systemLookup;
+  // A shell served from this machine (appOS's dashboard in dev) is a client only while the host is too.
+  const devHost = isLoopback(new URL(origin).hostname);
+  const clients = new Map<string, { client: Client; at: number }>();
+  let fetching = 0;
+  const codes = new Map<string, Code>();
+  const guard = lockout(now);
+  const lastUsed = new Map<string, number>();
+  const requestKey = randomBytes(32);
+
+  const prune = () => {
+    const t = now();
+    for (const [k, c] of codes) if (c.expires <= t) codes.delete(k);
+  };
+
+  const mac = (body: string) => createHmac("sha256", requestKey).update(body).digest();
+  const seal = (p: Pending) => {
+    const body = Buffer.from(JSON.stringify(p)).toString("base64url");
+    return `${body}.${mac(body).toString("base64url")}`;
+  };
+  /** The request a form names, if this process signed it and it hasn't expired. */
+  const unseal = (sealed: string): Pending | undefined => {
+    const [body, sig] = sealed.split(".");
+    if (!body || !sig || sealed.length > 8 * 1024) return undefined;
+    const got = Buffer.from(sig, "base64url");
+    const want = mac(body);
+    if (got.length !== want.length || !timingSafeEqual(got, want)) return undefined;
+    const p = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as Pending;
+    return p.expires > now() ? p : undefined;
+  };
+
+  async function clientOf(clientId: string): Promise<Client> {
+    const cached = clients.get(clientId);
+    if (cached && now() - cached.at < CLIENT_CACHE_MS) return cached.client;
+    let url: URL;
+    try {
+      url = new URL(clientId);
+    } catch {
+      throw new Error("client_id isn't a URL.");
+    }
+    if (url.hash || url.username || url.password) throw new Error("client_id has a fragment or credentials.");
+    const local = url.protocol === "http:" && isLoopback(url.hostname);
+    if (url.protocol !== "https:" && !(local && devHost))
+      throw new Error("client_id is an https URL (http only for a shell on this machine, while this host is on it too).");
+    if (fetching >= MAX_CLIENT_FETCHES) throw new Error("too many sign-ins are starting at once. Try again in a moment.");
+    fetching += 1;
+    let text: string | undefined;
+    try {
+      const signal = AbortSignal.timeout(CLIENT_FETCH_MS);
+      let res: Response;
+      try {
+        res = local
+          ? await fetch(url, { redirect: "error", signal, headers: { accept: "application/json" } })
+          : await checkedGet(url, lookup, { signal, headers: { accept: "application/json" } });
+      } catch (e) {
+        throw new Error(`couldn't read the shell's client document at ${url.href}: ${(e as Error).message}`);
+      }
+      if (res.status !== 200) {
+        await res.body?.cancel();
+        throw new Error(`the shell's client document at ${url.href} answered ${res.status}.`);
+      }
+      text = await readCapped(res, CLIENT_DOC_BYTES);
+    } finally {
+      fetching -= 1;
+    }
+    if (text === undefined) throw new Error("the shell's client document is too big.");
+    let doc: Record<string, unknown>;
+    try {
+      doc = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      throw new Error("the shell's client document isn't JSON.");
+    }
+    if (!doc || typeof doc !== "object" || doc.client_id !== clientId) throw new Error("the shell's client document names another client_id.");
+    if ("token_endpoint_auth_method" in doc && doc.token_endpoint_auth_method !== "none")
+      throw new Error("the shell isn't a public client (token_endpoint_auth_method none).");
+    const uris = doc.redirect_uris;
+    if (!Array.isArray(uris) || uris.length === 0 || uris.length > 20) throw new Error("the shell's client document lists no redirect_uris.");
+    const redirectUris: string[] = [];
+    for (const u of uris) {
+      if (typeof u !== "string") throw new Error("a redirect_uri isn't a string.");
+      let r: URL;
+      try {
+        r = new URL(u);
+      } catch {
+        throw new Error("a redirect_uri isn't a URL.");
+      }
+      if (r.origin !== url.origin || r.hash) throw new Error("a redirect_uri isn't on the client_id's origin.");
+      redirectUris.push(u);
+    }
+    const name = typeof doc.client_name === "string" && doc.client_name.trim() ? doc.client_name.trim().slice(0, 100) : url.host;
+    const client = { id: clientId, name, origin: url.origin, redirectUris };
+    clients.delete(clientId);
+    if (clients.size >= MAX_CLIENTS) clients.delete(clients.keys().next().value!);
+    clients.set(clientId, { client, at: now() });
+    return client;
+  }
+
+  const discovery = () =>
+    Response.json(
+      {
+        issuer: origin,
+        authorization_endpoint: `${origin}${AUTHORIZE_PATH}`,
+        token_endpoint: `${origin}${HOST_API}/token`,
+        response_types_supported: ["code"],
+        grant_types_supported: ["authorization_code"],
+        code_challenge_methods_supported: ["S256"],
+        dpop_signing_alg_values_supported: ["ES256"],
+        token_endpoint_auth_methods_supported: ["none"],
+        authorization_response_iss_parameter_supported: true,
+        client_id_metadata_document_supported: true,
+        ...(options.alwaysOn ? { appos_always_on: true } : {}),
+        ...(options.localNetwork ? { appos_local_network: true } : {}),
+      },
+      { headers: { ...cors(), "cache-control": "no-store" } },
+    );
+
+  /** GET /authorize: the owner's approve page, once the request is one this host may answer. */
+  async function authorize(request: Request): Promise<Response> {
+    prune();
+    const q = new URL(request.url).searchParams;
+    const clientId = q.get("client_id") ?? "";
+    const redirectUri = q.get("redirect_uri") ?? "";
+    let client: Client;
+    try {
+      client = await clientOf(clientId);
+    } catch (e) {
+      return page(400, errorPage(`This sign-in can't go on: ${(e as Error).message}`));
+    }
+    // Until the redirect_uri is the client's own, nothing goes back to it.
+    if (!client.redirectUris.includes(redirectUri)) return page(400, errorPage("This sign-in can't go on: its redirect_uri isn't one the shell lists."));
+    const challenge = q.get("code_challenge") ?? "";
+    const state = q.get("state") ?? "";
+    if (q.get("response_type") !== "code") return back(redirectUri, { error: "unsupported_response_type", state });
+    if (q.get("code_challenge_method") !== "S256" || !/^[A-Za-z0-9_-]{43}$/.test(challenge))
+      return back(redirectUri, { error: "invalid_request", error_description: "PKCE S256 is required.", state });
+    if (!state || state.length > 512) return back(redirectUri, { error: "invalid_request", error_description: "state is required.", state });
+    const sealed = seal({ client: { id: client.id, name: client.name, origin: client.origin }, redirectUri, challenge, state, expires: now() + PENDING_MS });
+    return page(200, approvePage(sealed, client, store.owner()?.name ?? "the owner"), new URL(redirectUri).origin);
+  }
+
+  /** POST /authorize: the owner's answer. */
+  async function approve(request: Request): Promise<Response> {
+    prune();
+    // Only this host's own page posts here: a form on another site can't approve anything.
+    if (request.headers.get("origin") !== origin) return page(403, errorPage("This answer didn't come from this host's own sign-in page."));
+    const form = new URLSearchParams(await readCapped(request, 16 * 1024));
+    const id = form.get("request") ?? "";
+    const p = unseal(id);
+    if (!p) return page(400, errorPage("This sign-in expired. Start again from appOS."));
+    if (form.get("decision") === "deny") return back(p.redirectUri, { error: "access_denied", state: p.state });
+    const owner = store.owner();
+    if (!owner) return page(503, errorPage("This host has no owner yet. Run apposd init on it."));
+    const wait = guard.take();
+    if (wait > 0)
+      return page(
+        429,
+        approvePage(id, p.client, owner.name, `Too many wrong passwords. Try again in ${Math.ceil(wait / 1000)} s.`),
+        new URL(p.redirectUri).origin,
+      );
+    let right = false;
+    try {
+      right = await checkPassword(form.get("password") ?? "", owner.password);
+    } finally {
+      if (right) guard.right();
+      else guard.wrong();
+    }
+    if (!right) return page(401, approvePage(id, p.client, owner.name, "That isn't the password."), new URL(p.redirectUri).origin);
+    const code = b64url(randomBytes(32));
+    codes.set(code, { clientId: p.client.id, redirectUri: p.redirectUri, challenge: p.challenge, expires: now() + CODE_MS });
+    // The owner typed the password on this host's own page: signed in here too, so the shell's apps get their tokens.
+    return back(p.redirectUri, { code, state: p.state }, await signInHere(request));
+  }
+
+  async function signInHere(request: Request): Promise<string[]> {
+    // A browser holds one sign-in here: the one it had ends, so signing out ends everything it can do.
+    const had = await options.sessions.current(request);
+    if (had) options.sessions.end(had.sid);
+    const { sid, cookie } = await options.sessions.open();
+    return [cookie, ...((await options.signedIn?.(request, sid)) ?? [])];
+  }
+
+  function back(redirectUri: string, params: Record<string, string>, cookies: string[] = []): Response {
+    const u = new URL(redirectUri);
+    for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+    u.searchParams.set("iss", origin);
+    return seeOther(u.href, cookies);
+  }
+
+  /** GET /login: the owner signs in on the host's own pages (where dbat_signin_endpoint sends someone who isn't). */
+  function login(request: Request): Response {
+    return page(200, loginPage(returnPath(new URL(request.url).searchParams.get("return")), store.owner()?.name ?? "the owner"));
+  }
+
+  /** POST /login. */
+  async function loginAnswer(request: Request): Promise<Response> {
+    if (request.headers.get("origin") !== origin) return page(403, errorPage("This answer didn't come from this host's own sign-in page."));
+    const form = new URLSearchParams(await readCapped(request, 8 * 1024));
+    const to = returnPath(form.get("return"));
+    const owner = store.owner();
+    if (!owner) return page(503, errorPage("This host has no owner yet. Run apposd init on it."));
+    const wait = guard.take();
+    if (wait > 0) return page(429, loginPage(to, owner.name, `Too many wrong passwords. Try again in ${Math.ceil(wait / 1000)} s.`));
+    let right = false;
+    try {
+      right = await checkPassword(form.get("password") ?? "", owner.password);
+    } finally {
+      if (right) guard.right();
+      else guard.wrong();
+    }
+    if (!right) return page(401, loginPage(to, owner.name, "That isn't the password."));
+    return seeOther(`${origin}${to}`, await signInHere(request));
+  }
+
+  /** POST /logout: the owner's sign-in here ends, and every app token's cookie made from it. */
+  async function logout(request: Request): Promise<Response> {
+    if (request.headers.get("origin") !== origin) return page(403, errorPage("Sign out from this host's own page."));
+    const s = await options.sessions.current(request);
+    const cookies = s ? [options.sessions.end(s.sid)] : [];
+    cookies.push(...((await options.signedOut?.(request)) ?? []));
+    return seeOther(`${origin}/`, cookies);
+  }
+
+  /** POST /appos-host/v1/token: a code for a token bound to the proof's key. */
+  async function token(request: Request): Promise<Response> {
+    prune();
+    const fail = (error: string, description: string, status = 400) =>
+      Response.json({ error, error_description: description }, { status, headers: { ...cors(), "cache-control": "no-store" } });
+    const form = new URLSearchParams(await readCapped(request, 8 * 1024));
+    if (form.get("grant_type") !== "authorization_code") return fail("unsupported_grant_type", "Only authorization_code.");
+    // The code before the proof: only someone the owner approved gets as far as the proofs this host remembers.
+    const code = form.get("code") ?? "";
+    const entry = codes.get(code);
+    // A code is good once, whatever happens next.
+    codes.delete(code);
+    if (!entry || entry.expires <= now()) return fail("invalid_grant", "The code is unknown, used or expired.");
+    const jkt = await dpopKey({ proof: request.headers.get("dpop"), method: "POST", url: `${origin}${HOST_API}/token`, now: now() }, replay);
+    if (!jkt) return fail("invalid_dpop_proof", "Send a DPoP proof (ES256) for this request.");
+    if (form.get("client_id") !== entry.clientId || form.get("redirect_uri") !== entry.redirectUri)
+      return fail("invalid_grant", "The code was issued to another client or redirect_uri.");
+    const clientOrigin = new URL(entry.clientId).origin;
+    if (request.headers.get("origin") !== clientOrigin) return fail("invalid_request", `Token requests come from ${clientOrigin}.`, 403);
+    const verifier = form.get("code_verifier") ?? "";
+    if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) || (await sha256(verifier)) !== entry.challenge)
+      return fail("invalid_grant", "The code_verifier doesn't match.");
+    const accessToken = b64url(randomBytes(32));
+    store.addToken(await sha256(accessToken), { jkt, clientId: entry.clientId, clientOrigin, created: now() });
+    const name = store.owner()?.name;
+    return Response.json(
+      { access_token: accessToken, token_type: "DPoP", ...(name ? { account: { name } } : {}) },
+      { headers: { ...cors(), "cache-control": "no-store", pragma: "no-cache" } },
+    );
+  }
+
+  /** Who a request to the host's API is: its token, held to its key and its client's origin; or the refusal. */
+  async function verify(request: Request): Promise<Authorized | Response> {
+    const refuse = (status: number, error: string, message: string) =>
+      Response.json({ error, message }, { status, headers: { ...cors(), ...(status === 401 ? { "www-authenticate": `DPoP error="${error}"` } : {}) } });
+    const m = /^DPoP ([A-Za-z0-9_-]{32,256})$/.exec(request.headers.get("authorization") ?? "");
+    if (!m) return refuse(401, "invalid_token", "Sign in to this host from appOS (Manage accounts).");
+    const accessToken = m[1]!;
+    const hash = await sha256(accessToken);
+    const row = store.token(hash);
+    if (!row) return refuse(401, "invalid_token", "This host no longer takes this sign-in. Sign in to it again from appOS.");
+    const path = new URL(request.url).pathname;
+    const jkt = await dpopKey(
+      { proof: request.headers.get("dpop"), method: request.method, url: `${origin}${path}`, accessToken, jkt: row.jkt, now: now() },
+      replay,
+    );
+    if (!jkt) return refuse(401, "invalid_dpop_proof", "Send a fresh DPoP proof for this request from the key this sign-in is bound to.");
+    if (request.headers.get("origin") !== row.clientOrigin) return refuse(403, "wrong-origin", `This sign-in serves ${row.clientOrigin} only.`);
+    const t = now();
+    if (t - (lastUsed.get(hash) ?? 0) > 60_000) {
+      lastUsed.set(hash, t);
+      store.usedToken(hash, t);
+    }
+    return { hash, row };
+  }
+
+  return {
+    discovery,
+    authorize,
+    approve,
+    login,
+    loginAnswer,
+    logout,
+    token,
+    verify,
+    revoke: (auth: Authorized) => {
+      store.revokeToken(auth.hash);
+      lastUsed.delete(auth.hash);
+      return new Response(null, { status: 204, headers: cors() });
+    },
+  };
+}
+
+/** Any origin, no credentials: a shell anywhere may call; only its token and key make a call stand. */
+export function cors(): Record<string, string> {
+  return { "access-control-allow-origin": "*", "access-control-expose-headers": "*" };
+}
+
+/** A body up to `max` bytes as text, or undefined past it. */
+export async function readCapped(source: Request | Response, max: number): Promise<string | undefined> {
+  const bytes = await readBytes(source, max);
+  return bytes && new TextDecoder().decode(bytes);
+}
+
+export async function readBytes(source: Request | Response, max: number): Promise<Uint8Array<ArrayBuffer> | undefined> {
+  const declared = Number(source.headers.get("content-length") ?? "0");
+  if (declared > max) {
+    await source.body?.cancel();
+    return undefined;
+  }
+  if (!source.body) return new Uint8Array();
+  const chunks: Uint8Array[] = [];
+  let n = 0;
+  for await (const chunk of source.body as unknown as AsyncIterable<Uint8Array>) {
+    n += chunk.byteLength;
+    if (n > max) return undefined;
+    chunks.push(chunk);
+  }
+  const out = new Uint8Array(n);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.byteLength;
+  }
+  return out;
+}
+
+const escape = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** Where /login goes back to: a path on this host, never another site (`//x`, `/\\x`). */
+function returnPath(raw: string | null): string {
+  if (!raw || raw.length > 4096 || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) return "/";
+  return new URL(raw, "http://h").host === "h" ? raw : "/";
+}
+
+function seeOther(location: string, cookies: string[]): Response {
+  const headers = new Headers({ location, "cache-control": "no-store", "referrer-policy": "no-referrer" });
+  for (const c of cookies) headers.append("set-cookie", c);
+  return new Response(null, { status: 303, headers });
+}
+
+function page(status: number, body: string, formTarget?: string): Response {
+  return new Response(body, {
+    status,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'${formTarget ? ` ${formTarget}` : ""}; frame-ancestors 'none'; base-uri 'none'`,
+      "x-frame-options": "DENY",
+      // Not no-referrer: under it a browser sends `Origin: null` with the page's own form, and approve refuses that.
+      "referrer-policy": "same-origin",
+    },
+  });
+}
+
+const STYLE = `
+  :root { color-scheme: dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #000; color: #ededed; font: 300 15px/1.6 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+  main { box-sizing: border-box; width: min(400px, calc(100vw - 32px)); border: 1px solid rgb(255 255 255 / 0.12); border-radius: 4px; padding: 28px; }
+  .label { font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: uppercase; letter-spacing: 0.06em; color: #929292; margin: 0 0 16px; }
+  h1 { font-size: 20px; font-weight: 300; letter-spacing: -0.01em; margin: 0 0 8px; }
+  p { color: #b7b7b7; margin: 0 0 20px; }
+  b { color: #ededed; font-weight: 400; }
+  label { display: block; font-size: 13px; color: #929292; margin-bottom: 6px; }
+  input { box-sizing: border-box; width: 100%; height: 44px; background: #0a0a0a; color: #ededed; border: 1px solid rgb(255 255 255 / 0.18); border-radius: 4px; padding: 0 12px; font: inherit; }
+  input:focus-visible, button:focus-visible { outline: 2px solid #ededed; outline-offset: 2px; }
+  .row { display: flex; gap: 8px; margin-top: 16px; }
+  button { flex: 1; height: 44px; border-radius: 4px; font: inherit; cursor: pointer; transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1); }
+  .yes { background: #ededed; color: #000; border: 0; }
+  .yes:hover { background: #fff; }
+  .no { background: transparent; color: #ededed; border: 1px solid rgb(255 255 255 / 0.18); }
+  .no:hover { background: rgb(255 255 255 / 0.06); }
+  .error { color: #ff8a8a; margin: 12px 0 0; font-size: 13px; }
+`;
+
+function shell(title: string, inner: string): string {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)}</title><style>${STYLE}</style></head><body><main>${inner}</main></body></html>`;
+}
+
+function approvePage(id: string, client: { name: string; origin: string }, owner: string, error?: string): string {
+  return shell(
+    "Approve appOS · apposd",
+    `<p class="label">apposd / Sign in</p>
+    <h1>Run apps on this machine?</h1>
+    <p><b>${escape(client.name)}</b> (${escape(client.origin)}) wants to run apps on this machine as <b>${escape(owner)}</b>. Each app's files run walled off from this machine and from each other.</p>
+    <form method="post" action="${AUTHORIZE_PATH}">
+      <input type="hidden" name="request" value="${escape(id)}">
+      <label for="password">The host's password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" autofocus>
+      ${error ? `<p class="error" role="alert">${escape(error)}</p>` : ""}
+      <div class="row">
+        <button class="no" type="submit" name="decision" value="deny" formnovalidate>Deny</button>
+        <button class="yes" type="submit" name="decision" value="approve">Approve</button>
+      </div>
+    </form>`,
+  );
+}
+
+function loginPage(to: string, owner: string, error?: string): string {
+  return shell(
+    "Sign in · apposd",
+    `<p class="label">apposd / Sign in</p>
+    <h1>Sign in to this host.</h1>
+    <p>As <b>${escape(owner)}</b>, so the apps you open in appOS get their own short tokens from here.</p>
+    <form method="post" action="/login">
+      <input type="hidden" name="return" value="${escape(to)}">
+      <label for="password">The host's password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" autofocus>
+      ${error ? `<p class="error" role="alert">${escape(error)}</p>` : ""}
+      <div class="row"><button class="yes" type="submit">Sign in</button></div>
+    </form>`,
+  );
+}
+
+function errorPage(message: string): string {
+  return shell("Sign-in stopped · apposd", `<p class="label">apposd / Sign in</p><h1>Sign-in stopped.</h1><p>${escape(message)}</p>`);
+}

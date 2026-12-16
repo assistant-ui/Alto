@@ -1,0 +1,9 @@
+{
+  "pinboard": {
+    "from": "assistant-ui/harness-sdk#1086, branch feat/pinboard-sandbox",
+    "commit": "9ecd6bddee04346b2b0369fbf406c0e62d4ab0ea",
+    "sha256": {
+      "assistant-ui-pinboard-0.20.4.tgz": "4057d9f91158791e02ba1e5fdfa84afc2e273e6201a01b243f8c6d69f7c36d46"
+    }
+  }
+}

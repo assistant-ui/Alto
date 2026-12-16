@@ -1,0 +1,562 @@
+// apposd: an appOS host (appOS spec 08-live-workers.md, "Other hosts") for one owner's own machine. It answers the
+// shell's appos-host/v1 wire: its own sign-in (signin.ts), the builds it keeps (bundles.ts), and each LiveWorker file,
+// which runs in a Pinboard instance with a walled box of its own (files.ts).
+import { randomBytes } from "node:crypto";
+import { rm } from "node:fs/promises";
+import { createReadStream, mkdirSync } from "node:fs";
+import { Readable } from "node:stream";
+import { join } from "node:path";
+import { createWorker } from "@assistant-ui/pinboard";
+import { Hono } from "hono";
+import { bundlePath, keepBundle } from "./bundles.ts";
+import { createAppTokens } from "./dbat.ts";
+import { b64url, replayStore } from "./dpop.ts";
+import { systemLookup, type Lookup } from "./egress.ts";
+import { boxDir, fileObject, hostDir, type BoxLimits } from "./files.ts";
+import {
+  DeployError,
+  MAX_BUNDLE_BYTES,
+  TokenError,
+  appPreflight,
+  directAppOrigin,
+  hostOrigin,
+  parseDid,
+  parseHostLiveWorkerId,
+  parseLiveWorkerId,
+  releaseLess,
+  releaseOf,
+  shellOnlyCall,
+  withAppCors,
+  type DbatClaims,
+} from "./kit.ts";
+import { createSessions } from "./session.ts";
+import { DISCOVERY_PATH, HOST_API, cors, createSignIn, readBytes, type Authorized } from "./signin.ts";
+import { openStore, type FileRow, type Store } from "./store.ts";
+
+export interface ApposdOptions {
+  /** Where apposd keeps everything: its records, the builds, each file's box folder and the host's folder for it. */
+  dataDir: string;
+  /** The origin shells reach this host at: https://<host> (http only for localhost or 127.0.0.1). */
+  origin: string;
+  /** Says it's a server that stays up (appos_always_on): appOS's New counts it as one. */
+  alwaysOn?: boolean;
+  /** Says it's on the owner's own network (appos_local_network): its apps' frames get the local network. */
+  localNetwork?: boolean;
+  limits?: Partial<BoxLimits>;
+  /** How long a file's box stays up with no requests. */
+  idleTimeoutMs?: number;
+  sweepIntervalMs?: number;
+  lookup?: Lookup;
+  now?: () => number;
+  /** The most files whose boxes run at once; past it a call to another file waits for one to go idle (503 host-busy). */
+  maxBoxes?: number;
+  onLog?: (file: string, line: string) => void;
+  log?: (line: string) => void;
+}
+
+export const DEFAULT_LIMITS: BoxLimits = { callMs: 10_000, memoryMb: 256 };
+/** The cloud's cap on an RPC's body. */
+const RPC_BYTES = 1024 * 1024;
+/** The most of a request the host reads for a file's own fetch(). */
+const FETCH_BYTES = 16 * 1024 * 1024;
+const REPORTS_BYTES = 256 * 1024;
+const CLASS_RE = /^[A-Z][A-Za-z0-9_]{0,63}$/;
+const HASH_RE = /^[0-9a-f]{128}$/;
+const INTERNAL = "http://apposd.internal/file";
+/** The door for an app's own calls, with its app token (the spec: `/api/cloud/app/v1/…` on every host). */
+const APP_API = "/api/cloud/app/v1";
+
+export type Apposd = Awaited<ReturnType<typeof createApposd>>;
+
+/** Why this Node can't run boxes, or undefined: the kit's storage in a box uses node:sqlite as Node 24 has it. */
+export function nodeTooOld(version = process.versions.node): string | undefined {
+  if (Number(version.split(".")[0]) >= 24) return undefined;
+  return `Boxes need Node 24 or later; this is Node ${version}. Upgrade it: nodejs.org's build, \`nvm install 24\`, or \`brew upgrade node\` on a Mac.`;
+}
+
+export async function createApposd(options: ApposdOptions) {
+  const old = nodeTooOld();
+  if (old) throw new Error(old);
+  const origin = hostOrigin(options.origin);
+  if (!origin || origin !== options.origin)
+    throw new Error(`The host's origin is https://<host> with nothing after it (http only for localhost or 127.0.0.1), not ${options.origin}.`);
+  // appOS's shell frames a host's broker page from https only on the default port (its CSP: https://*/dbat/frame), so
+  // on any other port an app's page gets no token and says the host can't be reached.
+  if (origin.startsWith("https:") && new URL(origin).port !== "")
+    throw new Error(
+      `appOS's shell opens a host's /dbat/frame only on https's port 443, so apps would get no token from ${origin}. Serve apposd on 443 (\`tailscale serve --bg 8787\`, or your proxy on 443) and pass --origin without a port.`,
+    );
+  const now = options.now ?? Date.now;
+  const log = options.log ?? ((line: string) => console.error(`[apposd] ${line}`));
+  const maxBoxes = options.maxBoxes ?? 32;
+  const { dataDir } = options;
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const store = openStore(join(dataDir, "apposd.sqlite"));
+  const owner = store.owner();
+  if (!owner) {
+    store.close();
+    throw new Error(`apposd has no owner in ${dataDir}. Run: apposd init --data ${dataDir}`);
+  }
+  const sessions = createSessions({ store, now });
+  const appTokens = await createAppTokens({ store, origin, sessions, lookup: options.lookup ?? systemLookup, now });
+  // Each app's page origins, as its tokens named them at the door: kept while this process runs, and learned again
+  // from the first call after a restart, before that call starts the file's box.
+  const appOrigins = new Map<string, Set<string>>();
+  const signIn = createSignIn({
+    store,
+    origin,
+    replay: replayStore(),
+    alwaysOn: options.alwaysOn ?? false,
+    localNetwork: options.localNetwork ?? false,
+    now,
+    ...(options.lookup ? { lookup: options.lookup } : {}),
+    sessions,
+    signedIn: (request, sid) => appTokens.brokerCookies(request, sid),
+    signedOut: (request) => appTokens.endCookies(request),
+  });
+
+  // Pinboard's routes are never served: only this process calls them (worker.fetch below), so the attestation local
+  // mode turns off guards nothing here, and its "not for production" banner and refusal don't apply.
+  process.env.PINBOARD_ALLOW_DEV_IN_PRODUCTION ??= "1";
+  const worker = createWorker({
+    hosts: {
+      "/file": {
+        object: fileObject({
+          store,
+          dataDir,
+          origin,
+          limits: { ...DEFAULT_LIMITS, ...options.limits },
+          ...(options.lookup ? { lookup: options.lookup } : {}),
+          onLog: options.onLog ?? ((file, line) => log(`${file}: ${printable(line)}`)),
+          appOrigins: (did) => [...(appOrigins.get(did) ?? [])].sort(),
+        }),
+        idleTimeoutMs: options.idleTimeoutMs ?? 5 * 60_000,
+        maxInstances: maxBoxes,
+        sweepIntervalMs: options.sweepIntervalMs ?? 5_000,
+      },
+    },
+    log: {
+      ...console,
+      warn: (msg: unknown, ...rest: unknown[]) => {
+        if (typeof msg === "string" && msg.startsWith("DEV MODE: pinboard worker local mode")) return;
+        console.warn(msg, ...rest);
+      },
+    },
+  });
+  worker.start();
+
+  const toFile = (id: string, rest: string, init: RequestInit = {}) => worker.fetch(new Request(`${INTERNAL}/${id}/${rest}`, init));
+  const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => Response.json(body, { status, headers: { ...cors(), ...headers } });
+  const fail = (status: number, error: string, message: string, extra: Record<string, unknown> = {}) => json({ error, message, ...extra }, status);
+
+  const entry = (f: FileRow) => ({
+    id: f.id,
+    name: f.className,
+    role: "owner" as const,
+    ...(f.home ? { home: true as const } : {}),
+    updated: Math.floor(f.updated / 60_000) * 60_000,
+  });
+  const bundleUrl = (hash: string) => `${origin}/apps/${hash}.swbn`;
+  const hostName = new URL(origin).host;
+
+  /** The build the shell runs (x-appos-client-hash) against the file's: a newer one the host keeps moves the file to it. */
+  function gate(file: FileRow, hash: string | null): Response | undefined {
+    if (!hash) return fail(400, "client-version", "Send x-appos-client-hash: the hash of the build the shell runs.");
+    if (hash === file.build) return undefined;
+    const build = store.build(hash);
+    if (!build || build.did !== file.did) return fail(409, "bundle-unknown", "Send this build of the app first.", { hash });
+    const running = store.build(file.build);
+    // The owner's own newer client is the owner's approval, as in the cloud; an older one is served by the newer build.
+    if (!running || releaseLess(releaseOf(running.record), releaseOf(build.record))) store.setBuild(file.id, hash, now());
+    return undefined;
+  }
+
+  /** The cloud's check (app-runner.ts): a build whose backend dropped the file's class runs nothing for it. */
+  function classGone(id: string): Response | undefined {
+    const row = store.file(id);
+    const record = row && store.build(row.build)?.record;
+    if (row && record?.backend?.classes.includes(row.className)) return undefined;
+    return fail(404, "no-class", `This app's backend has no class ${row?.className ?? ""}.`);
+  }
+
+  async function actor(request: Request, app: string, segments: string[]): Promise<Response> {
+    const id = segments[0] ?? "";
+    const file = parseHostLiveWorkerId(id) ? store.file(id) : undefined;
+    // Another app's file is no file at all to this one.
+    if (!file || file.did !== app) return fail(404, "no-actor", "There's no such live file here.");
+    const rest = segments.slice(1);
+    const first = rest[0] ?? "";
+    const method = request.method;
+    if (first.startsWith("_")) {
+      if (rest.length !== 1) return fail(404, "not-found", "Not a call of this host.");
+      switch (first) {
+        case "_info": {
+          if (method !== "GET") return fail(405, "method", "GET.");
+          const running = store.build(file.build)?.record;
+          const room = (await (await toFile(id, "control/info")).json()) as { storage: unknown };
+          return json({
+            id: file.id,
+            className: file.className,
+            owner: store.owner()!.id,
+            isOwner: true,
+            me: store.owner()!.id,
+            roles: ["owner"],
+            openWeb: null,
+            storage: room.storage,
+            ...(running ? { running: { version: running.version, ...(running.build !== undefined ? { build: running.build } : {}), hash: file.build } } : {}),
+          });
+        }
+        case "_profiles":
+        case "_people": {
+          if (method !== "GET") return fail(405, "method", "GET.");
+          const o = store.owner()!;
+          const people = [{ id: o.id, role: "owner", name: o.name }];
+          return json(first === "_profiles" ? { profiles: people } : { people });
+        }
+        case "_rpc": {
+          if (method !== "POST") return fail(405, "method", "POST.");
+          const refused = gate(file, request.headers.get("x-appos-client-hash")) ?? classGone(id);
+          if (refused) return refused;
+          const bytes = await readBytes(request, RPC_BYTES);
+          if (!bytes) return fail(413, "too-big", "Request bodies are capped at 1 MB.");
+          type Rpc = { method?: unknown; args?: unknown } | null;
+          let body: Rpc;
+          try {
+            body = JSON.parse(new TextDecoder().decode(bytes)) as Rpc;
+          } catch {
+            body = null;
+          }
+          if (!body || typeof body.method !== "string") return fail(400, "bad-rpc", "Send { method, args }.");
+          const res = await toFile(id, "control/rpc", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ method: body.method, args: Array.isArray(body.args) ? body.args : [] }),
+          });
+          return fromBoxes(res);
+        }
+        case "_delete": {
+          if (method !== "POST") return fail(405, "method", "POST.");
+          store.deleteFile(id);
+          await toFile(id, "control/stop", { method: "POST" });
+          await rm(boxDir(dataDir, id), { recursive: true, force: true });
+          await rm(hostDir(dataDir, id), { recursive: true, force: true });
+          log(`deleted ${id} (${file.did})`);
+          return json({ deleted: true });
+        }
+        default:
+          return fail(404, "not-on-host", `${first} isn't on this host.`);
+      }
+    }
+    if (first.toLowerCase() === "mcp") return fail(404, "no-mcp", "This host serves no MCP yet.");
+    if ((request.headers.get("upgrade") ?? "").toLowerCase() === "websocket") {
+      return fail(501, "no-sockets", "Live sockets to files on this host aren't supported yet.");
+    }
+    const refused = gate(file, request.headers.get("x-appos-client-hash")) ?? classGone(id);
+    if (refused) return refused;
+    const body = method === "GET" || method === "HEAD" ? undefined : await readBytes(request, FETCH_BYTES);
+    if (body === undefined && method !== "GET" && method !== "HEAD")
+      return fail(413, "too-big", `Request bodies to a live file here are capped at ${FETCH_BYTES / 1024 / 1024} MB.`);
+    // What the shell sent for the host stays with the host: the app never sees its token or proof. Pinboard's own
+    // headers (pinboard-epoch tears an instance down) are for this process to set, never a caller.
+    const headers = new Headers(request.headers);
+    for (const k of ["authorization", "dpop", "cookie", "host"]) headers.delete(k);
+    for (const k of Array.from(headers.keys())) if (k.startsWith("pinboard-") || k.startsWith("pinned-")) headers.delete(k);
+    // The file's own path, as the shell sent it (already free of dot segments): never decoded and encoded again, which
+    // would turn %252e%252e into a ".." the internal URL resolves. The URL it makes must stay inside this file.
+    const url = new URL(request.url);
+    const inner = new URL(`${INTERNAL}/${id}/app/${rest.join("/")}${url.search}`);
+    if (!inner.pathname.startsWith(`/file/${id}/app/`) || /\\|%5c/i.test(inner.pathname)) return fail(400, "bad-path", "Not a path of this live file.");
+    const res = await worker.fetch(new Request(inner, { method, headers, ...(body ? { body } : {}) }));
+    return fromBoxes(res);
+  }
+
+  /** A box's answer for the shell; Pinboard's own refusal when every box slot is taken says so in this host's words. */
+  async function fromBoxes(res: Response): Promise<Response> {
+    if (res.status === 503 && res.headers.get("retry-after") === "1") {
+      const said = (await res
+        .clone()
+        .json()
+        .catch(() => undefined)) as { detail?: unknown } | undefined;
+      if (said?.detail === "instance capacity reached; retry") {
+        await res.body?.cancel();
+        return fail(503, "host-busy", `This host runs at most ${maxBoxes} files at once. Try again once one has been idle for a while.`, { retryAfter: 1 });
+      }
+    }
+    return withCors(res);
+  }
+
+  /**
+   * The answer, its body ending in an error at the first chunk after `valid()` turns false: a stream stops when the
+   * sign-in or app token it was opened with ends (`apposd revoke` or `passwd`, from any process, or the token's expiry).
+   */
+  function whileValid(res: Response, valid: () => boolean): Response {
+    if (res.body === null) return res;
+    const reader = res.body.getReader();
+    const body = new ReadableStream<Uint8Array>(
+      {
+        async pull(c) {
+          const { done, value } = await reader.read();
+          if (done) return c.close();
+          if (valid()) return c.enqueue(value);
+          const ended = new Error("The sign-in this answer was streaming to has ended.");
+          c.error(ended);
+          await reader.cancel(ended);
+        },
+        cancel: (reason) => reader.cancel(reason),
+      },
+      { highWaterMark: 0 },
+    );
+    return new Response(body, res);
+  }
+
+  /**
+   * An app's own call to one of its files, from its frame with its app token (appos-client directBackend): what
+   * actor() answers the shell, for the token's app alone, readable by that app's origin only.
+   */
+  async function door(request: Request): Promise<Response> {
+    if (request.method === "OPTIONS") return appPreflight(request, appTokens.sandboxes);
+    const appOrigin = directAppOrigin(request, appTokens.sandboxes);
+    if (!appOrigin) return Response.json({ error: "not-an-app", message: "Only an app's own page calls here, with its app token." }, { status: 403 });
+    const answer = (res: Response) => withAppCors(res, appOrigin);
+    let claims: DbatClaims;
+    try {
+      claims = await appTokens.verify(/^Bearer (\S+)$/.exec(request.headers.get("authorization") ?? "")?.[1] ?? "");
+    } catch (e) {
+      if (!(e instanceof TokenError)) throw e;
+      return answer(fail(401, "bad-token", e.message));
+    }
+    // Only from the origin the broker handed it to: the browser's Origin, which a page can't set.
+    if (request.headers.get("origin") !== claims.origin) return answer(fail(403, "wrong-origin", "This token was handed to another origin."));
+    let seen = appOrigins.get(claims.aud);
+    if (!seen) appOrigins.set(claims.aud, (seen = new Set()));
+    seen.add(claims.origin);
+    const path = new URL(request.url).pathname.slice(APP_API.length);
+    if (shellOnlyCall(path, request.method))
+      return answer(fail(403, "shell-only", "Only appOS itself deletes, restores and shares files, opens them to the web and manages their agents."));
+    const segments = path.slice(1).split("/");
+    if (segments[0] !== "actor" || segments.length < 3) return answer(fail(404, "not-found", "This host answers an app's own calls to its files only."));
+    // The full id, host part included (the app names the file as appOS does): this host's files only.
+    let ref: ReturnType<typeof parseLiveWorkerId>;
+    try {
+      ref = parseLiveWorkerId(decodeURIComponent(segments[1]!));
+    } catch {
+      ref = undefined;
+    }
+    if (!ref || ref.host !== hostName) return answer(fail(404, "no-actor", "There's no such live file here."));
+    const res = await actor(request, claims.aud, [`${ref.name}-${ref.key}`, ...segments.slice(2)]);
+    return answer(whileValid(res, () => claims.exp * 1000 > now()));
+  }
+
+  async function api(request: Request, auth: Authorized): Promise<Response> {
+    const url = new URL(request.url);
+    // Raw segments: ids, classes and hashes are checked against patterns with no escapes in them.
+    const segments = url.pathname.slice(HOST_API.length + 1).split("/");
+    const method = request.method;
+    const head = segments[0];
+    if (head === "token" && segments.length === 1 && method === "DELETE") return signIn.revoke(auth);
+    if (head === "files" && segments.length === 1 && method === "GET") {
+      return json({
+        files: store.files().map((f) => {
+          const build = store.build(f.build);
+          return { ...entry(f), app: { did: f.did, src: build?.record.update ?? bundleUrl(f.build), bundle: bundleUrl(f.build) } };
+        }),
+      });
+    }
+    // The person's agents signed in by device login: apposd has none to list yet.
+    if (head === "logins") return fail(404, "no-logins", "This host has no agent sign-ins.");
+
+    const app = request.headers.get("x-appos-app") ?? "";
+    if (!parseDid(app)) return fail(400, "no-app", "Send x-appos-app: the DID of the app the shell runs.");
+
+    if (head === "actors" && segments.length === 1 && method === "GET") return json({ actors: store.files(app).map(entry) });
+    if (head === "actors" && segments.length === 2 && method === "POST") {
+      const className = segments[1]!;
+      if (!CLASS_RE.test(className)) return fail(400, "bad-class", "Not a class name.");
+      const hash = request.headers.get("x-appos-client-hash");
+      if (!hash) return fail(400, "client-version", "Send x-appos-client-hash: the hash of the build the shell runs.");
+      const build = store.build(hash);
+      if (!build || build.did !== app) return fail(409, "bundle-unknown", "Send this build of the app first.", { hash });
+      if (!build.record.backend?.classes.includes(className)) return fail(404, "no-class", `This app's backend has no class ${className}.`);
+      if (url.searchParams.has("home")) {
+        const home = store.homeFile(app);
+        if (home) return json(entry(home), 200);
+      }
+      const at = now();
+      const file: FileRow = {
+        id: `${className}-${b64url(randomBytes(16))}`,
+        did: app,
+        className,
+        build: hash,
+        ran: null,
+        home: url.searchParams.has("home"),
+        created: at,
+        updated: at,
+      };
+      store.addFile(file);
+      log(`created ${file.id} (${app})`);
+      return json(entry(file), 201);
+    }
+    if (head === "bundles" && segments.length === 2 && method === "PUT") {
+      const hash = segments[1]!;
+      if (!HASH_RE.test(hash)) return fail(400, "bad-hash", "A bundle's hash is its SHA-512, in hex.");
+      const bytes = await readBytes(request, MAX_BUNDLE_BYTES);
+      if (!bytes) return fail(413, "too-big", `A bundle is at most ${MAX_BUNDLE_BYTES / 1024 / 1024} MB.`);
+      try {
+        const build = await keepBundle({ store, dataDir, now: now(), ...(options.lookup ? { lookup: options.lookup } : {}) }, app, hash, bytes);
+        log(`kept ${app} ${build.record.version}${build.record.build !== undefined ? ` (${build.record.build})` : ""}`);
+        return json({ hash, version: build.record.version, ...(build.record.build !== undefined ? { build: build.record.build } : {}) }, 201);
+      } catch (e) {
+        if (e instanceof DeployError) return fail(e.status, e.code, e.message);
+        throw e;
+      }
+    }
+    if (head === "error-reports" && segments.length === 1 && method === "POST") {
+      const text = await readBytes(request, REPORTS_BYTES);
+      if (!text) return fail(413, "too-big", "Send at most 256 KB of reports.");
+      let reports: unknown;
+      try {
+        reports = (JSON.parse(new TextDecoder().decode(text)) as { reports?: unknown }).reports;
+      } catch {
+        reports = undefined;
+      }
+      if (!Array.isArray(reports)) return fail(400, "bad-reports", "Send { reports }.");
+      const kept = reports.slice(0, 50).flatMap((r: Record<string, unknown>) => {
+        if (!r || typeof r.code !== "string" || typeof r.message !== "string") return [];
+        const count = typeof r.count === "number" && Number.isInteger(r.count) && r.count > 0 ? Math.min(r.count, 1_000_000) : 1;
+        return [
+          { code: r.code.slice(0, 64), message: r.message.slice(0, 2_000), count, ...(typeof r.route === "string" ? { route: r.route.slice(0, 512) } : {}) },
+        ];
+      });
+      store.addReports(app, now(), kept);
+      for (const r of kept) log(`page error in ${app}: ${printable(r.code)}: ${printable(r.message)}${r.count > 1 ? ` (x${r.count})` : ""}`);
+      return json({ kept: kept.length }, 202);
+    }
+    if (head === "actor" && segments.length >= 2) return whileValid(await actor(request, app, segments.slice(1)), () => store.token(auth.hash) !== undefined);
+    return fail(404, "not-found", "Not a route of this host.");
+  }
+
+  const http = new Hono();
+  http.get("/", async (c) => statusPage(store, origin, (await sessions.current(c.req.raw)) !== undefined));
+  http.get(DISCOVERY_PATH, () => signIn.discovery());
+  http.options(DISCOVERY_PATH, (c) => preflight(c.req.raw));
+  http.get("/authorize", (c) => signIn.authorize(c.req.raw));
+  http.post("/authorize", (c) => signIn.approve(c.req.raw));
+  http.get("/login", (c) => signIn.login(c.req.raw));
+  http.post("/login", (c) => signIn.loginAnswer(c.req.raw));
+  http.post("/logout", (c) => signIn.logout(c.req.raw));
+  // App tokens: the broker (/dbat/*) and the metadata that names it.
+  for (const path of ["/.well-known/openid-configuration", "/.well-known/jwks.json", "/dbat/*"])
+    http.all(path, async (c) => (await appTokens.route(c.req.raw)) ?? fail(404, "not-found", "Not a route of this host."));
+  http.all(`${APP_API}/*`, (c) => door(c.req.raw));
+  // A kept build, by its hash: the `bundle` (and, for an app with no update feed, the `src`) GET /files names.
+  http.get("/apps/:file", async (c) => {
+    const m = /^([0-9a-f]{128})\.swbn$/.exec(c.req.param("file"));
+    if (!m || !store.build(m[1]!)) return fail(404, "no-bundle", "No such build here.");
+    const bytes = Readable.toWeb(createReadStream(bundlePath(dataDir, m[1]!))) as ReadableStream<Uint8Array>;
+    return new Response(bytes, { headers: { ...cors(), "content-type": "application/webbundle", "cache-control": "public, max-age=31536000, immutable" } });
+  });
+  http.options(`${HOST_API}/*`, (c) => preflight(c.req.raw));
+  http.post(`${HOST_API}/token`, (c) => signIn.token(c.req.raw));
+  http.all(`${HOST_API}/*`, async (c) => {
+    const auth = await signIn.verify(c.req.raw);
+    if (auth instanceof Response) return auth;
+    return api(c.req.raw, auth);
+  });
+  http.notFound(() => fail(404, "not-found", "Not a route of this host."));
+  http.onError((e) => {
+    log(`error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+    return fail(500, "host-error", "apposd failed on this request; its log says why.");
+  });
+
+  return {
+    origin,
+    store,
+    worker,
+    fetch: (request: Request) => http.fetch(atOrigin(request, origin)),
+    async close() {
+      await worker.close();
+      store.close();
+    },
+  };
+}
+
+// oxlint-disable-next-line no-control-regex -- control characters are what this finds.
+const UNPRINTABLE = /[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
+
+/**
+ * Text an app wrote, safe to print on the owner's terminal: control characters (escape sequences, a newline that would
+ * start a forged log line) and bidi overrides shown as escapes.
+ */
+export function printable(text: string): string {
+  return text.replace(UNPRINTABLE, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+/**
+ * The request as made to this host's own origin. Behind a proxy (tailscale serve, Caddy) apposd sees plain http and
+ * whatever Host the proxy or the caller sent; the host is only ever its --origin, so nothing (the app tokens' issuer,
+ * the broker's own-shell check) takes its address from the request.
+ */
+function atOrigin(request: Request, origin: string): Request {
+  const url = new URL(request.url);
+  if (url.origin === origin) return request;
+  const body = request.method === "GET" || request.method === "HEAD" ? null : request.body;
+  return new Request(`${origin}${url.pathname}${url.search}`, {
+    method: request.method,
+    headers: request.headers,
+    body,
+    signal: request.signal,
+    redirect: "manual",
+    ...(body ? { duplex: "half" } : {}),
+  } as RequestInit);
+}
+
+function withCors(res: Response): Response {
+  const headers = new Headers(res.headers);
+  for (const [k, v] of Object.entries(cors())) headers.set(k, v);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
+
+function preflight(request: Request): Response {
+  const asked = request.headers.get("access-control-request-headers") ?? "";
+  return new Response(null, {
+    status: 204,
+    headers: {
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "GET, HEAD, POST, PUT, PATCH, DELETE",
+      // Authorization isn't covered by "*": name what the request asks for.
+      ...(asked && asked.length <= 2048 ? { "access-control-allow-headers": asked } : {}),
+      ...(request.headers.get("access-control-request-private-network") === "true" ? { "access-control-allow-private-network": "true" } : {}),
+      "access-control-max-age": "600",
+      vary: "access-control-request-headers, access-control-request-private-network",
+    },
+  });
+}
+
+function statusPage(store: Store, origin: string, signedIn: boolean): Response {
+  const host = new URL(origin).host;
+  const files = store.files().length;
+  const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  return new Response(
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>apposd</title><style>
+      :root { color-scheme: dark; } body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #000; color: #ededed; font: 300 15px/1.6 ui-sans-serif, system-ui, sans-serif; }
+      main { width: min(420px, calc(100vw - 48px)); } .label { font: 11px ui-monospace, Menlo, monospace; text-transform: uppercase; letter-spacing: 0.06em; color: #929292; }
+      h1 { font-size: 22px; font-weight: 300; margin: 12px 0; } p { color: #b7b7b7; } code { font-family: ui-monospace, Menlo, monospace; color: #ededed; }
+      button { height: 44px; padding: 0 16px; border-radius: 4px; font: inherit; cursor: pointer; background: transparent; color: #ededed; border: 1px solid rgb(255 255 255 / 0.18); }
+      button:hover { background: rgb(255 255 255 / 0.06); } button:focus-visible { outline: 2px solid #ededed; outline-offset: 2px; }
+    </style></head><body><main><p class="label">apposd / ${esc(host)}</p><h1>An appOS host is running here.</h1>
+    <p>In appOS, open Manage accounts, choose Add account, then Custom, and type <code>${esc(origin)}</code>. You'll approve it here with this host's password.</p>
+    <p>${files} live file${files === 1 ? "" : "s"}.</p>
+    ${
+      signedIn
+        ? `<p>You're signed in on this host's pages, so apps you open in appOS get their tokens from here.</p><form method="post" action="/logout"><button type="submit">Sign out here</button></form>`
+        : ""
+    }</main></body></html>`,
+    {
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+        "cache-control": "no-store",
+      },
+    },
+  );
+}

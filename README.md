@@ -13,8 +13,9 @@ Make an app with `pnpm app:new <name>`, run it with `pnpm app dev <name>`, ship 
 ```
 apps/       the App Store's apps
 packages/   the libraries: appos-client (@assistant-ui/appos), appos-host (@assistant-ui/appos-host), appos-cli,
-            appos-land (pnpm land, the Board's too), appos-statewire, appos-ui, atif, atif-ui and host-kit (the Node
-            host kit nomOS vendors)
+            appos-land (pnpm land, the Board's too), appos-statewire, appos-ui, atif, atif-ui, host-kit (the Node
+            host kit nomOS vendors) and apposd (an appOS host you run yourself, on a Mac or Linux, each live file in
+            its own box)
 workers/    the Cloudflare Workers: dashboard (appos, the page and its API), cloud (appos-cloud),
             sandbox (appos-sandbox, the apps' origins) and app-os (a redirect to appos)
 scripts/    the repo's tooling: the appos signing CLI, app tooling, deploys
