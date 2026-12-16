@@ -1,7 +1,8 @@
 // One document = one appOS live file. A file on a host keeps its Markdown in its LiveWorker (backend/index.ts); a file on
 // this device (signed out) keeps it as one record in this origin's IndexedDB, keyed by the live file's id, since every
-// file of the app shares the origin. That storage is only a cache (Safari wipes it at every quit): a file here moves to
-// the person's host as soon as one takes it, and its record moves into the file (main.tsx moveIn).
+// file of the app shares the origin. That storage is only a cache (Safari wipes it at every quit), so appOS keeps a copy
+// too (appos.keep), and a file here moves to the person's host as soon as one takes it, its record into the file
+// (main.tsx moveIn).
 import { appos, CloudError, type LiveFile } from "@assistant-ui/appos";
 
 const DB = "markdown";
@@ -41,12 +42,25 @@ function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T
   return opened ? run(opened, mode, fn) : db().then((d) => run(d, mode, fn));
 }
 
-export const loadDoc = (id: string) => tx<DocRecord | undefined>("readonly", (s) => s.get(id));
+/** appOS's copy of file `id`'s record. */
+const keptKey = (id: string) => `doc:${id}`;
 
-/** Deletes the record this device kept for file `id` (it moved into the file's LiveWorker). */
-export const deleteDoc = (id: string) => tx("readwrite", (s) => s.delete(id));
+/** The record this device keeps for file `id`: this origin's, else appOS's copy (a Safari quit wiped this origin's). */
+export async function loadDoc(id: string): Promise<DocRecord | undefined> {
+  const rec = await tx<DocRecord | undefined>("readonly", (s) => s.get(id));
+  if (rec) return rec;
+  const copy = (await appos.kept([keptKey(id)]).catch(() => undefined))?.[keptKey(id)];
+  return copy === undefined ? undefined : { id, text: typeof copy === "string" ? copy : await copy.text() };
+}
+
+/** Deletes the record this device kept for file `id` (it moved into the file's LiveWorker, or the file was deleted). */
+export function deleteDoc(id: string) {
+  appos.keep(keptKey(id), null);
+  return tx("readwrite", (s) => s.delete(id));
+}
 
 export async function saveDoc(id: string, text: string) {
+  appos.keep(keptKey(id), text);
   await tx("readwrite", (s) => s.put({ id, text } satisfies DocRecord));
   // Another tab of this app may be showing the file (or waiting to be filled).
   channel.postMessage({ type: "saved", id });
@@ -57,7 +71,7 @@ export const channel = new BroadcastChannel("markdown");
 
 /** Deletes the documents the user deleted in appOS. */
 appos.onLiveFileRemoved(async (ids) => {
-  for (const id of ids) await tx("readwrite", (s) => s.delete(id)).catch(() => {});
+  for (const id of ids) await deleteDoc(id).catch(() => {});
 });
 
 /** This frame's file: its live file in appOS, or "dev" outside appOS (vite dev). */
