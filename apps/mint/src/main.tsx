@@ -119,8 +119,8 @@ function AppDetail({ worker, slug, onBack }: { worker: LiveWorker; slug: string;
   const [problem, setProblem] = useState<string>();
   // A read started before an action's own can answer after it: only the newest read is shown.
   const reads = useRef(0);
-  // What's going live now (a deployment's id, or "rollback"): every Promote and Roll back waits for it, so a second
-  // press can't send another one.
+  // What's running now (a deployment's id, "rollback" or "list"): every action waits for it, so a second press can't
+  // send another one.
   const [busy, setBusy] = useState<string>();
   const load = useCallback(() => {
     const n = ++reads.current;
@@ -131,9 +131,8 @@ function AppDetail({ worker, slug, onBack }: { worker: LiveWorker; slug: string;
   }, [mint, slug]);
   useEffect(() => void load(), [load]);
 
-  /** Puts `target` in production once they say so; `key` is the button that shows it's on its way. */
-  async function goLive(key: string, target: string, action: string, op: string, input: Record<string, unknown>) {
-    if (!(await confirm({ title: `Put ${target} in production for everyone?`, text: `Everyone who has ${data?.app.name ?? slug} gets it on their next update check.`, action }))) return;
+  /** Runs `op`; `key` is the button that shows it's on its way. */
+  async function run(key: string, op: string, input: Record<string, unknown>) {
     setBusy(key);
     try {
       await mint(op, input);
@@ -144,6 +143,11 @@ function AppDetail({ worker, slug, onBack }: { worker: LiveWorker; slug: string;
     } finally {
       setBusy(undefined);
     }
+  }
+
+  /** Puts `target` in production once they say so. */
+  async function goLive(key: string, target: string, action: string, op: string, input: Record<string, unknown>) {
+    if (await confirm({ title: `Put ${target} in production for everyone?`, text: `Everyone who has ${data?.app.name ?? slug} gets it on their next update check.`, action })) await run(key, op, input);
   }
 
   const production = data?.app.production?.id;
@@ -171,7 +175,7 @@ function AppDetail({ worker, slug, onBack }: { worker: LiveWorker; slug: string;
           </Button>
         )}
         {data && (
-          <Button variant="secondary" size="sm" onClick={() => void run(data.app.unlisted ? "relist" : "unlist", { app: slug })}>
+          <Button variant="secondary" size="sm" disabled={!!busy} onClick={() => void run("list", data.app.unlisted ? "relist" : "unlist", { app: slug })}>
             {data.app.unlisted ? "Relist" : "Unlist"}
           </Button>
         )}

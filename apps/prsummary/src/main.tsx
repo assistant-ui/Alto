@@ -2,7 +2,7 @@
 // through appOS's GitHub service (src/github.ts), or a pasted token while appOS has none connected; summaries and the
 // token are kept in the person's file on their host (src/store.ts); Claude runs through appOS (src/agent.ts).
 import "./styles.css";
-import { appos, type LiveWorker } from "@assistant-ui/appos";
+import { appos } from "@assistant-ui/appos";
 import { confirm } from "appos-ui";
 import { useCanWrite } from "appos-ui/live";
 import { ArrowUpRight, GitPullRequest, KeyRound, Trash2 } from "lucide-react";
@@ -125,8 +125,9 @@ function SummaryView({ s, onAgain, busy }: { s: Saved; onAgain?: () => void; bus
   );
 }
 
-/** `canWrite`: whether this person may keep and remove summaries. */
-function App({ store, canWrite }: { store: Store; canWrite: boolean }) {
+function App({ store }: { store: Store }) {
+  // Whether this person may keep and remove summaries: on a host, as their role says while the page is open.
+  const canWrite = useCanWrite(store.worker);
   // A pasted token, the fallback; used only while appOS has no GitHub for this app (`needToken` says why).
   const [token, setToken] = useState("");
   const [needToken, setNeedToken] = useState<string>();
@@ -324,11 +325,8 @@ function App({ store, canWrite }: { store: Store; canWrite: boolean }) {
   );
 }
 
-/** A file on a host: who may change it follows the person's role, as appOS changes it while the page is open. */
-const FileApp = ({ store, worker }: { store: Store; worker: LiveWorker }) => <App store={store} canWrite={useCanWrite(worker)} />;
-
 const root = createRoot(document.getElementById("root")!);
 openStore().then(
-  (store) => root.render(store.worker ? <FileApp store={store} worker={store.worker} /> : <App store={store} canWrite />),
+  (store) => root.render(<App store={store} />),
   (e: unknown) => root.render(<p className="mx-auto mt-16 max-w-md px-4 text-center text-[13.5px] text-muted-foreground">Your summaries can't be opened right now: {message(e)}</p>),
 );
