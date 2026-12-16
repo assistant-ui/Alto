@@ -212,7 +212,7 @@ export async function listAllLiveWorkers(): Promise<{
 let inTrash = new Set<string>();
 
 /** A URL that names a signed bundle, not a feed: a .swbn, or a host's bundle by hash. */
-const bundlePath = (url: string) => /(\.swbn|\/bundles\/[^/]+\/[0-9a-f]{128})$/i.test(new URL(url).pathname);
+const bundlePath = (url: string) => /(\.s?wbn|\/bundles\/[^/]+\/(?:[0-9a-f]{64}){1,2})$/i.test(new URL(url).pathname);
 
 /**
  * Gets the app a host named for one of its files: the build the host keeps, its bundle, or the newest build its update

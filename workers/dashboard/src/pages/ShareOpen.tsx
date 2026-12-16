@@ -26,6 +26,7 @@ import { backendApp, noteShellJoin, shareCall } from "../lib/backend";
 import { signIn } from "../lib/cloud";
 import { useArmed } from "../components/useArmed";
 import { cleanAppPath } from "../lib/app-url";
+import { BUNDLE_HASH } from "../lib/swbn/integrity";
 
 // A share link: /a/<app DID>/<LiveWorker id>?h=<bundle hash>#k=<invite key>
 //
@@ -156,7 +157,7 @@ export function ShareOpen() {
     let dead = false;
     (async () => {
       if (!parseDid(did)) throw new Error("This link does not name an app.");
-      if (hint !== undefined && !/^[0-9a-f]{128}$/.test(hint)) throw new Error("This link's build hash is malformed.");
+      if (hint !== undefined && !BUNDLE_HASH.test(hint)) throw new Error("This link's build hash is malformed.");
       // A file link's id is its name; any other id is a LiveWorker's (a share link, or a link for someone who holds
       // a role), on the cloud or another host.
       const fileLink = data && id ? id : undefined;

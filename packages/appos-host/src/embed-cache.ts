@@ -4,6 +4,7 @@ import { parseDid } from "../../../workers/dashboard/src/lib/swbn/identity.ts";
 import type { CachedBundleMeta } from "../../../workers/dashboard/src/lib/read-hosted.ts";
 import type { ManifestInfo } from "../../../workers/dashboard/src/lib/swbn/manifest.ts";
 import type { Release } from "../../../workers/dashboard/src/lib/swbn/release.ts";
+import { BUNDLE_HASH } from "../../../workers/dashboard/src/lib/swbn/integrity.ts";
 
 export const EMBED_CACHE_PREFIX = "appos:embed:v1:";
 
@@ -24,7 +25,7 @@ export function readEmbedCache(key: string): EmbedCacheEntry | undefined {
     const raw = localStorage.getItem(key);
     if (!raw) return undefined;
     const c = JSON.parse(raw) as Partial<EmbedCacheEntry>;
-    if (typeof c.did !== "string" || typeof c.hash !== "string" || !/^[0-9a-f]{128}$/.test(c.hash) || !parseDid(c.did)) return undefined;
+    if (typeof c.did !== "string" || typeof c.hash !== "string" || !BUNDLE_HASH.test(c.hash) || !parseDid(c.did)) return undefined;
     return {
       did: c.did,
       hash: c.hash,

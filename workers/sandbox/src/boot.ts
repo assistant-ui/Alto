@@ -1,7 +1,7 @@
 import { asTrust, bundleUrlId, canOpenCached, checkIdentity, PUBLISHER_REQUIRED, PublisherUnavailableError, IdentityError, labelIn, type Trust, type VerifiedIdentity } from "../../dashboard/src/lib/swbn/identity";
 import { readFragment, SALT_RE } from "../../dashboard/src/lib/fragment";
 import { browserDidFetch, DID_CORS_HEADER, prefetchDid } from "../../dashboard/src/lib/swbn/did-fetch";
-import { isSigned, isWebBundle } from "../../dashboard/src/lib/swbn/integrity";
+import { BUNDLE_HASH, isSigned, isWebBundle } from "../../dashboard/src/lib/swbn/integrity";
 import { formatKey } from "../../dashboard/src/lib/swbn/keys";
 import { normalizeAppUrl } from "../../dashboard/src/lib/remote";
 import { FRAME_TOKEN_KEY, KEEP_LABEL, OPEN_PATH, SW_PATH, originLabel } from "./config";
@@ -460,7 +460,7 @@ async function loadRange(
 ): Promise<{ loaded: Loaded; known: OriginBinding; warm?: WarmHandoff; head?: RangeHead }> {
   const url = checkedBundleUrl(raw);
   // `pinned`: the build the shell's record names (a host's bundle by hash, a feed's build). Another is refused.
-  const pin = typeof pinned === "string" && /^[0-9a-f]{128}$/.test(pinned) ? pinned : undefined;
+  const pin = typeof pinned === "string" && BUNDLE_HASH.test(pinned) ? pinned : undefined;
   // Start registering the service worker in parallel while boot.ts reads and verifies directly (connect-src 'self' https:).
   // navigate() awaits workerReady() before navigating to the app.
   workerReady().catch(() => {});
@@ -715,7 +715,7 @@ async function handle(origin: string, message: unknown) {
       // The build the parent runs: `hash` is only the label this origin stored it under, which the app's code can
       // write, so the stored head itself must be this build (keptBuild).
       const raw = (data as { bundleHash?: unknown }).bundleHash;
-      const pin = typeof raw === "string" && /^[0-9a-f]{128}$/.test(raw) ? raw : undefined;
+      const pin = typeof raw === "string" && BUNDLE_HASH.test(raw) ? raw : undefined;
       // Checked again from storage: signatures, label, identity, the pinned build, and its build against those that
       // ran (checkRan). One that doesn't open (a key its DID no longer lists, a lower build, another build) is asked for whole, and
       // checked as an install, which says why.

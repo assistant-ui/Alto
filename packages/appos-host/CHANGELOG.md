@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Reads appOS bundles: a `.wbn` signed in its own `integrity` and `signature` sections, named by its 64-digit build
+  hash, which is how appOS signs apps now. A `.swbn` still loads. An older version takes such a bundle for an unsigned
+  `.wbn` and refuses it.
 - `update()` with `permissions.clipboard` no longer `"granted"` loads the app again, where it was, when its frame
   loaded able to read the clipboard: a frame keeps the `allow` it loaded with, so it could read on after the page took
   it back. An app still booting opens without it. `LoadedApp.recheckAllow()` does this for a `loadApp` frame.

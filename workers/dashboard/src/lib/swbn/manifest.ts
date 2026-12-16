@@ -29,6 +29,8 @@
 // to the app.
 // "appos.roles" names the OS roles the app can fill, such as "ai-gateway" (src/lib/roles.ts): the person may pick
 // it for one in Settings. It grants nothing by itself.
+// "appos.movesIn": true says this build moves in what its frame kept for a file on this device, so the shell may move
+// such a file to a host (src/lib/moves-in.ts). Without it the file stays on the device.
 // No DOMParser: this runs in the sandbox's boot page, workers and Node.
 import { bootManifestInfo, findWbnManifest, type BootManifestInfo, type ManifestJson } from "./boot-manifest.ts";
 import { parseRoles, type RoleName } from "../roles.ts";
@@ -89,6 +91,11 @@ export interface ManifestInfo extends BootManifestInfo {
   embeddable?: string[];
   /** appos.embeddableFiles: true, other apps may show its files inside theirs, read-only (appos.embedFile). */
   embeddableFiles?: true;
+  /**
+   * appos.movesIn: true when this build moves what its frame kept for a file on this device into the file's
+   * LiveWorker once the file is on a host, so the shell may move the file there (src/lib/moves-in.ts).
+   */
+  movesIn?: true;
   /** appos.roles: the OS roles the app can fill (src/lib/roles.ts), which the person may give it in Settings. */
   roles?: RoleName[];
   /**
@@ -493,6 +500,7 @@ export function manifestInfo(m: ManifestJson | undefined): ManifestInfo {
     const embeddable = parseEmbeddable(appos.embeddable);
     if (embeddable) out.embeddable = embeddable;
     if (appos.embeddableFiles === true) out.embeddableFiles = true;
+    if (appos.movesIn === true) out.movesIn = true;
     const connections = parseConnections(appos.connections);
     if (connections) out.connections = connections;
     const roles = parseRoles(appos.roles);

@@ -1805,7 +1805,7 @@ export const appos = {
    * The live file this frame runs; undefined when this frame was opened without a file. In an app with LiveWorkers
    * (appos.actors) a file is a LiveWorker on the person's host: open `actor` with appos.liveWorkers.open(). appOS
    * picks the host, and moves a file made on this device (signed out) to it the next time it opens with a host that
-   * takes it, under the same `id` (for now only for the apps and builds the shell lists in moves-in.ts; any other
+   * takes it, under the same `id` (only for an app whose manifest says `"appos": { "movesIn": true }`; any other
    * app's file stays on this device). So `actor` is missing while no host can (signed out, offline). A frame's own
    * storage is only a cache (Safari wipes it at every quit): what the app kept there for `id` meanwhile, it moves
    * into the LiveWorker when it finds both, then deletes it there.
