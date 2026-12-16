@@ -75,7 +75,6 @@ label  = base32(SHA-256(UTF-8 JSON ["appos:chained", chain, id]))   all 52 chara
 
 The sandbox checks the label against the page's origin either way, so every page has its own copy of every app, with its own data, and can open, update or erase only that one. The salt only keeps the label from naming the app, or the page, to anyone without it. It never reaches an app's origin: the boot page gets the app's key, in its fragment (`#appos=`, `workers/dashboard/src/lib/fragment.ts`), and removes it before anything else runs on the origin. The sandbox's keep origin holds a copy of the salt (appOS always, a site when it calls `keepSalt()`), so a page that loses its own storage can still find its apps' data. App info shows the origin in appOS; `appos origin <did> --parent <origin>` prints an unsalted one. Labels that don't belong to an app always contain a hyphen, so they can never match one.
 
-
 ## The manifest
 
 ```json

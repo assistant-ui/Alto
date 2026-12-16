@@ -37,25 +37,31 @@ export function GoogleSetup({ worker, client, account, problem: backendProblem, 
   const [state, setState] = useState<OAuthState<OAuthClient & { clientSecret: string }>>();
   const [stepProblem, setProblem] = useState<string>();
   const problem = stepProblem ?? backendProblem;
-  const problemLine = problem && (
-    <p className="text-meta text-destructive">
-      {problem}
-      {!stepProblem && (
-        <>
-          {" "}
-          <button type="button" className="underline underline-offset-2" onClick={onChange}>
-            Try again
-          </button>
-        </>
-      )}
-    </p>
-  );
   const [id, setId] = useState("");
   const [secret, setSecret] = useState("");
   const load = useCallback(() => {
     worker.oauth(client).then(setState, (e) => setProblem(errorText(e)));
   }, [worker, client]);
   useEffect(load, [load]);
+  // A step's own problem is retried by its button; a backend's, or a sign-in state that didn't load (the host away), here.
+  const retry = () => {
+    setProblem(undefined);
+    if (!state) load();
+    onChange();
+  };
+  const problemLine = problem && (
+    <p className="text-meta text-destructive">
+      {problem}
+      {(!stepProblem || !state) && (
+        <>
+          {" "}
+          <button type="button" className="underline underline-offset-2" onClick={retry}>
+            Try again
+          </button>
+        </>
+      )}
+    </p>
+  );
   const step = (work: () => Promise<OAuthState<OAuthClient & { clientSecret: string }> | void>, after?: () => unknown) =>
     void work().then(
       async (next) => {
@@ -67,7 +73,7 @@ export function GoogleSetup({ worker, client, account, problem: backendProblem, 
       (e) => (e instanceof CloudError && e.code === "declined" ? undefined : setProblem(errorText(e))),
     );
 
-  if (!state) return <p className="py-3 text-muted-foreground">{problem ?? "Opening…"}</p>;
+  if (!state) return problem ? <div className="py-3">{problemLine}</div> : <p className="py-3 text-muted-foreground">Opening…</p>;
   if (state.status === "signed-in")
     return (
       <div className="py-3">
