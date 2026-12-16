@@ -9,8 +9,7 @@ import { Button, cn, Input, SEGMENT, SEGMENT_ON, SEGMENTS, Switch } from "appos-
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
-import type { Commands, ShownConnection, ShownTool, State } from "../backend/src/host";
-import type { LogEntry } from "../backend/src/store";
+import type { Commands, ShownConnection, ShownLogEntry, ShownTool, State } from "../backend/src/host";
 
 const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
 const kicker = "mb-1.5 text-meta font-medium text-muted-foreground";
@@ -237,7 +236,7 @@ function AddConnection({ worker, run, commands }: { worker: LiveWorker; run: Run
   );
 }
 
-function LogRow({ e }: { e: LogEntry }) {
+function LogRow({ e }: { e: ShownLogEntry }) {
   const [open, setOpen] = useState(false);
   return (
     <article className="border-b py-1.5 text-meta">
@@ -251,7 +250,7 @@ function LogRow({ e }: { e: LogEntry }) {
         <span className="shrink-0 text-muted-foreground">{e.by}</span>
         <span className={`shrink-0 ${e.ok ? "text-muted-foreground" : "text-destructive"}`}>{e.ok ? `${e.ms} ms` : "failed"}</span>
       </button>
-      {open && <pre className="mt-1 max-h-[40vh] overflow-auto rounded-surface bg-muted px-3 py-2 font-mono whitespace-pre-wrap [overflow-wrap:anywhere]">{e.detail}</pre>}
+      {open && e.detail !== undefined && <pre className="mt-1 max-h-[40vh] overflow-auto rounded-surface bg-muted px-3 py-2 font-mono whitespace-pre-wrap [overflow-wrap:anywhere]">{e.detail}</pre>}
     </article>
   );
 }
