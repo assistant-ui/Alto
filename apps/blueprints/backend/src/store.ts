@@ -466,7 +466,7 @@ export class Store {
     return r && blueprintOf(r);
   }
 
-  /** The owner or an editor read the blueprint on the page as it is now (not an older version): a use, which the gardener's schedule counts. */
+  /** The owner or an editor (or their agent) read the blueprint as it is now (not an older version): a use, which the gardener's schedule counts. */
   read(id: string) {
     const now = Date.now();
     const day = Math.floor(now / DAY);

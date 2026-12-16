@@ -153,11 +153,15 @@ const BakeoffHost = resource((file: BakeoffFile) => {
     const run = runOf(id);
     return run.status === "running" ? run : reject(`Run ${run.id} is ${run.status}, not running.`, "not-running");
   };
-  /** A running run the caller claimed: only the runner whose claim took it reports on it, though any editor may run runs. */
+  /**
+   * A running run the caller claimed: only the runner whose claim took it reports on it, though any editor may run runs.
+   * A run claimed before claimants were kept has none, so the runner on it when this shipped still finishes it.
+   */
   const claimed = (ctx: StatewireHost.Ctx, id: unknown) => {
     writer(ctx, "report on runs");
     const run = running(id);
-    return file.runs.claimant(run.id) === ctx.caller.auth ? run : reject(`Run ${run.id} is another runner's.`, "forbidden");
+    const claimant = file.runs.claimant(run.id);
+    return claimant === undefined || claimant === ctx.caller.auth ? run : reject(`Run ${run.id} is another runner's.`, "forbidden");
   };
   /** The caller, with room for one more run: so many queued of theirs at once, and so many in the file. */
   const author = (ctx: StatewireHost.Ctx) => {
