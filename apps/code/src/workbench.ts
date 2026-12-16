@@ -35,6 +35,7 @@ export async function startWorkbench(db: IDBDatabase, folder: string | undefined
     pendingRun = undefined;
     return command;
   };
+  document.getElementById("loading")?.remove();
   vscode.create(document.body, workbenchOptions({ vscode, db, folder, folderUri, devHost, takeRun }));
   const workbench: Workbench = {
     async run(command) {

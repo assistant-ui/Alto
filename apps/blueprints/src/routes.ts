@@ -9,6 +9,7 @@ const ID = "[a-z0-9][a-z0-9-]{0,39}";
 import { loadReview, loadReviews, type ReviewData, type ReviewsData } from "./reviews";
 
 export type Listed = Omit<Blueprint, "text"> & { waiting: number; back: number; reads: number; summary: string };
+type Removed = Pick<Blueprint, "id" | "title" | "kind" | "version" | "updated">;
 export type Summary = Omit<Proposal, "text"> & { title: string; removal?: true; rule?: string };
 export type View = { proposal: Proposal; notes: Note[]; conflict: boolean; diff: string; seen: number; since?: string; landing?: { current: number; currentText: string } };
 type Page = {
@@ -65,7 +66,7 @@ export type BlueprintShown = { name: "blueprint"; page: Page; waiting: Summary[]
 export type HistoryShown = { name: "history"; id: string; page: Page; closed: Summary[]; removing?: boolean; busy?: boolean; failed?: string };
 /** What a route shows, read whole before it replaces what's on screen. */
 export type Shown =
-  | { name: "list"; blueprints: Listed[]; waiting: Summary[]; back: Summary[]; reviews: ReviewSummary[] }
+  | { name: "list"; blueprints: Listed[]; waiting: Summary[]; back: Summary[]; removed: Removed[]; reviews: ReviewSummary[] }
   | BlueprintShown
   | HistoryShown
   | { name: "version"; id: string; version: number; page: Page }
@@ -94,7 +95,7 @@ export async function blueprintShown(id: string, focus?: number, at?: number): P
 export async function load(route: Route, at?: number): Promise<Shown> {
   switch (route.name) {
     case "list": {
-      const [list, { reviews }] = await Promise.all([call<{ blueprints: Listed[]; waiting: Summary[]; back: Summary[] }>("/blueprints"), call<{ reviews: ReviewSummary[] }>("/reviews")]);
+      const [list, { reviews }] = await Promise.all([call<{ blueprints: Listed[]; waiting: Summary[]; back: Summary[]; removed: Removed[] }>("/blueprints"), call<{ reviews: ReviewSummary[] }>("/reviews")]);
       return { name: "list", ...list, reviews };
     }
     case "blueprint":

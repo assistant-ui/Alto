@@ -18,7 +18,9 @@ import { keptClear, keptGet, keptPut } from "./kept";
 import { safeMailHtml } from "./safe-html";
 
 const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
+/** A list's first page, and each Show more's (at most the backend's 50: each message is a Gmail read). */
 const PAGE = 25;
+const MORE = 50;
 
 const shortDate = (iso?: string) => {
   if (!iso) return "";
@@ -199,13 +201,15 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
   const [folders, setFolders] = useState<MailFolder[]>([]);
   const [query, setQuery] = useState("in:inbox");
   const [typed, setTyped] = useState("");
-  const [limit, setLimit] = useState(PAGE);
   const [list, setList] = useState<Kept<MailList> & { query: string }>();
   const [problem, setProblem] = useState<Problem>();
   /** Bumped by Sign in / Try again: the list is read again through the effect, so a later read cancels it. */
   const [again, setAgain] = useState(0);
   const [open, setOpen] = useState<string>();
   const [loading, setLoading] = useState(false);
+  /** Show more's read in flight, by number: a new list read drops it, so it can't touch another folder's list. */
+  const [moreLoading, setMoreLoading] = useState(false);
+  const moreRead = useRef(0);
 
   useEffect(() => {
     void keptGet<MailFolder[]>(worker.id, "folders").then((f) => f && setFolders((now) => (now.length ? now : f)));
@@ -219,12 +223,14 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
   }, [worker]);
 
   const load = useCallback(
-    (q: string, n: number) => {
+    (q: string) => {
       let live = true;
       setLoading(true);
       setProblem(undefined);
+      moreRead.current++;
+      setMoreLoading(false);
       void keptGet<Kept<MailList>>(worker.id, `list:${q}`).then((k) => live && k && setList((now) => (now?.query === q ? now : { ...k, query: q })));
-      callDirect<Kept<MailList>>(worker, "list", q, { limit: n })
+      callDirect<Kept<MailList>>(worker, "list", q, { limit: PAGE })
         .then((r) => {
           if (!live) return;
           setList({ ...r, query: q });
@@ -238,16 +244,26 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
     },
     [worker],
   );
-  useEffect(() => load(query, limit), [load, query, limit, again]);
+  useEffect(() => load(query), [load, query, again]);
+
+  /** The next page, after the list shown; once, even pressed twice. */
+  function showMore(q: string, after: string) {
+    const mine = ++moreRead.current;
+    setMoreLoading(true);
+    callDirect<Kept<MailList>>(worker, "list", q, { limit: MORE, after })
+      .then((r) => mine === moreRead.current && setList((now) => (now?.query === q && now.after === after ? { ...r, query: q, messages: [...now.messages, ...r.messages] } : now)))
+      .catch((e) => mine === moreRead.current && setProblem(problemOf(e)))
+      .finally(() => mine === moreRead.current && setMoreLoading(false));
+  }
 
   function search(e: FormEvent) {
     e.preventDefault();
-    setLimit(PAGE);
     setQuery(typed.trim());
     setOpen(undefined);
   }
 
   const shown = list?.query === query ? list : undefined;
+  const after = shown?.after;
   return (
     <div className="flex h-dvh flex-col text-body">
       <header className="flex h-bar shrink-0 items-center gap-2 border-b bg-background px-gutter">
@@ -270,7 +286,6 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
               onClick={() => {
                 setQuery(f.query);
                 setTyped("");
-                setLimit(PAGE);
                 setOpen(undefined);
               }}
             >
@@ -280,8 +295,8 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
         </nav>
         <section aria-label="Messages" className={`min-w-0 overflow-y-auto border-r md:w-96 md:shrink-0 ${open ? "hidden md:block" : "flex-1 md:flex-none"}`}>
           <div className="flex gap-1 overflow-x-auto border-b px-gutter py-1.5 lg:hidden">
-            {folders.slice(0, 5).map((f) => (
-              <Button key={f.id} variant={f.query === query ? "secondary" : "ghost"} size="sm" onClick={() => (setQuery(f.query), setTyped(""), setLimit(PAGE), setOpen(undefined))}>
+            {folders.map((f) => (
+              <Button key={f.id} variant={f.query === query ? "secondary" : "ghost"} size="sm" onClick={() => (setQuery(f.query), setTyped(""), setOpen(undefined))}>
                 {f.name}
               </Button>
             ))}
@@ -302,9 +317,9 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
           {shown?.messages.map((m) => <Row key={m.id} m={m} open={m.id === open} onOpen={() => setOpen(m.id)} />)}
           {shown && !shown.messages.length && <p className="py-6 text-center text-muted-foreground">Nothing here.</p>}
           {!shown && !problem && <p className="py-6 text-center text-muted-foreground">Loading…</p>}
-          {shown?.more && limit < 50 && (
+          {after && (
             <div className="p-3 text-center">
-              <Button variant="ghost" size="sm" disabled={loading} onClick={() => setLimit(50)}>
+              <Button variant="ghost" size="sm" disabled={loading || moreLoading} onClick={() => showMore(query, after)}>
                 Show more
               </Button>
             </div>
@@ -323,7 +338,7 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
 
 const WORDS: GoogleWords = { app: "Mail", service: "Gmail", api: "Gmail API", scope: "gmail.readonly", yours: "your mail" };
 
-function Accounts({ worker, status, onChange, onDone }: { worker: LiveWorker; status: Status; onChange: () => void; onDone?: () => void }) {
+function Accounts({ worker, status, problem, onChange, onDone }: { worker: LiveWorker; status: Status; problem?: string; onChange: () => void; onDone?: () => void }) {
   return (
     <div className="text-body">
       <header className="flex h-bar items-center border-b bg-background px-gutter">
@@ -336,7 +351,7 @@ function Accounts({ worker, status, onChange, onDone }: { worker: LiveWorker; st
       </header>
       <main className="mx-auto max-w-2xl px-gutter py-4">
         <p>Mail reads your mail, read-only. It never sends, archives, labels or marks anything read.</p>
-        <GoogleSetup worker={worker} client={gmail} {...(status.accounts?.[0] && { account: status.accounts[0].account })} words={WORDS} onChange={onChange} onSignedOut={() => Promise.all([keptClear(), callDirect(worker, "forgetKept")])} />
+        <GoogleSetup worker={worker} client={gmail} {...(status.accounts?.[0] && { account: status.accounts[0].account })} {...(problem && { problem })} words={WORDS} onChange={onChange} onSignedOut={() => Promise.all([keptClear(), callDirect(worker, "forgetKept")])} />
       </main>
     </div>
   );
@@ -363,8 +378,12 @@ function App({ worker }: { worker: LiveWorker }) {
     refresh();
   }, [refresh]);
 
-  if (!status) return problem ? <Message text={problem.text} action={{ label: problem.signIn ? "Sign in" : "Try again", run: refresh }} /> : <Message text="Opening…" />;
-  if (status.source === "none" || settings) return <Accounts worker={worker} status={status} onChange={refresh} {...(status.source !== "none" && { onDone: () => setSettings(false) })} />;
+  if (!status && !problem) return <Message text="Opening…" />;
+  // The host wants its sign-in first: nothing on the page works until then.
+  if (!status && problem?.signIn) return <Message text={problem.text} action={{ label: "Sign in", run: refresh }} />;
+  // A status that failed (a refresh refused, say) still offers Disconnect, Use another and Try again.
+  if (!status || status.source === "none" || settings)
+    return <Accounts worker={worker} status={status ?? { source: "none" }} {...(problem && { problem: problem.text })} onChange={refresh} {...(status && status.source !== "none" && { onDone: () => setSettings(false) })} />;
   return <Mailbox worker={worker} status={status} onSettings={() => setSettings(true)} />;
 }
 

@@ -79,7 +79,7 @@ const pendingLoad = new WeakMap<HTMLIFrameElement, () => void>();
 let title = "Lightbox";
 let status = "Loading…";
 let asking = false;
-/** What was typed into the open form, kept when the source it named didn't load. */
+/** What the open form shows: what was typed into it (kept when the source it named didn't load), else the file's URL. */
 let typedUrl = "";
 let panelOpen = false;
 let sending = false;
@@ -87,7 +87,7 @@ let sending = false;
 let draft: { n: number; left: number; top: number; where: string } | undefined;
 let drafts = 0;
 
-const snapshot = () => ({ title, status, asking, panelOpen, sending, draft, schemes, commenting, pins, pinsFailed, registry });
+const snapshot = () => ({ title, status, asking, panelOpen, sending, draft, schemes, commenting, pins, pinsFailed, registry, typed: !!source && !source.refresh });
 let shown = snapshot();
 const redraws = new Set<() => void>();
 function redraw() {
@@ -135,6 +135,8 @@ async function sourceFetch(path: string, init: RequestInit = {}): Promise<Respon
 
 async function load(src: Source) {
   source = src;
+  // A URL the file keeps (not a host's signed one): the form starts from it, to fix it or point at another.
+  if (!src.refresh) typedUrl ||= src.url;
   title = src.name;
   asking = false;
   say(`Loading ${src.name}…`);
@@ -197,7 +199,7 @@ function draw(refit: boolean) {
       box.dataset.frame = f.id;
       box.dataset.scheme = f.scheme;
       const label = el("div", { className: "frame-label", style: `max-width:${f.width}px` }, el("strong", {}, f.scene.title), el("span", {}, `${DEVICES[f.device].label} · ${f.scheme}`));
-      const hit = el("div", { className: "hit", title: f.scene.note ?? f.scene.title });
+      const hit = el("button", { type: "button", className: "hit", title: f.scene.note ?? f.scene.title, ariaLabel: `${f.scene.title}, ${DEVICES[f.device].label}, ${f.scheme}` });
       hit.dataset.hit = f.id;
       box.append(label, el("div", { className: "placeholder" }, f.scene.title), hit);
       return box;
@@ -261,6 +263,8 @@ function loadVisible() {
     if (!src) continue;
     const iframe = el("iframe", { src, title: `${f.scene.title}, ${f.device}, ${f.scheme}`, referrerPolicy: "no-referrer" });
     iframe.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms");
+    // Out of the tab order and the pointer's way until the frame is in use (use()).
+    iframe.inert = f.id !== using;
     // A host's source on a private address (nomOS on a tailnet): the frame's navigation is a local network request too.
     // Only a host-served source (one with refresh) gets it: a link can name any host, so a URL is never taken as local.
     if (source.refresh) iframe.allow = "local-network-access";
@@ -369,7 +373,19 @@ function showPanel(open = !panelOpen) {
   if (open) void refreshPins();
 }
 
+/** The comment's text box, while one is open. */
+const draftBox = () => document.querySelector<HTMLTextAreaElement>("[data-over-canvas] textarea[name=comment]");
+
+/** Esc and the Comment toggle only step out of a comment with words in it: Cancel is what throws it away. */
+function keepDraft() {
+  const box = draftBox();
+  if (!box?.value.trim()) return false;
+  box.blur();
+  return true;
+}
+
 function setCommenting(on: boolean) {
+  if (!on && keepDraft()) return;
   commenting = on && !!registry?.feedback;
   document.body.classList.toggle("commenting", commenting);
   if (!commenting) closeDraft();
@@ -385,14 +401,16 @@ function openDraft(f: Placed, x: number, y: number, clientX: number, clientY: nu
   const box = world.querySelector<HTMLElement>(`[data-frame="${CSS.escape(f.id)}"]`)!;
   box.append(el("div", { className: "pin pending", style: `left:${x}px;top:${y}px` }));
   const r = viewport.getBoundingClientRect();
-  // A new box each time (its key), so the text box starts empty and takes focus.
+  // The open box moves with its pin and keeps what's written (its key); otherwise a new one, empty.
   draft = {
-    n: ++drafts,
+    n: draft?.n ?? ++drafts,
     left: Math.max(8, Math.min(clientX - r.left + 16, r.width - 328)),
     top: Math.max(8, Math.min(clientY - r.top + 16, r.height - 200)),
     where: `${f.scene.title} · ${DEVICES[f.device].label} · ${f.scheme} · ${x},${y}`,
   };
   redraw();
+  // After the press that placed the pin has moved focus to the frame.
+  requestAnimationFrame(() => draftBox()?.focus());
 }
 
 function closeDraft() {
@@ -453,7 +471,7 @@ async function send(comment: string) {
     if (sent) pins = [sent, ...pins.filter((p) => p.id !== sent.id)];
     pinsSent++;
     // Its box closes, unless the person added to it while it went: that text stays, to send as a pin of its own.
-    const now = document.querySelector<HTMLTextAreaElement>("[data-over-canvas] textarea[name=comment]")?.value.trim();
+    const now = draftBox()?.value.trim();
     if (draft?.n === sentDraft && (now === undefined || now === comment.trim())) closeDraft();
     else if (pending === spot) pending.sent = undefined;
     drawPins();
@@ -563,26 +581,67 @@ function listen() {
   viewport.addEventListener("dblclick", (e) => {
     // Found under the pointer: a press captures the pointer for a drag, so the click lands on the viewport itself.
     const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>(".hit");
-    if (!hit || commenting) return;
-    for (const b of world.querySelectorAll(".frame.using")) b.classList.remove("using");
-    using = hit.dataset.hit;
-    hit.parentElement!.classList.add("using");
-    loadVisible();
+    if (hit && !commenting) use(hit);
+  });
+  // Enter or Space on a frame (a click with no pointer): a pin at its middle in comment mode, else it's used.
+  viewport.addEventListener("click", (e) => {
+    const hit = (e.target as HTMLElement).closest<HTMLElement>(".hit");
+    const f = hit && e.detail === 0 && frames.find((x) => x.id === hit.dataset.hit);
+    if (!f) return;
+    const r = hit.getBoundingClientRect();
+    if (commenting) openDraft(f, f.width / 2, f.height / 2, r.left + r.width / 2, r.top + r.height / 2);
+    else use(hit);
+  });
+  world.addEventListener("focusin", (e) => {
+    const target = e.target as HTMLElement;
+    if (using && !target.closest(".frame.using")) leaveUsing();
+    // A frame reached with Tab comes into view, big enough to read.
+    const f = target.matches(".hit:focus-visible") && frames.find((x) => x.id === target.dataset.hit);
+    if (f) focusOn(f);
   });
 }
 
+/** Uses a frame's page: it takes the pointer and the keys until Esc, or a press or focus outside it. */
+function use(hit: HTMLElement) {
+  leaveUsing();
+  using = hit.dataset.hit;
+  hit.parentElement!.classList.add("using");
+  loadVisible();
+  const iframe = hit.parentElement!.querySelector("iframe");
+  if (!iframe) return;
+  iframe.inert = false;
+  iframe.focus();
+}
+
 function leaveUsing() {
-  world.querySelector(".frame.using")?.classList.remove("using");
+  const box = world.querySelector(".frame.using");
+  box?.classList.remove("using");
+  const iframe = box?.querySelector("iframe");
+  if (iframe) iframe.inert = true;
   using = undefined;
 }
 
+/** Keys on the canvas: arrows pan it a step, + and - zoom at its middle. */
+const PAN_KEYS: Record<string, [number, number]> = { ArrowLeft: [120, 0], ArrowRight: [-120, 0], ArrowUp: [0, 120], ArrowDown: [0, -120] };
+const ZOOM_KEYS: Record<string, number> = { "+": 1.25, "=": 1.25, "-": 0.8 };
+
 addEventListener("keydown", (e: KeyboardEvent) => {
-  const typing = (e.target as HTMLElement).closest("textarea, input");
+  const target = e.target as HTMLElement;
   if (e.key === "Escape") {
-    if (draft) closeDraft();
-    else if (using) leaveUsing();
+    if (draft) {
+      if (!keepDraft()) closeDraft();
+    } else if (using) leaveUsing();
     else setCommenting(false);
-  } else if (!typing && !e.metaKey && !e.ctrlKey && (e.key === "c" || e.key === "C")) setCommenting(!commenting);
+    return;
+  }
+  if (target.closest("textarea, input") || e.metaKey || e.ctrlKey) return;
+  if (e.key === "c" || e.key === "C") return setCommenting(!commenting);
+  const pan = PAN_KEYS[e.key];
+  const zoom = ZOOM_KEYS[e.key];
+  if ((!pan && !zoom) || (target !== document.body && !target.closest(".viewport"))) return;
+  e.preventDefault();
+  camera = pan ? panBy(camera, ...pan) : zoomAt(camera, viewport.clientWidth / 2, viewport.clientHeight / 2, zoom!);
+  apply();
 });
 addEventListener("resize", () => apply());
 document.addEventListener("visibilitychange", () => {
@@ -639,6 +698,11 @@ function Bar({ v }: { v: typeof shown }) {
       <Button variant="ghost" size="sm" onClick={fitAll}>
         Fit
       </Button>
+      {v.typed && v.registry && !v.asking && (
+        <Button variant="ghost" size="sm" onClick={() => ((asking = true), redraw())}>
+          Change source
+        </Button>
+      )}
     </header>
   );
 }
@@ -684,7 +748,6 @@ function Draft({ d, sending }: { d: NonNullable<typeof shown.draft>; sending: bo
     >
       <p className="text-caption text-muted-foreground">{d.where}</p>
       <Textarea
-        autoFocus
         name="comment"
         rows={3}
         placeholder="What should change here?"
@@ -728,29 +791,29 @@ function Pins({ v }: { v: typeof shown }) {
           </h3>
           <ul className="grid gap-1.5">
             {g.pins.map((p) => (
-              <li
-                key={p.id}
-                data-pin-item={p.id}
-                className="cursor-pointer rounded-control border px-2.5 py-2 hover:bg-muted/60"
-                onClick={(e) => {
-                  if ((e.target as HTMLElement).closest("a")) return;
-                  const id = frameId(p.scene, p.device, p.scheme);
-                  // A pin on a scheme the canvas hides shows both, so its frame is there to go to.
-                  if (!frames.some((x) => x.id === id) && !schemes.includes(p.scheme)) setSchemes(["light", "dark"]);
-                  const f = frames.find((x) => x.id === id);
-                  if (f) focusOn(f, p);
-                }}
-              >
-                <p className="line-clamp-3">{p.comment}</p>
-                <div className="mt-1.5 flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
-                  <span className={cn("rounded-full px-1.5 py-px font-medium", p.state === "done" ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" : "bg-rose-500/15 text-rose-600 dark:text-rose-400")}>{p.label}</span>
-                  <span>{`${DEVICES[p.device].label} · ${p.scheme}`}</span>
-                  {p.url && (
-                    <a href={p.url} target="_blank" rel="noopener noreferrer" className="ml-auto inline-link">
-                      Thread
-                    </a>
-                  )}
-                </div>
+              <li key={p.id} data-pin-item={p.id} className="relative">
+                <button
+                  type="button"
+                  className="grid w-full cursor-pointer gap-1.5 rounded-control border px-2.5 py-2 text-left outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/50"
+                  onClick={() => {
+                    const id = frameId(p.scene, p.device, p.scheme);
+                    // A pin on a scheme the canvas hides shows both, so its frame is there to go to.
+                    if (!frames.some((x) => x.id === id) && !schemes.includes(p.scheme)) setSchemes(["light", "dark"]);
+                    const f = frames.find((x) => x.id === id);
+                    if (f) focusOn(f, p);
+                  }}
+                >
+                  <span className="line-clamp-3">{p.comment}</span>
+                  <span className={cn("flex flex-wrap items-center gap-2 text-caption text-muted-foreground", p.url && "pr-12")}>
+                    <span className={cn("rounded-full px-1.5 py-px font-medium", p.state === "done" ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" : "bg-rose-500/15 text-rose-600 dark:text-rose-400")}>{p.label}</span>
+                    <span>{`${DEVICES[p.device].label} · ${p.scheme}`}</span>
+                  </span>
+                </button>
+                {p.url && (
+                  <a href={p.url} target="_blank" rel="noopener noreferrer" className="absolute right-2.5 bottom-2 text-caption inline-link">
+                    Thread
+                  </a>
+                )}
               </li>
             ))}
           </ul>

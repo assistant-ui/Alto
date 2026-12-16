@@ -99,6 +99,8 @@ interface EmbedHost {
   /** Loads this page again without ?folder=, so it opens the seed's workspace. */
   reopen(): void;
   post(message: { type: string; message?: string }): void;
+  /** The seed's start or run failed: the parent hears of it (code:seed-failed), and a page with no workbench says so. */
+  failed(error: unknown): void;
 }
 
 /**
@@ -123,8 +125,7 @@ export async function serveEmbed(db: IDBDatabase, folder: string | null, host: E
       host.post({ type: "code:seeded" });
       if (!folder && seed.run) await host.run(seed.run);
     } catch (error) {
-      console.error("[code] seed failed", error);
-      host.post({ type: "code:seed-failed", message: error instanceof Error ? error.message : String(error) });
+      host.failed(error);
     }
   });
   host.post({ type: "code:ready" });

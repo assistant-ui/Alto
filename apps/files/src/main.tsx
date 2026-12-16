@@ -384,16 +384,35 @@ function MenuPoint({ x, y, ref, ...props }: { x: number; y: number; ref?: React.
   return createPortal(<span ref={ref} {...props} aria-hidden className="pointer-events-none fixed size-0" style={{ left: x, top: y }} />, document.body);
 }
 
-/** One thing in the pane: selects on click, opens on double-click (a tap on touch), menu on right-click or "…". */
-function Entry(p: { id: string; optionId?: string; label: string; icon: ReactNode; meta: string; cols: string[]; open: () => void; items: () => Item[]; extra?: ReactNode; ext?: string; selected: boolean; className?: string } & React.HTMLAttributes<HTMLDivElement>) {
-  const { id, optionId, label, icon, meta, cols, open, items, extra, ext, selected: on, className, ...rest } = p;
+/** The one option in the tab order (a roving tabindex): the selected one, else the first. */
+const lead = (ids: string[], selected: string) => (ids.includes(selected) ? selected : ids[0]);
+
+/** The option an arrow, Home or End goes to from `from`, as the pane lays them out: on tiles, up and down go a row. */
+function optionFrom(from: HTMLElement, key: string): HTMLElement | undefined {
+  const pane = from.closest<HTMLElement>("[role=listbox]");
+  if (!pane) return;
+  const all = [...pane.querySelectorAll<HTMLElement>("[role=option]")];
+  const at = all.indexOf(from);
+  const row = pane.dataset.layout === "grid" ? getComputedStyle(pane).gridTemplateColumns.split(" ").length : 1;
+  const to: Record<string, number> = { ArrowLeft: at - 1, ArrowRight: at + 1, ArrowUp: at - row, ArrowDown: at + row, Home: 0, End: all.length - 1 };
+  return key in to ? all[to[key]!] : undefined;
+}
+
+/**
+ * One thing in the pane: selects on click or focus, opens on double-click (a tap on touch), menu on right-click or "…".
+ * Arrows, Home and End move through the pane; only the one that's `tabbable` is in the tab order.
+ */
+function Entry(p: { id: string; optionId?: string; label: string; icon: ReactNode; meta: string; cols: string[]; open: () => void; items: () => Item[]; extra?: ReactNode; ext?: string; selected: boolean; tabbable: boolean; className?: string } & React.HTMLAttributes<HTMLDivElement>) {
+  const { id, optionId, label, icon, meta, cols, open, items, extra, ext, selected: on, tabbable, className, ...rest } = p;
   const menuAt = (x: number, y: number, back: HTMLElement) => openMenu(x, y, items(), back);
   return (
     <div
       {...rest}
       id={optionId}
       role="option"
-      tabIndex={0}
+      tabIndex={tabbable ? 0 : -1}
+      // Its own name, so the "…" inside doesn't run on into it.
+      aria-label={meta ? `${label}, ${meta}` : label}
       aria-selected={on}
       data-selected={on}
       className={cn(
@@ -408,10 +427,19 @@ function Entry(p: { id: string; optionId?: string; label: string; icon: ReactNod
         redraw();
         e.currentTarget.focus();
       }}
+      onFocus={(e) => {
+        if (e.target !== e.currentTarget || selected === id) return;
+        selected = id;
+        redraw();
+      }}
       onDoubleClick={open}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return;
-        if (e.key === "Enter") open();
+        const to = e.metaKey || e.ctrlKey || e.altKey ? undefined : optionFrom(e.currentTarget, e.key);
+        if (to) {
+          e.preventDefault();
+          to.focus();
+        } else if (e.key === "Enter") open();
         else if (e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) items().find((i) => i.danger)?.run();
         else if (e.key === "F2") items().find((i) => i.label === "Rename…")?.run();
         else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
@@ -443,9 +471,11 @@ function Entry(p: { id: string; optionId?: string; label: string; icon: ReactNod
           {c}
         </span>
       ))}
+      {/* Out of the tab order: the menu key and Shift+F10 open the same menu. */}
       <Button
         variant="ghost"
         size="icon-sm"
+        tabIndex={-1}
         aria-label={`More for ${label}`}
         className="text-muted-foreground opacity-0 group-hover/item:opacity-100 group-focus-within/item:opacity-100 group-data-[selected=true]/item:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 group-data-[layout=grid]/pane:absolute group-data-[layout=grid]/pane:top-1 group-data-[layout=grid]/pane:right-1"
         onClick={(e) => {
@@ -640,6 +670,7 @@ function Results({ v, found }: { v: typeof shown; found: Found }) {
       extra={<SharedMark f={f} />}
       title={place}
       selected={i === at}
+      tabbable={i === at}
       open={() => openFile(f)}
       items={() => {
         const items = fileItems(f);
@@ -652,7 +683,9 @@ function Results({ v, found }: { v: typeof shown; found: Found }) {
 }
 
 function Hosts({ v }: { v: typeof shown }) {
-  return hostTiles(v.index!).map((h) => {
+  const tiles = hostTiles(v.index!);
+  const at = lead(tiles.map((h) => `host:${h.id}`), v.selected);
+  return tiles.map((h) => {
     const open = () => go({ level: "host", host: h.id, folder: "" });
     return (
       <Entry
@@ -663,6 +696,7 @@ function Hosts({ v }: { v: typeof shown }) {
         meta={hostMeta(h)}
         cols={[String(h.count), h.size !== undefined ? formatSize(h.size) : ""]}
         selected={v.selected === `host:${h.id}`}
+        tabbable={at === `host:${h.id}`}
         open={open}
         items={() => [{ label: "Open", run: open }, ...(h.trash ? [{ label: "Open Trash", run: () => go({ level: "trash", host: h.id }) }] : [])]}
       />
@@ -677,6 +711,7 @@ function Host({ v, view }: { v: typeof shown; view: Extract<View, { level: "host
     const host = hostOf(view.host);
     return <Empty>{view.folder ? "This folder is empty." : host?.id === "device" ? "No files on this device." : `No files on ${host?.label ?? view.host} yet.`}</Empty>;
   }
+  const at = lead([...folders.map((d) => `folder:${d.id}`), ...files.map((f) => f.key)], v.selected);
   return (
     <>
       {folders.map((d) => (
@@ -688,6 +723,7 @@ function Host({ v, view }: { v: typeof shown; view: Extract<View, { level: "host
           meta="Folder"
           cols={["Folder", "", ""]}
           selected={v.selected === `folder:${d.id}`}
+          tabbable={at === `folder:${d.id}`}
           open={() => go({ level: "host", host: view.host, folder: d.id })}
           items={() => folderItems(view.host, d)}
           className={cn(v.over === `folder:${d.id}` && DROP)}
@@ -706,6 +742,7 @@ function Host({ v, view }: { v: typeof shown; view: Extract<View, { level: "host
           cols={[f.app.name, f.size !== undefined ? formatSize(f.size) : "", f.at !== undefined ? ago(f.at) : ""]}
           extra={<SharedMark f={f} />}
           selected={v.selected === f.key}
+          tabbable={at === f.key}
           open={() => openFile(f)}
           items={() => fileItems(f)}
           {...(ownsFile(index, f) && dragProps("file", f.key))}
@@ -771,8 +808,8 @@ function Pane({ v, found }: { v: typeof shown; found?: Found }) {
   return (
     <div
       id="pane"
-      role="listbox"
-      aria-label={level === "hosts" ? "Hosts" : level === "trash" ? "Trash" : level === "found" ? "Files found" : "Files"}
+      // Trash's rows are not options: they have buttons of their own.
+      {...(level !== "trash" && { role: "listbox", "aria-label": level === "hosts" ? "Hosts" : level === "found" ? "Files found" : "Files" })}
       data-layout={level === "trash" ? "trash" : v.layout}
       className={cn(
         "group/pane min-h-50 content-start rounded-surface",

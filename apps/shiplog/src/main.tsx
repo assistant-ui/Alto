@@ -4,9 +4,9 @@
 // appOS's GitHub service: the person connects GitHub once in appOS Settings, and this app never holds a token.
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
-import { Select } from "appos-ui";
+import { Button, Select } from "appos-ui";
 import { ago } from "appos-ui/ago";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { byDay, fromGithub, people, shown, type Commit, type GithubCommit, type Order } from "./commits";
 import { INDEX_PAGE, PER_PAGE, sync, type Github, type Index, type IndexStore } from "./sync";
@@ -41,7 +41,7 @@ const fileIndex = (worker: LiveWorker): IndexStore => ({
 });
 
 function problemText(e: unknown): string {
-  if (e instanceof CloudError && (e.code === "not-connected" || e.code === "reconnect")) return "Connect GitHub in appOS Settings → GitHub, then open Shiplog again.";
+  if (e instanceof CloudError && (e.code === "not-connected" || e.code === "reconnect")) return "Connect GitHub in appOS Settings → GitHub, then try again.";
   if (e instanceof CloudError && e.code === "denied") return "GitHub is off for Shiplog. Turn it on in App info.";
   if (e instanceof CloudError && e.code === "no-shell") return "Open Shiplog from appOS.";
   return e instanceof Error ? e.message : String(e);
@@ -70,7 +70,9 @@ function App() {
   const [person, setPerson] = useState("");
   const [order, setOrder] = useState<Order>("newest");
 
-  useEffect(() => {
+  // Run again by Try again: the index keeps where a sync stopped (sync.ts), so it goes on from there.
+  const run = useCallback(() => {
+    setProblem(undefined);
     openIndex()
       .then((index) =>
         sync(index, github, (all, finished) => {
@@ -80,6 +82,7 @@ function App() {
       )
       .catch((e: unknown) => setProblem(problemText(e)));
   }, []);
+  useEffect(run, [run]);
 
   const everyone = useMemo(() => people(commits ?? []), [commits]);
   const list = useMemo(() => shown(commits ?? [], { person: person || undefined, order }), [commits, person, order]);
@@ -105,7 +108,14 @@ function App() {
         </div>
       </header>
       <main className="mx-auto max-w-3xl px-gutter">
-        {problem && <p className="py-3 text-meta text-destructive">{problem}</p>}
+        {problem && (
+          <div className="flex items-center gap-2 py-3">
+            <p className="flex-1 text-meta text-destructive">{problem}</p>
+            <Button variant="ghost" size="sm" onClick={run}>
+              Try again
+            </Button>
+          </div>
+        )}
         {!commits && !problem && <p className="py-6 text-center text-muted-foreground">Reading {REPO} from GitHub…</p>}
         {byDay(list).map(({ day, commits: those }) => (
           <section key={day} className="relative pt-4 pl-6 before:absolute before:top-0 before:bottom-0 before:left-[7px] before:w-px before:bg-border">

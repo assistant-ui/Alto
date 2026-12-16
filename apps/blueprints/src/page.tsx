@@ -85,21 +85,27 @@ let markSpace = 0;
 /** The shell's chrome over the header's start (appos.markSpace()), which the header keeps clear of. */
 export const setMarkSpace = (px: number) => void (markSpace = px);
 
-/** The header: a way back, the title, and a tool (history) at the end. */
+/** A line under every screen's header while it holds: the connection's, when it is down (main.tsx). */
+export const Status = createContext<ReactNode>(null);
+
+/** The header: a way back, the title, and a tool (history) at the end; the Status line under it. */
 export function Header({ title, back, extra }: { title: string; back?: string; extra?: ReactNode }) {
   return (
-    <header className="sticky top-0 z-10 grid min-h-bar shrink-0 grid-cols-[2.5rem_1fr_2.5rem] items-center border-b bg-background px-2 pt-[env(safe-area-inset-top)]" style={markSpace ? { paddingInlineStart: markSpace + 8 } : undefined}>
-      {back ? (
-        <Button asChild variant="ghost" size="icon" className="text-muted-foreground">
-          <Link to={back} aria-label="Back">
-            <ChevronLeft />
-          </Link>
-        </Button>
-      ) : (
-        <span />
-      )}
-      <h1 className="truncate text-center text-title">{title}</h1>
-      {extra ?? <span />}
+    <header className="sticky top-0 z-10 shrink-0 bg-background">
+      <div className="grid min-h-bar grid-cols-[2.5rem_1fr_2.5rem] items-center border-b px-2 pt-[env(safe-area-inset-top)]" style={markSpace ? { paddingInlineStart: markSpace + 8 } : undefined}>
+        {back ? (
+          <Button asChild variant="ghost" size="icon" className="text-muted-foreground">
+            <Link to={back} aria-label="Back">
+              <ChevronLeft />
+            </Link>
+          </Button>
+        ) : (
+          <span />
+        )}
+        <h1 className="truncate text-center text-title">{title}</h1>
+        {extra ?? <span />}
+      </div>
+      {use(Status)}
     </header>
   );
 }

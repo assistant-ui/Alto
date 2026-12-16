@@ -6,7 +6,7 @@ import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "@assistant-ui/appos/statewire";
 import { Button, cn, confirm, Input, SEGMENT, SEGMENT_ON, SEGMENTS, Switch } from "appos-ui";
-import { useCanWrite } from "appos-ui/live";
+import { Offline, useCanWrite, Waiting } from "appos-ui/live";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
@@ -33,7 +33,7 @@ const forget = (id: string | undefined) => (id ? appos.connections.remove(id).th
 
 function Switchboard({ worker }: { worker: LiveWorker }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
-  const { state, commands } = useStatewire<State | undefined, Commands>({ transport });
+  const { state, commands, connection } = useStatewire<State | undefined, Commands>({ transport });
   const [problem, setProblem] = useState<string>();
   // Only the owner adds, connects, removes and switches tools (the file refuses anyone else), and owner is never a
   // role someone is moved into while the page is open.
@@ -50,20 +50,22 @@ function Switchboard({ worker }: { worker: LiveWorker }) {
     }
   }
 
+  if (!state) return <Waiting connection={connection} worker={worker} loading="Loading the connections…" failed="The connections didn't load." />;
   return (
     <>
+      <Offline connection={connection} unsaved={owner} className="pt-3" />
       <Endpoint worker={worker} />
       {problem && <p className="pb-2 text-meta text-destructive">{problem}</p>}
       <section aria-label="Connections" className="pt-4">
         <h2 className={kicker}>Connections</h2>
-        {state?.connections.map((c) => <ConnectionRow key={c.slug} c={c} worker={worker} owner={owner} canWrite={canWrite} run={run} commands={commands} />)}
-        {state && !state.connections.length && <p className="py-3 text-muted-foreground">{owner ? "No connections yet. Add an MCP server below." : "No connections yet."}</p>}
+        {state.connections.map((c) => <ConnectionRow key={c.slug} c={c} worker={worker} owner={owner} canWrite={canWrite} run={run} commands={commands} />)}
+        {!state.connections.length && <p className="py-3 text-muted-foreground">{owner ? "No connections yet. Add an MCP server below." : "No connections yet."}</p>}
         {owner && <AddConnection worker={worker} run={run} commands={commands} />}
       </section>
       <section aria-label="Log" className="pt-6">
         <h2 className={kicker}>Log</h2>
-        {state?.log.map((e) => <LogRow key={e.id} e={e} />)}
-        {state && !state.log.length && <p className="py-3 text-muted-foreground">Calls your agents make show here.</p>}
+        {state.log.map((e) => <LogRow key={e.id} e={e} />)}
+        {!state.log.length && <p className="py-3 text-muted-foreground">Calls your agents make show here.</p>}
       </section>
       <footer className="pt-6 pb-8 text-meta text-muted-foreground">
         <p>appOS keeps each connection's key or sign-in and sends it only to its own server. Switchboard never sees one.</p>
