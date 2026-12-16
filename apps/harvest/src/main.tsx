@@ -3,11 +3,11 @@
 // perf source opens on its dashboard: its counts by status, what's open (most severe, then most recently seen), what
 // came back, and what's parked, with why and until when. Each item's first line is its title; the rest folds under
 // it, with its history. Every triage says why: Park, Kill and putting an item back in New ask for a reason first, and
-// Fixed (errors and perf) asks where. The last reason (a person's, or an agent's from harvest mark, with its links)
-// shows under the item. Everything is read from and written to the file's LiveWorker (backend/src/index.ts); nothing
-// is kept here. The page is live: the file's head moves with every change (Statewire, as the baseline app's page
-// syncs), and the page reads what it shows again. Drawn with appos-ui, as nomOS and the Board are: quiet, no spinners,
-// nothing moves.
+// Fixed (errors and perf) asks where. Only the owner and editors get these buttons. The last reason (a person's, or an
+// agent's from harvest mark, with its links) shows under the item. Everything is read from and written to the file's
+// LiveWorker (backend/src/index.ts); nothing is kept here. The page is live: the file's head moves with every change
+// (Statewire, as the baseline app's page syncs), and the page reads what it shows again. Drawn with appos-ui, as nomOS
+// and the Board are: quiet, no spinners, nothing moves.
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "@assistant-ui/appos/statewire";
@@ -15,6 +15,7 @@ import { Button, cn, Input, SEGMENT, SEGMENT_ON, SEGMENTS } from "appos-ui";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import { useCanWrite } from "appos-ui/live";
 import { useStatewire } from "statewire";
 import type { Dashboard, Facts, Item, Mark, Page, Source, State, Step } from "../backend/src/items";
 
@@ -221,6 +222,8 @@ function Harvest({ startProblem }: { startProblem?: string }) {
   /** Items whose triage is on its way: one at a time each, so a later choice never lands before an earlier one. */
   const sending = useRef(new Set<string>());
   const [, setSent] = useState(0);
+  // Without a file (start() failed) no items load, so no row asks.
+  const canEdit = useCanWrite(worker);
 
   const counts = view === "overview" ? board?.counts : page?.counts;
   const sources = (view === "overview" ? board : page)?.sources;
@@ -429,14 +432,16 @@ function Harvest({ startProblem }: { startProblem?: string }) {
           </Button>
         )}
         {isOpen && full?.history && <History steps={full.history} />}
-        <div className="mt-1.5 ml-4 flex items-center gap-0.5">
-          {ACTIONS.filter((a) => !a.cases || item.source !== "review").map((a) => (
-            <Button key={a.state} variant="ghost" size="sm" aria-pressed={item.state === a.state} className="text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground" onClick={() => choose(item, a.state)}>
-              {a.label}
-            </Button>
-          ))}
-          {failed.has(item.id) && <span className="ml-2 text-meta text-destructive">{failed.get(item.id)}</span>}
-        </div>
+        {canEdit && (
+          <div className="mt-1.5 ml-4 flex items-center gap-0.5">
+            {ACTIONS.filter((a) => !a.cases || item.source !== "review").map((a) => (
+              <Button key={a.state} variant="ghost" size="sm" aria-pressed={item.state === a.state} className="text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground" onClick={() => choose(item, a.state)}>
+                {a.label}
+              </Button>
+            ))}
+            {failed.has(item.id) && <span className="ml-2 text-meta text-destructive">{failed.get(item.id)}</span>}
+          </div>
+        )}
         {asking?.id === item.id && (
           <ReasonForm to={asking.to} note={asking.note} sending={sending.current.has(item.id)} onNote={(n) => setAsking({ ...asking, note: n })} onSend={() => void triage(item, asking.to, asking.note.trim())} onCancel={() => setAsking(undefined)} />
         )}

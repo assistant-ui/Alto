@@ -31,6 +31,8 @@ import {
   copyText,
   Button,
   cn,
+  ConfirmButton,
+  confirm,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -1844,21 +1846,6 @@ async function historyView(): Promise<ReactNode> {
 
 // --- Branches
 
-/** A button that asks once more before it runs. */
-function ConfirmButton({ label, ask, run }: { label: string; ask: string; run: () => Promise<void> }) {
-  const [armed, setArmed] = useState(false);
-  useEffect(() => {
-    if (!armed) return;
-    const t = setTimeout(() => setArmed(false), 3000);
-    return () => clearTimeout(t);
-  }, [armed]);
-  return (
-    <Button variant="ghost" size="sm" className="text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => (armed ? void run().catch(fail) : setArmed(true))}>
-      {armed ? ask : label}
-    </Button>
-  );
-}
-
 async function branchesView(): Promise<ReactNode> {
   const def = await repo.defaultBranch();
   const names = await repo.branches();
@@ -1912,18 +1899,21 @@ async function branchesView(): Promise<ReactNode> {
               Make default
             </Button>
             <ConfirmButton
-              label="Delete"
               ask="Delete?"
-              run={async () => {
-                await repo.deleteBranch(b);
-                if (branch === b) {
-                  setBranch(def);
-                  moveTo(await repo.head(def));
-                }
-                say(`Deleted ${b}.`);
-                await render();
-              }}
-            />
+              onConfirm={() =>
+                void (async () => {
+                  await repo.deleteBranch(b);
+                  if (branch === b) {
+                    setBranch(def);
+                    moveTo(await repo.head(def));
+                  }
+                  say(`Deleted ${b}.`);
+                  await render();
+                })().catch(fail)
+              }
+            >
+              Delete
+            </ConfirmButton>
           </span>
         )}
       </li>
@@ -2232,7 +2222,15 @@ function CommitBar({ items }: { items: { path: string; status: Status }[] }) {
             </span>
           )}
           <span className="flex gap-2 max-sm:w-full">
-            <Button variant="outline" size="lg" title="Drop every change" className="max-sm:flex-1" onClick={discard}>
+            <Button
+              variant="outline"
+              size="lg"
+              title="Drop every change"
+              className="max-sm:flex-1"
+              onClick={() =>
+                void confirm({ title: `Discard ${plural(changes.size, "change")}?`, text: "Your changes and commit message are dropped. This can't be undone.", action: "Discard" }).then((yes) => yes && discard())
+              }
+            >
               Discard
             </Button>
             <Button size="lg" className="max-sm:flex-1" onClick={run}>{`Commit to ${branch}`}</Button>
@@ -2376,6 +2374,10 @@ async function cloneView(): Promise<ReactNode> {
       </section>
     );
   const [refs, tokens] = await Promise.all([server.refs(), server.tokens().catch(() => [] as GitToken[]), readOpenWeb()]);
+  // The owner also sees everyone else's tokens, by name, to revoke a person's all at once.
+  const isOwner = refs.role === "owner";
+  const [people, profiles] = await Promise.all([isOwner ? server.peoplesTokens().catch(() => []) : [], isOwner && worker ? worker.profiles().catch(() => []) : []]);
+  const nameOf = (user: string) => profiles.find((p) => p.id === user)?.name ?? user;
   const url = cloneUrl();
   return (
     <section aria-label="Clone" className={NARROW}>
@@ -2463,19 +2465,48 @@ async function cloneView(): Promise<ReactNode> {
                 <span className={META}>{`Made ${ago(t.created)} · ${t.used ? `used ${ago(t.used)}` : "not used yet"}`}</span>
               </span>
               <ConfirmButton
-                label="Revoke"
                 ask="Revoke?"
-                run={async () => {
-                  await server!.revokeToken(t.id);
-                  if (freshToken) freshToken = undefined;
-                  await render();
-                }}
-              />
+                onConfirm={() =>
+                  void (async () => {
+                    await server!.revokeToken(t.id);
+                    if (freshToken) freshToken = undefined;
+                    await render();
+                  })().catch(fail)
+                }
+              >
+                Revoke
+              </ConfirmButton>
             </li>
           ))}
         </ul>
       ) : (
         <p className={NOTE}>No tokens yet.</p>
+      )}
+      {people.length > 0 && (
+        <>
+          <h3 className="mt-2 text-title">Other people's tokens</h3>
+          <ul aria-label="Other people's tokens" className={cn(BOX, LIST)}>
+            {people.map((p) => (
+              <li key={p.user} className={ITEM}>
+                <span className="grid min-w-0 flex-1 gap-1">
+                  <span className="font-medium break-all">{nameOf(p.user)}</span>
+                  <span className={META}>{`${p.tokens} ${p.tokens === 1 ? "token" : "tokens"} · ${p.used ? `used ${ago(p.used)}` : "not used yet"}`}</span>
+                </span>
+                <ConfirmButton
+                  ask="Revoke all?"
+                  onConfirm={() =>
+                    void (async () => {
+                      await server!.revokeTokensOf(p.user);
+                      await render();
+                    })().catch(fail)
+                  }
+                >
+                  Revoke all
+                </ConfirmButton>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </section>
   );

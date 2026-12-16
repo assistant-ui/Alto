@@ -27,7 +27,10 @@ export class Doc extends DurableObject<Env> {
 
   /** The file's name: its first H1, as the page names it. */
   title(): string | undefined {
-    const h1 = /^#[ \t]+(.+?)[ \t#]*$/m.exec(this.ctx.storage.kv.get<string>("text") ?? "");
-    return h1?.[1]?.trim() || undefined;
+    // A line's first 500 characters only: the pattern backtracks quadratically on a long run of spaces.
+    for (const line of (this.ctx.storage.kv.get<string>("text") ?? "").split("\n")) {
+      const h1 = /^#[ \t]+(.+?)[ \t#]*$/m.exec(line.slice(0, 500));
+      if (h1) return h1[1]!.trim() || undefined;
+    }
   }
 }

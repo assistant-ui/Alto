@@ -2,10 +2,11 @@
 // blueprints (philosophies and specs), and what waits for you first: proposals to decide, and edits to look at. One
 // blueprint as a page of text, under its constraints; every change as a plain file diff, and a revision as only what
 // changed since you last looked at it. An edit is in effect already: it looks good, or goes back with your comment to
-// the agent that made it. A proposal is acknowledged in one tap; rejecting and sending back take a line. Each decision
-// moves on to the next change that waits. The page reads again as the file changes (its Statewire state, mcp.ts),
-// without moving what you're reading; nothing spins. Everything is read from and written to the file's LiveWorker
-// (backend/src/index.ts); nothing is kept here. Drawn with appos-ui, as nomOS and the Board are.
+// the agent that made it. A proposal is acknowledged in one tap (a removal asks first); rejecting and sending back take
+// a line. Only the owner gets these decisions; an editor or viewer reads. Each decision moves on to the next change
+// that waits. The page reads again as the file changes (its Statewire state, mcp.ts), without moving what you're
+// reading; nothing spins. Everything is read from and written to the file's LiveWorker (backend/src/index.ts); nothing
+// is kept here. Drawn with appos-ui, as nomOS and the Board are.
 //
 // Routes (the page's own paths, so a shell can open one: appos:navigate):
 //   /                    what waits for you, the blueprints, the reviews, what went back to its author
@@ -17,7 +18,7 @@
 import "./styles.css";
 import { appos } from "@assistant-ui/appos";
 import { cloudTransport } from "@assistant-ui/appos/statewire";
-import { Button, Textarea } from "appos-ui";
+import { Button, confirm, Textarea } from "appos-ui";
 import { History } from "lucide-react";
 import { DiffRows, LineCounts, lineDiff, patchLines, tally, type DiffLine } from "appos-ui/diff";
 import { keep, kept } from "appos-ui/kept";
@@ -28,7 +29,7 @@ import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
 import type { Proposal } from "../backend/src/store";
 import { inline, render } from "./markdown";
-import { call, Colophon, errorText, go, Header, keepPlace, Link, liveWorker, onNavigate, Page, plural, post, Quiet, reportSelection, Row, Screen, Section, setMarkSpace, setWorker, Tag, Time } from "./page";
+import { call, Colophon, errorText, go, Header, isOwner, keepPlace, Link, liveWorker, onNavigate, Page, plural, post, Quiet, reportSelection, Row, Screen, Section, setMarkSpace, setWorker, Tag, Time } from "./page";
 import { ReviewRow, ReviewScreen, ReviewsScreen } from "./reviews";
 import { blueprintShown, liveRead, load, routeOf, type Asking, type BlueprintShown, type HistoryShown, type Listed, type Shown, type Summary, type View } from "./routes";
 
@@ -358,11 +359,22 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
   const said = front.notes.filter((n) => n.kind === "comment" || n.kind === "reply" || (n.kind === "revised" && n.revision > 1));
   const ask = (kind: Asking["kind"]) => patch({ asking: { kind, text: "" }, failed: undefined });
   const stale = !!s.revised;
-  const buttons =
-    p.status === "pending"
+  // Acknowledging a removal removes the blueprint: it reads so, and asks first.
+  const removal = p.kind !== "constraint" && !p.text;
+  const title = data.blueprint?.title ?? p.blueprint;
+  const buttons = !isOwner()
+    ? []
+    : p.status === "pending"
       ? [
-          <Button key="a" size="lg" disabled={busy || conflict || stale} className="max-sm:flex-1" onClick={() => void acknowledge(p, front.landing)}>
-            {busy ? "Acknowledging" : "Acknowledge"}
+          <Button
+            key="a"
+            size="lg"
+            variant={removal ? "destructive" : "default"}
+            disabled={busy || conflict || stale}
+            className="max-sm:flex-1"
+            onClick={async () => (!removal || (await confirm({ title: `Remove ${title}?`, text: "It leaves your list, and its versions stay in its history.", action: "Remove" }))) && void acknowledge(p, front.landing)}
+          >
+            {busy ? (removal ? "Removing" : "Acknowledging") : removal ? "Remove" : "Acknowledge"}
           </Button>,
           <Button key="c" size="lg" variant="outline" disabled={busy || stale} className="max-sm:flex-1" onClick={() => ask("comment")}>
             Send back
@@ -513,7 +525,7 @@ function RuleForm({ s }: { s: BlueprintShown }) {
           {s.busy ? "Saving" : rule.id === undefined ? "Add" : "Save"}
         </Button>
         {rule.id !== undefined && (
-          <Button type="button" variant="destructive" disabled={s.busy} className="max-sm:flex-1" onClick={() => void saveRule(s.page.id, { id: rule.id, remove: true, was: rule.was })}>
+          <Button type="button" variant="destructive" disabled={s.busy} className="max-sm:flex-1" onClick={async () => (await confirm({ title: "Remove this constraint?", text: "Agents stop following it, and it can't be brought back.", action: "Remove" })) && void saveRule(s.page.id, { id: rule.id, remove: true, was: rule.was })}>
             Remove
           </Button>
         )}
@@ -528,6 +540,7 @@ function RuleForm({ s }: { s: BlueprintShown }) {
 /** A blueprint's constraints, over its text: its hard rules, which only you make, change or remove. */
 function Constraints({ s }: { s: BlueprintShown }) {
   const { page, rule } = s;
+  const owner = isOwner();
   return (
     <section className="mb-7" aria-label="Constraints">
       <h2 className="mb-1.5 text-meta font-medium text-muted-foreground">Constraints</h2>
@@ -540,7 +553,7 @@ function Constraints({ s }: { s: BlueprintShown }) {
           ) : (
             <li key={c.id} className="flex items-start justify-between gap-3 border-l-2 border-brand/60 pl-3">
               <span className="text-message">{inline(c.text)}</span>
-              {!rule && (
+              {!rule && owner && (
                 <Button variant="ghost" size="sm" className="-my-0.5 text-muted-foreground" onClick={() => patch({ rule: { id: c.id, text: c.text, was: c.text }, failed: undefined })}>
                   Change
                 </Button>
@@ -554,7 +567,7 @@ function Constraints({ s }: { s: BlueprintShown }) {
           </li>
         )}
       </ul>
-      {!rule && (
+      {!rule && owner && (
         <Button variant="ghost" size="sm" className="mt-1 -ml-2.5 text-muted-foreground" onClick={() => patch({ rule: { text: "" }, failed: undefined })}>
           Add a constraint
         </Button>
@@ -613,7 +626,7 @@ function BlueprintScreen({ s }: { s: BlueprintShown }) {
                 {data.reviews === 1 ? "1 review judged against it" : `${data.reviews} reviews judged against it`}
               </Link>
             )}
-            {!ruled && data.blueprint?.kind === "spec" && !data.removed && (
+            {!ruled && data.blueprint?.kind === "spec" && !data.removed && isOwner() && (
               <>
                 {" · "}
                 <button type="button" className="underline underline-offset-2" onClick={() => patch({ rule: { text: "" }, failed: undefined })}>
@@ -680,7 +693,7 @@ function HistoryScreen({ s }: { s: HistoryShown }) {
           ))}
         </Section>
       )}
-      {data.blueprint && !data.removed && (
+      {data.blueprint && !data.removed && isOwner() && (
         <div className="mt-2">
           {s.removing ? (
             <div className="flex flex-col gap-2.5 rounded-surface border p-3.5">

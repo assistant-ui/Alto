@@ -1,5 +1,6 @@
 // The webhook relay, a personal host's end (the cloud's end is relay.ts).
 // Plain fetch, no runtime of its own: the host kit exports it for Node.
+import { fromBase64 } from "../dashboard/src/lib/swbn/keys.ts";
 
 export const RELAY_LIMITS = {
   /** A delivery's body. */
@@ -74,7 +75,7 @@ export function relayClient(options: {
     };
     try {
       for (const d of deliveries) {
-        const delivery: RelayDelivery = { seq: d.seq, at: d.at, headers: d.headers, body: Uint8Array.from(atob(d.body), (c) => c.charCodeAt(0)), ...(d.last && { last: true }) };
+        const delivery: RelayDelivery = { seq: d.seq, at: d.at, headers: d.headers, body: fromBase64(d.body), ...(d.last && { last: true }) };
         try {
           await onDelivery(delivery);
           handled++;

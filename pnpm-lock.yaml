@@ -1433,6 +1433,9 @@ importers:
 
   packages/appos-ui:
     dependencies:
+      '@assistant-ui/appos':
+        specifier: workspace:*
+        version: link:../appos
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
