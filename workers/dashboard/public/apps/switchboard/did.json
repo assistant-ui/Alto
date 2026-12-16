@@ -10,10 +10,17 @@
       "type": "Multikey",
       "controller": "did:web:appos.assistant-ui.workers.dev:apps:switchboard",
       "publicKeyMultibase": "z6Mkt21geTDC4hmXfFYpTVLWtNc8NdztbLxq2icceFqg5nmx"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:switchboard#mint",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:apps:switchboard",
+      "publicKeyMultibase": "z6MkwVpM2NSPjNRBLNCPSXc7h4tTE3Wr36PiGh8em12MgH9r"
     }
   ],
   "assertionMethod": [
-    "did:web:appos.assistant-ui.workers.dev:apps:switchboard#appos"
+    "did:web:appos.assistant-ui.workers.dev:apps:switchboard#appos",
+    "did:web:appos.assistant-ui.workers.dev:apps:switchboard#mint"
   ],
   "service": [
     {

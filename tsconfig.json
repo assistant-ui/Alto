@@ -27,5 +27,5 @@
     "apps/code/extensions/runner/assets.mts",
     "scripts"
   ],
-  "exclude": ["apps/riff", "apps/examples", "packages/appos-cli"]
+  "exclude": ["apps/riff", "apps/examples", "packages/appos-cli", "packages/apposd"]
 }

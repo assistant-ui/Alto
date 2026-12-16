@@ -1,0 +1,25 @@
+{
+  "name": "apposd",
+  "version": "0.0.0",
+  "private": true,
+  "description": "An appOS host for your own machine, macOS or Linux: each LiveWorker file runs in its own walled box.",
+  "type": "module",
+  "bin": {
+    "apposd": "./src/cli.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "pnpm -w host:kit && node src/cli.ts start",
+    "typecheck": "pnpm -w host:kit && tsc --noEmit"
+  },
+  "dependencies": {
+    "@assistant-ui/pinboard": "0.21.1",
+    "hono": "^4.13.26"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2"
+  }
+}

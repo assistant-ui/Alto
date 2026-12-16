@@ -56,7 +56,7 @@ export function appPreflight(request: Request, templates: readonly string[]): Re
 
 /** The backend's answer to an app's own call, readable by that app's origin: its own headers, none of the platform's. */
 /**
- * The platform's headers an answer keeps for the app's page to hand the shell (appos-client ownCall), which shows
+ * The platform's headers an answer keeps for the app's page to hand the shell (@assistant-ui/appos ownCall), which shows
  * them to the person: the role the answer says, and an AI call the host refused (the shell checks that with the
  * cloud). The page's client hides them from the app's own code.
  */

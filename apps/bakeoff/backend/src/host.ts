@@ -1,5 +1,5 @@
 // Bakeoff's Statewire host: the file's state for the page, its commands, and its MCP server for runners and agents,
-// all one instance, served by appos-statewire's statewireFile (bakeoffHost). The runs live in the file's SQLite (Store).
+// all one instance, served by @assistant-ui/appos/statewire's statewireFile (bakeoffHost). The runs live in the file's SQLite (Store).
 //
 //   State      { runs: Run[], agents: Agent[] }      newest first: each run's row (store.ts); the agents the runners
 //                                                    heard from lately run (each says its own at every claim)
@@ -47,7 +47,7 @@
 // A runner (runner/runner.ts) is an agent on the file like any other, signed in as its owner: it waits for `queued`,
 // claims a run, runs the agent in a container, and sends what came of it.
 import { resource } from "@assistant-ui/tap";
-import { canWrite, statewireFile, type AppOSClaims, type FileEvents, type Sql as FileSql } from "appos-statewire/server";
+import { canWrite, statewireFile, type AppOSClaims, type FileEvents, type Sql as FileSql } from "@assistant-ui/appos/statewire";
 import { StatewireReject, getStateHost, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useEffect, useState } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";

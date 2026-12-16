@@ -54,7 +54,7 @@ An example is one of two kinds, told by which folders it has:
   its own frame…), so the example has that page too. Every other example is this kind.
 
 Either way the app is its own package, and so is the host: each has its own package.json, build and entry, and neither
-imports the other's files (`pnpm test` checks). The host gets the app's bundle the way any site would, as a built file.
+imports the other's files. The host gets the app's bundle the way any site would, as a built file.
 
 ```
 examples/
@@ -102,20 +102,20 @@ examples are grouped by feature area, `examples/<nn>-<area>/<nn>-<slug>/`, and t
 per area, each example a file in it. The numbers order areas and examples; the rest of an example's folder name is its
 slug, unique across areas, in its URL (`#/hello`) and its bundle's (`/apps/hello.wbn`). `pnpm apps` runs each app's
 own `build` and copies its `dist/app.wbn` into the gallery's `public/apps/` as `<slug>.wbn`. The gallery serves every
-example's backend on one origin, so a route name (`/api/ai`) belongs to one example only; `pnpm test` checks.
+example's backend on one origin, so a route name (`/api/ai`) belongs to one example only.
 
 An example opens on its App tab, the running app, in its own host page or, for an app alone, the gallery's. Beside it
 is a Source tab per codebase, Source for an app alone, Host Source and App Source for a host and an app, each what a
 fresh copy of that folder holds, as a tree beside the open file's code. A file in the URL (`#/ai/host/src/host.tsx`,
 `#/hello/app/main.tsx`) opens its codebase's tab on that file. Each example's essential lines, the ones it teaches,
 are highlighted, and its tabs open on the first file that has some; `gallery/essentials.ts` names them by their text,
-so `pnpm test` fails when an edit removes or duplicates one. The trees are [`@pierre/trees`](https://trees.software)
+so an edit can't move one onto another line. The trees are [`@pierre/trees`](https://trees.software)
 and the code [`@pierre/diffs`](https://diffs.com)'s `File`, Pierre's Shiki-based viewer, light or dark with the page.
 
 Each example's folder holds everything it uses, so it runs alone. An example that shows a host feature with another
 example's app has a copy of that app (Asking for permission, The built-in dialog, Spend limit and Failing an AI call
 have AI in an app's; Your own frame has Look before running's), and the AI examples' hosts each have the stand-in
-model; `pnpm test` checks the copies match.
+model; a change to one goes to its copies too.
 
 ## Run one on its own
 
@@ -140,13 +140,12 @@ An app alone: `pnpm build` in `app/` writes its bundle, `dist/app.wbn`, for any 
 3. Copy the example nearest to it into its feature area, `examples/<nn>-<area>/<nn>-<slug>/` (a new area is a folder
    with a README.md), and rename its packages (`appos-example-<slug>-app`, and `appos-example-<slug>-host` with the
    bundle's name, `/apps/<slug>.wbn`, in `host/package.json`'s `build:app` and `host/src/host.tsx`). Change its `README.md`, `app/` and `host/`. Copy what it needs from other examples, such as an
-   app or `echo-model.ts`, rather than importing across folders; a copied app goes in `COPIES` in
-   `scripts/examples.test.ts`.
+   app or `echo-model.ts`, rather than importing across folders.
 4. Write it as you'd want people to copy it: no workarounds, no comments that restate the code. If the API makes
    that hard, keep the example honest and write the problem down for vetting.
 5. Name its essential lines in `gallery/essentials.ts`: only the lines that teach the idea.
-6. Add a test to `tests/examples.spec.ts` that does what the README says.
-7. `pnpm install` (at the root), `pnpm apps <slug>`, look at it in `pnpm dev`, then `pnpm test` and `pnpm coverage`.
+6. `pnpm install` (at the root), `pnpm apps <slug>`, look at it in `pnpm dev` doing what its README says, then
+   `pnpm coverage`.
    If coverage went up, `pnpm coverage --update` and commit `coverage.json`.
 
 ## Checks
@@ -154,12 +153,9 @@ An app alone: `pnpm build` in `app/` writes its bundle, `dist/app.wbn`, for any 
 - `pnpm coverage`: the exports of `@assistant-ui/appos` and `@assistant-ui/appos-host` (each package's
   `public-exports.json`, which appOS's pre-push check keeps equal to what it exports) against what `examples/` imports.
   It fails when the examples use a different set than `coverage.json` lists: an export dropped, or a baseline left
-  stale. appOS's pre-push hook (`scripts/pre-push.sh`) runs it, and `pnpm test`, on every push to main, so a change
+  stale. appOS's pre-push hook (`scripts/pre-push.sh`) runs it on every push to main, so a change
   to either package that breaks an example's use of it doesn't land. `pnpm typecheck` (the gallery, then each app and
   host by its own tsconfig.json) is there to run by hand.
-- `pnpm test:e2e`: every example, built and served as in production on its own port (10295), in Chromium, and light
-  and dark in WebKit too. `BASE_URL=<url>` tests a gallery already running. On demand in CI
-  (`gh workflow run examples-e2e.yml -R assistant-ui/appOS`, optionally `-f base_url=<url>`).
 - `node scripts/shots.ts <dir> <base URL>`: screenshots of every example's App and Source tabs, desktop (Chromium) and
   phone (WebKit).
 

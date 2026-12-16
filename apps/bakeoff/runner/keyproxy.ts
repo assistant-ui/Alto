@@ -145,6 +145,8 @@ export interface KeyProxy {
   revoke(token: string): void;
   /** The tokens a run's token has counted. */
   used(token: string): number;
+  /** Stops listening and drops every connection, so nothing keeps the process up. */
+  close(): Promise<void>;
 }
 
 /**
@@ -282,11 +284,13 @@ function usageTap(sse: boolean, seen: (usage: Usage, final: boolean) => void): T
 
 /**
  * Starts the proxy on 127.0.0.1, on a port the system picks. `upstream` is Anthropic's API (or a gateway's, its path
- * kept), https or else on this machine, sent `apiKey` as x-api-key when there is one. A request must name one of
+ * kept), https or else on this machine, sent `apiKey` as x-api-key: it is required, as an upstream that takes a
+ * request without one would let a run call it directly, past this proxy's budget. A request must name one of
  * `hosts(port)` as its Host: the address its run was given, so a page in the run's browser can't use it (no Origin
  * either), and a model `models` matches. `say` gets a line per request, never a header's value or a body.
  */
-export async function startKeyProxy({ upstream, apiKey, hosts, models, say }: { upstream: string; apiKey?: string; hosts: (port: number) => string[]; models: RegExp; say: (line: string) => void }): Promise<KeyProxy> {
+export async function startKeyProxy({ upstream, apiKey, hosts, models, say }: { upstream: string; apiKey: string; hosts: (port: number) => string[]; models: RegExp; say: (line: string) => void }): Promise<KeyProxy> {
+  if (typeof apiKey !== "string" || !apiKey) throw new Error("The key proxy needs the API key it sends: without one, a run could call the upstream itself, past the proxy's budget.");
   const url = new URL(upstream);
   const local = url.hostname === "localhost" || url.hostname === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(url.hostname);
   if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) throw new Error(`The key proxy's upstream is https, or http on this machine only: not ${url.protocol}//${url.host}.`);
@@ -341,7 +345,7 @@ export async function startKeyProxy({ upstream, apiKey, hosts, models, say }: { 
     return {
       ...Object.fromEntries(Object.entries(headers).filter(([name]) => FORWARDED.test(name) && name !== "anthropic-beta")),
       ...(betas.length && { "anthropic-beta": betas.join(",") }),
-      ...(apiKey && { "x-api-key": apiKey }),
+      "x-api-key": apiKey,
       "accept-encoding": "identity",
       "content-length": String(length),
     };
@@ -554,5 +558,10 @@ export async function startKeyProxy({ upstream, apiKey, hosts, models, say }: { 
       if (run) shut(run);
     },
     used: (token) => runs.get(hash(token))?.used ?? 0,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
   };
 }

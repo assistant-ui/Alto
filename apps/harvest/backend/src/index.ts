@@ -19,7 +19,7 @@
 //     through any door (the page too, and the returns to New). The `harvest`
 //     CLI (apps/harvest/cli) calls these tools with its sign-in.
 //   The page's state and the MCP server are one Statewire host, served as the baseline app serves its host
-//     (apps/baseline, appos-statewire's statewireFile).
+//     (apps/baseline, @assistant-ui/appos/statewire's statewireFile).
 //   Every mark, through any door, needs a note saying why unless it is
 //   in-progress; fixed needs a link too, and snoozed its until, in ms
 //   (items.ts parseMark).
@@ -28,7 +28,7 @@
 //   status is then Harvest's own (changedBy "harvest"), and `marked` says so.
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { Items, PREVIEW_CHARS, RETURNS, SOURCES, STATES, isSource, isState, parseMark, type By, type Facts, type From, type Listed, type Mark, type Source, type Told } from "./items";
-import { canWrite, fileEvents, type FileEvents } from "appos-statewire/server";
+import { canWrite, fileEvents, type FileEvents } from "@assistant-ui/appos/statewire";
 import type { StatewireHost } from "statewire/host";
 import { harvestHost } from "./mcp";
 
@@ -65,7 +65,7 @@ export class Harvest extends DurableObject<Env> {
     this.#sql = (query, ...bindings) => sql.exec(query, ...bindings).toArray();
     this.#items = new Items(this.#sql);
     this.#events = fileEvents(sql);
-    // Until build 15 a change made while no MCP server listened waited in its own table, untold; appos-statewire
+    // Until build 15 a change made while no MCP server listened waited in its own table, untold; @assistant-ui/appos/statewire
     // keeps those now (fileEvents), so what waited goes there, in order, and the table goes.
     if (this.#sql(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'untold'`).length) {
       for (const row of this.#sql(`SELECT told FROM untold ORDER BY seq`)) {

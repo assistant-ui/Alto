@@ -426,7 +426,7 @@ export function agentSource(parent: string | null, companion?: string): string {
 
 /**
  * The attribute on the agent's script element. The element stays in the page even when the browser refused to run it,
- * so the SDK (packages/appos-client/src/parent-origin.ts) knows appOS served the page and its agent should have
+ * so the SDK (packages/appos/src/parent-origin.ts) knows appOS served the page and its agent should have
  * checked the parent: without the agent's word it trusts no parent.
  */
 export const AGENT_MARK = "data-appos-agent";

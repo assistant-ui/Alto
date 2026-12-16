@@ -35,7 +35,7 @@
 import { asTrust, canOpenCached, PUBLISHER_REQUIRED, parseDid, type Trust } from "../../../workers/dashboard/src/lib/swbn/identity.ts";
 import { browserTrustStore, checkSalt, copyId, copyOf, eraseCopy, keepTrust, preconnectSandbox, readTrust, EmbedError, type TrustStore } from "./copies.ts";
 import { EMBED_CACHE_PREFIX, manifestKept, readEmbedCache, writeEmbedRecord, type EmbedCacheEntry } from "./embed-cache.ts";
-import { innerBundle, isSigned, isWebBundle, parseSignedBundle, verifySignatures } from "../../../workers/dashboard/src/lib/swbn/integrity.ts";
+import { bytesHash, isSigned, isWebBundle, parseSignedBundle, verifySignatures } from "../../../workers/dashboard/src/lib/swbn/integrity.ts";
 import { verifyHead, type KeptPart } from "../../../workers/dashboard/src/lib/swbn/range.ts";
 import { sha256Hex, sha512Hex } from "../../../workers/dashboard/src/lib/swbn/digest.ts";
 import { checkUpdateUrl } from "../../../workers/dashboard/src/lib/swbn/updates.ts";
@@ -216,7 +216,7 @@ export async function loadBundle(src: string | URL | ArrayBuffer | Uint8Array, s
   if (!parseDid(signed.webBundleId)) {
     throw new EmbedError("bad-identity", `"${signed.webBundleId}" is not a DID appOS runs (did:key, did:web, did:plc).`);
   }
-  return { bytes, hash, build: await sha512Hex(innerBundle(view)), id: signed.webBundleId, signed: true, ...nameOf(signed.bundle) };
+  return { bytes, hash, build: await bytesHash(view), id: signed.webBundleId, signed: true, ...nameOf(signed.bundle) };
 }
 
 const isRemote = (src: AppSource): src is RemoteSrc => "remote" in src;

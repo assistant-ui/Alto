@@ -17,7 +17,8 @@ import {
 import { eraseAppData, launch, launchLinks, openSettings, sandboxOrigin, type AccessProblem, type OpenTiming } from "../lib/sandbox";
 import { primeSalt, runsOn } from "../lib/origins";
 import { APPS, db, LIVE_FILES, META } from "../lib/db";
-import { loadAccount, ownCloudTree, signIn, useAccount, type Account } from "../lib/cloud";
+import { loadAccount, ownCloudTree, useAccount, type Account } from "../lib/cloud";
+import { signIn } from "../lib/sign-in";
 import { CLOUD, parseLiveWorkerId } from "../lib/live-workers/model";
 import {
   closeTab,

@@ -181,7 +181,7 @@ reply, text and tool calls both ways. A string in `sendRequest`'s
 provider serves). The built-in extension only names the
 vendor; the workbench serves the model from the page
 (`languageModelProvider`, `embedder-language-model.patch`, `src/language-model.ts`), which makes
-each call with appos-client's `aiCall`, so nothing of appOS's AI reaches the
+each call with @assistant-ui/appos's `aiCall`, so nothing of appOS's AI reaches the
 extension host. Calls spend the person's AI, so the workbench asks before
 each extension's first request ("The extension 'X' wants to use the language
 models provided by appOS") and remembers an Allow; after a refusal it asks again on the next request. Every extension shares

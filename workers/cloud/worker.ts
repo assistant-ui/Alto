@@ -15,7 +15,8 @@
 //   KeyStore        one: the platform key that signs app tokens
 //   Inbox           one per user: notifications apps sent them, the apps they have files of, their profile
 //   Drive           one per user: their folders, and the name and folder of each file they own (drive.ts)
-//   Directory       one: handles, each person's unique name here (handles.ts)
+//   Directory       one: handles, each person's unique name here, and their latest sign-in's membership, email
+//                   included, for members-only checks (handles.ts)
 //   Workspace       one per user: their webhook relays' count, which files they let an agent into, and which app
 //                   holds each of their OS roles (roles.ts)
 //   AiAccount       one per user: their AI key (encrypted) and each app's spend limit (ai-account.ts)
@@ -26,6 +27,7 @@
 //   SignInRenewals  one: sign-in renewals in flight (renewals.ts)
 //   OAuthClients    one: registered OAuth clients and their rate limits (oauth-clients.ts)
 //   MintStore       one per Mint store (mint.ts)
+//   AgentSession    one per agent session: its agents' grants, its open files and its lane (agent-session.ts)
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { type Membership } from "./auth";
 import { fetchDidDocument, readCapped } from "../dashboard/src/lib/swbn/did-fetch";
@@ -55,7 +57,7 @@ import { DriveError, ROOT, Tree, type DriveFile, type Folder } from "./drive";
 import { Directory as HandleDirectory } from "./handles";
 import { HandleError } from "../dashboard/src/lib/handles";
 import { importUrlKey } from "./signed-url";
-import { generatePlatformKey, importSigningKey, importVerifyingKey, type SigningKey, type VerifyingKey } from "./token";
+import { cleanImage, generatePlatformKey, importSigningKey, importVerifyingKey, type SigningKey, type VerifyingKey } from "./token";
 import { fail } from "./answers";
 import { unnamedStorageNotice } from "./storage-warning";
 import { MAX_DEVICES, decidePush, pushGone, pushPayload, sendPush, vapidKey, type PushDevice, type PushPolicy } from "./push";
@@ -257,7 +259,7 @@ export async function getPublicWith(env: Env, raw: string, max: number, timeoutM
 function keptBundle(env: Env, url: URL): string | undefined {
   const m =
     url.origin === BUNDLES_ORIGIN
-      ? /^\/([^/]+)\/([0-9a-f]{128})$/.exec(url.pathname)
+      ? /^\/([^/]+)\/((?:[0-9a-f]{64}){1,2})$/.exec(url.pathname)
       : storeOrigins(env).includes(url.origin)
         ? BUNDLE_BY_HASH.exec(url.pathname)
         : null;
@@ -430,21 +432,22 @@ export class Inbox extends DurableObject<Env> {
     this.ctx.storage.kv.put("push-decided", next.decided);
     return stands;
   }
-  #devices(): PushDevice[] {
+  /** The devices the person turned notifications on for, newest first: ShellEntry lists them by id (GET /push/devices), never by endpoint. */
+  devices(): PushDevice[] {
     return this.ctx.storage.kv.get<PushDevice[]>("push-devices") ?? [];
   }
   /** A device turned on, in place of its subscription before; past MAX_DEVICES the oldest goes. */
   addDevice(d: PushDevice) {
-    this.ctx.storage.kv.put("push-devices", [d, ...this.#devices().filter((x) => x.endpoint !== d.endpoint)].slice(0, MAX_DEVICES));
+    this.ctx.storage.kv.put("push-devices", [d, ...this.devices().filter((x) => x.endpoint !== d.endpoint)].slice(0, MAX_DEVICES));
   }
   /** A device turned off or signed out of, or one its push service says is gone. */
   removeDevices(endpoints: string[]) {
-    const all = this.#devices();
+    const all = this.devices();
     const rest = all.filter((x) => !endpoints.includes(x.endpoint));
     if (rest.length !== all.length) this.ctx.storage.kv.put("push-devices", rest);
   }
   async #push(n: Notice, name: string) {
-    const devices = this.#devices();
+    const devices = this.devices();
     if (!devices.length) return;
     let key;
     try {
@@ -472,13 +475,16 @@ export class Inbox extends DurableObject<Env> {
   apps(): string[] {
     return this.ctx.storage.kv.get<string[]>("apps") ?? [];
   }
-  /** The person's name and avatar as accounts last gave them (ShellEntry, on each app token). No email is kept. */
+  /** The person's name and avatar as accounts last gave them (ShellEntry, on each app token). No email: only the Directory keeps one (handles.ts). */
   setProfile(p: Profile) {
     const prev = this.ctx.storage.kv.get<Profile>("profile");
     if (prev?.name !== p.name || prev?.image !== p.image) this.ctx.storage.kv.put("profile", p);
   }
   profile(): Profile | null {
-    return this.ctx.storage.kv.get<Profile>("profile") ?? null;
+    const p = this.ctx.storage.kv.get<Profile>("profile");
+    if (!p) return null;
+    const { image, ...rest } = p;
+    return { ...rest, ...(cleanImage(image) ? { image: cleanImage(image) } : {}) };
   }
 }
 
@@ -596,6 +602,8 @@ export class Directory extends DurableObject<Env> {
 
 /** The files with an agent of theirs a person's Workspace keeps pointers to, for the Accounts page. */
 const FILE_AGENTS = 200;
+/** The agent sessions a person's Workspace lists. */
+const AGENT_SESSIONS = 100;
 
 /** One person's own bookkeeping: their webhook relays' count, and pointers to the files they let an agent into. */
 export class Workspace extends DurableObject<Env> {
@@ -641,6 +649,20 @@ export class Workspace extends DurableObject<Env> {
     this.ctx.storage.kv.delete(`fileagent:${n.app}\n${n.lw}\n${n.grant}`);
   }
 
+  /** This person's agent sessions (agent-session.ts), by id: at most AGENT_SESSIONS, the oldest go. */
+  noteSession(id: string) {
+    const kv = this.ctx.storage.kv;
+    kv.put(`session:${id}`, Date.now());
+    const all = [...kv.list<number>({ prefix: "session:" })].sort((a, b) => a[1] - b[1]);
+    for (const [k] of all.slice(0, Math.max(0, all.length - AGENT_SESSIONS))) kv.delete(k);
+  }
+  sessions(): string[] {
+    return [...this.ctx.storage.kv.list<number>({ prefix: "session:" })].sort((a, b) => b[1] - a[1]).map(([k]) => k.slice("session:".length));
+  }
+  forgetSession(id: string) {
+    this.ctx.storage.kv.delete(`session:${id}`);
+  }
+
   /**
    * Which app holds each of this person's OS roles (none: the built-in one; roles.ts). A holder appOS doesn't list,
    * picked while it had a developer mode, reads as none; its row and the old "roles-dev" flag stay as they are.
@@ -658,7 +680,7 @@ export class Workspace extends DurableObject<Env> {
   }
 }
 
-/** What appOS knows of a person besides their id: a display name and an avatar URL. Never an email. */
+/** What appOS shows of a person besides their id: a display name and an avatar URL. Never an email. */
 export interface Profile {
   name?: string;
   image?: string;
@@ -867,6 +889,11 @@ export interface Call {
   /** A request from the open web: no user, no token (AppEntry #atAddress). */
   open?: true;
   /**
+   * The highest role the call runs with (ROLE_CAP_HEADER): a file another app shows (appos.embedFile) is a viewer's,
+   * whatever the person's role. Only lowers: the app, _info and the shell all see the capped role.
+   */
+  cap?: "viewer";
+  /**
    * A GET or HEAD at a signed URL (AppEntry #atAddress): no user, no token; the
    * signature the LiveWorker asked for lets it in. `exp` is its expiry (epoch seconds), when an event stream ends;
    * `grant`, the open-web grant it was signed under (its `at`), which must still be the file's.
@@ -883,11 +910,15 @@ export interface Call {
    * env.appos.caller().serving. Never from a client.
    */
   serving?: { role: RoleName; app: string };
+  /**
+   * An agent session's relay to the file's MCP server (agent-session.ts): the person's own call to /mcp alone, capped at
+   * the role the file was opened with; `grant`, `client` and `name`, the session's agent that made it (none: the session
+   * itself, listing what the file offers). Never from a client.
+   */
+  session?: { id: string; role: Role; grant?: string; client?: string; name?: string };
 }
 
 // --- AppEntry: requests an app made through its backend handle (through the dashboard worker)
-
-export const HASH = /^[0-9a-f]{128}$/;
 
 export function safeDecode(s: string): string {
   try {
@@ -927,6 +958,7 @@ export { ConnectionsAccount as GithubAccount };
 export { AppRunner } from "./app-runner";
 export { LiveFile, FileQuota, AiAccount, HookRelay, SignInRenewals, OAuthClients, MintStore };
 export { DbatStore } from "./dbat";
+export { AgentSession } from "./agent-session";
 
 /**
  * `search` without the parameters `names` holds (by name as URLSearchParams reads it), the rest byte for byte and in

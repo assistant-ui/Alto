@@ -45,12 +45,20 @@ export interface AppTokenClaims {
 /** A display name as the cloud keeps it: control characters out, spaces collapsed, at most 100 characters; undefined when empty. */
 export const cleanName = (v: unknown): string | undefined => cleanText(v, 100);
 
-/** An avatar URL as the cloud keeps it: https, at most 512 characters. */
+/**
+ * accounts' pictures moved hosts: the old one 404s them now, the new one serves the same keys. Profiles kept from
+ * before the move (a LiveWorker's, an Inbox's) still name the old one until that person is seen again.
+ */
+const LEGACY_PICTURE = /^https:\/\/assets\.assistant-ui\.com\/(avatars|logos)\//;
+const PICTURE_HOST = "https://accounts-assets.cdn.auiusercontent.com/";
+
+/** An avatar URL as the cloud keeps and hands it out: https, at most 512 characters, on accounts' current host. */
 export function cleanImage(v: unknown): string | undefined {
   if (typeof v !== "string" || v.length > 512) return undefined;
   try {
     const u = new URL(v);
-    return u.protocol === "https:" && !u.username && !u.password ? u.href : undefined;
+    if (u.protocol !== "https:" || u.username || u.password) return undefined;
+    return LEGACY_PICTURE.test(u.href) ? PICTURE_HOST + u.href.slice("https://assets.assistant-ui.com/".length) : u.href;
   } catch {
     return undefined;
   }

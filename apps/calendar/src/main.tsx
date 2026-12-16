@@ -7,7 +7,7 @@ import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { Button } from "appos-ui";
 import { GoogleSetup, type GoogleWords } from "../../shared/google/SignIn";
 import { googleCalendar } from "../../shared/google/clients";
-import { callDirect } from "../../shared/direct";
+import { callDirect, problemOf, type Problem } from "../../shared/direct";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { CalendarEvent } from "../backend/src/index";
@@ -131,7 +131,7 @@ function Events({ worker }: { worker: LiveWorker }) {
   const [events, setEvents] = useState<CalendarEvent[]>();
   /** Google has events past the ones listed (the read stopped at its most, 250). */
   const [more, setMore] = useState(false);
-  const [problem, setProblem] = useState<string>();
+  const [problem, setProblem] = useState<Problem>();
   /** The days the latest read was for, as instants: past midnight, or in another time zone (either end), it's read
    * again, so Today is today's here. */
   const loadedFor = useRef<string>(undefined);
@@ -170,7 +170,7 @@ function Events({ worker }: { worker: LiveWorker }) {
       setProblem(undefined);
     } catch (e) {
       if (mine !== reads.current) return;
-      setProblem(errorText(e));
+      setProblem(problemOf(e));
     }
   }, [worker]);
   useEffect(() => void load(), [load]);
@@ -206,10 +206,10 @@ function Events({ worker }: { worker: LiveWorker }) {
   if (problem)
     return (
       <div className="py-6" data-problem>
-        <p>{problem}</p>
+        <p>{problem.text}</p>
         <div className="flex gap-2 pt-3">
-          <Button variant="ghost" onClick={() => void load()}>
-            Try again
+          <Button variant={problem.signIn ? "default" : "ghost"} onClick={() => void load()}>
+            {problem.signIn ? "Sign in" : "Try again"}
           </Button>
         </div>
       </div>
@@ -266,7 +266,7 @@ function Accounts({ worker, google, onChange, onDone }: { worker: LiveWorker; go
 
 function App({ worker }: { worker: LiveWorker }) {
   const [google, setGoogle] = useState<Status>();
-  const [problem, setProblem] = useState<string>();
+  const [problem, setProblem] = useState<Problem>();
   const [settings, setSettings] = useState(false);
   const refresh = useCallback(() => {
     callDirect<Status>(worker, "status").then(
@@ -274,12 +274,12 @@ function App({ worker }: { worker: LiveWorker }) {
         setGoogle(s);
         setProblem(undefined);
       },
-      (e) => setProblem(errorText(e)),
+      (e) => setProblem(problemOf(e)),
     );
   }, [worker]);
   useEffect(() => refresh(), [refresh]);
 
-  if (!google) return <Message text={problem ?? "Opening…"} />;
+  if (!google) return problem ? <Message text={problem.text} action={{ label: problem.signIn ? "Sign in" : "Try again", run: refresh }} /> : <Message text="Opening…" />;
   if (!google.account || settings) return <Accounts worker={worker} google={google} onChange={refresh} {...(google.account && { onDone: () => setSettings(false) })} />;
   return (
     <div className="text-body">
@@ -297,13 +297,19 @@ function App({ worker }: { worker: LiveWorker }) {
   );
 }
 
-function Message({ text }: { text: string }) {
+/** A page of words, with its way on when it's a problem (`action`). */
+function Message({ text, action }: { text: string; action?: { label: string; run: () => void } }) {
   return (
     <div className="text-body">
       <header className="flex h-bar items-center border-b bg-background px-gutter">
         <h1 className="text-title">Calendar</h1>
       </header>
-      <p className="py-6 text-center text-muted-foreground">{text}</p>
+      <p className="px-gutter py-6 text-center text-muted-foreground">{text}</p>
+      {action && (
+        <div className="flex justify-center">
+          <Button onClick={action.run}>{action.label}</Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -324,4 +330,6 @@ async function start(): Promise<{ worker?: LiveWorker; problem?: string }> {
   }
 }
 
-void start().then((shown) => createRoot(document.getElementById("root")!).render(shown.worker ? <App worker={shown.worker} /> : <Message text={shown.problem ?? ""} />));
+void start().then((shown) =>
+  createRoot(document.getElementById("root")!).render(shown.worker ? <App worker={shown.worker} /> : <Message text={shown.problem ?? ""} action={{ label: "Try again", run: () => location.reload() }} />),
+);

@@ -14,7 +14,7 @@
 //   - `pnpm app dev <name>` runs it and `pnpm app publish <name>` releases it (scripts/app.mjs). Its backend is a
 //     workspace package already (pnpm-workspace.yaml: apps/*/backend).
 //
-// Everything else it uses is shared and stays shared: appos-client, appos-statewire, appos-ui, appos-cli, and the
+// Everything else it uses is shared and stays shared: appos (and its /statewire), appos-ui, appos-cli, and the
 // build and publish scripts (apps/static-app.vite.ts, scripts/app-publish.mjs). A change to those reaches the app on
 // its next publish. <name> is 1 to 16 lowercase letters or digits, starting with a letter: the app's folder, its file
 // extension, its DID's last part and its feed's folder.
