@@ -1,10 +1,11 @@
 // The page's hunch reviews (backend/src/reviews.ts): the loop's steps as Simon meets them.
 //   /r        Delegate: trust per principle over its last reviews; Calibrate: the philosophy edits waiting; the reviews
 //   /r/<id>   one review. Verify: the agent's hunches, each checked against the code, with evidence that opens in the
-//             diff. Compare: Simon agrees or disagrees with each verdict (a one-line note), and adds hunches it missed.
+//             diff. Compare: Simon agrees or disagrees with each verdict (a one-line note), and adds hunches it missed
+//             (or takes one back).
 // He still reviews the change himself; this page is where his hunches meet the agent's. Quiet like the rest: one tap
 // records an answer, nothing moves on its own.
-import { Button, cn, Input, Select } from "appos-ui";
+import { Button, cn, ConfirmButton, Input, Select } from "appos-ui";
 import { LineCounts } from "appos-ui/diff";
 import { useEffect, useRef, useState } from "react";
 import type { Answer, Evidence, Hunch, Miss, PrincipleTrust, Review, ReviewSummary, Trust } from "../backend/src/reviews";
@@ -251,6 +252,17 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
     setMissBusy(false);
   }
 
+  /** A miss taken back (a slip): it stops counting against trust. */
+  async function removeMiss(m: Miss) {
+    setMissProblem(undefined);
+    try {
+      await post(`/reviews/${id}/miss/${m.id}/remove`, {});
+      await readAgain();
+    } catch (e) {
+      setMissProblem(errorText(e));
+    }
+  }
+
   const answerOf = new Map(answers.map((a) => [a.hunch, a]));
   const judged = r.hunches.filter((h) => answerOf.has(h.id)).length;
   const sized = s.additions !== undefined || s.deletions !== undefined;
@@ -439,6 +451,13 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
                 {`${m.principle ?? "No principle"} · `}
                 <Time at={m.at} />
               </>
+            }
+            aside={
+              owner && (
+                <ConfirmButton ask="Remove?" className="-my-0.5" onConfirm={() => void removeMiss(m)}>
+                  Remove
+                </ConfirmButton>
+              )
             }
           />
         ))}

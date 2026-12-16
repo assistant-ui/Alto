@@ -8,7 +8,7 @@
 // sign-in, none: the page asks for it.
 //
 // The page's calls (RPC), the file's owner only and never an agent's CLI (caller().via): mail is shown to the person
-// in this app and goes nowhere else. status(), folders(), list(query, { limit }), message(id), forgetKept() (after a
+// in this app and goes nowhere else. status(), folders(), list(query, { limit, after }), message(id), forgetKept() (after a
 // sign-out).
 //
 // Offline first: every list and message read is kept here (sealed: shared/google/vault.ts), so the page still has
@@ -145,12 +145,14 @@ export class Mail extends DurableObject {
     return (await this.#read("list", `folders:${source.kind}`, async () => ({ folders: await source.folders() }))).folders;
   }
 
-  async list(query: unknown, opts?: { limit?: unknown }): Promise<Kept<MailList>> {
+  /** One page of the list; `after` (an answer's own) is where the next one starts. */
+  async list(query: unknown, opts?: { limit?: unknown; after?: unknown }): Promise<Kept<MailList>> {
     this.#person();
     const q = typeof query === "string" ? query.trim().slice(0, 500) : "";
     const limit = Number.isInteger(opts?.limit) ? Math.min(Math.max(opts!.limit as number, 1), MAX_LIMIT) : 25;
+    const after = typeof opts?.after === "string" ? opts.after.slice(0, 500) : "";
     const source = await this.#needSource();
-    return this.#read("list", `list:${source.kind}:${limit}:${q}`, () => source.list(q, limit));
+    return this.#read("list", `list:${source.kind}:${limit}:${after}:${q}`, () => source.list(q, limit, after));
   }
 
   /** One message. A message doesn't change once read, so the kept copy answers first; `refresh` reads it again. */

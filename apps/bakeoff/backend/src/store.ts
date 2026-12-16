@@ -87,6 +87,8 @@ export interface Run {
   on?: Place;
   /** A run copied in from another file that hasn't all arrived yet (an interrupted copy): not finished here. */
   copying?: true;
+  /** A running run someone stopped: its runner stops it at its next log or progress call. */
+  stopping?: true;
 }
 
 /**
@@ -216,6 +218,8 @@ const runOf = (r: Record<string, unknown>): Run => ({
   ...(r.craft != null && { craft: JSON.parse(String(r.craft)) as Craft }),
   ...(r.place != null && { on: String(r.place) as Place }),
   ...(r.copying === 1 && { copying: true as const }),
+  // Only a running run is stopping: one that ended since keeps the mark, and it means nothing then.
+  ...(r.stopping === 1 && r.status === "running" && { stopping: true as const }),
 });
 /** Which kind of run a row is, in SQL. */
 const KIND_SQL = "(CASE WHEN craft IS NOT NULL THEN 'craft' WHEN source IS NULL THEN 'build' ELSE 'convert' END)";
@@ -238,7 +242,8 @@ export class Store {
     // Build 11: a craft run's job, where a run runs, and a craft run's progress.
     // Later: the ticket of the claim that took a run, so a claim sent again after a lost answer gets the same run; and
     // of the log call that added an entry (on its first), so one sent again after a lost answer adds nothing twice.
-    for (const [table, column] of [["runs", "model TEXT"], ["log", "call TEXT"], ["log", "error INTEGER"], ["runs", "effort TEXT"], ["log", "title TEXT"], ["runs", "source INTEGER"], ["runs", "app TEXT"], ["runs", "copying INTEGER"], ["runs", "craft TEXT"], ["runs", "place TEXT"], ["runs", "progress TEXT"], ["runs", "ticket TEXT"], ["log", "ticket TEXT"]]) {
+    // Then: whether someone stopped a running run (cancel).
+    for (const [table, column] of [["runs", "model TEXT"], ["log", "call TEXT"], ["log", "error INTEGER"], ["runs", "effort TEXT"], ["log", "title TEXT"], ["runs", "source INTEGER"], ["runs", "app TEXT"], ["runs", "copying INTEGER"], ["runs", "craft TEXT"], ["runs", "place TEXT"], ["runs", "progress TEXT"], ["runs", "ticket TEXT"], ["log", "ticket TEXT"], ["runs", "stopping INTEGER"]]) {
       try {
         sql(`ALTER TABLE ${table} ADD COLUMN ${column}`);
       } catch {
@@ -315,6 +320,27 @@ export class Store {
   progress(id: number): Progress | undefined {
     const [r] = this.#sql(`SELECT progress FROM runs WHERE id = ?`, id);
     return r?.progress == null ? undefined : (JSON.parse(String(r.progress)) as Progress);
+  }
+
+  /** Run `id` marked for its runner to stop. */
+  stop(id: number): Run {
+    const [r] = this.#sql(`UPDATE runs SET stopping = 1 WHERE id = ? RETURNING *`, id);
+    return runOf(r!);
+  }
+
+  /** The names of run `id`'s images, whose bytes are blobs. */
+  images(id: number): string[] {
+    return this.#sql(`SELECT name FROM images WHERE run = ?`, id).map((r) => String(r.name));
+  }
+
+  /** Run `id` and everything it keeps here gone (not its blobs). */
+  remove(id: number): void {
+    for (const table of ["log", "files", "trace", "images", "runs"]) this.#sql(`DELETE FROM ${table} WHERE ${table === "runs" ? "id" : "run"} = ?`, id);
+  }
+
+  /** Every convert run of run `from`. */
+  conversions(from: number): Run[] {
+    return this.#sql(`SELECT * FROM runs WHERE source = ?`, from).map(runOf);
   }
 
   /** The newest convert run of run `from` that hasn't failed. */
@@ -455,7 +481,7 @@ export class Store {
    */
   copyIn(run: Run, commits: readonly Commit[]): Run {
     // A copy of it that stopped partway (still copying) starts over: what arrived of it goes.
-    if (this.copying(run.id)) for (const table of ["log", "files", "trace", "images", "runs"]) this.#sql(`DELETE FROM ${table} WHERE ${table === "runs" ? "id" : "run"} = ?`, run.id);
+    if (this.copying(run.id)) this.remove(run.id);
     const [r] = this.#sql(
       `INSERT INTO runs (id, prompt, agent, model, effort, status, created, started, finished, runner, error, commits, source, app, files, lines, craft, place, copying)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1) RETURNING *`,

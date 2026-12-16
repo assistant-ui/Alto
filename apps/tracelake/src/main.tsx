@@ -256,7 +256,7 @@ function Tracelake({ worker }: { worker: LiveWorker }) {
         </div>
       )}
       <main className="px-gutter pb-10">
-        {!state ? <Waiting connection={client.connection} worker={worker} loading="Loading the sessions…" failed="The sessions didn't load." /> : !place ? <Sessions state={state} worker={worker} /> : session ? <SessionPage key={pathOf(session)} worker={worker} session={session} /> : <p className="py-10 text-center text-muted-foreground">No such session.</p>}
+        {!state ? <Waiting connection={client.connection} worker={worker} loading="Loading the sessions…" failed="The sessions didn't load." /> : !place ? <Sessions state={state} worker={worker} /> : session ? <SessionPage key={pathOf(session)} worker={worker} session={session} onDeleted={() => goTo("/")} /> : <p className="py-10 text-center text-muted-foreground">No such session.</p>}
       </main>
     </>
   );
