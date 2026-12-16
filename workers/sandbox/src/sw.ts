@@ -220,7 +220,7 @@ function repin(): Promise<string | undefined> {
   return repinning;
 }
 
-/** A companionPin: a bundle's SHA-512, hex, or "range:" and a head's SHA-256, hex. */
+/** A companionPin: an unsigned bundle's SHA-512, hex, or "range:" and a head's SHA-256, hex. */
 const PIN = /^(?:[0-9a-f]{128}|range:[0-9a-f]{64})$/;
 
 /** appos.companion from an unsigned .wbn's manifest. */
@@ -429,11 +429,13 @@ async function serveRange(
   const navigate = request.mode === "navigate";
   const entry: FileEntry | undefined = bundle.find(url.pathname, navigate);
   if (!entry) return text(404, "Not found in bundle");
-  const type = Object.entries(entry.headers).find(([k]) => k.toLowerCase() === "content-type")?.[1] ?? "";
   try {
+    // An appOS bundle's file says its status and headers once read: it is read whole first.
+    const read = entry.response ? await bundle.file(entry, waitUntil) : undefined;
+    const type = Object.entries(entry.headers).find(([k]) => k.toLowerCase() === "content-type")?.[1] ?? "";
     if (isDocument(type)) {
       if (waitUntil) waitUntil(bundle.warmCachedStartup().catch(() => {}));
-      return await serve({ path: entry.path, status: entry.status, headers: entry.headers, body: await bundle.file(entry, waitUntil) }, null, parent);
+      return await serve({ path: entry.path, status: entry.status, headers: entry.headers, body: read ?? (await bundle.file(entry, waitUntil)) }, null, parent);
     }
     // The first bytes it needs, read (or found in the cache) before the answer starts: a file that can't be read now
     // fails here, with a status and a reason, not as a broken stream.
@@ -450,10 +452,10 @@ async function serveRange(
     // A script the boot page put in as this origin's own response (range.ts primeScripts): that entry, its bytes checked,
     // so the browser's compiled code for it is used again.
     if (!rangeHeader && isScript(entry)) {
-      const hit = await cachedScript(request.url, entry).catch(() => undefined);
+      const hit = await cachedScript(request.url, entry, read).catch(() => undefined);
       if (hit) return hit;
     }
-    const bytes = entry.length > 0 ? await bundle.file(entry, waitUntil) : new Uint8Array(0);
+    const bytes = read ?? (entry.length > 0 ? await bundle.file(entry, waitUntil) : new Uint8Array(0));
     return bundle.respond(entry, rangeHeader, bytes, undefined, waitUntil);
   } catch (error) {
     // A page whose files went from the cache (localOnlySource): the server's "no app here" page, so appOS boots it the
@@ -825,7 +827,7 @@ async function servedBuild(database: IDBDatabase, meta: OriginMeta, keys: string
   const app = await remoteApp(meta);
   if (app) return `remote:${app.base}`;
   const bundle = await rangeApp(database, true, meta);
-  if (bundle) return bundle.head.signed.signatures.some((sig) => keys.includes(formatKey(sig.key))) ? hex(bundle.head.list.wbn) : undefined;
+  if (bundle) return bundle.head.signed.signatures.some((sig) => keys.includes(formatKey(sig.key))) ? hex(bundle.head.list.hash) : undefined;
   return (await verifiedBundle(database, meta))?.bundleHash;
 }
 

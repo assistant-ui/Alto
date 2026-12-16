@@ -187,7 +187,7 @@ export function Authorize({ device = false }: { device?: boolean }) {
           <li>
             <span>As</span>
             <span>
-              {req.session ? `${me}, in the files you open in this session, at the role you open each with. Nothing else, and you can disconnect it in the Agents tab.` : `${me}, ${req.role}. It can do what you can do in this file, and nothing in your other files.`}
+              {req.session ? `${me}, in the files you open in this session, at the role you open each with. Nothing else, and you can disconnect it in Agents, in appOS's menu.` : `${me}, ${req.role}. It can do what you can do in this file, and nothing in your other files.`}
             </span>
           </li>
           <li>

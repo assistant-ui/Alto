@@ -4,7 +4,14 @@ Every appOS app is signed, and every app is its own DID. The DID decides the ori
 
 ## Signed bundles
 
-An app file is a Signed Web Bundle (`.swbn`): an integrity block in front of a `.wbn`, as in the [integrity signature explainer](https://github.com/WICG/webpackage/blob/main/explainers/integrity-signature.md), in the form Chrome and wbn-sign write.
+An app file is a Web Bundle (`.wbn`, version b2) with two more sections, which other Web Bundle readers skip:
+
+- `integrity`: `[ { "index" => SHA-256, "primary" => SHA-256 }, responses ]`, where `responses` is one 32-byte SHA-256 per index entry, in index order, each over the bytes the index points at (the response, `[headers, body]`). The SHA-256 of this section is the build hash: the build's name, the same whether it is signed or not.
+- `signature`: `[ [ key, sig ], … ]`. `key` is a multikey (`z6Mk…`, Ed25519); `sig` signs the line `appos-bundle-integrity` and a newline, then the build hash. A key type appOS doesn't know is skipped and doesn't count as a signer.
+
+The app's DID is its manifest's `appos.did`. Each file checks on its own, so a bundle on any static host that answers Range requests opens file by file.
+
+A build with a file of 4 MiB or more is still a Signed Web Bundle (`.swbn`), until appOS bundles hash big files in pieces: an integrity block in front of a `.wbn`, as in the [integrity signature explainer](https://github.com/WICG/webpackage/blob/main/explainers/integrity-signature.md), in the form Chrome and wbn-sign write.
 
 - Magic `F0 9F 96 8B F0 9F 93 A6`, version `32 62 00 00` (`2b\0\0`). Other versions are refused.
 - Attributes: `{"webBundleId": "<the app's DID>"}`.
@@ -86,14 +93,14 @@ Before AUI-856 an app ran on its id's own label, `base32(SHA-256(UTF-8 DID))` (5
 
 The app's own origin checks every bundle before it runs it: one appOS hands over, or one it reads by range from where it is published. appOS can't skip any of this.
 
-1. The file has a version 2b integrity block. Unsigned bundles are refused.
-2. Every signature matches the contents.
-3. If the manifest has `appos.did`, it equals the `webBundleId`.
+1. The file is signed: a signature section, or a version 2b integrity block. Unsigned bundles are refused.
+2. Every signature matches the contents, and each file its hash before it is used.
+3. The manifest's `appos.did` names the app (a `.swbn`: if it has one, it equals the `webBundleId`).
 4. The DID is resolved again, and its keys include a key that signed the bundle.
 5. The label of the DID equals this origin's label.
 6. The build is not lower than the highest one this origin ran.
 
-A bundle handed over is kept under the SHA-512 of its contents. For one read by range, the origin keeps its signed head and the files it read, each checked against the signed file list. Either is checked again, from storage, every time the app opens. The DID's keys are cached on its origin, so apps open offline. They are checked again on every update, and every 10 minutes when online. If the document stops listing the key, the app is removed from its origin; the person can still [fork](#forks) the build they have.
+A bundle handed over is kept under its hash: the build hash, or a `.swbn`'s SHA-512 of its `.wbn`. For one read by range, the origin keeps its signed head and the files it read, each checked against the signed file list. Either is checked again, from storage, every time the app opens. The DID's keys are cached on its origin, so apps open offline. They are checked again on every update, and every 10 minutes when online. If the document stops listing the key, the app is removed from its origin; the person can still [fork](#forks) the build they have.
 
 ## Changing keys
 
@@ -113,7 +120,7 @@ A person can [pin](03-updates.md#pin-to-a-key) their copy of a `did:web` or `did
 pnpm appos keygen todo.key --did did:web:simonfarshid.com:apps:todo
 # serve the printed did.json at https://simonfarshid.com/apps/todo/did.json
 pnpm appos sign ./my-app --key todo.key --did did:web:simonfarshid.com:apps:todo
-# → my-app.swbn, ready to host or drop on appOS
+# → my-app.wbn, signed, ready to host or drop on appOS
 ```
 
 The did.json lists the public key:
@@ -166,7 +173,7 @@ Only a bundle packed by appOS's packer (`appos sign`, `appos push`, `@assistant-
 
 ### `appos.heritage`
 
-Where a fork came from, in its signed manifest, so it travels with the `.swbn`:
+Where a fork came from, in its signed manifest, so it travels with the bundle:
 
 ```json
 "appos": {
@@ -193,8 +200,8 @@ A file belongs to its app, so a fork starts with none. The original's files stay
 - `did:plc`: "by did:plc:… ✓".
 - `did:key`, made here (a dev app, `appos push`, or a [fork](#forks)): "Made on this device". A fork also says "Forked from Mail by example.com", with no check mark.
 - `did:key`, installed from an unsigned `.wbn`: "Unsigned". It has no publisher signature; appOS signed it on this device so it can run in its own sandbox.
-- `did:key`, a `.swbn` signed by someone else's key: "Unverified publisher".
+- `did:key`, a bundle signed by someone else's key: "Unverified publisher".
 
 ## Save an app file
 
-"Download", in an app's menu on the home screen or in App info, saves the exact `.swbn` its origin verified, as `<name>-<version>.swbn`. Installed somewhere else, it keeps its DID, and runs on that appOS's origin for it. A `did:key` app shows there as "Unverified publisher", because only this device holds its key: updates can only come from here.
+"Download", in an app's menu on the home screen or in App info, saves the exact bundle its origin verified, as `<name>-<version>.wbn` (`.swbn` for one signed so). Installed somewhere else, it keeps its DID, and runs on that appOS's origin for it. A `did:key` app shows there as "Unverified publisher", because only this device holds its key: updates can only come from here.

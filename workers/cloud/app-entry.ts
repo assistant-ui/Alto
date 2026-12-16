@@ -1,6 +1,7 @@
 // AppEntry: the Worker entrypoint for an app's own origin and a file's address: who calls, and the way to its
 // LiveWorker (AppRunner). Moved out of worker.ts as it was.
 import { randomId } from "./b64";
+import { BUNDLE_HASH } from "../dashboard/src/lib/swbn/integrity";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { labelForId, parseDid } from "../dashboard/src/lib/swbn/identity";
 import { shellOnlyCall } from "../dashboard/src/lib/shell-calls";
@@ -25,7 +26,7 @@ import { FILE_TOKEN_TYPE, TOKEN_ISSUER, TokenError, carriesPlatformToken, peekTo
 import { NO_STORE, fail, json } from "./answers";
 import type { AppStore, KeysRefusal } from "./app-store";
 import { sessionOfPath, sessionPath, sessionTokenFits } from "./agent-sessions";
-import { AGENT_REFUSED, type Call, type Env, HASH, LIMITS, appHeaders, log, platformKeys, safeDecode, shellOrigins, signedOut, urlKey, withoutParams, withoutPlatformHeaders } from "./worker";
+import { AGENT_REFUSED, type Call, type Env, LIMITS, appHeaders, log, platformKeys, safeDecode, shellOrigins, signedOut, urlKey, withoutParams, withoutPlatformHeaders } from "./worker";
 
 /**
  * A file's address, refused (AppEntry #atAddress): the one answer for an address that names nothing and for every
@@ -215,7 +216,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       if (claims.via === "cli") return fail("shell-only", "Only appOS itself says which build a person runs.", 403);
       if (request.method !== "POST") return fail("method", "POST.", 405);
       const store = this.ctx.exports.AppStore.getByName(claims.aud);
-      const record: Deployed | null = HASH.test(hash) ? await store.get(hash) : null;
+      const record: Deployed | null = BUNDLE_HASH.test(hash) ? await store.get(hash) : null;
       if (!record) return fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash });
       await store.allowServerNetwork(claims.sub, record.network);
       return json({ allowed: true });
@@ -224,7 +225,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     if (target.kind === "create") {
       // A new LiveWorker in the cloud with a fresh key, owned by the caller.
       if (request.method !== "POST") return fail("method", "POST.", 405);
-      const record: Deployed | null = HASH.test(hash) ? await this.ctx.exports.AppStore.getByName(claims.aud).get(hash) : null;
+      const record: Deployed | null = BUNDLE_HASH.test(hash) ? await this.ctx.exports.AppStore.getByName(claims.aud).get(hash) : null;
       if (!record) return fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash });
       if (!record.backend?.classes.includes(target.className)) {
         return fail("no-class", `This app declares no LiveWorker ${target.className}.`, 404);
@@ -253,7 +254,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       client: {
         ...(version !== undefined ? { version } : {}),
         ...(build !== undefined ? { build } : {}),
-        ...(HASH.test(hash) ? { hash } : {}),
+        ...(BUNDLE_HASH.test(hash) ? { hash } : {}),
       },
       ...(claims.name || claims.img ? { profile: { name: claims.name, image: claims.img } } : {}),
       ...(claims.via === "cli" ? { via: "cli" as const } : {}),
@@ -536,11 +537,11 @@ export class AppEntry extends WorkerEntrypoint<Env> {
   async #server(request: Request, url: URL, claims: { aud: string; lbl: string; sub: string }, hash: string, path: string, fromShell: boolean): Promise<Response> {
     const started = Date.now();
     const store = this.ctx.exports.AppStore.getByName(claims.aud);
-    const stored: { record: Deployed; code: string } | { retired: number } | { refused: KeysRefusal } | null = HASH.test(hash) ? await store.serverCode(hash) : null;
+    const stored: { record: Deployed; code: string } | { retired: number } | { refused: KeysRefusal } | null = BUNDLE_HASH.test(hash) ? await store.serverCode(hash) : null;
     if (stored && "retired" in stored) return fail("build-retired", `The publisher retired this build's server: update the app to build ${stored.retired} or later.`, 409);
     if (stored && "refused" in stored) return fail(stored.refused.error, stored.refused.message, stored.refused.status);
     if (!stored) {
-      const known = HASH.test(hash) && (await store.get(hash));
+      const known = BUNDLE_HASH.test(hash) && (await store.get(hash));
       return known ? fail("no-server", "This app declares no appos.server.", 404) : fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash });
     }
     const { record, code } = stored;

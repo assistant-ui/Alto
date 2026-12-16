@@ -1,5 +1,5 @@
 /**
- * `appos session …`: appOS agent sessions (the Agents tab; workers/cloud/agent-session.ts), on the CLI's own sign-in
+ * `appos session …`: appOS agent sessions (Agents in appOS's menu; workers/cloud/agent-session.ts), on the CLI's own sign-in
  * (`appos login <host>`): the device login's access token as the bearer at `/api/cloud/cli/agents`.
  *
  *   appos session ls [--json]                          your sessions

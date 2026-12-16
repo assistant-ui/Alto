@@ -42,7 +42,7 @@ export {
   redeemCode,
   revokeHostToken,
 } from "../../workers/dashboard/src/lib/live-workers/host-client";
-export { innerBundle, signBundle, webCryptoSigner, type Signer } from "../../workers/dashboard/src/lib/swbn/integrity";
+export { BUNDLE_HASH, bytesHash, innerBundle, signBundle, webCryptoSigner, type Signer } from "../../workers/dashboard/src/lib/swbn/integrity";
 import { parseSignedBundle } from "../../workers/dashboard/src/lib/swbn/integrity";
 
 /**
@@ -143,7 +143,7 @@ export {
 export const APP_SANDBOXES = ["https://{key}.apps.auiusercontent.com"] as const;
 
 /** Bumped when the kit's API or wire changes; a host may check it. */
-export const KIT_VERSION = 30;
+export const KIT_VERSION = 32;
 
 /**
  * The cloud's deploy checks, plus one of a host's own: it refuses an app whose backend may reach any public host

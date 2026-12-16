@@ -17,7 +17,7 @@ import { instanceName } from "./routing";
 import { toRunner } from "./runner-reset";
 import { parseLiveWorkerId, type Role } from "../dashboard/src/lib/live-workers/model";
 import { AGENT_REFUSED, log, type Call, type Env } from "./worker";
-import { MCP_VERSIONS, SESSION_APP, SESSION_EVENTS, aliasFrom, aliasRefusal, connectLines, logDetail, occurrenceFor, rpcAnswerOf, seqOf, splitTool, type LaneRow } from "./agent-sessions";
+import { MCP_VERSIONS, SESSION_APP, SESSION_EVENTS, aliasFrom, aliasRefusal, logDetail, occurrenceFor, rpcAnswerOf, seqOf, splitTool, type LaneRow } from "./agent-sessions";
 
 /** Events the lane keeps, as statewire keeps per event. */
 const KEPT = 1000;
@@ -213,7 +213,6 @@ export class AgentSession extends DurableObject<Env> {
       at: m.at,
       url: m.url,
       ...(m.ended !== undefined ? { ended: m.ended } : {}),
-      lines: connectLines(m.url, m.id),
       files: this.#files().map((f) => ({
         alias: f.alias,
         name: f.name,
@@ -567,11 +566,18 @@ export class AgentSession extends DurableObject<Env> {
     const text = await res.text();
     const answer = rpcAnswerOf(text, res.headers.get("content-type"), 1);
     if (!answer) {
-      let message = `The file answered ${res.status}.`;
+      let refusal: { error?: string; message?: string } = {};
       try {
-        message = (JSON.parse(text) as { message?: string }).message ?? message;
+        refusal = JSON.parse(text) as typeof refusal;
       } catch {}
-      throw new UpstreamError(message);
+      // The runner's own refusals, in words for the session page.
+      // no-mcp: the runner's, for a build that doesn't declare appos.mcp. no-onmcp: the runtime's (runtime.ts), for one
+      // that declares it with no onMcp in its backend.
+      if (refusal.error === "no-onmcp") throw new UpstreamError(`${f.name}'s app declares agent tools (appos.mcp), but its backend doesn't serve them, so it can't be opened in a session.`);
+      if (refusal.error === "no-mcp") throw new UpstreamError(`${f.name}'s app serves no agent tools (it doesn't declare appos.mcp), so it can't be opened in a session.`);
+      if (refusal.error === "not-member") throw new UpstreamError(`You no longer have access to ${f.name}.`);
+      if (refusal.error === "not-started") throw new UpstreamError(`Open ${f.name} in appOS once first, so its app starts in the cloud.`);
+      throw new UpstreamError(refusal.message ?? `${f.name} answered ${res.status}.`);
     }
     if (answer.error) throw new UpstreamError(answer.error.message ?? "The file refused the call.", answer.error.code);
     return answer.result;
@@ -861,7 +867,8 @@ export class AgentSession extends DurableObject<Env> {
 
   async #callTool(name: string, args: Record<string, unknown>, g: AgentGrant, signal: AbortSignal): Promise<unknown> {
     if (name === "session.files") {
-      return textResult({ files: this.#files().map((f) => ({ alias: f.alias, name: f.name, app: f.app, role: f.role, tools: f.tools.map((t) => t.name), events: f.events.map((e) => e.name) })) });
+      // The tools its switches leave on, as tools/list lists them (visible).
+      return textResult({ files: this.#files().map((f) => ({ alias: f.alias, name: f.name, app: f.app, role: f.role, tools: visible(f).map((t) => t.name), events: f.events.map((e) => e.name) })) });
     }
     if (name === "wait_for_events") return textResult(await this.#wait(args, signal, g.id));
     if (name === "session.request_connection") return this.#ask(args, g);
@@ -901,7 +908,10 @@ export class AgentSession extends DurableObject<Env> {
       .exec(`INSERT INTO calls (at, file, tool, by_name, by_grant, ok, ms, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`, row.at, row.file, row.tool, row.by.name, row.by.grant, row.ok ? 1 : 0, row.ms, row.detail)
       .one() as { id: number };
     this.#sql.exec(`DELETE FROM calls WHERE id <= ?`, id - LOG_KEPT);
-    this.#publish("session.called", { id, ...row });
+    // Without detail: the arguments can hold private text, and only the owner's log (log()) shows them. Every agent in
+    // the session hears this event.
+    const { detail: _detail, ...seen } = row;
+    this.#publish("session.called", { id, ...seen });
   }
 
   /** session.request_connection: an agent's ask, shown on the session page until the person connects it or dismisses it. */

@@ -1,4 +1,4 @@
-// The Agents tab's calls to the cloud (workers/cloud/agent-sessions-routes.ts): the person's agent sessions, the files
+// The Agents page's calls to the cloud (workers/cloud/agent-sessions-routes.ts): the person's agent sessions, the files
 // open in each, and the agents connected to each.
 
 export interface SessionFile {
@@ -37,7 +37,6 @@ export interface AgentSessionView {
   at: number;
   url: string;
   ended?: number;
-  lines: { claude: string; codex: string; launcher: string; headless: string };
   files: SessionFile[];
   agents: SessionAgent[];
   /** Agents' asks for a connection (session.request_connection). */

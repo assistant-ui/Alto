@@ -249,7 +249,7 @@ async function buildFiles(request: Request, did: string, hash: string, ctx: Ctx)
   let body: Uint8Array | undefined;
   try {
     const head = await readHead(source);
-    if (hex(head.list.wbn) !== hash) return Response.json({ error: "not-found" }, { status: 404, headers: cors });
+    if (hex(head.list.hash) !== hash) return Response.json({ error: "not-found" }, { status: 404, headers: cors });
     body = await batchFiles(source, head, at);
   } catch (e) {
     const gone = (e as { code?: string }).code === "gone";
@@ -770,7 +770,7 @@ async function address(request: Request, env: Env): Promise<Response> {
 async function sessionMcp(request: Request, env: Env): Promise<Response> {
   if (!env.CLOUD_APP) return Response.json({ error: "no-cloud" }, { status: 404 });
   if (fromBrowser(request)) {
-    return Response.json({ error: "browser", message: "Agents reach an agent session with a token; open it in appOS's Agents tab." }, { status: 403, headers: { "Cache-Control": "no-store" } });
+    return Response.json({ error: "browser", message: "Agents reach an agent session with a token; open it in Agents, in appOS's menu." }, { status: 403, headers: { "Cache-Control": "no-store" } });
   }
   const url = new URL(request.url);
   const headers = new Headers();

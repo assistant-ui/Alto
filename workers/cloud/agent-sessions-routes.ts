@@ -1,4 +1,4 @@
-// The Agents tab's calls (ShellEntry, as the signed-in person), and the same for `appos session` on the CLI's device
+// The Agents page's calls (ShellEntry, as the signed-in person), and the same for `appos session` on the CLI's device
 // login (/cli/agents/…):
 //   GET    /agents                          { sessions: [view] }  the person's sessions, newest first
 //   POST   /agents { name? }                a new session: { session: view }

@@ -77,7 +77,7 @@ export const HELP = `appos: the appOS CLI. One install attaches a coding agent (
 ${HOST_HELP}
 ${DRIVE_HELP}
   appos session ls | new [name] | open <id> <address> [--as <alias>] [--view] | close <id> <alias> | end <id>
-                                  Your appOS agent sessions (the Agents tab): one MCP server you connect any agent to,
+                                  Your appOS agent sessions (Agents, in appOS's menu): one MCP server you connect any agent to,
                                   and the files you open in it for the agent.
   appos session connect <url|id>  Connect this machine's agent to a session; appos session headers <id> prints its
                                   headers (harness-launcher's headersCommand).

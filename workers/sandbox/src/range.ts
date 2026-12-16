@@ -73,7 +73,7 @@ const OLD_PREFIX = "appos-range-";
 export async function migrateRangeCache(head: RangeHead): Promise<void> {
   const names = (await caches.keys()).filter((n) => n.startsWith(OLD_PREFIX));
   if (!names.length) return;
-  const key = hex(head.list.wbn).slice(0, 32);
+  const key = hex(head.list.hash).slice(0, 32);
   if (names.includes(OLD_PREFIX + key)) {
     const from = await caches.open(OLD_PREFIX + key);
     const to = await caches.open(FILES_CACHE);
@@ -106,9 +106,10 @@ export async function migrateRangeCache(head: RangeHead): Promise<void> {
  */
 const SCRIPTS_CACHE = "appos-scripts";
 
-/** A file the page runs as script: JavaScript, answered whole. */
+/** A file the page runs as script: JavaScript, answered whole. An appOS bundle's, until read, by its name. */
 export function isScript(e: FileEntry): boolean {
   const type = Object.entries(e.headers).find(([k]) => k.toLowerCase() === "content-type")?.[1] ?? "";
+  if (e.response && !type) return /\.[cm]?js$/i.test(e.path);
   return e.status === 200 && !e.table && /^\s*(?:text|application)\/(?:javascript|ecmascript)\b/i.test(type);
 }
 
@@ -127,20 +128,25 @@ export async function primeScripts(head: RangeHead): Promise<void> {
     seen.add(path);
     const url = new URL(path, location.origin).href;
     const hit = await scripts.match(url);
-    if (hit && equal(await sha256(new Uint8Array(await hit.arrayBuffer())), e.sha256)) continue;
+    // An appOS bundle's hash covers headers and body: its entry is checked when it is used (cachedScript).
+    if (hit && (e.response || equal(await sha256(new Uint8Array(await hit.arrayBuffer())), e.sha256))) continue;
     if (await files.get(fileKey(e))) urls.push(url);
   }
   if (urls.length) await scripts.addAll(urls);
 }
 
-/** The SCRIPTS_CACHE entry for `url`, if its bytes are `e`'s: checked on a copy, so the entry itself is answered. */
-export async function cachedScript(url: string, e: FileEntry): Promise<Response | undefined> {
+/**
+ * The SCRIPTS_CACHE entry for `url`, if its bytes are `e`'s: checked on a copy, so the entry itself is answered. An
+ * appOS bundle's file is checked against `body`, its checked bytes.
+ */
+export async function cachedScript(url: string, e: FileEntry, body?: Uint8Array): Promise<Response | undefined> {
   if (!(await caches.has(SCRIPTS_CACHE))) return undefined;
   const hit = await (await caches.open(SCRIPTS_CACHE)).match(url);
   if (!hit || hit.status !== 200 || hit.url !== url) return undefined;
   const type = Object.entries(e.headers).find(([k]) => k.toLowerCase() === "content-type")?.[1];
   if (hit.headers.get("content-type") !== type) return undefined;
   const bytes = new Uint8Array(await hit.clone().arrayBuffer());
+  if (e.response) return body && equal(bytes, body) ? hit : undefined;
   return bytes.length === e.length && equal(await sha256(bytes), e.sha256) ? hit : undefined;
 }
 
@@ -157,7 +163,7 @@ export function bundleBatch(url: string): BatchRead | undefined {
 export async function keepOnly(head: RangeHead): Promise<void> {
   if (!(await caches.has(FILES_CACHE))) return;
   const cache = await caches.open(FILES_CACHE);
-  const build = hex(head.list.wbn);
+  const build = hex(head.list.hash);
   const kept = await cache.match(cacheUrl(KEPT_KEY));
   if (kept && (await kept.text()) === build) return;
   const { exact, prefixes } = cacheKeys(head);

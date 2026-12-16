@@ -78,8 +78,6 @@ const APP_TABS = [
   { value: "all", label: "All" },
   { value: "drafts", label: "Drafts" },
   { value: "store", label: "Store" },
-  // Its own page (src/pages/Agents.tsx), at /agents.
-  { value: "agents", label: "Agents" },
 ] as const;
 const VIEW_KEY = "appos:home-view";
 const savedView = (): View => {
@@ -135,7 +133,7 @@ export function Dashboard() {
   const [params, setParams] = useSearchParams();
   const tab = tabs.find((t) => t.value === params.get("tab"))?.value ?? "all";
   const setTab = (value: typeof tab) =>
-    value === "agents" ? navigate("/agents") : setParams((p) => (value === "all" ? p.delete("tab") : p.set("tab", value), p), { replace: true });
+    setParams((p) => (value === "all" ? p.delete("tab") : p.set("tab", value), p), { replace: true });
   const inStore = tab === "store";
   const account = useAccount().status;
 

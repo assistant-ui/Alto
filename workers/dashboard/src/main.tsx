@@ -109,7 +109,7 @@ function start() {
                 <Route path="a/:did/:id" element={<ShareOpen />} />
                 <Route path="a/:did" element={<ShareOpen />} />
                 <Route path="f/:id" element={<FileOpen />} />
-                {/* The Agents tab: agent sessions (src/pages/Agents.tsx). "agents" is a reserved handle. */}
+                {/* Agents (the avatar menu): agent sessions (src/pages/Agents.tsx). "agents" is a reserved handle. */}
                 <Route path="agents" element={<Agents />} />
                 <Route path="agents/:id" element={<Agents />} />
                 <Route path="dev" element={<Dev />} />

@@ -1,4 +1,4 @@
-// The Agents tab (/agents, /agents/<id>): the person's agent sessions (workers/cloud/agent-session.ts). A session is one
+// Agents (/agents, /agents/<id>; the avatar menu's Agents): the person's agent sessions (workers/cloud/agent-session.ts). A session is one
 // MCP server they connect their own agent to (Claude Code, Codex, harness-launcher…); the files they open in it are the
 // agent's tools and events. Nothing runs an agent here.
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
@@ -137,6 +137,13 @@ function SessionPage({ id }: { id: string }) {
   const [error, setError] = useState<string>();
   const [opening, setOpening] = useState<"file" | "connection" | { name: string; url: string; ask: string } | false>(false);
   const [log, setLog] = useState<SessionCall[]>();
+  /** Why opening a file or connection failed: shown under Files, next to what it is about. */
+  const [fileError, setFileError] = useState<string>();
+  const openWith = (f: () => Promise<AgentSessionView>) => {
+    setOpening(false);
+    setFileError(undefined);
+    void f().then(setS, (e: Error) => setFileError(e.message));
+  };
   const navigate = useNavigate();
   useEffect(() => {
     let dead = false;
@@ -164,14 +171,8 @@ function SessionPage({ id }: { id: string }) {
       </AgentsHead>
       {error && <p className="agents-error" role="alert">{error}</p>}
       {!ended && (
-        <section className="agents-section-box" aria-labelledby="connect">
-          <h2 id="connect" className="agents-section">Connect</h2>
-          <p className="agents-hint">Connect any agent that speaks MCP to this URL. It signs in through appOS, and you allow it once.</p>
-          <CopyLine label="URL" text={s.url} />
-          <CopyLine label="Claude Code" text={s.lines.claude} />
-          <CopyLine label="Codex" text={s.lines.codex} />
-          <CopyLine label="harness-launcher" text={s.lines.launcher} block />
-          <CopyLine label="Headless or SSH" text={s.lines.headless} />
+        <section className="agents-section-box" aria-label="Connect">
+          <CopyLine label="MCP URL" text={s.url} />
         </section>
       )}
       <section className="agents-section-box" aria-labelledby="files">
@@ -182,6 +183,11 @@ function SessionPage({ id }: { id: string }) {
             <OpenRow key={f.alias} f={f} ended={ended} onClose={() => act(() => closeInSession(id, f.alias))} onSwitch={(sw) => act(() => setSwitches(id, f.alias, sw))} />
           ))}
         </ul>
+        {fileError && (
+          <p className="agents-error" role="alert">
+            {fileError}
+          </p>
+        )}
         {!ended && s.asks.length > 0 && (
           <ul className="agents-list" aria-label="Asks">
             {s.asks.map((a) => (
@@ -202,12 +208,12 @@ function SessionPage({ id }: { id: string }) {
         )}
         {!ended &&
           (opening === "file" ? (
-            <OpenFile onCancel={() => setOpening(false)} onOpen={(file) => act(async () => (setOpening(false), openInSession(id, file)))} taken={s.files.map((f) => f.alias)} />
+            <OpenFile onCancel={() => setOpening(false)} onOpen={(file) => openWith(() => openInSession(id, file))} taken={s.files.map((f) => f.alias)} />
           ) : opening ? (
             <OpenConnection
               asked={typeof opening === "object" ? opening : undefined}
               onCancel={() => setOpening(false)}
-              onOpen={(connection, alias) => act(async () => (setOpening(false), openConnection(id, connection, alias)))}
+              onOpen={(connection, alias) => openWith(() => openConnection(id, connection, alias))}
             />
           ) : (
             <div className="agents-actions">
@@ -285,12 +291,12 @@ function SessionPage({ id }: { id: string }) {
   );
 }
 
-function CopyLine({ label, text, block = false }: { label: string; text: string; block?: boolean }) {
+function CopyLine({ label, text }: { label: string; text: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="agents-copy">
       <span className="agents-copy-label">{label}</span>
-      {block ? <pre>{text}</pre> : <code>{text}</code>}
+      <code>{text}</code>
       <button
         className="ghost"
         onClick={() =>

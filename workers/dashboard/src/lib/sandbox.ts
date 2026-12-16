@@ -75,6 +75,10 @@ export const OPEN_SETTINGS = "appos:open-settings";
 export type SettingsPane = "ai" | "roles" | "connections" | "notifications" | "permissions" | "accounts";
 /** Opens Settings, a dialog over the page that is open, at a pane. */
 export const openSettings = (pane: SettingsPane = "ai") => void window.dispatchEvent(new CustomEvent(OPEN_SETTINGS, { detail: pane }));
+/** Asks the shell for Quick open, its search of apps, drafts, files and places (Layout listens). */
+export const OPEN_QUICK = "appos:quick-open";
+/** Opens Quick open over the page that is open, as ⌘K does. */
+export const openQuickOpen = () => void window.dispatchEvent(new Event(OPEN_QUICK));
 /** Asks the shell to show a file's Share sheet: detail { appId, LiveWorker } (Layout listens). */
 export const OPEN_SHARE = "appos:open-share";
 

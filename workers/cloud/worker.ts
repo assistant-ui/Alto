@@ -259,7 +259,7 @@ export async function getPublicWith(env: Env, raw: string, max: number, timeoutM
 function keptBundle(env: Env, url: URL): string | undefined {
   const m =
     url.origin === BUNDLES_ORIGIN
-      ? /^\/([^/]+)\/([0-9a-f]{128})$/.exec(url.pathname)
+      ? /^\/([^/]+)\/((?:[0-9a-f]{64}){1,2})$/.exec(url.pathname)
       : storeOrigins(env).includes(url.origin)
         ? BUNDLE_BY_HASH.exec(url.pathname)
         : null;
@@ -916,8 +916,6 @@ export interface Call {
 }
 
 // --- AppEntry: requests an app made through its backend handle (through the dashboard worker)
-
-export const HASH = /^[0-9a-f]{128}$/;
 
 export function safeDecode(s: string): string {
   try {

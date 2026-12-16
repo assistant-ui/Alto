@@ -65,9 +65,10 @@ it, never from the page, and refuses a page whose broker is elsewhere.
 
 `src` takes either:
 
-- **A signed `.swbn`** (`appos sign`), from any URL or as bytes. The app's
-  identity is its DID; its keys decide what runs on its origin, wherever the
-  bundle is served from.
+- **A signed bundle** (`appos sign`: a `.wbn` signed in its own sections, or a
+  `.swbn` for one with a file of 4 MiB or more), from any URL or as bytes. The
+  app's identity is its DID; its keys decide what runs on its origin, wherever
+  the bundle is served from.
 - **An unsigned `.wbn`** (`appos pack`, or `pack()` below) at a URL on your
   own site, https (or http on localhost, *.localhost or 127.0.0.1). Its identity is that URL (without
   query or fragment): the origin is `{hash of the URL}.apps.auiusercontent.com`,
@@ -79,8 +80,8 @@ it, never from the page, and refuses a page whose broker is elsewhere.
 
 ### Serving a signed bundle: Range and CORS
 
-A cold open starts one ordinary GET of the signed `.swbn` at its HTTPS URL.
-Your page reads the signatures and signed file list as the bytes arrive,
+A cold open starts one ordinary GET of the signed bundle at its HTTPS URL.
+Your page reads the signatures and the signed hash of each file as the bytes arrive,
 then continues on the same stream for the files that follow. Small apps
 usually fit in that response. For a gap, the reader stops the stream and
 uses HTTP Range to skip ahead. The sandbox checks the bytes against the
@@ -184,7 +185,7 @@ into `dist/`.
 
 | prop | |
 | --- | --- |
-| `src` | a `.swbn` (URL or bytes), a `.wbn` URL on this site, or `{ remote: url, start? }`: an app served from a URL |
+| `src` | a signed bundle (URL or bytes), a `.wbn` URL on this site, or `{ remote: url, start? }`: an app served from a URL |
 | `did` | the signed bundle's DID, if you know it: only a bundle signed as it runs (another fails with `wrong-app`), and a cold embed starts the app's boot page at once, beside the bundle read |
 | `salt` | a secret of this page (`keepSalt()` makes one): the app's origin then names neither the app nor this page; see [Who may embed](#who-may-embed) |
 | `services` | `{ ai?: AiService }` |
@@ -382,8 +383,8 @@ A report carries what failed, never what people wrote. Without
   allow-popups allow-downloads`. The host's page and the app can't read each other's DOM,
   storage or cookies. They talk only through `postMessage`, checked by
   origin and source on both sides.
-- **Signatures.** For a `.swbn`, the host checks the integrity block and
-  every signature before it boots anything, for early errors.
+- **Signatures.** For a signed bundle, the host checks every signature before
+  it boots anything, for early errors.
   The check that matters runs in the sandbox: the boot page verifies the
   signatures, that the DID's current keys signed it, that the DID hashes to
   the origin's label, and that the copy may run that build. The service worker checks again before serving a byte. A

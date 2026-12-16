@@ -4,7 +4,7 @@ import { APPS, committed, db, META, req, store } from "./db";
 import { listDevApps } from "./dev-store";
 import { createSigningKey, deleteKey, hasKey, signBuild } from "./signing";
 import { labelForId, parseDid, type Trust } from "./swbn/identity";
-import { isSigned, isWebBundle, parseSignedBundle } from "./swbn/integrity";
+import { isSigned, isSwbn, isWebBundle, parseSignedBundle } from "./swbn/integrity";
 import { manifestDid, type Api, type Heritage, type ConnectionsInfo, type FramePermission, type ManifestInfo } from "./swbn/manifest";
 import { releaseLabel } from "./swbn/release";
 import { verifyBundle, type VerifiedBundle } from "./swbn/verify";
@@ -225,14 +225,14 @@ function provenanceFor(source: AppSource | undefined): Provenance {
   return madeHere(source) ? "created" : "imported";
 }
 
-/** A file name for an app's .swbn: "<name>-<version>.swbn". */
-export function appFileName(app: Pick<AppSummary, "name" | "version">): string {
+/** A file name for an app's bundle: "<name>-<version>.wbn", or .swbn for one signed so (`bytes`, when known). */
+export function appFileName(app: Pick<AppSummary, "name" | "version">, bytes?: ArrayBuffer): string {
   const slug = app.name.trim().replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^-+|-+$/g, "") || "app";
-  return `${slug}-${app.version ?? "0"}.swbn`;
+  return `${slug}-${app.version ?? "0"}.${bytes && isSwbn(new Uint8Array(bytes)) ? "swbn" : "wbn"}`;
 }
 
 /**
- * Saves the app's stored .swbn, unchanged: the bundle its origin verified.
+ * Saves the app's stored bundle, unchanged: the bundle its origin verified.
  * A did:key app keeps its DID and origin wherever it is installed next.
  */
 export async function downloadApp(id: string): Promise<void> {
@@ -243,7 +243,7 @@ export async function downloadApp(id: string): Promise<void> {
   const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
   const a = document.createElement("a");
   a.href = url;
-  a.download = appFileName(app);
+  a.download = appFileName(app, bytes);
   document.body.append(a);
   a.click();
   a.remove();

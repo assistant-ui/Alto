@@ -5,6 +5,7 @@ import { AppIcon } from "../components/AppIcon";
 import { AppsEmpty } from "../components/AppsEmpty";
 import { Button, IconButton } from "../components/Button";
 import { useAppFilePicker } from "../components/DropToInstall";
+import { GooeyPlus, type GooeyAction } from "../components/GooeyPlus";
 import { ConfirmDialog, Trash } from "../components/HomeSheets";
 import { Icon } from "../components/Icon";
 import { Menu, MenuItem, MenuSeparator } from "../components/Menu";
@@ -14,6 +15,7 @@ import { loadCatalog, useStoreAccess } from "../lib/catalog";
 import { createDevApp, removeDevApp } from "../lib/dev-apps";
 import { listDevApps, onDevAppsChanged, promotedApp, type DevAppSummary } from "../lib/dev-store";
 import { FILES_APP_DID } from "../lib/files-app";
+import { openQuickOpen } from "../lib/sandbox";
 import { storeFilesApp, useOpenApp } from "../lib/use-open-app";
 import { promoteDevApp } from "../lib/tools";
 import { AGENTS_DOCS, EXAMPLES_APP } from "../name";
@@ -29,7 +31,8 @@ const CreateAppDialog = lazy(() => import("../components/CreateAppDialog"));
  * Developer, in panels (components/Panels.tsx): the dev apps in the left one, and in the main one either all of them
  * (/dev) or the code of the one open to work on (/dev/<id>, DevWorkspace.tsx), which runs in the right panel and logs
  * in the bottom one. Add, an app's menu and its dialogs are here, so the sidebar, the list and the open app share them.
- * The sidebar also goes to Home's places: its apps, the Files app, the App Store and Trash.
+ * The sidebar also goes to Home's places: its apps, the Files app, the App Store and Trash. While it is put away, a
+ * gooey plus beside the assistant has its first rows and Quick open.
  */
 export function Dev() {
   const { id } = useParams();
@@ -178,6 +181,7 @@ export function Dev() {
         ) : (
           app && <DevCode key={app.id} app={app} flush={flush} onApp={setApp} />
         )}
+        <DevGoo onOpen={() => setMenu(null)} onAdd={addMenu} onFiles={filesApp || store ? () => void openFiles() : undefined} />
       </Panels>
       <DevAsk app={app ? { id: app.id, name: app.name } : undefined} />
 
@@ -237,6 +241,24 @@ function DevSideTitle() {
       Developer
     </Link>
   );
+}
+
+/** Add, Quick open, Home and Files as a gooey plus beside the assistant, while the sidebar is put away. */
+function DevGoo({ onOpen, onAdd, onFiles }: {
+  onOpen: () => void;
+  onAdd: (anchor: HTMLElement) => void;
+  onFiles: (() => void) | undefined;
+}) {
+  const { isOpen } = usePanels();
+  const navigate = useNavigate();
+  if (isOpen("left")) return null;
+  const actions: GooeyAction[] = [
+    { icon: "add-01", label: "Add", onClick: onAdd },
+    { icon: "search-01", label: "Search", onClick: openQuickOpen },
+    { icon: "grid-view", label: "Apps", onClick: () => navigate("/") },
+    ...(onFiles ? [{ icon: "folder-01" as const, label: "Files", onClick: onFiles }] : []),
+  ];
+  return <GooeyPlus className="dev-goo" label="Developer menu" actions={actions} onOpen={onOpen} />;
 }
 
 /** The left panel: Add and Home's places, over the dev apps, over Resources and Trash. */

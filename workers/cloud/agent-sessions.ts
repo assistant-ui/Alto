@@ -80,7 +80,8 @@ export const SESSION_EVENTS: Record<string, string> = {
   "session.file.opened": "A file was opened in the session: { file: <alias>, name, app, role, aud }. aud is the file's stable MCP URL, which its signed events name.",
   "session.file.closed": "A file was closed: { file: <alias> }. Its tools are gone and none of its events follow.",
   "session.ended": "The session ended: every grant on it is revoked and every file closed.",
-  "session.called": "A call the session relayed, to a file or a connection: { id, at, file: <alias>, tool, by: { name, grant }, ok, ms, detail }. detail is the arguments as JSON, cut, then the error if there was one.",
+  // No arguments in it: every agent in the session hears it, and arguments can hold private text (the owner's log has them).
+  "session.called": "A call the session relayed, to a file or a connection: { id, at, file: <alias>, tool, by: { name, grant }, ok, ms }. Its arguments are in the owner's log only.",
 };
 
 /** A call log row's detail: the arguments as JSON cut to LOG_DETAIL_CHARS (as Switchboard's), then the error, if one. */
@@ -114,7 +115,13 @@ export interface LaneRow {
 export function occurrenceFor(name: string, row: LaneRow, epoch: string): { eventId: string; name: string; timestamp: string; data: unknown; _meta?: unknown } | undefined {
   const meta = row.meta ? (JSON.parse(row.meta) as unknown) : undefined;
   const base = { eventId: `${epoch}.${row.seq}`, name, timestamp: row.at, ...(meta !== undefined ? { _meta: meta } : {}) };
-  if (row.name === name) return { ...base, data: JSON.parse(row.data) };
+  if (row.name === name) {
+    const data = JSON.parse(row.data) as Record<string, unknown>;
+    // A call's arguments (detail) are the owner's log's alone. Rows written before d8f6b0c0 still hold them: they are
+    // left out as any row is served, whenever it was written.
+    if (row.name === "session.called" && data && typeof data === "object") delete data.detail;
+    return { ...base, data };
+  }
   if (row.name === "file.event" && row.alias !== null && name === `${row.alias}.${row.event}`) return { ...base, data: (JSON.parse(row.data) as { data: unknown }).data };
   return undefined;
 }
@@ -157,20 +164,3 @@ export function rpcAnswerOf(text: string, contentType: string | null, id: number
 
 /** The MCP protocol versions the session speaks, newest first. */
 export const MCP_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-
-/** The copy lines the Agents tab shows for a session's URL. */
-export function connectLines(url: string, id: string) {
-  return {
-    claude: `claude mcp add --transport http appos ${url}`,
-    codex: `codex mcp add appos --url ${url} && codex mcp login appos`,
-    launcher: JSON.stringify(
-      {
-        servers: { appos: { url, headersCommand: `appos session headers ${id}` } },
-        channel: { subscribe: [{ server: "appos", event: "file.event" }] },
-      },
-      null,
-      2,
-    ),
-    headless: `appos session connect ${url}`,
-  };
-}

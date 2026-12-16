@@ -92,6 +92,7 @@ function summarize({ files, ...rest }: DevApp): DevAppSummary {
   return { ...rest, fileCount: Object.keys(files).length, ...(icon && { icon }) };
 }
 
+/** Every dev app, promoted ones too: promotedApp tells a draft from one that is on the home screen. */
 export async function listDevApps(): Promise<DevAppSummary[]> {
   const all = (await req((await store("readonly")).getAll())) as DevApp[];
   return all.map(summarize).sort((a, b) => a.createdAt - b.createdAt);

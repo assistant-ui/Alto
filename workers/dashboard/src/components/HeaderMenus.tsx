@@ -18,7 +18,7 @@ import { Icon, type IconName } from "./Icon";
  * The person's avatar (the first signed-in account's face, or a blank one) and
  * appOS's menu: Manage accounts (the accounts the shell is signed in to, in Settings), the
  * notifications apps sent, Install appOS (Chromium's install dialog, or the
- * iOS hint), Settings, Sign in or Sign out of the appOS Cloud (where it has a sign-in), and, beside the version, the theme.
+ * iOS hint), Agents (agent sessions, signed in), Settings, Sign in or Sign out of the appOS Cloud (where it has a sign-in), and, beside the version, the theme.
  */
 export function HeaderMenus() {
   const { accounts, cloud } = useAccounts();
@@ -76,6 +76,17 @@ export function HeaderMenus() {
           {installable && (
             <MenuItem onClick={() => (canInstall ? void promptInstall() : void window.dispatchEvent(new Event(SHOW_IOS_HINT)))}>
               Install {PRODUCT_NAME}
+            </MenuItem>
+          )}
+          {/* Agent sessions (src/pages/Agents.tsx): the person connects their own agent and opens files for it. */}
+          {cloud.status === "signed-in" && (
+            <MenuItem
+              onClick={() => {
+                setOpen(false);
+                navigate("/agents");
+              }}
+            >
+              Agents
             </MenuItem>
           )}
           <MenuItem onClick={() => openSettings()}>Settings</MenuItem>

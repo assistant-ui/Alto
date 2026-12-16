@@ -492,6 +492,8 @@ function stampOf(headers) {
   const via = get("x-appos-via");
   const grant = get("x-appos-grant");
   const ticket = get("x-appos-ticket");
+  // The app's own page, on its direct call: the origin the platform checked against the app's token (env.appos.origins).
+  const origin = get("x-appos-origin");
   return {
     user,
     roles,
@@ -500,6 +502,7 @@ function stampOf(headers) {
     ...servingOf(get("x-appos-serving")),
     ...(grant && matches(GRANT_RE, grant) ? { grant } : {}),
     ...(ticket && matches(TICKET_RE, ticket) ? { ticket } : {}),
+    ...(typeof origin === "string" && origin ? { origin } : {}),
   };
 }
 /** Whether re (no g or y flag) matches s, with RegExp's exec as it was before app code ran. */
@@ -679,19 +682,23 @@ function makeAppos(state) {
     caller() {
       const c = current();
       if (!c || !c.user) return c;
-      // The grant and the connections ticket are the platform's own handles, not the app's to know.
-      const { grant: _g, ticket: _t, ...rest } = c;
+      // The grant and the connections ticket are the platform's own handles, not the app's to know; the page's origin
+      // is env.appos.origins's.
+      const { grant: _g, ticket: _t, origin: _o, ...rest } = c;
       return Object.freeze({ ...rest, role: c.roles?.[0] });
     },
     /**
-     * The shell origins whose pages reach this file: a browser's request or WebSocket that gets here carries one of
-     * them as its Origin (a CLI or an agent sends none). For an origin check such as Statewire's allowedOrigins.
-     * Every host passes them (nomOS's: its connected shells' origins); undefined only on a host from before that, where
-     * an origin check lets no page in.
+     * The origins whose pages reach this file: the shell's, and, while the app's own call from its page is handled
+     * (backend.fetch, backend.connect), that page's, which the platform checked against the app's token. A browser's
+     * request or WebSocket that gets here carries one of them as its Origin (a CLI or an agent sends none). For an
+     * origin check such as Statewire's allowedOrigins. Every host passes the shell's (nomOS's: its connected shells'
+     * origins); undefined only on a host from before that, where an origin check lets no page in.
      */
     get origins() {
       const o = state.info?.origins;
-      return Array.isArray(o) ? Object.freeze(o.filter((s) => typeof s === "string")) : undefined;
+      if (!Array.isArray(o)) return undefined;
+      const page = current()?.origin;
+      return Object.freeze([...o.filter((s) => typeof s === "string"), ...(page ? [page] : [])]);
     },
     /**
      * The platform's stamp on a request, as a Passport provider (harness-sdk pinboard/passport): validate(request)
@@ -1131,7 +1138,7 @@ function wrap(Base, name) {
       // fetch(), and only with a caller the platform verified. The supervisor refuses it for a build that doesn't
       // declare appos.mcp, and every other spelling of the segment (/MCP, /mcp/x) before it gets here.
       if (new URL(request.url).pathname === "/mcp") {
-        if (typeof app.onMcp !== "function") return Response.json({ error: "no-mcp", message: "This backend has no onMcp(request)." }, { status: 404 });
+        if (typeof app.onMcp !== "function") return Response.json({ error: "no-onmcp", message: "This backend has no onMcp(request)." }, { status: 404 });
         if (!stamp) return Response.json({ error: "signed-out", message: "Sign in through appOS." }, { status: 401 });
         return run(stamp, () => app.onMcp(request));
       }

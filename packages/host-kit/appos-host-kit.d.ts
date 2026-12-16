@@ -381,6 +381,10 @@ export interface Signer {
 export declare function webCryptoSigner(privateKey: CryptoKey, publicRaw: Uint8Array): Signer;
 export declare function signBundle(bytes: Uint8Array, webBundleId: string, signers: Signer[]): Promise<Uint8Array>;
 export declare function innerBundle(bytes: Uint8Array): Uint8Array;
+/** A signed bundle's hash, hex, as verifyDeploy's record names it: an appOS bundle's build hash, a .swbn's SHA-512 of its .wbn. */
+export declare function bytesHash(bytes: Uint8Array): Promise<string>;
+/** A bundle's hash as bytesHash writes it: 64 hex digits (an appOS bundle) or 128 (a .swbn). */
+export declare const BUNDLE_HASH: RegExp;
 export declare function sha512Hex(bytes: Uint8Array): Promise<string>;
 export declare function packFiles(files: { path: string; body: Uint8Array | string }[]): Uint8Array;
 

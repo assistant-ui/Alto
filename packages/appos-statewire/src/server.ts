@@ -12,8 +12,8 @@
 //   - every attach and MCP request is authorized as the user the platform verified (env.appos.passport), so
 //     command handlers read `this.caller.auth` (the user's id) and `this.caller.claims` (AppOSClaims: their roles on
 //     the file);
-//   - an attach from a page is let in only from the shell's own origins (env.appos.origins); a CLI or an agent sends
-//     no Origin.
+//   - an attach from a page is let in only from appOS's pages (env.appos.origins: the shell's, and the app's own page
+//     on its direct call); a CLI or an agent sends no Origin.
 //
 // The file's data lives in the LiveWorker's own SQLite (ctx.storage.sql); the host's state is what the page shows,
 // read from there when the host is built. Its MCP events (useMcpEvent) live there too: fileEvents(ctx.storage.sql), made
@@ -40,7 +40,8 @@ export const canWrite = (who: StatewireHost.Ctx | readonly string[]): boolean =>
 
 /**
  * The part of env.appos this package reads. Every host's runtime has passport (appOS's platform module, which the cloud
- * and nomOS's host both load), and origins, the shell origins whose pages reach the file (both hosts pass them).
+ * and nomOS's host both load), and origins, the origins whose pages reach the file: the shell's (both hosts pass them),
+ * and on the cloud the app's own page while its direct call is handled.
  */
 interface AppOSEnv {
   appos?: {
@@ -58,7 +59,7 @@ const refused = () => new Response(null, { status: 403 });
  *     open web) is refused with 403. Identity is read from httpHeaders only (statewire 0.28.3 split them: those are
  *     the request's own, what the supervisor set; clientHeaders are the client's first frame), so a client can never
  *     name a user.
- *   - allowedOrigins: an attach that carries an Origin must come from one of the shell's (env.appos.origins); with no
+ *   - allowedOrigins: an attach that carries an Origin must come from one of env.appos.origins; with no
  *     list, none is let in (a CLI or an agent sends no Origin, so it isn't asked).
  */
 function appOSStatewireOptions(env: unknown): Pick<StatewireHost.Config, "authorize" | "allowedOrigins"> {
@@ -88,7 +89,7 @@ const AT = "/file/this";
  * The file's Statewire host as one fetch handler: its state for the page at /sw/stream and /sw/frames (Statewire over
  * HTTP, cloudTransport), and its MCP server (useMcpServer) at /mcp, which is onMcp's request; any other path is 404.
  * Who calls is the person the platform verified (appOSStatewireOptions: `this.caller.auth` is their id, `this.caller.claims` AppOSClaims), and a page's
- * attach comes only from the shell's origins. A command a page sends again after a restart never runs twice (fileClients,
+ * attach comes only from env.appos.origins. A command a page sends again after a restart never runs twice (fileClients,
  * in `sql`, the LiveWorker's SQLite). Build it once per LiveWorker, on its first request (env.appos is ready then).
  */
 export function statewireFile(host: () => ReturnType<StatewireHost.Config["hosts"][string]>, env: unknown, sql: Sql): (request: Request) => Promise<Response> {
