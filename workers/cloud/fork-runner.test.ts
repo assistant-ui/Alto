@@ -99,11 +99,11 @@ before(async () => {
   fork = await signed(forkWbn(wbn, { did: app.did, name: "Notes", version: "1.0.0", build: 3 })!);
   stranger = await signed(wbn);
 
-  const cloud = (await build({ stdin: { contents: `export * as cloud from "./worker.ts"; export { instanceName } from "./routing.ts";`, resolveDir: "workers/cloud", loader: "ts" }, bundle: true, write: false, format: "esm", platform: "neutral", mainFields: ["module", "main"], conditions: ["workerd", "worker", "browser", "import"], external: ["cloudflare:*", "node:*"], logLevel: "error" })).outputFiles[0].text;
+  const cloud = (await build({ stdin: { contents: `export * as cloud from "./worker.ts"; export { instanceName } from "./routing.ts"; export { sha256B64 } from "./oauth.ts";`, resolveDir: "workers/cloud", loader: "ts" }, bundle: true, write: false, format: "esm", platform: "neutral", mainFields: ["module", "main"], conditions: ["workerd", "worker", "browser", "import"], external: ["cloudflare:*", "node:*"], logLevel: "error" })).outputFiles[0].text;
   // The test's own way in: the cloud's objects, called as AppEntry calls them once it has checked a token.
   const classes = ["AppRunner", "AppStore", "KeyStore", "Inbox", "LiveFile", "FileQuota", "AiAccount", "HookRelay", "SignInRenewals", "Drive", "Directory", "OAuthClients", "Workspace", "GithubAccount", "MintStore", "DbatStore"];
   const entrypoints = ["Gateway", "Tail", "InstanceApi", "AppEntry", "ShellEntry"];
-  const main = `import { cloud, instanceName } from "./cloud.js";
+  const main = `import { cloud, instanceName, sha256B64 } from "./cloud.js";
 ${[...classes, ...entrypoints].map((c) => `export const ${c} = cloud.${c};`).join("\n")}
 export default {
   async fetch(request, env, ctx) {
@@ -116,6 +116,17 @@ export default {
       if (url.pathname === "/link") return Response.json((await ctx.exports.AppStore.getByName(url.searchParams.get("did")).acceptInvite(url.searchParams.get("owner"), url.searchParams.get("user"))) ?? null);
       if (url.pathname === "/home") return Response.json(await ctx.exports.AppStore.getByName(url.searchParams.get("did")).homeOf(url.searchParams.get("user")));
       if (url.pathname === "/sethome") return Response.json(await ctx.exports.AppStore.getByName(url.searchParams.get("did")).setHome(url.searchParams.get("user"), "Notes", url.searchParams.get("name")));
+      if (url.pathname === "/agent") {
+        // An agent a person let in on a file, as the consent page and the token endpoint make one (a device grant): its grant id.
+        const [app, user, className, name] = ["did", "user", "class", "name"].map((k) => url.searchParams.get(k));
+        const runner = ctx.exports.AppRunner.getByName(instanceName(app, { className, name }));
+        const client = "https://agent.example.test/client.json";
+        const code = crypto.randomUUID();
+        const made = await runner.platformAgentConsent({ app, className, user, client, name: "Agent", kind: "cimd", via: "mcp", resource: "https://appos.example.test/f", deviceCode: { hash: await sha256B64(code), expiresAt: Date.now() + 600000 } });
+        if (made.error) return Response.json(made, { status: 403 });
+        const redeemed = await runner.platformAgentRedeem({ app, className, grant: made.grant, secret: code, client, device: true });
+        return Response.json({ grant: made.grant, ...redeemed }, { status: redeemed.error ? 403 : 200 });
+      }
       const call = JSON.parse(request.headers.get("x-appos-call"));
       return await ctx.exports.AppRunner.getByName(instanceName(call.app, call.target)).fetch(new Request("http://cloud" + call.target.path + url.search, { method: request.method, headers: request.headers, body: request.body }));
     } catch (e) {
@@ -276,6 +287,40 @@ test("a call capped to viewer (a file another app shows, appos.embedFile) runs a
   // Someone with no role stays out: the cap lowers a role, never gives one.
   assert.equal((await call(file, "/roles", { user: "user_stranger", cap: "viewer" })).status, 403);
   assert.equal((await call(file, "/roles")).body.roles, "owner");
+});
+
+test("a file another app shows can't be left from its frame, so its owner's agents stay; a member still leaves", async () => {
+  const file = { className: "Notes", name: "leave-file-key" };
+  assert.equal((await call(file, "/", {}, { method: "POST", call: "_create" })).status, 201);
+  assert.equal((await mf.dispatchFetch(`http://cloud/link?did=${encodeURIComponent(app.did)}&owner=${OWNER}&user=${EDITOR}`)).status, 200);
+  assert.equal((await call(file, "/", { shell: true }, { method: "POST", call: "_members", body: JSON.stringify({ user: EDITOR, role: "editor" }) })).status, 200);
+  const agentOf = async (user: string) => {
+    const res = await mf.dispatchFetch(`http://cloud/agent?did=${encodeURIComponent(app.did)}&user=${user}&class=${file.className}&name=${file.name}`);
+    const body = (await res.json()) as { grant: string };
+    assert.equal(res.status, 200, JSON.stringify(body));
+    return body.grant;
+  };
+  const ownerAgent = await agentOf(OWNER);
+  const editorAgent = await agentOf(EDITOR);
+  const agents = async () => ((await call(file, "/", { shell: true }, { call: "_agents" })).body.agents as { id: string }[]).map((a) => a.id).sort();
+  assert.deepEqual(await agents(), [ownerAgent, editorAgent].sort());
+  // DELETE _members { user: <self> }, as any app's own code may send it, with the cap an embed's frame sends.
+  const leave = (user: string, cap?: "viewer") => call(file, "/", { user, cap }, { method: "DELETE", call: "_members", body: JSON.stringify({ user }) });
+
+  // Capped, its owner doesn't leave their own file, and their agent keeps its grant.
+  const owner = await leave(OWNER, "viewer");
+  assert.equal(owner.status, 403, JSON.stringify(owner.body));
+  // Nor does a member: nothing done in the slot changes who is on the file.
+  assert.equal((await leave(EDITOR, "viewer")).status, 403);
+  assert.deepEqual(await agents(), [ownerAgent, editorAgent].sort());
+  assert.deepEqual((await call(file, "/", {}, { call: "_members" })).body, { owner: OWNER, roles: { [EDITOR]: "editor" }, invited: {} });
+
+  // Uncapped, the owner still can't leave, and a member leaves with their agents.
+  assert.equal((await leave(OWNER)).status, 400);
+  const left = await leave(EDITOR);
+  assert.deepEqual([left.status, left.body], [200, { left: true }]);
+  assert.equal((await call(file, "/roles", { user: EDITOR })).status, 403);
+  assert.deepEqual(await agents(), [ownerAgent]);
 });
 
 test("a file with many blob parts is forked over several calls", async () => {

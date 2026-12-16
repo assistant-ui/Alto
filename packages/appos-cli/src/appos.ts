@@ -17,6 +17,7 @@ import { migrateConfig, setup, setupDone } from "./setup.ts";
 import { CLI_VERSION } from "./update.ts";
 import { HOST_HELP, Refused, hostCommand, type Out } from "./host.ts";
 import { DRIVE_HELP, driveCommand } from "./drive.ts";
+import { sessionCommand } from "./agent-session.ts";
 import { DEV_COMMANDS, DEV_HELP, runDevTool } from "./dev-tool.ts";
 
 const std: Out = { out: (text) => void process.stdout.write(`${text}\n`), err: (text) => void process.stderr.write(`${text}\n`) };
@@ -75,6 +76,11 @@ export const HELP = `appos: the appOS CLI. One install attaches a coding agent (
                                   sign-in for host actions.
 ${HOST_HELP}
 ${DRIVE_HELP}
+  appos session ls | new [name] | open <id> <address> [--as <alias>] [--view] | close <id> <alias> | end <id>
+                                  Your appOS agent sessions (the Agents tab): one MCP server you connect any agent to,
+                                  and the files you open in it for the agent.
+  appos session connect <url|id>  Connect this machine's agent to a session; appos session headers <id> prints its
+                                  headers (harness-launcher's headersCommand).
   appos stream                    The attached files' events, as the plugin's monitor runs it.
   appos events | ping | hook <Event> | skill | connect | rename '<name>' | leave
   appos pair <code> | devices     The devices whose signed words this machine trusts (harness-launcher's list,
@@ -133,6 +139,7 @@ export async function appos(given: string[], io: Out = std): Promise<number> {
   try {
     if (command === "host" || command === "hosts") return await hostCommand(command, rest, io);
     if (command === "drive") return await driveCommand(rest, io);
+    if (command === "session") return await sessionCommand(rest, io);
     if (DEV_COMMANDS.has(command)) return await runDevTool(argv, io);
     if (APPS.has(command)) return await board(rest, io);
     if (command === "files") return listFiles(rest, io);
@@ -191,7 +198,7 @@ async function afterAttach(code: number, io: Out, command = "attach"): Promise<n
 }
 
 /** Names the CLI keeps for itself: never a file's command. */
-const TAKEN = new Set([...OWN, ...APPS, ...DEV_COMMANDS, "host", "hosts", "drive", "help", "version", "setup", "files", "update", "inbox", "dismiss", "pair"]);
+const TAKEN = new Set([...OWN, ...APPS, ...DEV_COMMANDS, "host", "hosts", "drive", "session", "help", "version", "setup", "files", "update", "inbox", "dismiss", "pair"]);
 
 /**
  * `appos attach <url>` for a file that isn't a board: its surface (GET <file>/agent), kept in files.json by its

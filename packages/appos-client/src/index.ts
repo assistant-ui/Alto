@@ -52,14 +52,15 @@ const VERSION_KEY = "appos:version";
 const MAX_BODY = 1024 * 1024;
 
 export class CloudError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-    readonly status = 0,
-    readonly details: Record<string, unknown> = {},
-  ) {
+  readonly code: string;
+  readonly status: number;
+  readonly details: Record<string, unknown>;
+  constructor(code: string, message: string, status = 0, details: Record<string, unknown> = {}) {
     super(message);
     this.name = "CloudError";
+    this.code = code;
+    this.status = status;
+    this.details = details;
   }
 }
 
@@ -1135,7 +1136,9 @@ export class LiveWorker {
   readonly path: string;
   /** The signed-in user's roles, as of open(). */
   roles: LiveWorkerRole[] = [];
-  constructor(readonly id: string) {
+  readonly id: string;
+  constructor(id: string) {
+    this.id = id;
     this.path = `/actor/${encodeURIComponent(id)}`;
   }
 

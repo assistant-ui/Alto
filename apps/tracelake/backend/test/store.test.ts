@@ -1,4 +1,4 @@
-// node --experimental-transform-types --test apps/tracelake/backend/test/*.test.ts
+// node --test apps/tracelake/backend/test/*.test.ts
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";

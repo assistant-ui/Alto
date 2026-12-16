@@ -3,6 +3,9 @@
   "private": true,
   "version": "0.0.0",
   "description": "Docs' LiveWorker (src/), which apps/static-app.vite.ts bundles into the app's backend.js.",
+  "scripts": {
+    "test": "node --test 'src/*.test.ts'"
+  },
   "type": "module",
   "dependencies": {
     "@assistant-ui/tap": "0.9.27",
@@ -15,7 +18,9 @@
     "@cloudflare/workers-types": ">=4"
   },
   "peerDependenciesMeta": {
-    "@cloudflare/workers-types": { "optional": true }
+    "@cloudflare/workers-types": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@types/react": "19.3.3"

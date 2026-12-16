@@ -118,7 +118,7 @@ const DocsHost = resource((file: DocsFile) => {
         execute: () => ({ title: state.title, blocks: state.order.map((id) => state.blocks[id]) }),
       }),
       edit: tool({
-        description: `Changes the document. put: blocks that are new or changed, whole (a new one goes last unless place names it). place: where blocks go, one after another, each after another block's id or first (null). remove: ids. A document holds at most ${MAX.blocks} blocks of ${MAX.text} characters. Answers how many blocks it has.`,
+        description: `Changes the document. put: blocks that are new or changed, whole (a new one goes last unless place names it). place: where blocks go, one after another, each after another block's id or first (null). remove: ids. A document holds at most ${MAX.blocks} blocks of ${MAX.text} characters, ${MAX.chars} in all. Answers how many blocks it has.`,
         parameters: {
           type: "object",
           properties: {

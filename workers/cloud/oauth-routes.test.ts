@@ -29,7 +29,14 @@ const exports = {
   Directory: { getByName: () => ({ userOf: async (handle: string) => (handle === "alice" ? "user-alice" : null) }) },
   Drive: { getByName: () => ({ locate: async () => ({ app: "did:web:notes.example", id: "cloud-Notes-k1", name: "notes", rest: [] }) }) },
   AppStore: { getByName: () => ({ roleOf: async () => "editor" }) },
+  // Bob's agent session as_… (agent-session.ts view): his own, live; anyone else gets null.
+  AgentSession: {
+    getByName: (id: string) => ({
+      view: async (user: string) => (id === SESSION && user === "user-bob" ? { name: "nom", url: `${ORIGIN}/agents/${id}/mcp` } : null),
+    }),
+  },
 };
+const SESSION = "as_AAAAAAAAAAAAAAAAAAAAAA";
 const deps = {
   origin: ORIGIN,
   exports,
@@ -41,14 +48,14 @@ const deps = {
 };
 
 /** The consent page's first call, for `clientId` returning to `redirect`. */
-async function ask(clientId: string, redirect: string) {
+async function ask(clientId: string, redirect: string, resource = `${ORIGIN}/alice/notes`) {
   const query = new URLSearchParams({
     response_type: "code",
     client_id: clientId,
     redirect_uri: redirect,
     code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
     code_challenge_method: "S256",
-    resource: `${ORIGIN}/alice/notes`,
+    resource,
     state: "s1",
   });
   const res = await oauthRoute(new Request(`${ORIGIN}/api/cloud/oauth/request`, { method: "POST", body: JSON.stringify({ query: `?${query}` }) }), "/oauth/request", deps);
@@ -80,4 +87,24 @@ test("appOS's own git client, on a loopback port, gets the consent page", async 
   assert.equal(status, 200, JSON.stringify(body));
   assert.deepEqual(body.client, { name: "git", kind: "appos", redirectHost: "127.0.0.1:53682", localhost: true });
   assert.equal(body.via, "git");
+});
+
+test("an agent session's URL is a resource for its owner, shown as the session", async () => {
+  const { status, body } = await ask("dcr_own_site", "https://client.example/callback", `${ORIGIN}/agents/${SESSION}/mcp`);
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.equal(body.session, true);
+  assert.deepEqual(body.file, { name: "nom", app: "agent-session", path: `${ORIGIN}/agents/${SESSION}/mcp` });
+  assert.equal(body.via, "mcp");
+});
+
+test("someone else's agent session, or one that isn't there, is refused alike", async () => {
+  const { status, body } = await ask("dcr_own_site", "https://client.example/callback", `${ORIGIN}/agents/as_BBBBBBBBBBBBBBBBBBBBBB/mcp`);
+  assert.equal(status, 400);
+  assert.equal(body.error, "invalid_target");
+});
+
+test("a session URL with anything more is no session resource", async () => {
+  const { status, body } = await ask("dcr_own_site", "https://client.example/callback", `${ORIGIN}/agents/${SESSION}/mcp/x`);
+  assert.equal(status, 400);
+  assert.equal(body.error, "invalid_target");
 });

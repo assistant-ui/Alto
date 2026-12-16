@@ -10,10 +10,17 @@
       "type": "Multikey",
       "controller": "did:web:appos.assistant-ui.workers.dev:apps:tracelake",
       "publicKeyMultibase": "z6MkophB1L2tHLTdENdPkHi7ZKJpoDgVnuenKqxoRzZqekKS"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:tracelake#mint",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:apps:tracelake",
+      "publicKeyMultibase": "z6MkkGEBsoFUSMNn9AsBH6dGg95CbcVaxKLS5eEE3QSoyW6A"
     }
   ],
   "assertionMethod": [
-    "did:web:appos.assistant-ui.workers.dev:apps:tracelake#appos"
+    "did:web:appos.assistant-ui.workers.dev:apps:tracelake#appos",
+    "did:web:appos.assistant-ui.workers.dev:apps:tracelake#mint"
   ],
   "service": [
     {

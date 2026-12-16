@@ -20,7 +20,7 @@ import aui from "./aui.json";
 import { csp } from "./csp";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { isStoreMember, isStorePath, normalize } from "./store";
-import { EXPLORE, isLandingFile, isProgramFile, LANDING, refusal, SIGN_IN_JS, SIGN_IN_SCRIPT } from "./members-only";
+import { EXPLORE, isLandingFile, isProgramFile, refusal, SIGN_IN_JS, SIGN_IN_SCRIPT } from "./members-only";
 import { parseMintPath } from "../cloud/mint-core";
 import { appFileAt, feedPath, storeCatalog, uploadsFeed, type Upload } from "./store-uploads";
 import { BUNDLE_BY_HASH, BUNDLE_FILES, bundleUrl } from "./src/lib/bundle-url";
@@ -36,6 +36,7 @@ import { renewOnce, withoutBody, type RenewalStore, type TokenNames } from "./re
 import { signInUnsure } from "./sign-in-state";
 import { parseGitAddress } from "./src/lib/address";
 import { parseResourcePath } from "../cloud/oauth";
+import { sessionOfPath } from "../cloud/agent-sessions";
 import { OAUTH_FRONT, ipKey } from "../cloud/oauth-routes";
 import { MEMBERS_ONLY } from "../cloud/auth";
 import { atprotoClientMetadata } from "../cloud/atproto-client";
@@ -119,7 +120,7 @@ function authFor(env: Env) {
     });
     issuer = where.issuer;
     clientId = where.clientId;
-    auth = createAuth({ ...where, errorPath: "/", afterLogoutPath: "/home" });
+    auth = createAuth({ ...where, errorPath: "/", afterLogoutPath: "/explore" });
   }
   return auth;
 }
@@ -307,7 +308,7 @@ interface CachedShellHtml extends CachedAsset {
 // Settled shell index.html per isolate, skipping env.ASSETS.fetch() on warm SPA navigations (each deploy starts fresh isolates).
 let cachedShell: CachedShellHtml | undefined;
 
-/** The page's own scripts and styles under `dir` (the shell's /assets/, the landing page's /about/assets/) as a Link header. */
+/** The page's own scripts and styles under `dir` (the shell's /assets/, the landing page's /explore/assets/) as a Link header. */
 function extractShellLinks(html: string, dir = "/"): string | undefined {
   const links: string[] = [];
   const seen = new Set<string>();
@@ -346,7 +347,7 @@ async function loadShellHtml(env: Env, url: string): Promise<CachedShellHtml | u
   }
 }
 
-const KNOWN_SPA_ROUTE = /^\/(?:a|f|dev|settings|accounts|oauth)(?:\/|$)/;
+const KNOWN_SPA_ROUTE = /^\/(?:a|f|dev|settings|accounts|oauth|agents)(?:\/|$)/;
 const APP_TAB_SPA_ROUTE = /^\/apps\/(?:start-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/|$)/i;
 
 /**
@@ -425,13 +426,12 @@ async function cliFile(did: string, hash: string, path: string): Promise<Respons
 async function shellFile(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   const { pathname, search } = new URL(request.url);
   const read = request.method === "GET" || request.method === "HEAD";
-  // The landing page at its own path, for anyone: with its own Link header, never the shell's.
-  if (pathname === LANDING && read) return landingPage(request, env);
-  // / is Home, the shell; /home is the landing page, for everyone (Open appOS for someone Home lets in).
+  // / is Home, the shell. /home was Home (Dec 14-15, 2026: /home?install=…, an installed app's start), then the landing
+  // page until Dec 15, 2026: it goes to Home with its query, and from there to the landing page for someone signed out.
   const atHome = pathname === "/" && read && isPageLoad(request);
-  // /explore is the next landing page, for everyone too (/explore/ is where its files are).
-  const atExplore = (pathname === "/explore" || pathname === EXPLORE) && read;
-  const atLanding = (pathname === "/home" || atExplore) && read && isPageLoad(request);
+  if (pathname === "/home" && read && isPageLoad(request)) return new Response(null, { status: 302, headers: { Location: `/${search}`, "Cache-Control": "no-store" } });
+  // /explore is the landing page, for everyone (Open appOS for someone Home lets in); /explore/ is where its files are.
+  const atLanding = (pathname === "/explore" || pathname === EXPLORE) && read && isPageLoad(request);
   if (!env.APPOS_MEMBERS_ONLY && !atLanding) return appFile(request, env);
   if (isProgramFile(pathname) || isLandingFile(pathname)) {
     const res = await appFile(request, env);
@@ -442,12 +442,10 @@ async function shellFile(request: Request, env: Env, ctx: Ctx): Promise<Response
   const no = refusal(request, session, env.STORE_EXTRA_MEMBERS, isPageLoad(request));
   if (atLanding) {
     const member = Boolean(session) && (!env.APPOS_MEMBERS_ONLY || !no);
-    // A link from when Home was at /home (Dec 14-15, 2026: /home?install=…, ?side=, ?tab=) opens Home for someone it lets in.
-    if (member && !atExplore && shellQuery(search)) return withCookies(new Response(null, { status: 302, headers: { Location: `/${search}`, "Cache-Control": "no-store" } }), setCookies);
-    return withCookies(await landingPage(request, env, member, atExplore ? EXPLORE : LANDING), setCookies);
+    return withCookies(await landingPage(request, env, member), setCookies);
   }
   // Signed out at Home: the landing page, with Sign in, which comes back here with the query (/?install=…).
-  if (atHome && !session) return withCookies(new Response(null, { status: 302, headers: { Location: `/home${search}`, "Cache-Control": "no-store" } }), setCookies);
+  if (atHome && !session) return withCookies(new Response(null, { status: 302, headers: { Location: `/explore${search}`, "Cache-Control": "no-store" } }), setCookies);
   if (no && session) noteRefusedSignIn(request, session, env, ctx);
   // DBAT's broker cookie (dbat.ts), next to the sign-in on this host's own pages.
   // A sign-in that couldn't be renewed now (accounts unreachable) isn't a sign-out: its broker is left as it is.
@@ -456,24 +454,16 @@ async function shellFile(request: Request, env: Env, ctx: Ctx): Promise<Response
   return withCookies(no ?? (await appFile(request, env)), [...setCookies, ...broker]);
 }
 
-/** Whether a query is for the shell (?install=, ?side=, ?tab=), not only a sign-in's error for the landing page to keep. */
-function shellQuery(search: string): boolean {
-  const q = new URLSearchParams(search);
-  q.delete("error");
-  q.delete("error_description");
-  return q.size > 0;
-}
-
 /**
- * The landing page's own page, from its build at /about/ (landing/vite.config.ts), with its own files to preload.
- * `member`: signed in and let into Home, so its button opens Home (<html data-signed-in>, landing/Landing.tsx).
+ * The landing page's own page, from its build at /explore/ (explore/vite.config.ts), with its own files to preload.
+ * `member`: signed in and let into Home, so its button opens Home (<html data-signed-in>, explore/Explore.tsx).
  */
-async function landingPage(request: Request, env: Env, member = false, at = LANDING): Promise<Response> {
-  const res = await env.ASSETS.fetch(new Request(new URL(at, request.url)));
+async function landingPage(request: Request, env: Env, member: boolean): Promise<Response> {
+  const res = await env.ASSETS.fetch(new Request(new URL(EXPLORE, request.url)));
   if (!res.ok) return res;
   let html = await res.text();
   const headers = new Headers(res.headers);
-  const link = extractShellLinks(html, at);
+  const link = extractShellLinks(html, EXPLORE);
   if (link) headers.set("Link", link);
   if (member) html = html.replace("<html", "<html data-signed-in");
   // One page signed in, another signed out: no cache keeps either for the other.
@@ -720,7 +710,7 @@ async function cli(request: Request, env: Env): Promise<Response> {
   if (!env.CLOUD) return Response.json({ error: "no-cloud" }, { status: 404 });
   // The webhook relay's host side (workers/cloud/relay.ts), the person's file tree (workers/cloud/drive.ts), a file's address
   // ("File paths") and Mint: the owner's accounts token, as on the token route.
-  if (/^\/api\/cloud\/cli\/(relay|drive|path|mint)(\/|$)/.test(url.pathname)) {
+  if (/^\/api\/cloud\/cli\/(relay|drive|path|mint|agents)(\/|$)/.test(url.pathname)) {
     if (!device) return Response.json({ error: "signed-out", message: "Send the device login's access token as a bearer." }, { status: 401, headers: noStore });
     const headers = new Headers({ Authorization: auth!, ...membersOnly(env) });
     if (dpop) headers.set("dpop", dpop);
@@ -770,6 +760,22 @@ async function address(request: Request, env: Env): Promise<Response> {
   const headers = new Headers();
   for (const [k, v] of request.headers) if (!k.toLowerCase().startsWith("x-appos-")) headers.set(k, v);
   const target = new URL(`/v1/at${url.pathname}${url.search}`, "https://appos-cloud.internal");
+  return toCloudApp(env.CLOUD_APP, new Request(target, { method: request.method, headers, body: isWrite(request) ? request.body : undefined, redirect: "manual" }));
+}
+
+/**
+ * /agents/<id>/mcp: an agent session's MCP server, to the cloud's AppEntry as /v1/agents/<id>/mcp. As a file's address:
+ * no session and no cookie go along, and never from a page; the agent's token is checked there.
+ */
+async function sessionMcp(request: Request, env: Env): Promise<Response> {
+  if (!env.CLOUD_APP) return Response.json({ error: "no-cloud" }, { status: 404 });
+  if (fromBrowser(request)) {
+    return Response.json({ error: "browser", message: "Agents reach an agent session with a token; open it in appOS's Agents tab." }, { status: 403, headers: { "Cache-Control": "no-store" } });
+  }
+  const url = new URL(request.url);
+  const headers = new Headers();
+  for (const [k, v] of request.headers) if (!k.toLowerCase().startsWith("x-appos-")) headers.set(k, v);
+  const target = new URL(`/v1${url.pathname}${url.search}`, "https://appos-cloud.internal");
   return toCloudApp(env.CLOUD_APP, new Request(target, { method: request.method, headers, body: isWrite(request) ? request.body : undefined, redirect: "manual" }));
 }
 
@@ -991,6 +997,10 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   } else if (parseMintPath(pathname)) {
     // Before files' addresses: "mint" is a reserved handle (src/lib/handles.ts), so no file is at these paths.
     res = await mintFile(request, env);
+  } else if (sessionOfPath(pathname) && !isPageLoad(request)) {
+    // An agent session's MCP server (workers/cloud/agent-session.ts): as a file's address, for programs with a token.
+    res = appAnswer(await sessionMcp(request, env));
+    addressed = true;
   } else if (parseGitAddress(pathname) || (parseResourcePath(pathname, "") && !isPageLoad(request))) {
     res = appAnswer(await address(request, env));
     if (res.status === 101) return res;

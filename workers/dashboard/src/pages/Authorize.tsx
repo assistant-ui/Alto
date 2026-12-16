@@ -20,6 +20,8 @@ interface Checked {
   device?: string;
   /** The file asked for. `under`: the path inside it the agent is limited to. */
   file: { name: string; app: string; path: string; under?: string };
+  /** An agent session's MCP server (workers/cloud/agent-session.ts), not a file: `file` names the session. */
+  session?: true;
   role: "owner" | "editor" | "viewer";
   via: "mcp" | "cli" | "git";
   user: { handle?: string; name?: string };
@@ -170,14 +172,22 @@ export function Authorize({ device = false }: { device?: boolean }) {
       <>
         <h1>Allow {req.device ? "this program" : req.client.name}?</h1>
         <p className="consent-lede">
-          {req.device ? "A program" : req.client.name} wants to act as you in <strong>{req.file.name}</strong>
-          {appName ? ` (${appName})` : ""}: {WHAT[req.via]}.
+          {req.session ? (
+            <>
+              {req.device ? "A program" : req.client.name} wants to connect to your agent session <strong>{req.file.name}</strong>: use the tools and receive the events of the files you open in it.
+            </>
+          ) : (
+            <>
+              {req.device ? "A program" : req.client.name} wants to act as you in <strong>{req.file.name}</strong>
+              {appName ? ` (${appName})` : ""}: {WHAT[req.via]}.
+            </>
+          )}
         </p>
         <ul className="consent-facts">
           <li>
             <span>As</span>
             <span>
-              {me}, {req.role}. It can do what you can do in this file, and nothing in your other files.
+              {req.session ? `${me}, in the files you open in this session, at the role you open each with. Nothing else, and you can disconnect it in the Agents tab.` : `${me}, ${req.role}. It can do what you can do in this file, and nothing in your other files.`}
             </span>
           </li>
           <li>
@@ -210,7 +220,7 @@ export function Authorize({ device = false }: { device?: boolean }) {
             </li>
           )}
           <li>
-            <span>File</span>
+            <span>{req.session ? "Session" : "File"}</span>
             <span className="consent-path">{req.file.path}</span>
           </li>
           {req.file.under && (

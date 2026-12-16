@@ -10,10 +10,17 @@
       "type": "Multikey",
       "controller": "did:web:appos.assistant-ui.workers.dev:apps:docs",
       "publicKeyMultibase": "z6Mkg2S6MvKU8R7bZLCnPhiNahgRJiEQE8jJf22WYYyhnB5E"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:docs#mint",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:apps:docs",
+      "publicKeyMultibase": "z6MkjF7qpXWGR9KhfpL15Lw8Gi9pqFpnzQoXRVoLUqRt73mv"
     }
   ],
   "assertionMethod": [
-    "did:web:appos.assistant-ui.workers.dev:apps:docs#appos"
+    "did:web:appos.assistant-ui.workers.dev:apps:docs#appos",
+    "did:web:appos.assistant-ui.workers.dev:apps:docs#mint"
   ],
   "service": [
     {

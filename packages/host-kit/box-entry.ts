@@ -7,7 +7,7 @@
 import { registerHooks } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { fromWire, toWire } from "./box-wire.ts";
+import { PLATFORM_CALLS, fromWire, toWire } from "./box-wire.ts";
 import { durableStorage } from "./durable-sql.ts";
 
 /** The header on the host's own calls (box.ts's CALL_HEADER), which a client's request never keeps. */
@@ -16,27 +16,6 @@ const CALL_HEADER = "x-appos-call";
 const PLATFORM_BINDING = "APPOS_PLATFORM";
 /** The LiveWorker's storage: one SQLite file in the box's folder, its working directory. */
 const DATABASE = "liveworker.sqlite";
-/** What env.appos asks of the platform (workers/cloud/runtime.ts makeAppos). */
-const PLATFORM = [
-  "profiles",
-  "people",
-  "members",
-  "webhookUrl",
-  "signUrl",
-  "sealKey",
-  "oauthClient",
-  "schedule",
-  "cancelSchedule",
-  "notify",
-  "removeNotification",
-  "connections",
-  "hostCall",
-  "blobPut",
-  "blobHead",
-  "blobPart",
-  "blobDelete",
-  "blobList",
-];
 /** The calls env.appos looks for before making them: one the host doesn't offer is left out, and the app sees the feature absent. */
 const OPTIONAL = new Set(["people", "signUrl", "sealKey", "oauthClient", "removeNotification", "connections", "hostCall", "blobPut"]);
 
@@ -69,10 +48,10 @@ async function platformOf(binding: Binding | undefined): Promise<object> {
     const answer: unknown = await (await binding.fetch("http://appos.invalid/")).json();
     const methods = typeof answer === "object" && answer !== null && "methods" in answer ? answer.methods : undefined;
     if (!Array.isArray(methods)) throw new Error("The host's platform didn't say which calls it offers.");
-    for (const name of methods) if (PLATFORM.includes(name)) offered.add(name);
+    for (const name of methods) if (PLATFORM_CALLS.includes(name)) offered.add(name);
   }
   const platform: Record<string, (...args: unknown[]) => unknown> = {};
-  for (const name of PLATFORM) {
+  for (const name of PLATFORM_CALLS) {
     if (offered.has(name)) platform[name] = (...args) => ask(binding!, name, args);
     else if (!OPTIONAL.has(name))
       // A rejection, not a throw, as the call it stands for would fail: an app's .catch() sees it.

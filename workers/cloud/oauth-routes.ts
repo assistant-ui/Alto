@@ -16,7 +16,8 @@
 //   GET    /api/cloud/oauth/agents                     { agents: [{ …AgentView, app, lw, file }] }
 //   DELETE /api/cloud/oauth/agents { app, lw, id }      ends one of their own
 //
-// A resource is a file's address, or a URL under it. Its grants live on the file's runner.
+// A resource is a file's address, or a URL under it: its grants live on the file's runner. Or an agent session's MCP
+// server (/agents/<id>/mcp, agent-sessions.ts): its grants live on the session (AgentSession), which answers the same calls.
 import { parseLiveWorkerId, type Role } from "../dashboard/src/lib/live-workers/model";
 import {
   APPOS_CLIENTS,
@@ -63,6 +64,7 @@ import {
 } from "./token";
 import { json } from "./answers";
 import { MEMBERS_ONLY } from "./auth";
+import { SESSION_APP, SESSION_ID, sessionOfPath, sessionOfResource } from "./agent-sessions";
 import { membershipFrom, type AccountsAnswer } from "./accounts-membership";
 
 interface OAuthDeps {
@@ -96,6 +98,8 @@ const pageError = (error: string, message: string, status = 400, extra: Record<s
 
 /** The file a request names, as a token's claims or a grant's: its app and LiveWorker id. */
 function runnerOf(exports: any, app: string, id: string) {
+  // An agent session's grants: on its own object, which answers as a runner does.
+  if (app === SESSION_APP) return SESSION_ID.test(id) ? { stub: exports.AgentSession.getByName(id), className: "session" } : undefined;
   const ref = parseLiveWorkerId(id);
   if (!ref || ref.host !== "cloud") return undefined;
   return { stub: exports.AppRunner.getByName(instanceName(app, { className: ref.name, name: ref.key })), className: ref.name };
@@ -128,7 +132,7 @@ export async function oauthRoute(request: Request, path: string, deps: OAuthDeps
   if (path === "/oauth/resource" && request.method === "GET") {
     // Any address gets its metadata: whether a file is there is for someone who may know, after sign-in.
     const p = url.searchParams.get("path") ?? "";
-    if (!parseResourcePath(p, origin)) return oauthError("invalid_target", "Not a file's address.", 404);
+    if (!parseResourcePath(p, origin) && !sessionOfPath(p)) return oauthError("invalid_target", "Not a file's address.", 404);
     return ok(resourceMetadata(origin, `${origin}${p}`), 200, { "Cache-Control": "public, max-age=300" });
   }
   // Registration, tokens and revocation come only through the public route, past its rate limit: never through
@@ -285,22 +289,25 @@ async function authorizeRequest(body: Record<string, unknown> | null, person: { 
   if (q.get("code_challenge_method") !== "S256" || !isChallenge(q.get("code_challenge"))) {
     return back("invalid_request", "appOS needs PKCE: a code_challenge with code_challenge_method S256.");
   }
-  const resource = parseResource(q.get("resource"), origin);
-  if (!resource) return back("invalid_target", "Name the file as resource: its address on appOS (https://…/<handle>/<folders>/<name>), or a URL under it.");
-  const found = await fileFor(resource, person.sub, exports);
-  if (!found) return back("invalid_target", `Nothing at ${resource.url} is shared with you.`);
+  const session = await sessionFor(q.get("resource"), person.sub, deps);
+  if (session === null) return back("invalid_target", "This agent session isn't yours, or it ended.");
+  const resource = session ? undefined : parseResource(q.get("resource"), origin);
+  if (!session && !resource) return back("invalid_target", "Name the file as resource: its address on appOS (https://…/<handle>/<folders>/<name>), or a URL under it.");
+  const found = session ?? (await fileFor(resource!, person.sub, exports));
+  if (!found) return back("invalid_target", `Nothing at ${resource!.url} is shared with you.`);
   const { hit, role } = found;
-  const via = viaFor(resource, client);
+  const via = session ? "mcp" : viaFor(resource!, client);
+  const resUrl = session ? session.url : resource!.url;
   const request = await signRequest(deps, person, client, {
     ru: redirect,
     cc: q.get("code_challenge")!,
     ...(state !== undefined ? { st: state } : {}),
-    res: resource.url,
+    res: resUrl,
     app: hit.app,
     lw: hit.id,
     via,
   });
-  return ok({ request, client: consentClient(client, redirect), file: fileView(hit, resource), role, via, user: consentUser(person) });
+  return ok({ request, client: consentClient(client, redirect), file: session ? session.view : fileView(hit, resource!), ...(session ? { session: true } : {}), role, via, user: consentUser(person) });
 }
 
 /**
@@ -329,6 +336,18 @@ const consentClient = (client: ClientInfo, redirect: string) => {
 const consentUser = (person: { name?: string; handle?: string }) => ({ ...(person.handle ? { handle: person.handle } : {}), ...(person.name ? { name: person.name } : {}) });
 
 type Hit = { app: string; id: string; name: string; rest: string[] };
+
+/**
+ * The agent session a resource names, when it does and it is the person's, live: as fileFor answers a file. Undefined
+ * when the resource names no session; null when it names one that isn't theirs (or ended), the same for one that isn't there.
+ */
+async function sessionFor(raw: unknown, user: string, deps: OAuthDeps): Promise<{ hit: Hit; role: Role; url: string; view: { name: string; app: string; path: string } } | null | undefined> {
+  const id = sessionOfResource(raw, deps.origin);
+  if (!id) return undefined;
+  const v: { name: string; url: string; ended?: number } | null = await deps.exports.AgentSession.getByName(id).view(user).catch(() => null);
+  if (!v || v.ended !== undefined) return null;
+  return { hit: { app: SESSION_APP, id, name: v.name, rest: [] }, role: "owner", url: v.url, view: { name: v.name, app: SESSION_APP, path: v.url } };
+}
 
 /**
  * The file a resource names, for a person who holds a role in it, and that role; undefined otherwise, the same for a
@@ -366,7 +385,8 @@ async function deviceAuthorization(request: Request, deps: OAuthDeps): Promise<R
   const id = f.get("client_id") ?? "";
   const client: ClientInfo | undefined = Object.hasOwn(APPOS_CLIENTS, id) ? APPOS_CLIENTS[id] : undefined;
   if (!client || !takesDeviceGrant(client)) return oauthError("unauthorized_client", "This client doesn't use the device grant.");
-  const resource = parseResource(f.get("resource"), origin);
+  const sessionId = sessionOfResource(f.get("resource"), origin);
+  const resource = sessionId ? { url: f.get("resource")! } : parseResource(f.get("resource"), origin);
   if (!resource) return oauthError("invalid_target", "Name the file as resource: its address on appOS (https://…/<handle>/<folders>/<name>), or a URL under it.");
   const deviceCode = `dc.${newSecret()}`;
   const deviceName = cleanDeviceName(f.get("device_name"));
@@ -405,11 +425,13 @@ async function deviceRequest(body: Record<string, unknown> | null, person: { sub
     if (e instanceof OAuthError) return pageError(e.error, e.message);
     throw e;
   }
-  const resource = parseResource(waiting.ask.resource, origin);
-  const found = resource && (await fileFor(resource, person.sub, exports));
-  if (!resource || !found) return pageError("invalid_target", `Nothing at ${waiting.ask.resource} is shared with you.`);
+  const session = await sessionFor(waiting.ask.resource, person.sub, deps);
+  if (session === null) return pageError("invalid_target", "This agent session isn't yours, or it ended.");
+  const resource = session ? undefined : parseResource(waiting.ask.resource, origin);
+  const found = session ?? (resource && (await fileFor(resource, person.sub, exports)));
+  if (!found || (!session && !resource)) return pageError("invalid_target", `Nothing at ${waiting.ask.resource} is shared with you.`);
   const { hit, role } = found;
-  const via = viaFor(resource, client);
+  const via = session ? "mcp" : viaFor(resource!, client);
   const request = await signRequest(
     deps,
     person,
@@ -418,7 +440,7 @@ async function deviceRequest(body: Record<string, unknown> | null, person: { sub
       dev: waiting.id,
       du: waiting.until,
       ...(waiting.ask.deviceName ? { dn: waiting.ask.deviceName } : {}),
-      res: resource.url,
+      res: session ? session.url : resource!.url,
       app: hit.app,
       lw: hit.id,
       via,
@@ -429,7 +451,8 @@ async function deviceRequest(body: Record<string, unknown> | null, person: { sub
     request,
     client: { name: client.client_name, kind: client.kind },
     ...(waiting.ask.deviceName ? { device: waiting.ask.deviceName } : {}),
-    file: fileView(hit, resource),
+    file: session ? session.view : fileView(hit, resource!),
+    ...(session ? { session: true } : {}),
     role,
     via,
     user: consentUser(person),
@@ -590,7 +613,7 @@ async function token(request: Request, deps: OAuthDeps): Promise<Response> {
   if (!client) return oauthError("invalid_client", "client_id is missing.");
   let resource: string | undefined;
   if (f.has("resource")) {
-    const r = parseResource(f.get("resource"), origin);
+    const r = sessionOfResource(f.get("resource"), origin) ? { url: f.get("resource")! } : parseResource(f.get("resource"), origin);
     if (!r) return oauthError("invalid_target", "resource is not a file's address on this appOS.");
     resource = r.url;
   }

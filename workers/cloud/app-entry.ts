@@ -24,6 +24,7 @@ import { withoutCookies } from "./cookies";
 import { FILE_TOKEN_TYPE, TOKEN_ISSUER, TokenError, carriesPlatformToken, peekTokenType, verifyFileToken, verifyAppToken } from "./token";
 import { NO_STORE, fail, json } from "./answers";
 import type { AppStore, KeysRefusal } from "./app-store";
+import { SESSION_APP, sessionOfPath, sessionPath } from "./agent-sessions";
 import { AGENT_REFUSED, type Call, type Env, HASH, LIMITS, appHeaders, log, platformKeys, safeDecode, shellOrigins, signedOut, urlKey, withoutParams, withoutPlatformHeaders } from "./worker";
 
 /**
@@ -148,6 +149,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     if (!url.pathname.startsWith(API_PREFIX)) return fail("not-found", "Not found", 404);
     if (url.pathname === `${API_PREFIX}health`) return json({ ok: true });
     if (url.pathname.startsWith(`${API_PREFIX}at/`)) return this.#atAddress(request, url);
+    if (url.pathname.startsWith(`${API_PREFIX}agents/`)) return this.#atSession(request, url);
     const token = bearerOf(request);
     if (!token) return signedOut();
     // An app's own DBAT token (workers/cloud/dbat.ts), from the app's origin: its call never passed through the shell.
@@ -352,6 +354,55 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     }
     const out = new Response(res.body, res);
     return sealAnswer(out);
+  }
+
+  /**
+   * An agent session's MCP server (agent-session.ts): the dashboard sends /agents/<id>/mcp here as /v1/agents/<id>/mcp.
+   * Only with a token of that session's (issued by this deployment, for the session's URL as its resource and aud);
+   * anything else is the 401 that names appOS's OAuth server for it. Never from a page. The session checks the grant
+   * itself on every request, so a revoke or an end takes effect at once; the token goes no further than here.
+   */
+  async #atSession(request: Request, url: URL): Promise<Response> {
+    const origin = shellOrigins(this.env)[0] ?? "";
+    const id = sessionOfPath(url.pathname.slice(API_PREFIX.length - 1));
+    const pathname = id ? sessionPath(id) : url.pathname.slice(API_PREFIX.length - 1);
+    const challenge = (invalid: boolean) => {
+      const headers = new Headers({ "Content-Type": "application/json", ...NO_STORE });
+      headers.set("WWW-Authenticate", `Bearer resource_metadata="${resourceMetadataUrl(`${origin}${pathname}`)}"${invalid ? ', error="invalid_token"' : ""}`);
+      return new Response(JSON.stringify({ error: invalid ? "invalid_token" : "signed-out", message: "Sign in through appOS (the resource metadata in WWW-Authenticate) for a token for this agent session." }), { status: 401, headers });
+    };
+    const h = request.headers;
+    if (!id || !origin || h.get("origin") !== null || h.get("sec-fetch-site") !== null || h.get("cookie") !== null || url.search) return challenge(false);
+    const auth = h.get("authorization");
+    const token = auth && /^Bearer [^\s,]+$/.test(auth) ? auth.slice(7) : undefined;
+    if (!token || peekTokenType(token) !== FILE_TOKEN_TYPE) return challenge(auth !== null);
+    let claims;
+    try {
+      claims = await verifyFileToken(token, (await platformKeys(this.ctx.exports)).verifying);
+    } catch (e) {
+      if (e instanceof TokenError) return challenge(true);
+      throw e;
+    }
+    if (claims.iss !== origin || claims.app !== SESSION_APP || claims.lw !== id || claims.aud !== `${origin}${pathname}`) return challenge(true);
+    if (Number(h.get("content-length")) > LIMITS.requestBytes) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
+    let body: Uint8Array | null = null;
+    if (request.method === "POST") {
+      const bytes = await readRequestCapped(request, LIMITS.requestBytes);
+      if (!bytes) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
+      body = bytes;
+    }
+    const headers = new Headers();
+    for (const k of ["content-type", "accept", "mcp-protocol-version", "mcp-session-id", "last-event-id"]) {
+      const v = h.get(k);
+      if (v !== null) headers.set(k, v);
+    }
+    headers.set("x-appos-session-call", JSON.stringify({ user: claims.sub, grant: claims.gid, client: claims.client_id, exp: claims.exp }));
+    const res: Response = await this.ctx.exports.AgentSession.getByName(id).fetch(new Request(`https://appos-cloud.internal${pathname}`, { method: request.method, headers, body }));
+    if (res.headers.get(AGENT_REFUSED) !== null) {
+      await res.body?.cancel().catch(() => {});
+      return challenge(true);
+    }
+    return sealAnswer(new Response(res.body, res), true);
   }
 
   /**

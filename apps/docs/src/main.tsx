@@ -6,10 +6,10 @@
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "appos-statewire/client";
-import { useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
-import { apply, readEdit, type Block, type Edit } from "../backend/src/doc";
+import { apply, diff, readEdit, type Block, type Edit } from "../backend/src/doc";
 import type { Commands, State } from "../backend/src/host";
 import { DocEditor } from "./base/DocEditor";
 import { DocOutline, type DocOutlineHeading } from "./base/DocOutline";
@@ -24,22 +24,6 @@ function optimistic(draft: State, command: Statewire.Command<Commands>) {
 
 /** What a document with no blocks shows, so there is a line to type in. It is kept with the first edit. */
 const START: Block[] = [{ id: "b0", type: "paragraph", text: "" }];
-
-/**
- * What turns the blocks `before` into `after`: the ones that are new or differ, where the new ones go (where each one
- * goes, when the ones that stayed changed order), and the ones that went.
- */
-function diff(before: Block[], after: Block[]): Edit {
-  const was = new Map(before.map((b) => [b.id, b]));
-  const ids = new Set(after.map((b) => b.id));
-  const stayed = after.filter((b) => was.has(b.id));
-  const moved = before.filter((b) => ids.has(b.id)).some((b, i) => b.id !== stayed[i]!.id);
-  return {
-    put: after.filter((b) => was.get(b.id) !== b && JSON.stringify(was.get(b.id)) !== JSON.stringify(b)),
-    place: after.flatMap((b, i) => (moved || !was.has(b.id) ? [{ id: b.id, after: after[i - 1]?.id ?? null }] : [])),
-    remove: before.filter((b) => !ids.has(b.id)).map((b) => b.id),
-  };
-}
 
 const LEVELS = { h1: 1, h2: 2, h3: 3 } as const;
 
@@ -60,19 +44,28 @@ function Doc({ worker }: { worker: LiveWorker }) {
   const canEdit = worker.roles.includes("owner") || worker.roles.includes("editor");
   const [saving, setSaving] = useState(0);
   const [problem, setProblem] = useState<string>();
+  /** How many edits the file refused, and the block of the last one, shown again once the editor is drawn anew. */
+  const [refused, setRefused] = useState({ times: 0, block: "" });
   const [outline, setOutline] = useState(true);
   const roomy = useWide();
+  useLayoutEffect(() => {
+    if (refused.block) document.querySelector(`[data-doc-block="${refused.block}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [refused]);
   if (!state) return null;
 
   const blocks = state.order.flatMap((id) => state.blocks[id] ?? []);
   const headings = blocks.flatMap((b): DocOutlineHeading[] => (b.type in LEVELS && b.text?.trim() ? [{ id: b.id, text: b.text, level: LEVELS[b.type as keyof typeof LEVELS] }] : []));
 
-  /** Sends the file an edit. One it would refuse (a block too long) is never made here, and says why. */
+  /**
+   * Sends the file an edit. One it would refuse (a block too long) is never made here, and says why. What was typed or
+   * pasted stays on the page until a block's text changes, so the editor is drawn again from the file's blocks.
+   */
   function send(raw: Edit) {
     let edit: Edit;
     try {
       edit = readEdit(raw, state!);
     } catch (e) {
+      setRefused(({ times }) => ({ times: times + 1, block: raw.put?.[0]?.id ?? "" }));
       return setProblem(errorText(e));
     }
     if (!Object.keys(edit).length) return;
@@ -88,6 +81,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
 
   return (
     <DocEditor
+      key={refused.times}
       value={blocks.length ? blocks : START}
       onChange={(next) => send(diff(blocks, next))}
       title={state.title}

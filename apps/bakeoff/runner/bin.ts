@@ -29,7 +29,7 @@ if (process.argv[2] === "--kind" && process.argv[3] === "cloud") {
   }
   const proxy = await startKeyProxy({ upstream: settings.upstream, apiKey: settings.apiKey, hosts: (port) => [`127.0.0.1:${port}`], models: CLAUDE_MODELS, say }).catch(fail);
   await startClean(settings.runUid).catch(fail);
-  const claude = { proxy, base: `http://127.0.0.1:${proxy.port}`, key: settings.apiKey ?? "", tokens: settings.tokens };
+  const claude = { proxy, base: `http://127.0.0.1:${proxy.port}`, key: settings.apiKey, tokens: settings.tokens };
   // Signed out (a new container's first start): the device grant, its link and code in the output, as `appos login`.
   await bearer({ url: link, name: "bakeoff" }).catch((error: unknown) => (error instanceof SignedOut ? signIn(signInAt(link), say) : Promise.reject(error)));
   say(`${settings.name} runs ${link}'s craft runs for appOS Cloud, one at a time, each up to ${settings.timeoutMs / 60_000} minutes and ${settings.tokens.toLocaleString("en")} tokens.`);

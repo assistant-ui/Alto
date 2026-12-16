@@ -2,6 +2,9 @@
   "name": "@assistant-ui/appos-host",
   "version": "0.0.49",
   "description": "Embed appOS apps in a website: embedApp, loadApp (./loader), <AppOSApp src> (./react), host services (./server), default permissions",
+  "scripts": {
+    "test": "node --test 'src/*.test.ts'"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -9,7 +12,10 @@
     "directory": "packages/appos-host"
   },
   "type": "module",
-  "files": ["dist", "CHANGELOG.md"],
+  "files": [
+    "dist",
+    "CHANGELOG.md"
+  ],
   "exports": {
     ".": "./src/index.ts",
     "./loader": "./src/loader.ts",

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { durableStorage } from "../../../scripts/durable-sql.ts";
+import { durableStorage } from "../../../packages/host-kit/durable-sql.ts";
 import type { SessionState } from "../shared/protocol.ts";
 import { assemble, batches, diff, fromItems, type Items, toItems } from "../src/engine/file-state.ts";
 

@@ -397,6 +397,13 @@ export class AppRunner extends DurableObject<Env> {
       if (!agent) return agentRefused();
       roles = [capRole(capRole(agent.role, roles[0]!), call.agent.role)];
     }
+    // An agent session's relay (agent-session.ts): the person's own call, to the file's MCP server alone, at most at
+    // the role the file was opened with, and never as its owner for the platform's calls.
+    if (call.session) {
+      if (target.call !== undefined || target.path !== "/mcp") return fail("forbidden", "An agent session reaches only a file's MCP server.", 403);
+      if (isMember) roles = [capRole(call.session.role, roles[0]!)];
+      isOwner = false;
+    }
     // A file another app shows (appos.embedFile): a viewer at most, so nothing done in its frame changes it. Not its
     // owner either, for the platform's own calls (Trash, sharing, the web, room, upgrade).
     if (call.cap && isMember) {
@@ -493,7 +500,7 @@ export class AppRunner extends DurableObject<Env> {
 
     // What changed in who may come in reaches the app before this request does.
     await this.#deliverAccess();
-    const via = agent ? agent.via : call.via;
+    const via = agent ? agent.via : call.session ? "mcp" : call.via;
     if (request.method !== "GET" && request.method !== "HEAD") await this.#measure();
     if (target.call === "_oauth") return this.#oauthCall(request, meta, call, isOwner);
     if (target.call === "_rpc") {
@@ -751,7 +758,7 @@ export class AppRunner extends DurableObject<Env> {
     const client: Release = { version, build };
     // A CLI carries no bundle: the build the LiveWorker runs serves it, and it never starts one (#followFeeds may have moved it to its feed's newest).
     // The host's own call for an OS role (Call.serving) carries none either.
-    if ((call.via === "cli" || call.agent || call.serving) && !hash) {
+    if ((call.via === "cli" || call.agent || call.serving || call.session) && !hash) {
       if (this.#running()) return;
       return fail("not-started", "Open this file in appOS once; a CLI can't start its LiveWorker.", 409);
     }
@@ -1821,8 +1828,9 @@ export class AppRunner extends DurableObject<Env> {
     if (request.method === "GET") return json(view());
     if (request.method !== "POST" && request.method !== "DELETE") return fail("method", "GET, POST or DELETE.", 405);
     const body = (await jsonBody(request)) as { user?: unknown; role?: unknown } | null;
-    // DELETE { user: <self> }: anyone but the owner leaves.
-    if (request.method === "DELETE" && !isOwner && body?.user === user) {
+    // DELETE { user: <self> }: anyone but the owner leaves (the file's owner, not isOwner: a cap makes that false for them
+    // too), and never from a file another app shows (appos.embedFile), where nothing changes the file.
+    if (request.method === "DELETE" && meta.owner !== user && !call.cap && body?.user === user) {
       await this.#setRole(meta, user, null, { type: "left" });
       return json({ left: true });
     }

@@ -1,6 +1,6 @@
 // The owner's Approve and Deny on a newer build (explain() and LiveWorker.info() in src/index.ts): when the host refuses
 // the decision, a sheet stays on screen with its words, and Try again when the app's identity couldn't be checked.
-// Run: node --experimental-transform-types --test packages/appos-client/test/upgrade-decide.test.ts
+// Run: node --test packages/appos-client/test/upgrade-decide.test.ts
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { backend, CloudError, explain, LiveWorker } from "../src/index.ts";

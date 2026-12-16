@@ -3,6 +3,31 @@
 // Uint8Array (a DataView, a Float64Array) comes back as a Uint8Array of its bytes. Each side reads the other's as
 // JSON and nothing more, so a box can send its host no value the host didn't expect. Run in the box as it is too.
 
+/**
+ * env.appos's platform calls (workers/cloud/runtime.ts RUNTIME), by name: what a box may ask its host. boxPlatform
+ * offers no others and box-entry.ts makes no others; box.test.ts fails when RUNTIME makes one this list lacks.
+ */
+export const PLATFORM_CALLS: readonly string[] = [
+  "profiles",
+  "people",
+  "members",
+  "webhookUrl",
+  "signUrl",
+  "sealKey",
+  "oauthClient",
+  "schedule",
+  "cancelSchedule",
+  "notify",
+  "removeNotification",
+  "connections",
+  "hostCall",
+  "blobPut",
+  "blobHead",
+  "blobPart",
+  "blobDelete",
+  "blobList",
+];
+
 const TAG = "$appos";
 const MAX_DEPTH = 64;
 

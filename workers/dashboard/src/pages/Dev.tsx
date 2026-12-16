@@ -5,15 +5,20 @@ import { AppIcon } from "../components/AppIcon";
 import { AppsEmpty } from "../components/AppsEmpty";
 import { Button, IconButton } from "../components/Button";
 import { useAppFilePicker } from "../components/DropToInstall";
-import { ConfirmDialog } from "../components/HomeSheets";
+import { ConfirmDialog, TrashSheet } from "../components/HomeSheets";
 import { Icon } from "../components/Icon";
 import { Menu, MenuItem, MenuSeparator } from "../components/Menu";
 import { Panels, usePanels } from "../components/Panels";
 import { listApps, onAppsChanged } from "../lib/apps";
+import { loadCatalog, openStoreApp, useStoreAccess } from "../lib/catalog";
 import { createDevApp, removeDevApp } from "../lib/dev-apps";
 import { listDevApps, onDevAppsChanged, promotedApp, type DevAppSummary } from "../lib/dev-store";
+import { listAllLiveWorkers, openApp, purgeFile, restoreFile, trashFiles, type TrashFile } from "../lib/files";
+import { FILES_APP_DID } from "../lib/files-app";
+import { openWhenReady } from "../lib/opening";
 import { promoteDevApp } from "../lib/tools";
-import { AGENTS_DOCS } from "../name";
+import { AGENTS_DOCS, EXAMPLES_APP } from "../name";
+import { DevAsk } from "./DevAsk";
 import { DevBar, DevCode, DevLogs, DevLogsHead, DevPreview, Tool, useDevApp, useLogs } from "./DevWorkspace";
 
 /** A menu under the button that opened it: Add's, or an app's. `side`: opened from the sidebar, not the page. */
@@ -25,12 +30,17 @@ const CreateAppDialog = lazy(() => import("../components/CreateAppDialog"));
  * Developer, in panels (components/Panels.tsx): the dev apps in the left one, and in the main one either all of them
  * (/dev) or the code of the one open to work on (/dev/<id>, DevWorkspace.tsx), which runs in the right panel and logs
  * in the bottom one. Add, an app's menu and its dialogs are here, so the sidebar, the list and the open app share them.
+ * The sidebar also goes to Home's places: its apps, the Files app, the App Store and Trash.
  */
 export function Dev() {
   const { id } = useParams();
   const navigate = useNavigate();
   const [apps, setApps] = useState<DevAppSummary[] | null>(null);
   const [installed, setInstalled] = useState<Set<string>>(new Set());
+  /** The Files app here, if it is. */
+  const [filesApp, setFilesApp] = useState<string>();
+  const store = useStoreAccess();
+  const [trash, setTrash] = useState(false);
   const [menu, setMenu] = useState<DevMenu | null>(null);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<DevAppSummary | null>(null);
@@ -56,7 +66,12 @@ export function Dev() {
 
   useEffect(() => {
     let stale = false;
-    const load = () => void listApps().then((list) => !stale && setInstalled(new Set(list.map((a) => a.id))), () => {});
+    const load = () =>
+      void listApps().then((list) => {
+        if (stale) return;
+        setInstalled(new Set(list.map((a) => a.id)));
+        setFilesApp(list.find((a) => a.bundleId === FILES_APP_DID)?.id);
+      }, () => {});
     load();
     const off = onAppsChanged(load);
     return () => {
@@ -83,6 +98,20 @@ export function Dev() {
     }
   }
 
+  /** The Files app, as Home's dock opens it: the one here, or for the App Store's members the store's, which this adds. */
+  async function openFiles() {
+    try {
+      if (filesApp) {
+        const file = await openApp(filesApp);
+        return openWhenReady(file, () => navigate(`/apps/${file}`));
+      }
+      const listed = (await loadCatalog()).find((c) => c.id === FILES_APP_DID);
+      if (listed) navigate(`/apps/${await openStoreApp(listed)}`);
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : String(e));
+    }
+  }
+
   const toggleMenu = (anchor: HTMLElement, what: { kind: "add" } | { kind: "app"; id: string }) =>
     setMenu((current) => (current?.anchor === anchor ? null : { ...what, anchor, side: anchor.closest(".dev-side") !== null }));
   const addMenu = (anchor: HTMLElement) => toggleMenu(anchor, { kind: "add" });
@@ -105,6 +134,9 @@ export function Dev() {
             onAdd={addMenu}
             menuOpen={menu?.kind === "app" && menu.side ? menu.id : undefined}
             onMenu={appMenu}
+            onFiles={filesApp || store ? () => void openFiles() : undefined}
+            store={store}
+            onTrash={() => setTrash(true)}
           />
         }
         right={working ? <>{app && <DevPreview key={app.id} app={app} restart={restart} />}</> : undefined}
@@ -153,6 +185,7 @@ export function Dev() {
           app && <DevCode key={app.id} app={app} flush={flush} onApp={setApp} />
         )}
       </Panels>
+      <DevAsk app={app ? { id: app.id, name: app.name } : undefined} />
 
       {appFile.input}
       {menu?.kind === "add" && (
@@ -180,6 +213,7 @@ export function Dev() {
           <CreateAppDialog onClose={() => setCreating(false)} onSubmit={async (name, made) => navigate(`/dev/${(await createDevApp(name, "html", made)).id}`)} />
         </Suspense>
       )}
+      {trash && <DevTrash onClose={() => setTrash(false)} onError={(e) => setStatus(e.message)} />}
       {deleting && (
         <ConfirmDialog
           key={deleting.id}
@@ -211,8 +245,42 @@ function DevSideTitle() {
   );
 }
 
-/** The left panel: Add, over the dev apps. */
-function DevSide({ apps, id, addOpen, onAdd, menuOpen, onMenu }: {
+/** Trash, over Developer: Home's sheet, with the deleted files listed while it shows. */
+function DevTrash({ onClose, onError }: { onClose: () => void; onError: (e: Error) => void }) {
+  const [files, setFiles] = useState<TrashFile[]>([]);
+  const [purging, setPurging] = useState<TrashFile | null>(null);
+  const [relist, setRelist] = useState(0);
+  useEffect(() => {
+    let stale = false;
+    void Promise.all([listApps(), listAllLiveWorkers()]).then(
+      ([apps, m]) => !stale && setFiles(trashFiles(apps, m.trash, m.trashElsewhere)),
+      () => {},
+    );
+    return () => {
+      stale = true;
+    };
+  }, [relist]);
+  const again = () => setRelist((n) => n + 1);
+
+  return purging ? (
+    <ConfirmDialog
+      key={purging.key}
+      title={`Delete ${purging.title} now?`}
+      text="It's deleted for good, for everyone who had access. This can't be undone."
+      action="Delete now"
+      onClose={() => setPurging(null)}
+      onConfirm={() => {
+        setPurging(null);
+        void purgeFile(purging).then(again, onError);
+      }}
+    />
+  ) : (
+    <TrashSheet files={files} onClose={onClose} onRestore={(t) => restoreFile(t).then(again)} onPurge={setPurging} />
+  );
+}
+
+/** The left panel: Add and Home's places, over the dev apps, over Resources and Trash. */
+function DevSide({ apps, id, addOpen, onAdd, menuOpen, onMenu, onFiles, store, onTrash }: {
   apps: DevAppSummary[] | null;
   /** The app that's open. */
   id: string | undefined;
@@ -221,14 +289,42 @@ function DevSide({ apps, id, addOpen, onAdd, menuOpen, onMenu }: {
   /** The app whose menu is open from its row. */
   menuOpen: string | undefined;
   onMenu: (id: string, anchor: HTMLElement) => void;
+  /** Opens the Files app, when there is one to open. */
+  onFiles: (() => void) | undefined;
+  /** Whether the person has the App Store. */
+  store: boolean;
+  onTrash: () => void;
 }) {
   const { closeSheet } = usePanels();
+  /** On a phone the panel is a sheet, which a pick puts away. */
+  const pick = (go: () => void) => () => {
+    closeSheet();
+    go();
+  };
   return (
     <div className="dev-side">
-      <button type="button" className="dev-side-row dev-side-add" aria-haspopup="menu" aria-expanded={addOpen} onClick={(e) => onAdd(e.currentTarget)}>
-        <Icon name="add-01" />
-        Add
-      </button>
+      <div className="dev-side-nav">
+        <button type="button" className="dev-side-row" aria-haspopup="menu" aria-expanded={addOpen} onClick={(e) => onAdd(e.currentTarget)}>
+          <Icon name="add-01" />
+          Add
+        </button>
+        <Link to="/" className="dev-side-row">
+          <Icon name="grid-view" />
+          Apps
+        </Link>
+        {onFiles && (
+          <button type="button" className="dev-side-row" onClick={pick(onFiles)}>
+            <Icon name="folder-01" />
+            Files
+          </button>
+        )}
+        {store && (
+          <Link to="/?tab=store" className="dev-side-row">
+            <Icon name="store-01" />
+            Store
+          </Link>
+        )}
+      </div>
       <nav className="dev-side-list" aria-label="Dev apps">
         {apps && apps.length > 0 && <h3>Drafts</h3>}
         {apps?.map((a) => (
@@ -249,6 +345,16 @@ function DevSide({ apps, id, addOpen, onAdd, menuOpen, onMenu }: {
         ))}
         {apps?.length === 0 && <p>No apps yet.</p>}
       </nav>
+      <div className="dev-side-nav">
+        <a className="dev-side-row" href={EXAMPLES_APP} target="_blank" rel="noopener noreferrer" onClick={closeSheet}>
+          <Icon name="book-open-01" />
+          Resources
+        </a>
+        <button type="button" className="dev-side-row" onClick={pick(onTrash)}>
+          <Icon name="delete-02" />
+          Trash
+        </button>
+      </div>
     </div>
   );
 }

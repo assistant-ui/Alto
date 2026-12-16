@@ -11,13 +11,12 @@
     "land": "node scripts/land.mjs",
     "prepare": "sh scripts/pre-push.sh install",
     "dev": "vite -c workers/dashboard/vite.config.ts",
-    "build": "vite build -c workers/dashboard/vite.config.ts && pnpm landing:build && pnpm explore:build && pnpm sandbox:build",
+    "build": "vite build -c workers/dashboard/vite.config.ts && pnpm explore:build && pnpm sandbox:build",
     "sandbox:build": "vite build -c workers/sandbox/vite.config.ts && vite build -c workers/sandbox/vite.sw.config.ts",
     "sandbox": "pnpm sandbox:build && vite preview -c workers/sandbox/vite.config.ts",
     "sandbox:deploy": "pnpm sandbox:build && pnpm sandbox:upload",
     "sandbox:upload": "node scripts/deploy-worker.mjs workers/sandbox/wrangler.jsonc",
-    "dashboard:build": "VITE_APPOS_SANDBOX_ORIGIN='https://{key}.apps.auiusercontent.com' vite build -c workers/dashboard/vite.config.ts && pnpm landing:build && pnpm explore:build",
-    "landing:build": "vite build -c workers/dashboard/landing/vite.config.ts",
+    "dashboard:build": "VITE_APPOS_SANDBOX_ORIGIN='https://{key}.apps.auiusercontent.com' vite build -c workers/dashboard/vite.config.ts && pnpm explore:build",
     "explore:build": "vite build -c workers/dashboard/explore/vite.config.ts",
     "host:kit": "node packages/host-kit/build.mjs",
     "host:build": "vite build -c packages/appos-host/vite.config.ts && tsc -p packages/appos-host/tsconfig.build.json && node scripts/prune-types.mjs packages/appos-host",
@@ -27,7 +26,8 @@
     "tracehub:sync": "node apps/tracehub/sync.mjs",
     "app": "node scripts/app.mjs",
     "app:new": "node scripts/app-new.mjs",
-    "app:stub": "node scripts/app-stub.mjs"
+    "app:stub": "node scripts/app-stub.mjs",
+    "test": "node --test 'workers/**/*.test.{ts,mjs}' 'apps/{codestorage,draw,lightbox,mail,shiplog,tracehub}/test/*.test.{ts,mjs}' 'apps/shared/**/*.test.ts' 'packages/host-kit/*.test.ts' 'scripts/*.test.mjs'"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "4.0.118",

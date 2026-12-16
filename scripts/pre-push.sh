@@ -2,7 +2,8 @@
 # Refuses a push to main whose published exports differ from public-exports.json (scripts/check-exports.mjs), whose
 # examples stop using an export they used or leave apps/examples/coverage.json stale (apps/examples/scripts/coverage.ts),
 # or break the examples' own rules (apps/examples/scripts/*.test.ts: copies that match, one example per /api route…),
-# or whose appOS CLI has an edited copy of the Board CLI (packages/appos-cli/scripts/sync-board.mjs --verify). No
+# or whose appOS CLI has an edited copy of the Board CLI (packages/appos-cli/scripts/sync-board.mjs --verify), or that
+# has a test file no package's test script runs, or fails the tests beside what it changed (scripts/tests.mjs). No
 # typecheck (Simon, Dec 12): a build error is caught when the release builds.
 # A push to appOS's main that passes tells this Mac's deploy runner (infra/deploy-runner) its commit, so it deploys it
 # the moment GitHub has it; never waited on, and a runner that isn't there changes nothing.
@@ -30,7 +31,7 @@ fi
 cd "$(git rev-parse --show-toplevel)" || exit 1
 status=0
 # stdin: "<local ref> <local sha> <remote ref> <remote sha>" per pushed ref
-while read -r _ local_sha remote_ref _; do
+while read -r _ local_sha remote_ref remote_sha; do
   [ "$remote_ref" = refs/heads/main ] || continue
   case $local_sha in *[!0]*) ;; *) continue ;; esac # a deletion
   if [ ! -d node_modules/vite ]; then
@@ -47,10 +48,15 @@ while read -r _ local_sha remote_ref _; do
   coverage=$!
   node --test --test-reporter=dot apps/examples/scripts/*.test.ts >/dev/null &
   examples=$!
+  # From what main has (a new main: origin's): the test files in each folder the push changed.
+  case $remote_sha in *[!0]*) base=$remote_sha ;; *) base=origin/main ;; esac
+  node scripts/tests.mjs changed "$base" "$local_sha" &
+  tests=$!
   wait "$exports" || status=1
   wait "$board" || status=1
   wait "$coverage" || status=1
   wait "$examples" || { echo "pre-push: apps/examples's tests failed: node --test apps/examples/scripts/*.test.ts" >&2; status=1; }
+  wait "$tests" || status=1
   main_sha=$local_sha
 done
 [ "$status" = 0 ] || echo "pre-push: refused, a check above failed. Fix it and push again." >&2

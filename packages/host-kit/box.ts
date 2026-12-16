@@ -6,7 +6,7 @@
 // its env.appos calls, through the binding the host gives the box as BOX_PLATFORM: the cloud's InstanceApi.
 import { backendModules, isUnattached } from "../../workers/cloud/runtime";
 import entry from "./box-entry.ts?raw";
-import { fromWire, toWire } from "./box-wire";
+import { PLATFORM_CALLS, fromWire, toWire } from "./box-wire";
 import boxWire from "./box-wire.ts?raw";
 import cloudflareWorkers from "./cloudflare-workers.ts?raw";
 import durableSql from "./durable-sql.ts?raw";
@@ -19,28 +19,6 @@ const MAX_CALL_BYTES = 4 * 1024 * 1024;
 
 /** The name of the binding (a box's `env.<name>.fetch`, answered by the host) that boxPlatform answers. */
 export const BOX_PLATFORM = "APPOS_PLATFORM" as const;
-
-/** What env.appos asks of the platform (box-entry.ts's PLATFORM). */
-const PLATFORM_CALLS = new Set([
-  "profiles",
-  "people",
-  "members",
-  "webhookUrl",
-  "signUrl",
-  "sealKey",
-  "oauthClient",
-  "schedule",
-  "cancelSchedule",
-  "notify",
-  "removeNotification",
-  "connections",
-  "hostCall",
-  "blobPut",
-  "blobHead",
-  "blobPart",
-  "blobDelete",
-  "blobList",
-]);
 
 /**
  * The platform a host gives one boxed LiveWorker: env.appos's calls, by name, answered for that LiveWorker alone, as
@@ -148,7 +126,7 @@ export function boxedLiveWorker(fetch: (request: Request) => Promise<Response>, 
  * that are JSON, bytes or dates, at most 4 MiB of them.
  */
 export function boxPlatform(platform: BoxPlatform): (request: Request) => Promise<Response> {
-  const offered = [...PLATFORM_CALLS].filter((name) => Object.hasOwn(platform, name) && typeof platform[name] === "function");
+  const offered = PLATFORM_CALLS.filter((name) => Object.hasOwn(platform, name) && typeof platform[name] === "function");
   return async (request) => {
     const name = new URL(request.url).pathname.slice(1);
     if (request.method === "GET" && name === "") return Response.json({ methods: offered });

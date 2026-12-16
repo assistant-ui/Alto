@@ -225,6 +225,13 @@ function makeOAuth(state, later) {
     const k = keyOf(def);
     if (!refreshing.has(k)) {
       const p = (async () => {
+        // Read again: a call that read the tokens before another refresh ended would refresh once more with the
+        // refresh token that one rotated away (invalid_grant, which signs the file out).
+        const now = await tokensOf(def, client);
+        if (!now) return undefined;
+        if (typeof now.expires !== "number" || now.expires - 60000 > Date.now()) return now.access;
+        if (!now.refresh) return undefined;
+        const t = now;
         const { ok, answer } = await exchange(def, client, { grant_type: "refresh_token", refresh_token: t.refresh });
         if (!ok) {
           if (answer.error === "invalid_grant") {
@@ -584,6 +591,8 @@ function makeConnections(platform) {
   return { connections, github };
 }
 
+// Every platform call RUNTIME makes, p.<name>, is in packages/host-kit/box-wire.ts PLATFORM_CALLS, or a boxed LiveWorker
+// never gets it: box.test.ts checks.
 function makeAppos(state) {
   const platform = () => {
     if (!state.platform) throw new Error("env.appos is ready once the first request arrives, not in the constructor.");

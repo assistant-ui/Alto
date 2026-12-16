@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/trust.ts at fd6ca09ed085161bfa55d93c9b5ed2eff49f67b8: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/trust.ts at ed16da7b67936e499c3ce9e3f49c1741ffef8bda: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * The keys of the owner's devices this machine trusts, and the check of their signatures (AUI-465; the owner: "even if
  * the backend gets hacked, I don't want someone to be able to send messages as me"). The list is harness-launcher's
@@ -525,7 +525,8 @@ function chosen(text: string, raw: unknown): string {
   const options = (Array.isArray(raw) ? raw : []) as { id?: unknown; label?: unknown }[];
   const find = (x: string) => options.find((o) => o.id === x) ?? options.find((o) => typeof o.id === "string" && typeof o.label === "string" && (o.id.toLowerCase() === x.toLowerCase() || o.label.toLowerCase() === x.toLowerCase()));
   const t = text.trim();
+  // Picks only when the words are an option whole or a list of nothing but options; else the words, whole (engine.ts #answerOf).
   const parts = find(t) ? [t] : t.split(/[\n,]+/).map((x) => x.trim()).filter(Boolean);
-  const picked = [...new Set(parts.flatMap((x) => (find(x) ? [find(x)!.label as string] : [])))];
-  return [...picked, ...parts.filter((x) => !find(x))].join(", ").slice(0, 4000);
+  if (!parts.every((x) => find(x))) return t.slice(0, 4000);
+  return [...new Set(parts.map((x) => find(x)!.label as string))].join(", ").slice(0, 4000);
 }

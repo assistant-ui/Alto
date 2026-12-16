@@ -32,11 +32,18 @@ function hasFiles(e: DragEvent) {
   return [...(e.dataTransfer?.types ?? [])].includes("Files");
 }
 
+/** The pointer left the window: a dragleave into nothing, or onto its edge (WebKit gives no relatedTarget at all). */
+function leftWindow(e: DragEvent) {
+  return e.relatedTarget === null && (e.clientX <= 0 || e.clientY <= 0 || e.clientX >= innerWidth || e.clientY >= innerHeight);
+}
+
 /**
  * Installs a .swbn or .wbn dropped anywhere on the page, or picked with an
  * Upload button (useAppFilePicker), or opened with installed appOS (the
  * manifest's file_handlers, Chromium). Shows a full-page overlay
- * while a file is dragged over, then returns to the home screen.
+ * while a file is dragged over, then returns to the home screen. A drag that
+ * starts in the page (an image, a link) is never an install, though Chromium
+ * and WebKit give a dragged image "Files" too.
  */
 export function DropToInstall() {
   const [dragging, setDragging] = useState(false);
@@ -45,21 +52,35 @@ export function DropToInstall() {
   const navigate = useNavigate();
 
   useEffect(() => {
+    // dragstart fires only for a drag from this page; dragend, wherever it was dropped or if it was cancelled.
+    let inside = false;
+    const clear = () => {
+      depth.current = 0;
+      setDragging(false);
+    };
+    const onStart = () => {
+      inside = true;
+      clear();
+    };
+    const onEnd = () => {
+      inside = false;
+      clear();
+    };
     const onEnter = (e: DragEvent) => {
-      if (!hasFiles(e)) return;
+      if (inside || !hasFiles(e)) return;
       e.preventDefault();
       depth.current++;
       setDragging(true);
     };
     const onOver = (e: DragEvent) => {
-      if (!hasFiles(e)) return;
+      if (inside || !hasFiles(e)) return;
       e.preventDefault();
       e.dataTransfer!.dropEffect = "copy";
     };
+    // Each element entered is left again: the count reaches 0 when the drag leaves the page.
     const onLeave = (e: DragEvent) => {
-      if (!hasFiles(e)) return;
       depth.current = Math.max(0, depth.current - 1);
-      if (depth.current === 0) setDragging(false);
+      if (depth.current === 0 || leftWindow(e)) clear();
     };
     // A drop or Upload puts the app on Home (organizing, like a desktop).
     const install = async (files: File[]) => {
@@ -89,9 +110,8 @@ export function DropToInstall() {
       }
     };
     const onDrop = (e: DragEvent) => {
-      if (!hasFiles(e)) return;
-      depth.current = 0;
-      setDragging(false);
+      clear();
+      if (inside || !hasFiles(e)) return;
       if (e.defaultPrevented) return;
       e.preventDefault();
       void install([...(e.dataTransfer?.files ?? [])]);
@@ -100,11 +120,15 @@ export function DropToInstall() {
     // A .swbn/.wbn opened with installed appOS (manifest file_handlers).
     consumeLaunchQueue((files) => void open(files));
     window.addEventListener(INSTALL_FILES, onInstall);
+    window.addEventListener("dragstart", onStart);
+    window.addEventListener("dragend", onEnd);
     window.addEventListener("dragenter", onEnter);
     window.addEventListener("dragover", onOver);
     window.addEventListener("dragleave", onLeave);
     window.addEventListener("drop", onDrop);
     return () => {
+      window.removeEventListener("dragstart", onStart);
+      window.removeEventListener("dragend", onEnd);
       window.removeEventListener("dragenter", onEnter);
       window.removeEventListener("dragover", onOver);
       window.removeEventListener("dragleave", onLeave);

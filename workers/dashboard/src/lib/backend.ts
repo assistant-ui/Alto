@@ -403,18 +403,67 @@ async function joinedByShell(app: BackendApp, path: string, method: string, body
   return (await actorCall(app, decodeURIComponent(id), "_info", "GET").catch(() => undefined))?.ok === true;
 }
 
-/** A JSON call the shell makes to one LiveWorker (`/actor/<id>/<call>`), on the host its id names. */
-async function actorCall(app: BackendApp, id: string, call: string, method: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
+/**
+ * A JSON call the shell makes to one LiveWorker (`/actor/<id>/<call>`), on the host its id names. `accept`: what the
+ * answer may be, for a call whose answer isn't plain JSON (a file's MCP server's).
+ */
+async function actorCall(app: BackendApp, id: string, call: string, method: string, body?: unknown, signal?: AbortSignal, accept?: string): Promise<Response> {
   const path = `/actor/${id}/${call}`;
   const req = {
     method,
     path,
-    headers: new Headers({ [SHELL_CALL_HEADER]: "1", ...(body === undefined ? {} : { "content-type": "application/json" }) }),
+    headers: new Headers({ [SHELL_CALL_HEADER]: "1", ...(body === undefined ? {} : { "content-type": "application/json" }), ...(accept && { accept }) }),
     ...(body === undefined ? {} : { body: new TextEncoder().encode(JSON.stringify(body)).buffer as ArrayBuffer }),
     ...(signal && { signal }),
   };
   const side = cloudSide(app);
   return (await routeLiveWorker(app, req, side)) ?? (await side.fetch(path, req));
+}
+
+/** A tool of a file's MCP server, as its tools/list names it. */
+export interface McpTool {
+  name: string;
+  title?: string;
+  description?: string;
+  inputSchema?: unknown;
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
+}
+
+/** An event of a file's MCP server, as its events/list (statewire's useMcpEvent) names it. */
+export interface McpEvent {
+  name: string;
+  description?: string;
+  inputSchema?: unknown;
+  payloadSchema?: unknown;
+}
+
+/** One JSON-RPC list call on a file's MCP server (appos.mcp, its /mcp): its result, from a JSON or an SSE answer. */
+async function mcpList<T>(app: BackendApp, id: string, method: "tools/list" | "events/list", signal: AbortSignal): Promise<T> {
+  const res = await actorCall(app, id, "mcp", "POST", { jsonrpc: "2.0", id: 1, method, params: {} }, signal, "application/json, text/event-stream");
+  const text = await res.text();
+  // A Streamable HTTP server may answer one message as an SSE stream: its first data line is the answer.
+  const data = res.headers.get("content-type")?.includes("text/event-stream") ? /^data: ?(.*)$/m.exec(text)?.[1] ?? "" : text;
+  let out: { result?: T; error?: { message?: string }; message?: string } | null = null;
+  try {
+    out = JSON.parse(data) as typeof out;
+  } catch {
+    /* not JSON: refused below */
+  }
+  if (!res.ok || !out?.result) throw new CloudError("mcp", out?.error?.message ?? out?.message ?? `The host answered ${res.status}.`);
+  return out.result;
+}
+
+/**
+ * What a file's MCP server offers agents, for App info: its tools and the events it emits. Read-only: it lists and
+ * calls nothing. Listing starts the file on its host. A server with no events (an older statewire) lists none.
+ */
+export async function mcpListing(app: BackendApp, id: string): Promise<{ tools: McpTool[]; events: McpEvent[] }> {
+  const signal = AbortSignal.timeout(15_000);
+  const [tools, events] = await Promise.all([
+    mcpList<{ tools?: McpTool[] }>(app, id, "tools/list", signal),
+    mcpList<{ events?: McpEvent[] }>(app, id, "events/list", signal).catch(() => ({ events: [] })),
+  ]);
+  return { tools: tools.tools ?? [], events: events.events ?? [] };
 }
 
 /** A host's refusal, as a CloudError: its JSON error, else its status. */
@@ -431,19 +480,20 @@ export async function liveWorkerCall(app: BackendApp, id: string, call: ShellCal
 }
 
 /**
- * Delete now on a cloud file in Trash, by its app's DID alone: deleting for good runs no app code (the cloud's runner
- * answers _purge before it picks a build, workers/cloud/app-runner.ts #trashCall), so it needs no build, no bundle
- * and no app on this device. Throws the cloud's refusal, as a CloudError.
+ * The shell's call to a cloud file by its app's DID alone: Delete now on a file in Trash (_purge), or closing a file to
+ * the web (_openweb { open: false }). Neither runs app code (the cloud's runner answers both before it picks a build,
+ * workers/cloud/app-runner.ts), so they need no build, no bundle and no app on this device: a file whose app was
+ * removed here can still be deleted or closed. Throws the cloud's refusal, as a CloudError.
  */
-export async function purgeByDid(did: string, id: string): Promise<void> {
+export async function callByDid(did: string, id: string, call: "_purge" | "_openweb", body: unknown = {}): Promise<void> {
   dropWarmedInfo(id);
-  const url = backendUrl(`/actor/${id}/_purge`);
+  const url = backendUrl(`/actor/${id}/${call}`);
   if (!url) throw new CloudError("bad-path", "Not a file in the cloud.");
   const go = async (bearer: string) =>
     fetch(url, {
       method: "POST",
       headers: { authorization: `Bearer ${bearer}`, [SHELL_CALL_HEADER]: "1", "content-type": "application/json" },
-      body: "{}",
+      body: JSON.stringify(body),
       credentials: "omit",
       cache: "no-store",
       redirect: "manual",

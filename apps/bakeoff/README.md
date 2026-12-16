@@ -59,11 +59,13 @@ Claude Code there is paid from an API key, never anyone's Claude subscription, a
 `CLAUDE_CODE_OAUTH_TOKEN` set. The key never reaches a run: the runner's key proxy holds it, as on a Mac, and counts
 each run's tokens against `BAKEOFF_RUN_TOKENS` (2,000,000) from Anthropic's own answers. Give the key a Console
 workspace of its own with a monthly spend limit, the one limit nothing on the host can get past; with
-`ANTHROPIC_BASE_URL` set, runs go through that gateway instead, which must be https and hold its own spend limit. It
-stops each run past `BAKEOFF_RUN_MINUTES` (30). A run runs as the image's user `bakeoff`, behind the runner (root), and
-the firewall limits how fast it opens connections, which needs a Linux kernel with netfilter's `owner`, `conntrack`,
-`limit` and `multiport` matches, for IPv4 and IPv6 (the IPv6 rules load even with IPv6 off); without them the
-container stops as it starts. The firewall refuses private addresses only: the host must not offer services on its
+`ANTHROPIC_BASE_URL` set, runs go through that gateway instead, which must be https, hold its own spend limit, and
+check `ANTHROPIC_API_KEY`: a run's requests leave from the runner's address, so a gateway that takes them without the
+key would let a run call it directly, past the key proxy and its budget. The runner won't start with a gateway and no
+key. It stops each run past `BAKEOFF_RUN_MINUTES` (30). A run runs as the image's user `bakeoff`, behind the runner
+(root), and the firewall limits how fast it opens connections, which needs a Linux kernel with netfilter's `owner`,
+`conntrack`, `limit` and `multiport` matches, for IPv4 and IPv6 (the IPv6 rules load even with IPv6 off); without them
+the container stops as it starts. The firewall refuses private addresses only: the host must not offer services on its
 public address to its containers, or that address goes in firewall.sh too.
 Build its image with `pnpm exec vite build -c apps/bakeoff/runner/vite.config.ts && docker build --target cloud -t bakeoff-cloud-runner apps/bakeoff/runner`,
 then on a container host, with the key in the environment, start as many as should run at once, each with a name and

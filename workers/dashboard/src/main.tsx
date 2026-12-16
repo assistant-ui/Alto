@@ -42,6 +42,7 @@ const Dev = lazy(() => import("./pages/Dev").then((m) => ({ default: m.Dev })));
 const ConnectionSignIn = lazy(() => import("./pages/ConnectionSignIn").then((m) => ({ default: m.ConnectionSignIn })));
 const ShareOpen = lazy(() => import("./pages/ShareOpen").then((m) => ({ default: m.ShareOpen })));
 const Authorize = lazy(() => import("./pages/Authorize").then((m) => ({ default: m.Authorize })));
+const Agents = lazy(() => import("./pages/Agents").then((m) => ({ default: m.Agents })));
 
 // appOS Desktop is gone (Dec 12, 2026), but installed copies still open this page and hand it a bridge to the Mac (a
 // shell among it). The page never uses one: in Desktop it says so and starts nothing, no app loads, so a stale
@@ -98,7 +99,7 @@ function start() {
               {/* Where a host's DBCR sends the tab back after an app's sign-in (src/lib/dbcr.ts). */}
               <Route path="dbcr/callback" element={<DbcrCallback />} />
               <Route element={<Layout />}>
-                {/* Home. /home is the landing page (worker.ts shellFile); the shell at /home (offline, or vite dev) goes to Home. */}
+                {/* Home. The worker sends /home here (worker.ts shellFile); the shell at /home (offline, or vite dev) goes to Home too. */}
                 <Route index element={<Dashboard />} />
                 <Route path="home" element={<ToHome />} />
                 {/* An open file, then the page its app is on (src/lib/app-url.ts). */}
@@ -108,6 +109,9 @@ function start() {
                 <Route path="a/:did/:id" element={<ShareOpen />} />
                 <Route path="a/:did" element={<ShareOpen />} />
                 <Route path="f/:id" element={<FileOpen />} />
+                {/* The Agents tab: agent sessions (src/pages/Agents.tsx). "agents" is a reserved handle. */}
+                <Route path="agents" element={<Agents />} />
+                <Route path="agents/:id" element={<Agents />} />
                 <Route path="dev" element={<Dev />} />
                 <Route path="dev/:id" element={<Dev />} />
                 {/* Settings' addresses: Home, with the dialog open over it (Layout's paneAt). Sign-ins come back to them. */}

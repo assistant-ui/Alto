@@ -33,7 +33,7 @@ registerHooks({
 const { BOX_PLATFORM, boxModules, boxPlatform, boxedLiveWorker } = await import("./box.ts");
 type BoxAttach = import("./box.ts").BoxAttach;
 type BoxCaller = import("./box.ts").BoxCaller;
-const { fromWire, toWire } = await import("./box-wire.ts");
+const { PLATFORM_CALLS, fromWire, toWire } = await import("./box-wire.ts");
 const { build } = await import("esbuild-wasm");
 
 const root = mkdtempSync(join(tmpdir(), "box-test-"));
@@ -378,4 +378,14 @@ export class A$B extends DurableObject { who() { return "A$B"; } }`);
 
 test("boxModules refuses a class name that would be code", () => {
   assert.throws(() => boxModules(markdown, "Doc = globalThis; export const x"), TypeError);
+});
+
+test("a box asks its host for every platform call env.appos makes, and no other", () => {
+  // env.appos is source in a string (workers/cloud/runtime.ts RUNTIME: makeAppos and what it uses), so read what that
+  // calls on the platform, p.<name>, leaving out a promise's or a list's own names: the same letter stands for those too.
+  const runtime = readFileSync(fileURLToPath(new URL("../../workers/cloud/runtime.ts", import.meta.url)), "utf8");
+  const source = runtime.slice(runtime.indexOf("const RUNTIME = String.raw`"), runtime.indexOf("const PRIMS = String.raw`"));
+  const made = new Set([...source.matchAll(/\bp\.([A-Za-z_$][\w$]*)/g)].map(([, name]) => name).filter((name) => !(name in Promise.prototype) && !(name in Array.prototype)));
+  assert.ok(made.size > 10, "makeAppos's platform calls weren't found: has runtime.ts moved RUNTIME?");
+  assert.deepEqual([...PLATFORM_CALLS].sort(), [...made].sort());
 });

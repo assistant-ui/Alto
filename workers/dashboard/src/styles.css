@@ -993,6 +993,50 @@ select:disabled {
   color: var(--menu-subtle);
 }
 
+/* HeaderMenus.tsx: the version, and the theme beside it. */
+.menu-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-right: 4px;
+}
+
+.theme-toggle {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9999px;
+  background: var(--fill);
+}
+
+.theme-toggle > button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--ink-subtle);
+}
+
+.theme-toggle > button:hover {
+  color: var(--ink);
+}
+
+.theme-toggle > button[aria-checked="true"] {
+  background: var(--popover);
+  color: var(--ink);
+  box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgb(0 0 0 / 0.06);
+}
+
+.theme-toggle > button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
 /* Popover.tsx: the button is the implicit anchor, even inside a scrolling dialog. */
 .popover {
   position: fixed;
@@ -1233,6 +1277,18 @@ select:disabled {
   margin: 0;
   font-size: 13px;
   color: var(--muted);
+}
+
+/* Someone else's file: who changes access, and Leave beside it. */
+.sharing-leave {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sharing-leave .sharing-quiet {
+  flex: 1;
+  min-width: 0;
 }
 
 .sharing-invite-block {
@@ -1605,7 +1661,18 @@ button.info-toggle[aria-expanded="true"] {
   gap: 8px;
 }
 
-.info-row dt svg {
+.info-card dl {
+  margin: 0;
+}
+
+.info-row .info-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.info-row dt svg,
+.info-row .info-label svg {
   color: var(--muted);
 }
 
@@ -1648,6 +1715,89 @@ p.info-row {
   flex-direction: column;
   align-items: stretch;
   gap: 2px;
+}
+
+/* App info's Tools and events: a heading per list, each entry's name, its words and its schema folded. */
+.info-subhead {
+  margin: 16px 0 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.info-surface li > span:first-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.info-surface code {
+  font-weight: 500;
+}
+
+.info-tag {
+  padding: 0 6px;
+  border-radius: 9999px;
+  background: var(--fill);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.info-schema {
+  margin-top: 4px;
+  font-size: 13px;
+}
+
+.info-schema summary {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.info-schema summary::marker {
+  content: none;
+}
+
+.info-schema summary::-webkit-details-marker {
+  display: none;
+}
+
+.info-schema summary svg {
+  flex: none;
+  align-self: center;
+  transition: transform var(--motion);
+}
+
+.info-schema:not([open]) summary svg {
+  transform: rotate(-90deg);
+}
+
+.info-schema summary > span {
+  flex: none;
+}
+
+.info-schema summary code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+}
+
+.info-schema pre {
+  max-height: 320px;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--fill);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .info-card :where(.info-row, .settings-saved) button.ghost,
@@ -2094,6 +2244,218 @@ textarea:focus-visible {
 
 button.ghost.danger:hover {
   color: var(--danger);
+}
+
+/* A critter (Critter.tsx): Base's own look, the same in both themes. */
+.critter {
+  --field-butter: #f9eda1;
+  --field-coral: #ec9b80;
+  --field-sky: #58b8f4;
+  --field-orchid: #d378d8;
+  --field-mist: #c7e8fb;
+  display: block;
+  flex: none;
+  overflow: visible;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .critter-pupil {
+    transition: transform 120ms ease-out;
+  }
+}
+
+/* Ask AI (AskAI.tsx): a critter in the corner of its positioned parent, and the panel it opens above itself. */
+.ask-ai {
+  position: absolute;
+  right: 16px;
+  bottom: calc(24px + var(--safe-bottom));
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 12px;
+  max-height: calc(100% - 40px - var(--safe-bottom));
+  pointer-events: none;
+  font-size: 14px;
+  line-height: 20px;
+}
+.ask-ai > * {
+  pointer-events: auto;
+}
+.ask-ai-trigger {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  transition: transform 150ms ease-in-out;
+}
+.ask-ai-trigger:hover {
+  transform: scale(1.06);
+}
+.ask-ai-trigger:active {
+  transform: scale(0.96);
+}
+.ask-ai-trigger:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.ask-ai-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(380px, calc(100vw - 32px));
+  height: 520px;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--popover);
+  color: var(--ink);
+  box-shadow: var(--menu-shadow);
+  opacity: 0;
+  transform: translateY(8px);
+  pointer-events: none;
+  transition:
+    opacity 150ms ease-out,
+    transform 150ms ease-out;
+}
+.ask-ai[data-open] .ask-ai-panel {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+.ask-ai:not([data-open]) .ask-ai-panel {
+  position: absolute;
+  bottom: 60px;
+}
+.ask-ai-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 48px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+.ask-ai-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.ask-ai-body > p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ask-ai-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 12px;
+}
+.ask-ai-greeting {
+  margin: 0;
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 500;
+}
+.ask-ai-suggestions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ask-ai-suggestions > button {
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--fill);
+  color: var(--ink-secondary);
+  font: inherit;
+  text-align: left;
+}
+.ask-ai-suggestions > button:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+.ask-ai-suggestions > button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.ask-ai-body > .ask-ai-user {
+  align-self: flex-end;
+  max-width: 85%;
+  padding: 8px 12px;
+  border-radius: 16px;
+  background: var(--selected);
+}
+.ask-ai-body > :is(.ask-ai-did, .ask-ai-working) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+.ask-ai-body > .ask-ai-did + .ask-ai-did {
+  margin-top: -6px;
+}
+.ask-ai-body > .ask-ai-error {
+  color: var(--danger);
+}
+.ask-ai-foot {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  margin: 0 12px 12px;
+  padding: 4px 4px 4px 14px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+}
+.ask-ai-foot:focus-within {
+  border-color: color-mix(in srgb, var(--fg) 30%, var(--bg));
+}
+.ask-ai-foot textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 120px;
+  padding: 5px 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  resize: none;
+  field-sizing: content;
+}
+.ask-ai-foot textarea:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.ask-ai-foot textarea::placeholder {
+  color: var(--placeholder);
+}
+button.icon-button.ask-ai-send {
+  width: 30px;
+  height: 30px;
+  background: var(--solid);
+  color: var(--bg);
+}
+button.icon-button.ask-ai-send:disabled {
+  opacity: 0.35;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ask-ai-trigger,
+  .ask-ai-panel {
+    transition: none;
+  }
 }
 
 /* The file dropper (FileInput.tsx): an area to drop a file on, with a button that opens the picker. */
@@ -2676,6 +3038,7 @@ button.icon-button.panel-toggle[data-filled] {
 /* Developer (src/pages/Dev.tsx), in panels: the dev apps in the left one, beside all of them (/dev) or the one open to
    work on (/dev/<id>, src/pages/DevWorkspace.tsx). Its rules start at .dev, so they hold over the shell's later ones. */
 .dev {
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -2732,10 +3095,20 @@ button.icon-button.panel-toggle[data-filled] {
   }
 }
 
+/* Add and Home's places at the top, Resources and Trash at the bottom, and the drafts scroll between them. */
 .dev-side {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 4px 8px 12px;
+  padding: 4px 8px 8px;
+}
+
+.dev-side-nav {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .dev-side-title {
@@ -2759,7 +3132,7 @@ button.icon-button.panel-toggle[data-filled] {
   text-decoration: none;
 }
 
-.dev .dev-side-add {
+.dev .dev-side-nav > .dev-side-row {
   flex: none;
 }
 
@@ -2803,10 +3176,14 @@ button.icon-button.panel-toggle[data-filled] {
 }
 
 .dev-side-list {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin-top: 12px;
+  margin: 12px 0 8px;
+  overflow-y: auto;
+  scrollbar-width: none;
 }
 
 .dev-side-list h3,
@@ -4499,6 +4876,8 @@ button.settings-close {
   margin: 0 0 4px;
   font-size: 14px;
   font-weight: 600;
+  /* An app not on this device with no name known is shown by its DID. */
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 600px) {
@@ -5562,4 +5941,147 @@ button.consent-secondary:hover {
 .sharing-agents button.sharing-secondary {
   height: 30px;
   padding: 0 12px;
+}
+
+/* The Agents tab (src/pages/Agents.tsx): agent sessions, their files and the agents connected to them. */
+.agents-head {
+  margin-bottom: 16px;
+}
+.agents-head h1 {
+  margin: 8px 0 4px;
+  font-size: 22px;
+  font-weight: 600;
+}
+.agents-crumbs {
+  display: flex;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.agents-crumbs a {
+  color: inherit;
+}
+.agents-hint {
+  margin: 4px 0 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.agents-error {
+  color: var(--danger);
+  font-size: 13px;
+}
+.agents-new,
+.agents-open {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+}
+.agents-new input,
+.agents-open :is(input, select) {
+  min-width: 0;
+  flex: 1 1 160px;
+  padding: 6px 10px;
+  border: 1px solid var(--input);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.agents-section {
+  margin: 24px 0 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.agents-section-box {
+  margin-bottom: 8px;
+}
+.agents-list {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.agents-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: inherit;
+  text-decoration: none;
+}
+a.agents-row:hover {
+  background: var(--fill-hover);
+}
+.agents-row-name {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.agents-row-meta {
+  flex: 1 1 200px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agents-dots {
+  display: flex;
+  gap: 4px;
+}
+.agents-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--border);
+}
+.agents-dot.on {
+  background: #22a06b;
+}
+.agents-copy {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 6px 0;
+}
+.agents-copy-label {
+  flex: 0 0 120px;
+  padding-top: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.agents-copy :is(code, pre) {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--fill);
+  font-size: 12px;
+  overflow-x: auto;
+  white-space: pre;
+}
+@media (max-width: 560px) {
+  .agents-copy {
+    flex-wrap: wrap;
+  }
+  .agents-copy-label {
+    flex-basis: 100%;
+  }
+}
+.agents-end {
+  margin-top: 32px;
+}
+.button.danger {
+  background: var(--danger);
+  color: var(--on-danger);
 }

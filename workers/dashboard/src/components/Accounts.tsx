@@ -309,7 +309,7 @@ function AddAccount({
                 disabled={cloudState !== "signed-out"}
                 onClick={() => signIn("/accounts")}
               >
-                <img className="host-choice-icon" src="/icons/icon.svg" alt="" />
+                <img className="host-choice-icon" src="/icons/icon.svg" alt="" draggable={false} />
                 <span>
                   <strong>{CLOUD_NAME}</strong>
                   <small>{cloudNote}</small>

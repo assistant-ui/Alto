@@ -17,6 +17,7 @@ import {
 } from "../lib/capabilities/settings";
 import { VOICE_PROVIDERS } from "../lib/capabilities/voice";
 import { onOutboxChanged, pendingOf, type AccountCap } from "../lib/grant-outbox";
+import { DEV_ASSISTANT } from "../lib/dev-assistant";
 import { CAPABILITIES, PROVIDERS, allGrants, isProvider, onPermissionsChanged, setGrant, type Capability, type Grants, type ProviderCapability } from "../lib/permissions";
 import {
   disconnect,
@@ -35,7 +36,8 @@ import { ROLES, mayHoldRole, type RoleName, type RolesState } from "../lib/roles
 import { loadRoles, onRolesChanged, setRoleHolder } from "../lib/roles-account";
 import type { SettingsPane } from "../lib/sandbox";
 import { Icon, type IconName } from "./Icon";
-import { DEVICE_PUSH_TEXT, PUSH_READY, turnOffPush, turnOnPush, useDevicePush } from "../lib/push";
+import { DEVICE_PUSH_TEXT, PUSH_READY, loadCloudPush, loadPushDevices, removePushDevice, thisPushDeviceId, turnOffPush, turnOnPush, useDevicePush } from "../lib/push";
+import type { PushDeviceSummary } from "../../../cloud/push";
 
 const PANES: { id: SettingsPane; title: string; icon: IconName }[] = [
   { id: "ai", title: "AI & voice", icon: "ai-magic" },
@@ -106,43 +108,77 @@ export function SettingsDialog({ pane, onPane, onClose }: { pane: SettingsPane; 
 }
 
 /**
- * Notifications (src/lib/push.ts): this device's part, turned on here. Which apps may send them is each app's grant,
- * under App permissions; the account holds both.
+ * Notifications (src/lib/push.ts): this device's part, turned on here, and every device it's on for, any of which
+ * (a lost or stolen one) is removed here. Which apps may send them is each app's grant, under App permissions; the
+ * account holds both.
  */
 function NotificationsSection() {
   const account = useAccount();
+  const signedIn = account.status === "signed-in";
   const device = useDevicePush();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  // The account's devices, and which is this one's subscription (none while it's off here).
+  const [devices, setDevices] = useState<{ list: PushDeviceSummary[]; here?: string }>();
+  const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
+  const read = () => Promise.all([loadPushDevices(), thisPushDeviceId()]).then(([list, here]) => setDevices({ list, here }), fail);
+  useEffect(() => {
+    if (signedIn && device) void read();
+  }, [signedIn, device]);
   // Called in the click itself: the browser asks only then.
   const act = (fn: () => Promise<void>) => {
     setBusy(true);
     fn()
-      .then(
-        () => setError(undefined),
-        (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
-      )
+      .then(() => {
+        setError(undefined);
+        return read();
+      }, fail)
       .finally(() => setBusy(false));
   };
+  // On here, but removed from the account on another device: it gets nothing, so it's off until turned on again.
+  const state = device === "on" && devices?.here && !devices.list.some((d) => d.id === devices.here) ? "off" : device;
+  const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
   return (
     <section aria-labelledby="notifications">
       <header className="settings-head">
         <h2 id="notifications">Notifications</h2>
         <p className="settings-hint">Apps you allow notify each device where this is on, even with appOS closed. Notices show on the lock screen and stay in the avatar menu.</p>
       </header>
-      {account.status !== "signed-in" ? (
+      {!signedIn ? (
         <p className="settings-hint">Sign in to get notifications.</p>
       ) : (
-        <div className="settings-row">
-          <span>
-            This device <span className="settings-hint">{device ? DEVICE_PUSH_TEXT[device] : "Checking…"}</span>
-          </span>
-          {(device === "off" || device === "on") && (
-            <button type="button" className={device === "on" ? "ghost" : undefined} disabled={busy} onClick={() => act(device === "on" ? turnOffPush : turnOnPush)}>
-              {device === "on" ? "Turn off" : "Turn on"}
-            </button>
+        <>
+          <div className="settings-row">
+            <span>
+              This device <span className="settings-hint">{state ? DEVICE_PUSH_TEXT[state] : "Checking…"}</span>
+            </span>
+            {(state === "off" || state === "on") && (
+              <button type="button" className={state === "on" ? "ghost" : undefined} disabled={busy} onClick={() => act(state === "on" ? turnOffPush : turnOnPush)}>
+                {state === "on" ? "Turn off" : "Turn on"}
+              </button>
+            )}
+          </div>
+          {devices && devices.list.length > 0 && (
+            <>
+              <h3 id="push-devices">Your devices</h3>
+              <p className="settings-hint">Notifications are on for these. Remove one you lost or no longer use, and it gets no more.</p>
+              {devices.list.map((d) => {
+                const name = d.label ?? "Unknown device";
+                const added = `${d.id === devices.here ? "This device, added" : "Added"} ${day(d.at)}`;
+                return (
+                  <div key={d.id} className="settings-row">
+                    <span>
+                      {name} <span className="settings-hint">{added}</span>
+                    </span>
+                    <button type="button" className="ghost" disabled={busy} aria-label={`Remove ${name} (${added})`} onClick={() => act(() => removePushDevice(d.id))}>
+                      Remove
+                    </button>
+                  </div>
+                );
+              })}
+            </>
           )}
-        </div>
+        </>
       )}
       {error && (
         <p className="settings-hint" role="alert">
@@ -328,7 +364,7 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
       ) : p.connected ? (
         <div className="settings-row">
           <span className="settings-saved">
-            {p.connected.avatar && <img src={p.connected.avatar} alt="" width={20} height={20} style={{ borderRadius: "50%" }} />}
+            {p.connected.avatar && <img src={p.connected.avatar} alt="" draggable={false} width={20} height={20} style={{ borderRadius: "50%" }} />}
             <span>@{p.connected.login}</span>
           </span>
           <button type="button" className="ghost" disabled={busy} onClick={() => act(() => disconnect(id))}>
@@ -571,8 +607,8 @@ function KeyField({
 
 const GRANT_LABEL = { granted: "Allowed", denied: "Not allowed" } as const;
 
-/** Every app's grants, revocable. Shared with App info. */
-export function GrantList({ did, appName, grants }: { did: string; appName: string; grants: Grants }) {
+/** Every app's grants, revocable. Shared with App info. `away`: the app isn't on this device, so there's no Allow. */
+export function GrantList({ did, appName, grants, away = false }: { did: string; appName: string; grants: Grants; away?: boolean }) {
   // Allow waits as a prompt's yes does: an app can open Settings, and a click meant for the app must not land on it.
   const armed = useArmed();
   // Signed in, a change holds at once and waits in the outbox until the account takes it: shown per grant, with why
@@ -594,8 +630,8 @@ export function GrantList({ did, appName, grants }: { did: string; appName: stri
           <span>{CAPABILITIES[cap].label}</span>
           <span className="settings-saved">
             <span className="settings-hint">{GRANT_LABEL[grants[cap]!]}</span>
-            {/* A yes whose prompt has a choice (a provider's scopes, AI's daily limit) only that prompt gives: Turn off and Reset here, then the app asks. */}
-            {!((isProvider(cap) || cap === "ai") && grants[cap] !== "granted") && (
+            {/* A yes whose prompt has a choice (a provider's scopes, AI's daily limit) only that prompt gives, and an app not on this device has no prompt here: Turn off and Reset, then the app asks. */}
+            {!((away || isProvider(cap) || cap === "ai") && grants[cap] !== "granted") && (
               <button
                 type="button"
                 className="ghost"
@@ -647,7 +683,22 @@ function AppPermissions() {
     load();
     return onAppsChanged(load);
   }, []);
-  const asked = apps.filter((a) => grants[a.bundleId]);
+  // The name each app's notifications were allowed under, kept once seen: a Turn off sends no name.
+  const [pushNames, setPushNames] = useState<Record<string, string>>({});
+  useEffect(() => {
+    void loadCloudPush().then((p) => {
+      const named = Object.entries(p?.apps ?? {}).flatMap(([did, a]) => (a.name ? [[did, a.name] as const] : []));
+      if (named.length) setPushNames((had) => ({ ...had, ...Object.fromEntries(named) }));
+    });
+  }, [grants]);
+  // The Developer page's assistant asks for AI as an app does, and is none of the installed ones.
+  const here = new Set([DEV_ASSISTANT.bundleId, ...apps.map((a) => a.bundleId)]);
+  // An app removed from this device (or never on it) keeps its grants: the account's still serve it (its pushes, its
+  // AI), so they're listed by DID, under the name its notifications were allowed with when there is one.
+  const away = Object.keys(grants)
+    .filter((did) => !here.has(did))
+    .map((did) => ({ id: did, bundleId: did, name: pushNames[did] ?? did, away: true }));
+  const asked = [...(grants[DEV_ASSISTANT.bundleId] ? [DEV_ASSISTANT] : []), ...apps.filter((a) => grants[a.bundleId]), ...away];
   return (
     <section aria-labelledby="app-permissions">
       <header className="settings-head">
@@ -659,7 +710,8 @@ function AppPermissions() {
         asked.map((a) => (
           <div key={a.id} className="settings-app">
             <h3>{a.name}</h3>
-            <GrantList did={a.bundleId} appName={a.name} grants={grants[a.bundleId]!} />
+            {"away" in a && <p className="settings-hint">Not on this device.</p>}
+            <GrantList did={a.bundleId} appName={a.name} grants={grants[a.bundleId]!} away={"away" in a} />
           </div>
         ))
       )}

@@ -1,4 +1,4 @@
-// node --test --test-force-exit apps/bakeoff/runner/keyproxy.test.mjs   (the proxy has no close: force-exit ends it)
+// node --test apps/bakeoff/runner/keyproxy.test.mjs
 // The Anthropic key never reaches a craft run (keyproxy.ts, cloud.ts, bin.ts). The real key proxy in front of a fake
 // Anthropic on loopback: upstream gets the key and never a run's token; only Claude Code's paths, models, headers and
 // betas get through; a request from a page or at another address, a third malformed one, a token after its run, and
@@ -57,6 +57,7 @@ before(async () => {
   proxy = await startKeyProxy({ upstream: `http://127.0.0.1:${upstream.address().port}`, apiKey: KEY, hosts: (port) => [`127.0.0.1:${port}`], models: craft.CLAUDE_MODELS, say: (line) => lines.push(line) });
 });
 after(async () => {
+  await proxy?.close();
   upstream.closeAllConnections();
   upstream.close();
   await vite?.close();
@@ -260,6 +261,11 @@ test("a request cut off before usage says is charged its prompt (count_tokens, w
   assert.equal(JSON.parse(count.body).max_tokens, undefined);
 });
 
+test("no API key is refused before the proxy starts", async () => {
+  const { startKeyProxy } = await vite.ssrLoadModule(join(RUNNER, "keyproxy.ts"));
+  for (const apiKey of [undefined, ""]) await assert.rejects(startKeyProxy({ upstream: "https://api.anthropic.com", apiKey, hosts: () => [], models: craft.CLAUDE_MODELS, say: () => {} }), /API key/);
+});
+
 test("an upstream over plain http off this machine is refused", async () => {
   const { startKeyProxy } = await vite.ssrLoadModule(join(RUNNER, "keyproxy.ts"));
   await assert.rejects(startKeyProxy({ upstream: "http://api.example.com", apiKey: KEY, hosts: () => [], models: craft.CLAUDE_MODELS, say: () => {} }), /https/);
@@ -274,7 +280,7 @@ test("appOS Cloud's settings: the key and upstream go from the environment befor
   assert.deepEqual(env, { BAKEOFF_RUNNER_NAME: "cloud-1", BAKEOFF_RUN_UID: "2001", PATH: "/bin" });
 });
 
-test("appOS Cloud's settings: no name, no uid, a Claude sign-in, no key, an http gateway or a uid out of range is refused", () => {
+test("appOS Cloud's settings: no name, no uid, a Claude sign-in, no key, a gateway without a key, an http gateway or a uid out of range is refused", () => {
   const good = { BAKEOFF_RUNNER_NAME: "cloud-1", BAKEOFF_RUN_UID: "2001", ANTHROPIC_API_KEY: KEY };
   const refused = (env, why) => {
     const result = cloud.cloudSettings(env);
@@ -287,6 +293,8 @@ test("appOS Cloud's settings: no name, no uid, a Claude sign-in, no key, an http
   refused({ ...good, BAKEOFF_RUN_UID: "60000" }, /BAKEOFF_RUN_UID/);
   refused({ ...good, CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-x" }, /CLAUDE_CODE_OAUTH_TOKEN/);
   refused({ ...good, ANTHROPIC_API_KEY: undefined }, /ANTHROPIC_API_KEY/);
+  // A run's requests leave from the runner's address: a gateway that takes them without a key skips the proxy's budget.
+  refused({ ...good, ANTHROPIC_API_KEY: undefined, ANTHROPIC_BASE_URL: "https://gateway.example/anthropic" }, /ANTHROPIC_API_KEY/);
   refused({ ...good, ANTHROPIC_BASE_URL: "http://127.0.0.1:9" }, /https/);
   refused({ ...good, BAKEOFF_RUN_TOKENS: "5" }, /BAKEOFF_RUN_TOKENS/);
 });
