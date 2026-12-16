@@ -356,7 +356,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
           post({ type: "appos:open-settings:reply", id });
           return;
         case "appos:voice": {
-          // Voice speaks in events (appos-client's transcribe).
+          // Voice speaks in events (@assistant-ui/appos's transcribe).
           const port = event.ports[0];
           port?.postMessage({ event: "error", code: "unavailable", message: "This site doesn't offer voice to embedded apps." });
           port?.postMessage({ event: "end" });
@@ -365,7 +365,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
         }
       }
       // The cases above are what an embed serves. Anything else that waits
-      // on an answer (a port, or an id: appos-client's requests) gets
+      // on an answer (a port, or an id: @assistant-ui/appos's requests) gets
       // "unavailable" at once, a request added to the SDK later too, so the
       // app never waits out its timeout.
       const port = event.ports[0];

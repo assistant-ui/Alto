@@ -28,8 +28,7 @@ export default function FileFormat() {
     <article className="doc">
       <h1>{FILE_FORMAT.title}</h1>
       <p className="doc-note">
-        This is the format appOS is moving to. Today <code>appos-pack</code> and the build plugins write{" "}
-        <code>.wbn</code>, signed bundles are <code>.swbn</code>, and nothing reads <code>{ext}</code> yet.
+        Not built yet. appOS reads <code>.wbn</code> and <code>.swbn</code> today; see Signing.
       </p>
       <p>
         An appOS app ships as a <dfn>{name}</dfn> (<code>{ext}</code>): one signed header that names the app, its build
@@ -38,11 +37,6 @@ export default function FileFormat() {
         stick or an email; and <strong>exploded</strong>, as a directory served over plain HTTP. Either way the host is
         never trusted: verifying the header's signature verifies everything, and every byte read later is checked
         against its hash before it is used.
-      </p>
-      <p className="doc-note">
-        It will replace the Signed Web Bundles (<code>.swbn</code>) appOS reads today: their signature covers a hash of
-        the whole file, so nothing can be checked until all of it is read. Here the signature covers an index of
-        hashes, so any part can be verified alone.
       </p>
       <p>
         "Must" is normative: a writer that breaks a rule writes no {name}, and a reader refuses one that breaks a rule.

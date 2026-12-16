@@ -8,7 +8,7 @@ import { parseSignedBundle, verifyOne } from "../dashboard/src/lib/swbn/integrit
 import { parseKey } from "../dashboard/src/lib/swbn/keys";
 import { manifestInfo, type Api, type BackendInfo, type Heritage, type ConnectionsInfo, type OpenWebInfo, type ServerInfo } from "../dashboard/src/lib/swbn/manifest";
 import type { RoleName } from "../dashboard/src/lib/roles";
-import { BundleRangeError, RangeBundle, rangeManifest, readHead, truncated, verifyHead, type RangeHead, type RangeSource } from "../dashboard/src/lib/swbn/range";
+import { BundleRangeError, checkAllFiles, RangeBundle, rangeManifest, readHead, truncated, verifyHead, type RangeHead, type RangeSource } from "../dashboard/src/lib/swbn/range";
 import { hex } from "../dashboard/src/lib/swbn/digest";
 import { asRelease, compareReleases, type Release } from "../dashboard/src/lib/swbn/release";
 import { verifyBundle, verifyRangeHead, VerifyError, type VerifiedBundle } from "../dashboard/src/lib/swbn/verify";
@@ -29,7 +29,7 @@ export const BUNDLE_PART_BYTES = 16 * 1024 * 1024;
 export interface Deployed {
   did: string;
   label: string;
-  /** SHA-512 of the inner .wbn, hex: the bundle's id everywhere in the cloud. */
+  /** The bundle's hash, hex (verify.ts bundleHash): its id everywhere in the cloud. */
   bundleHash: string;
   /** Display version ("0" if none). */
   version: string;
@@ -159,8 +159,9 @@ export async function verifyDeploy(
 type HashFrom = (from: number) => Promise<Uint8Array>;
 
 /**
- * verifyDeploy for a bundle a store holds but never reads whole (one sent in parts): the same checks, by ranges. Its
- * integrity block must carry the signed file list (workers/dashboard/src/lib/swbn/range.ts), whose signatures cover the .wbn's SHA-512:
+ * verifyDeploy for a bundle a store holds but never reads whole (one sent in parts): the same checks, by ranges. An
+ * appOS bundle's files are each read and checked against its head's hashes (checkAllFiles). A .swbn's integrity block
+ * must carry the signed file list (workers/dashboard/src/lib/swbn/range.ts), whose signatures cover the .wbn's SHA-512:
  * `hash` reads the stored bytes after the block once, as a stream, and they must hash to it, so what is stored is
  * byte for byte what was signed. The manifest and the backend's modules are then read by range, each checked against
  * the list.
@@ -180,7 +181,13 @@ export async function verifyDeployRange(
     const code = e instanceof VerifyError || e instanceof BundleRangeError ? e.code : ((e as { code?: string }).code ?? "verify");
     throw new DeployError(e instanceof Error ? e.message : String(e), code);
   }
-  if (hex(await hash(head.block.length)) !== verified.bundleHash) throw new DeployError("These bytes are not the bundle its signature covers.", "verify");
+  // What is stored must be byte for byte what was signed: a .swbn's .wbn hashes to the SHA-512 its signatures cover, and
+  // each of an appOS bundle's files to the hash its head lists.
+  if (head.signed.app) {
+    await checkAllFiles(source, head).catch((e) => {
+      throw new DeployError(e instanceof Error ? e.message : String(e), "verify");
+    });
+  } else if (hex(await hash(head.base)) !== verified.bundleHash) throw new DeployError("These bytes are not the bundle its signature covers.", "verify");
   const entry = (main: string) => {
     const e = head.list.files.get(`/${main}`);
     return e?.status === 200 ? e : undefined;
@@ -229,10 +236,10 @@ export async function verifyPartsHead(
   }
   if (proof) {
     let held = false;
-    for (const text of proof.texts(hex(head.list.wbn))) if ((held = await signedByOne(keys, text, proof.signature))) break;
+    for (const text of proof.texts(hex(head.list.hash))) if ((held = await signedByOne(keys, text, proof.signature))) break;
     if (!held) throw new DeployError(`Sign the upload with a key ${did} lists (pnpm app publish does).`, "no-proof", 403);
   }
-  return { did, hash: hex(head.list.wbn), build: head.list.build };
+  return { did, hash: hex(head.list.hash), build: head.list.build };
 }
 
 /**

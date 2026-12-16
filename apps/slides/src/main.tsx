@@ -4,7 +4,7 @@
 // the frame). Drawn with appos-ui, as the Baseline is: quiet, no spinners, nothing moves.
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
-import { cloudTransport } from "appos-statewire/client";
+import { cloudTransport } from "@assistant-ui/appos/statewire";
 import { Button, cn } from "appos-ui";
 import { Markdown } from "appos-ui/markdown";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type MouseEvent } from "react";

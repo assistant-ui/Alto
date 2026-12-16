@@ -4,7 +4,7 @@ appOS gives apps two capabilities beyond their sandbox: AI (language models) and
 
 ## Permissions
 
-The first time an app uses a capability, appOS asks: "Riff wants to use AI", "Riff wants to use your microphone". The answer is kept per app DID, so updates keep it and the app can't change it. The user changes it in Settings or App info.
+The first time an app uses a capability, appOS asks: "Riff wants to use AI", "Riff wants to use your microphone". The answer is kept per app DID, so updates keep it and the app can't change it. The user changes it in Settings or App info. Settings also lists an app that isn't on this device, such as one removed here, while a grant for it is kept: by the name its notifications were allowed under, else its DID, with Turn off and Reset but no Allow. The app asks again once it is back.
 
 ```js
 import { appos } from "@assistant-ui/appos";

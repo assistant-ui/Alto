@@ -18,6 +18,7 @@ import { FILE_KEY_HEADER } from "../livefile/protocol";
 import { forgetKeys } from "./kept";
 import { useSyncExternalStore } from "react";
 import { SESSION_ANSWER_MS } from "../../startup";
+import { RETURN_HASH } from "./sign-in";
 
 /** How long a signed-in request waits for its answer to start before it is sent again. */
 const SIGNED_IN_ANSWER_MS = 10_000;
@@ -169,32 +170,6 @@ export const accountNow = () => account;
 /** The sign-in state, read once; a read that ends before the component subscribes is seen too. */
 export function useAccount(): Account {
   return useSyncExternalStore(subscribeAccount, accountNow);
-}
-
-const RETURN_HASH = "appos:return-hash";
-
-/** Starts the appOS Cloud sign-in (assistant-ui accounts); comes back to `path` (the #fragment survives in sessionStorage). */
-export function signIn(path = location.pathname + location.search + location.hash) {
-  const url = new URL(path, location.origin);
-  try {
-    if (url.hash) sessionStorage.setItem(RETURN_HASH, JSON.stringify({ path: url.pathname + url.search, hash: url.hash }));
-  } catch {
-    /* storage blocked: the fragment is lost */
-  }
-  location.assign(`/api/auth/login?return=${encodeURIComponent(url.pathname + url.search)}`);
-}
-
-/** After sign-in: puts back the #fragment the redirect dropped (a share link's key). */
-export function restoreReturnHash() {
-  try {
-    const saved = JSON.parse(sessionStorage.getItem(RETURN_HASH) ?? "null") as { path: string; hash: string } | null;
-    sessionStorage.removeItem(RETURN_HASH);
-    if (saved && saved.path === location.pathname + location.search && !location.hash) {
-      history.replaceState(history.state, "", saved.path + saved.hash);
-    }
-  } catch {
-    /* nothing saved */
-  }
 }
 
 /**

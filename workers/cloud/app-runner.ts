@@ -1,6 +1,7 @@
 // AppRunner: the Durable Object that runs one LiveWorker (a file of an app): its version gate, facet, sharing,
 // no-sign-in paths, connections, agents, blobs and storage. Moved out of worker.ts as it was.
 import { randomId, timingSafeEqual } from "./b64";
+import { BUNDLE_HASH } from "../dashboard/src/lib/swbn/integrity";
 import { DurableObject, type DurableObjectState, type FacetStub } from "cloudflare:workers";
 import { checkIdentity, IdentityError, parseDid, PublisherUnavailableError, updateFeedsFromDidDocument } from "../dashboard/src/lib/swbn/identity";
 import { BUNDLE_MAX_BYTES, type UpdateEntry } from "../dashboard/src/lib/swbn/updates";
@@ -21,7 +22,7 @@ import { storageNotice, storageNoticeKey, storageWarning } from "./storage-warni
 import { appNoticeKey, noticeRecipient } from "./push";
 import { FACET_BUDGET, FacetBudget } from "./facet-budget";
 import { FACET_RESTARTED, FACET_UPGRADED, RUNNER_RESET, isRestart, resetAnswer } from "./runner-reset";
-import { cappedStream, leaving, readRequestCapped } from "./bodies";
+import { cappedStream, leaving, readRequestCapped, readTextStart } from "./bodies";
 import { MAX_AI_REQUEST } from "../dashboard/src/lib/ai-call";
 import { BLOB_LIMITS, BlobError, Blobs, type BlobInfo, type BlobObjects, type BlobRoom } from "./blobs";
 import { mintCall } from "./mint";
@@ -39,7 +40,7 @@ import { NO_STORE, fail, json } from "./answers";
 import { forkAsk, forkCaller, forkTarget } from "./fork";
 import { COPIER, COPIER_CLASS, copyDatabase, type CopierStub } from "./fork-copy";
 import type { KeysRefusal } from "./app-store";
-import { AGENT_REFUSED, HASH, LIMITS, TooBig, appHeaders, didFetcher, getPublic, jsonBody, listedKey, log, readFeed, shellOrigins, signedOut, urlKey, withoutPlatformHeaders, type Call, type Env, type Invite, type Notice, type Profile, type R2BucketLike } from "./worker";
+import { AGENT_REFUSED, LIMITS, TooBig, appHeaders, didFetcher, getPublic, jsonBody, listedKey, log, readFeed, shellOrigins, signedOut, urlKey, withoutPlatformHeaders, type Call, type Env, type Invite, type Notice, type Profile, type R2BucketLike } from "./worker";
 
 /** One LiveWorker's objects in the bucket: under a prefix only its supervisor knows how to name. */
 function r2Objects(bucket: R2BucketLike, prefix: string): BlobObjects {
@@ -335,7 +336,8 @@ export class AppRunner extends DurableObject<Env> {
     });
     // A person's call hears their role now (none: not on it), whatever the app's answer says: the shell tells the app's
     // page when it changed (appos.onAccess). An agent's, the open web's and a signed URL's don't.
-    const answer = call.open || call.signed ? res : withRole(res, call.agent ? null : this.#roleNow(call.user));
+    const now = call.open || call.signed || call.agent ? null : this.#roleNow(call.user);
+    const answer = call.open || call.signed ? res : withRole(res, now && call.cap ? capRole(call.cap, now) : now);
     log("request", {
       app: call.app,
       kind: call.open ? "open-web" : call.signed ? "signed" : call.target.kind,
@@ -372,7 +374,7 @@ export class AppRunner extends DurableObject<Env> {
       log("instance-started", { app: call.app, version: record.version });
     }
     if (meta.app !== call.app || meta.className !== target.className) return fail("bad-call", "LiveWorker mismatch.", 400);
-    const isOwner = meta.owner === user;
+    let isOwner = meta.owner === user;
     let roles = rolesOf(this.#grants(), user);
     const isMember = roles.length > 0;
     // Their role as this request came in: the answer stands only if it holds still when the app has answered (#track).
@@ -395,6 +397,19 @@ export class AppRunner extends DurableObject<Env> {
       agent = this.#agents().check(call.agent.grant, user, call.agent.client, call.agent.resource);
       if (!agent) return agentRefused();
       roles = [capRole(capRole(agent.role, roles[0]!), call.agent.role)];
+    }
+    // An agent session's relay (agent-session.ts): the person's own call, to the file's MCP server alone, at most at
+    // the role the file was opened with, and never as its owner for the platform's calls.
+    if (call.session) {
+      if (target.call !== undefined || target.path !== "/mcp") return fail("forbidden", "An agent session reaches only a file's MCP server.", 403);
+      if (isMember) roles = [capRole(call.session.role, roles[0]!)];
+      isOwner = false;
+    }
+    // A file another app shows (appos.embedFile): a viewer at most, so nothing done in its frame changes it. Not its
+    // owner either, for the platform's own calls (Trash, sharing, the web, room, upgrade).
+    if (call.cap && isMember) {
+      roles = [capRole(call.cap, roles[0]!)];
+      isOwner = false;
     }
 
     if (target.call === "_create") {
@@ -450,7 +465,7 @@ export class AppRunner extends DurableObject<Env> {
         if (!call.shell) return fail("shell-only", SHELL_SHARES, 403);
         return this.#invite(request, roles, user);
       case "_info":
-        return json(await this.#info(meta, user));
+        return json(await this.#info(meta, user, call.cap));
       case "_openweb":
         return this.#openWebCall(request, meta, call, isOwner);
       case "_storage":
@@ -486,7 +501,7 @@ export class AppRunner extends DurableObject<Env> {
 
     // What changed in who may come in reaches the app before this request does.
     await this.#deliverAccess();
-    const via = agent ? agent.via : call.via;
+    const via = agent ? agent.via : call.session ? "mcp" : call.via;
     if (request.method !== "GET" && request.method !== "HEAD") await this.#measure();
     if (target.call === "_oauth") return this.#oauthCall(request, meta, call, isOwner);
     if (target.call === "_rpc") {
@@ -521,6 +536,11 @@ export class AppRunner extends DurableObject<Env> {
     // An agent's grant: its WebSockets are tagged with it, so revoking it closes them (runtime.ts).
     if (agent) headers.set("x-appos-grant", agent.id);
     else headers.delete("x-appos-grant");
+    // The app's own call from its page (Call.direct): AppEntry let it in only from the origin its token was handed to,
+    // so env.appos.origins admits that page for this request (runtime.ts), as it does the shell's.
+    const page = call.direct ? request.headers.get("origin") : null;
+    if (page) headers.set("x-appos-origin", page);
+    else headers.delete("x-appos-origin");
     // Only a personal host's sign-in names an agent (x-appos-agent); the cloud's never does.
     headers.delete("x-appos-agent");
     // The OS role this call serves and the app it serves (Call.serving): env.appos.caller().serving.
@@ -700,10 +720,10 @@ export class AppRunner extends DurableObject<Env> {
     for (const cut of [...this.#open]) cut();
   }
 
-  async #info(meta: Meta, user: string) {
+  async #info(meta: Meta, user: string, cap?: Role) {
     const running = this.#running();
     const pending = this.#pending();
-    const isOwner = meta.owner === user;
+    const isOwner = meta.owner === user && !cap;
     const g = this.#grants();
     const address = await this.#addressOf(meta);
     return {
@@ -713,7 +733,7 @@ export class AppRunner extends DurableObject<Env> {
       isOwner,
       // Who is asking: the Share sheet tells their own agents from others'.
       me: user,
-      roles: rolesOf(g, user),
+      roles: cap ? rolesOf(g, user).slice(0, 1).map((r) => capRole(cap, r)) : rolesOf(g, user),
       grants: isOwner ? g.grants : undefined,
       // Open to the web: its address, for the app to show its members.
       openWeb: await this.#openWebState(meta, { address }),
@@ -745,7 +765,7 @@ export class AppRunner extends DurableObject<Env> {
     const client: Release = { version, build };
     // A CLI carries no bundle: the build the LiveWorker runs serves it, and it never starts one (#followFeeds may have moved it to its feed's newest).
     // The host's own call for an OS role (Call.serving) carries none either.
-    if ((call.via === "cli" || call.agent || call.serving) && !hash) {
+    if ((call.via === "cli" || call.agent || call.serving || call.session) && !hash) {
       if (this.#running()) return;
       return fail("not-started", "Open this file in appOS once; a CLI can't start its LiveWorker.", 409);
     }
@@ -1079,7 +1099,7 @@ export class AppRunner extends DurableObject<Env> {
       to = { app, className: meta.className, name: ref.key };
     } else {
       const hash = app === meta.app ? (this.#running()?.bundleHash ?? call.client.hash) : ask.hash;
-      const record: Deployed | null = hash && HASH.test(hash) ? await this.#store(app).get(hash) : null;
+      const record: Deployed | null = hash && BUNDLE_HASH.test(hash) ? await this.#store(app).get(hash) : null;
       if (!record) return fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash: hash ?? "" });
       const no = forkTarget(meta.app, meta.className, record);
       if (no) return fail(no.code, no.message, no.status);
@@ -1379,7 +1399,8 @@ export class AppRunner extends DurableObject<Env> {
           owner: meta.owner,
           version: running.version,
           instance: { className: meta.className, name: meta.name, owner: meta.owner },
-          // env.appos.origins: the shell pages whose requests reach this file.
+          // env.appos.origins: the shell pages whose requests reach this file (the runtime adds an app's own page
+          // while its direct call runs: x-appos-origin).
           origins: shellOrigins(this.env),
           // env.appos.host: the cloud's one host service, Mint's, for the Mint app (platformHostCall).
           ...(this.#isMint(meta.app) ? { hostCalls: "answers" } : {}),
@@ -1815,8 +1836,9 @@ export class AppRunner extends DurableObject<Env> {
     if (request.method === "GET") return json(view());
     if (request.method !== "POST" && request.method !== "DELETE") return fail("method", "GET, POST or DELETE.", 405);
     const body = (await jsonBody(request)) as { user?: unknown; role?: unknown } | null;
-    // DELETE { user: <self> }: anyone but the owner leaves.
-    if (request.method === "DELETE" && !isOwner && body?.user === user) {
+    // DELETE { user: <self> }: anyone but the owner leaves (the file's owner, not isOwner: a cap makes that false for them
+    // too), and never from a file another app shows (appos.embedFile), where nothing changes the file.
+    if (request.method === "DELETE" && meta.owner !== user && !call.cap && body?.user === user) {
       await this.#setRole(meta, user, null, { type: "left" });
       return json({ left: true });
     }
@@ -2004,7 +2026,7 @@ export class AppRunner extends DurableObject<Env> {
     const known = this.#kv.get<Record<string, Profile>>("profiles") ?? {};
     const gone = Object.keys(this.#ever())
       .filter((u) => !have.has(u) && u !== meta.owner)
-      .map((id) => ({ id, role: null, ...(known[id]?.name ? { name: known[id].name } : {}), ...(known[id]?.image ? { image: known[id].image } : {}) }));
+      .map((id) => ({ id, role: null, ...(known[id]?.name ? { name: known[id].name } : {}), ...(cleanImage(known[id]?.image) ? { image: cleanImage(known[id]?.image) } : {}) }));
     return [...current, ...gone];
   }
 
@@ -2117,7 +2139,8 @@ export class AppRunner extends DurableObject<Env> {
     const bucket = this.env.BLOBS;
     // The prefix is a hash of the instance's name: nothing about the app or the LiveWorker is readable in the bucket.
     const prefix = await sha256Hex(new TextEncoder().encode(this.#name()));
-    this.#blobStore = new Blobs({
+    // Calls that arrived together all awaited the prefix: the first makes the one Blobs (its room holds are in memory).
+    this.#blobStore ??= new Blobs({
       exec: (query, ...params) => this.ctx.storage.sql.exec(query, ...params).toArray() as Record<string, unknown>[],
       objects: r2Objects(bucket, prefix),
       most: LIMITS.blobRoomBytes,
@@ -2670,8 +2693,9 @@ export class AppRunner extends DurableObject<Env> {
       res = cut ? resetAnswer() : fail("backend-error", "The LiveWorker's webhook handler failed.", 500);
     }
     log("request", { app: meta.app, kind: "webhook", class: meta.className, status: res.status, ms: Date.now() - started });
-    // The sender learns the status and a short body; nothing the app set in headers goes out.
-    const text = (await res.text().catch(() => "")).slice(0, 2000);
+    // The sender learns the status and a short body; nothing the app set in headers goes out. Only that much of the
+    // app's answer is read: one that is big or never ends is cancelled past it, not held in this runner's memory.
+    const text = await readTextStart(res.body, 2000).catch(() => "");
     const out = new Response(text, { status: res.status, headers: { "Content-Type": res.headers.get("content-type") ?? "text/plain", ...NO_STORE } });
     if (res.headers.has(RUNNER_RESET)) out.headers.set("Retry-After", "1");
     return out;
@@ -2970,7 +2994,7 @@ export class AppRunner extends DurableObject<Env> {
       id,
       role: id === meta.owner ? ("owner" as const) : g.grants[id],
       ...(known[id]?.name ? { name: known[id].name } : {}),
-      ...(known[id]?.image ? { image: known[id].image } : {}),
+      ...(cleanImage(known[id]?.image) ? { image: cleanImage(known[id]?.image) } : {}),
     }));
   }
 

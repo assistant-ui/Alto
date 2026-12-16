@@ -11,7 +11,7 @@ import { forksOf, mayFork } from "./file-fork";
 import { CLOUD, parseLiveWorkerId, type Role } from "./live-workers/model";
 import { liveWorkerHosts, defaultLiveWorkerHost, type LiveWorkerEntry, type AppRef, type HostFile } from "./live-workers/hosts";
 import { getApp, listApps, type AppSummary, type InstalledApp } from "./apps";
-import { liveWorkerCall, backendApp, listLiveWorkers, listTrash, newLiveWorker, purgeByDid, type TrashEntry } from "./backend";
+import { liveWorkerCall, backendApp, listLiveWorkers, listTrash, newLiveWorker, callByDid, type TrashEntry } from "./backend";
 import { CloudError, dropCloudTreeCache, loadAccount, ownCloudTree, type CloudFolder, type CloudTrashed } from "./cloud";
 import { createLiveFile, deleteLiveWorkerLiveFiles, deleteLiveFile, findLiveWorkerLiveFile, getLiveFile, liveFilesOf, hiddenLiveWorkers, hideLiveWorker, listLiveFiles, moveLiveFileTo, newLiveFile, type Eraser, type LiveFile } from "./live-files";
 import { appManifest, installFrom, servedFrom } from "./hosted";
@@ -20,8 +20,8 @@ import { canMakeOnHosts, classesOf, createFile } from "./picker";
 import { getTabs } from "./tabs";
 import { startId } from "./tab-ids";
 import { movesIn } from "./moves-in";
-// What the shell answers appos.files.all(): the SDK's published types (packages/appos-client).
-import type { FileIndex } from "../../../../packages/appos-client/src/index.ts";
+// What the shell answers appos.files.all(): the SDK's published types (packages/appos).
+import type { FileIndex } from "../../../../packages/appos/src/index.ts";
 
 /** Where a file lives, for Home: "device", "cloud" or a host's name. */
 type FileHost = string;
@@ -212,7 +212,7 @@ export async function listAllLiveWorkers(): Promise<{
 let inTrash = new Set<string>();
 
 /** A URL that names a signed bundle, not a feed: a .swbn, or a host's bundle by hash. */
-const bundlePath = (url: string) => /(\.swbn|\/bundles\/[^/]+\/[0-9a-f]{128})$/i.test(new URL(url).pathname);
+const bundlePath = (url: string) => /(\.s?wbn|\/bundles\/[^/]+\/(?:[0-9a-f]{64}){1,2})$/i.test(new URL(url).pathname);
 
 /**
  * Gets the app a host named for one of its files: the build the host keeps, its bundle, or the newest build its update
@@ -320,7 +320,7 @@ export async function restoreFile(t: TrashFile): Promise<void> {
 
 /** Delete now: gone for good, before its 30 days. By its app's DID: no app code runs, so its app needn't be here. */
 export async function purgeFile(t: TrashFile): Promise<void> {
-  await purgeByDid(t.app.bundleId, t.key);
+  await callByDid(t.app.bundleId, t.key, "_purge");
 }
 
 /** This device's live file for a LiveWorker file: the one it has, or a new one. Returns the live file's id to open. */

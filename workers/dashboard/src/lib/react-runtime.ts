@@ -27,7 +27,7 @@ export async function supplyReact(head: RangeHead, source: KeptSource) {
   if (!runtime) return;
   const entry = head.list.files.get(runtime.path);
   if (!entry || entry.status !== 200 || entry.length !== runtime.length || hex(entry.sha256) !== runtime.sha256) return;
-  const start = head.block.length + entry.offset;
+  const start = head.base + entry.offset;
   const end = entry.offset + entry.length;
   // Only skip a suffix. A gap in the middle would force another round trip.
   const limit = head.list.startupEnd ?? Infinity;

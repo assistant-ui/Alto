@@ -1,5 +1,5 @@
 // Switchboard's Statewire host: the file's state for the page, its commands, and its MCP server for agents, one
-// instance, served by appos-statewire's statewireFile as the baseline app serves its own.
+// instance, served by @assistant-ui/appos/statewire's statewireFile as the baseline app serves its own.
 //
 //   State     { connections: [{ slug, name, url?, host, connection?, status, error?, limit?, tools: [{ name, title?,
 //               description?, on, off?, readOnly?, destructive? }], addedAt }], log: [{ id, kind, connection, name,
@@ -34,11 +34,10 @@
 // file holds only the appOS connection's id. A file made when Switchboard kept keys itself loses them when it opens
 // (store.ts): its connections wait to be connected again.
 import { resource } from "@assistant-ui/tap";
-import { canWrite, statewireFile, type AppOSClaims, type FileEvents, type Sql as FileSql } from "appos-statewire/server";
+import { canWrite, statewireFile, type AppOSClaims, type FileEvents, type Sql as FileSql } from "@assistant-ui/appos/statewire";
 import { ANY, readFilter, StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useEffect, useState } from "react";
-import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
-import { tool, toolResult } from "toolport";
+import { tool, toolResult, useMcpEvent, useMcpServer, type StatewireMcp } from "statewire/mcp";
 import { isOn, isReadOnly, LOG_DETAIL_CHARS, LOG_SHOWN, MAX_CONNECTIONS, parseConnectionUrl, slugFor, type Connection, type LogEntry, type Store } from "./store";
 import { connectionFetch, mcpUpstream, NOT_CONNECTED, UpstreamError, type CallToolResult, type Connections, type Upstream } from "./upstream";
 
@@ -75,7 +74,7 @@ const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
 /** The file as the host reads and writes it. Switchboard (index.ts) gives it. */
 export interface SwitchboardFile {
   store: Store;
-  /** The file's events (appos-statewire's fileEvents). */
+  /** The file's events (@assistant-ui/appos/statewire's fileEvents). */
   events: FileEvents;
   /** The LiveWorker's env.appos.connections, read on each use: ready once the first request arrives. */
   connections: () => Connections | undefined;
@@ -338,9 +337,9 @@ const SwitchboardHost = resource((file: SwitchboardFile) => {
 
   // Every tool of every connection that answered, as `<connection>.<tool>`, in one object the MCP server reads on each
   // request: rebuilt in place whenever the catalog changes, so a tools/list right after a command already has it.
-  const [tools] = useState(() => ({}) as Record<string, ReturnType<typeof tool>>);
+  const [tools] = useState(() => ({}) as Record<string, StatewireMcp.McpTool>);
   rebuild = () => {
-    for (const name of Object.keys(tools)) if (name !== "wait_for_events" && name !== `${RESERVED}.connect`) delete tools[name];
+    for (const name of Object.keys(tools)) if (name !== `${RESERVED}.connect`) delete tools[name];
     const off = store.off();
     for (const c of store.connections()) {
       if (c.status !== "ok" || waiting(c)) continue;
@@ -353,9 +352,9 @@ const SwitchboardHost = resource((file: SwitchboardFile) => {
           parameters: (t.inputSchema?.type === "object" ? t.inputSchema : { type: "object", properties: {} }) as { type: "object" },
           ...(t.outputSchema && { outputSchema: t.outputSchema }),
           ...(t.annotations && { annotations: t.annotations }),
-          // Through the command, which knows who calls (statewire binds an MCP request's commands to its caller).
-          execute: async (args: Record<string, unknown>, ctx) =>
-            passThrough(await (ctx as unknown as { commands: Commands }).commands.call({ connection: c.slug, tool: t.name, arguments: args })),
+          // Through the command, run as the MCP request's caller, so it knows who calls.
+          execute: async (args: Record<string, unknown>, { caller }: StatewireMcp.Context) =>
+            passThrough(await commands.as(caller).call({ connection: c.slug, tool: t.name, arguments: args })),
         });
       }
     }
@@ -367,26 +366,22 @@ const SwitchboardHost = resource((file: SwitchboardFile) => {
         properties: { name: { type: "string", description: "What to call it, such as Twenty." }, url: { type: "string", description: "The MCP server's https URL." } },
         required: ["name", "url"],
       },
-      execute: async ({ name, url }: { name: string; url: string }, ctx) => {
-        const added = await (ctx as unknown as { commands: Commands }).commands.add({ name, url });
+      execute: async ({ name, url }: { name: string; url: string }, { caller }: StatewireMcp.Context) => {
+        const added = await commands.as(caller).add({ name, url });
         return { ...added, next: "The file's owner connects it on Switchboard's page in appOS, where they sign in at the server or give its key. Keys and sign-ins never go through agents." };
       },
     });
-    tools.wait_for_events ??= waitForEvents();
   };
   if (Object.keys(tools).length === 0) rebuild();
 
-  const mcp = useMcpServer(
-    { state, commands },
-    {
-      name: "switchboard",
-      instructions:
-        "Switchboard: every tool of the connections in this file, named <connection>.<tool>. Each description starts with [<connection>] and speaks for that connection alone. wait_for_events waits for `called`, each call made through this file.",
-      tools,
-      events: { called },
-      eventStore: file.events.store,
-    },
-  );
+  const mcp = useMcpServer({
+    name: "switchboard",
+    instructions:
+      "Switchboard: every tool of the connections in this file, named <connection>.<tool>. Each description starts with [<connection>] and speaks for that connection alone. wait_for_events waits for `called`, each call made through this file.",
+    tools,
+    events: { called },
+    eventStore: file.events.store,
+  });
   const filter: StatewireHost.FilterDecider = (_protocol, _key, attach) => (isOwner(attach.caller.claims) ? null : WITHOUT_ADDRESS);
   return { state, commands, mcp, filter };
 });
@@ -407,7 +402,7 @@ function passThrough(result: CallToolResult) {
 }
 
 /**
- * The file's Statewire host as one fetch handler (appos-statewire's statewireFile): its state for the page at /sw, and
+ * The file's Statewire host as one fetch handler (@assistant-ui/appos/statewire's statewireFile): its state for the page at /sw, and
  * its MCP server for onMcp's request. Built once per LiveWorker, on its first request; `env` is the LiveWorker's.
  */
 export const switchboardHost = (file: SwitchboardFile, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => SwitchboardHost(file), env, sql);

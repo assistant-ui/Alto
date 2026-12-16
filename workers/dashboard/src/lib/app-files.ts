@@ -8,7 +8,7 @@
 import type { AppSummary, InstalledApp } from "./apps";
 import { backendApp, listLiveWorkers } from "./backend";
 import { ownCloudTree } from "./cloud";
-import type { AppFile } from "../../../../packages/appos-client/src/index.ts";
+import type { AppFile } from "../../../../packages/appos/src/index.ts";
 import { fileUrl, folderNames, homeFiles, hostLabel, type HomeFile, type HostFolder, type HostName } from "./files";
 import { hiddenLiveWorkers, liveFilesOf, type LiveFile } from "./live-files";
 import type { LiveWorkerEntry } from "./live-workers/hosts";

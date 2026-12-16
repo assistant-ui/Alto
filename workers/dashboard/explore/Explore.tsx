@@ -1,136 +1,128 @@
-import { useEffect, useRef, useState } from "react";
-import { LANGUAGES, choose, chosen, detected, type Strings } from "./strings";
+import { useEffect, useState } from "react";
+import docs from "virtual:docs";
+import apps from "virtual:store-apps";
+import { Button, Footer, Icon, IconSwap, NavBar } from "./ds";
+import { AppDetails, type App } from "./AppDetails";
+import { AppIcon } from "./AppIcon";
+import { Apps } from "./Apps";
+import { DemoViewer, Demos, demos, type Demo } from "./Demos";
+import { DocReader, Docs, type Doc } from "./Docs";
+import { LANGUAGES, choose, chosen, detected, setTheme, theme } from "./strings";
+import { leave, signIn } from "../src/lib/sign-in";
 
 /** Signed in and let into Home (worker.ts landingPage sets <html data-signed-in>); never set by the dev server. */
 const member = document.documentElement.hasAttribute("data-signed-in");
 
+/** Home, with what a signed-out link to it carried (/?install=…, sent here by worker.ts shellFile) but not a sign-in's error. */
+const query = new URLSearchParams(location.search);
+query.delete("error");
+query.delete("error_description");
+const HOME = `/${query.size ? `?${query}` : ""}`;
+
+/**
+ * Home for a member, else sign-in, which comes back to Home. The sign-in drops a #fragment (a link's key, not one of
+ * this page's own #ex-… sections), so it is kept for the shell to put back as it starts (src/lib/sign-in.ts).
+ */
+function open() {
+  if (member) return leave(HOME);
+  signIn(location.hash.startsWith("#ex-") ? HOME : HOME + location.hash);
+}
+
 export function Explore() {
   const [lang, setLang] = useState(() => chosen() ?? detected);
+  const [detail, setDetail] = useState<App>();
+  const [doc, setDoc] = useState<Doc>();
+  const [demo, setDemo] = useState<Demo>();
+  const [dark, setDark] = useState(() => theme() === "dark");
   const t = LANGUAGES.find((l) => l.code === lang)!.strings;
+  const label = member ? t.open : t.logIn;
+  // Log in (Home, for a member) and Create, which goes to the developer page, through sign-in first when signed out.
+  const logIn = (
+    <Button key="in" variant="outline" size="lg" onClick={open}>
+      {label}
+    </Button>
+  );
+  const create = (
+    <Button key="create" variant="primary" size="lg" onClick={() => (member ? leave("/dev") : signIn("/dev"))}>
+      {t.create}
+    </Button>
+  );
   useEffect(() => {
     document.documentElement.lang = lang;
   }, [lang]);
   return (
     <>
-      <header className="ex-header">
-        <a className="ex-logo" href="/explore">
-          <img src="/icons/icon.svg" alt="" width="22" height="22" />
-          appOS
-        </a>
-        {member ? (
-          <a className="ex-button" href="/">
-            {t.open}
-          </a>
-        ) : (
-          <a className="ex-button" href={`/api/auth/login?return=${encodeURIComponent("/")}`}>
-            {t.logIn}
-          </a>
-        )}
-      </header>
-      <main />
-      <footer className="ex-footer">
-        <div className="ex-footer-bottom">
-          <a href="https://www.agentbase.dev/">© {new Date().getFullYear()} AgentbaseAI Inc.</a>
-          <div className="ex-footer-controls">
-            <Cookies t={t} />
-            <Language
-              t={t}
-              lang={lang}
-              onChoose={(code) => {
-                choose(code);
-                setLang(code);
-              }}
-            />
-          </div>
-        </div>
-      </footer>
+      <NavBar
+        brand="appOS"
+        brandHref="/explore"
+        links={[
+          { label: t.apps, href: "#ex-apps", current: true },
+          { label: t.docs, href: "#ex-docs" },
+          { label: t.demos, href: "#ex-demos" },
+        ]}
+        search={{
+          label: t.searchApps,
+          placeholder: t.searchApps,
+          emptyLabel: t.noMatch,
+          groups: [
+            { label: t.apps, items: apps.map((app) => ({ label: app.name, keywords: [app.description], media: <AppIcon name={app.name} size={20} /> })) },
+            { label: t.docs, items: docs.map((d) => ({ label: d.title, keywords: [d.summary], media: <Icon name="file-01" size={20} /> })) },
+            { label: t.demos, items: demos.map((d) => ({ label: d.title, keywords: [d.summary], media: <Icon name={d.icon} size={20} /> })) },
+          ],
+          onSelect: (item) => {
+            const found = docs.find((d) => d.title === item.label);
+            const shown = demos.find((d) => d.title === item.label);
+            if (found) setDoc(found);
+            else if (shown) setDemo(shown);
+            else setDetail(apps.find((app) => app.name === item.label));
+          },
+        }}
+        actions={[logIn, create]}
+        sheetActions={[create, logIn]}
+        pill={{ title: t.explore, action: <Button variant="outline" onClick={open}>{label}</Button> }}
+      />
+      <main>
+        <Apps t={t} open={open} onDetails={setDetail}>
+          <Docs t={t} onOpen={setDoc} />
+          <Demos label={t.demos} onOpen={setDemo} />
+        </Apps>
+        <DocReader doc={doc} onOpen={setDoc} onClose={() => setDoc(undefined)} />
+        <DemoViewer demo={demo} onClose={() => setDemo(undefined)} />
+        <AppDetails app={detail} t={t} add={open} onClose={() => setDetail(undefined)} />
+      </main>
+      <Footer
+        note={<a href="https://www.agentbase.dev/">© {new Date().getFullYear()} AgentbaseAI Inc.</a>}
+        cookies={{
+          label: t.cookies,
+          title: t.cookieTitle,
+          description: t.cookieIntro,
+          doneLabel: t.done,
+          categories: [{ id: "necessary", label: t.necessary, description: t.necessaryText, required: true }],
+        }}
+        language={{
+          options: LANGUAGES.map((l) => ({ code: l.code, label: l.name, english: l.english })),
+          value: lang,
+          onChange: (code) => {
+            choose(code);
+            setLang(code);
+          },
+          autoDetected: lang === detected,
+          label: t.language,
+          searchPlaceholder: t.search,
+        }}
+      >
+        <button
+          type="button"
+          className="hs-footer-ctl ex-theme"
+          aria-label={dark ? t.light : t.dark}
+          onClick={() => {
+            setTheme(dark ? "light" : "dark");
+            setDark(!dark);
+          }}
+        >
+          <IconSwap name={dark ? "sun-03" : "moon-02"} />
+        </button>
+      </Footer>
     </>
-  );
-}
-
-function Cookies({ t }: { t: Strings }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  return (
-    <>
-      <button className="ex-control" onClick={() => dialog.current?.showModal()}>
-        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
-          <path d="M8 1.7a6.3 6.3 0 1 0 6.3 6.3 2.6 2.6 0 0 1-3.1-2.6A2.9 2.9 0 0 1 8 1.7Z" strokeLinejoin="round" />
-          <circle cx="5.7" cy="6.6" r=".8" fill="currentColor" stroke="none" />
-          <circle cx="6.6" cy="10.4" r=".8" fill="currentColor" stroke="none" />
-          <circle cx="10.2" cy="9.6" r=".8" fill="currentColor" stroke="none" />
-        </svg>
-        {t.cookies}
-      </button>
-      {/* A click on the backdrop lands on the dialog itself. */}
-      <dialog ref={dialog} className="ex-dialog" aria-labelledby="ex-cookies-title" onClick={(e) => e.target === e.currentTarget && e.currentTarget.close()}>
-        <div className="ex-dialog-body">
-          <h2 id="ex-cookies-title">{t.cookieTitle}</h2>
-          <p>{t.cookieIntro}</p>
-          <label className="ex-cookie">
-            <input type="checkbox" checked disabled />
-            <span>{t.necessary}</span>
-            <small>{t.necessaryText}</small>
-          </label>
-          <form method="dialog">
-            <button className="ex-solid" autoFocus>
-              {t.done}
-            </button>
-          </form>
-        </div>
-      </dialog>
-    </>
-  );
-}
-
-function Language({ t, lang, onChoose }: { t: Strings; lang: string; onChoose: (code: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: PointerEvent) => !root.current?.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("pointerdown", away);
-    document.addEventListener("keydown", esc);
-    return () => {
-      document.removeEventListener("pointerdown", away);
-      document.removeEventListener("keydown", esc);
-    };
-  }, [open]);
-  return (
-    <div className="ex-language" ref={root}>
-      <button className="ex-control" aria-haspopup="menu" aria-expanded={open} aria-label={t.language} onClick={() => setOpen(!open)}>
-        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
-          <circle cx="8" cy="8" r="6.3" />
-          <path d="M1.7 8h12.6M8 1.7c-3.2 3.4-3.2 9.2 0 12.6M8 1.7c3.2 3.4 3.2 9.2 0 12.6" />
-        </svg>
-        {LANGUAGES.find((l) => l.code === lang)!.name}
-      </button>
-      {open && (
-        <div className="ex-menu" role="menu" aria-label={t.language}>
-          {LANGUAGES.map((l) => (
-            <button
-              key={l.code}
-              role="menuitemradio"
-              aria-checked={l.code === lang}
-              lang={l.code}
-              onClick={() => {
-                onChoose(l.code);
-                setOpen(false);
-              }}
-            >
-              <span>
-                {l.name}
-                {l.code === detected && <small>{t.auto}</small>}
-              </span>
-              {l.code === lang && (
-                <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-                  <path d="m3.5 8.5 3 3 6-7" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              )}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
   );
 }

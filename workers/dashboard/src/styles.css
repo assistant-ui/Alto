@@ -38,42 +38,43 @@
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
-  color-scheme: light dark;
+  /* Light unless <html data-theme="dark">: the kept choice, else the system's (src/lib/theme.ts, set before the first
+     paint by startup.ts). */
+  color-scheme: light;
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 14px;
   line-height: 1.5;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0a0a0a;
-    --fg: #ededed;
-    --muted: #8f8f8f;
-    --border: #262626;
-    --subtle: #111111;
-    --accent: #ededed;
-    --danger: #ff6369;
-    --tile-edge: rgb(255 255 255 / 0.1);
-    --badge: #3b8eff;
-    --input: color-mix(in srgb, var(--fg) 14%, transparent);
-    --fill: color-mix(in srgb, var(--fg) 5%, transparent);
-    --fill-hover: color-mix(in srgb, var(--fg) 8%, transparent);
-    --ring: color-mix(in srgb, var(--fg) 60%, transparent);
-    --popover: #171717;
-    --ink: var(--fg);
-    --ink-secondary: #cccccc;
-    --ink-subtle: #a3a3a3;
-    --placeholder: #737373;
-    --selected: var(--fill-hover);
-    --hover: var(--fill-hover);
-    --line: var(--border);
-    --solid: var(--fg);
-    --on-danger: #0a0a0a;
-    --scrim: #00000088;
-    --dialog-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 4px 16px rgb(0 0 0 / 0.4), 0 24px 64px rgb(0 0 0 / 0.6);
-    --menu-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 16px rgb(0 0 0 / 0.4);
-    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238f8f8f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-  }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0a0a0a;
+  --fg: #ededed;
+  --muted: #8f8f8f;
+  --border: #262626;
+  --subtle: #111111;
+  --accent: #ededed;
+  --danger: #ff6369;
+  --tile-edge: rgb(255 255 255 / 0.1);
+  --badge: #3b8eff;
+  --input: color-mix(in srgb, var(--fg) 14%, transparent);
+  --fill: color-mix(in srgb, var(--fg) 5%, transparent);
+  --fill-hover: color-mix(in srgb, var(--fg) 8%, transparent);
+  --ring: color-mix(in srgb, var(--fg) 60%, transparent);
+  --popover: #171717;
+  --ink: var(--fg);
+  --ink-secondary: #cccccc;
+  --ink-subtle: #a3a3a3;
+  --placeholder: #737373;
+  --selected: var(--fill-hover);
+  --hover: var(--fill-hover);
+  --line: var(--border);
+  --solid: var(--fg);
+  --on-danger: #0a0a0a;
+  --scrim: #00000088;
+  --dialog-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 4px 16px rgb(0 0 0 / 0.4), 0 24px 64px rgb(0 0 0 / 0.6);
+  --menu-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 16px rgb(0 0 0 / 0.4);
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238f8f8f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 }
 
 * {
@@ -421,6 +422,8 @@ body {
   /* Home and Dev scroll here, never the document. */
   overflow-x: hidden;
   overflow-y: auto;
+  /* Room for a scrollbar always, so a page that starts or stops overflowing (Home's Store tab) doesn't shift sideways. */
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   padding-bottom: var(--safe-bottom);
@@ -428,6 +431,7 @@ body {
 
 .main.in-app {
   overflow: hidden;
+  scrollbar-gutter: auto;
 }
 
 .page {
@@ -880,10 +884,8 @@ select:disabled {
   overflow-y: auto;
 }
 
-@media (prefers-color-scheme: dark) {
-  .menu {
-    box-shadow: var(--menu-shadow);
-  }
+[data-theme="dark"] .menu {
+  box-shadow: var(--menu-shadow);
 }
 
 .menu[data-placed] {
@@ -989,6 +991,50 @@ select:disabled {
 
 .menu-label {
   color: var(--menu-subtle);
+}
+
+/* HeaderMenus.tsx: the version, and the theme beside it. */
+.menu-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-right: 4px;
+}
+
+.theme-toggle {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9999px;
+  background: var(--fill);
+}
+
+.theme-toggle > button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--ink-subtle);
+}
+
+.theme-toggle > button:hover {
+  color: var(--ink);
+}
+
+.theme-toggle > button[aria-checked="true"] {
+  background: var(--popover);
+  color: var(--ink);
+  box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgb(0 0 0 / 0.06);
+}
+
+.theme-toggle > button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
 }
 
 /* Popover.tsx: the button is the implicit anchor, even inside a scrolling dialog. */
@@ -1231,6 +1277,18 @@ select:disabled {
   margin: 0;
   font-size: 13px;
   color: var(--muted);
+}
+
+/* Someone else's file: who changes access, and Leave beside it. */
+.sharing-leave {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sharing-leave .sharing-quiet {
+  flex: 1;
+  min-width: 0;
 }
 
 .sharing-invite-block {
@@ -1603,7 +1661,18 @@ button.info-toggle[aria-expanded="true"] {
   gap: 8px;
 }
 
-.info-row dt svg {
+.info-card dl {
+  margin: 0;
+}
+
+.info-row .info-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.info-row dt svg,
+.info-row .info-label svg {
   color: var(--muted);
 }
 
@@ -1646,6 +1715,89 @@ p.info-row {
   flex-direction: column;
   align-items: stretch;
   gap: 2px;
+}
+
+/* App info's Tools and events: a heading per list, each entry's name, its words and its schema folded. */
+.info-subhead {
+  margin: 16px 0 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.info-surface li > span:first-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.info-surface code {
+  font-weight: 500;
+}
+
+.info-tag {
+  padding: 0 6px;
+  border-radius: 9999px;
+  background: var(--fill);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.info-schema {
+  margin-top: 4px;
+  font-size: 13px;
+}
+
+.info-schema summary {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.info-schema summary::marker {
+  content: none;
+}
+
+.info-schema summary::-webkit-details-marker {
+  display: none;
+}
+
+.info-schema summary svg {
+  flex: none;
+  align-self: center;
+  transition: transform var(--motion);
+}
+
+.info-schema:not([open]) summary svg {
+  transform: rotate(-90deg);
+}
+
+.info-schema summary > span {
+  flex: none;
+}
+
+.info-schema summary code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+}
+
+.info-schema pre {
+  max-height: 320px;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--fill);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .info-card :where(.info-row, .settings-saved) button.ghost,
@@ -2004,30 +2156,7 @@ p.info-row {
   overflow-wrap: anywhere;
 }
 
-/* The dev viewer's preview bar and stage. */
-.app-bar {
-  height: 40px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0 8px;
-  border-bottom: 1px solid var(--border);
-  white-space: nowrap;
-}
-
-.app-bar code {
-  min-width: 0;
-  cursor: help;
-  font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.app-bar .error {
-  margin: 0;
-  font-size: 12px;
-}
-
+/* The Dev page's preview stage. */
 .app-stage {
   position: relative;
   flex: 1;
@@ -2048,10 +2177,6 @@ p.info-row {
   border-color: var(--danger);
   background: var(--danger);
   color: var(--on-danger);
-}
-
-.spacer {
-  flex: 1;
 }
 
 .app-frame {
@@ -2100,7 +2225,9 @@ h2 {
 
 /* Dev viewer */
 
-input {
+/* Text-like inputs only: a checkbox or a radio keeps its own look. :where() keeps this as weak as plain `input`, so a
+   class's rule (input.picker-folder-name, .agents-new input) still wins. */
+input:where(:not([type="checkbox"], [type="radio"])) {
   height: 32px;
   min-width: 0;
   padding: 0 10px;
@@ -2117,187 +2244,1628 @@ textarea:focus-visible {
   outline-offset: -1px;
 }
 
-.dev {
-  width: 100%;
-  display: flex;
-  min-height: 0;
+button.ghost.danger:hover {
+  color: var(--danger);
 }
 
-.dev-side {
-  width: 220px;
-  flex-shrink: 0;
-  padding: 12px;
-  border-right: 1px solid var(--border);
+/* A critter (Critter.tsx): Base's own look, the same in both themes. */
+.critter {
+  --field-butter: #f9eda1;
+  --field-coral: #ec9b80;
+  --field-sky: #58b8f4;
+  --field-orchid: #d378d8;
+  --field-mist: #c7e8fb;
+  display: block;
+  flex: none;
+  overflow: visible;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .critter-pupil {
+    transition: transform 120ms ease-out;
+  }
+}
+
+/* Ask AI (AskAI.tsx): a critter in the corner of its positioned parent, and the panel it opens above itself. */
+.ask-ai {
+  position: absolute;
+  right: 16px;
+  bottom: calc(24px + var(--safe-bottom));
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 12px;
+  max-height: calc(100% - 40px - var(--safe-bottom));
+  pointer-events: none;
+  font-size: 14px;
+  line-height: 20px;
+}
+.ask-ai > * {
+  pointer-events: auto;
+}
+.ask-ai-trigger {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  transition: transform 150ms ease-in-out;
+}
+.ask-ai-trigger:hover {
+  transform: scale(1.06);
+}
+.ask-ai-trigger:active {
+  transform: scale(0.96);
+}
+.ask-ai-trigger:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.ask-ai-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(380px, calc(100vw - 32px));
+  height: 520px;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--popover);
+  color: var(--ink);
+  box-shadow: var(--menu-shadow);
+  opacity: 0;
+  transform: translateY(8px);
+  pointer-events: none;
+  transition:
+    opacity 150ms ease-out,
+    transform 150ms ease-out;
+}
+.ask-ai[data-open] .ask-ai-panel {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+.ask-ai:not([data-open]) .ask-ai-panel {
+  position: absolute;
+  bottom: 60px;
+}
+.ask-ai-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 48px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+.ask-ai-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.ask-ai-body > p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ask-ai-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 12px;
+}
+.ask-ai-greeting {
+  margin: 0;
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 500;
+}
+.ask-ai-suggestions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ask-ai-suggestions > button {
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--fill);
+  color: var(--ink-secondary);
+  font: inherit;
+  text-align: left;
+}
+.ask-ai-suggestions > button:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+.ask-ai-suggestions > button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.ask-ai-body > .ask-ai-user {
+  align-self: flex-end;
+  max-width: 85%;
+  padding: 8px 12px;
+  border-radius: 16px;
+  background: var(--selected);
+}
+.ask-ai-body > :is(.ask-ai-did, .ask-ai-working) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+.ask-ai-body > .ask-ai-did + .ask-ai-did {
+  margin-top: -6px;
+}
+.ask-ai-body > .ask-ai-error {
+  color: var(--danger);
+}
+.ask-ai-foot {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  margin: 0 12px 12px;
+  padding: 4px 4px 4px 14px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+}
+.ask-ai-foot:focus-within {
+  border-color: color-mix(in srgb, var(--fg) 30%, var(--bg));
+}
+.ask-ai-foot textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 120px;
+  padding: 5px 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  resize: none;
+  field-sizing: content;
+}
+.ask-ai-foot textarea:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.ask-ai-foot textarea::placeholder {
+  color: var(--placeholder);
+}
+button.icon-button.ask-ai-send {
+  width: 30px;
+  height: 30px;
+  background: var(--solid);
+  color: var(--bg);
+}
+button.icon-button.ask-ai-send:disabled {
+  opacity: 0.35;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ask-ai-trigger,
+  .ask-ai-panel {
+    transition: none;
+  }
+}
+
+/* The file dropper (FileInput.tsx): an area to drop a file on, with a button that opens the picker. */
+.file-input {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 18px;
+}
+.sheet > .file-input {
+  margin-top: 20px;
+}
+.file-input-zone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 24px 16px;
+  border: 1px dashed var(--placeholder);
+  border-radius: 16px;
+  color: var(--muted);
+  text-align: center;
+  transition:
+    border-color 150ms ease-out,
+    background-color 150ms ease-out;
+}
+.file-input-zone[data-drag-accept] {
+  border-color: var(--fg);
+  background: var(--fill);
+}
+.file-input-zone[data-drag-reject] {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.file-input-zone > .button {
+  margin-top: 8px;
+}
+.file-input-prompt {
+  margin: 4px 0 0;
+  color: var(--fg);
+  font-weight: 500;
+}
+.file-input-zone[data-drag-reject] > .file-input-prompt {
+  color: inherit;
+}
+.file-input-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+}
+.file-input-rejected {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* The image cropper (ImageCropper.tsx): the image moves under a still square, veiled outside it. UI SDK places the
+   image and the selection. */
+.cropper {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
 }
-
-.dev-new {
+.cropper-viewport {
+  box-sizing: border-box;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--fill);
+  touch-action: none;
+  cursor: grab;
+}
+.cropper-viewport[data-dragging] {
+  cursor: grabbing;
+}
+.cropper-image {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.cropper-selection {
+  box-sizing: border-box;
+  border: 1px solid #fff;
+  border-radius: 22%;
+  box-shadow:
+    0 0 0 1px var(--tile-edge),
+    0 0 0 9999px color-mix(in srgb, var(--bg) 75%, transparent);
+  cursor: inherit;
+}
+.cropper-selection:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.cropper-grid {
+  display: none;
+}
+.cropper-error {
+  position: absolute;
+  inset: 0;
   display: flex;
-  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  color: var(--muted);
 }
-
-.dev-new input {
+.cropper-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cropper-zoom {
   flex: 1;
+  min-width: 0;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  background: none;
+  cursor: pointer;
+}
+.cropper-zoom::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--input);
+}
+.cropper-zoom::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow:
+    0 0 0 1px #0000001a,
+    0 2px 4px #0000001a;
+}
+.cropper-zoom::-moz-range-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--input);
+}
+.cropper-zoom::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow:
+    0 0 0 1px #0000001a,
+    0 2px 4px #0000001a;
+}
+.cropper-zoom:focus-visible {
+  outline: none;
+}
+.cropper-zoom:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.cropper-zoom:focus-visible::-moz-range-thumb {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 
-.dev-apps {
+/* Create app (CreateAppDialog.tsx): the icon beside the name, then the kinds of icon and the chosen kind's choices. */
+.create-app-name {
+  --icon: 36px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.create-app-name .app-field {
+  flex: 1;
+  min-width: 0;
+}
+.create-app-name + .app-field-error {
+  margin-left: 60px;
+}
+.create-app .create-app-kinds {
+  margin-top: 16px;
+}
+.create-app .tabs [role="tab"] {
+  height: 32px;
+  padding: 0 14px;
+}
+.create-app [role="tabpanel"]:not(:empty) {
   display: flex;
   flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+.create-app-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(36px, 1fr));
   gap: 2px;
+  /* Four whole rows. */
+  max-height: 150px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.create-app-grid > button {
+  display: grid;
+  place-items: center;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--ink-secondary);
+  font-size: 20px;
+  line-height: 1;
+}
+.create-app-grid > button:hover {
+  background: var(--fill-hover);
+}
+.create-app-grid > button[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+.create-app-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.create-app-colors {
+  flex: none;
+  display: flex;
+  gap: 8px;
+}
+.create-app-colors > button {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+}
+.create-app-colors > button[aria-pressed="true"] {
+  box-shadow:
+    0 0 0 2px var(--bg),
+    0 0 0 3.5px var(--fg);
+}
+:is(.create-app-grid, .create-app-colors) > button:focus-visible,
+.create-app-another:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.create-app-emoji {
+  width: 96px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  outline: none;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+}
+.create-app-emoji:is(:focus, :focus-visible) {
+  outline: none;
+  border-color: color-mix(in srgb, var(--fg) 30%, var(--bg));
+}
+.create-app-emoji::placeholder {
+  color: var(--placeholder);
+}
+.create-app-another {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.create-app-another:hover {
+  color: var(--fg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .file-input-zone {
+    transition: none;
+  }
 }
 
-.dev-apps a {
+/* Apps, none yet (src/components/AppsEmpty.tsx): a dashed box over the room left, with an icon tile, a title, a line
+   under it and the ways to start. */
+.apps-empty {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 32px 16px;
+  border: 1px dashed var(--border);
+  border-radius: 20px;
+  text-align: center;
+  text-wrap: balance;
+  font-size: 14px;
+  line-height: 20px;
   color: var(--muted);
-  text-decoration: none;
-  padding: 4px 8px;
-  border-radius: 6px;
+}
+
+.apps-empty-icon {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 8px;
+  border-radius: 14px;
+  background: var(--fill-hover);
+  color: var(--fg);
+}
+
+.apps-empty b {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 500;
+  color: var(--fg);
+}
+
+.apps-empty p {
+  max-width: 384px;
+  margin: 0;
+}
+
+.apps-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* Panels (src/components/Panels.tsx): a main area with up to three panels that open and close, split by hairlines. */
+.panels {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg);
+}
+
+/* A toggle eases the panels' sizes. Only while it does: a drag has to follow the pointer. */
+.panels[data-animating] > *,
+.panels-column[data-animating] > *,
+.panels-split[data-animating] > * {
+  transition: flex-grow 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.panel,
+.panel-fill,
+.panel-body {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Positioned, so a closed panel also clips what's absolute inside it. */
+.panel {
+  position: relative;
+  height: 100%;
+  background: var(--bg);
+}
+
+.panel-fill,
+.panel-body {
+  flex: 1;
+  min-height: 0;
+}
+
+.panel-body {
+  overflow: hidden;
+}
+
+.panel-body[data-scroll] {
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+/* Over the panel's body, so a tool's tooltip is; and what's in it can go by the header's own width. */
+.panel-header {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--fg);
+  container-type: inline-size;
+}
+
+.panel-header-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.panel-title {
+  min-width: 0;
+  padding: 0 4px;
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.dev-apps a:hover,
-.dev-apps a.active {
-  color: var(--fg);
-  background: var(--subtle);
+.panel-header-end {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
-.dev-hint {
+button.icon-button.panel-toggle {
+  width: 28px;
+  height: 28px;
+}
+
+button.icon-button.panel-toggle[data-filled] {
+  background: var(--fill-hover);
+  color: var(--fg);
+}
+
+/* A toggle is at its panel's edge: its tooltip is level with it, not centred past the edge. */
+.panel-header > .icon-button.panel-toggle::after {
+  left: 0;
+  transform: none;
+}
+
+.panel-header-end > .icon-button.panel-toggle::after {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
+/* The line between two panels, with a wider area to grab. A grip shows on hover, while dragging and on focus. */
+.panel-handle {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1px;
+  background: var(--border);
+  outline: none;
+}
+
+.panel-handle::after {
+  content: "";
+  position: absolute;
+  inset: 0 -4px;
+}
+
+.panel-handle::before {
+  content: "";
+  flex: none;
+  width: 4px;
+  height: 24px;
+  border-radius: 8px;
+  background: var(--border);
+  opacity: 0;
+  transition: opacity 100ms ease-in-out;
+}
+
+.panel-handle:is([data-separator="hover"], [data-separator="active"], [data-separator="focus"], :focus-visible)::before {
+  opacity: 1;
+}
+
+.panel-handle[aria-orientation="horizontal"] {
+  width: 100%;
+  height: 1px;
+}
+
+.panel-handle[aria-orientation="horizontal"]::after {
+  inset: -4px 0;
+}
+
+.panel-handle[aria-orientation="horizontal"]::before {
+  width: 24px;
+  height: 4px;
+}
+
+.panel-handle-off {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* A frame would take the pointer from a drag that crosses it. */
+.panels:has([data-separator="active"]) iframe {
+  pointer-events: none;
+}
+
+/* A side panel on a phone: a sheet that slides in from its edge, over a scrim. */
+.panel-sheet {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: min(18rem, 100vw - 48px);
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: var(--safe-top) 0 var(--safe-bottom);
+  border: 0;
+  background: var(--bg);
+  color: var(--fg);
+  flex-direction: column;
+  transform: translateX(-100%);
+  transition:
+    transform 200ms cubic-bezier(0.4, 0, 0.2, 1),
+    overlay 200ms allow-discrete,
+    display 200ms allow-discrete;
+}
+
+.panel-sheet-right {
+  inset: 0 0 0 auto;
+  width: min(26rem, 100vw - 48px);
+  transform: translateX(100%);
+}
+
+.panel-sheet[open] {
+  display: flex;
+  transform: none;
+}
+
+.panel-sheet::backdrop {
+  background: var(--scrim);
+  opacity: 0;
+  transition:
+    opacity 200ms ease-in-out,
+    overlay 200ms allow-discrete,
+    display 200ms allow-discrete;
+}
+
+.panel-sheet[open]::backdrop {
+  opacity: 1;
+}
+
+@starting-style {
+  .panel-sheet[open] {
+    transform: translateX(-100%);
+  }
+  .panel-sheet-right[open] {
+    transform: translateX(100%);
+  }
+  .panel-sheet[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panels[data-animating] > *,
+  .panels-column[data-animating] > *,
+  .panels-split[data-animating] > *,
+  .panel-sheet,
+  .panel-sheet::backdrop {
+    transition: none;
+  }
+}
+
+/* Developer (src/pages/Dev.tsx), in panels: the dev apps in the left one, beside all of them (/dev) or the one open to
+   work on (/dev/<id>, src/pages/DevWorkspace.tsx). Its rules start at .dev, so they hold over the shell's later ones. */
+.dev {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+/* Its own buttons start plain. Named one by one: its dialogs are inside it too, and keep the shell's buttons. */
+.dev :where(.dev-side-row, .dev-file-open, .dev-card-open, .dev-name, .dev-file-tab button) {
+  height: auto;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.dev button.dev-tool {
+  width: 28px;
+  height: 28px;
+}
+
+/* More can be the main header's last tool, at the panel's edge: its tooltip ends level with it. */
+.dev .panel-header-title > .dev-tool:last-child::after {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
+.dev button.dev-tool[aria-pressed="true"] {
+  background: var(--fill-hover);
+  color: var(--fg);
+}
+
+/* A row's More: over the row's end, there on hover, focus, an open menu or a touch screen. */
+.dev :is(.dev-side-item, .dev-card, .dev-file) > .icon-button {
+  position: absolute;
+  top: 50%;
+  right: 3px;
+  transform: translateY(-50%);
+  opacity: 0;
+}
+
+.dev :is(.dev-side-item, .dev-card, .dev-file):is(:hover, :focus-within) > .icon-button,
+.dev :is(.dev-side-item, .dev-card, .dev-file) > .icon-button[aria-expanded="true"] {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .dev :is(.dev-side-item, .dev-card, .dev-file) > .icon-button {
+    opacity: 1;
+  }
+}
+
+/* Add and Home's places at the top, Resources and Trash at the bottom, and the drafts scroll between them. */
+.dev-side {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 4px 8px 8px;
+}
+
+.dev-side-nav {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dev-side-title {
+  padding: 0 8px;
+  color: var(--fg);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.dev .dev-side-row,
+.dev .dev-file-open {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: var(--fg);
+  text-decoration: none;
+}
+
+.dev .dev-side-nav > .dev-side-row {
+  flex: none;
+}
+
+.dev-side-row > span,
+.dev-file-open > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dev-side-row > svg,
+.dev-file-open > svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.dev-side-row:is(:hover, [aria-expanded="true"]),
+.dev-file-open:hover {
+  background: var(--fill);
+}
+
+.dev-side-row[aria-current],
+.dev-file-open[aria-current] {
+  background: var(--selected);
+}
+
+.dev-side-row:focus-visible,
+.dev-file-open:focus-visible,
+.dev-card-open:focus-visible,
+.dev-name:focus-visible,
+.dev-side-title:focus-visible,
+.dev-file-tab button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.dev-side-row .icon-tile {
+  --icon: 18px;
+  border-radius: 5px;
+}
+
+.dev-side-list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 12px 0 8px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.dev-side-list h3,
+.dev-group h3 {
   margin: 0;
   font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
 }
 
-.dev-empty {
+.dev-side-list h3 {
+  padding: 0 8px;
+  font-size: 12px;
+  line-height: 28px;
+}
+
+.dev-side-list p {
+  margin: 0;
+  padding: 4px 8px;
+  color: var(--muted);
+}
+
+.dev-side-item,
+.dev-file {
+  position: relative;
+  display: flex;
+}
+
+/* The name gives way to More while it shows. */
+.dev-side-item:is(:hover, :focus-within) .dev-side-row,
+.dev-file:is(:hover, :focus-within) .dev-file-open:not(:only-child) {
+  padding-right: 32px;
+}
+
+/* The gooey plus (components/GooeyPlus.tsx): the design system's, with its sizes, times and curves. A plus whose
+   actions split off it like droplets, 46px apiece. The blobs are the ink, run together by the filter; the buttons
+   over them carry the glyphs. Mirrored: the shell's plus is at the right of the page, so they run to the left. */
+.goo {
+  --step: -46px;
+  position: relative;
+  flex: none;
+  width: 36px;
+  height: 36px;
+}
+
+.goo-defs {
+  position: absolute;
+}
+
+.goo-blobs {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: calc(36px - var(--n) * var(--step));
+  height: 36px;
+  pointer-events: none;
+  filter: url(#goo-filter);
+}
+
+.goo-blob,
+.goo button {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+}
+
+.goo-blob {
+  background: var(--solid);
+  transform: scale(0.7);
+  transition: transform 400ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition-delay: calc((var(--n) - var(--i)) * 40ms);
+}
+
+.goo-blob-main {
+  transform: none;
+  transition: none;
+}
+
+.goo[data-open] .goo-blob:not(.goo-blob-main) {
+  transform: translateX(calc(var(--i) * var(--step)));
+  transition-timing-function: cubic-bezier(0.34, 1.36, 0.64, 1);
+  transition-delay: calc((var(--i) - 1) * 40ms);
+}
+
+.goo button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--bg);
+  font-weight: 400;
+}
+
+.goo button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.goo-toggle {
+  z-index: 1;
+}
+
+.goo-toggle svg {
+  transition: transform 250ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.goo[data-open] .goo-toggle svg {
+  transform: rotate(45deg);
+}
+
+.goo-action {
+  opacity: 0;
+  transform: scale(0.5);
+  pointer-events: none;
+  transition: transform 400ms cubic-bezier(0.22, 1, 0.36, 1), opacity 150ms ease-in-out;
+  transition-delay: calc((var(--n) - var(--i)) * 40ms);
+}
+
+.goo[data-open] .goo-action {
+  opacity: 1;
+  transform: translateX(calc(var(--i) * var(--step)));
+  pointer-events: auto;
+  transition-timing-function: cubic-bezier(0.34, 1.36, 0.64, 1), ease-in-out;
+  transition-delay: calc((var(--i) - 1) * 40ms);
+}
+
+.goo-action svg {
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.goo-action:hover svg {
+  transform: scale(1.12);
+}
+
+/* An action's name: the shell's tooltip, over its droplet. */
+.goo-action::after {
+  content: attr(aria-label);
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  background: var(--fg);
+  font-size: 13px;
+  line-height: 28px;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease-in-out;
+}
+
+.goo-action:hover::after,
+.goo-action:focus-visible::after {
+  opacity: 1;
+  transition-delay: 500ms;
+}
+
+@media (hover: none) {
+  .goo-action::after {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .goo-blob,
+  .goo-action,
+  .goo svg {
+    transition: none;
+  }
+}
+
+/* Developer's: beside the assistant's critter (.ask-ai, 48px at 16px from the right), level with its middle, while
+   the sidebar is put away. */
+.dev-goo {
+  position: fixed;
+  right: 76px;
+  bottom: calc(30px + var(--safe-bottom));
+  z-index: 30;
+}
+
+/* /dev: a column of cards under the title's line. */
+.dev-home {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  justify-content: center;
+  padding: 16px 24px 24px;
+  overflow-y: auto;
+}
+
+.dev-home-column {
+  width: 100%;
+  max-width: 720px;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Search and Add are on the title's line where there's room, and under the description where there isn't. */
+.dev-home .home-top {
+  row-gap: 4px;
+}
+
+.dev-lede {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--muted);
+}
+
+.dev-home-status,
+.dev-home-none {
+  margin: 24px 0 0;
+  color: var(--muted);
+}
+
+.dev-home .apps-empty {
+  margin-top: 24px;
+}
+
+.dev-group {
+  margin-top: 24px;
+}
+
+.dev-cards {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
   display: grid;
-  place-items: center;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: 8px;
 }
 
-.dev-work {
-  flex: 1;
+.dev-card {
+  position: relative;
+  min-width: 0;
+}
+
+.dev .dev-card > .icon-button {
+  right: 12px;
+}
+
+.dev .dev-card-open {
+  --icon: 36px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 44px 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--fg);
+  transition:
+    border-color 150ms ease-in-out,
+    background-color 150ms ease-in-out;
+}
+
+.dev .dev-card-open:hover {
+  border-color: color-mix(in srgb, var(--fg) 20%, transparent);
+  background: var(--fill);
+}
+
+.dev-card-open .icon-tile {
+  border-radius: 9px;
+}
+
+.dev-card-text {
   min-width: 0;
   display: flex;
   flex-direction: column;
 }
 
-.dev-work .app-bar code {
-  cursor: text;
+.dev-card-text > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.dev-status {
-  font-size: 12px;
+.dev-card-title {
+  font-weight: 500;
 }
 
-button.ghost.danger:hover {
-  color: var(--danger);
+.dev-card-desc {
+  color: var(--muted);
 }
 
-.dev-panes {
+/* /dev/<id>: the app's name in the main header, over its code; it runs in the right panel and logs in the bottom one. */
+.dev-missing,
+.dev-empty {
   flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 16px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.dev-missing h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--fg);
+}
+
+.dev-missing p {
+  margin: 0;
+}
+
+.dev-empty b {
+  font-weight: 500;
+  color: var(--fg);
+}
+
+.dev-missing .button,
+.dev-empty .button {
+  margin-top: 12px;
+}
+
+.dev .panel-header-title > .icon-tile {
+  --icon: 20px;
+  margin: 0 4px;
+  border-radius: 6px;
+}
+
+.dev .dev-name {
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dev .dev-name:hover {
+  background: var(--fill-hover);
+}
+
+.dev-name-form {
+  flex: 0 1 240px;
+  min-width: 0;
+}
+
+.dev-name-form input {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-weight: 500;
+}
+
+/* A name being typed (the app's, a file's): the field's edge darkens, as Home's search does; no ring. */
+.dev-name-form input:focus-visible,
+.dev-file input:focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--fg) 30%, var(--bg));
+}
+
+.dev-badge {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted);
+}
+
+/* What the page last did (added to the home screen), in the room left between the name and the tools. */
+.dev-status {
+  flex: 1;
+  min-width: 0;
+  padding: 0 4px;
+  font-size: 12px;
+  text-align: right;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dev .dev-promote {
+  flex: none;
+  min-height: 28px;
+  margin: 0 4px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+/* A main panel drawn narrow (or a phone) keeps the name: where the app stands goes first, then the button, which More has too. */
+@container (max-width: 600px) {
+  .dev-badge {
+    display: none;
+  }
+}
+
+@container (max-width: 480px) {
+  .dev .dev-promote {
+    display: none;
+  }
+}
+
+/* Code: the file tree in a panel of its own (Panels.tsx Split) beside the open files, under a line from the header. */
+.dev-code {
+  flex: 1;
+  min-width: 0;
   min-height: 0;
-  display: grid;
-  grid-template-columns: 180px minmax(0, 1fr) minmax(0, 1.2fr);
+  display: flex;
+  border-top: 1px solid var(--border);
+  /* A file's colour by its kind (DevWorkspace.tsx KINDS), the examples app's tree's. */
+  --file-blue: light-dark(#1a85d4, #69b1ff);
+  --file-cyan: light-dark(#1ca1c7, #68cdf2);
+  --file-gray: light-dark(#84848a, #adadb1);
+  --file-green: light-dark(#199f43, #5ecc71);
+  --file-indigo: light-dark(#693acf, #9d6afb);
+  --file-orange: light-dark(#d47628, #ffa359);
+  --file-pink: light-dark(#d32a61, #ff678d);
+  --file-yellow: light-dark(#d5a910, #ffd452);
+}
+
+/* Tight (DevWorkspace.tsx TIGHT): the files take the panel's whole width, whatever size they were drawn to, until one
+   is picked. */
+.dev-code.tight:not(.folded) #dev-code-side {
+  flex: 1 1 0px !important;
+}
+
+.dev-code.tight:not(.folded) :is(#dev-code-main, .panel-handle) {
+  display: none;
+}
+
+.dev-tree,
+.dev-editor {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.dev-tree-head,
+.dev-file-tabs {
+  flex: none;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dev-tree-head {
+  padding: 0 6px 0 14px;
+}
+
+.dev-tree-title {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dev-tree-title b {
+  font-weight: 500;
+  color: var(--fg);
+}
+
+.dev-tree-head input {
+  flex: 1;
+  height: 28px;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: none;
+  font-size: 13px;
 }
 
 .dev-files {
-  padding: 8px;
-  border-right: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  overflow: auto;
-}
-
-.dev-files ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.dev-files button.ghost {
-  width: 100%;
-  justify-content: flex-start;
-  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
-}
-
-.dev-files button.ghost.active {
-  color: var(--fg);
-  background: var(--subtle);
-}
-
-.dev-editor {
-  display: flex;
-  flex-direction: column;
+  flex: 1;
   min-height: 0;
-  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  overflow-y: auto;
 }
 
-.dev-editor-bar {
-  height: 36px;
-  flex-shrink: 0;
+.dev-file-chevron {
+  display: inline-flex;
+  margin: 0 -3px;
+  color: var(--muted);
+  transition: transform 150ms ease-in-out;
+}
+
+.dev-file-open[aria-expanded="true"] .dev-file-chevron {
+  transform: rotate(90deg);
+}
+
+.dev .dev-file-new {
+  color: var(--muted);
+}
+
+.dev-file input {
+  flex: 1;
+  height: 28px;
+  margin: 1px 0;
+  padding: 0 6px;
+  font-size: 13px;
+}
+
+.dev .dev-file input[aria-invalid] {
+  border-color: var(--danger);
+}
+
+.dev-files-none {
+  padding: 4px 8px;
+  color: var(--muted);
+}
+
+.dev-file-tabs {
+  padding: 0 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.dev-file-tab {
+  flex: none;
+  height: 28px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 8px;
-  border-bottom: 1px solid var(--border);
-  font-size: 12px;
+  padding: 0 4px 0 10px;
+  border-radius: 9999px;
+  color: var(--muted);
 }
 
-.dev-editor textarea {
+.dev-file-tab:hover,
+.dev-file-tab[data-active] {
+  color: var(--fg);
+}
+
+.dev-file-tab[data-active] {
+  background: var(--selected);
+}
+
+.dev .dev-file-tab [role="tab"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 12px/18px ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+}
+
+.dev-file-tab [role="tab"] span {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dev .dev-file-tab-close {
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  margin-left: 4px;
+  border-radius: 50%;
+  color: var(--muted);
+  opacity: 0;
+}
+
+.dev-file-tab:is(:hover, :focus-within, [data-active]) .dev-file-tab-close {
+  opacity: 1;
+}
+
+.dev .dev-file-tab-close:hover {
+  background: var(--fill-hover);
+  color: var(--fg);
+}
+
+@media (hover: none) {
+  .dev .dev-file-tab-close {
+    opacity: 1;
+  }
+}
+
+/* The text beside its line numbers, which scroll with it. Lines don't wrap, so the two stay level. */
+.dev-edit {
   flex: 1;
-  min-height: 240px;
-  padding: 12px;
+  min-height: 0;
+  display: flex;
+  font: 12px/18px ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+}
+
+.dev-gutter {
+  flex: none;
+  min-width: 44px;
+  padding: 12px 12px 12px 8px;
+  text-align: right;
+  white-space: pre;
+  color: var(--placeholder);
+  overflow: hidden;
+  user-select: none;
+}
+
+.dev-edit textarea {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 12px 12px 0;
   border: none;
+  outline: none;
   resize: none;
   background: var(--bg);
   color: var(--fg);
-  font: 12px/1.6 ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  font: inherit;
   tab-size: 2;
+  white-space: pre;
 }
 
-.dev-run {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
+/* What the app wrote to its console, in the bottom panel: how many lines and Clear in its header, the lines under it. */
+.dev-count {
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 
-.dev-preview {
-  flex: 1;
-  min-height: 280px;
-  display: flex;
-  flex-direction: column;
+.dev .dev-logs-clear {
+  margin-left: auto;
 }
 
 .dev-logs {
-  height: 200px;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  border-top: 1px solid var(--border);
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .dev-logs ol {
-  flex: 1;
   margin: 0;
-  padding: 4px 8px;
+  padding: 0 0 6px;
   list-style: none;
-  overflow: auto;
-  font: 12px/1.5 ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  font: 12px/18px ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
 }
 
 .dev-logs li {
-  white-space: pre-wrap;
-  word-break: break-word;
+  display: flex;
+  gap: 12px;
+  padding: 1px 12px;
 }
 
 .dev-logs time {
+  flex: none;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.dev-logs li span {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.dev-logs p {
+  margin: 0;
+  padding: 2px 12px;
   color: var(--muted);
 }
 
 .dev-logs .log-error {
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
   color: var(--danger);
 }
 
@@ -2305,49 +3873,29 @@ button.ghost.danger:hover {
   color: #b35900;
 }
 
-.dev-logs .log-system {
+.dev-logs :is(.log-debug, .log-system) {
   color: var(--muted);
+}
+
+.dev-logs .log-system span {
   font-style: italic;
 }
 
-@media (prefers-color-scheme: dark) {
-  .dev-logs .log-warn {
-    color: #f5a524;
-  }
+[data-theme="dark"] .dev-logs .log-warn {
+  color: #f5a524;
 }
 
-@media (max-width: 900px) {
-  .dev {
-    flex-direction: column;
+/* A phone, or a narrow window (Panels.tsx NARROW): the apps and the preview are sheets, and /dev's search and Add go
+   under its description. */
+@media (max-width: 760px) {
+  .dev-home {
+    padding: 8px 16px 16px;
   }
-  .dev-side {
-    width: auto;
-    border-right: none;
-    border-bottom: 1px solid var(--border);
+  .dev-home .home-tools {
+    order: 1;
+    flex-basis: 100%;
+    margin-top: 12px;
   }
-  .dev-apps {
-    flex-direction: row;
-    flex-wrap: wrap;
-  }
-  .dev-panes {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .dev-files,
-  .dev-editor {
-    border-right: none;
-    border-bottom: 1px solid var(--border);
-  }
-  .dev-work .app-bar {
-    overflow-x: auto;
-  }
-}
-
-.dev-upload {
-  margin-bottom: 12px;
-}
-
-.dev-upload button {
-  width: 100%;
 }
 
 /* PWA: the update prompt and the one-time iOS install hint. */
@@ -2390,22 +3938,8 @@ button.ghost.danger:hover {
   font-weight: 600;
 }
 .account-label {
-  margin-top: 10px !important;
+  margin: 0;
   color: var(--muted);
-  font-size: 12px;
-}
-.account-id {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.account-id code {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 12px;
 }
 .account-notes {
@@ -2503,6 +4037,17 @@ button.app-icon {
 .tabs [role="tab"][aria-selected="true"] {
   background: var(--selected);
   font-weight: 500;
+}
+.tab-label {
+  display: inline-grid;
+  justify-items: center;
+}
+.tab-label > * {
+  grid-area: 1 / 1;
+}
+.tab-label-sizer {
+  font-weight: 500;
+  visibility: hidden;
 }
 .tabs [role="tab"]:focus-visible,
 .home-developer:focus-visible {
@@ -3231,29 +4776,31 @@ button.app-row-more[aria-expanded="true"] {
 /* Settings: one dialog (src/components/Settings.tsx), its panes named down the side, or across the top on a phone. */
 
 .settings-dialog {
-  --dialog-width: 760px;
-  height: min(600px, calc(100dvh - 32px));
+  --dialog-width: 920px;
+  height: min(720px, var(--vv-height, 100dvh) - 32px - var(--safe-top) - var(--safe-bottom));
   padding: 0;
   overflow: hidden;
 }
 
 .settings-dialog[open] {
   display: grid;
-  grid-template-columns: 184px minmax(0, 1fr);
+  grid-template-columns: 216px minmax(0, 1fr);
 }
 
 .settings-dialog nav {
   position: relative;
   min-height: 0;
-  padding: 16px 8px;
-  border-right: 1px solid var(--border);
+  padding: 20px 12px;
+  border-right: 1px solid var(--dialog-line);
   background: var(--subtle);
   overflow-y: auto;
 }
 
 .settings-dialog nav h2 {
-  margin: 0 8px 12px;
-  font-size: 16px;
+  margin: 0 10px 16px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 .settings-tabs {
@@ -3262,7 +4809,11 @@ button.app-row-more[aria-expanded="true"] {
 }
 
 .settings-tabs button {
-  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding: 0 10px;
   border: none;
   border-radius: 8px;
   background: transparent;
@@ -3270,12 +4821,21 @@ button.app-row-more[aria-expanded="true"] {
   font-weight: 400;
   text-align: left;
   white-space: nowrap;
+  transition:
+    background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.settings-tabs button svg {
+  flex: none;
+  opacity: 0.85;
 }
 
 .settings-tabs button:hover,
 .settings-tabs button:focus-visible {
   outline: none;
   background: var(--fill-hover);
+  color: var(--fg);
 }
 
 /* Quick open (src/components/QuickOpen.tsx, ⌘K): a name, then the files with it and where each is, near the top so
@@ -3344,10 +4904,14 @@ button.app-row-more[aria-expanded="true"] {
   font-weight: 500;
 }
 
+.settings-tabs button[aria-current] svg {
+  opacity: 1;
+}
+
 button.settings-close {
   position: absolute;
-  top: 14px;
-  right: 8px;
+  top: 16px;
+  right: 12px;
   width: 28px;
   padding: 0;
   justify-content: center;
@@ -3355,7 +4919,7 @@ button.settings-close {
 
 .settings-pane {
   min-height: 0;
-  padding: 20px 24px;
+  padding: 28px 32px 32px;
   overflow-y: auto;
 }
 
@@ -3368,19 +4932,123 @@ button.settings-close {
   margin-bottom: 0;
 }
 
+/* A pane's head, after assistant-cloud's PageHeader: its title, what it's for, and its one action on the right. */
+.settings-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 16px;
+  align-items: center;
+  margin: 0 0 20px;
+}
+
+.settings-head > h2 {
+  grid-column: 1;
+}
+
+.settings-head > .settings-hint {
+  grid-column: 1 / -1;
+}
+
+.settings-head > :not(h2, .settings-hint) {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.settings .settings-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 28px;
+  letter-spacing: -0.01em;
+}
+
+.settings .settings-head .settings-hint {
+  max-width: 64ch;
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 20px;
+  text-wrap: pretty;
+}
+
+/* A pane's parts (Connections' providers), spaced apart under its head. Add account keeps its own card. */
+.settings-pane section section:not(.add-account) {
+  margin: 28px 0 0;
+  padding: 0;
+  border-top: none;
+}
+
+.settings-pane section section > h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.settings-pane p.settings-hint {
+  max-width: 64ch;
+  text-wrap: pretty;
+}
+
+/* Rows as a ledger (assistant-cloud's Ledger): hairlines between them, the setting's name left, its control right. */
+.settings-pane .settings-row,
+.settings-pane .grant-list li {
+  min-height: 48px;
+  margin: 0;
+  padding: 8px 0;
+  border-top: 1px solid var(--dialog-line);
+}
+
+.settings-pane .settings-row + .settings-hint,
+.settings-pane .settings-key .settings-hint {
+  margin: -4px 0 10px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+/* A row's name with its detail line under it, not run on after it. */
+.settings-pane .settings-row > span > .settings-hint {
+  display: block;
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+/* A part's line under its name (Connections' providers), as small as a row's. */
+.settings-pane section section > h3 + .settings-hint {
+  margin: 2px 0 10px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.settings-pane .grant-list li + li {
+  margin-top: 0;
+}
+
+.settings-pane .settings-app + .settings-app {
+  margin-top: 24px;
+}
+
+.settings-pane .settings-app h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+  /* An app not on this device with no name known is shown by its DID. */
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 600px) {
   .settings-dialog[open] {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
   }
   .settings-dialog nav {
-    padding: 12px 8px 8px;
+    padding: 14px 8px 8px;
     border-right: none;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--dialog-line);
     overflow: visible;
   }
   .settings-dialog nav h2 {
-    margin-bottom: 8px;
+    margin: 0 8px 10px;
+    line-height: 24px;
   }
   .settings-tabs {
     display: flex;
@@ -3389,12 +5057,17 @@ button.settings-close {
   }
   .settings-tabs button {
     flex: none;
+    gap: 8px;
   }
   button.settings-close {
-    top: 10px;
+    top: 12px;
+    right: 8px;
   }
   .settings-pane {
-    padding: 16px;
+    padding: 20px 16px 24px;
+  }
+  .settings .settings-head h2 {
+    font-size: 17px;
   }
 }
 
@@ -3965,7 +5638,7 @@ input.picker-folder-name:focus-visible {
 }
 
 .accounts-empty {
-  margin: 8px 0 20px;
+  margin: 0 0 20px;
   padding: 28px 16px;
   border: 1px dashed var(--border);
   border-radius: 12px;
@@ -3982,7 +5655,7 @@ input.picker-folder-name:focus-visible {
 }
 
 .account-list {
-  margin: 8px 0 20px;
+  margin: 0 0 20px;
   padding: 0;
   list-style: none;
   border: 1px solid var(--border);
@@ -3990,15 +5663,18 @@ input.picker-folder-name:focus-visible {
 }
 
 .account-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  padding: 12px 14px;
+  padding: 16px;
 }
 
 .account-row + .account-row {
   border-top: 1px solid var(--border);
+}
+
+.account-row-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
 }
 
 .account-row .avatar {
@@ -4018,6 +5694,29 @@ input.picker-folder-name:focus-visible {
   white-space: nowrap;
 }
 
+.account-row-who .account-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.account-name > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.account-badge {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--dialog-line);
+  border-radius: 5px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
 .account-row-host {
   color: var(--muted);
   font-size: 13px;
@@ -4027,23 +5726,83 @@ input.picker-folder-name:focus-visible {
   font-size: 12px;
 }
 
-.account-row-who .account-default {
-  margin-top: 2px;
-  font-size: 12px;
+/* The account's details, as a ledger under it: its name for each on the left, the value and its action on the right. */
+.account-details {
+  margin: 14px 0 0;
 }
 
-.account-row .account-id {
-  margin-top: 2px;
-  font-size: 12px;
+.account-detail {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 44px;
+  padding: 6px 0;
+  border-top: 1px solid var(--dialog-line);
+  font-size: 13px;
+}
+
+.account-detail:last-child {
+  padding-bottom: 0;
+}
+
+.account-detail dt {
+  flex: none;
   color: var(--muted);
 }
 
-.account-row .account-id code {
-  flex: 0 1 auto;
+.account-detail dd {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 8px;
+  min-width: 0;
+  margin: 0;
+}
+
+.account-detail dd code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.account-detail dd form {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.account-detail dd input {
+  width: 180px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--input);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+
+/* Copy and Copied, Change and Save, keep one width. */
+.account-detail button.ghost {
+  min-width: 64px;
+  justify-content: center;
+}
+
+.account-detail dd:has(.accounts-error) {
+  flex-wrap: wrap;
+}
+
+.account-detail .accounts-error {
+  flex-basis: 100%;
+  margin: 0;
+  text-align: right;
 }
 
 .account-agents {
-  margin-top: 8px;
+  margin-top: 14px;
   font-size: 12px;
 }
 
@@ -4067,9 +5826,8 @@ input.picker-folder-name:focus-visible {
   overflow-wrap: anywhere;
 }
 
-/* An agent's lines wrap on a narrow screen instead of being cut, unlike the account's own. */
-.account-row-who .account-agent p {
-  white-space: normal;
+.account-agent p {
+  margin: 0;
 }
 
 .account-agent button {
@@ -4078,16 +5836,6 @@ input.picker-folder-name:focus-visible {
 
 .account-agent-name {
   font-weight: 600;
-}
-
-.account-row .account-id .account-label {
-  flex: none;
-  margin: 0 !important;
-}
-
-.account-row .account-id button {
-  height: 22px;
-  flex: none;
 }
 
 .account-row-actions {
@@ -4099,7 +5847,7 @@ input.picker-folder-name:focus-visible {
 /* On a phone, the actions go under the account, lined up with its name. */
 @media (max-width: 480px) {
   .account-row-actions {
-    margin-left: 44px;
+    margin-left: 52px;
   }
 }
 
@@ -4348,4 +6096,456 @@ button.consent-secondary:hover {
 .sharing-agents button.sharing-secondary {
   height: 30px;
   padding: 0 12px;
+}
+
+/* The Agents tab (src/pages/Agents.tsx): agent sessions, their files and the agents connected to them. */
+.agents-head {
+  margin-bottom: 16px;
+}
+.agents-head h1 {
+  margin: 8px 0 4px;
+  font-size: 22px;
+  font-weight: 600;
+}
+.agents-crumbs {
+  display: flex;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.agents-crumbs a {
+  color: inherit;
+}
+.agents-hint {
+  margin: 4px 0 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.agents-error {
+  color: var(--danger);
+  font-size: 13px;
+}
+.agents-new,
+.agents-open {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+}
+.agents-new input,
+.agents-open :is(input, select) {
+  min-width: 0;
+  flex: 1 1 160px;
+  padding: 6px 10px;
+  border: 1px solid var(--input);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.agents-section {
+  margin: 24px 0 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.agents-list {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.agents-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: inherit;
+  text-decoration: none;
+}
+a.agents-row:hover {
+  background: var(--fill-hover);
+}
+.agents-row-name {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.agents-row-meta {
+  flex: 1 1 200px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agents-dots {
+  display: flex;
+  gap: 4px;
+}
+.agents-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--border);
+}
+.agents-dot.on {
+  background: #22a06b;
+}
+.button.danger {
+  background: var(--danger);
+  color: var(--on-danger);
+}
+.agents-dot-bad {
+  background: var(--danger);
+}
+.agents-tool-hidden {
+  color: var(--muted);
+}
+
+/* An agent session's page (Agents.tsx SessionPage): calm blocks with hairlines, as Settings has them. */
+.agents-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.agents-title h1 {
+  flex: 1;
+  min-width: 0;
+}
+.agents-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+.agents-name svg {
+  flex: none;
+  color: var(--muted);
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.agents-name:is(:hover, :focus-visible) svg {
+  opacity: 1;
+}
+.agents-rename input {
+  width: 100%;
+  margin: 8px 0 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--input);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 22px;
+  font-weight: 600;
+}
+.agents-more {
+  flex: none;
+}
+.agents-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.agents-block {
+  padding: 16px 0 8px;
+  border-top: 1px solid var(--border);
+}
+.agents-block h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.agents-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.agents-block-head h2 {
+  margin: 0;
+}
+.agents-block-actions {
+  display: flex;
+  gap: 2px;
+}
+.agents-block-actions button.ghost {
+  gap: 4px;
+  font-size: 13px;
+}
+.agents-empty {
+  margin: 4px 0 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.agents-copy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 4px 0;
+}
+.agents-copy-label {
+  flex: 0 0 200px;
+  font-size: 13px;
+}
+.agents-copy.quiet .agents-copy-label,
+.agents-copy.quiet .agents-copy-url {
+  color: var(--muted);
+}
+.agents-copy-url {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--fill);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.agents-copy-start {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agents-copy-end {
+  flex: none;
+}
+.agents-copy button.ghost {
+  flex: none;
+  gap: 4px;
+  font-size: 13px;
+}
+@media (max-width: 560px) {
+  .agents-copy {
+    flex-wrap: wrap;
+    gap: 2px 8px;
+  }
+  .agents-copy-label {
+    flex-basis: 100%;
+  }
+}
+.agents-rows {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+.agents-item + .agents-item {
+  border-top: 1px solid var(--line);
+}
+.agents-item-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  min-width: 0;
+}
+.agents-item-icon {
+  --icon: 24px;
+  display: flex;
+  flex: none;
+}
+.agents-conn-icon {
+  --hue: 220;
+}
+.agents-item-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agents-item-meta {
+  flex: 1 1 0;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agents-chip {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 16px;
+}
+.agents-chevron {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+}
+.agents-chevron:hover:not(:disabled) {
+  background: var(--subtle);
+  color: var(--fg);
+}
+.agents-item-action {
+  flex: none;
+}
+/* Close and Disconnect show on hover where there is one; on touch they stay. */
+@media (hover: hover) {
+  .agents-item .agents-item-action {
+    opacity: 0;
+  }
+  .agents-item:is(:hover, :focus-within) .agents-item-action {
+    opacity: 1;
+  }
+}
+.agents-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 10px 28px;
+  font-size: 13px;
+}
+.agents-tools .agents-empty {
+  margin: 0 0 4px;
+}
+.agents-tools label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.agents-tools input {
+  margin: 0;
+  accent-color: var(--fg);
+}
+.agents-tool-writes {
+  color: var(--muted);
+  font-size: 11px;
+}
+.agents-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 8px 0 0;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+  cursor: pointer;
+}
+.agents-setting-hint {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+}
+.agents-switch {
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 32px;
+  height: 18px;
+  margin: 0;
+  border-radius: 999px;
+  background: var(--input);
+  cursor: pointer;
+  transition: background-color 150ms;
+}
+.agents-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--bg);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
+  transition: transform 150ms;
+}
+.agents-switch:checked {
+  background: var(--fg);
+}
+.agents-switch:checked::after {
+  transform: translateX(14px);
+}
+.agents-switch:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+.agents-disclosure {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+.agents-disclosure h2 {
+  margin: 0;
+}
+.agents-disclosure svg {
+  color: var(--muted);
+}
+.agents-count {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--muted);
+  font-size: 12px;
+}
+.agents-log .agents-item-name {
+  font-size: 12px;
+}
+.agents-log-detail {
+  margin: 0 0 8px 16px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--fill);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 560px) {
+  .agents-item-main {
+    flex-wrap: wrap;
+    row-gap: 0;
+    padding: 6px 0;
+  }
+  .agents-item-meta {
+    order: 5;
+    flex-basis: 100%;
+    padding-left: 16px;
+    white-space: normal;
+  }
+  .agents-item-main:has(.agents-item-icon) .agents-item-meta {
+    padding-left: 60px;
+  }
+  .agents-item-action {
+    margin-left: auto;
+  }
 }

@@ -29,7 +29,7 @@ const LISTED = [...catalog.apps, ...UNLISTED].filter((a) => !/^[a-z]+:/i.test(a.
 const OWN_APP = /^did:web:appos\.assistant-ui\.workers\.dev:apps:([a-z0-9][a-z0-9-]{0,62})$/;
 
 /**
- * What a path in an app's folder is: its feed, its stable bundle, one build's file (`<name>-<version>-<build>.swbn`),
+ * What a path in an app's folder is: its feed, its stable bundle, one build's file (`<name>-<version>-<build>.wbn`),
  * or a CLI. `own` names the folder of an app found by OWN_APP alone: it is one only if its did.json is there.
  */
 type AppFile = ({ kind: "feed" | "bundle" } | { kind: "build"; build: number } | { kind: "cli"; file: string }) & { did: string; own?: string };
@@ -45,7 +45,8 @@ for (const app of LISTED) {
 /** The published app whose file is at this path, if any. */
 export function appFileAt(pathname: string): AppFile | undefined {
   const p = normalize(pathname);
-  const listed = files.get(p);
+  // A listed app's bundle at .wbn too: the catalog names its .swbn, the address before appOS bundles (AUI-846).
+  const listed = files.get(p) ?? (p.endsWith(".wbn") ? files.get(`${p.slice(0, -".wbn".length)}.swbn`) : undefined);
   if (listed) return listed;
   const m = /^(.*)\/([^/]+)$/.exec(p);
   if (!m) return undefined;
@@ -58,8 +59,9 @@ export function appFileAt(pathname: string): AppFile | undefined {
     did = `did:web:appos.assistant-ui.workers.dev:apps:${own}`;
   }
   if (name === "updates.json") return { did, kind: "feed", own };
-  if (own && name === `${own}.swbn`) return { did, kind: "bundle", own };
-  const build = /-(\d{1,9})\.swbn$/.exec(name);
+  // .wbn since appOS bundles (AUI-846); .swbn, the address before, stays for links and installs that name it.
+  if (own && (name === `${own}.wbn` || name === `${own}.swbn`)) return { did, kind: "bundle", own };
+  const build = /-(\d{1,9})\.s?wbn$/.exec(name);
   if (build) return { did, kind: "build", build: Number(build[1]), own };
   // An app's CLI (manifest appos.cli): in its build, at /<command>.mjs.
   if (/^[a-z][a-z0-9-]{0,31}\.mjs$/.test(name)) return { did, kind: "cli", file: `/${name}`, own };

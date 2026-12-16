@@ -7,6 +7,8 @@
 // - A device holds one account's subscription. Turning it on makes a new one, which ends any before it (another
 //   account's too); signing out ends it; and at start, one this device holds for anyone but who is signed in here
 //   ends. So a push never shows where its person isn't signed in.
+// - Settings lists the account's devices (by an id, with when each was turned on and what it is, never an endpoint)
+//   and removes any of them, a lost or stolen one too: it gets no more pushes.
 // - Taking a notice out of the Inbox (its key, Inbox remove) is never a push, since Safari ends a subscription whose
 //   pushes show nothing. The shell closes the notifications whose notice is gone as it opens or comes back into view.
 import { useEffect, useState } from "react";
@@ -16,7 +18,7 @@ import { META, req, store } from "./db";
 import { isIos, isStandalone } from "./pwa";
 import { fromBase64 } from "./swbn/keys";
 import { standing } from "./ai-account";
-import type { PushPolicy, PushSummary } from "../../../cloud/push";
+import { pushDeviceId, type PushDeviceSummary, type PushPolicy, type PushSummary } from "../../../cloud/push";
 
 /** Settings shows Notifications (it waited for apps to be able to ask for the grant). */
 export const PUSH_READY = true;
@@ -132,7 +134,8 @@ export function turnOnPush(): Promise<void> {
       await writeOwner(undefined);
     }
     const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: new Uint8Array(fromBase64(key)) });
-    const res = await call("/devices", { method: "PUT", body: JSON.stringify(sub.toJSON()) });
+    // Its user agent only names it in Settings' list ("Chrome on Mac"): the account keeps that name, not the user agent.
+    const res = await call("/devices", { method: "PUT", body: JSON.stringify({ ...sub.toJSON(), userAgent: navigator.userAgent }) });
     if (!res.ok) {
       await sub.unsubscribe();
       throw await failure(res);
@@ -156,6 +159,26 @@ export async function turnOffPush(): Promise<void> {
   } finally {
     changed();
   }
+}
+
+/** The account's devices with notifications on, newest first, as Settings lists them. Throws why not. */
+export async function loadPushDevices(): Promise<PushDeviceSummary[]> {
+  const res = await call("/devices");
+  if (!res.ok) throw await failure(res);
+  return ((await res.json()) as { devices: PushDeviceSummary[] }).devices;
+}
+
+/** This device's id in that list: its subscription's, when it holds one for the account signed in here. */
+export async function thisPushDeviceId(): Promise<string | undefined> {
+  const [account, owner] = await Promise.all([loadAccount(), readOwner()]);
+  return account.status === "signed-in" && owner?.user === account.user.id ? pushDeviceId(owner.endpoint) : undefined;
+}
+
+/** Takes a device out of the account by its id, so it gets no more pushes. This device is turned off instead (turnOffPush). */
+export async function removePushDevice(id: string): Promise<void> {
+  if (id === (await thisPushDeviceId())) return turnOffPush();
+  const res = await call(`/devices/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (!res.ok) throw await failure(res);
 }
 
 /** This device's state, read again when it changes; undefined while it's read. */

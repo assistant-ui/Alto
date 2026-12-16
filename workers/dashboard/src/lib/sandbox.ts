@@ -10,9 +10,10 @@ import {
   createLiveText,
   driveChange,
   loadAccount,
+  resolvePath,
   shareLink,
-  signIn,
 } from "./cloud";
+import { signIn } from "./sign-in";
 import { CLOUD, parseLiveWorkerId, type Role } from "./live-workers/model";
 import { liveWorkerHost } from "./live-workers/hosts";
 import { fileAppErrorReport, fileAppPerfReport, fileShellError, noLongerOpens, reportOpenRefusal } from "./error-filing";
@@ -39,6 +40,7 @@ import { ADD_PAUSED, addCancelled, mayAct, mayAdd, RATE_LIMITED, SHELL_ACTIONS }
 import { ConnectionError, connectionCall, connectionList, loadCloudProvider, removeConnection, requestConnection } from "./connections-account";
 import { serveAi } from "./capabilities/ai";
 import { identitySummary } from "./swbn/verify";
+import { onThemeChanged, theme } from "./theme";
 import { checkHostedHead, watchKeys, createSandboxFrame, confirmTrust, directOpenUrl, hiddenBootFrame, warmSandboxOrigin, type BootErrorData, type BootLoadedData, type SandboxFrameOptions } from "./sandbox-frame";
 import type { StoreBoot } from "./store-boot";
 import { ask as askKept, askKey, forgetKept, keep, keepKey } from "./kept";
@@ -46,9 +48,10 @@ import { bootTarget, runsOn } from "./origins";
 import { ERASE_PATH, KEEP_LABEL } from "../../../sandbox/src/config";
 import { SDK_REQUESTS } from "./sdk-requests";
 import { serveEmbeds, type EmbedOf, type EmbedShell } from "./embeds";
+import { fileToEmbed } from "./embed-file";
 import { addShellPart, askToLeave } from "./dbcr";
 import { brokerHello, brokerHelloFor, connectHost, hostOffline } from "./dbat";
-import { onShellHost } from "../../../../packages/appos-client/src/dbat";
+import { onShellHost } from "../../../../packages/appos/src/dbat";
 import { hostSignIn } from "./sign-in-start";
 
 /**
@@ -72,6 +75,10 @@ export const OPEN_SETTINGS = "appos:open-settings";
 export type SettingsPane = "ai" | "roles" | "connections" | "notifications" | "permissions" | "accounts";
 /** Opens Settings, a dialog over the page that is open, at a pane. */
 export const openSettings = (pane: SettingsPane = "ai") => void window.dispatchEvent(new CustomEvent(OPEN_SETTINGS, { detail: pane }));
+/** Asks the shell for Quick open, its search of apps, drafts, files and places (Layout listens). */
+export const OPEN_QUICK = "appos:quick-open";
+/** Opens Quick open over the page that is open, as ⌘K does. */
+export const openQuickOpen = () => void window.dispatchEvent(new Event(OPEN_QUICK));
 /** Asks the shell to show a file's Share sheet: detail { appId, LiveWorker } (Layout listens). */
 export const OPEN_SHARE = "appos:open-share";
 
@@ -121,7 +128,20 @@ function mustDeclare<E extends Error>(app: Pick<InstalledApp, "apis">, api: Api 
 /** How long an app's hello waits for its file to move to a host; the SDK gives the whole hello 20 s. */
 const MOVE_WAIT_MS = 10_000;
 
-/** What the appos-client SDK in an app's frame asks its shell. `embed`: the frame is a page another app shows. */
+/** What a read-only frame (a file another app shows, appos.embedFile) may ask its shell: to start, its tokens, and reads. */
+const READ_ONLY_ASKS = new Set([
+  "appos:hello",
+  "appos:removed-done",
+  "appos:dbat-broker",
+  "appos:dbat-connect",
+  "appos:dbat-build",
+  "appos:files-list",
+  "appos:files-recent",
+  "appos:check-update",
+]);
+const READ_ONLY = "This file is shown inside another app, read-only. Open it to change it.";
+
+/** What the @assistant-ui/appos SDK in an app's frame asks its shell. `embed`: the frame is a page another app shows. */
 async function cloudRequest(
   app: InstalledApp,
   liveFile: LiveFile | undefined,
@@ -130,6 +150,12 @@ async function cloudRequest(
   loadCurrent?: () => Promise<InstalledApp>,
 ): Promise<Record<string, unknown>> {
   if (SHELL_ACTIONS.has(String(msg.type)) && !mayAct(app.id)) throw new CloudError("rate-limited", RATE_LIMITED);
+  // A file another app shows (appos.embedFile) is read-only: its frame starts and reads, and changes nothing through
+  // the shell either (no rename, no share, no new file). Its title is the file's own, so a set-title is let go quietly.
+  if (embed?.role === "viewer" && !READ_ONLY_ASKS.has(String(msg.type))) {
+    if (msg.type === "appos:set-title") return {};
+    throw new CloudError("read-only", READ_ONLY);
+  }
   const readCurrent = () => (loadCurrent ? loadCurrent() : getApp(app.id).then((a) => a ?? app));
   if (msg.type === "appos:hello") {
     const preflight = msg.preflight === true;
@@ -173,7 +199,8 @@ async function cloudRequest(
         : {}),
       removed,
       // A page another app shows (src/lib/embeds.ts): which app, and what is selected there now.
-      ...(embed ? { embedded: { app: embed.by }, selection: embed.selection.get() } : {}),
+      // A file's (appos.embedFile) runs as a viewer at most (`role`): @assistant-ui/appos caps its own calls with it too.
+      ...(embed ? { embedded: { app: embed.by, ...(embed.role ? { role: embed.role } : {}) }, selection: embed.selection.get() } : {}),
       // DBAT: where this host's broker is (src/lib/dbat.ts), for the app's own token (backend.token()). A file on
       // another host gets its host's broker only when the app first needs it (appos:dbat-broker): looking it up costs
       // that host a request, and most apps never make a direct call.
@@ -559,23 +586,48 @@ function takeOpenStart() {
 /**
  * How appOS shows another app's page in `app`'s frame (embeds.ts): an app installed here, launched in a frame of its
  * own with its grants, on the app's file the person opened last here (none: the page runs without one; never a new
- * one). A page that didn't show goes to `app`'s log.
+ * one). A file (appos.embedFile) is the cloud's file at its address, for the person here (embed-file.ts), in the app
+ * that opens it, as opening the address gets that app (ShareOpen's appForLink); it runs on this device's live file for
+ * it, else on one made for this frame alone, kept nowhere: shown in another app, it isn't opened, so it isn't in Recent.
+ * A page that didn't show goes to `app`'s log.
  */
 function embedShell(app: InstalledApp, hold?: () => () => void): EmbedShell<InstalledApp> {
+  const frameIn = async (box: HTMLDivElement, target: InstalledApp, embed: EmbedOf, on: { loaded(on: boolean): void; fail(why: string): void }, opts: { startPath?: string; liveFile?: LiveFile }) => {
+    const grants = await grantsOf(target.bundleId);
+    const frame = document.createElement("iframe");
+    frame.referrerPolicy = "no-referrer";
+    frame.title = target.name;
+    // Without the clipboard: a shown page can't ask for it, and nothing restarts it.
+    frame.allow = frameAllowFor(target.permissions, { ...grants, clipboard: undefined }, target.apis);
+    box.append(frame);
+    return launch(frame, target, { onError: on.fail, onAppLoaded: () => on.loaded(true), onHide: () => on.loaded(false) }, { ...opts, embed, hold });
+  };
   return {
     async find(did) {
       const listed = (await listApps()).find((a) => a.bundleId === did);
       return (listed && (await appForLaunch(listed.id))) ?? null;
     },
-    async mount(box, target, path, embed, { loaded, fail }) {
-      const [grants, files] = await Promise.all([grantsOf(target.bundleId), liveFilesOf(target.id)]);
-      const frame = document.createElement("iframe");
-      frame.referrerPolicy = "no-referrer";
-      frame.title = target.name;
-      // Without the clipboard: a shown page can't ask for it, and nothing restarts it.
-      frame.allow = frameAllowFor(target.permissions, { ...grants, clipboard: undefined }, target.apis);
-      box.append(frame);
-      return launch(frame, target, { onError: fail, onAppLoaded: () => loaded(true), onHide: () => loaded(false) }, { startPath: path, liveFile: files[0], embed, hold });
+    async mount(box, target, path, embed, on) {
+      return frameIn(box, target, embed, on, { startPath: path, liveFile: (await liveFilesOf(target.id))[0] });
+    },
+    async openFile(box, address, embed, on) {
+      const file = await fileToEmbed(address, {
+        origin: location.origin,
+        resolve: resolvePath,
+        app: async (did, hash) => {
+          const { appForLink } = await import("../pages/ShareOpen");
+          const got = await appForLink(did, hash, address);
+          return (await appForLaunch(got.id)) ?? null;
+        },
+      });
+      if ("refused" in file) {
+        on.refuse(file.refused);
+        return () => {};
+      }
+      const target = file.app;
+      const kept = (await liveFilesOf(target.id)).find((g) => g.actor === file.actor);
+      const liveFile: LiveFile = kept ?? { id: crypto.randomUUID(), app: target.id, did: target.bundleId, kind: "cloud", actor: file.actor, from: "file", createdAt: Date.now() };
+      return frameIn(box, target, embed, on, { liveFile });
     },
     report: (text) => pushLog(app.id, { level: "error", text, time: Date.now() }),
   };
@@ -650,7 +702,9 @@ export function launch(
   // The person's role in each LiveWorker this frame's calls reached, as the last answer said (null: not on it). The
   // first role heard is no change; a role after none (granted) is, and so is none after anything.
   const roles = new Map<string, Role | null>();
-  const heard = (liveWorker: string, role: Role | null) => {
+  const heard = (liveWorker: string, heardRole: Role | null) => {
+    // A file another app shows hears itself a viewer at most, as the cloud caps its calls (embed.role).
+    const role = heardRole && embed?.role ? "viewer" : heardRole;
     const was = roles.get(liveWorker);
     roles.set(liveWorker, role);
     if (role !== was && (role === null || was !== undefined)) iframe.contentWindow?.postMessage({ type: "appos:access", actor: liveWorker, role }, origin);
@@ -955,7 +1009,7 @@ export function launch(
   const tapWatch = declares(app.apis, "sign-in") ? setInterval(() => clickedIn(iframe) && (tappedAt = Date.now()), 250) : undefined;
   const onMessage = async (type: string, data: Record<string, unknown>, event: MessageEvent, post: (msg: unknown, transfer?: Transferable[]) => void): Promise<void> => {
     if (SDK_REQUESTS.has(type)) {
-      // The appos-client SDK in the frame (packages/appos-client). Answers go
+      // The @assistant-ui/appos SDK in the frame (packages/appos). Answers go
       // to this app's own origin only.
       const msg = event.data as { type: string; id?: unknown } & Record<string, unknown>;
       const reply = (body: Record<string, unknown>) =>
@@ -1071,6 +1125,7 @@ export function launch(
                 pushLog(app.id, { level: "warn", text: `The Share sheet didn't open: ${e instanceof Error ? e.message : String(e)}`, time: Date.now() }),
               );
             },
+            embed?.role,
           ),
         );
         post({ type: "appos:backend:reply", id: typeof id === "string" ? id : "" });
@@ -1083,7 +1138,8 @@ export function launch(
         const id = (event.data as { id?: unknown }).id;
         const reply = (body: Record<string, unknown>) =>
           post({ type: "appos:live-file:reply", id: typeof id === "string" ? id : "", ...body });
-        const g = liveFile && !app.remote ? await getLiveFile(liveFile.id) : undefined;
+        // A file another app shows (embed.role) holds no key: it is read-only, and a link's key writes.
+        const g = liveFile && !app.remote && !embed?.role ? await getLiveFile(liveFile.id) : undefined;
         if (!port || !g?.live) {
           port?.close();
           reply({ error: "not-live", message: "This file is not a live file." });
@@ -1384,7 +1440,8 @@ export function launch(
     }
   };
   const handlers: SandboxFrameOptions = {
-    colorScheme: "system",
+    // The shell's theme: a choice is the frame's; System, the device's, as color-scheme.ts takes "system".
+    colorScheme: theme(),
     onBootReady: () => {
       const gen = ++bootGen;
       void answerReady(gen);
@@ -1409,6 +1466,9 @@ export function launch(
     onMessage: (type, data, event, post) => void onMessage(type, data, event, post),
   };
   const frame = early?.frame ?? createSandboxFrame(iframe, handlers);
+  // A frame booted early (store-boot.ts) started on "system".
+  frame.setColorScheme(theme());
+  const offTheme = onThemeChanged(() => frame.setColorScheme(theme()));
 
   const open = (placed: InstalledApp, initialBootUrl?: string) => {
     if (disposed) return;
@@ -1483,6 +1543,7 @@ export function launch(
     stopCapPorts();
     clearTimeout(timer);
     clearTimeout(wait);
+    offTheme();
     frame.dispose();
     const flushing = dataPorts.splice(0);
     if (flushing.length) {
@@ -1494,7 +1555,7 @@ export function launch(
 }
 
 /**
- * The LiveWorker an app's own call goes to, as its page names it (`to`, appos-client's callTarget): a file id, or
+ * The LiveWorker an app's own call goes to, as its page names it (`to`, @assistant-ui/appos's callTarget): a file id, or
  * "server" for the app's server, on this shell's own host (undefined here). A page that names none (an older client)
  * means its own file. The shell frames a broker only for a host it already knows: its own, the frame's own file's, or
  * one the person saved; any other id is refused ("bad-target"), so a page can't make the shell frame a host of its choosing.

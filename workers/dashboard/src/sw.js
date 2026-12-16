@@ -23,7 +23,7 @@ const VERSION = self.__APPOS_VERSION__;
 const PRECACHE = self.__APPOS_PRECACHE__;
 const LAZY = self.__APPOS_LAZY__;
 const CACHE = `appos-shell-${VERSION}`;
-// Home's page: the shell (/home is the landing page). Not "/index.html": Workers static assets redirect it.
+// Home's page: the shell. Not "/index.html": Workers static assets redirect it.
 const INDEX = "/";
 
 // CPU idle can come while the Store is still loading. Give the first click

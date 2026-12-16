@@ -9,7 +9,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, createElement } from "react";
 import { useAccount } from "./cloud";
 import { brokerHello as hostBrokerHello, brokerNamed, unstable_dbatBroker, type DbatBroker as HostBroker } from "../../../../packages/appos-host/src/dbat";
-import { fileHost, onShellHost } from "../../../../packages/appos-client/src/dbat";
+import { fileHost, onShellHost } from "../../../../packages/appos/src/dbat";
 import { clientMetadata } from "../../client-metadata";
 import { REMOTE_BROKER_PATH } from "./broker-path";
 import { promptQueue } from "./prompt-queue";
