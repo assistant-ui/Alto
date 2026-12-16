@@ -324,7 +324,6 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
               </Button>
             </div>
           )}
-          {shown?.more && limit >= 50 && <p className="px-gutter pt-3 text-meta text-muted-foreground">Showing the first 50. Search to narrow it down.</p>}
           <p className="px-gutter py-3 text-meta text-muted-foreground">
             {`${status.accounts?.[0]?.account ?? "Gmail"}, read-only.`}
           </p>
