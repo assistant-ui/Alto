@@ -29,12 +29,27 @@ const LAST_TRY: Record<string, (w: GoogleWords) => string> = {
 
 /**
  * The app's Google sign-in: where it stands (worker.oauth(client)) and the one next step. `account`: who is signed in,
- * as the app's backend says. `onChange` after a step that changes it; `onSignedOut` forgets what the page kept.
+ * as the app's backend says; `problem`: why the backend couldn't say (Google refused, a refresh failed), with Try again.
+ * `onChange` after a step that changes it; `onSignedOut` forgets what the page kept.
  */
-export function GoogleSetup({ worker, client, account, words, onChange, onSignedOut }: { worker: LiveWorker; client: OAuthClient & { clientSecret: string }; account?: string; words: GoogleWords; onChange: () => void; onSignedOut?: () => unknown }) {
+export function GoogleSetup({ worker, client, account, problem: backendProblem, words, onChange, onSignedOut }: { worker: LiveWorker; client: OAuthClient & { clientSecret: string }; account?: string; problem?: string; words: GoogleWords; onChange: () => void; onSignedOut?: () => unknown }) {
   const { app, service, api, scope, yours } = words;
   const [state, setState] = useState<OAuthState<OAuthClient & { clientSecret: string }>>();
-  const [problem, setProblem] = useState<string>();
+  const [stepProblem, setProblem] = useState<string>();
+  const problem = stepProblem ?? backendProblem;
+  const problemLine = problem && (
+    <p className="text-meta text-destructive">
+      {problem}
+      {!stepProblem && (
+        <>
+          {" "}
+          <button type="button" className="underline underline-offset-2" onClick={onChange}>
+            Try again
+          </button>
+        </>
+      )}
+    </p>
+  );
   const [id, setId] = useState("");
   const [secret, setSecret] = useState("");
   const load = useCallback(() => {
@@ -55,14 +70,16 @@ export function GoogleSetup({ worker, client, account, words, onChange, onSigned
   if (!state) return <p className="py-3 text-muted-foreground">{problem ?? "Opening…"}</p>;
   if (state.status === "signed-in")
     return (
-      <div className="flex items-center gap-2 py-3">
-        <p className="flex-1">
-          Reading {account ?? "your account"} ({service}, read-only).
-        </p>
-        <Button variant="ghost" size="sm" onClick={() => step(() => state.signOut(), onSignedOut)}>
-          Disconnect
-        </Button>
-        {problem && <p className="text-meta text-destructive">{problem}</p>}
+      <div className="py-3">
+        <div className="flex items-center gap-2">
+          <p className="flex-1">
+            Reading {account ?? "your account"} ({service}, read-only).
+          </p>
+          <Button variant="ghost" size="sm" onClick={() => step(() => state.signOut(), onSignedOut)}>
+            Disconnect
+          </Button>
+        </div>
+        {problemLine}
       </div>
     );
   if (state.status === "needs-client")
@@ -87,7 +104,7 @@ export function GoogleSetup({ worker, client, account, words, onChange, onSigned
             Save client
           </Button>
         </form>
-        {problem && <p className="text-meta text-destructive">{problem}</p>}
+        {problemLine}
       </section>
     );
   const forget = state.forgetClient;
@@ -109,7 +126,7 @@ export function GoogleSetup({ worker, client, account, words, onChange, onSigned
           </button>
         </p>
       )}
-      {problem && <p className="text-meta text-destructive">{problem}</p>}
+      {problemLine}
     </section>
   );
 }

@@ -9,8 +9,8 @@
 import "./styles.css";
 import { appos, CloudError, type LiveWorker, type LiveWorkerInfo } from "@assistant-ui/appos";
 import { cloudTransport } from "@assistant-ui/appos/statewire";
-import { Button, CommandLine, cn } from "appos-ui";
-import { ChevronLeft, LoaderCircle, RotateCcw, Terminal } from "lucide-react";
+import { CommandLine, cn } from "appos-ui";
+import { ChevronLeft, Terminal } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
@@ -19,6 +19,7 @@ import type { Commands, State } from "../backend/src/host";
 import type { Session } from "../backend/src/store";
 import { SessionPage } from "./viewer";
 import { ago } from "appos-ui/ago";
+import { Waiting } from "appos-ui/live";
 import { agentName, projectOf, size, tokens } from "./words";
 
 const NAME = manifest.name;
@@ -255,33 +256,9 @@ function Tracelake({ worker }: { worker: LiveWorker }) {
         </div>
       )}
       <main className="px-gutter pb-10">
-        {!state ? <Waiting connection={client.connection} /> : !place ? <Sessions state={state} worker={worker} /> : session ? <SessionPage key={pathOf(session)} worker={worker} session={session} /> : <p className="py-10 text-center text-muted-foreground">No such session.</p>}
+        {!state ? <Waiting connection={client.connection} worker={worker} loading="Loading the sessions…" failed="The sessions didn't load." /> : !place ? <Sessions state={state} worker={worker} /> : session ? <SessionPage key={pathOf(session)} worker={worker} session={session} /> : <p className="py-10 text-center text-muted-foreground">No such session.</p>}
       </main>
     </>
-  );
-}
-
-/** While the sessions haven't come: a loading line, or why they can't and a way to try again. */
-function Waiting({ connection }: { connection: ReturnType<typeof useStatewire<State | undefined, Commands>>["connection"] }) {
-  if (!connection.degraded) {
-    return (
-      <p className="flex items-center justify-center gap-2 py-10 text-muted-foreground">
-        <LoaderCircle aria-hidden className="size-4 animate-spin" />
-        Loading the sessions…
-      </p>
-    );
-  }
-  const stopped = connection.status === "stopped";
-  const said = stopped ? connection.message : (connection.message ?? connection.lastError);
-  return (
-    <div className="flex flex-col items-center gap-2 py-10 text-center">
-      <p>{stopped ? "The sessions didn't load." : "Can't reach this file. Trying again…"}</p>
-      {said && <p className="text-meta text-muted-foreground">{said}</p>}
-      <Button className="mt-1" variant="outline" size="sm" onClick={() => connection.reconnect()}>
-        <RotateCcw />
-        Try again
-      </Button>
-    </div>
   );
 }
 

@@ -6,9 +6,9 @@ import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "@assistant-ui/appos/statewire";
 import { Button, cn } from "appos-ui";
-import { useCanWrite } from "appos-ui/live";
+import { Offline, useCanWrite, Waiting } from "appos-ui/live";
 import { Markdown } from "appos-ui/markdown";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { StatewireSendError, useStatewire } from "statewire";
 import { isTitle, slideAt, split, titleOf } from "../backend/src/deck";
@@ -151,7 +151,7 @@ function Present({ slides, start, onExit }: { slides: string[]; start: number; o
 
 function Deck({ worker }: { worker: LiveWorker }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
-  const { state, commands } = useStatewire<State | undefined, Commands>({ transport });
+  const { state, commands, connection } = useStatewire<State | undefined, Commands>({ transport });
   const canEdit = useCanWrite(worker);
   const [editing, setEditing] = useState(false);
   const [presenting, setPresenting] = useState<number>();
@@ -388,7 +388,13 @@ function Deck({ worker }: { worker: LiveWorker }) {
     if (!slides.length) setPresenting(undefined);
   }, [slides.length]);
 
-  if (!state) return null;
+  if (!state) {
+    return (
+      <Bare>
+        <Waiting connection={connection} worker={worker} loading="Loading the deck…" failed="The deck didn't load." />
+      </Bare>
+    );
+  }
 
   // This person's edit, replaced by someone else's typing over the same lines at the same time: say so, and offer it back.
   // The replacing save names the revisions whose lines it replaced; one kept from before names where its typing began,
@@ -498,6 +504,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
     return (
       <div className="flex h-dvh flex-col text-body">
         {header}
+        <Offline connection={connection} unsaved={canEdit} className="px-gutter pt-2" />
         {problem && <p className="px-gutter pt-2 text-meta text-destructive">{problem}</p>}
         {notice}
         <main className="grid min-h-0 flex-1 grid-rows-[auto_1fr] gap-3 p-gutter md:grid-cols-2 md:grid-rows-1">
@@ -532,6 +539,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
       {header}
       <div className="mx-auto max-w-6xl">{notice}</div>
       <main className="mx-auto max-w-6xl px-gutter">
+        <Offline connection={connection} unsaved={canEdit} className="pt-3" />
         {problem && <p className="pt-3 text-meta text-destructive">{problem}</p>}
         {slides.length ? (
           <ol className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-x-4 gap-y-5 py-4">
@@ -558,17 +566,24 @@ function Deck({ worker }: { worker: LiveWorker }) {
   );
 }
 
-function Page({ worker, problem }: { worker?: LiveWorker; problem?: string }) {
-  if (worker) return <Deck worker={worker} />;
+/** The page with no deck to show: its bar, and what's said instead. */
+function Bare({ children }: { children: ReactNode }) {
   return (
     <div className="text-body">
       <header className="sticky top-0 z-10 flex h-bar items-center border-b bg-background px-gutter">
         <h1 className="text-title">Slides</h1>
       </header>
-      <main className="mx-auto max-w-3xl px-gutter">
-        <p className="py-6 text-center text-muted-foreground">{problem}</p>
-      </main>
+      <main className="mx-auto max-w-3xl px-gutter">{children}</main>
     </div>
+  );
+}
+
+function Page({ worker, problem }: { worker?: LiveWorker; problem?: string }) {
+  if (worker) return <Deck worker={worker} />;
+  return (
+    <Bare>
+      <p className="py-6 text-center text-muted-foreground">{problem}</p>
+    </Bare>
   );
 }
 

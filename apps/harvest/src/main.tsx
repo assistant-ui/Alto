@@ -6,8 +6,8 @@
 // Fixed (errors and perf) asks where. Only the owner and editors get these buttons. The last reason (a person's, or an
 // agent's from harvest mark, with its links) shows under the item. Everything is read from and written to the file's
 // LiveWorker (backend/src/index.ts); nothing is kept here. The page is live: the file's head moves with every change
-// (Statewire, as the baseline app's page syncs), and the page reads what it shows again. Drawn with appos-ui, as nomOS
-// and the Board are: quiet, no spinners, nothing moves.
+// (Statewire, as the baseline app's page syncs), and the page reads what it shows again; a line under the tabs says
+// when the file can't be reached. Drawn with appos-ui, as nomOS and the Board are: quiet, no spinners, nothing moves.
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "@assistant-ui/appos/statewire";
@@ -15,7 +15,7 @@ import { Button, cn, Input, SEGMENT, SEGMENT_ON, SEGMENTS } from "appos-ui";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { useCanWrite } from "appos-ui/live";
+import { Offline, useCanWrite } from "appos-ui/live";
 import { useStatewire } from "statewire";
 import type { Dashboard, Facts, Item, Mark, Page, Source, State, Step } from "../backend/src/items";
 
@@ -479,20 +479,24 @@ function Harvest({ startProblem }: { startProblem?: string }) {
             ))}
           </div>
         </nav>
+        {worker && <Live worker={worker} onChange={() => void load(shown.current.source, shown.current.view).catch((e: unknown) => setProblem(errorText(e)))} />}
       </header>
       <main aria-live="polite" className="mx-auto max-w-3xl px-gutter pt-1 pb-6">
         {body}
       </main>
-      {worker && <Live worker={worker} onChange={() => void load(shown.current.source, shown.current.view).catch((e: unknown) => setProblem(errorText(e)))} />}
       {worker && <HowAgentsPost />}
     </div>
   );
 }
 
-/** The file's head over Statewire: each change moves it, and `onChange` reads what the page shows again. */
+/**
+ * The file's head over Statewire: each change moves it, and `onChange` reads what the page shows again. While the
+ * stream is down, a line says what's shown may be behind (triage goes over REST, so nothing waits to save).
+ */
 function Live({ worker, onChange }: { worker: LiveWorker; onChange: () => void }) {
   const [transport] = useState(() => cloudTransport<{ head: number }>(worker));
-  const head = useStatewire<{ head: number } | undefined>({ transport }).state?.head;
+  const { state, connection } = useStatewire<{ head: number } | undefined>({ transport });
+  const head = state?.head;
   const heard = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (head === undefined) return;
@@ -501,7 +505,7 @@ function Live({ worker, onChange }: { worker: LiveWorker; onChange: () => void }
     // The first head too: a change between the first read and the stream's start shows without waiting for another.
     if (head !== was) onChange();
   }, [head]);
-  return null;
+  return <Offline connection={connection} className="border-t px-gutter py-1.5" />;
 }
 
 /** How agents post: the harvest CLI, signed in to this file (its link from Share). */

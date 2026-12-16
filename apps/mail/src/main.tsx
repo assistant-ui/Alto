@@ -323,7 +323,7 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
 
 const WORDS: GoogleWords = { app: "Mail", service: "Gmail", api: "Gmail API", scope: "gmail.readonly", yours: "your mail" };
 
-function Accounts({ worker, status, onChange, onDone }: { worker: LiveWorker; status: Status; onChange: () => void; onDone?: () => void }) {
+function Accounts({ worker, status, problem, onChange, onDone }: { worker: LiveWorker; status: Status; problem?: string; onChange: () => void; onDone?: () => void }) {
   return (
     <div className="text-body">
       <header className="flex h-bar items-center border-b bg-background px-gutter">
@@ -336,7 +336,7 @@ function Accounts({ worker, status, onChange, onDone }: { worker: LiveWorker; st
       </header>
       <main className="mx-auto max-w-2xl px-gutter py-4">
         <p>Mail reads your mail, read-only. It never sends, archives, labels or marks anything read.</p>
-        <GoogleSetup worker={worker} client={gmail} {...(status.accounts?.[0] && { account: status.accounts[0].account })} words={WORDS} onChange={onChange} onSignedOut={() => Promise.all([keptClear(), callDirect(worker, "forgetKept")])} />
+        <GoogleSetup worker={worker} client={gmail} {...(status.accounts?.[0] && { account: status.accounts[0].account })} {...(problem && { problem })} words={WORDS} onChange={onChange} onSignedOut={() => Promise.all([keptClear(), callDirect(worker, "forgetKept")])} />
       </main>
     </div>
   );
@@ -363,8 +363,12 @@ function App({ worker }: { worker: LiveWorker }) {
     refresh();
   }, [refresh]);
 
-  if (!status) return problem ? <Message text={problem.text} action={{ label: problem.signIn ? "Sign in" : "Try again", run: refresh }} /> : <Message text="Opening…" />;
-  if (status.source === "none" || settings) return <Accounts worker={worker} status={status} onChange={refresh} {...(status.source !== "none" && { onDone: () => setSettings(false) })} />;
+  if (!status && !problem) return <Message text="Opening…" />;
+  // The host wants its sign-in first: nothing on the page works until then.
+  if (!status && problem?.signIn) return <Message text={problem.text} action={{ label: "Sign in", run: refresh }} />;
+  // A status that failed (a refresh refused, say) still offers Disconnect, Use another and Try again.
+  if (!status || status.source === "none" || settings)
+    return <Accounts worker={worker} status={status ?? { source: "none" }} {...(problem && { problem: problem.text })} onChange={refresh} {...(status && status.source !== "none" && { onDone: () => setSettings(false) })} />;
   return <Mailbox worker={worker} status={status} onSettings={() => setSettings(true)} />;
 }
 
