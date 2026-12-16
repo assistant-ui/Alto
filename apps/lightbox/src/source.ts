@@ -6,7 +6,9 @@
 //   `/source` answers the URL, signed for a while. Opened from Home, or found
 //   with appos.liveWorkers.list() when the app opens on a file of its own.
 // - A URL kept with a file on this device: typed into the app, or brought by
-//   a file link (/a/<did>/<name>#d=<base64url of the URL>).
+//   a file link (/a/<did>/<name>#d=<base64url of the URL>). It is kept in
+//   localStorage, which WebKit wipes at every Safari quit, and by appOS too
+//   (appos.keep), whose copy comes back then.
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { decodeLaunch, normalizeUrl } from "./model";
 
@@ -52,8 +54,9 @@ export async function openSource(): Promise<Opened> {
     try {
       localStorage.setItem(key, url);
     } catch {
-      /* private mode: this launch only */
+      /* private mode: appOS's copy still has it */
     }
+    appos.keep(key, url);
   };
   const launched = decodeLaunch(appos.launchData());
   if (launched) {
@@ -66,6 +69,13 @@ export async function openSource(): Promise<Opened> {
     kept = localStorage.getItem(key);
   } catch {
     /* none */
+  }
+  if (!kept) {
+    const copy = (await appos.kept([key]).catch(() => ({}) as Record<string, string | Blob>))[key];
+    if (typeof copy === "string") {
+      kept = copy;
+      save(copy);
+    }
   }
   if (kept) return { source: fromUrl(kept), save };
   const liveWorkers = await appos.liveWorkers.list().catch(() => []);

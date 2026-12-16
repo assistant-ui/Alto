@@ -353,6 +353,7 @@ const MAX_CHARS = 100_000;
  * short, it adds only what the file lacks.
  */
 async function moveKept(keys: string[], state: State, commands: Source["commands"]): Promise<string[]> {
+  await restore(keys);
   const left: string[] = [];
   let text = state.text;
   const has = new Set(state.outputs.map((o) => JSON.stringify([o.kind, o.title, o.items])));
@@ -375,6 +376,7 @@ async function moveKept(keys: string[], state: State, commands: Source["commands
       has.add(same);
     }
     localStorage.removeItem(key);
+    appos.keep(key, null);
   }
   return left;
 }
@@ -394,9 +396,22 @@ function kept(key: string): State | undefined {
   return undefined;
 }
 
+/** Puts back the dumps appOS kept (appos.keep) that this browser lost: Safari wipes its storage at every quit. */
+async function restore(keys: string[]) {
+  try {
+    const lost = keys.filter((key) => localStorage.getItem(key) === null);
+    if (!lost.length) return;
+    const copies = await appos.kept(lost).catch(() => ({}) as Record<string, string | Blob>);
+    for (const [key, value] of Object.entries(copies)) if (typeof value === "string") localStorage.setItem(key, value);
+  } catch {
+    /* storage full or blocked: the page opens with what it has, as before */
+  }
+}
+
 /**
- * A dump kept in this browser only, under `storage`: a file on this device, which has no LiveWorker behind it (signed
- * out of appOS Cloud). Speaking and formatting work the same; nothing is shared and agents can't reach it.
+ * A dump kept on this device only, under `storage` in this browser and in appOS's copy (appos.keep), which outlasts a
+ * Safari quit: a file on this device, which has no LiveWorker behind it (signed out of appOS Cloud). Speaking and
+ * formatting work the same; nothing is shared and agents can't reach it.
  */
 function LocalDump({ storage }: { storage: string }) {
   const [state, setState] = useState<State>(
@@ -406,7 +421,9 @@ function LocalDump({ storage }: { storage: string }) {
     const change = (next: (s: State) => State) =>
       setState((s) => {
         const made = next(s);
-        localStorage.setItem(storage, JSON.stringify(made));
+        const json = JSON.stringify(made);
+        localStorage.setItem(storage, json);
+        appos.keep(storage, json);
         return made;
       });
     return {
@@ -464,6 +481,8 @@ function Dump({ state, commands, canEdit = true }: Source & { canEdit?: boolean 
       await commands.write(saving);
       setProblem(undefined);
     } catch (e) {
+      // Not in the file: the box keeps it, and the next change saves it again.
+      dirty.current = true;
       setProblem(errorText(e));
     }
   }, [commands]);
@@ -614,6 +633,7 @@ function Dump({ state, commands, canEdit = true }: Source & { canEdit?: boolean 
             aria-label="Dump"
             placeholder={canEdit ? "What's on your mind?" : undefined}
             value={text}
+            maxLength={MAX_CHARS}
             disabled={!state}
             readOnly={!canEdit}
             onChange={(e) => change(e.target.value)}
@@ -817,6 +837,7 @@ async function start(): Promise<{
   }
 }
 
-void start().then((shown) =>
-  createRoot(document.getElementById("root")!).render(<Page {...shown} />),
-);
+void start().then(async (shown) => {
+  if (shown.local) await restore([shown.local]);
+  createRoot(document.getElementById("root")!).render(<Page {...shown} />);
+});

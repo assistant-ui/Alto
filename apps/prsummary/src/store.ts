@@ -2,8 +2,8 @@
 // GitHub): their file's LiveWorker on their host (backend/index.ts), the token sealed there. This origin's storage is
 // only a cache (Safari wipes it at every quit), so appOS moves a file on this device to the person's host as soon as one
 // takes it, and what this browser kept from before moves into it, then leaves here. Signed out, the
-// summaries stay in this browser's localStorage, and a token pasted then is kept in memory only: a secret is never
-// kept in plain storage.
+// summaries stay in this browser's localStorage and appOS's copy of it (appos.keep), which outlasts a Safari quit, and a
+// token pasted then is kept in memory only: a secret is never kept in plain storage.
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { sameRef, type Saved } from "./saved";
 
@@ -44,7 +44,9 @@ function browserStore(): Store {
   let token = localStorage.getItem(TOKEN) ?? "";
   const change = (fn: (list: Saved[]) => Saved[]) => {
     const next = fn(kept()).slice(0, MAX);
-    localStorage.setItem(SUMMARIES, JSON.stringify(next));
+    const json = JSON.stringify(next);
+    localStorage.setItem(SUMMARIES, json);
+    appos.keep(SUMMARIES, json);
     return next;
   };
   return {
@@ -96,13 +98,22 @@ async function moveIn(store: Store) {
   const list = kept();
   let inFile: Saved[] = [];
   for (const s of [...list].reverse()) inFile = await store.put(s);
-  if (list.length && list.every((s) => inFile.some((f) => f.key === s.key || (sameRef(f.ref, s.ref) && (f.read ?? f.at) >= (s.read ?? s.at)))))
+  if (list.length && list.every((s) => inFile.some((f) => f.key === s.key || (sameRef(f.ref, s.ref) && (f.read ?? f.at) >= (s.read ?? s.at))))) {
     localStorage.removeItem(SUMMARIES);
+    appos.keep(SUMMARIES, null);
+  }
   const token = localStorage.getItem(TOKEN);
   if (token) {
     if (!(await store.token())) await store.setToken(token);
     localStorage.removeItem(TOKEN);
   }
+}
+
+/** Puts back the summaries appOS kept (appos.keep) when this browser lost them: Safari wipes its storage at every quit. */
+async function restore() {
+  if (localStorage.getItem(SUMMARIES) !== null) return;
+  const copy = (await appos.kept([SUMMARIES]).catch(() => undefined))?.[SUMMARIES];
+  if (copy !== undefined) localStorage.setItem(SUMMARIES, typeof copy === "string" ? copy : await copy.text());
 }
 
 /** The store of the file this frame runs: its LiveWorker once it's on a host, else this browser. */
@@ -115,6 +126,7 @@ export async function openStore(): Promise<Store> {
     if (e instanceof CloudError && e.code === "no-shell") return browserStore();
     throw e;
   }
+  await restore();
   const actor = file?.actor;
   if (!actor) return browserStore();
   const worker = await appos.liveWorkers.open(actor);

@@ -45,6 +45,7 @@ import { appForHostFile, appForOpen, updateToFloor, type FloorUpdate } from "../
 import { allowedKeys, parseDid } from "../lib/swbn/identity";
 import { takeStoreBoot } from "../lib/store-boot";
 import { opened, ready, useOpenings } from "../lib/opening";
+import { movesIn } from "../lib/moves-in";
 import { getLiveFile, liveFileTitle, listLiveFiles, onLiveFilesChanged, removeAppConfirm, removeAppWithFiles, updateLiveFile, type LiveFile } from "../lib/live-files";
 import { isStartId } from "../lib/tab-ids";
 import { forgetAiNotNow, frameAllowFor, grantsOf, onPermissionsChanged, requestPermission, withFileNetwork, type Grants } from "../lib/permissions";
@@ -599,6 +600,10 @@ function AppPane({ id, active, side, behind }: PaneProps) {
   // app's.
   const shown = app ?? installed;
   const verified = identity ?? shown?.sandbox?.identity;
+  // A file kept on this device only, its frame's storage a cache WebKit wipes at every quit (appos.keep outlasts it): an
+  // app on MOVES_IN moves it to the person's host once they sign in.
+  const local = liveFile?.kind === "local" && !liveFile.live && !liveFile.actors;
+  const onDevice = !app || !local ? undefined : !movesIn(app) ? "device-only" : account.status === "signed-out" ? "until-sign-in" : undefined;
   // A cloud file's tab shows its own address (src/lib/file-addresses.ts), once the cloud names it.
   const actor = liveFile?.actor;
   const extension = shown?.extension;
@@ -652,9 +657,9 @@ function AppPane({ id, active, side, behind }: PaneProps) {
           </div>
         )
       )}
-      {app && access && (
+      {app && (access || onDevice) && (
         <AccessBar
-          problem={access}
+          problem={access ?? onDevice!}
           account={account}
           file={liveFile ? liveFileTitle(liveFile, app) : app.name}
           onSignIn={() => signIn(launchLinks.get(id) ?? `/apps/${id}`)}
@@ -824,7 +829,7 @@ function showInUrl(id: string, path: string | undefined, navigate: ReturnType<ty
 /**
  * What's wrong with the person's access to the file the frame runs, said over it at once, with the one thing to do
  * (AUI-323: a signed-out window or a second account just sat there). Static text, no spinner; gone once a call
- * gets through.
+ * gets through. Else, for a file on this device only, where it is kept.
  */
 function AccessBar({
   problem,
@@ -834,7 +839,7 @@ function AccessBar({
   onSwitch,
   onRetry,
 }: {
-  problem: AccessProblem;
+  problem: AccessProblem | "until-sign-in" | "device-only";
   account: Account;
   file: string;
   onSignIn: () => void;
@@ -850,13 +855,19 @@ function AccessBar({
         ? ["Sign in to use this app.", "Sign in", onSignIn]
       : problem === "not-member"
           ? [`You're signed in as ${who}, who isn't on ${file}.`, "Switch account", onSwitch]
-          : ["appOS can't reach your account right now. It keeps trying.", "Try again", onRetry];
+          : problem === "until-sign-in"
+            ? ["Kept on this device until you sign in.", "Sign in", onSignIn]
+            : problem === "device-only"
+              ? ["Kept on this device only.", undefined, undefined]
+              : ["appOS can't reach your account right now. It keeps trying.", "Try again", onRetry];
   return (
     <div className="app-access" role="status" data-access={problem}>
       <span>{text}</span>
-      <button type="button" onClick={act}>
-        {action}
-      </button>
+      {action && (
+        <button type="button" onClick={act}>
+          {action}
+        </button>
+      )}
     </div>
   );
 }
