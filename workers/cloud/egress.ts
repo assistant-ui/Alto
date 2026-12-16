@@ -19,8 +19,8 @@ import { isPlatformHost, isPublicHost } from "../dashboard/src/lib/swbn/identity
 
 export type Network = "public" | readonly string[];
 
-
-type EgressVerdict = { ok: true; addresses: string[] } | { ok: false; status: number; reason: "not-listed" | "not-https" | "platform" | "private-address" | "unresolved"; message: string };
+/** checkEgress's answer: the addresses to connect to, or the refusal the app gets (its status and message). */
+export type EgressVerdict = { ok: true; addresses: string[] } | { ok: false; status: number; reason: "not-listed" | "not-https" | "platform" | "private-address" | "unresolved"; message: string };
 
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
@@ -107,7 +107,7 @@ function v6Blocked(g: number[]): boolean {
 }
 
 /** True for an address that isn't on the public internet (or isn't an address at all). */
-function isPrivateAddress(addr: string): boolean {
+export function isPrivateAddress(addr: string): boolean {
   const n = v4(addr);
   if (n !== undefined) return v4Blocked(n);
   const g = v6(addr);

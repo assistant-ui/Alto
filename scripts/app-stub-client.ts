@@ -1,4 +1,4 @@
-// The appos-client of a page that scripts/app-stub.mjs serves: the real one, with what would go through an appOS shell
+// The @assistant-ui/appos of a page that scripts/app-stub.mjs serves: the real one, with what would go through an appOS shell
 // stood in for, since no shell is around the page. The backend is the stub server's /__appos, the file the page runs
 // is the stub's LiveWorker, and the shell's chrome takes no room. Another app's page (appos.embed) or a file
 // (appos.embedFile), what the page says is selected (appos.setSelection) and each backend call, by the way it would go
@@ -6,11 +6,11 @@
 // for a check to read, with `appos` itself for a check to call. A sign-in (liveWorker.oauth) takes
 // the tab to the stub's own /dbcr/<DID>/start, as outside appOS. Anything else that asks the shell fails as it does
 // outside appOS.
-import { appos, backend, LiveWorker, type LiveFile, type Selection } from "../packages/appos-client/src/index.ts";
-import { controlCall } from "../packages/appos-client/src/dbat.ts";
+import { appos, backend, LiveWorker, type LiveFile, type Selection } from "../packages/appos/src/index.ts";
+import { controlCall } from "../packages/appos/src/dbat.ts";
 
-export * from "../packages/appos-client/src/index.ts";
-export { default } from "../packages/appos-client/src/index.ts";
+export * from "../packages/appos/src/index.ts";
+export { default } from "../packages/appos/src/index.ts";
 
 /**
  * Whether the app has a LiveWorker (app-stub.mjs defines it): its file is then the stub's LiveWorker, else a local one.

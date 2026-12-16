@@ -9,13 +9,13 @@
 // and what it left in SysV IPC, /tmp, /var/tmp, /dev/shm, /dev/mqueue and the run folders is removed before the next
 // claim; if anything of it won't go, the runner exits, and the container restarts clean.
 //
-// assistant-ui is the party running Claude here, so Claude Code is paid from an API key (ANTHROPIC_API_KEY, or a
-// gateway at ANTHROPIC_BASE_URL), never a person's subscription: the runner won't start with CLAUDE_CODE_OAUTH_TOKEN
-// set. The key never reaches a run: the runner's key proxy (keyproxy.ts) holds it, and a run gets a token of its own.
-// What it takes on is held to limits: each run is stopped past BAKEOFF_RUN_MINUTES (the runner's own clock) or
-// BAKEOFF_RUN_TOKENS (counted by the proxy from Anthropic's answers), and only a Clean room craft of a web address runs:
-// anything else fails at once, saying why. The key's Console workspace spend limit (or a gateway's own) is the one past
-// which nothing on this host can spend.
+// assistant-ui is the party running Claude here, so Claude Code is paid from an API key (ANTHROPIC_API_KEY, sent to
+// Anthropic or to a gateway at ANTHROPIC_BASE_URL), never a person's subscription: the runner won't start with
+// CLAUDE_CODE_OAUTH_TOKEN set. The key never reaches a run: the runner's key proxy (keyproxy.ts) holds it, and a run
+// gets a token of its own. What it takes on is held to limits: each run is stopped past BAKEOFF_RUN_MINUTES (the
+// runner's own clock) or BAKEOFF_RUN_TOKENS (counted by the proxy from Anthropic's answers), and only a Clean room
+// craft of a web address runs: anything else fails at once, saying why. The key's Console workspace spend limit (or a
+// gateway's own) is the one past which nothing on this host can spend.
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, chownSync, mkdirSync, readFileSync, readdirSync, rmSync, statfsSync } from "node:fs";
 import { join } from "node:path";
@@ -35,7 +35,7 @@ interface CloudSettings {
   runUid: number;
   /** Where Claude is (Anthropic's API, or a gateway), and the key it's sent, which only the key proxy holds. */
   upstream: string;
-  apiKey?: string;
+  apiKey: string;
   timeoutMs: number;
   tokens: number;
 }
@@ -50,8 +50,10 @@ const whole = (value: string | undefined, fallback: number, min: number, max: nu
 export function cloudSettings(env: Record<string, string | undefined>): CloudSettings | { error: string } {
   if (!env.BAKEOFF_RUNNER_NAME) return { error: "Give each appOS Cloud runner a name of its own that stays the same when its container restarts: BAKEOFF_RUNNER_NAME." };
   if (!env.BAKEOFF_RUN_UID) return { error: "Give each appOS Cloud runner on a host a uid of its own for its runs, the same when its container restarts: BAKEOFF_RUN_UID." };
-  if (env.CLAUDE_CODE_OAUTH_TOKEN) return { error: "appOS Cloud's runner never uses a Claude Code sign-in: unset CLAUDE_CODE_OAUTH_TOKEN and give it ANTHROPIC_API_KEY (or ANTHROPIC_BASE_URL for a gateway)." };
-  if (!env.ANTHROPIC_API_KEY && !env.ANTHROPIC_BASE_URL) return { error: "Give appOS Cloud's runner ANTHROPIC_API_KEY, or ANTHROPIC_BASE_URL for a gateway: the account its builds are paid from." };
+  if (env.CLAUDE_CODE_OAUTH_TOKEN) return { error: "appOS Cloud's runner never uses a Claude Code sign-in: unset CLAUDE_CODE_OAUTH_TOKEN and give it ANTHROPIC_API_KEY (with ANTHROPIC_BASE_URL for a gateway)." };
+  // A run's requests leave from the runner's address, so a gateway that takes them without a key would let a run past
+  // the key proxy (its token, budget and checks): a gateway checks the key, which only the proxy holds.
+  if (!env.ANTHROPIC_API_KEY) return { error: env.ANTHROPIC_BASE_URL ? "ANTHROPIC_BASE_URL's gateway needs ANTHROPIC_API_KEY too, a key the gateway checks: without one, a run could call the gateway itself, past the key proxy's budget." : "Give appOS Cloud's runner ANTHROPIC_API_KEY: the account its builds are paid from." };
   // The run shares the container's loopback: over plain http, it could listen where a gateway should be and take the key.
   if (env.ANTHROPIC_BASE_URL && !(URL.canParse(env.ANTHROPIC_BASE_URL) && new URL(env.ANTHROPIC_BASE_URL).protocol === "https:")) return { error: "ANTHROPIC_BASE_URL is an https address here." };
   const minutes = whole(env.BAKEOFF_RUN_MINUTES, 30, 1, 120, "BAKEOFF_RUN_MINUTES");
@@ -62,7 +64,7 @@ export function cloudSettings(env: Record<string, string | undefined>): CloudSet
     name: env.BAKEOFF_RUNNER_NAME.slice(0, 100),
     runUid: runUid as number,
     upstream: env.ANTHROPIC_BASE_URL || "https://api.anthropic.com",
-    ...(env.ANTHROPIC_API_KEY && { apiKey: env.ANTHROPIC_API_KEY }),
+    apiKey: env.ANTHROPIC_API_KEY,
     timeoutMs: (minutes as number) * 60_000,
     tokens: tokens as number,
   };

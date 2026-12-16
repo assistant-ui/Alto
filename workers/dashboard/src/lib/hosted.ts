@@ -8,8 +8,7 @@
 // the same URL and checked like an install (appBytes). A bundle signed without a file list is refused: it is signed
 // again (appos resign).
 import { addApp, appWithBundleId, fetchBundle, installBundle, listApps, manifestFields, sandboxTrust, notifyAppsChanged, updateApp, type AppSource, type AppSummary, type InstalledApp } from "./apps";
-import { bundleHash, verifyRangeHead } from "./swbn/verify";
-import { sha512Hex } from "./swbn/digest";
+import { bundleHash, bytesHash, verifyRangeHead } from "./swbn/verify";
 import { req, store } from "./db";
 import { isStorePath } from "../../store";
 import { DEV_ORIGINS } from "./remote-apps";
@@ -73,7 +72,7 @@ export function appBytes(app: Pick<InstalledApp, "bundleId" | "bundleUrl" | "bun
       const signed = isSigned(new Uint8Array(bytes)) ? parseSignedBundle(new Uint8Array(bytes)) : undefined;
       if (!signed || signed.webBundleId !== app.bundleId) throw new Error(`${app.bundleUrl} isn't ${app.bundleId}.`);
       await verifySignatures(signed);
-      if (app.bundleHash && (await sha512Hex(signed.bundle)) !== app.bundleHash) throw new Error(`${app.bundleUrl} isn't the build this app runs.`);
+      if (app.bundleHash && (await bytesHash(new Uint8Array(bytes))) !== app.bundleHash) throw new Error(`${app.bundleUrl} isn't the build this app runs.`);
       return bytes;
     })();
     pending.catch(() => fetched.delete(key));
@@ -287,7 +286,7 @@ export async function saveHosted(
     } : undefined,
     key,
     bundleId: read.did,
-    name: read.name ?? new URL(read.url).pathname.split("/").pop()!.replace(/\.swbn$/i, ""),
+    name: read.name ?? new URL(read.url).pathname.split("/").pop()!.replace(/\.s?wbn$/i, ""),
     icon: read.icon,
     // its DID, not this URL: the DID gives its builds (src/lib/app-source.ts). bundleUrl is where this build is.
     source: keepPin(prev?.source, didSource(source, read.did, read.manifest.update)),

@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { listApps } from "../lib/apps";
-import { CloudError, cloudTree, loadAccount, signIn } from "../lib/cloud";
+import { CloudError, cloudTree, loadAccount } from "../lib/cloud";
+import { signIn } from "../lib/sign-in";
 import { installRef, liveFileForLiveWorker } from "../lib/files";
 import { listLiveFiles } from "../lib/live-files";
 import { LiveWorkerHostClient } from "../lib/live-workers/host-client";

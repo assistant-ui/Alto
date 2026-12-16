@@ -199,6 +199,7 @@ const same = await board.profiles();            // in the app
 - At most 30 notices per file per hour, pushed or not.
 - Pushes: an app that lists `"notifications"` in its manifest's `appos.apis` gets its notices pushed to the person's devices, even with appOS closed. A manifest without `appos.apis` doesn't get pushes; it has to list it. appOS asks the person as the app opens, or from its newest notice in the account menu. It only asks someone signed in, and the app's page can't raise the question or read the answer. Each person allows each app once, on any device; the later decision wins. They turn notifications on for each device in Settings, Notifications.
 - A push shows the app's name, as it was when the person allowed it, as its title, with the notice's title and body under it.
+- Settings, Notifications also lists every device the person turned notifications on for, by its browser and system ("Chrome on Mac"; "Unknown device" for one turned on before devices were named) and the day it was added, and marks this one. Removing a device there, from any other, stops its pushes: a lost or stolen one too. Turning on an 11th device ends the oldest's.
 - In the cloud only, for now.
 
 ## Webhooks
@@ -217,7 +218,7 @@ const same = await board.profiles();            // in the app
 ```
 
 ```js
-import { statewireFile } from "appos-statewire/server";
+import { statewireFile } from "@assistant-ui/appos/statewire";
 
 export class Notes extends DurableObject {
   onMcp(request) {
@@ -262,8 +263,9 @@ const stop = appos.onAccess(({ actor, role }) => (role === null ? closeFile(acto
 
 - `appos.share(id)` opens appOS's Share sheet for the file (`appos.openShare(id)` is the same call). The sheet makes the links: each gives a role, `editor` or `viewer`.
 - Only the owner gives roles (in the Share sheet) and revokes them.
+- Anyone else can leave a file: **Leave** in its Share sheet, after a confirm. Their role goes, and the file goes from that device's lists. They come back only as anyone else would: the owner adds them again, or they open a link.
 - A share link doesn't undo the owner. Someone the owner removed can't join again by a link until the owner gives them a role again in the Share sheet. Someone the owner lowered to viewer joins again by any link as a viewer, until the owner makes them an editor.
-- `appos.openShare(id)` opens appOS's Share sheet for the LiveWorker, the one Home and the Files app open: who is on it and their roles, and for the owner, inviting people, changing roles and the file's links. It resolves once the sheet shows. Only files in the appOS cloud; any other id is CloudError `bad-request`.
+- `appos.openShare(id)` opens appOS's Share sheet for the LiveWorker, the one Home and the Files app open: who is on it and their roles; for the owner, inviting people, changing roles and the file's links; for anyone else, Leave. It resolves once the sheet shows. Only files in the appOS cloud; any other id is CloudError `bad-request`.
 - `appos.onAccess(fn)` calls `fn({ actor, role })` when the person's role in a LiveWorker changed: `owner`, `editor` or `viewer` when they were granted one or the owner changed theirs, `null` once they lost access (their role was taken away, or they left on another device). It returns the unsubscribe.
 - appOS learns it from the cloud's answers to this frame's requests, each of which says the caller's role now. A role change ends the person's open streams and WebSockets to the file. A page holding an event stream (Statewire's) hears the new role when it redials. A page holding only a WebSocket, or nothing open, hears it on its next fetch or RPC call. The first role a frame sees is no change, so `fn` doesn't run for it. A personal host that doesn't say the role (`workers/dashboard/src/lib/live-workers/host-client.ts`) gives only `null`.
 - No ownership transfer, no link rotation yet.

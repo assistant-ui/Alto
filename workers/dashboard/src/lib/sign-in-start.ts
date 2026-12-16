@@ -1,5 +1,5 @@
 // Where an app's sign-in may send the tab (sandbox.ts, appos:sign-in-redirect): the start of host-owned sign-in.
-import { fileHost } from "../../../../packages/appos-client/src/dbat.ts";
+import { fileHost } from "../../../../packages/appos/src/dbat.ts";
 
 /**
  * The start of a sign-in for the app `did`'s file by the host that holds it, the only place an app's sign-in may send

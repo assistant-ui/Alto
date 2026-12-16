@@ -958,7 +958,14 @@ export function sweep() {
     for (const name of existsSync(dir) ? readdirSync(dir) : []) if (name.startsWith("run-") && stopped(name)) rmSync(join(dir, name), { recursive: true, force: true });
   }
   const containers = docker(["ps", "-a", "--filter", "name=^bakeoff-", "--format", "{{.Names}}"]).split("\n").filter((n) => /^bakeoff-(?:\d+|script-[0-9a-f]{8})-\d+$/.test(n) && stopped(n));
-  if (containers.length) docker(["rm", "-f", ...containers]);
+  // One at a time: a container already going (its removal in progress, or gone since the list) is done, not a failure.
+  for (const name of containers) {
+    try {
+      docker(["rm", "-f", name]);
+    } catch (e) {
+      if (!/already in progress|no such container/i.test(String((e as { stderr?: unknown }).stderr ?? ""))) throw e;
+    }
+  }
 }
 
 /** What a runner claims: the agents it runs, the kinds of run, and where it runs (claim's arguments). */

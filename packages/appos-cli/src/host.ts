@@ -24,7 +24,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { cli, defaultCredentialsFile } from "aui-auth/cli";
 import { Usage, flag, has, parseArgs } from "./args.ts";
-import { SignedOut, discoverIssuer, guardRefresh, hostIssuer, isLoopback } from "./auth.ts";
+import { SignedOut, discoverIssuer, hostIssuer, isLoopback, signInFetch } from "./auth.ts";
 import { configDir, readJson } from "./config.ts";
 import { siteOf } from "./self-update.ts";
 
@@ -54,10 +54,10 @@ export function hostOrigin(raw: string | undefined): string {
 const loginFile = (host: string) => defaultCredentialsFile(host, `${host} host`);
 
 /** The host sign-in (aui-auth/cli) for a personal host: the host is its own provider. */
-async function hostLogin(host: string) {
+async function hostLogin(host: string, notice?: (line: string) => void) {
   const issuer = hostIssuer(host) ?? (await discoverIssuer(host));
   if (issuer !== host) throw new Usage(`${host} signs in through ${issuer}: host actions are for a personal host, one that is its own sign-in (a Mac's).`);
-  return cli({ issuer: host, clientId: host, app: host, audience: host, scope: SCOPE, file: loginFile(host), fetch: guardRefresh(host) });
+  return cli({ issuer: host, clientId: host, app: host, audience: host, scope: SCOPE, file: loginFile(host), fetch: signInFetch(host, fetch, undefined, notice) });
 }
 
 /** The hosts with a host sign-in on this machine (from the hosts this CLI has looked up). */
@@ -182,7 +182,7 @@ export async function hostCommand(command: "host" | "hosts", argv: string[], io:
     case "login": {
       const host = hostOrigin(args[0]);
       await discoverIssuer(host);
-      await (await hostLogin(host)).login((authorization) => {
+      await (await hostLogin(host, io.out)).login((authorization) => {
         const a = authorization as unknown as Record<string, string | undefined>;
         io.out(`Open ${a.verificationUriComplete ?? a.verification_uri_complete ?? a.verificationUri ?? a.verification_uri} and approve the code ${a.userCode ?? a.user_code} (${HOST_SCOPES.join(", ")}). Waiting…`);
       });

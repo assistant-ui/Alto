@@ -10,10 +10,17 @@
       "type": "Multikey",
       "controller": "did:web:appos.assistant-ui.workers.dev:apps:bakeoff",
       "publicKeyMultibase": "z6MkkSAtzKZgfFqetZvDUxLgrXNXv58R12Udr8PpWsHQ9Kdb"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:bakeoff#mint",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:apps:bakeoff",
+      "publicKeyMultibase": "z6MkswG45MiTzEeS2uugZPadsf1RrQ7EXxaYpZ4pUL3DifYD"
     }
   ],
   "assertionMethod": [
-    "did:web:appos.assistant-ui.workers.dev:apps:bakeoff#appos"
+    "did:web:appos.assistant-ui.workers.dev:apps:bakeoff#appos",
+    "did:web:appos.assistant-ui.workers.dev:apps:bakeoff#mint"
   ],
   "service": [
     {

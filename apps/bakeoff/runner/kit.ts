@@ -1,6 +1,7 @@
 // appOS's kit for a convert run's agent, mounted read-only at /appos (kit/README.md says what is in it): appOS's docs,
 // its SDK built with its guide, two example apps, and its CLI with the packer it uses, from this runner's own build of the repo.
 // Files only: the agent gets no access to appOS's repositories.
+import kitCliFiles from "virtual:bakeoff-kit-cli";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -12,36 +13,35 @@ import { dirname, join, resolve, sep } from "node:path";
  */
 export const HOME = process.env.BAKEOFF_HOME || join(homedir(), ".bakeoff");
 
-/** The kit's sources, keyed by their paths in the repository ("./packages/appos-client/README.md"). */
+/** The kit's sources, keyed by their paths in the repository ("./packages/appos/README.md"). */
 const KIT_FILES = import.meta.glob(
   [
-    "./packages/appos-client/README.md",
-    "./packages/appos-client/package.json",
+    "./packages/appos/README.md",
+    "./packages/appos/package.json",
     // The SDK as npm has it, built (vite.config.ts builds it first): its source imports appOS's workers/dashboard/src/lib
-    // by paths out of the package, which break once an agent copies it into its repository. The page's entry and its
-    // types only: the build tools stay out, and the kit's CLI packs and signs instead.
-    "./packages/appos-client/dist/index.js",
-    "./packages/appos-client/dist/types/packages/appos-client/src/*.d.ts",
-    "!./packages/appos-client/dist/types/packages/appos-client/src/{vite,pack}.d.ts",
-    "./packages/appos-statewire/package.json",
-    "./packages/appos-statewire/src/**/*",
+    // by paths out of the package, which break once an agent copies it into its repository. The page's entry, its
+    // Statewire and the chunk they share (src.js), and their types only: the build tools stay out, and the kit's CLI
+    // packs and signs instead.
+    "./packages/appos/dist/{index,statewire}.js",
+    "./packages/appos/dist/chunks/src.js",
+    "./packages/appos/dist/types/packages/appos/src/*.d.ts",
+    "!./packages/appos/dist/types/packages/appos/src/{vite,pack}.d.ts",
     "./apps/baseline/**/*",
     "./apps/draw/**/*",
     "!**/node_modules/**",
     "!./apps/**/dist/**",
     "./apps/static-app.vite.ts",
-    // appOS's CLI's developer commands, the kit's CLI (KIT_CLI runs them).
-    "./packages/appos-cli/dev/commands.mjs",
-    "./workers/dashboard/src/lib/pack.ts",
-    // The signing code the commands and pack.ts import from source, and the OS roles its manifest.ts reads.
-    "./workers/dashboard/src/lib/swbn/*.ts",
-    "./workers/dashboard/src/lib/roles.ts",
     "./apps/bakeoff/runner/kit/README.md",
     // appOS's docs for app authors (the examples gallery's Docs): the spec, the essays and the guides, under docs/.
     "./apps/examples/gallery/docs/**/*.{md,svg}",
   ],
   { base: "../../../", query: "?raw", import: "default", eager: true },
 ) as Record<string, string>;
+/**
+ * appOS's CLI's developer commands (the kit's CLI: KIT_CLI runs them) and every file they import from source, found by
+ * walking their imports at build time (vite.config.ts, kitCli), so the list can't fall behind the code.
+ */
+const CLI_FILES: Record<string, string> = kitCliFiles;
 /**
  * The kit's CLI, scripts/appos.mjs: the appOS CLI's developer commands alone (its whole CLI needs its packages
  * installed, which the kit has none of), as appOS's scripts/appos.mjs ran them before they moved into the CLI.
@@ -61,16 +61,16 @@ function kitFiles(): Record<string, string> {
     [/^\.\//, ""],
   ];
   const rewrites: Record<string, (text: string) => string> = {
-    // The built SDK's page entry alone, as npm exports it (publishConfig), without the build tools' dependencies.
-    "packages/appos-client/package.json": (text) => {
+    // The built SDK's page entry and its Statewire, as npm exports them (publishConfig), without the build tools'
+    // dependencies.
+    "packages/appos/package.json": (text) => {
       const { name, version, type, publishConfig } = JSON.parse(text) as { name: string; version: string; type: string; publishConfig: { exports: Record<string, unknown> } };
-      return `${JSON.stringify({ name, version, type, exports: { ".": publishConfig.exports["."] } }, null, 2)}\n`;
+      const exports = { ".": publishConfig.exports["."], "./statewire": publishConfig.exports["./statewire"] };
+      return `${JSON.stringify({ name, version, type, exports }, null, 2)}\n`;
     },
-    // The SDK's packages name each other as workspace packages; in the kit, as the folders beside them.
-    "packages/appos-statewire/package.json": (text) => text.replace('"@assistant-ui/appos": "workspace:*"', '"@assistant-ui/appos": "file:../appos-client"'),
   };
   const files = Object.fromEntries(
-    Object.entries(KIT_FILES).map(([path, text]) => {
+    Object.entries({ ...KIT_FILES, ...CLI_FILES }).map(([path, text]) => {
       const [re, to] = moves.find(([re]) => re.test(path))!;
       const at = path.replace(re, to);
       return [at, rewrites[at]?.(text) ?? text];

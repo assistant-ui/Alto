@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { Avatar } from "./Avatar";
 import { CLOUD_NAME, useAccounts, type ShellAccount } from "../lib/accounts";
-import { endFileAgent, fileAgents, myHandle, setMyHandle, signIn, signOut, type FileAgent } from "../lib/cloud";
+import { endFileAgent, fileAgents, myHandle, setMyHandle, signOut, type FileAgent } from "../lib/cloud";
+import { signIn } from "../lib/sign-in";
 import { CLOUD } from "../lib/live-workers/model";
 import { addHost, endHostLogin, finishAddHost, hostLogins, removeHost, setDefaultHost } from "../lib/live-workers/saved-hosts";
 import type { HostLogin } from "../lib/live-workers/host-client";
@@ -309,7 +310,7 @@ function AddAccount({
                 disabled={cloudState !== "signed-out"}
                 onClick={() => signIn("/accounts")}
               >
-                <img className="host-choice-icon" src="/icons/icon.svg" alt="" />
+                <img className="host-choice-icon" src="/icons/icon.svg" alt="" draggable={false} />
                 <span>
                   <strong>{CLOUD_NAME}</strong>
                   <small>{cloudNote}</small>

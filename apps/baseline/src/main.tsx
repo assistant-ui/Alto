@@ -3,7 +3,7 @@
 // is kept here. Drawn with appos-ui, as nomOS and the Board are: quiet, no spinners, nothing moves.
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
-import { cloudTransport } from "appos-statewire/client";
+import { cloudTransport } from "@assistant-ui/appos/statewire";
 import { Button, confirm, Input } from "appos-ui";
 import { Offline, useCanWrite, Waiting } from "appos-ui/live";
 import { useRef, useState, type FormEvent } from "react";

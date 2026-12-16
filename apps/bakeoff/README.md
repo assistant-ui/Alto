@@ -6,7 +6,8 @@ Antigravity where a runner has agy signed in), its model and effort; a runner ta
 fresh empty repository with one empty commit and runs on exactly that prompt to its end. Whatever it left uncommitted
 is then committed, and the run's page shows its files as a tree beside each file's change, in color (from an empty
 start, that is the whole diff; lockfiles, generated files and long files start collapsed), compared with the empty
-repository or another run, its commits, and its output: the agent's own trace drawn with atif-ui, or for a run without
+repository or another run, its commits, and its output: the agent's own trace (its prompt, the run's facts, and a row a step on one time axis, each opening to its call and
+result), or for a run without
 one, its log as a conversation drawn with assistant-ui.
 
 - **The file** (`backend/`): the runs live in its SQLite; the page's state is every run's row, and a run's output,
@@ -59,11 +60,13 @@ Claude Code there is paid from an API key, never anyone's Claude subscription, a
 `CLAUDE_CODE_OAUTH_TOKEN` set. The key never reaches a run: the runner's key proxy holds it, as on a Mac, and counts
 each run's tokens against `BAKEOFF_RUN_TOKENS` (2,000,000) from Anthropic's own answers. Give the key a Console
 workspace of its own with a monthly spend limit, the one limit nothing on the host can get past; with
-`ANTHROPIC_BASE_URL` set, runs go through that gateway instead, which must be https and hold its own spend limit. It
-stops each run past `BAKEOFF_RUN_MINUTES` (30). A run runs as the image's user `bakeoff`, behind the runner (root), and
-the firewall limits how fast it opens connections, which needs a Linux kernel with netfilter's `owner`, `conntrack`,
-`limit` and `multiport` matches, for IPv4 and IPv6 (the IPv6 rules load even with IPv6 off); without them the
-container stops as it starts. The firewall refuses private addresses only: the host must not offer services on its
+`ANTHROPIC_BASE_URL` set, runs go through that gateway instead, which must be https, hold its own spend limit, and
+check `ANTHROPIC_API_KEY`: a run's requests leave from the runner's address, so a gateway that takes them without the
+key would let a run call it directly, past the key proxy and its budget. The runner won't start with a gateway and no
+key. It stops each run past `BAKEOFF_RUN_MINUTES` (30). A run runs as the image's user `bakeoff`, behind the runner
+(root), and the firewall limits how fast it opens connections, which needs a Linux kernel with netfilter's `owner`,
+`conntrack`, `limit` and `multiport` matches, for IPv4 and IPv6 (the IPv6 rules load even with IPv6 off); without them
+the container stops as it starts. The firewall refuses private addresses only: the host must not offer services on its
 public address to its containers, or that address goes in firewall.sh too.
 Build its image with `pnpm exec vite build -c apps/bakeoff/runner/vite.config.ts && docker build --target cloud -t bakeoff-cloud-runner apps/bakeoff/runner`,
 then on a container host, with the key in the environment, start as many as should run at once, each with a name and
