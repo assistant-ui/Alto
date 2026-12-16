@@ -1,8 +1,16 @@
 // PR Summaries' LiveWorker (appos.actors.Summaries): the person's summaries (newest first, at most MAX), each under a
 // key of its own in the file's storage, and the GitHub token they pasted, if any (the fallback while appOS has no
 // GitHub), sealed with the file's vault (apps/shared/google/vault.ts): never readable at rest, and only its owner reads it.
+// The page writes each summary (it reads the PR and runs Claude); agents read them at the file's address + /mcp, which
+// the manifest declares (appos.mcp) and the platform hands to onMcp() (apps/shared/mcp.ts):
+//
+//   Tools   list_summaries {}    anyone on the file: every summary, newest first, without its Markdown
+//           get_summary { ref }  anyone on the file: one PR's summary, whole (owner/repo#123 or its link)
 import { DurableObject } from "cloudflare:workers";
+import { tool } from "statewire/mcp";
+import { mcpTools } from "../../shared/mcp.ts";
 import { Vault } from "../../shared/google/vault.ts";
+import { parsePrRef } from "../vendor/src/github.ts";
 import { sameRef, type Saved } from "../src/saved.ts";
 
 const MAX = 100;
@@ -96,5 +104,39 @@ export class Summaries extends DurableObject<Env> {
   /** The file's name. */
   title(): string {
     return "PR Summaries";
+  }
+
+  #mcp?: (request: Request) => Promise<Response>;
+
+  /** The file's MCP server: the platform's /mcp, with who calls. */
+  onMcp(request: Request): Promise<Response> {
+    this.#mcp ??= mcpTools(
+      {
+        name: "prsummary",
+        instructions: "One-page summaries of GitHub pull requests, written in the PR Summaries page. list_summaries lists them; get_summary reads one PR's, whole.",
+        tools: {
+          list_summaries: tool({
+            description: "Every summary, newest first: ref (owner/repo#123), title, url, headSha (the commit it read) and at (when written, ms). get_summary has its Markdown.",
+            parameters: { type: "object", properties: {} },
+            annotations: { readOnlyHint: true },
+            execute: () => ({ summaries: this.list().map(({ markdown: _, ...rest }) => rest) }),
+          }),
+          get_summary: tool({
+            description: "One PR's summary: its ref, title, url, headSha, at, and markdown, the page as written. Refused when the PR has none yet.",
+            parameters: { type: "object", properties: { ref: { type: "string", description: "owner/repo#123, or the PR's link." } }, required: ["ref"] },
+            annotations: { readOnlyHint: true },
+            execute: ({ ref }) => {
+              const { owner, repo, pr } = parsePrRef(ref.trim());
+              const found = this.list().find((s) => sameRef(s.ref, `${owner}/${repo}#${pr}`));
+              if (!found) throw new Error(`No summary of ${owner}/${repo}#${pr} yet. Open PR Summaries and summarize it there.`);
+              return found;
+            },
+          }),
+        },
+      },
+      this.env,
+      this.ctx.storage.sql,
+    );
+    return this.#mcp(request);
   }
 }

@@ -22,8 +22,10 @@
 // date), as do --since and --changed-since, but for 30m, 2h, 3d or 1w, which go as the one time they mean when the list
 // starts (every page has the same cutoff); Harvest's own checks and words answer them.
 //
-// Installed as one file: `pnpm exec vite build -c apps/harvest/cli/vite.config.ts` builds dist/harvest.mjs (vite.config.ts), then
-// `npm i -g "$(npm pack ./apps/harvest/cli | tail -1)"`.
+// Installed as one file: `pnpm app publish harvest` ships dist/harvest.mjs (vite.config.ts builds it) beside Harvest's DID
+// document (manifest appos.cli), and the page's footer shows the line that downloads it to ~/.local/bin and runs
+// `harvest login <the file's address>` (appos.cliLine). From a checkout: `pnpm exec vite build -c apps/harvest/cli/vite.config.ts`,
+// then run apps/harvest/cli/dist/harvest.mjs.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";

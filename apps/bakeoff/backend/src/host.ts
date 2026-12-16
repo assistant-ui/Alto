@@ -6,7 +6,8 @@
 //   Documents  ["<run id>"] (keyed, protocol "default")   a run's Detail: its output, files, commits and trace. The page asks
 //              for one with open(id); it follows that run's changes from then on, for as long as it stays attached.
 //   Tools      list {}                               anyone on the file: the runs
-//              get { id }                            anyone: one run with its output, files and commits
+//              get { id, include?, path? }           anyone: one run with the parts include names (log, files, commits,
+//                                                    trace, craft; all but trace if none), path: files holds only it
 //              start { prompt, agent?, model?, effort? }   owner, editor: queues a run; answers its id. start, craft
 //                                                    and play refuse past LIMITS.queued of the caller's runs waiting,
 //                                                    or LIMITS.runs queued or running in the file
@@ -61,7 +62,7 @@ import { StatewireReject, getStateHost, useStatewireCommands, useStatewireState,
 import { useEffect, useState } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { CRAFT_LIMITS, IMAGE_NAME, MODES, OFFERED, PLACES, STEPS, imageKey, imageType, isPlace, merge, refusal, type Answer, type Check, type Craft, type Mode, type Place, type Report } from "./craft";
-import { AGENTS, EFFORTS, KINDS, KINDS_OF_RUN, LIMITS, MODELS, appKey, convertPrompt, defaultModel, isAgent, isEffort, isModel, type Agent, type Commit, type Detail, type Entry, type File, type Kind, type Run, type Store, type TraceChunk, type TracePart } from "./store";
+import { AGENTS, EFFORTS, KINDS, KINDS_OF_RUN, LIMITS, MODELS, PARTS, appKey, convertPrompt, defaultModel, isAgent, isEffort, isModel, type Agent, type Commit, type Detail, type Entry, type File, type Kind, type Run, type Store, type TraceChunk, type TracePart } from "./store";
 
 /** runs: newest first. agents: what the runners heard from lately run (the page offers only those). */
 export type State = { runs: Run[]; agents: Agent[] };
@@ -625,10 +626,18 @@ const BakeoffHost = resource((file: BakeoffFile) => {
         execute: () => ({ runs: state.runs, agents: state.agents }),
       }),
       get: tool({
-        description: "One run, with the agent's output, the repository's files at its end, its commits and its trace (the agent's own session files, in pieces: a file's text is its pieces in order).",
-        parameters: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
+        description: "One run, with the parts include names: log (the agent's output), files (the repository's files at its end), commits, craft (a craft run's progress and cards) and trace (the agent's own session files, in pieces: a file's text is its pieces in order; often megabytes). Without include, all but trace. path answers files with only that file.",
+        parameters: {
+          type: "object",
+          properties: {
+            id: { type: "integer" },
+            include: { type: "array", items: { type: "string", enum: PARTS } },
+            path: { type: "string", description: "One file of the repository, from its root." },
+          },
+          required: ["id"],
+        },
         annotations: { readOnlyHint: true },
-        execute: ({ id }) => ({ run: runOf(id), ...file.runs.detail(id) }),
+        execute: ({ id, include = PARTS.filter((p) => p !== "trace"), path }) => ({ run: runOf(id), ...file.runs.detail(id, path === undefined ? include : [...include, "files"], path) }),
       }),
       start: tool({
         description: `Queues a run: the agent (claude-code if none) gets exactly this prompt (up to ${LIMITS.prompt} characters) in an empty repository, on the model and effort asked for (${(Object.keys(AGENTS) as Agent[]).map((a) => `${AGENTS[a]}: ${Object.keys(MODELS[a]).join(", ")}, ${defaultModel(a)} if none; effort ${EFFORTS[a].levels.join(", ")}, ${EFFORTS[a].default} if none`).join(". ")}). A runner takes it only if it runs that agent: list's agents says which do. Answers its id.`,

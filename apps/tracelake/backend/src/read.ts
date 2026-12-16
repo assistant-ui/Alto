@@ -1,0 +1,23 @@
+// A session read as ATIF, the same way for the page (src/viewer.tsx) and for agents (host.ts's session tool): which of
+// its raw files the agent's converter reads, in what order, and each one's text from the zstd frames its blob holds.
+import { converters, type Converter } from "atif";
+import { decompress } from "fzstd";
+import type { Part } from "./store";
+
+const decoder = new TextDecoder();
+
+/** One raw file's text: its blob's frames, decompressed. */
+export const rawText = (bytes: Uint8Array): string => decoder.decode(decompress(bytes));
+
+/**
+ * The agent's converter and the session's files it reads: `first` its own log and every part that isn't another log,
+ * `later` its sub-agents' logs, which can be most of a long session's bytes. Databases (an agent's SQLite store) are
+ * left out: no converter reads them. Undefined for an agent with no converter.
+ */
+export function sessionFiles(agent: string, parts: Part[]): { converter: Converter; first: Part[]; later: Part[] } | undefined {
+  const converter = converters[agent];
+  if (!converter) return undefined;
+  const wanted = parts.filter((p) => converter.roleOf(p.path) && !/\.db(-wal)?$/.test(p.path));
+  const isLater = (p: Part) => converter.roleOf(p.path)!.role === "part" && converter.roleOf(p.path)!.log;
+  return { converter, first: wanted.filter((p) => !isLater(p)), later: wanted.filter(isLater) };
+}

@@ -14,6 +14,7 @@ import { ChevronLeft, Terminal } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
+import { useCliLogin } from "../../shared/cli-login";
 import manifest from "../manifest.json";
 import type { Commands, State } from "../backend/src/host";
 import type { Session } from "../backend/src/store";
@@ -191,22 +192,8 @@ function Sessions({ state, worker }: { state: State; worker: LiveWorker }) {
  * a link for the file's owner to approve, and waits.
  */
 function Import({ worker }: { worker: LiveWorker }) {
-  const [line, setLine] = useState<string | null>();
-  useEffect(() => {
-    let live = true;
-    worker
-      .info()
-      .then(async (info) => {
-        const { address } = info;
-        // A build signed with its own did:key (dev, tests) publishes no CLI: the command alone, for a tracelake at hand.
-        const got = address && ((await appos.cliLine("tracelake", ["login", address])) ?? `tracelake login ${address}`);
-        if (live) setLine(got || null);
-      })
-      .catch(() => live && setLine(null));
-    return () => {
-      live = false;
-    };
-  }, [worker]);
+  const login = useCliLogin(worker, "tracelake");
+  const line = login && login.line;
   if (line === undefined) return null;
   return (
     <section aria-label="Import from your machine" className="flex flex-col gap-2 text-meta">

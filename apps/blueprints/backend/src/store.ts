@@ -695,6 +695,9 @@ export class Store {
   /** Its author takes back a proposal that waits (an edit is applied already: they edit again instead). */
   withdraw(id: number, by: string): Proposal {
     const now = Date.now();
+    // A repeat by the one who withdrew it (an answer lost on the way, say) answers as the first did: MCP's withdraw is idempotent.
+    const was = this.proposal(id);
+    if (was?.status === "withdrawn" && this.notes(id).filter((n) => n.kind === "withdrawn").at(-1)?.by === by) return was;
     const p = this.#openOne(id);
     if (p.edit) refuse(409, "applied", "This edit is applied already: revise it, or reply to Simon's comment.");
     const [row] = this.#sql(`UPDATE proposals SET status = 'withdrawn', decided = ?, updated = ? WHERE id = ? RETURNING *`, now, now, id);

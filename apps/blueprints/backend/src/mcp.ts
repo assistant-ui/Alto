@@ -9,7 +9,8 @@
 //   State   { head }                                    the change feed's newest row: it moves with every change,
 //                                                       and the page reads again when it does (main.tsx)
 //   Tools   list_blueprints {}                          each blueprint (no text), and the changes still open
-//           read_blueprint { id, version? }              its text, its constraints, its open changes, its history
+//           read_blueprint { id, version? }              its text, its constraints, its open changes, its history,
+//                                                       the gardener's record
 //           list_proposals { status?, blueprint? }      changes, newest first
 //           read_proposal { id }                        one change: its text, its conversation, and its unified diff
 //           edit { blueprint?, kind?, text, reason, by?, base? }   owner, editor: the whole new text and why, in one
@@ -22,11 +23,19 @@
 //           reply { id, text, by? }                     owner, editor: words on a change, no new text
 //           withdraw { id, by? }                        owner, editor: a proposal that waits
 //           set_code { id, code }                       owner, editor: the code a blueprint describes
-//           wait_for_events { names?, cursor? }         statewire's: waits for `proposed` or `decided`
+//           set_garden { id, garden }                   owner, editor: the gardener's record of its last look
+//           list_reviews { blueprint? }                 hunch reviews (reviews.ts), newest first, and trust per principle
+//           read_review { id }                          one review, the owner's answers and misses, the principles
+//           file_review { subject, philosophy, summary, hunches, needsSimon?, by? }   owner, editor: an agent's review
+//                                                       of a change against a philosophy
+//           wait_for_events { names?, cursor? }         statewire's: waits for any event below
 //   Events  proposed   a proposal waits for the owner: new, or revised
 //           decided    the owner acknowledged it, rejected it, or commented (it went back to its author)
+//           answered   the owner agreed or disagreed with a review's hunch
+//           missed     the owner added a hunch a review missed
 //
-// No tool decides: acknowledging, rejecting and commenting are the owner's, on the page (index.ts says who that is).
+// No tool decides: acknowledging, rejecting and commenting are the owner's, on the page (index.ts says who that is),
+// and so are a review's answers and misses.
 // Events live in the file's SQLite (@assistant-ui/appos/statewire's fileEvents), so a cursor resumes after the LiveWorker restarts
 // or upgrades. A change a command made names its caller (`by`), so the MCP session that made it doesn't hear it back.
 //
@@ -38,16 +47,20 @@ import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "@
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { Refusal, STATUSES, byOf, type Change, type Proposal, type Status, type Store } from "./store";
+import { REVIEW_SCHEMA, type Reviews } from "./reviews";
 
 /** The file as the MCP server reads and writes it. Blueprints (index.ts) gives it. */
 interface BlueprintsFile {
   store: Store;
-  /** The file's events, `proposed` and `decided` (@assistant-ui/appos/statewire's fileEvents): index.ts raises one for each change. */
+  /** The file's events (@assistant-ui/appos/statewire's fileEvents): index.ts raises one for each change eventOf names. */
   events: FileEvents;
   /** Each change as it is recorded; returns the function that stops it. */
   onChange(listener: (change: Change) => void): () => void;
   /** A proposal with its notes, landing and diff, as GET /proposals/<id> answers it. */
   view(p: Proposal): unknown;
+  reviews: Reviews;
+  /** A review with its answers, misses and principles, as GET /reviews/<id> answers it; undefined for none. */
+  review(id: number): Record<string, unknown> | undefined;
 }
 
 
@@ -57,10 +70,11 @@ let caller: StatewireHost.Caller | undefined;
 /** Who made the change the store tells of now: a command's caller, whose MCP session doesn't hear its event; else none. */
 export const callerNow = (): StatewireHost.Caller | undefined => caller;
 
-/** The MCP event a change raises: proposed when a proposal waits for the owner, decided when the owner decided. */
-export function eventOf(c: Change): "proposed" | "decided" | undefined {
+/** The MCP event a change raises: proposed when a proposal waits for the owner, decided when the owner decided, answered and missed when he reviewed a review. */
+export function eventOf(c: Change): "proposed" | "decided" | "answered" | "missed" | undefined {
   if (c.kind === "proposed" || c.kind === "revised") return "proposed";
   if (c.kind === "acknowledged" || c.kind === "rejected" || c.kind === "returned") return "decided";
+  if (c.kind === "answered" || c.kind === "missed") return c.kind;
   return undefined;
 }
 
@@ -90,14 +104,30 @@ const CHANGE = {
   required: ["seq", "at", "kind", "blueprint", "proposal", "data"],
 } as const;
 
+/** A review's change (proposal 0): what the owner said about it. */
+const REVIEW_CHANGE = {
+  ...CHANGE,
+  properties: {
+    ...CHANGE.properties,
+    data: { type: "object", description: "review (its number), ref, title, complete (every hunch answered), answered, hunches; answered: hunch, principle, verdict, agree, note; missed: miss, text, principle." },
+  },
+} as const;
+
 /** The file's Statewire host: its state for the page, and its MCP server. */
 const BlueprintsHost = resource((file: BlueprintsFile) => {
   const [state] = useStatewireState(() => ({ head: file.store.head() }));
   const proposed = useMcpEvent({ description: "A proposal waits for the owner: a new one, or one its proposer revised.", payload: CHANGE });
   const decided = useMcpEvent({ description: "The owner decided on a change: acknowledged a proposal (it is the blueprint's next version), rejected it, or commented on a proposal or an edit (it went back to its author).", payload: CHANGE });
+  const answered = useMcpEvent({ description: "The owner agreed or disagreed with a hunch's verdict on a review (read_review).", payload: REVIEW_CHANGE });
+  const missed = useMcpEvent({ description: "The owner added a hunch a review missed.", payload: REVIEW_CHANGE });
   const { emit: emitProposed } = proposed;
   const { emit: emitDecided } = decided;
-  useEffect(() => file.events.attach({ proposed: emitProposed, decided: emitDecided }), [file, emitProposed, emitDecided]);
+  const { emit: emitAnswered } = answered;
+  const { emit: emitMissed } = missed;
+  useEffect(
+    () => file.events.attach({ proposed: emitProposed, decided: emitDecided, answered: emitAnswered, missed: emitMissed }),
+    [file, emitProposed, emitDecided, emitAnswered, emitMissed],
+  );
   useEffect(() => file.onChange((c) => void (state.head = c.seq)), [file, state]);
 
   const commands = useStatewireCommands({
@@ -135,6 +165,14 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors bind code here.", { code: "forbidden" });
       return run(() => ({ code: file.store.setCode(id, code) }), this.caller);
     },
+    setGarden(id: string, garden: unknown) {
+      if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors keep the gardener's record here.", { code: "forbidden" });
+      return run(() => ({ garden: file.store.setGarden(id, garden) }), this.caller);
+    },
+    fileReview(review: Record<string, unknown>, by?: string) {
+      if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors file reviews here.", { code: "forbidden" });
+      return run(() => ({ review: file.reviews.file(review, byOf(by, "an agent"), "mcp") }), this.caller);
+    },
   });
 
   const id = { type: "integer", description: "The proposal's number." } as const;
@@ -142,7 +180,7 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
   const mcp = useMcpServer({
     name: "blueprints",
     instructions:
-      "Blueprints: the owner's philosophies (how they judge work) and the specs of their software (one Markdown text per system, written as how it is now). A spec keeps goals, shape and the decisions the owner cares about, in short plain sentences; details stay in the code. A spec is not a constraint. The only constraints are the records in a blueprint's constraints list (read_blueprint lists them): hard rules the owner made. Nothing else is one, not even his own words, and you never write one into a text. read_blueprint, then edit with the whole new text and a one-line reason (rewrite it in place: never append a log, and prefer cutting to adding). A spec's edit applies at once and the owner reads it as a diff. A philosophy's change waits for the owner as a proposal, and so do propose_constraint (when a constraint is missing, or one doesn't fit) and remove_blueprint. A comment from the owner sends a change back to you: read_proposal, then revise it or reply (or withdraw a proposal). None of these tools decides. wait_for_events waits for proposed and decided.",
+      "Blueprints: the owner's philosophies (how they judge work) and the specs of their software (one Markdown text per system, written as how it is now). A spec keeps goals, shape and the decisions the owner cares about, in short plain sentences; details stay in the code. A spec is not a constraint. The only constraints are the records in a blueprint's constraints list (read_blueprint lists them): hard rules the owner made. Nothing else is one, not even his own words, and you never write one into a text. read_blueprint, then edit with the whole new text and a one-line reason (rewrite it in place: never append a log, and prefer cutting to adding). A spec's edit applies at once and the owner reads it as a diff. A philosophy's change waits for the owner as a proposal, and so do propose_constraint (when a constraint is missing, or one doesn't fit) and remove_blueprint. A comment from the owner sends a change back to you: read_proposal, then revise it or reply (or withdraw a proposal). None of these tools decides. When you review a change (a pull request or commits) against a philosophy, file_review it: each hunch quotes the opening words of one of its lines (or is not in the philosophy), with a verdict. list_reviews and read_review read reviews, the owner's answers and misses, and trust per principle; only the owner answers, on the page. set_garden keeps the gardener's own record of its last look at a blueprint. wait_for_events waits for proposed, decided, answered and missed.",
     tools: {
       list_blueprints: tool({
         description: "Every blueprint (its id, title, kind, version, the code it describes, how many changes wait) and the changes still open.",
@@ -166,7 +204,7 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
             const text = file.store.versionText(name, v);
             if (text === undefined || v < 1) throw new Refusal(404, "no-version", `${name} has versions 1 to ${bp.version}.`);
             if (version === undefined && canWrite({ caller } as StatewireHost.Ctx)) file.store.read(name);
-            return { id: name, title: bp.title, kind: bp.kind, version: v, current: bp.version, text, ...(!bp.text && { removed: true }), constraints: file.store.constraints(name).map(({ id: n, text: rule }) => ({ id: n, text: rule })), code: bp.code, open, history: file.store.history(name) };
+            return { id: name, title: bp.title, kind: bp.kind, version: v, current: bp.version, text, ...(!bp.text && { removed: true }), constraints: file.store.constraints(name).map(({ id: n, text: rule }) => ({ id: n, text: rule })), code: bp.code, open, history: file.store.history(name), ...(bp.garden && { garden: bp.garden }) };
           }),
       }),
       list_proposals: tool({
@@ -259,8 +297,36 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
         annotations: { idempotentHint: true },
         execute: ({ id: name, code }, { caller }) => commands.as(caller).setCode(name, code),
       }),
+      set_garden: tool({
+        description: "The gardener's own record of its last look at a blueprint (what it read, when, at which commit), as an object it shapes itself; read_blueprint answers it. Replaces what was set. Never part of the text.",
+        parameters: { type: "object", properties: { id: { type: "string", description: "The blueprint's id (harvest)." }, garden: { type: "object" } }, required: ["id", "garden"] },
+        annotations: { idempotentHint: true },
+        execute: ({ id: name, garden }, { caller }) => commands.as(caller).setGarden(name, garden),
+      }),
+      list_reviews: tool({
+        description: "Hunch reviews, newest first (each without its hunches), and trust per principle over its last reviews: how often the owner agreed. blueprint: only those judged against that philosophy.",
+        parameters: { type: "object", properties: { blueprint: { type: "string", description: "A philosophy's id." } } },
+        annotations: { readOnlyHint: true },
+        execute: ({ blueprint }) => ({ reviews: file.reviews.list(blueprint), trust: file.reviews.trust(blueprint) }),
+      }),
+      read_review: tool({
+        description: "One review: its hunches, the owner's answers (agree or not, per hunch) and misses (hunches it didn't have), and the principles of its philosophy.",
+        parameters: { type: "object", properties: { id: { type: "integer", description: "The review's number." } }, required: ["id"] },
+        annotations: { readOnlyHint: true },
+        execute: ({ id: n }) =>
+          run(() => {
+            const review = file.review(n);
+            if (!review) throw new Refusal(404, "not-found", `No review ${n}.`);
+            return review;
+          }),
+      }),
+      file_review: tool({
+        description: "Files your review of one change against a philosophy: first write each hunch (a suspicion the philosophy raises about the change), then check it against the code for its verdict. Each hunch quotes the opening words of one line of the philosophy as it is now. The owner answers each hunch on the page. Answers the review.",
+        parameters: { type: "object", properties: { ...REVIEW_SCHEMA, by }, required: ["subject", "philosophy", "summary", "hunches"] },
+        execute: ({ by: who, ...review }, { caller }) => commands.as(caller).fileReview(review, who),
+      }),
     },
-    events: { proposed, decided },
+    events: { proposed, decided, answered, missed },
     eventStore: file.events.store,
   });
   return { state, commands, mcp };

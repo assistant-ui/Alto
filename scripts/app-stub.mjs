@@ -2,7 +2,9 @@
 // this process, so a change can be seen and screenshotted live with no appOS shell, cloud or real file.
 //
 //   - The page is served with the app's own Vite config. Its "@assistant-ui/appos" is scripts/app-stub-client.ts: the real
-//     client with the shell's side stood in for (appos.embed and appos.setSelection are kept on window.apposStub).
+//     client with the shell's side stood in for (appos.embed and appos.setSelection are kept on window.apposStub; the
+//     Files app's appos.files.* is a small index in memory, scripts/app-stub-files.ts). ?role=editor (or viewer) makes the
+//     page and its requests to the LiveWorker someone else's with that role.
 //   - The LiveWorker is the class the manifest's appos.actors names, from the app's backend, wrapped as the platform
 //     wraps it (workers/cloud/runtime.ts), over an in-memory SQLite as a Durable Object's storage (packages/host-kit/durable-sql.ts).
 //     "react" in its src/ is tap's react-shim, as in its build.
@@ -19,6 +21,9 @@
 //   - <url>/__appos/actor/kept/<path> reaches a second LiveWorker of the class, made when first asked for, with storage
 //     of its own (startStub's `kept()` answers it): another of the app's files, for a page that reads one (Draw).
 //   - Its schedules never come due, and signUrl() has no address to sign at.
+//   - appOS's connections are one stand-in for the page (appos.connections, appos.github: the client's appos:connections
+//     asks go to <url>/__appos/connections) and the LiveWorker (env.appos.connections, env.appos.github) alike:
+//     startStub's `platform.connections`, else none connected: an empty list, and GitHub or atproto "not-connected".
 //
 // An app with no LiveWorker in its manifest gets its page alone, on a local file (appos.liveFile() has no actor).
 //
@@ -35,14 +40,14 @@
 // GOOGLE_* for a fake Google, say. A check script can import startStub(app, { env }) instead, which
 // answers { url, close }, and `storage`, the LiveWorker's ctx.storage, for an app that has one (`kept()`: the second one's).
 // Its `platform` adds to or replaces what the stub's platform gives the LiveWorker: `connections(ticket, op, input)`, say,
-// for an env.appos.github that answers as the request's x-appos-ticket names its caller.
+// for a GitHub that answers as the request's x-appos-ticket names its caller (the page's come with none).
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseEnv } from "node:util";
 import { DatabaseSync } from "node:sqlite";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { createServer } from "vite";
+import { createServer, normalizePath } from "vite";
 import { backendReactShim } from "../apps/static-app.vite.ts";
 
 const repo = resolve(import.meta.dirname, "..");
@@ -181,25 +186,38 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
   const doors = {
     name: "app-stub-doors",
     configureServer(s) {
-      const serve = (webhook) => (req, res) =>
-        door(req, res, webhook).catch((e) => {
-          if (!res.headersSent) res.writeHead(500, { "content-type": "text/plain" });
-          res.end(String(e?.stack ?? e));
-        });
-      s.middlewares.use("/__appos/actor/stub", serve(false));
-      s.middlewares.use("/__appos/actor/kept", (req, res) =>
-        door(req, res, false, kept().worker).catch((e) => {
-          if (!res.headersSent) res.writeHead(500, { "content-type": "text/plain" });
-          res.end(String(e?.stack ?? e));
-        }),
-      );
-      s.middlewares.use("/__appos/h", serve(true));
-      s.middlewares.use("/dbcr", (req, res) =>
-        dbcr(req, res).catch((e) => {
-          if (!res.headersSent) res.writeHead(500, { "content-type": "text/plain" });
-          res.end(String(e?.stack ?? e));
-        }),
-      );
+      s.middlewares.use("/__appos/actor/stub", served((req, res) => door(req, res, false)));
+      s.middlewares.use("/__appos/actor/kept", served((req, res) => door(req, res, false, kept().worker)));
+      s.middlewares.use("/__appos/h", served((req, res) => door(req, res, true)));
+      s.middlewares.use("/dbcr", served(dbcr));
+    },
+  };
+
+  // appOS's connections, for the page (appos:connections, which the stub client sends to /__appos/connections) and the
+  // LiveWorker (env.appos.connections, env.appos.github) alike: startStub's platform.connections, else none connected.
+  let connections;
+  async function connectionsCall(req, res) {
+    if (req.method !== "POST") return sendJson(res, 405, { error: "method" });
+    const { op, input } = JSON.parse(Buffer.concat(await Array.fromAsync(req)).toString("utf8") || "{}");
+    sendJson(res, 200, await connections(req.headers["x-appos-ticket"] ?? null, op, input));
+  }
+  // @assistant-ui/appos's ask(), the one way a page asks appOS's shell, offers each ask to the stub client's stand-ins first
+  // (window.apposStub.ask): appOS's connections, whichever of the client's calls asks (appos.github.fetch, say).
+  // Vite's ids are forward-slashed on every OS.
+  const clientIndex = normalizePath(join(repo, "packages/appos/src/index.ts"));
+  const shellAsks = {
+    name: "app-stub-asks",
+    enforce: "pre",
+    transform(code, id) {
+      if (id.split("?")[0] !== clientIndex) return null;
+      const at = "\nfunction ask<T>(";
+      if (code.split(at).length !== 2) throw new Error(`app-stub: no one ask() in ${clientIndex} to stand in for.`);
+      return `${code.replace(at, "\nfunction shellAsk<T>(")}
+function ask<T>(type: string, data: Record<string, unknown> = {}, timeoutMs?: number, transfer?: Transferable[]): Promise<T> {
+  const stub = (globalThis as { apposStub?: { ask(type: string, data: Record<string, unknown>): Promise<T> | undefined } }).apposStub;
+  return stub?.ask(type, data) ?? shellAsk<T>(type, data, timeoutMs, transfer);
+}
+`;
     },
   };
 
@@ -212,6 +230,7 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
         res.writeHead(200, { "content-type": "application/json", "access-control-allow-origin": "*", "cache-control": "no-store" });
         res.end(JSON.stringify(manifest));
       });
+      s.middlewares.use("/__appos/connections", served(connectionsCall));
       s.middlewares.use("/__appos/shell", (req, res) => {
         const query = new URL(req.originalUrl ?? req.url, "http://stub").search;
         const by = { did: manifest.appos.did ?? "stub", name: manifest.short_name ?? manifest.name ?? app };
@@ -229,8 +248,16 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
     server: { strictPort: false },
     resolve: { alias: [{ find: /^@assistant-ui\/appos$/, replacement: join(repo, "scripts/app-stub-client.ts") }] },
     define: { __APPOS_STUB_ACTOR__: JSON.stringify(className !== undefined) },
-    plugins: [backendReactShim(), cloudflareWorkers, facetModules, shellDoor, ...(className ? [doors] : [])],
+    plugins: [backendReactShim(), cloudflareWorkers, facetModules, shellAsks, shellDoor, ...(className ? [doors] : [])],
   });
+  const { PROVIDER_REFUSALS, CUSTOM_REFUSALS } = await server.ssrLoadModule(join(repo, "workers/cloud/connections.ts"));
+  // With none given, as a host answers a person with nothing connected (workers/cloud/app-runner.ts): an empty list, and
+  // a fetch through GitHub or atproto "not-connected", through any other id "not-found".
+  const refused = (code, words = CUSTOM_REFUSALS) => ({ refused: code, message: words[code] });
+  connections =
+    more.connections ??
+    (async (_ticket, op, input) =>
+      op === "list" ? { list: [] } : op !== "fetch" ? refused("bad-request") : Object.hasOwn(PROVIDER_REFUSALS, input?.id) ? refused("not-connected", PROVIDER_REFUSALS[input.id]) : refused("not-found"));
   if (!className) {
     await server.listen();
     return { url: `http://127.0.0.1:${server.httpServer.address().port}`, close: () => server.close() };
@@ -272,6 +299,7 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
     blobDelete: asCloud((key) => blobs.delete(key)),
     blobList: async (options) => blobs.list(options ?? {}),
     ...more,
+    connections,
   };
   const attach = (w, name) => w.__apposAttach(platform, { app: manifest.appos.did, owner: OWNER, version: "0", instance: { className, name, owner: OWNER }, origins: [url] });
   attach(worker, "stub");
@@ -286,6 +314,13 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
   };
   return { url, storage, kept: () => kept().storage, close: () => server.close() };
 }
+
+/** A door's middleware: what it throws answers 500 with the stack. */
+const served = (f) => (req, res) =>
+  f(req, res).catch((e) => {
+    if (!res.headersSent) res.writeHead(500, { "content-type": "text/plain" });
+    res.end(String(e?.stack ?? e));
+  });
 
 /** The stand-in shell's page: the app's page at `src` framed, its embeds served by appOS's embeds.ts. */
 function stubShell(src, by, files) {

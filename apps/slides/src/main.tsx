@@ -455,6 +455,32 @@ function Deck({ worker }: { worker: LiveWorker }) {
       {yours !== undefined && <textarea readOnly aria-label="Your version" value={yours} className="h-48 resize-y rounded-md border bg-transparent px-2 py-1.5 font-mono text-meta leading-5" />}
     </div>
   );
+  // Agents' changes, still the newest: the deck from before them goes back as this page's write.
+  const beforeAgents = state.beforeAgents;
+  const byAgent = canEdit && beforeAgents?.over === state.rev && heardOf !== beforeAgents.over ? beforeAgents : undefined;
+  const restoreDeck = () =>
+    commands.beforeAgents().then(
+      (r) => {
+        if (r.rev !== byAgent?.rev) return;
+        // Typing not saved yet stays, over the restored deck.
+        const merged = mine.current === undefined ? undefined : rebase(base.current.text, mine.current, lf(r.text));
+        if (merged) moveCaret.current = merged.move;
+        edit(merged?.text ?? lf(r.text));
+        save();
+      },
+      (e: unknown) => setProblem(errorText(e)),
+    );
+  const agentNotice = byAgent && (
+    <div role="status" className="mx-gutter mt-3 flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2.5 text-meta">
+      <p className="flex-1">An agent changed the deck.</p>
+      <Button size="sm" variant="secondary" onClick={() => void restoreDeck()}>
+        Restore previous version
+      </Button>
+      <Button size="sm" variant="ghost" onClick={() => setHeardOf(byAgent.over)}>
+        Dismiss
+      </Button>
+    </div>
+  );
 
   if (presenting !== undefined && slides.length) {
     return (
@@ -507,6 +533,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
         <Offline connection={connection} unsaved={canEdit} className="px-gutter pt-2" />
         {problem && <p className="px-gutter pt-2 text-meta text-destructive">{problem}</p>}
         {notice}
+        {agentNotice}
         <main className="grid min-h-0 flex-1 grid-rows-[auto_1fr] gap-3 p-gutter md:grid-cols-2 md:grid-rows-1">
           <section aria-label={`Slide ${current + 1}`} className="md:order-2">
             <div className="overflow-hidden rounded-lg border">
@@ -537,7 +564,10 @@ function Deck({ worker }: { worker: LiveWorker }) {
   return (
     <div className="text-body">
       {header}
-      <div className="mx-auto max-w-6xl">{notice}</div>
+      <div className="mx-auto max-w-6xl">
+        {notice}
+        {agentNotice}
+      </div>
       <main className="mx-auto max-w-6xl px-gutter">
         <Offline connection={connection} unsaved={canEdit} className="pt-3" />
         {problem && <p className="pt-3 text-meta text-destructive">{problem}</p>}

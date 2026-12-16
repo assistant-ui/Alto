@@ -7,6 +7,8 @@
 //   for the role and no client can, naming the app that called. Served with the key of the provider the model names,
 //   or the first provider with a key.
 //   The page's calls (RPC, the owner's only): keys() (each provider's hint, never a key), setKey, removeKey, usage().
+//   Agents (MCP, the file's address + /mcp; manifest appos.mcp): usage {}, the owner's only, as the page's usage().
+//   Keys have no tool: they stay on the page's RPC, so no agent ever handles one.
 //
 // Keys live in this file's SQLite and leave it only as the apiKey of a model call; nothing returns or logs one.
 import { DurableObject } from "cloudflare:workers";
@@ -16,6 +18,9 @@ import { createOpenAI } from "@ai-sdk/openai";
 // The same option rules as appOS's own gateway (no imports there; it bundles as is).
 import { MAX_AI_REQUEST, sanitizeAiOptions, withRefusalFallback } from "../../../../workers/dashboard/src/lib/ai-call";
 import { callMeter } from "../../../../workers/dashboard/src/lib/ai-spend";
+import { StatewireReject } from "statewire/host";
+import { tool } from "statewire/mcp";
+import { mcpTools, rolesOf } from "../../../shared/mcp.ts";
 import { PROVIDERS, type Provider } from "./providers";
 
 /** The path the host sends the role's calls to (workers/dashboard/src/lib/roles.ts AI_GATEWAY_PATH). */
@@ -111,6 +116,32 @@ export class Gateway extends DurableObject {
       .exec(`SELECT day, app, calls, input, output FROM usage ORDER BY day DESC, calls DESC`)
       .toArray()
       .map((r) => ({ day: r.day as string, app: r.app as string, calls: r.calls as number, inputTokens: r.input as number, outputTokens: r.output as number }));
+  }
+
+  #mcp?: (request: Request) => Promise<Response>;
+
+  /** The file's MCP server (apps/shared/mcp.ts): the platform's /mcp, with who calls. */
+  onMcp(request: Request): Promise<Response> {
+    this.#mcp ??= mcpTools(
+      {
+        name: "aigateway",
+        instructions: "The person's AI gateway: their provider keys serve every app's AI calls. usage reads which apps called and the tokens they used, per day. Keys are managed only on the page.",
+        tools: {
+          usage: tool({
+            description: "The last 30 days' AI calls by app and UTC day, newest first: { day, app, calls, inputTokens, outputTokens }. app is the calling app's DID, or its URL. Owner only.",
+            parameters: { type: "object", properties: {} },
+            annotations: { readOnlyHint: true },
+            execute: (_, { caller }) => {
+              if (!rolesOf(caller).includes("owner")) throw new StatewireReject("Only this file's owner reads its usage.", { code: "forbidden" });
+              return { usage: this.usage() };
+            },
+          }),
+        },
+      },
+      this.env,
+      this.ctx.storage.sql,
+    );
+    return this.#mcp(request);
   }
 
   // --- The host's calls for the role

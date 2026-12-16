@@ -48,6 +48,19 @@ in 1 MB parts (`backend/sqlfs.ts`), written through isomorphic-git
   device login uses git at the file's CLI URL with its app token
   (`http.extraHeader`). The app's own calls (`/api/…`) are on the signed-in
   path only.
+- **Settings from a CLI or agent:** git can't set the name, the description
+  or the default branch, so a caller signed in by device login sends these
+  to the file's CLI URL (`<origin>/api/cloud/cli/app/<DID>/actor/<id>`) plus
+  the path, with its app token (`Authorization: Bearer <app token>`). Bodies
+  are JSON. Owners and editors write; a viewer's write gets 403 `forbidden`.
+  - `GET /api/refs`: `{ head, branches: { <branch>: <commit> }, name, description, role }`,
+    for anyone on the file.
+  - `POST /api/name` `{ name }`: the repository's name (whitespace collapsed,
+    up to 80 characters). Answers `{ name }`.
+  - `POST /api/description` `{ description }`: About's text (whitespace
+    collapsed, up to 350 characters; empty clears it). Answers `{ description }`.
+  - `POST /api/default` `{ branch }`: the default branch, the HEAD a clone
+    checks out. An existing branch only, else 400. Answers `{ ok: true }`.
 - **The app** reads and writes the server's repository (`src/server.ts`), laid
   out like a code host's repository pages. Code: the home page with the
   branch picker, the latest commit, each file and folder with the commit that

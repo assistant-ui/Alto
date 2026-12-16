@@ -24,8 +24,8 @@ export type BoardCommands = {
   draw(stroke: Stroke): void;
   /** A finished stroke. */
   commit(stroke: Stroke): void;
-  /** Removes the caller's last stroke. */
-  undo(): void;
+  /** Removes the caller's last stroke; answers its id, or null when they had none. */
+  undo(): { removed: string | null };
   /** The owner's only: strokes of the board kept for this file before it moved to a host (move.ts). */
   takeIn(strokes: Stroke[]): void;
   clear(): void;

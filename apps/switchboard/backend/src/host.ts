@@ -9,7 +9,8 @@
 //               agents get the tool now, `off` that the owner turned it off, and readOnly and destructive are what
 //               its server says of it (MCP's annotations), which nothing checks
 //   Commands  add { name, url, connection? }      owner: a new connection; with its appOS connection, its tools are
-//                                                 read at once, and without one it waits to be connected
+//                                                 read at once, and without one it waits to be connected (or, with
+//                                                 the name and URL of one, answers that one)
 //             change { slug, url?, connection? }  owner: a new URL (which clears the appOS connection unless a new one
 //                                                 comes) or a new appOS connection; answers `replaced`, the appOS
 //                                                 connection it no longer uses, for the page to remove in appOS
@@ -24,7 +25,11 @@
 //                                            that is on; owner and editors call them (through the file's appOS
 //                                            connections), viewers don't
 //             switchboard.connect { name, url }   owner: adds a connection that waits for the owner to connect it on
-//                                            the page (keys and sign-ins never go through agents)
+//                                            the page (keys and sign-ins never go through agents); the same name
+//                                            and URL again answers the one it made
+//             switchboard.connections        anyone: each connection's slug, name, host, status, error, limit and
+//                                            the tools turned off, as the page shows them to anyone but the owner
+//             switchboard.refresh { slug }   owner, editor: the page's refresh
 //             wait_for_events                statewire's: waits for `called`
 //   Events    called                         one call through the file, as the log has it without its detail
 //                                            (every member's agents hear it)
@@ -260,6 +265,9 @@ const SwitchboardHost = resource((file: SwitchboardFile) => {
       if (!url) throw new StatewireReject("The address is an https URL of an MCP server, such as https://mcp.example.com/mcp.", { code: "bad-url" });
       const id = idOf(input?.connection);
       const all = store.connections();
+      // A retry (an agent's, after a timeout) answers the connection it made. One with its own appOS connection is new.
+      const same = !id && all.find((c) => c.url === url && c.name === name);
+      if (same) return held(same.slug);
       if (all.length >= MAX_CONNECTIONS) throw new StatewireReject(`A Switchboard holds at most ${MAX_CONNECTIONS} connections.`, { code: "full" });
       const slug = slugFor(name, new Set([...all.map((c) => c.slug), RESERVED]));
       store.add({ slug, name, url, ...(id && { connection: id }) });
@@ -347,7 +355,7 @@ const SwitchboardHost = resource((file: SwitchboardFile) => {
   // request: rebuilt in place whenever the catalog changes, so a tools/list right after a command already has it.
   const [tools] = useState(() => ({}) as Record<string, StatewireMcp.McpTool>);
   rebuild = () => {
-    for (const name of Object.keys(tools)) if (name !== `${RESERVED}.connect`) delete tools[name];
+    for (const name of Object.keys(tools)) if (!name.startsWith(`${RESERVED}.`)) delete tools[name];
     const off = store.off();
     for (const c of store.connections()) {
       if (c.status !== "ok" || waiting(c)) continue;
@@ -379,13 +387,33 @@ const SwitchboardHost = resource((file: SwitchboardFile) => {
         return { ...added, next: "The file's owner connects it on Switchboard's page in appOS, where they sign in at the server or give its key. Keys and sign-ins never go through agents." };
       },
     });
+    // Why a tool is missing: not connected yet, failing, limited to read-only tools, or turned off by the owner. The
+    // shape anyone but the owner gets (no address, WITHOUT_ADDRESS), and off tools by name only: they stay out of the
+    // catalog, so agents never get a tool its owner turned off.
+    tools[`${RESERVED}.connections`] ??= tool({
+      description:
+        "This Switchboard's connections: each one's slug (its tools are <slug>.<tool>), name, host, status and error, limit (read-only: agents get only the tools its server marks read-only) and off (the tools its owner turned off).",
+      parameters: { type: "object", properties: {} },
+      annotations: { readOnlyHint: true },
+      execute: () => ({
+        connections: connectionsShown().map(({ slug, name, host, status, error, limit, tools: all }) => {
+          const off = all.filter((t) => t.off).map((t) => t.name);
+          return { slug, name, host, status, ...(error && { error }), ...(limit && { limit }), ...(off.length && { off }) };
+        }),
+      }),
+    });
+    tools[`${RESERVED}.refresh`] ??= tool({
+      description: "Reads a connection's tools again (owner and editors), such as once its owner connected it. Answers how many tools it has, or why none.",
+      parameters: { type: "object", properties: { slug: { type: "string", description: "The connection's slug, from switchboard.connections." } }, required: ["slug"] },
+      execute: ({ slug }: { slug: string }, { caller }) => commands.as(caller).refresh({ slug }),
+    });
   };
   if (Object.keys(tools).length === 0) rebuild();
 
   const mcp = useMcpServer({
     name: "switchboard",
     instructions:
-      "Switchboard: every tool of the connections in this file, named <connection>.<tool>. Each description starts with [<connection>] and speaks for that connection alone. wait_for_events waits for `called`, each call made through this file.",
+      "Switchboard: every tool of the connections in this file, named <connection>.<tool>. Each description starts with [<connection>] and speaks for that connection alone. A tool missing? switchboard.connections says which connections wait to be connected, failed, or have tools turned off; switchboard.refresh reads one's tools again. wait_for_events waits for `called`, each call made through this file.",
     tools,
     events: { called },
     eventStore: file.events.store,

@@ -1,12 +1,14 @@
-// Frame's Statewire host: one design, shared by everyone on the file, served by @assistant-ui/appos/statewire's statewireFile
-// (frameHost). The nodes live in the file's SQLite, a row each (Store); the state is what the page draws, read from
-// there when the host is built and kept in step by each command.
+// Frame's Statewire host: one design, shared by everyone on the file, for the page and its MCP server for agents, all
+// one instance, served by @assistant-ui/appos/statewire's statewireFile (frameHost). The nodes live in the file's SQLite, a row each
+// (Store); the state is what the page draws, read from there when the host is built and kept in step by each command.
 //
 //   State     { nodes: { [id]: SceneNode }, presence: { [user]: { cursor, selection, at } } }
 //   Commands  apply(ops)                    owner, editor: one batch of the model's ops, run as the page runs it
 //             presence({ cursor, selection, beat? })   anyone on the file: where they point and what they selected;
 //                                               answers who they are and whether they may change the design. A beat
 //                                               (nothing changed) only says they are still there
+//   Tools     read { from? }                anyone on the file: a page of nodes, by id
+//             apply { ops }                 owner, editor: the apply command, as the caller
 //
 // The document model is the page's own (apps/frame/src/model, imported as "frame/model"): apply() runs a batch through
 // the same transact() as the page's commit, so the group fits and auto layout it derives match what the sender drew,
@@ -16,6 +18,7 @@ import { resource } from "@assistant-ui/tap";
 import { canWrite, statewireFile, type Sql as FileSql } from "@assistant-ui/appos/statewire";
 import { apply, emptyDoc, parseNode, parseOps, transact, treeError, type Op, type SceneNode, type Vec } from "frame/model";
 import { StatewireReject, useStatewireCommands, useStatewireState } from "statewire/host";
+import { tool, useMcpServer } from "statewire/mcp";
 
 export type Presence = { cursor: Vec | null; selection: string[]; at: number };
 export type State = { nodes: Record<string, SceneNode>; presence: Record<string, Presence> };
@@ -35,6 +38,8 @@ export type Commands = {
  */
 const MAX_OPS = 2000;
 const MAX_NODES = 10_000;
+/** About the most bytes of nodes one read answers: a design holds up to MAX_NODES, each with any amount of text. */
+const PAGE_BYTES = 256 * 1024;
 /**
  * The most a file's nodes take, in characters of their JSON rows: the LiveWorker parses every row when it starts, and a
  * Durable Object has 128 MB. A design of MAX_NODES plain layers is about 4 MB.
@@ -169,11 +174,42 @@ const FrameHost = resource((nodes: Store) => {
       return { user, writer: canWrite(this) };
     },
   });
-  return { state, commands };
+
+  const mcp = useMcpServer({
+    name: "frame",
+    instructions: `A design on an infinite canvas: nodes (frame, rect, ellipse, line, path, text, group) in a tree by parentId, siblings ordered by index, a fractional-indexing key (a0, a1, ...; later draws on top). read gives the nodes by id, a page at a time; apply runs one batch of ops (create a whole node, set some props of one, delete one; delete a node's children in the same batch), checked whole: a batch that fails any check changes nothing. A new node's id is 16 characters of 0-9 and a-z. At most ${MAX_OPS} ops a batch and ${MAX_NODES} nodes a design.`,
+    tools: {
+      read: tool({
+        description: "The design's nodes by id, in id order: each one's type, parentId, index, name, x, y, width, height, rotation, opacity, visible, locked, and its type's own props (fills, strokes, cornerRadius, layout, points, text). A page holds about 256 KB; pass next as from for the rest.",
+        parameters: { type: "object", properties: { from: { type: "string" } } },
+        annotations: { readOnlyHint: true },
+        execute: ({ from }) => {
+          // By id, so a page's cursor still holds when nodes come and go between pages.
+          const all = nodes.all();
+          const page: Record<string, SceneNode> = {};
+          let bytes = 0;
+          for (const id of Object.keys(all).sort()) {
+            if (from !== undefined && id < from) continue;
+            bytes += JSON.stringify(all[id]).length;
+            if (Object.keys(page).length && bytes > PAGE_BYTES) return { nodes: page, next: id };
+            page[id] = all[id]!;
+          }
+          return { nodes: page };
+        },
+      }),
+      apply: tool({
+        description: 'Runs one batch of ops on the design: { type: "create", node }, { type: "set", id, props }, { type: "delete", id }. Answers how many nodes changed.',
+        parameters: { type: "object", properties: { ops: { type: "array", items: { type: "object" } } }, required: ["ops"] },
+        annotations: { destructiveHint: true },
+        execute: ({ ops }, { caller }) => commands.as(caller).apply(ops as Op[]),
+      }),
+    },
+  });
+  return { state, commands, mcp };
 });
 
 /**
- * The file's Statewire host as one fetch handler (@assistant-ui/appos/statewire's statewireFile): its state for the page at /sw.
- * Built once per LiveWorker, on its first request; `env` is the LiveWorker's.
+ * The file's Statewire host as one fetch handler (@assistant-ui/appos/statewire's statewireFile): its state for the page at /sw, and
+ * its MCP server for onMcp's request. Built once per LiveWorker, on its first request; `env` is the LiveWorker's.
  */
 export const frameHost = (nodes: Store, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => FrameHost(nodes), env, sql);
