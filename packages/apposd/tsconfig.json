@@ -15,5 +15,5 @@
     "skipLibCheck": true,
     "allowJs": false
   },
-  "include": ["src", "tests"]
+  "include": ["src"]
 }

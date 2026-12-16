@@ -31,9 +31,9 @@ Anything else is refused at `start`, before apposd serves.
 
 | Machine | Run so far |
 | --- | --- |
-| A Mac (Apple silicon) | macOS 26.2, Node 24 and 26 (nodejs.org's builds): every test. Pinboard's box tests also pass in CI under Homebrew's Node |
-| Linux on arm64: a VM, a cloud server, a machine at home | Ubuntu 24.04 in a VM: every test, from a fresh VM by the steps below |
-| Linux on x64 | Ubuntu 24.04: Pinboard's box tests in CI; apposd's tests in an emulated x64 VM, where two timing tests missed at emulation speed |
+| A Mac (Apple silicon) | macOS 26.2, Node 24 and 26 (nodejs.org's builds). Pinboard's box tests also pass in CI under Homebrew's Node |
+| Linux on arm64: a VM, a cloud server, a machine at home | Ubuntu 24.04 in a VM, set up from fresh by the steps below |
+| Linux on x64 | Ubuntu 24.04: Pinboard's box tests in CI; apposd in an emulated x64 VM, where two timing checks missed at emulation speed |
 | Other Linux distributions | Not tried. They need bubblewrap, and a kernel that lets it make user namespaces |
 | A container (Docker, an unprivileged LXC) | Not tried. bubblewrap needs user namespaces, which Docker's default profile refuses; `start` then stops and says why. Run apposd on the VM itself |
 | Windows | Only inside a Linux VM (WSL 2 is one), which hasn't been tried |
@@ -301,23 +301,11 @@ Known limits:
   using cloud apps and apposd's apps side by side in development may sign one of them out.
 - An app token already handed out keeps working until it expires (10 minutes) after its device is signed out.
 
-## Tests
+## Checking it
+
+appOS commits no tests (AGENTS.md), so check a change to apposd locally. These two are in the repo:
 
 ```sh
-pnpm -C packages/apposd test        # builds the host kit, then node --test: every test file, against real boxes
-pnpm -C packages/apposd typecheck
-```
-
-They run the same on a Mac and on Linux. The tests drive apposd with appOS's own shell client, from the kit. They use
-real signed bundles of the Markdown and Draw apps, and a probe app that tries to get out of its box.
-`tests/real-apps.test.ts` and the network tests need the internet: they run appOS's production Markdown and Draw
-builds, checked against their real DID documents.
-
-`scripts/shell-check.mjs` runs the whole path through appOS's real shell in headless Chrome: add apposd as an
-account, install Markdown from its production build, make a file here, type into it, reload, and read it back. It
-runs where Chrome is (your laptop), with this checkout's Playwright, against apposd wherever it is (`HOST`). By default
-it needs apposd on `localhost:8788`, plus `pnpm dev` and `pnpm sandbox` running in this checkout:
-
-```sh
-node packages/apposd/scripts/shell-check.mjs
+pnpm -C packages/apposd typecheck                  # builds the host kit, then type-checks apposd against it
+node packages/apposd/scripts/vendor.mjs --check    # the Pinboard tarball against vendor.json
 ```
