@@ -4,8 +4,9 @@
 import { AssistantRuntimeProvider, MessagePrimitive, ThreadPrimitive, useExternalStoreRuntime, type ThreadMessageLike, type ToolCallMessagePartProps } from "@assistant-ui/react";
 import { MarkdownTextPrimitive, type SyntaxHighlighterProps } from "@assistant-ui/react-markdown";
 import { cn } from "appos-ui";
+import { Image, Link } from "appos-ui/markdown";
 import { Bot, ChevronRight, CircleCheck, CircleX, LoaderCircle } from "lucide-react";
-import { useMemo, useState, type ComponentProps } from "react";
+import { useMemo, useState } from "react";
 import remarkGfm from "remark-gfm";
 import { Command, Pre, local, toolIcon, useHighlighted } from "./code";
 import type { Entry, Run } from "../backend/src/store";
@@ -83,7 +84,6 @@ export function Output({ log, status }: { log: Entry[]; status: Run["status"] })
 
 // --- The parts.
 
-const Link = ({ node: _, ...props }: ComponentProps<"a"> & { node?: unknown }) => <a {...props} target="_blank" rel="noreferrer" />;
 
 /** A fenced code block in color, when appos-ui/highlight knows its language. */
 function Code({ components: { Pre, Code }, language, code }: SyntaxHighlighterProps) {
@@ -91,8 +91,8 @@ function Code({ components: { Pre, Code }, language, code }: SyntaxHighlighterPr
   return <Pre>{html === undefined ? <Code>{code}</Code> : <Code dangerouslySetInnerHTML={{ __html: html }} />}</Pre>;
 }
 
-/** What the agent said, as Markdown in appos-ui's document look (.prose). Raw HTML in it shows as text. */
-const Markdown = () => <MarkdownTextPrimitive className="prose" smooth={false} remarkPlugins={[remarkGfm]} components={{ a: Link, SyntaxHighlighter: Code }} />;
+/** What the agent said, as Markdown in appos-ui's document look (.prose). Raw HTML in it shows as text, remote images as links. */
+const Markdown = () => <MarkdownTextPrimitive className="prose" smooth={false} remarkPlugins={[remarkGfm]} components={{ a: Link, img: Image, SyntaxHighlighter: Code }} />;
 
 /** A note of the runner's in the middle of the output. */
 const Note = ({ data }: { data: unknown }) => <p className="text-meta whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{String(data)}</p>;

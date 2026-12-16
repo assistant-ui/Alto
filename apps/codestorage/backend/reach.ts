@@ -26,6 +26,7 @@
 // length is walked in parts.
 import { OID, type Repo } from "../src/git";
 import { ifThere } from "./fetch";
+import { NoTurn } from "./gate";
 import { bytesOf, hexOf, READ_BUDGET, ReadTooMuch, type PackObjects } from "./objects";
 import type { Sql, SqlFs } from "./sqlfs";
 
@@ -75,6 +76,9 @@ export const targetOf = (bytes: Uint8Array) => {
   const id = ascii.decode(bytes.subarray(7, 47));
   return bytes[0] === 0x6f /* object */ && OID.test(id) ? id : undefined;
 };
+
+/** A turn at the gate for heavy work. */
+type Turn = <T>(fn: () => Promise<T>) => Promise<T>;
 
 /** A commit's row: how many hold it, and whether its parents are counted. */
 interface Row {
@@ -244,19 +248,47 @@ export class Reach {
    * index), else from the set; one behind the refs is brought up to date first, in `turn` (a turn at the gate).
    * StillWalking if the work hasn't reached the answer within the request's budget.
    */
-  async reached(repo: Repo<SqlFs>, commit: string, turn: <T>(fn: () => Promise<T>) => Promise<T>): Promise<boolean> {
+  async reached(repo: Repo<SqlFs>, commit: string, turn: Turn): Promise<boolean> {
     if ((await repo.typeOf(commit)) !== "commit") return false;
     const known = await this.known(repo, commit);
     if (known !== undefined) return known;
     return turn(async () => {
-      try {
-        await this.update(repo);
-      } catch (e) {
-        if (!(e instanceof ReadTooMuch)) throw e;
-      }
+      await this.#updateSome(repo);
       const after = await this.known(repo, commit);
       if (after === undefined) throw new StillWalking();
       return after;
     });
+  }
+
+  /**
+   * Whether deleting `ref` may take out commits no other ref reaches (git branch -d's "not fully merged"): no other
+   * ref is at its commit, and no commit the set holds is its child. The set is made whole first, in `turn`; one that
+   * isn't by then (no turn, or the walk outlasts the request) answers yes, so a delete is never held up by the walk
+   * and never let through unasked while unsure.
+   */
+  async mayLose(repo: Repo<SqlFs>, ref: string, turn: Turn): Promise<boolean> {
+    const refs = await repo.refs();
+    const tip = refs.find(([, r]) => r === ref)?.[0];
+    if (!tip || refs.some(([oid, r]) => oid === tip && r !== ref)) return false;
+    const tips = await this.#tips(repo);
+    const whole = () => this.#kept()?.join() === tips.join() && !this.#any("refs = 0") && !this.#any("walked = 0");
+    if (!whole()) {
+      const done = await turn(() => this.#updateSome(repo)).catch((e: unknown) => {
+        if (e instanceof NoTurn) return false;
+        throw e;
+      });
+      if (!done) return true;
+    }
+    return this.#row(tip)?.refs === 1;
+  }
+
+  /** update(), as far as the request's budget goes: a read past it stops the work as running out of budget does. */
+  async #updateSome(repo: Repo<SqlFs>): Promise<boolean> {
+    try {
+      return await this.update(repo);
+    } catch (e) {
+      if (!(e instanceof ReadTooMuch)) throw e;
+      return false;
+    }
   }
 }

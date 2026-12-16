@@ -7,6 +7,7 @@ export * from "./classes";
 export * from "./clipboard";
 export * from "./cn";
 export * from "./command-line";
+export * from "./confirm";
 export * from "./dialog";
 export * from "./dropdown-menu";
 export * from "./hover-preview";

@@ -74,6 +74,11 @@ import pkg from "./package.json" with { type: "json" };
 
 /** How long a run may take before its container is stopped. */
 const TIMEOUT_MS = 45 * 60_000;
+/**
+ * The longest line of the agent's output a run may write: readline holds a line until its newline, so a run that
+ * writes past V8's string cap without one would crash the runner. Past this, the run is stopped.
+ */
+const LINE_MAX = 10 * 1024 * 1024;
 /** How much of a tool's result the output keeps: enough to see what happened, not every file it read. */
 const RESULT_MAX = 2_000;
 /** How often the output goes to the file while the agent (or Craft Anything) runs. */
@@ -99,7 +104,7 @@ export const RUNS = join(HOME, "runs");
 const SECRETS = join(HOME, "secrets");
 /** A run's folder on this machine, its container's name, and (Antigravity's) its sign-in's folder: each names this runner's pid, so a later runner can tell what a stopped one left (sweep). */
 export const runDir = (run: Pick<Run, "id">) => join(RUNS, `run-${run.id}-${process.pid}`);
-/** The runs going on in this runner, by folder: how to stop each, saying why (watchDisk). */
+/** The runs going on in this runner, by folder: how to stop each, saying why (watchDisk, or cancel through the file). */
 export const live = new Map<string, (why: string) => void>();
 /**
  * The free space a runner keeps where its runs' folders are (BAKEOFF_MIN_FREE_MB, 2,048 unless set, and a twentieth of
@@ -229,7 +234,9 @@ export type Sent = Omit<Entry, "at">;
  */
 async function sendLog(file: Pick<Bakeoff, "call">, id: number, entries: Sent[], ticket: string, model?: string): Promise<{ refused: number; why?: string }> {
   try {
-    await file.call("log", { id, entries, ...(model && { model }), ticket });
+    const { stop } = await file.call<{ stop?: true }>("log", { id, entries, ...(model && { model }), ticket });
+    // Someone on the file stopped the run (cancel).
+    if (stop) live.get(runDir({ id }))?.("Stopped.");
     return { refused: 0 };
   } catch (error) {
     if (!(error instanceof Refused)) throw error;
@@ -834,12 +841,26 @@ export async function runOne(file: Bakeoff, run: Run, token: string): Promise<vo
     );
     let stderr = "";
     let failed: string | undefined;
-    live.set(dir, (why) => {
-      failed = why;
+    /** Why the runner stopped the run (cancel, the disk, the clock): it wins over what the killed agent said last. */
+    let stopped: string | undefined;
+    const stop = (why: string) => {
+      stopped = why;
       spawn("docker", ["kill", name], { stdio: "ignore" });
-    });
+    };
+    live.set(dir, stop);
     agent.stderr.on("data", (chunk: Buffer) => void (stderr = stderrTail(redact, stderr, chunk.toString())));
     const lines = createInterface({ input: agent.stdout });
+    let unbroken = 0;
+    agent.stdout.on("data", (chunk: Buffer) => {
+      if (unbroken > LINE_MAX) return;
+      const newline = chunk.lastIndexOf(10);
+      unbroken = newline < 0 ? unbroken + chunk.length : chunk.length - newline - 1;
+      if (unbroken <= LINE_MAX) return;
+      // readline lets go of the line; the rest still drains (resume), unread, until the container is gone.
+      lines.close();
+      agent.stdout.resume();
+      stop(`Stopped: the agent wrote a line of output past ${LINE_MAX / 1024 / 1024} MB.`);
+    });
     lines.on("line", (line) => {
       const parsed = parse(line);
       for (const e of parsed.entries) {
@@ -849,10 +870,7 @@ export async function runOne(file: Bakeoff, run: Run, token: string): Promise<vo
       if (parsed.model) saidModel(parsed.model);
       if (parsed.failed) failed = parsed.failed;
     });
-    const timer = setTimeout(() => {
-      failed = `Stopped after ${TIMEOUT_MS / 60_000} minutes.`;
-      spawn("docker", ["kill", name], { stdio: "ignore" });
-    }, TIMEOUT_MS);
+    const timer = setTimeout(() => stop(`Stopped after ${TIMEOUT_MS / 60_000} minutes.`), TIMEOUT_MS);
     const ticker = setInterval(() => void flush(), FLUSH_MS);
     const snapper = setInterval(snapshot, SNAPSHOT_MS);
     const code = await new Promise<number>((resolve) => agent.on("close", (c) => resolve(c ?? 1)));
@@ -861,6 +879,7 @@ export async function runOne(file: Bakeoff, run: Run, token: string): Promise<vo
     clearInterval(snapper);
     ended = true;
     await snapping;
+    failed = stopped ?? failed;
     if (code !== 0) {
       failed ??= `The agent exited with ${code}.`;
       for (const line of stderr.trim().split("\n").filter(Boolean).slice(-20)) pending.push({ kind: "note", text: line });

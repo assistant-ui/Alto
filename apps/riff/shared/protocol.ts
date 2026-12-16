@@ -126,6 +126,9 @@ export type AgentRun = {
   errorCode?: string;
   /** How many tries this updater run stands for, when more than one: a failing streak is kept as one run, its latest try. */
   tries?: number;
+  /** On the latest reorganize pass only, when it alone changed the map: the map before it and as it left it, for Undo. */
+  before?: string;
+  after?: string;
 };
 
 /** Everything a recording holds; Recording keeps it in this origin's IndexedDB. */

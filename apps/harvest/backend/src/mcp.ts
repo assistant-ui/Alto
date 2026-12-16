@@ -43,7 +43,7 @@ import { useEffect } from "react";
 import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "@assistant-ui/appos/statewire";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
-import { IN_PROGRESS_MS, MAX_BYTES, PREVIEW_CHARS, SEVERITIES, SOURCES, STATES, isKey, isSource, originOf, parseFacts, parseMark, type Facts, type From, type Items, type Mark, type Source } from "./items";
+import { IN_PROGRESS_MS, MAX_BYTES, MAX_TEXT_BYTES, PREVIEW_CHARS, SEVERITIES, SOURCES, STATES, isKey, isSource, originOf, parseFacts, parseMark, type Facts, type From, type Items, type Mark, type Source } from "./items";
 
 /** The file as the MCP server reads and writes it. Harvest (index.ts) gives it. */
 export interface HarvestFile {
@@ -149,6 +149,7 @@ const HarvestHost = resource((file: HarvestFile) => {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors post here.", { code: "forbidden" });
       if (typeof text !== "string" || !text.trim()) throw new StatewireReject("Send some text.", { code: "empty" });
       if (new TextEncoder().encode(text).byteLength > MAX_BYTES) throw new StatewireReject("An item is at most 1 MB.", { code: "too-big" });
+      if (file.items.full()) throw new StatewireReject(`This Harvest is full: it keeps up to ${MAX_TEXT_BYTES / MAX_BYTES} MB of items.`, { code: "full" });
       // SQLite's text ends at a NUL, so an item would read back cut there: refused whole instead.
       if (text.includes("\0")) throw new StatewireReject("An item is text: it has a NUL character (a -z log?), which Harvest can't keep. Send it with newlines instead.", { code: "nul" });
       const key = typeof card === "string" ? card.trim() : card;

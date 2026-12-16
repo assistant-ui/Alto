@@ -18,7 +18,7 @@
 // file, counts) fill in as they come.
 import "./buffer";
 import "./styles.css";
-import { appos, type AppFile, type LiveWorker } from "@assistant-ui/appos";
+import { appos, CloudError, type AppFile, type LiveWorker } from "@assistant-ui/appos";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -31,6 +31,8 @@ import {
   copyText,
   Button,
   cn,
+  ConfirmButton,
+  confirm,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -66,8 +68,10 @@ import {
   History,
   KeyRound,
   Laptop,
+  LoaderCircle,
   Pencil,
   Plus,
+  RotateCcw,
   Terminal,
   Trash2,
   Upload,
@@ -168,11 +172,13 @@ let draftTimer: ReturnType<typeof setTimeout> | undefined;
 let page: { place: string; node: ReactNode } = { place: "", node: null };
 let bar: { n: number; items: { path: string; status: Status }[] } | undefined;
 let started = false;
+/** Why the repository didn't open: shown with Try again in place of the page. */
+let openFailed: string | undefined;
 /** An upload waits on this question: it would replace files with changes not committed yet. */
 let asking: { paths: string[]; answer: (a: Answer) => void } | undefined;
 type Answer = "replace" | "both" | "cancel";
 
-const snapshot = () => ({ status, naming, view, page, bar, started, asking, name: meta?.name ?? "", branches: branchNames.length, moved: !!meta?.movedTo });
+const snapshot = () => ({ status, naming, view, page, bar, started, openFailed, asking, name: meta?.name ?? "", branches: branchNames.length, moved: !!meta?.movedTo });
 let shown = snapshot();
 const redraws = new Set<() => void>();
 function redraw() {
@@ -186,7 +192,8 @@ function say(text: string, ms = 2400) {
   clearTimeout(statusTimer);
   if (ms) statusTimer = setTimeout(() => ((status = ""), redraw()), ms);
 }
-const fail = (e: unknown) => say(e instanceof Error ? e.message : String(e), 6000);
+/** An error stays until the next note: the server's words say what to do, and take more than a glance. */
+const fail = (e: unknown) => say(e instanceof Error ? e.message : String(e), 0);
 
 // --- The committed tree, by folder, for the head being shown
 
@@ -392,6 +399,7 @@ async function commit(typed?: { name: HTMLInputElement; email: HTMLInputElement 
     return say("Write a commit message.");
   }
   committing = true;
+  say(`Committing ${plural(changes.size, "change")}…`, 0);
   try {
     const oid = await repo.commit({ branch, message, author, changes });
     writeAuthor(author);
@@ -407,6 +415,7 @@ async function commit(typed?: { name: HTMLInputElement; email: HTMLInputElement 
     fail(e);
   } finally {
     committing = false;
+    redraw();
   }
 }
 
@@ -539,6 +548,7 @@ const imports = {
   async bundle() {
     const [file] = await pick({ accept: ".bundle,.git" });
     if (!file) return;
+    say(`Importing ${file.name}…`, 0);
     try {
       await repo.importBundle(new Uint8Array(await file.arrayBuffer()));
       branch = await repo.defaultBranch();
@@ -1844,21 +1854,6 @@ async function historyView(): Promise<ReactNode> {
 
 // --- Branches
 
-/** A button that asks once more before it runs. */
-function ConfirmButton({ label, ask, run }: { label: string; ask: string; run: () => Promise<void> }) {
-  const [armed, setArmed] = useState(false);
-  useEffect(() => {
-    if (!armed) return;
-    const t = setTimeout(() => setArmed(false), 3000);
-    return () => clearTimeout(t);
-  }, [armed]);
-  return (
-    <Button variant="ghost" size="sm" className="text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => (armed ? void run().catch(fail) : setArmed(true))}>
-      {armed ? ask : label}
-    </Button>
-  );
-}
-
 async function branchesView(): Promise<ReactNode> {
   const def = await repo.defaultBranch();
   const names = await repo.branches();
@@ -1912,18 +1907,28 @@ async function branchesView(): Promise<ReactNode> {
               Make default
             </Button>
             <ConfirmButton
-              label="Delete"
               ask="Delete?"
-              run={async () => {
-                await repo.deleteBranch(b);
-                if (branch === b) {
-                  setBranch(def);
-                  moveTo(await repo.head(def));
-                }
-                say(`Deleted ${b}.`);
-                await render();
-              }}
-            />
+              onConfirm={() =>
+                void (async () => {
+                  try {
+                    await repo.deleteBranch(b);
+                  } catch (e) {
+                    // As git branch -d: commits no other branch or tag has would go with it, and nothing brings them back.
+                    if (!(e instanceof CloudError && e.code === "unmerged")) throw e;
+                    if (!(await confirm({ title: `Delete ${b}?`, text: "Some of its commits may be on no other branch or tag. Those can't be brought back.", action: "Delete" }))) return;
+                    await server!.deleteBranch(b, true);
+                  }
+                  if (branch === b) {
+                    setBranch(def);
+                    moveTo(await repo.head(def));
+                  }
+                  say(`Deleted ${b}.`);
+                  await render();
+                })().catch(fail)
+              }
+            >
+              Delete
+            </ConfirmButton>
           </span>
         )}
       </li>
@@ -2232,10 +2237,18 @@ function CommitBar({ items }: { items: { path: string; status: Status }[] }) {
             </span>
           )}
           <span className="flex gap-2 max-sm:w-full">
-            <Button variant="outline" size="lg" title="Drop every change" className="max-sm:flex-1" onClick={discard}>
+            <Button
+              variant="outline"
+              size="lg"
+              title="Drop every change"
+              className="max-sm:flex-1"
+              onClick={() =>
+                void confirm({ title: `Discard ${plural(changes.size, "change")}?`, text: "Your changes and commit message are dropped. This can't be undone.", action: "Discard" }).then((yes) => yes && discard())
+              }
+            >
               Discard
             </Button>
-            <Button size="lg" className="max-sm:flex-1" onClick={run}>{`Commit to ${branch}`}</Button>
+            <Button size="lg" className="max-sm:flex-1" disabled={committing} onClick={run}>{`Commit to ${branch}`}</Button>
           </span>
         </div>
       </div>
@@ -2248,6 +2261,8 @@ function CommitBar({ items }: { items: { path: string; status: Status }[] }) {
 let renderSeq = 0;
 /** Makes the page for where it is, then shows it, unless a newer render started meanwhile. */
 async function render() {
+  // Until it opens, there's no page to make: a Code tab clicked meanwhile would offer to start a repository with history.
+  if (!started) return;
   const mine = ++renderSeq;
   if (meta.movedTo) {
     bar = undefined;
@@ -2376,6 +2391,10 @@ async function cloneView(): Promise<ReactNode> {
       </section>
     );
   const [refs, tokens] = await Promise.all([server.refs(), server.tokens().catch(() => [] as GitToken[]), readOpenWeb()]);
+  // The owner also sees everyone else's tokens, by name, to revoke a person's all at once.
+  const isOwner = refs.role === "owner";
+  const [people, profiles] = await Promise.all([isOwner ? server.peoplesTokens().catch(() => []) : [], isOwner && worker ? worker.profiles().catch(() => []) : []]);
+  const nameOf = (user: string) => profiles.find((p) => p.id === user)?.name ?? user;
   const url = cloneUrl();
   return (
     <section aria-label="Clone" className={NARROW}>
@@ -2463,19 +2482,48 @@ async function cloneView(): Promise<ReactNode> {
                 <span className={META}>{`Made ${ago(t.created)} · ${t.used ? `used ${ago(t.used)}` : "not used yet"}`}</span>
               </span>
               <ConfirmButton
-                label="Revoke"
                 ask="Revoke?"
-                run={async () => {
-                  await server!.revokeToken(t.id);
-                  if (freshToken) freshToken = undefined;
-                  await render();
-                }}
-              />
+                onConfirm={() =>
+                  void (async () => {
+                    await server!.revokeToken(t.id);
+                    if (freshToken) freshToken = undefined;
+                    await render();
+                  })().catch(fail)
+                }
+              >
+                Revoke
+              </ConfirmButton>
             </li>
           ))}
         </ul>
       ) : (
         <p className={NOTE}>No tokens yet.</p>
+      )}
+      {people.length > 0 && (
+        <>
+          <h3 className="mt-2 text-title">Other people's tokens</h3>
+          <ul aria-label="Other people's tokens" className={cn(BOX, LIST)}>
+            {people.map((p) => (
+              <li key={p.user} className={ITEM}>
+                <span className="grid min-w-0 flex-1 gap-1">
+                  <span className="font-medium break-all">{nameOf(p.user)}</span>
+                  <span className={META}>{`${p.tokens} ${p.tokens === 1 ? "token" : "tokens"} · ${p.used ? `used ${ago(p.used)}` : "not used yet"}`}</span>
+                </span>
+                <ConfirmButton
+                  ask="Revoke all?"
+                  onConfirm={() =>
+                    void (async () => {
+                      await server!.revokeTokensOf(p.user);
+                      await render();
+                    })().catch(fail)
+                  }
+                >
+                  Revoke all
+                </ConfirmButton>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </section>
   );
@@ -2535,7 +2583,7 @@ function Header({ v }: { v: typeof shown }) {
             {server ? "On the server" : "On this device"}
           </span>
         )}
-        <span role="status" aria-live="polite" className="ml-auto min-w-0 truncate text-meta text-muted-foreground max-sm:basis-full">
+        <span role="status" aria-live="polite" className="ml-auto min-w-0 text-meta break-words text-muted-foreground max-sm:basis-full">
           {v.status}
         </span>
       </div>
@@ -2616,9 +2664,13 @@ function CodeStorage() {
       {v.started && local && !v.moved && <Notice />}
       <main ref={(e) => void (scroller = e)} className="min-h-0 flex-1 overflow-y-auto">
         {/* Each place is a page of its own: nothing typed on one stays on the next. */}
-        <div key={v.page.place} className="contents">
-          {v.page.node}
-        </div>
+        {v.page.node ? (
+          <div key={v.page.place} className="contents">
+            {v.page.node}
+          </div>
+        ) : (
+          <Opening failed={v.openFailed} />
+        )}
       </main>
       {v.bar && <CommitBar key={v.bar.n} items={v.bar.items} />}
       {v.asking && <UploadAsk paths={v.asking.paths} answer={v.asking.answer} />}
@@ -2627,6 +2679,37 @@ function CodeStorage() {
 }
 
 // --- Start
+
+/** Before the first page: a line while the repository opens, or why it didn't and Try again. */
+function Opening({ failed }: { failed?: string }) {
+  if (failed === undefined) {
+    return (
+      <p className="flex items-center justify-center gap-2 py-10 text-muted-foreground">
+        <LoaderCircle aria-hidden className="size-4 animate-spin" />
+        Opening the repository…
+      </p>
+    );
+  }
+  return (
+    <div role="alert" className="flex flex-col items-center gap-2 px-gutter py-10 text-center">
+      <p>The repository didn't open.</p>
+      <p className={cn(NOTE, "break-words")}>{failed}</p>
+      <Button className="mt-1" variant="outline" size="sm" onClick={openRepository}>
+        <RotateCcw />
+        Try again
+      </Button>
+    </div>
+  );
+}
+
+function openRepository() {
+  openFailed = undefined;
+  redraw();
+  start().catch((e: unknown) => {
+    openFailed = e instanceof Error ? e.message : String(e);
+    redraw();
+  });
+}
 
 appos.onLiveFileRemoved(async (ids) => {
   for (const gone of ids) await deleteRepo(gone).catch(() => {});
@@ -2731,4 +2814,4 @@ async function start() {
 }
 
 createRoot(document.getElementById("root")!).render(<CodeStorage />);
-void start().catch(fail);
+openRepository();

@@ -243,7 +243,7 @@ function Events({ worker }: { worker: LiveWorker }) {
 
 const WORDS: GoogleWords = { app: "Calendar", service: "Google Calendar", api: "Google Calendar API", scope: "calendar.readonly", yours: "your calendar" };
 
-function Accounts({ worker, google, onChange, onDone }: { worker: LiveWorker; google: Status; onChange: () => void; onDone?: () => void }) {
+function Accounts({ worker, google, problem, onChange, onDone }: { worker: LiveWorker; google: Status; problem?: string; onChange: () => void; onDone?: () => void }) {
   return (
     <div className="text-body">
       <header className="flex h-bar items-center border-b bg-background px-gutter">
@@ -256,7 +256,7 @@ function Accounts({ worker, google, onChange, onDone }: { worker: LiveWorker; go
       </header>
       <main className="mx-auto max-w-2xl px-gutter py-4">
         <p>Calendar shows your Google Calendar's events, read-only. It never makes, changes or answers an event.</p>
-        <GoogleSetup worker={worker} client={googleCalendar} {...(google.account && { account: google.account })} words={WORDS} onChange={onChange} />
+        <GoogleSetup worker={worker} client={googleCalendar} {...(google.account && { account: google.account })} {...(problem && { problem })} words={WORDS} onChange={onChange} />
       </main>
     </div>
   );
@@ -279,8 +279,12 @@ function App({ worker }: { worker: LiveWorker }) {
   }, [worker]);
   useEffect(() => refresh(), [refresh]);
 
-  if (!google) return problem ? <Message text={problem.text} action={{ label: problem.signIn ? "Sign in" : "Try again", run: refresh }} /> : <Message text="Opening…" />;
-  if (!google.account || settings) return <Accounts worker={worker} google={google} onChange={refresh} {...(google.account && { onDone: () => setSettings(false) })} />;
+  if (!google && !problem) return <Message text="Opening…" />;
+  // The host wants its sign-in first: nothing on the page works until then.
+  if (!google && problem?.signIn) return <Message text={problem.text} action={{ label: "Sign in", run: refresh }} />;
+  // A status Google refused (or a refresh failed) still offers Disconnect, Use another and Try again.
+  if (!google?.account || settings)
+    return <Accounts worker={worker} google={google ?? {}} {...(problem && { problem: problem.text })} onChange={refresh} {...(google?.account && { onDone: () => setSettings(false) })} />;
   return (
     <div className="text-body">
       <header className="sticky top-0 z-10 flex h-bar items-center border-b bg-background px-gutter">

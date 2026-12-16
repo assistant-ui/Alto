@@ -4,6 +4,7 @@
 // through editor.receive. Where this person points and what they selected go out as `presence`.
 import type { LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "@assistant-ui/appos/statewire";
+import { Offline, Waiting } from "appos-ui/live";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useStatewire } from "statewire";
 import type { Commands, Presence, State } from "../backend/src/host";
@@ -68,19 +69,35 @@ function PresenceLayer({ worker, onCursor }: { worker: LiveWorker; onCursor: (cu
   return <Peers peers={shown} names={names} onCursor={onCursor} />;
 }
 
-/** The editor's notice over the top of the canvas: a viewer's standing line, or why a change wasn't kept. */
+type Connection = ReturnType<typeof useStatewire<State | undefined, Commands>>["connection"];
+
+/** The file's connection, read by the notice only, like PresenceContext. */
+const ConnectionContext = createContext<Connection | undefined>(undefined);
+
+const pill = "flex items-center gap-2 rounded-md border border-line bg-panel px-3 py-1.5 text-[12px] shadow-sm";
+
+/**
+ * The notices over the top of the canvas: the connection while it is down (a writer's changes then wait in this tab),
+ * and the editor's: a viewer's standing line, or why a change wasn't kept.
+ */
 function Notice() {
   const editor = useEditor();
+  const connection = useContext(ConnectionContext);
   const notice = useEditorState((s) => s.notice);
   const readOnly = useEditorState((s) => s.readOnly);
-  if (!notice) return null;
+  if (!notice && !connection?.degraded) return null;
   return (
-    <div role="status" data-canvas-ignore className="absolute left-1/2 top-3 flex max-w-[90%] -translate-x-1/2 items-center gap-2 rounded-md border border-line bg-panel px-3 py-1.5 text-[12px] shadow-sm">
-      <span>{notice}</span>
-      {!readOnly && (
-        <button type="button" onClick={() => editor.set({ notice: null })} className="text-dim hover:text-fg" aria-label="Dismiss">
-          ×
-        </button>
+    <div data-canvas-ignore className="absolute left-1/2 top-3 flex max-w-[90%] -translate-x-1/2 flex-col items-center gap-1.5">
+      {connection && <Offline connection={connection} unsaved={!readOnly} className={pill} />}
+      {notice && (
+        <div role="status" className={pill}>
+          <span>{notice}</span>
+          {!readOnly && (
+            <button type="button" onClick={() => editor.set({ notice: null })} className="text-dim hover:text-fg" aria-label="Dismiss">
+              ×
+            </button>
+          )}
+        </div>
       )}
     </div>
   );
@@ -91,7 +108,7 @@ export type MoveIn = { json: string; done: () => Promise<unknown> };
 
 export function SharedFile({ worker, viewport, moveIn }: { worker: LiveWorker; viewport: Storage; moveIn?: MoveIn }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
-  const { state, commands } = useStatewire<State | undefined, Commands>({ transport, optimistic });
+  const { state, commands, connection } = useStatewire<State | undefined, Commands>({ transport, optimistic });
   const saved = useSavedViewport(viewport);
 
   // This device's design goes into the file (what of it the file lacks, after a move cut short); the copy here goes
@@ -180,7 +197,7 @@ export function SharedFile({ worker, viewport, moveIn }: { worker: LiveWorker; v
 
   // One element for the whole editor: new presence reaches PresenceLayer through the context and redraws only it.
   const workspace = useMemo(() => {
-    if (!editor) return <Opening />;
+    if (!editor) return undefined;
     const onCursor = (cursor: Vec | null) => {
       mine.current.cursor = cursor;
       tell();
@@ -194,5 +211,16 @@ export function SharedFile({ worker, viewport, moveIn }: { worker: LiveWorker; v
     return <Workspace editor={editor} storage={viewport} kept={keepViewport} layer={layer} />;
   }, [editor, viewport, worker, tell]);
   const presence = useMemo(() => ({ presence: state?.presence ?? {}, me }), [state?.presence, me]);
-  return <PresenceContext.Provider value={presence}>{workspace}</PresenceContext.Provider>;
+  if (!workspace) {
+    return (
+      <Opening>
+        <Waiting connection={connection} worker={worker} loading="Opening the design…" failed="The design didn't open." />
+      </Opening>
+    );
+  }
+  return (
+    <ConnectionContext.Provider value={connection}>
+      <PresenceContext.Provider value={presence}>{workspace}</PresenceContext.Provider>
+    </ConnectionContext.Provider>
+  );
 }

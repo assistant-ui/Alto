@@ -28,6 +28,13 @@ export interface GitToken {
   token?: string;
 }
 
+/** Someone else's git tokens here, as the owner sees them. */
+export interface PersonsTokens {
+  user: string;
+  tokens: number;
+  used: number | null;
+}
+
 const uploadId = () => `u${crypto.randomUUID().replace(/-/g, "")}`;
 
 export class ServerRepo {
@@ -82,8 +89,9 @@ export class ServerRepo {
     await this.post("/branch", { name, from });
     this.reset();
   }
-  async deleteBranch(name: string) {
-    await this.res(`/branch/${encodeURIComponent(name)}`, { method: "DELETE" });
+  /** Refused as "unmerged" when its commits are on no other branch or tag, unless `force`. */
+  async deleteBranch(name: string, force = false) {
+    await this.res(`/branch/${encodeURIComponent(name)}${force ? "?force=1" : ""}`, { method: "DELETE" });
     this.reset();
   }
 
@@ -204,5 +212,12 @@ export class ServerRepo {
   }
   async revokeToken(id: string): Promise<void> {
     await this.res(`/tokens/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+  /** The owner's only. */
+  peoplesTokens(): Promise<PersonsTokens[]> {
+    return this.json("/tokens/people");
+  }
+  async revokeTokensOf(user: string): Promise<void> {
+    await this.res(`/tokens/people/${encodeURIComponent(user)}`, { method: "DELETE" });
   }
 }
