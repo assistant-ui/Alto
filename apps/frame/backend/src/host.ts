@@ -35,6 +35,11 @@ export type Commands = {
  */
 const MAX_OPS = 2000;
 const MAX_NODES = 10_000;
+/**
+ * The most a file's nodes take, in characters of their JSON rows: the LiveWorker parses every row when it starts, and a
+ * Durable Object has 128 MB. A design of MAX_NODES plain layers is about 4 MB.
+ */
+const MAX_SIZE = 10 * 2 ** 20;
 /** The most ids one person's selection shows to the others. */
 const MAX_SELECTION = 1000;
 /** A presence entry nobody refreshed for this long goes at the next presence command (the page hides it sooner). */
@@ -49,24 +54,36 @@ const REPLACE_AT = 100;
 
 type Sql = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 
+/** A node's row length (0 for none), as MAX_SIZE counts it. */
+const sizeOf = (node: SceneNode | null | undefined) => (node ? JSON.stringify(node).length : 0);
+
 /** The file's nodes, a JSON row each in its SQLite, with a plain copy in memory that every batch starts from. */
 export class Store {
   readonly #sql: Sql;
   readonly #nodes: Record<string, SceneNode>;
+  /** Every row's length together, as MAX_SIZE counts it. */
+  #size: number;
 
   constructor(sql: Sql) {
     this.#sql = sql;
     sql(`CREATE TABLE IF NOT EXISTS nodes (id TEXT PRIMARY KEY, json TEXT NOT NULL)`);
-    this.#nodes = Object.fromEntries(sql(`SELECT id, json FROM nodes`).map((r) => [String(r.id), JSON.parse(String(r.json)) as SceneNode]));
+    const rows = sql(`SELECT id, json FROM nodes`).map((r) => [String(r.id), String(r.json)] as const);
+    this.#size = rows.reduce((n, [, json]) => n + json.length, 0);
+    this.#nodes = Object.fromEntries(rows.map(([id, json]) => [id, JSON.parse(json) as SceneNode]));
   }
 
   all(): Readonly<Record<string, SceneNode>> {
     return this.#nodes;
   }
 
+  get size(): number {
+    return this.#size;
+  }
+
   /** Writes each changed node, or deletes it where it is null. */
   write(changed: Readonly<Record<string, SceneNode | null>>) {
     for (const [id, node] of Object.entries(changed)) {
+      this.#size += sizeOf(node) - sizeOf(this.#nodes[id]);
       if (node) {
         this.#sql(`INSERT INTO nodes (id, json) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json`, id, JSON.stringify(node));
         this.#nodes[id] = node;
@@ -84,7 +101,7 @@ const invalid = (message: string) => new StatewireReject(message, { code: "inval
  * Runs `ops` on `nodes` as the page's commit does and checks what it leaves: answers each node that changed, or null
  * for one that went, or throws the reject.
  */
-function checkedBatch(nodes: Readonly<Record<string, SceneNode>>, ops: unknown): Record<string, SceneNode | null> {
+function checkedBatch(nodes: Readonly<Record<string, SceneNode>>, size: number, ops: unknown): Record<string, SceneNode | null> {
   if (Array.isArray(ops) && ops.length > MAX_OPS) throw new StatewireReject(`A change is at most ${MAX_OPS} ops.`, { code: "too-many" });
   const parsed = parseOps(ops);
   if (!parsed.ok) throw invalid(`Not a valid change (${parsed.error}).`);
@@ -94,9 +111,11 @@ function checkedBatch(nodes: Readonly<Record<string, SceneNode>>, ops: unknown):
   if (raw) throw invalid(`That change would break the layers (${raw}).`);
   const after = transact({ ...emptyDoc(), nodes }, parsed.value).doc.nodes;
   const changed: Record<string, SceneNode | null> = {};
+  let sizeAfter = size;
   for (const id of new Set([...Object.keys(nodes), ...Object.keys(after)])) {
     const node = after[id];
     if (node === nodes[id]) continue;
+    sizeAfter += sizeOf(node) - sizeOf(nodes[id]);
     if (!node) {
       changed[id] = null;
       continue;
@@ -106,6 +125,8 @@ function checkedBatch(nodes: Readonly<Record<string, SceneNode>>, ops: unknown):
     changed[id] = node;
   }
   if (Object.keys(after).length > MAX_NODES) throw new StatewireReject(`A design holds at most ${MAX_NODES} layers. Delete some first.`, { code: "full" });
+  // A batch that shrinks a file already past the cap still goes, so it can be cut back down.
+  if (sizeAfter > MAX_SIZE && sizeAfter > size) throw new StatewireReject("This design is full. Delete some layers first.", { code: "full" });
   const broken = treeError(after);
   if (broken) throw invalid(`That change would break the layers (${broken}).`);
   return changed;
@@ -119,7 +140,7 @@ const FrameHost = resource((nodes: Store) => {
   const commands = useStatewireCommands({
     apply(ops: Op[]) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors change the design.", { code: "forbidden" });
-      const changed = checkedBatch(nodes.all(), ops);
+      const changed = checkedBatch(nodes.all(), nodes.size, ops);
       nodes.write(changed);
       if (Object.keys(changed).length > REPLACE_AT) state.nodes = { ...nodes.all() };
       else {

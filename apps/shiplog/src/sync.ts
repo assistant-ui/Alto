@@ -6,6 +6,8 @@
 import { merge, type Commit } from "./commits.ts";
 
 export const PER_PAGE = 100;
+/** At most this many commits come in one answer of the LiveWorker's index (backend/index.ts): the page asks for the rest after the last. */
+export const INDEX_PAGE = 5000;
 
 export interface Cursor {
   /** The head the backfill pages from. */

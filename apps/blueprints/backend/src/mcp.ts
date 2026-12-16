@@ -165,7 +165,6 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
             const v = version ?? bp.version;
             const text = file.store.versionText(name, v);
             if (text === undefined || v < 1) throw new Refusal(404, "no-version", `${name} has versions 1 to ${bp.version}.`);
-            if (version === undefined) file.store.read(name);
             return { id: name, title: bp.title, kind: bp.kind, version: v, current: bp.version, text, ...(!bp.text && { removed: true }), constraints: file.store.constraints(name).map(({ id: n, text: rule }) => ({ id: n, text: rule })), code: bp.code, open, history: file.store.history(name) };
           }),
       }),
