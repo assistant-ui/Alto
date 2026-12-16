@@ -16,7 +16,7 @@ const ORDER = Object.keys(STEPS) as Step[];
 const answerText = (a: Answer) => (a.allow === undefined ? (a.choice ?? a.text ?? "") : a.allow ? (a.always ? "Always allowed" : "Allowed") : "Not allowed");
 
 /** A craft run's progress: its steps, what Craft Anything says, the cards it waits on, its checks and the app it made. */
-export function CraftPanel({ run, progress, loading, worker, answer }: { run: Run; progress?: Progress; loading: boolean; worker: Pick<LiveWorker, "fetch">; answer: (card: string, answer: Answer) => Promise<unknown> }) {
+export function CraftPanel({ run, progress, loading, worker, answer }: { run: Run; progress?: Progress; loading: boolean; worker: Pick<LiveWorker, "fetch">; answer?: (card: string, answer: Answer) => Promise<unknown> }) {
   // Only a running run can take an answer: once it ends, every card is an earlier one.
   const waits = (c: Card) => run.status === "running" && !c.closed;
   const open = progress?.cards.filter(waits) ?? [];
@@ -28,7 +28,7 @@ export function CraftPanel({ run, progress, loading, worker, answer }: { run: Ru
       <Steps run={run} step={progress?.step} />
       <Said run={run} progress={progress} loading={loading} />
       {open.map((card) => (
-        <CardBox key={card.id} card={card} answer={(a) => answer(card.id, a)} />
+        <CardBox key={card.id} card={card} answer={answer && ((a) => answer(card.id, a))} />
       ))}
       {closed.length > 0 && (
         <details className="group text-meta">
@@ -107,8 +107,11 @@ function Said({ run, progress, loading }: { run: Run; progress?: Progress; loadi
   );
 }
 
-/** A question or approval Craft Anything waits on, with its answers; once answered, what was said and whether it went. */
-function CardBox({ card, answer }: { card: Card; answer: (answer: Answer) => Promise<unknown> }) {
+/**
+ * A question or approval Craft Anything waits on, with its answers (none for a viewer, who can't answer); once answered,
+ * what was said and whether it went.
+ */
+function CardBox({ card, answer }: { card: Card; answer?: (answer: Answer) => Promise<unknown> }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
   const [typed, setTyped] = useState("");
@@ -116,6 +119,7 @@ function CardBox({ card, answer }: { card: Card; answer: (answer: Answer) => Pro
   const [given, setGiven] = useState<Answer>();
   const said = card.answer ?? given;
   const send = (a: Answer) => {
+    if (!answer) return;
     setBusy(true);
     setProblem(undefined);
     answer(a)
@@ -133,6 +137,8 @@ function CardBox({ card, answer }: { card: Card; answer: (answer: Answer) => Pro
           {answerText(said)}
           <span className="text-muted-foreground">{card.sent ? " · Sent" : " · Sends at Craft Anything's next look"}</span>
         </p>
+      ) : !answer ? (
+        <p className="text-meta text-muted-foreground">Not answered yet</p>
       ) : (
         <>
           <div className="flex flex-wrap gap-2">

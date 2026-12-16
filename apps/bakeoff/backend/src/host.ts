@@ -7,7 +7,9 @@
 //              for one with open(id); it follows that run's changes from then on, for as long as it stays attached.
 //   Tools      list {}                               anyone on the file: the runs
 //              get { id }                            anyone: one run with its output, files and commits
-//              start { prompt, agent?, model?, effort? }   owner, editor: queues a run; answers its id
+//              start { prompt, agent?, model?, effort? }   owner, editor: queues a run; answers its id. start, craft
+//                                                    and play refuse past LIMITS.queued of the caller's runs waiting,
+//                                                    or LIMITS.runs in the file
 //              craft { request, target?, mode?, on? }   owner, editor: queues a craft run (craft.ts): Craft Anything
 //                                                    rebuilds the target from the request, on this computer's runner
 //                                                    (craft.ts OFFERED); answers its id
@@ -19,7 +21,8 @@
 //              claim { runner, agents, kinds?, on? }   owner, editor (a runner): the oldest queued run for its agents
 //                                                    and kinds (build unless it says convert or craft too) that runs
 //                                                    where it does (on: local unless it says cloud), now running
-//                                                    there, or none; the runs it left running fail first
+//                                                    there, or none; the runs it left running fail first. The
+//                                                    tools below, for the runner, take only runs its caller claimed
 //              log { id, entries, model? }           the runner: the agent's output, as it comes: what it said, its
 //                                                    tool calls and their results, and notes; and the model the
 //                                                    agent says it runs on
@@ -149,6 +152,23 @@ const BakeoffHost = resource((file: BakeoffFile) => {
   const running = (id: unknown) => {
     const run = runOf(id);
     return run.status === "running" ? run : reject(`Run ${run.id} is ${run.status}, not running.`, "not-running");
+  };
+  /**
+   * A running run the caller claimed: only the runner whose claim took it reports on it, though any editor may run runs.
+   * A run claimed before claimants were kept has none, so the runner on it when this shipped still finishes it.
+   */
+  const claimed = (ctx: StatewireHost.Ctx, id: unknown) => {
+    writer(ctx, "report on runs");
+    const run = running(id);
+    const claimant = file.runs.claimant(run.id);
+    return claimant === undefined || claimant === ctx.caller.auth ? run : reject(`Run ${run.id} is another runner's.`, "forbidden");
+  };
+  /** The caller, with room for one more run: so many queued of theirs at once, and so many in the file. */
+  const author = (ctx: StatewireHost.Ctx) => {
+    const { queued, all } = file.runs.counts(ctx.caller.auth!);
+    if (queued >= LIMITS.queued) reject(`You have ${LIMITS.queued} runs waiting already; let one start first.`, "full");
+    if (all >= LIMITS.runs) reject(`A file keeps at most ${LIMITS.runs} runs.`, "full");
+    return ctx.caller.auth!;
   };
   const show = (run: Run) => {
     const i = state.runs.findIndex((r) => r.id === run.id);
@@ -366,7 +386,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       if (!isAgent(agent)) reject(`No agent ${String(agent)}. Bakeoff runs ${Object.keys(AGENTS).join(", ")}.`, "bad-agent");
       if (model !== undefined && !isModel(agent, model)) reject(`No model ${String(model)} for ${AGENTS[agent]}: ${Object.keys(MODELS[agent]).join(", ")}.`, "bad-model");
       if (effort !== undefined && !isEffort(agent, effort)) reject(`No effort ${String(effort)} for ${AGENTS[agent]}: ${EFFORTS[agent].levels.join(", ")}.`, "bad-effort");
-      const run = file.runs.add(prompt, agent, model ?? defaultModel(agent), effort ?? EFFORTS[agent].default);
+      const run = file.runs.add(prompt, agent, model ?? defaultModel(agent), effort ?? EFFORTS[agent].default, author(this));
       show(run);
       file.events.emit("queued", { ...run }, this.caller);
       return { id: run.id };
@@ -394,7 +414,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
         if (moved) show(moved);
         return { id: made.id };
       }
-      const queued = file.runs.add(convertPrompt(run), agent, defaultModel(agent), EFFORTS[agent].default, run.id);
+      const queued = file.runs.add(convertPrompt(run), agent, defaultModel(agent), EFFORTS[agent].default, author(this), run.id);
       show(queued);
       file.events.emit("queued", { ...queued }, this.caller);
       return { id: queued.id };
@@ -408,7 +428,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       if (!OFFERED.includes(on)) reject(`A new run runs on ${OFFERED.join(" or ")}.`, "bad-place");
       if (target !== undefined) text(target, LIMITS.prompt, "A web address");
       const craft = cleanCraft({ ...(target?.trim() && { target: target.trim() }), mode }, on);
-      const run = file.runs.addCraft(request, craft, on);
+      const run = file.runs.addCraft(request, craft, on, author(this));
       show(run);
       file.events.emit("queued", { ...run }, this.caller);
       return { id: run.id };
@@ -438,8 +458,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       return {};
     },
     progress(id: number, report: Report, delivered?: unknown) {
-      writer(this, "report on runs");
-      const run = running(id);
+      const run = claimed(this, id);
       if (!run.craft) reject(`Run ${run.id} isn't a craft run.`, "not-craft");
       if (delivered !== undefined && !(Array.isArray(delivered) && delivered.length <= CRAFT_LIMITS.cards && delivered.every((d) => typeof d === "string"))) reject(`delivered is a list of at most ${CRAFT_LIMITS.cards} card ids.`, "bad-report");
       const before = file.runs.progress(run.id);
@@ -451,8 +470,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       return { answers };
     },
     async addImage(id: number, name: string, part: number, data: string) {
-      writer(this, "report on runs");
-      const run = running(id);
+      const run = claimed(this, id);
       if (!run.craft) reject(`Run ${run.id} isn't a craft run.`, "not-craft");
       if (typeof name !== "string" || !IMAGE_NAME.test(name)) reject("An image's name is letters, digits, dots and dashes, ending in .png, .jpg or .webp.", "bad-image");
       if (!file.runs.addImage(run.id, name, CRAFT_LIMITS.images)) reject(`A run keeps at most ${CRAFT_LIMITS.images} images.`, "full");
@@ -466,7 +484,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       if (!Array.isArray(kinds) || !kinds.every((k) => KINDS_OF_RUN.includes(k))) reject(`kinds is a list of ${KINDS_OF_RUN.join(", ")}.`, "bad-kind");
       if (!isPlace(on)) reject(`on is ${Object.keys(PLACES).join(" or ")}.`, "bad-place");
       if (ticket !== undefined) text(ticket, 100, "A claim's ticket");
-      const { run, abandoned } = file.runs.claim(runner, agents, kinds, on, ticket);
+      const { run, abandoned } = file.runs.claim(runner, this.caller.auth!, agents, kinds, on, ticket);
       const now = file.runs.agents();
       if (now.join() !== state.agents.join()) state.agents.splice(0, state.agents.length, ...now);
       for (const r of abandoned) show(r);
@@ -474,8 +492,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       return { run: run ?? null };
     },
     log(id: number, entries: Omit<Entry, "at">[], model?: string, ticket?: string) {
-      writer(this, "report on runs");
-      let run = running(id);
+      let run = claimed(this, id);
       // Sent again after a lost answer: it added its entries already, so it answers as it did, before they are counted.
       if (ticket !== undefined && file.runs.logged(run.id, text(ticket, 100, "A log call's ticket"))) return { entries: mounted.get(run.id)?.log.length ?? file.runs.entries(run.id) };
       const clean = cleanEntries(run.id, entries);
@@ -486,23 +503,20 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       return { entries: detail ? detail.log.length + added.length : file.runs.entries(run.id) };
     },
     addFiles(id: number, files: File[], removed: string[] = []) {
-      writer(this, "report on runs");
-      const run = running(id);
+      const run = claimed(this, id);
       const count = putFiles(run.id, files, removed);
       if (mounted.has(run.id)) remount(run.id, file.runs.detail(run.id));
       return { files: count };
     },
     addTrace(id: number, parts: TracePart[]) {
-      writer(this, "report on runs");
-      const run = running(id);
+      const run = claimed(this, id);
       const { added, replaced } = putTrace(run.id, parts);
       const detail = mounted.get(run.id);
       if (detail) remount(run.id, replaced.length ? file.runs.detail(run.id) : { ...detail, trace: [...detail.trace, ...added] });
       return { chars: file.runs.traceChars(run.id) };
     },
     async addApp(id: number, part: number, data: string, app?: { name: string; did: string }) {
-      writer(this, "report on runs");
-      const run = running(id);
+      const run = claimed(this, id);
       if (run.from === undefined && !run.craft) reject(`Run ${run.id} builds; only a convert or craft run makes an app.`, "not-convert");
       if (app !== undefined) {
         text(app?.name, 100, "An app's name");
@@ -513,8 +527,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       return { size };
     },
     finish(id: number, status: "done" | "failed", commits: Commit[], error?: string) {
-      writer(this, "report on runs");
-      const run = running(id);
+      const run = claimed(this, id);
       if (status !== "done" && status !== "failed") reject("A run finishes done or failed.", "bad-status");
       const clean = cleanCommits(commits);
       if (error !== undefined) text(error, LIMITS.error, "An error");

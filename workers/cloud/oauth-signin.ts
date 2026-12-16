@@ -33,7 +33,12 @@ export const OAUTH_FLOW_MS = 10 * 60_000;
 export const FLOW_COOKIE = "__Host-dbcr_flow";
 /** How the dashboard hands the cloud the flow cookie's value (it forwards no cookies). */
 export const DBCR_FLOW_HEADER = "x-appos-dbcr-flow";
-const CONFIG_NAME = /^[A-Z_][A-Z0-9_]{0,63}$/;
+/**
+ * The config names a definition may give: the id goes in the provider's authorize URL, which no network list binds, so
+ * only a value named as a client id (public) may land there, and only one named as a client secret goes to the token URL.
+ */
+export const CLIENT_ID_NAME = /^[A-Z_][A-Z0-9_]{0,53}_CLIENT_ID$/;
+export const CLIENT_SECRET_NAME = /^[A-Z_][A-Z0-9_]{0,49}_CLIENT_SECRET$/;
 const NONCE = /^[A-Za-z0-9_-]{16,64}$/;
 const MAX_SCOPES = 50;
 const MAX_PARAMS = 20;
@@ -68,8 +73,8 @@ export function oauthDefinition(raw: unknown): OAuthDefinition | string {
   if (!authorize) return "authorize is the provider's authorization URL, https.";
   if (!token) return "token is the provider's token URL, https.";
   if (d.revoke !== undefined && !revoke) return "revoke is the provider's revocation URL, https.";
-  if (typeof d.clientId !== "string" || !CONFIG_NAME.test(d.clientId)) return "clientId names a config value (like GOOGLE_CLIENT_ID), not the id.";
-  if (d.clientSecret !== undefined && (typeof d.clientSecret !== "string" || !CONFIG_NAME.test(d.clientSecret))) return "clientSecret names a config value (like GOOGLE_CLIENT_SECRET), not the secret.";
+  if (typeof d.clientId !== "string" || !CLIENT_ID_NAME.test(d.clientId)) return "clientId names a config value ending in _CLIENT_ID (like GOOGLE_CLIENT_ID), not the id.";
+  if (d.clientSecret !== undefined && (typeof d.clientSecret !== "string" || !CLIENT_SECRET_NAME.test(d.clientSecret))) return "clientSecret names a config value ending in _CLIENT_SECRET (like GOOGLE_CLIENT_SECRET), not the secret.";
   const scopes = d.scopes;
   if (!Array.isArray(scopes) || scopes.length > MAX_SCOPES || !scopes.every((s) => typeof s === "string" && /^[\x21\x23-\x5b\x5d-\x7e]{1,512}$/.test(s))) return "scopes is a list of the provider's scopes.";
   const params: Record<string, string> = {};

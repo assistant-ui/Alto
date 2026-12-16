@@ -4,7 +4,8 @@
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "@assistant-ui/appos/statewire";
-import { Button, Input } from "appos-ui";
+import { Button, confirm, Input } from "appos-ui";
+import { useCanWrite } from "appos-ui/live";
 import { useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
@@ -15,6 +16,7 @@ const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error
 function Notes({ worker }: { worker: LiveWorker }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
   const { state, commands } = useStatewire<State | undefined, Commands>({ transport });
+  const canEdit = useCanWrite(worker);
   const [text, setText] = useState("");
   const [problem, setProblem] = useState<string>();
 
@@ -46,19 +48,30 @@ function Notes({ worker }: { worker: LiveWorker }) {
 
   return (
     <>
-      <form aria-label="Add a note" className="flex items-center gap-1 py-3" onSubmit={add}>
-        <Input aria-label="Note" placeholder="A note" value={text} className="h-control flex-1" onChange={(e) => setText(e.target.value)} />
-        <Button type="submit" variant="secondary" disabled={!text.trim() || sending}>
-          Add
-        </Button>
-      </form>
+      {canEdit ? (
+        <form aria-label="Add a note" className="flex items-center gap-1 py-3" onSubmit={add}>
+          <Input aria-label="Note" placeholder="A note" value={text} className="h-control flex-1" onChange={(e) => setText(e.target.value)} />
+          <Button type="submit" variant="secondary" disabled={!text.trim() || sending}>
+            Add
+          </Button>
+        </form>
+      ) : (
+        <p className="py-3 text-meta text-muted-foreground">View only</p>
+      )}
       {problem && <p className="pb-2 text-meta text-destructive">{problem}</p>}
       {state?.notes.map((note) => (
         <article key={note.id} className="flex items-baseline gap-2 border-b py-2.5">
           <p className="min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{note.text}</p>
-          <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => void run(() => commands.remove(note.id))}>
-            Remove
-          </Button>
+          {canEdit && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-muted-foreground"
+              onClick={async () => (await confirm({ title: "Remove this note?", text: "It's gone for everyone on the file.", action: "Remove" })) && void run(() => commands.remove(note.id))}
+            >
+              Remove
+            </Button>
+          )}
         </article>
       ))}
       {state && !state.notes.length && <p className="py-6 text-center text-muted-foreground">No notes yet.</p>}

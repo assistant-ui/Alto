@@ -113,7 +113,7 @@ export function parseAppBundle(bytes: Uint8Array): AppBundleHead | undefined {
   let at: number;
   try {
     const h = cborHead(bytes, table.end);
-    if (h.major !== 4 || h.arg !== BigInt(lengths.length / 2)) throw bad("the sections don't match their table");
+    if (h.major !== 4 || h.arg !== lengths.length / 2) throw bad("the sections don't match their table");
     at = h.next;
   } catch (e) {
     if (e instanceof FormatError) throw e;
@@ -228,12 +228,12 @@ export function decodeResponse(bytes: Uint8Array): DecodedResponse {
   const bad = () => new FormatError("bad response");
   try {
     const top = cborHead(bytes, 0);
-    if (top.major !== 4 || top.arg !== 2n) throw bad();
+    if (top.major !== 4 || top.arg !== 2) throw bad();
     const h = cborHead(bytes, top.next);
-    const hEnd = h.next + Number(h.arg);
+    const hEnd = h.next + h.arg;
     if (h.major !== 2 || hEnd > bytes.length) throw bad();
     const b = cborHead(bytes, hEnd);
-    if (b.major !== 2 || b.next + Number(b.arg) !== bytes.length) throw bad();
+    if (b.major !== 2 || b.next + b.arg !== bytes.length) throw bad();
     const fields = decodeCbor(bytes.subarray(h.next, hEnd));
     if (!(fields instanceof Map)) throw bad();
     const text = new TextDecoder();

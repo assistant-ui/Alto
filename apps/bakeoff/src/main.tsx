@@ -24,6 +24,7 @@ import { baseOfQuery, defaultBase, type Base } from "./compare";
 import { CraftPanel } from "./craft";
 import { EMPTY, Files } from "./files";
 import { ago } from "appos-ui/ago";
+import { useCanWrite } from "appos-ui/live";
 import { keep, kept } from "appos-ui/kept";
 import { errorText, hostOf, makerOf, plural, size, titleOf, took } from "./words";
 
@@ -372,10 +373,10 @@ function NewRun({ client, from }: { client: Client; from?: Run }) {
   );
 }
 
-function Runs({ client, runs }: { client: Client; runs: Run[] }) {
+function Runs({ client, runs, canEdit }: { client: Client; runs: Run[]; canEdit: boolean }) {
   return (
     <div className="mx-auto max-w-3xl">
-      <NewRun client={client} />
+      {canEdit && <NewRun client={client} />}
       <ul aria-label="Runs" className="border-t">
         {runs.map((run) => (
           <li key={run.id} className="border-b">
@@ -393,7 +394,7 @@ function Runs({ client, runs }: { client: Client; runs: Run[] }) {
           </li>
         ))}
       </ul>
-      {!runs.length && <p className="py-6 text-center text-muted-foreground">No runs yet. Write a prompt and an agent builds it in an empty repository.</p>}
+      {!runs.length && <p className="py-6 text-center text-muted-foreground">{canEdit ? "No runs yet. Write a prompt and an agent builds it in an empty repository." : "No runs yet."}</p>}
     </div>
   );
 }
@@ -431,7 +432,7 @@ async function install(worker: LiveWorker, run: Run): Promise<void> {
  * The run's Play button. A finished build run: Play starts its convert run, or follows it while it goes, or installs
  * the app it made. A convert run: plays its app once it has one. A craft run made its own app: Open installs it.
  */
-function Play({ client, worker, run, runs }: { client: Client; worker: LiveWorker; run: Run; runs: Run[] }) {
+function Play({ client, worker, run, runs, canEdit }: { client: Client; worker: LiveWorker; run: Run; runs: Run[]; canEdit: boolean }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
   const made = run.from === undefined && !run.craft ? conversionOf(run, runs) : run;
@@ -460,6 +461,8 @@ function Play({ client, worker, run, runs }: { client: Client; worker: LiveWorke
     );
   }
   if (made === run && !run.app) return null;
+  // A viewer opens an app made already; making one queues a run, which only the owner and editors do.
+  if (!made?.app && !canEdit) return null;
   return (
     <span className="flex items-center gap-2">
       {problem && <span className="hidden max-w-64 truncate text-meta text-destructive sm:inline" title={problem}>{problem}</span>}
@@ -501,7 +504,7 @@ function Related({ run, runs }: { run: Run; runs: Run[] }) {
   );
 }
 
-function RunPage({ client, worker, run, runs, output, picked, again }: { client: Client; worker: LiveWorker; run: Run; runs: Run[]; output: boolean; picked?: Base; again: boolean }) {
+function RunPage({ client, worker, run, runs, output, picked, again, canEdit }: { client: Client; worker: LiveWorker; run: Run; runs: Run[]; output: boolean; picked?: Base; again: boolean; canEdit: boolean }) {
   const detail = useDetail(client, run.id);
   // The base asked for in the URL, if it's one there is; else the run's default.
   const asked = picked === "empty" || runs.some((r) => r.id === picked && r.id !== run.id) ? picked : undefined;
@@ -541,7 +544,7 @@ function RunPage({ client, worker, run, runs, output, picked, again }: { client:
         {run.error && <p className="text-meta text-destructive">{run.error}</p>}
       </section>
       {again && <NewRun client={client} from={run} />}
-      {run.craft && <CraftPanel run={run} progress={detail?.craft} loading={!detail} worker={worker} answer={(card, answer) => client.commands.answer(run.id, card, answer)} />}
+      {run.craft && <CraftPanel run={run} progress={detail?.craft} loading={!detail} worker={worker} answer={canEdit ? (card, answer) => client.commands.answer(run.id, card, answer) : undefined} />}
       <nav aria-label="Show" className={cn(SEGMENTS, "mt-5 w-fit")}>
         {tabs.map(({ label, icon: Icon, on, count }) => (
           <button key={label} type="button" aria-pressed={output === on} className={cn(SEGMENT, "inline-flex items-center gap-1.5", output === on && SEGMENT_ON)} onClick={() => go({ run: run.id, output: on, base: asked })}>
@@ -577,6 +580,7 @@ function Bakeoff({ worker }: { worker: LiveWorker }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
   const client = useStatewire<State | undefined, Commands>({ transport });
   const place = usePlace();
+  const canEdit = useCanWrite(worker);
   const [again, setAgain] = useState(false);
   // Open again on its run when words typed into it were kept (the tab slept).
   useEffect(() => setAgain(place.run !== undefined && !!kept(composerKey(place.run))), [place.run]);
@@ -596,8 +600,8 @@ function Bakeoff({ worker }: { worker: LiveWorker }) {
             </a>
           </Button>
           <h1 className="min-w-0 flex-1 truncate text-title">{`Run ${place.run}`}</h1>
-          {run && runs && <Play client={client} worker={worker} run={run} runs={runs} />}
-          {run && run.from === undefined && (
+          {run && runs && <Play client={client} worker={worker} run={run} runs={runs} canEdit={canEdit} />}
+          {run && run.from === undefined && canEdit && (
             <Button
               variant="outline"
               size="sm"
@@ -620,9 +624,9 @@ function Bakeoff({ worker }: { worker: LiveWorker }) {
         {!runs ? (
           <Waiting client={client} worker={worker} />
         ) : place.run === undefined ? (
-          <Runs client={client} runs={runs} />
+          <Runs client={client} runs={runs} canEdit={canEdit} />
         ) : run ? (
-          <RunPage client={client} worker={worker} run={run} runs={runs} output={!!place.output} picked={place.base} again={again} />
+          <RunPage client={client} worker={worker} run={run} runs={runs} output={!!place.output} picked={place.base} again={again && canEdit} canEdit={canEdit} />
         ) : (
           <p className="py-10 text-center text-muted-foreground">No such run.</p>
         )}

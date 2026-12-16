@@ -177,6 +177,9 @@ export const LIMITS = {
   /** All of a run's trace together, in characters, and one piece of it: under the 1 MB request cap. */
   trace: 32 * 1024 * 1024,
   traceChunk: 700 * 1024,
+  /** Runs one person may have queued at once, and runs a file keeps in all: each spends the runner's money. */
+  queued: 10,
+  runs: 1_000,
 } as const;
 
 /** What a convert run's agent is told. The runner gives it the run's files as its repository and appOS's kit at /appos. */
@@ -236,7 +239,9 @@ export class Store {
     // Build 11: a craft run's job, where a run runs, and a craft run's progress.
     // Later: the ticket of the claim that took a run, so a claim sent again after a lost answer gets the same run; and
     // of the log call that added an entry (on its first), so one sent again after a lost answer adds nothing twice.
-    for (const [table, column] of [["runs", "model TEXT"], ["log", "call TEXT"], ["log", "error INTEGER"], ["runs", "effort TEXT"], ["log", "title TEXT"], ["runs", "source INTEGER"], ["runs", "app TEXT"], ["runs", "copying INTEGER"], ["runs", "craft TEXT"], ["runs", "place TEXT"], ["runs", "progress TEXT"], ["runs", "ticket TEXT"], ["log", "ticket TEXT"]]) {
+    // Then: who claimed a run (the caller's id), so only they report on it or abandon it; and who queued it, so each
+    // person has only so many waiting.
+    for (const [table, column] of [["runs", "model TEXT"], ["log", "call TEXT"], ["log", "error INTEGER"], ["runs", "effort TEXT"], ["log", "title TEXT"], ["runs", "source INTEGER"], ["runs", "app TEXT"], ["runs", "copying INTEGER"], ["runs", "craft TEXT"], ["runs", "place TEXT"], ["runs", "progress TEXT"], ["runs", "ticket TEXT"], ["log", "ticket TEXT"], ["runs", "claimant TEXT"], ["runs", "author TEXT"]]) {
       try {
         sql(`ALTER TABLE ${table} ADD COLUMN ${column}`);
       } catch {
@@ -294,17 +299,23 @@ export class Store {
     return r && runOf(r);
   }
 
-  /** A queued run; with `from`, a convert run of that run. */
-  add(prompt: string, agent: Agent, model: string, effort: string, from?: number): Run {
+  /** The runs `author` (the caller's id) has queued, and the file's runs in all. */
+  counts(author: string): { queued: number; all: number } {
+    const [r] = this.#sql(`SELECT count(*) AS n, coalesce(sum(status = 'queued' AND author = ?), 0) AS queued FROM runs`, author);
+    return { queued: Number(r!.queued), all: Number(r!.n) };
+  }
+
+  /** A queued run, by `author` (the caller's id); with `from`, a convert run of that run. */
+  add(prompt: string, agent: Agent, model: string, effort: string, author: string, from?: number): Run {
     const now = Date.now();
-    const [r] = this.#sql(`INSERT INTO runs (prompt, agent, model, effort, status, created, source) VALUES (?, ?, ?, ?, 'queued', ?, ?) RETURNING *`, prompt, agent, model, effort, now, from ?? null);
+    const [r] = this.#sql(`INSERT INTO runs (prompt, agent, model, effort, status, created, source, author) VALUES (?, ?, ?, ?, 'queued', ?, ?, ?) RETURNING *`, prompt, agent, model, effort, now, from ?? null, author);
     return runOf(r!);
   }
 
-  /** A queued craft run: Craft Anything on the request, with its job, to run on `on`. Its builder is Claude Code. */
-  addCraft(prompt: string, craft: Craft, on: Place): Run {
+  /** A queued craft run by `author`: Craft Anything on the request, with its job, to run on `on`. Its builder is Claude Code. */
+  addCraft(prompt: string, craft: Craft, on: Place, author: string): Run {
     const now = Date.now();
-    const [r] = this.#sql(`INSERT INTO runs (prompt, agent, status, created, craft, place) VALUES (?, 'claude-code', 'queued', ?, ?, ?) RETURNING *`, prompt, now, JSON.stringify(craft), on === "local" ? null : on);
+    const [r] = this.#sql(`INSERT INTO runs (prompt, agent, status, created, craft, place, author) VALUES (?, 'claude-code', 'queued', ?, ?, ?, ?) RETURNING *`, prompt, now, JSON.stringify(craft), on === "local" ? null : on, author);
     return runOf(r!);
   }
 
@@ -343,36 +354,46 @@ export class Store {
   }
 
   /**
-   * The oldest queued run for one of `agents`, of one of `kinds`, to run on `on`, now running on `runner`; first, the
-   * runs `runner` left running fail. The runner's agents are kept as what it runs (agents()).
+   * The oldest queued run for one of `agents`, of one of `kinds`, to run on `on`, now running on `runner` for
+   * `claimant` (the caller's id); first, the runs `runner` left running for the same claimant fail. The runner's agents
+   * are kept as what it runs (agents()).
    */
-  claim(runner: string, agents: readonly Agent[], kinds: readonly Kind[] = ["build"], on: Place = "local", ticket?: string): { run?: Run; abandoned: Run[] } {
+  claim(runner: string, claimant: string, agents: readonly Agent[], kinds: readonly Kind[] = ["build"], on: Place = "local", ticket?: string): { run?: Run; abandoned: Run[] } {
     const now = Date.now();
     // The same claim again (its answer was lost): the run it took, still running.
     if (ticket) {
-      const [same] = this.#sql(`SELECT * FROM runs WHERE status = 'running' AND runner = ? AND ticket = ?`, runner, ticket);
+      const [same] = this.#sql(`SELECT * FROM runs WHERE status = 'running' AND runner = ? AND claimant = ? AND ticket = ?`, runner, claimant, ticket);
       if (same) return { run: runOf(same), abandoned: [] };
     }
     this.#sql(`INSERT OR REPLACE INTO runners (name, agents, seen) VALUES (?, ?, ?)`, runner, JSON.stringify(agents), now);
-    // Counted as finish counts them: the files it sent before it stopped stay.
+    // Counted as finish counts them: the files it sent before it stopped stay. A run claimed before claimants were
+    // kept has none, and no one can report on it, so its runner's next claim fails it.
     const abandoned = this.#sql(
       `UPDATE runs SET status = 'failed', finished = ?, error = 'The runner stopped during this run.',
         files = (SELECT count(*) FROM files WHERE files.run = runs.id), lines = (SELECT coalesce(sum(lines), 0) FROM files WHERE files.run = runs.id)
-       WHERE status = 'running' AND runner = ? RETURNING *`,
+       WHERE status = 'running' AND runner = ? AND (claimant = ? OR claimant IS NULL) RETURNING *`,
       now,
       runner,
+      claimant,
     ).map(runOf);
     if (!agents.length) return { abandoned };
     const [r] = this.#sql(
-      `UPDATE runs SET status = 'running', started = ?, runner = ?, ticket = ? WHERE id = (SELECT id FROM runs WHERE status = 'queued' AND agent IN (SELECT value FROM json_each(?)) AND ${KIND_SQL} IN (SELECT value FROM json_each(?)) AND coalesce(place, 'local') = ? ORDER BY id LIMIT 1) RETURNING *`,
+      `UPDATE runs SET status = 'running', started = ?, runner = ?, claimant = ?, ticket = ? WHERE id = (SELECT id FROM runs WHERE status = 'queued' AND agent IN (SELECT value FROM json_each(?)) AND ${KIND_SQL} IN (SELECT value FROM json_each(?)) AND coalesce(place, 'local') = ? ORDER BY id LIMIT 1) RETURNING *`,
       now,
       runner,
+      claimant,
       ticket ?? null,
       JSON.stringify(agents),
       JSON.stringify(kinds),
       on,
     );
     return { run: r && runOf(r), abandoned };
+  }
+
+  /** Who claimed run `id` (the caller's id at claim). */
+  claimant(id: number): string | undefined {
+    const [r] = this.#sql(`SELECT claimant FROM runs WHERE id = ?`, id);
+    return r?.claimant == null ? undefined : String(r.claimant);
   }
 
   detail(id: number): Detail {

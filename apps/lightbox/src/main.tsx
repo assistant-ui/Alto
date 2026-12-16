@@ -141,7 +141,7 @@ async function load(src: Source) {
   try {
     const res = await sourceFetch("lightbox.json");
     if (!res.ok) throw new Error(`${src.name} answered ${res.status} for lightbox.json.`);
-    registry = parseRegistry(await res.json());
+    registry = parseRegistry(await res.json(), src.url);
   } catch (e) {
     // A fetch that never got an answer: on Chrome, most often Local Network Access (the source is on a private
     // address and the browser's "local network" prompt was declined or never shown).
@@ -261,8 +261,9 @@ function loadVisible() {
     if (!src) continue;
     const iframe = el("iframe", { src, title: `${f.scene.title}, ${f.device}, ${f.scheme}`, referrerPolicy: "no-referrer" });
     iframe.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms");
-    // A source on a private address (nomOS on a tailnet): the frame's navigation is a local network request too.
-    iframe.allow = "local-network-access";
+    // A host's source on a private address (nomOS on a tailnet): the frame's navigation is a local network request too.
+    // Only a host-served source (one with refresh) gets it: a link can name any host, so a URL is never taken as local.
+    if (source.refresh) iframe.allow = "local-network-access";
     iframe.width = String(f.width);
     iframe.height = String(f.height);
     loading++;

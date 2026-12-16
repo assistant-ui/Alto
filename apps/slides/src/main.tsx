@@ -6,6 +6,7 @@ import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "@assistant-ui/appos/statewire";
 import { Button, cn } from "appos-ui";
+import { useCanWrite } from "appos-ui/live";
 import { Markdown } from "appos-ui/markdown";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { createRoot } from "react-dom/client";
@@ -151,7 +152,7 @@ function Present({ slides, start, onExit }: { slides: string[]; start: number; o
 function Deck({ worker }: { worker: LiveWorker }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
   const { state, commands } = useStatewire<State | undefined, Commands>({ transport });
-  const canEdit = worker.roles.includes("owner") || worker.roles.includes("editor");
+  const canEdit = useCanWrite(worker);
   const [editing, setEditing] = useState(false);
   const [presenting, setPresenting] = useState<number>();
   const [problem, setProblem] = useState<string>();
@@ -475,7 +476,8 @@ function Deck({ worker }: { worker: LiveWorker }) {
       <span className="min-w-0 flex-1 truncate text-meta text-muted-foreground tabular-nums">
         {editing && slides.length ? `Slide ${current + 1} of ${slides.length}` : slides.length === 1 ? "1 slide" : `${slides.length} slides`}
       </span>
-      {canEdit && (
+      {/* Done stays for someone whose role went to viewer while they edited, to get back to the deck. */}
+      {(canEdit || editing) && (
         <Button
           variant="secondary"
           onClick={() => {

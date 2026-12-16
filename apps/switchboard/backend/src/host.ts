@@ -3,9 +3,9 @@
 //
 //   State     { connections: [{ slug, name, url?, host, connection?, status, error?, limit?, tools: [{ name, title?,
 //               description?, on, off?, readOnly?, destructive? }], addedAt }], log: [{ id, kind, connection, name,
-//               by, at, ok, ms, detail }] }
-//               newest log first; `url` goes to the owner alone (an address can carry its server's key), and everyone
-//               gets its `host`; `connection` is the id of the appOS connection, never a key; `on` is whether
+//               by, at, ok, ms, detail? }] }
+//               newest log first; `url` and `detail` go to the owner alone (an address can carry its server's key, a
+//               call's arguments and error anything the agent sent or the server said), and everyone gets its `host`; `connection` is the id of the appOS connection, never a key; `on` is whether
 //               agents get the tool now, `off` that the owner turned it off, and readOnly and destructive are what
 //               its server says of it (MCP's annotations), which nothing checks
 //   Commands  add { name, url, connection? }      owner: a new connection; with its appOS connection, its tools are
@@ -26,7 +26,8 @@
 //             switchboard.connect { name, url }   owner: adds a connection that waits for the owner to connect it on
 //                                            the page (keys and sign-ins never go through agents)
 //             wait_for_events                statewire's: waits for `called`
-//   Events    called                         one call through the file, as the log has it
+//   Events    called                         one call through the file, as the log has it without its detail
+//                                            (every member's agents hear it)
 //
 // The catalog (each connection's tool list) lives in the file, so tools/list answers at once and a call reaches only
 // the connection it names. A call's result passes through exactly as the connection answered it. appOS keeps each
@@ -48,7 +49,9 @@ import { connectionFetch, mcpUpstream, NOT_CONNECTED, UpstreamError, type CallTo
 export type ShownTool = { name: string; title?: string; description?: string; on: boolean; off?: true; readOnly?: true; destructive?: true };
 /** A connection on the page: its address (`url`) on the owner's page alone, its host on everyone's. */
 export type ShownConnection = Omit<Connection, "tools" | "url"> & { url?: string; host: string; tools: ShownTool[] };
-export type State = { connections: ShownConnection[]; log: LogEntry[] };
+/** A log entry on the page: its detail (the call's arguments, and its error) on the owner's page alone. */
+export type ShownLogEntry = Omit<LogEntry, "detail"> & { detail?: string };
+export type State = { connections: ShownConnection[]; log: ShownLogEntry[] };
 export type Commands = {
   add(input: { name: string; url: string; connection?: string }): Promise<{ slug: string; tools: number; error?: string }>;
   change(input: { slug: string; url?: string; connection?: string }): Promise<{ slug: string; tools: number; error?: string; replaced?: string }>;
@@ -83,11 +86,15 @@ export interface SwitchboardFile {
 const isOwner = (claims: unknown) => ((claims as AppOSClaims | undefined)?.roles ?? []).includes("owner");
 
 /**
- * The state as anyone but the owner gets it: no connection's address. An address can carry its server's key (a token in
- * its path or query), which would let an editor or viewer call that server as the owner, past the owner's switches and
- * limits, and keep doing so after they lose access to the file.
+ * The state as anyone but the owner gets it: no connection's address, and no call's detail. An address can carry its
+ * server's key (a token in its path or query), which would let an editor or viewer call that server as the owner, past
+ * the owner's switches and limits, and keep doing so after they lose access to the file. A call's arguments and error
+ * can carry whatever the agent sent or the server answered.
  */
-const WITHOUT_ADDRESS = readFilter([{ path: ["connections", ANY], rule: () => ({ omit: ["url"] }) }]);
+const OWNER_ONLY = readFilter([
+  { path: ["connections", ANY], rule: () => ({ omit: ["url"] }) },
+  { path: ["log", ANY], rule: () => ({ omit: ["detail"] }) },
+]);
 
 /** Why a connection can't be reached yet, when it has no appOS connection. */
 const waiting = (c: Connection) => (c.connection ? undefined : NOT_CONNECTED);
@@ -132,9 +139,8 @@ const LOG_ENTRY = {
     at: { type: "integer", description: "When (ms)." },
     ok: { type: "boolean" },
     ms: { type: "integer", description: "How long it took." },
-    detail: { type: "string" },
   },
-  required: ["id", "kind", "connection", "name", "by", "at", "ok", "ms", "detail"],
+  required: ["id", "kind", "connection", "name", "by", "at", "ok", "ms"],
 } as const;
 
 const SwitchboardHost = resource((file: SwitchboardFile) => {
@@ -174,7 +180,9 @@ const SwitchboardHost = resource((file: SwitchboardFile) => {
   const record = (entry: Omit<LogEntry, "id">, by: StatewireHost.Caller | undefined) => {
     const logged = store.log(entry);
     state.log = [logged, ...state.log].slice(0, LOG_SHOWN);
-    file.events.emit("called", logged, by);
+    // Without its detail: an event can't be filtered per subscriber's role, and viewers' agents hear it too.
+    const { detail: _, ...heard } = logged;
+    file.events.emit("called", heard, by);
   };
 
   /**
@@ -382,7 +390,7 @@ const SwitchboardHost = resource((file: SwitchboardFile) => {
     events: { called },
     eventStore: file.events.store,
   });
-  const filter: StatewireHost.FilterDecider = (_protocol, _key, attach) => (isOwner(attach.caller.claims) ? null : WITHOUT_ADDRESS);
+  const filter: StatewireHost.FilterDecider = (_protocol, _key, attach) => (isOwner(attach.caller.claims) ? null : OWNER_ONLY);
   return { state, commands, mcp, filter };
 });
 

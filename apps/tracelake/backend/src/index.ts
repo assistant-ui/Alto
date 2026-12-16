@@ -8,13 +8,14 @@
 //                                                 403 not-yours when another member imports that machine
 //   The page:
 //     /sw/stream, /sw/frames                      the sessions over Statewire (host.ts)
-//     GET  /api/session?machine&agent&session     a session's files: { files: Part[] }
+//     GET  /api/session?machine&agent&session     a session's files: { files: Part[] } (owner, editor)
 //     GET  /api/raw/<key>                         one file's blob as it is stored: zstd frames, which the page
-//                                                 decompresses and converts to ATIF (packages/atif)
+//                                                 decompresses and converts to ATIF (packages/atif) (owner, editor)
 //   Agents: the file's address + /mcp, the host's MCP server (appos.mcp), which the platform hands to onMcp().
 //
 // Who calls is the person the platform verified, with their role on the file (env.appos.caller()). Anyone on the file
-// reads; only its owner and editors append (canWrite), an editor only under the machines they import (store.ts).
+// reads the session list; only its owner and editors read sessions (raw and unredacted: whatever the agents saw) and
+// append (canWrite), an editor only under the machines they import (store.ts).
 import { DurableObject } from "cloudflare:workers";
 import { canWrite } from "@assistant-ui/appos/statewire";
 import { tracelakeHost } from "./host";
@@ -54,6 +55,8 @@ export class Tracelake extends DurableObject<Env> {
     const roles = caller?.roles ?? [];
     if (!roles.length) return json({ error: "forbidden", message: "Only people on this file read it." }, 403);
     const q = (k: string) => url.searchParams.get(k) ?? "";
+    const isSession = url.pathname === "/api/session" || url.pathname.startsWith("/api/raw/");
+    if (isSession && !canWrite(roles)) return json({ error: "forbidden", message: "Only the file's owner and editors can open sessions." }, 403);
     try {
       if (url.pathname === "/api/files" && request.method === "GET") return json({ files: this.#store.held(q("machine")), ...this.#store.usage() });
       if (url.pathname === "/api/session" && request.method === "GET") return json({ files: this.#store.parts(q("machine"), q("agent"), q("session")) });

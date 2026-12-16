@@ -3,6 +3,7 @@ import { useStatewire, type StatewireClient } from "statewire";
 import { appos, CloudError, type AppFile, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "@assistant-ui/appos/statewire";
 import { ago } from "appos-ui/ago";
+import { useCanWrite } from "appos-ui/live";
 import { COLOR_NAMES, COLORS, EDGE, MAX_POINTS, SIZE_NAMES, SIZES, type BoardCommands, type BoardState, type Stroke } from "./board";
 import { moveBoard } from "./move";
 
@@ -116,8 +117,6 @@ export function App() {
   );
 }
 
-const canDraw = (roles: readonly string[]) => roles.includes("owner") || roles.includes("editor");
-
 function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
   const { state, commands, connection } = useStatewire<BoardState | undefined, BoardCommands>({
     transport: cloudTransport<BoardState, BoardCommands>(board),
@@ -141,12 +140,11 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
   const [size, setSize] = useState(SIZES[1]);
   const [toast, setToast] = useState<string | null>(null);
   // A viewer watches: only the owner and editors draw (the backend refuses the rest).
-  const [writer, setWriter] = useState(() => canDraw(board.roles));
-  useEffect(() => appos.onAccess(({ actor, role }) => actor === board.id && setWriter(role === "owner" || role === "editor")), [board.id]);
+  const writer = useCanWrite(board);
+  // Clear takes every stroke, everyone's, and Undo can't bring them back: it asks once more in place first.
+  const [clearing, setClearing] = useState(false);
   const [boards, setBoards] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
-  // Clear empties the board for everyone, so it asks first (an app's frame has no confirm()).
-  const confirmClear = useRef<HTMLDialogElement>(null);
   const drawing = useRef<Stroke | null>(null);
   const lastSent = useRef(0);
   /**
@@ -285,14 +283,31 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
         </div>
         <span className="spacer" />
         <span className={`status ${connection.status}`}>{state ? connectionText(connection) : "Connecting…"}</span>
-        {writer ? (
+        {writer && clearing ? (
+          <>
+            <span>Clear for everyone? This can't be undone.</span>
+            <button autoFocus onClick={() => setClearing(false)}>
+              Cancel
+            </button>
+            <button
+              className="danger"
+              disabled={boards}
+              onClick={() => {
+                setClearing(false);
+                void commands.clear().catch((e: Error) => flash(e.message));
+              }}
+            >
+              Clear
+            </button>
+          </>
+        ) : writer ? (
           <>
             {/* Only over a board that shows: one still connecting, or hidden behind Boards, isn't what they'd undo or clear. */}
             <button disabled={!state || boards} onClick={() => void commands.undo().catch((e: Error) => flash(e.message))}>
               Undo
             </button>
-            <button disabled={!state || boards} onClick={() => confirmClear.current?.showModal()}>
-              Clear board
+            <button disabled={!state || boards} onClick={() => setClearing(true)}>
+              Clear
             </button>
           </>
         ) : (
@@ -312,21 +327,6 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
         onPointerUp={onUp}
         onPointerCancel={onUp}
       />
-      <dialog ref={confirmClear} className="confirm">
-        <p>Clear the board for everyone? This can't be undone.</p>
-        <div>
-          <button onClick={() => confirmClear.current?.close()}>Cancel</button>
-          <button
-            className="primary"
-            onClick={() => {
-              confirmClear.current?.close();
-              void commands.clear().catch((e: Error) => flash(e.message));
-            }}
-          >
-            Clear board
-          </button>
-        </div>
-      </dialog>
       {toast && (
         <div className="toast" role="status">
           {toast}

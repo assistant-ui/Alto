@@ -41,7 +41,9 @@ export function fromBase64(text: string): Uint8Array {
   const std = clean.replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");
   if (std.length % 4 === 1) throw new Error("not base64");
   const binary = atob(std + "=".repeat((4 - (std.length % 4)) % 4));
-  return Uint8Array.from(binary, (c) => c.charCodeAt(0));
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  return out;
 }
 
 export function formatKey(key: PublicKey): string {

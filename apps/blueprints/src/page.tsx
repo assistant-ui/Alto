@@ -11,6 +11,8 @@ let worker: LiveWorker | undefined;
 export const setWorker = (w: LiveWorker) => void (worker = w);
 /** The file's LiveWorker, once start() opened it. */
 export const liveWorker = () => worker!;
+/** Only the owner decides (backend/src/index.ts): an editor or a viewer gets no decision or constraint controls. */
+export const isOwner = () => worker!.roles.includes("owner");
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 export const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
