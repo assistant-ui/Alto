@@ -10,10 +10,17 @@
       "type": "Multikey",
       "controller": "did:web:appos.assistant-ui.workers.dev:apps:harvest",
       "publicKeyMultibase": "z6MkkVaaoFLgiwjatMGHpVnfuckVXgd21RvYeFsNApvHQGz1"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:harvest#mint",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:apps:harvest",
+      "publicKeyMultibase": "z6Mkk2wtW1HxgJwDtLXVVi7sQtH5YZNCjNnpKkiY1JJyB1yn"
     }
   ],
   "assertionMethod": [
-    "did:web:appos.assistant-ui.workers.dev:apps:harvest#appos"
+    "did:web:appos.assistant-ui.workers.dev:apps:harvest#appos",
+    "did:web:appos.assistant-ui.workers.dev:apps:harvest#mint"
   ],
   "service": [
     {

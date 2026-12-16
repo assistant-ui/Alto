@@ -15,11 +15,11 @@
 // (cloud/), which runs these same checks before it stores or runs an app's
 // backend. WebCrypto only, no IndexedDB.
 import { checkIdentity, type VerifiedIdentity } from "./identity.ts";
-import { innerBundle, isSigned, isWebBundle, parseSignedBundle, verifySignatures, type SignedBundle } from "./integrity.ts";
+import { bytesHash, isSigned, isWebBundle, parseSignedBundle, verifySignatures, type SignedBundle } from "./integrity.ts";
 import { type BootManifestInfo } from "./boot-manifest.ts";
 import { readManifest, type ManifestInfo } from "./manifest.ts";
 import { parseHead, verifyHead, wholeHead, type RangeHead } from "./range.ts";
-import { hex, sha512, sha512Hex } from "./digest.ts";
+import { equal, hex, sha256, sha512 } from "./digest.ts";
 import {
   asRelease,
   compareReleases,
@@ -31,21 +31,26 @@ import {
 } from "./release.ts";
 
 const hashes = new WeakMap<ArrayBuffer, Promise<string>>();
-/** SHA-512 of a signed bundle's inner .wbn, hex: what the cloud and share links call its hash. Kept per buffer. */
+/**
+ * A bundle's hash, hex: what the cloud and share links call it. A signed appOS bundle's build hash (sections.ts), a
+ * .swbn's SHA-512 of its inner .wbn, and any other bundle's SHA-512. Kept per buffer.
+ */
 export function bundleHash(swbn: ArrayBuffer): Promise<string> {
   let h = hashes.get(swbn);
   if (!h) {
-    h = sha512Hex(innerBundle(new Uint8Array(swbn)));
+    h = bytesHash(new Uint8Array(swbn));
     hashes.set(swbn, h);
   }
   return h;
 }
 
+export { bytesHash };
+
 export interface VerifiedBundle {
-  /** The .wbn inside the signed bundle. */
+  /** The .wbn inside the signed bundle (an appOS bundle: its own bytes). */
   inner: Uint8Array;
   identity: VerifiedIdentity;
-  /** SHA-512 of the inner .wbn, hex. */
+  /** The bundle's hash, hex (bundleHash). */
   bundleHash: string;
   /** The manifest's version ("0" if none: display text when it has a build) and appos.build, if it has one. */
   release: Release & { version: string };
@@ -89,9 +94,26 @@ export async function verifyBundle(bytes: Uint8Array, options: VerifyOptions = {
     throw new VerifyError(isWebBundle(bytes) ? "This app is not signed. appOS runs only signed bundles (.swbn)." : "This is not an app bundle.");
   }
   const signed = parseSignedBundle(bytes);
-  // One SHA-512 of the .wbn: the signatures sign it, and it is the bundle's hash.
-  const wbnHash = await sha512(signed.bundle);
+  // A .swbn: one SHA-512 of the .wbn, which the signatures sign and is the bundle's hash. An appOS bundle: its build
+  // hash, which they sign, and every response against the hash it lists.
+  const wbnHash = signed.app ? signed.app.buildHash : await sha512(signed.bundle);
   const signers = await verifySignatures(signed, wbnHash);
+  if (signed.app) {
+    const { base, index, sections } = signed.app;
+    // Whole, it is exactly its sections and its length: no byte the hashes don't account for. (parseAppBundle checked
+    // the table, and that the responses fill their section after their count.)
+    const end = sections.get("responses")!.end;
+    const trailer = bytes.subarray(end);
+    if (trailer.length !== 9 || trailer[0] !== 0x48 || new DataView(trailer.buffer, trailer.byteOffset, 9).getBigUint64(1) !== BigInt(bytes.length)) {
+      throw new VerifyError("The bundle's length doesn't match its sections. It may have been changed after signing.");
+    }
+    for (const e of index) {
+      const raw = bytes.subarray(base + e.offset, base + e.offset + e.length);
+      if (raw.length !== e.length || !equal(await sha256(raw), e.sha256)) {
+        throw new VerifyError("The bundle's files don't match its signed hashes. It may have been changed after signing.");
+      }
+    }
+  }
   const manifest = readManifest(signed.bundle);
   checkDid(signed, manifest);
   const checked = await checkRelease(signed, signers, manifest, options);
@@ -155,7 +177,7 @@ export async function verifyRangeHead<M extends BootManifestInfo>(head: RangeHea
     throw new VerifyError("The bundle's signed file list names a different version than its manifest.");
   }
   const checked = await checkRelease(head.signed, signers, manifest, options);
-  return { head, bundleHash: hex(list.wbn), ...checked };
+  return { head, bundleHash: hex(list.hash), ...checked };
 }
 
 /**

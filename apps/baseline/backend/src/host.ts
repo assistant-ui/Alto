@@ -1,5 +1,5 @@
 // Baseline's Statewire host: the file's state for the page, its commands, and its MCP server for agents, all
-// one instance, served by appos-statewire's statewireFile (baselineHost). The notes live in the file's SQLite (Store); the
+// one instance, served by @assistant-ui/appos/statewire's statewireFile (baselineHost). The notes live in the file's SQLite (Store); the
 // state is what the page shows, read from there when the host is built and kept in step by each command.
 //
 //   State   { notes: [{ id, text, at }] }   oldest first
@@ -9,13 +9,13 @@
 //           wait_for_events { names?, cursor? }   statewire's: waits for `added`
 //   Events  added   a new note, from the page or an agent
 //
-// Its events live in the file's SQLite too (appos-statewire's fileEvents), so a cursor resumes after the LiveWorker
+// Its events live in the file's SQLite too (@assistant-ui/appos/statewire's fileEvents), so a cursor resumes after the LiveWorker
 // restarts or upgrades. Every change raises its event through file.events, whatever door it came through, so a change
 // made before the host is built (a route of the class's own, a schedule) is kept for the server too. A command names
 // its caller (`by`), so the MCP session that made a note doesn't hear it back. Hooks come from "react", which this package's build (apps/static-app.vite.ts) and scripts/app-stub.mjs read as
 // tap's react-shim, so a hook inside the resource below runs as tap's.
 import { resource } from "@assistant-ui/tap";
-import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "appos-statewire/server";
+import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "@assistant-ui/appos/statewire";
 import { StatewireReject, useStatewireCommands, useStatewireState } from "statewire/host";
 import { useEffect } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
@@ -60,7 +60,7 @@ export class Store {
 /** The file as the host reads and writes it. Baseline (index.ts) gives it. */
 interface BaselineFile {
   notes: Store;
-  /** The file's events (appos-statewire's fileEvents): every change raises its own through it. */
+  /** The file's events (@assistant-ui/appos/statewire's fileEvents): every change raises its own through it. */
   events: FileEvents;
 }
 
@@ -124,7 +124,7 @@ const BaselineHost = resource((file: BaselineFile) => {
 });
 
 /**
- * The file's Statewire host as one fetch handler (appos-statewire's statewireFile): its state for the page at /sw, and
+ * The file's Statewire host as one fetch handler (@assistant-ui/appos/statewire's statewireFile): its state for the page at /sw, and
  * its MCP server for onMcp's request. Built once per LiveWorker, on its first request; `env` is the LiveWorker's.
  */
 export const baselineHost = (file: BaselineFile, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => BaselineHost(file), env, sql);

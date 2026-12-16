@@ -1,6 +1,5 @@
 // The lines each example is about, highlighted in its Source tabs. Files are paths in the example's folder; lines are
-// named by their text, not their number, so an edit can't move a highlight onto another line unnoticed: `pnpm test`
-// fails when a named line is gone or appears twice (scripts/essentials.test.ts).
+// named by their text, not their number, so an edit can't move a highlight onto another line.
 //
 //   "*"            the whole file
 //   "text"         the one line that contains text

@@ -2,7 +2,7 @@
 // (workers/cloud/mint.ts): it holds each app's signing key, so no app code, Mint's included, ever has one. The cloud offers
 // its one host service, "mint", to this app alone, and acts for whoever's request it is (env.appos.host.call).
 //
-// The page calls mint(op, input) over RPC: store, create-store, apps, app, promote, rollback; the cloud refuses any other. Deploys come from the
+// The page calls mint(op, input) over RPC: store, create-store, apps, app, promote, rollback, unlist, relist; the cloud refuses any other. Deploys come from the
 // mint CLI (cli/mint.ts), which sends the build to the cloud itself: a build is bigger than a request to a LiveWorker.
 import { DurableObject } from "cloudflare:workers";
 

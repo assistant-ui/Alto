@@ -1,10 +1,12 @@
 // ShellEntry: the Worker entrypoint the shell (the dashboard) calls: the cloud's API for the person signed in there.
 // Moved out of worker.ts as it was.
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { BUNDLE_HASH } from "../dashboard/src/lib/swbn/integrity";
 import { MEMBERS_ONLY, NotAMember, SignInUnavailable, accountsAuth, sharedVerify, membershipOf } from "./auth";
 import { labelForId, labelForUrl, parseDid } from "../dashboard/src/lib/swbn/identity";
 import type { Upload } from "../dashboard/store-uploads";
 import { BUNDLE_PART_BYTES, MAX_PARTS_BUNDLE_BYTES, type Deployed } from "./deploy";
+import { MAX_HEAD } from "../dashboard/src/lib/swbn/range";
 import { normalizeAppUrl } from "../dashboard/src/lib/remote";
 import { bundleUrl } from "../dashboard/src/lib/bundle-url";
 import { API_PREFIX, cliUrlApp, isPlatformHost, instanceName, parseTarget } from "./routing";
@@ -20,7 +22,7 @@ import { modelCall } from "./ai";
 import { MAX_AI_REQUEST } from "../dashboard/src/lib/ai-call";
 import { parsePolicy } from "./ai-account";
 import { aiByRole, pickHolder } from "./roles";
-import { mintCall, mintDeploy, mintPublic } from "./mint";
+import { mintCall, mintDeploy, mintPublic, mintSign, mintSignParts, mintSignSecrets } from "./mint";
 import { MAX_DEPLOY_BYTES, MintError, parseMintPath } from "./mint-core";
 import { isAiKey } from "./ai-keys";
 import { membersOnly, parseConnectionPolicy, type CustomInput } from "./connections-account";
@@ -38,9 +40,11 @@ import { MAX_PERF, MAX_PERF_BYTES, readPerfReports, reportVersion } from "../das
 import { TOKEN_LIFETIME_S, importSigningKey, mintAppToken, type SigningKey } from "./token";
 import { closeBroker, cloudDbatStore, mintFor, openBroker, type MintResult, type Requester } from "./dbat";
 import { fail, json } from "./answers";
-import { parseDevice, parsePushPolicy, pushEndpoint, vapidKey, type PushPolicy, type PushSummary } from "./push";
+import { agentsRoute } from "./agent-sessions-routes";
+import { SESSION_APP } from "./agent-sessions";
+import { deviceSummary, parseDevice, parsePushPolicy, pushDeviceId, pushEndpoint, vapidKey, type PushDevice, type PushDeviceSummary, type PushPolicy, type PushSummary } from "./push";
 import type { AppStore } from "./app-store";
-import { Drive, type DriveOp, type Env, HASH, LIMITS, type Profile, STORE_CATALOG, aiBudget, aiGrant, bundleKey, getPublicWith, jsonBody, log, platformKeys, safeDecode, shellOrigins, storeOrigins } from "./worker";
+import { Drive, type DriveOp, type Env, LIMITS, type Profile, STORE_CATALOG, aiBudget, aiGrant, bundleKey, getPublicWith, jsonBody, log, platformKeys, safeDecode, shellOrigins, storeOrigins } from "./worker";
 
 class BodyTooBig extends Error {}
 
@@ -132,17 +136,19 @@ export function decidedAt(request: Request, now = Date.now()): number {
 }
 
 /** An Inbox still on the code before pushes, for minutes after a deploy (or after a revert): it has no push methods yet. */
-const oldInbox = (e: unknown) => e instanceof Error && /does not implement the method "(pushApps|setPushApps|addDevice|removeDevices)"/.test(e.message);
+const oldInbox = (e: unknown) => e instanceof Error && /does not implement the method "(pushApps|setPushApps|addDevice|removeDevices|devices)"/.test(e.message);
 
 /**
  * Web push (workers/cloud/push.ts), for the shell (workers/dashboard/src/lib/push.ts): GET /push, the key it subscribes
  * with and each app's notifications grant; PUT /push/apps { [did]: { allowed, name } | null }, from its grant outbox,
  * taken only over an earlier decision (decidedAt) and answering the one that stands; PUT /push/devices, a device's
- * subscription as PushSubscription.toJSON() gives it; DELETE /push/devices { endpoint }, a device turned off or
- * signed out of. An Inbox on older code answers no key and no grants, and refuses a change for now (503), which the
- * shell sends again.
+ * subscription as PushSubscription.toJSON() gives it, with its browser's userAgent for its label; DELETE /push/devices
+ * { endpoint }, a device turned off or signed out of. GET /push/devices lists the person's devices by id (pushDeviceId),
+ * with when each was turned on and its label, never an endpoint or a key; DELETE /push/devices/<id> removes one from
+ * another device, a lost or stolen one, so it gets no more pushes. An Inbox on older code answers no key and no grants,
+ * and refuses anything else for now (503), which the shell sends again.
  */
-async function pushRoute(request: Request, path: string, user: string, env: Env, exports: any): Promise<Response> {
+export async function pushRoute(request: Request, path: string, user: string, env: Env, exports: any): Promise<Response> {
   const inbox = exports.Inbox.getByName(user);
   try {
     if (path === "/push" && request.method === "GET") {
@@ -177,10 +183,23 @@ async function pushRoute(request: Request, path: string, user: string, env: Env,
       await inbox.removeDevices([endpoint]);
       return json({ ok: true });
     }
+    if (path === "/push/devices" && request.method === "GET") {
+      const devices: PushDevice[] = await inbox.devices();
+      return json({ devices: await Promise.all(devices.map(deviceSummary)) } satisfies { devices: PushDeviceSummary[] });
+    }
+    const one = /^\/push\/devices\/([\w-]{16})$/.exec(path);
+    if (one && request.method === "DELETE") {
+      // Only this person's Inbox is looked in: an id of anyone else's device removes nothing.
+      const devices: PushDevice[] = await inbox.devices();
+      const ids = await Promise.all(devices.map((d) => pushDeviceId(d.endpoint)));
+      const endpoints = devices.filter((_, i) => ids[i] === one[1]).map((d) => d.endpoint);
+      if (endpoints.length) await inbox.removeDevices(endpoints);
+      return json({ ok: true });
+    }
   } catch (e) {
     if (!oldInbox(e)) throw e;
     log("push-inbox-old", {});
-    if (request.method === "GET") return json({ key: null, apps: {} } satisfies PushSummary);
+    if (path === "/push" && request.method === "GET") return json({ key: null, apps: {} } satisfies PushSummary);
     return fail("unavailable", "Notifications are being updated. Try again in a minute.", 503);
   }
   return fail("not-found", "Not found", 404);
@@ -308,6 +327,11 @@ async function connectionsRoute(request: Request, path: string, user: string, en
   /** What a custom connection is added for, as the shell names it: the app, and one of its files the person may write to. */
   const customInput = async (b: Record<string, unknown>): Promise<CustomInput | Response> => {
     const { app, liveWorker, url, label } = b;
+    // A connection for the person's agent sessions (agent-session.ts): bound to their account, opened per session.
+    if (app === SESSION_APP) {
+      if (liveWorker !== undefined || typeof url !== "string") return fail("bad-request", "Send { app, url } for your agent sessions.", 400);
+      return { app, url, ...(typeof label === "string" ? { label } : {}) };
+    }
     if (typeof app !== "string" || !parseDid(app)) return fail("bad-did", "Name the app by its DID.", 400);
     if (typeof url !== "string") return fail("bad-request", "Send { app, url }.", 400);
     if (liveWorker !== undefined) {
@@ -562,8 +586,35 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
   }
 
   async #mint(request: Request, path: string, user: string): Promise<Response> {
-    if (request.method !== "POST") return fail("method", "POST it.", 405);
+    const parts = path === "/cli/mint/sign-parts";
+    if (request.method !== "POST" && !(parts && request.method === "PUT")) return fail("method", "POST it.", 405);
     try {
+      if (parts) {
+        // A build over the cap, signed in parts (mint.ts mintSignParts): POST ?did=&size= with its file list starts it,
+        // PUT ?did=&id=&part= sends each part, POST ?did=&id= { etags } ends it and answers the integrity block.
+        const q = new URL(request.url).searchParams;
+        const id = q.get("id");
+        if (request.method === "PUT") {
+          const bytes = await readRequestCapped(request, BUNDLE_PART_BYTES);
+          if (!bytes) return fail("too-big", `A part is at most ${BUNDLE_PART_BYTES >> 20} MB.`, 413);
+          return json(await mintSignParts(this.ctx.exports, user, q.get("did"), { step: "part", id: id ?? "", part: Number(q.get("part")), bytes }));
+        }
+        if (id) {
+          const body = (await jsonBody(request)) as { etags?: unknown } | null;
+          const etags = body?.etags;
+          if (!Array.isArray(etags) || etags.some((e) => typeof e !== "string")) return fail("bad-request", "Send the parts' etags, in order.", 400);
+          return json(await mintSignParts(this.ctx.exports, user, q.get("did"), { step: "end", id, etags: etags as string[] }));
+        }
+        const list = await readRequestCapped(request, MAX_HEAD);
+        if (!list) return fail("too-big", "The file list is too big.", 413);
+        return json(await mintSignParts(this.ctx.exports, user, q.get("did"), { step: "begin", size: Number(q.get("size")), list }));
+      }
+      if (path === "/cli/mint/sign-secrets") {
+        // A server secrets upload's payload (secrets.ts), signed with the key Mint holds for its app: { did, sig }.
+        const payload = await readRequestCapped(request, MAX_UPLOAD_BYTES);
+        if (!payload) return fail("too-big", SECRETS_TOO_BIG, 413);
+        return json(await mintSignSecrets(this.ctx.exports, user, payload));
+      }
       if (path === "/cli/mint/call") {
         const body = (await jsonBody(request)) as { op?: unknown; input?: unknown } | null;
         if (!body || typeof body.op !== "string") return fail("bad-request", "Send { op, input }.", 400);
@@ -573,6 +624,13 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       const bytes = await readRequestCapped(request, MAX_DEPLOY_BYTES);
       if (!bytes) return fail("too-big", `A build is capped at ${MAX_DEPLOY_BYTES >> 20} MB.`, 413);
       if (!bytes.length) return fail("bad-request", "Send the app's .wbn (or .swbn) as the body.", 400);
+      if (path === "/cli/mint/sign") {
+        // Only the signed bundle comes back; publishing it is the App Store upload, which takes the proof.
+        const s = await mintSign(this.ctx.exports, user, bytes);
+        return new Response(s.swbn as Uint8Array<ArrayBuffer>, {
+          headers: { "content-type": "application/octet-stream", "cache-control": "no-store", "x-appos-did": s.did, "x-appos-bundle-hash": s.hash, "x-appos-upload-proof": s.proof },
+        });
+      }
       return json(await mintDeploy(this.ctx.exports, user, { app: q.get("app") ?? "", bytes, note: q.get("note") ?? undefined, store: q.get("store") ?? undefined }));
     } catch (e) {
       if (e instanceof MintError) return fail(e.code, e.message, e.status);
@@ -772,7 +830,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       const q = url.searchParams;
       if (request.method === "PUT") {
         const [hash, upload, n] = [q.get("hash") ?? "", q.get("upload") ?? "", Number(q.get("part"))];
-        if (!HASH.test(hash) || !upload || !Number.isInteger(n) || n < 1 || n > MAX_PARTS_BUNDLE_BYTES / BUNDLE_PART_BYTES) {
+        if (!BUNDLE_HASH.test(hash) || !upload || !Number.isInteger(n) || n < 1 || n > MAX_PARTS_BUNDLE_BYTES / BUNDLE_PART_BYTES) {
           return fail("bad-request", "Name the upload and the part: ?hash=&upload=&part=.", 400);
         }
         if (!(await this.ctx.exports.AppStore.getByName(did).partOpen(hash, upload, n))) return fail("no-upload", "That upload isn't open: start it again.", 404);
@@ -792,7 +850,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       else to.searchParams.set("publish", "");
       return this.ctx.exports.AppStore.getByName(did).fetch(new Request(to, { method: "POST", body: request.body, headers: { "content-length": request.headers.get("content-length") ?? "" } }));
     }
-    const m =/^\/bundles\/([^/]+)(?:\/([0-9a-f]{128}))?(\/info)?$/.exec(path);
+    const m =/^\/bundles\/([^/]+)(?:\/((?:[0-9a-f]{64}){1,2}))?(\/info)?$/.exec(path);
     if (m) {
       const did = didIn(m[1]);
       if (!did) return fail("bad-did", "Not a supported DID.", 400);
@@ -957,8 +1015,9 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       return json({ id, handle, ...(profile?.name ? { name: profile.name } : {}), ...(profile?.image ? { image: profile.image } : {}) });
     }
     // Mint (workers/cloud/mint.ts), from its CLI on the person's device login: /cli/mint/call { op, input }, and
-    // /cli/mint/deploy?app=&note=&store= with the bundle as the body.
-    if (path === "/cli/mint/call" || path === "/cli/mint/deploy") return this.#mint(request, path, user);
+    // /cli/mint/deploy?app=&note=&store= with the bundle as the body, and /cli/mint/sign with an app's .wbn (a key Mint holds).
+    // /cli/mint/sign-parts: the same for a build over the cap, in parts. /cli/mint/sign-secrets: a secrets upload's payload.
+    if (path === "/cli/mint/call" || path === "/cli/mint/deploy" || path === "/cli/mint/sign" || path === "/cli/mint/sign-parts" || path === "/cli/mint/sign-secrets") return this.#mint(request, path, user);
     // A file's address: the page's, or a CLI's on its device login (the Board CLI's board attach).
     if ((path === "/path" || path === "/cli/path") && request.method === "GET") return this.#resolvePath(new URL(request.url).searchParams.get("p") ?? "", user);
     // The person's file tree (workers/cloud/drive.ts): the page's, or a CLI's on their device login.
@@ -1057,6 +1116,10 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     // A change made under one account (the shell's grant outbox names it, ?as=) never lands in another's.
     const as = new URL(request.url).searchParams.get("as");
     if (as !== null && as !== user) return fail("other-user", "Someone else is signed in here now. This change waits for its own account.", 409);
+    // Agent sessions (agent-session.ts): the Agents page's, or appos session on the CLI's device login.
+    if (path === "/agents" || path.startsWith("/agents/") || path === "/cli/agents" || path.startsWith("/cli/agents/")) {
+      return agentsRoute(request, path.startsWith("/cli/") ? path.slice(4) : path, user, path.startsWith("/cli/"), { origin: shellOrigins(this.env)[0] ?? "", exports: this.ctx.exports });
+    }
     if (path === "/ai" || path.startsWith("/ai/")) return aiRoute(request, path, user, this.env, this.ctx.exports, (p) => this.ctx.waitUntil(p));
     if (path === "/roles" || path.startsWith("/roles/")) return rolesRoute(request, path, user, this.ctx.exports);
     if (path === "/connections" || path.startsWith("/connections/")) return connectionsRoute(request, path, user, this.env, this.ctx.exports);

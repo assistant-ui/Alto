@@ -44,7 +44,7 @@ export interface Person {
   handle?: string;
   /**
    * Whether they are an App Store member (workers/dashboard/store.ts), given the extra members' emails. Only accounts'
-   * sign-ins say; the email stays in here.
+   * sign-ins say. The email isn't on Person: membershipOf hands it to the Directory alone (handles.ts).
    */
   member?(extraMembers: string): boolean;
   /**

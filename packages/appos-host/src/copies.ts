@@ -7,8 +7,8 @@ import { normalizeAppUrl } from "../../../workers/dashboard/src/lib/remote.ts";
 import { SALT_RE, writeFragment } from "../../../workers/dashboard/src/lib/fragment.ts";
 import { toBase64Url } from "../../../workers/dashboard/src/lib/swbn/keys.ts";
 import { confirmTrust, hiddenBootFrame, warmSandboxOrigin } from "../../../workers/dashboard/src/lib/sandbox-frame.ts";
-import { innerBundle } from "../../../workers/dashboard/src/lib/swbn/integrity.ts";
-import { sha256Hex, sha512Hex } from "../../../workers/dashboard/src/lib/swbn/digest.ts";
+import { bytesHash, innerBundle } from "../../../workers/dashboard/src/lib/swbn/integrity.ts";
+import { sha256Hex } from "../../../workers/dashboard/src/lib/swbn/digest.ts";
 import { readManifest, type ManifestInfo } from "../../../workers/dashboard/src/lib/swbn/manifest.ts";
 import { embedRecordKeys, manifestKept, readEmbedCache, writeEmbedRecord } from "./embed-cache.ts";
 import type { Release } from "../../../workers/dashboard/src/lib/swbn/release.ts";
@@ -260,7 +260,7 @@ export async function stageBundle(id: string, bundle: ArrayBuffer, options: Stag
     const confirmed = await confirmTrust(id, trust, asTrust(answer.trust));
     await keepTrust(store, origin, { ...confirmed, highest: release });
     // Its hashes are this page's own, of the bytes it sent: the answer's could pin the copy to a build the app chose.
-    noteApplied(id, await sha256Hex(new Uint8Array(bundle)), await sha512Hex(inner), manifest, release);
+    noteApplied(id, await sha256Hex(new Uint8Array(bundle)), await bytesHash(new Uint8Array(bundle)), manifest, release);
   }
   return { ...release, applied: answer.applied === true };
 }

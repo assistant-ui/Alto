@@ -10,6 +10,7 @@
     "did": "did:web:appos.assistant-ui.workers.dev:apps:calendar",
     "update": "https://appos.assistant-ui.workers.dev/apps/calendar/updates.json",
     "home": true,
+    "embeddableFiles": true,
     "actors": { "Calendar": { "main": "backend.js" } },
     "network": ["oauth2.googleapis.com", "www.googleapis.com"]
   }

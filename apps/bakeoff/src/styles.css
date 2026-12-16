@@ -1,5 +1,3 @@
 /* The look is appOS's (packages/appos-ui): nomOS's and the Board's tokens, type and components. */
 @import "appos-ui/styles.css";
 @import "appos-ui/highlight.css";
-/* atif-ui: a run's trace (trace.tsx). */
-@import "atif-ui/styles.css";

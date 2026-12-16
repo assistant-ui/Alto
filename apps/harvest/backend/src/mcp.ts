@@ -28,9 +28,9 @@
 //   State   { head }  when the file last changed (ms; one more than before when two changes share a millisecond): it
 //                     moves with every change, and the page reads again over REST when it does (main.tsx)
 //
-// One statewire host serves both (appos-statewire's statewireFile, as the baseline app's): one instance, the file,
+// One statewire host serves both (@assistant-ui/appos/statewire's statewireFile, as the baseline app's): one instance, the file,
 // whose commands post and mark as the caller. The items live in the file's SQLite (items.ts).
-// Events live there too (appos-statewire's fileEvents), so a cursor resumes after the LiveWorker restarts or
+// Events live there too (@assistant-ui/appos/statewire's fileEvents), so a cursor resumes after the LiveWorker restarts or
 // upgrades. A post or a mark names its caller (`by`), so the MCP session that made it doesn't hear it back.
 // A change made while this server isn't built (it is built on the file's first request to /sw or /mcp, and a restart
 // or an upgrade starts the file without it), a migration's too, goes into the file's SQLite as the server keeps its
@@ -40,7 +40,7 @@
 // react-shim, so a hook inside the resource below runs as tap's.
 import { resource } from "@assistant-ui/tap";
 import { useEffect } from "react";
-import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "appos-statewire/server";
+import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "@assistant-ui/appos/statewire";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { IN_PROGRESS_MS, MAX_BYTES, PREVIEW_CHARS, SEVERITIES, SOURCES, STATES, isKey, isSource, originOf, parseFacts, parseMark, type Facts, type From, type Items, type Mark, type Source } from "./items";
@@ -48,7 +48,7 @@ import { IN_PROGRESS_MS, MAX_BYTES, PREVIEW_CHARS, SEVERITIES, SOURCES, STATES, 
 /** The file as the MCP server reads and writes it. Harvest (index.ts) gives it. */
 export interface HarvestFile {
   items: Items;
-  /** The file's events, `posted` and `marked` (appos-statewire's fileEvents): every change through any door raises one. */
+  /** The file's events, `posted` and `marked` (@assistant-ui/appos/statewire's fileEvents): every change through any door raises one. */
   events: FileEvents;
   /**
    * Adds an item and raises `posted` with `by`; with a key, updates the item of that source and key instead, if there
@@ -286,7 +286,7 @@ const HarvestHost = resource((file: HarvestFile) => {
 });
 
 /**
- * The file's Statewire host as one fetch handler (appos-statewire's statewireFile): its state for the page at /sw, and
+ * The file's Statewire host as one fetch handler (@assistant-ui/appos/statewire's statewireFile): its state for the page at /sw, and
  * its MCP server for onMcp's request. Built once per LiveWorker, on its first request; `env` is the LiveWorker's.
  */
 export const harvestHost = (file: HarvestFile, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => HarvestHost(file), env, sql);

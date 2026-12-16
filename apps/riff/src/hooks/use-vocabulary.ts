@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { canWrite } from "@assistant-ui/appos";
+import { canWrite } from "appos-ui/live";
 import { DEFAULT_VOCABULARY, VocabularySchema } from "@shared/protocol";
 import { openFile } from "@/engine/store";
 

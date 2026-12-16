@@ -16,7 +16,7 @@
 // Who calls is the person the platform verified, with their role on the file (env.appos.caller()). Anyone on the file
 // reads; only its owner and editors append (canWrite), an editor only under the machines they import (store.ts).
 import { DurableObject } from "cloudflare:workers";
-import { canWrite } from "appos-statewire/server";
+import { canWrite } from "@assistant-ui/appos/statewire";
 import { tracelakeHost } from "./host";
 import { Refusal, Store, type Blobs } from "./store";
 
