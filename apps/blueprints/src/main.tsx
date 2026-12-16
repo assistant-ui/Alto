@@ -5,8 +5,9 @@
 // the agent that made it. A proposal is acknowledged in one tap (a removal asks first); rejecting and sending back take
 // a line. Only the owner gets these decisions; an editor or viewer reads. Each decision moves on to the next change
 // that waits. The page reads again as the file changes (its Statewire state, mcp.ts), without moving what you're
-// reading; nothing spins. Everything is read from and written to the file's LiveWorker (backend/src/index.ts); nothing
-// is kept here. Drawn with appos-ui, as nomOS and the Board are.
+// reading; nothing spins, and a line under the header says when the file can't be reached. Everything is read from and
+// written to the file's LiveWorker (backend/src/index.ts); nothing is kept here. Drawn with appos-ui, as nomOS and the
+// Board are.
 //
 // Routes (the page's own paths, so a shell can open one: appos:navigate):
 //   /                    what waits for you, the blueprints, the reviews, what went back to its author
@@ -22,6 +23,7 @@ import { Button, confirm, Textarea } from "appos-ui";
 import { History } from "lucide-react";
 import { DiffRows, LineCounts, lineDiff, patchLines, tally, type DiffLine } from "appos-ui/diff";
 import { keep, kept } from "appos-ui/kept";
+import { Offline } from "appos-ui/live";
 import { composing } from "appos-ui/keys";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -29,7 +31,7 @@ import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
 import type { Proposal } from "../backend/src/store";
 import { inline, render } from "./markdown";
-import { call, Colophon, errorText, go, Header, isOwner, keepPlace, Link, liveWorker, onNavigate, Page, plural, post, Quiet, reportSelection, Row, Screen, Section, setMarkSpace, setWorker, Tag, Time } from "./page";
+import { call, Colophon, errorText, go, Header, isOwner, keepPlace, Link, liveWorker, onNavigate, Page, plural, post, Quiet, reportSelection, Row, Screen, Section, setMarkSpace, setWorker, Status, Tag, Time } from "./page";
 import { ReviewRow, ReviewScreen, ReviewsScreen } from "./reviews";
 import { blueprintShown, liveRead, load, routeOf, type Asking, type BlueprintShown, type HistoryShown, type Listed, type Shown, type Summary, type View } from "./routes";
 
@@ -790,7 +792,7 @@ function App() {
   }, []);
   // Live: each change in the file moves its head, and the page reads in what changed.
   const [transport] = useState(() => cloudTransport<Live>(liveWorker()));
-  const { state } = useStatewire<Live | undefined>({ transport });
+  const { state, connection } = useStatewire<Live | undefined>({ transport });
   const head = state?.head;
   const heard = useRef<number | undefined>(undefined);
   useEffect(() => {
@@ -801,6 +803,11 @@ function App() {
     if (head !== was) void refresh();
   }, [head]);
   if (!s) return null;
+  // Writes go over REST, so a dropped stream only means what's shown may be behind.
+  return <Status value={<Offline connection={connection} className="border-b px-gutter py-1.5" />}>{screenOf(s)}</Status>;
+}
+
+function screenOf(s: Shown) {
   switch (s.name) {
     case "list":
       return <ListScreen s={s} />;

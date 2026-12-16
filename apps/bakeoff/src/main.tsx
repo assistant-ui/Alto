@@ -24,7 +24,7 @@ import { baseOfQuery, defaultBase, type Base } from "./compare";
 import { CraftPanel } from "./craft";
 import { EMPTY, Files } from "./files";
 import { ago } from "appos-ui/ago";
-import { useCanWrite } from "appos-ui/live";
+import { useCanWrite, Waiting } from "appos-ui/live";
 import { keep, kept } from "appos-ui/kept";
 import { errorText, hostOf, makerOf, plural, size, titleOf, took } from "./words";
 
@@ -622,7 +622,7 @@ function Bakeoff({ worker }: { worker: LiveWorker }) {
       )}
       <main className="mx-auto max-w-6xl px-gutter pb-10">
         {!runs ? (
-          <Waiting client={client} worker={worker} />
+          <Waiting connection={client.connection} worker={worker} loading="Loading the runs…" failed="The runs didn't load." />
         ) : place.run === undefined ? (
           <Runs client={client} runs={runs} canEdit={canEdit} />
         ) : run ? (
@@ -632,52 +632,6 @@ function Bakeoff({ worker }: { worker: LiveWorker }) {
         )}
       </main>
     </>
-  );
-}
-
-/**
- * Before the file's state comes: that it's on its way, or why it can't come, and Try again. A stream that stopped says
- * only its HTTP status, so the file's own answer (_info) says why: deleted, not shared with you, its host away. A stop
- * is reported to appOS (appos.reportError) with the words shown.
- */
-function Waiting({ client, worker }: { client: Client; worker: LiveWorker }) {
-  const connection = client.connection;
-  const stopped = connection.status === "stopped";
-  const [why, setWhy] = useState<string>();
-  useEffect(() => {
-    setWhy(undefined);
-    if (!stopped) return;
-    let live = true;
-    const stream = connection.message;
-    worker.info().then(
-      () => appos.reportError("runs-didnt-load", stream),
-      (e: unknown) => {
-        appos.reportError("runs-didnt-load", e);
-        if (live) setWhy(errorText(e));
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [stopped, worker]);
-  if (!connection.degraded) {
-    return (
-      <p className="flex items-center justify-center gap-2 py-10 text-muted-foreground">
-        <LoaderCircle aria-hidden className="size-4 animate-spin" />
-        Loading the runs…
-      </p>
-    );
-  }
-  const said = connection.status === "stopped" ? (why ?? connection.message) : (connection.message ?? connection.lastError);
-  return (
-    <div className="flex flex-col items-center gap-2 py-10 text-center">
-      <p>{stopped ? "The runs didn't load." : "Can't reach this file. Trying again…"}</p>
-      {said && <p className="text-meta text-muted-foreground">{said}</p>}
-      <Button className="mt-1" variant="outline" size="sm" onClick={() => connection.reconnect()}>
-        <RotateCcw />
-        Try again
-      </Button>
-    </div>
   );
 }
 
