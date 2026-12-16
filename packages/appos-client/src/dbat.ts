@@ -219,6 +219,11 @@ export interface DirectBackend {
   build(again: boolean): Promise<string | undefined>;
   version: string;
   buildNumber?: number;
+  /**
+   * "viewer": this frame is a file another app shows (appos.embedFile), read-only: each call says so, and the host runs
+   * it as a viewer at most (x-appos-role-cap, or appos_cap on a socket, which carries no headers).
+   */
+  cap?: "viewer";
 }
 
 /** The subprotocol a socket's token rides in, and the one the host answers when the app named none (routing.ts). */
@@ -242,6 +247,7 @@ export async function directSocket(b: DirectBackend, path: string, protocols: re
   url.searchParams.set("appos_v", encodeURIComponent(b.version));
   if (b.buildNumber !== undefined) url.searchParams.set("appos_b", String(b.buildNumber));
   if (hash) url.searchParams.set("appos_h", hash);
+  if (b.cap) url.searchParams.set("appos_cap", b.cap);
   const ws = new WebSocket(url, [APP_PROTOCOL, `${BEARER_PROTOCOL}${token}`, ...own]);
   ws.binaryType = "arraybuffer";
   // The platform's subprotocol isn't the app's: it reads as none.
@@ -265,6 +271,7 @@ export async function directFetch(b: DirectBackend, path: string, init: { method
     h.set("x-appos-client-version", encodeURIComponent(b.version));
     if (b.buildNumber !== undefined) h.set("x-appos-client-build", String(b.buildNumber));
     if (hash) h.set("x-appos-client-hash", hash);
+    if (b.cap) h.set("x-appos-role-cap", b.cap);
     return fetch(url, { method: init.method, headers: h, body: init.body, signal: init.signal ?? null, mode: "cors", credentials: "omit", cache: "no-store", redirect: "manual" });
   };
   const errorOf = async (res: Response) => ((await res.clone().json().catch(() => null)) as { error?: unknown } | null)?.error;

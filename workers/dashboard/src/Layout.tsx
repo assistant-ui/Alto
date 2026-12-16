@@ -2,11 +2,12 @@ import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore, type
 import { useReorder } from "./components/useReorder";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { AppIcon } from "./components/AppIcon";
+import { Icon } from "./components/Icon";
 import { ErrorBoundary, errorText } from "./components/ErrorBoundary";
 import { DropToInstall } from "./components/DropToInstall";
 import { InstallLink } from "./components/InstallLink";
 import { PwaPrompts } from "./components/PwaPrompts";
-import { AllowSheet, DbatBroker } from "./lib/dbat";
+import { AllowSheet, DbatBroker, useAllowWanted } from "./lib/dbat";
 import { closeTab, getTabs, lastUsedTab, openTab, reorderTabs, useIsAwake, useTabInfo, useTabs } from "./lib/tabs";
 import { closeSide, isWide, openFromApp, pruneSide, setMain, sideId, useWindows } from "./lib/windows";
 import { HomeTab } from "./components/HomeTab";
@@ -91,7 +92,7 @@ export function Layout() {
       openWhenReady(id, () => navigate(`/apps/${id}`));
     };
     window.addEventListener(OPEN_LIVE_FILE, open);
-    // The shell's own ways in (its menu, Home's dock, the "Set up AI" prompt), or an app's appos.openSettings().
+    // The shell's own ways in (its menu, the "Set up AI" prompt), or an app's appos.openSettings().
     const settings = (e: Event) => setSettings((e as CustomEvent<SettingsPane | null>).detail ?? "ai");
     window.addEventListener(OPEN_SETTINGS, settings);
     // Home's or the Files app's "Share…" (with the file's title), or an app's appos.share(id).
@@ -137,8 +138,10 @@ export function Layout() {
   // Closed at one of its addresses: Home is what shows, so that is where the tab is.
   const closeSettings = () => {
     setSettings(null);
-    if (paneAt(window.location.pathname)) navigate("/home", { replace: true });
+    if (paneAt(window.location.pathname)) navigate("/", { replace: true });
   };
+  // A host's Allow sheet (back from Add account's connect) needs its tap: Settings steps aside, and comes back after.
+  const allowWanted = useAllowWanted();
   const picking = Boolean(useSyncExternalStore(onPicks, currentPick, currentPick));
   const prompting = useSyncExternalStore(onAnyPrompt, anyPrompt, anyPrompt);
   const [voiceShown, setVoiceShown] = useState(false);
@@ -199,7 +202,7 @@ export function Layout() {
           <AgentBridge />
         </Suspense>
       )}
-      {settings && (
+      {settings && !allowWanted && (
         <Suspense fallback={null}>
           <SettingsDialog pane={settings} onPane={setSettings} onClose={closeSettings} />
         </Suspense>
@@ -272,7 +275,7 @@ function AppTab({ id, active, reorder }: { id: string; active: boolean; reorder:
     closeTab(id);
     if (active) {
       const next = lastUsedTab(id);
-      navigate(next ? `/apps/${next}` : "/home");
+      navigate(next ? `/apps/${next}` : "/");
     }
   };
   return (
@@ -335,9 +338,7 @@ function AppTab({ id, active, reorder }: { id: string; active: boolean; reorder:
         onPointerDown={(e) => e.stopPropagation()}
         onClick={close}
       >
-        <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden>
-          <path d="M2.5 2.5l5 5M7.5 2.5l-5 5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-        </svg>
+        <Icon name="cancel-01" size={14} />
       </button>
     </li>
   );

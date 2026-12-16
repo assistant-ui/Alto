@@ -1,4 +1,4 @@
-// appOS's landing page, for everyone at / (workers/dashboard/worker.ts shellFile); Home is at /home. Ported from
+// appOS's landing page, for everyone at /home (workers/dashboard/worker.ts shellFile); Home is at /. Ported from
 // assistant-ui/appOS.docs (app/page.tsx, by Ellie); its docs are the appOS examples gallery's, which this links to.
 import { EXAMPLES_APP } from "../src/name";
 import diagram from "./hosted-vs-appos.svg?raw";
@@ -9,12 +9,19 @@ import { CounterPreview, Showcase, type ShowcaseItem } from "./Showcase";
 const GALLERY = EXAMPLES_APP;
 const DOCS = `${GALLERY}#/what-is-appos`;
 
-const HOME = "/home";
-/** Sign in comes back to Home; the shell puts a #fragment (a link's key) back as it starts (members-only.ts SIGN_IN_JS). */
-const SIGN_IN = `/api/auth/login?return=${encodeURIComponent(HOME)}`;
+const HOME = "/";
+/**
+ * Sign in comes back to Home, with what a signed-out link to it carried (/?install=…, sent here by worker.ts shellFile)
+ * but not a sign-in's error; the shell puts a #fragment (a link's key) back as it starts (members-only.ts SIGN_IN_JS).
+ */
+const query = new URLSearchParams(location.search);
+query.delete("error");
+query.delete("error_description");
+const BACK = `${HOME}${query.size ? `?${query}` : ""}`;
+const SIGN_IN = `/api/auth/login?return=${encodeURIComponent(BACK)}`;
 function keepHash() {
   try {
-    if (location.hash) sessionStorage.setItem("appos:return-hash", JSON.stringify({ path: HOME, hash: location.hash }));
+    if (location.hash) sessionStorage.setItem("appos:return-hash", JSON.stringify({ path: BACK, hash: location.hash }));
   } catch {}
 }
 /** Signed in with access: the worker marks the page (worker.ts landingPage), and its button opens Home. */
@@ -144,7 +151,7 @@ export function Landing() {
         actions={
           SIGNED_IN ? (
             <ButtonLink href={HOME} size="sm">
-              Open Home
+              Open appOS
             </ButtonLink>
           ) : (
             <ButtonLink href={SIGN_IN} size="sm" onClick={keepHash}>

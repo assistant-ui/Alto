@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { applyUpdate, dismissIosHint, shouldShowIosHint, usePwa } from "../lib/pwa";
 import { PRODUCT_NAME } from "../name";
+import { Icon } from "./Icon";
 
 /** Shows the iOS hint again (the Install appOS menu item, src/components/HeaderMenus.tsx). */
 export const SHOW_IOS_HINT = "appos:show-ios-hint";
@@ -35,32 +36,13 @@ export function PwaPrompts() {
       {iosHint && !updateReady && (
         <div className="pwa-banner" role="region" aria-label={`Install ${PRODUCT_NAME}`}>
           <span>
-            Install {PRODUCT_NAME}: tap <ShareIcon /> Share, then Add to Home Screen.
+            Install {PRODUCT_NAME}: tap <Icon name="share-03" size={14} /> Share, then Add to Home Screen.
           </span>
           <button className="ghost" aria-label="Close" onClick={() => setIosHint(false)}>
-            ×
+            <Icon name="cancel-01" size={14} />
           </button>
         </div>
       )}
     </>
-  );
-}
-
-function ShareIcon() {
-  return (
-    <svg
-      className="share-icon"
-      viewBox="0 0 16 16"
-      width="14"
-      height="14"
-      aria-hidden
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.4"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M8 1.5v8.5M5 4.5l3-3 3 3M4.5 7H3.5v7.5h9V7h-1" />
-    </svg>
   );
 }

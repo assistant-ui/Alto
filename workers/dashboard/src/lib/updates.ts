@@ -26,6 +26,7 @@
 // naming the new hosts (askHeld). Allow installs it; Not now keeps the installed build until the app opens again.
 //
 // Check in the background at launch, every CHECK_INTERVAL_MS and by hand.
+import { authorLine } from "./publisher";
 import {
   getApp,
   listApps,
@@ -915,6 +916,7 @@ export function askHeld(id: string, { opening = false } = {}): Promise<CheckResu
       appName: shownName(app.name),
       icon: app.icon,
       appKey: app.key,
+      publisher: authorLine(app),
       from: releaseLabel(releaseOf(app)),
       to: releaseLabel(held),
       hosts: hostsText(held.hosts),

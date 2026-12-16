@@ -11,6 +11,8 @@ export interface OwnerPrompt {
   appName: string;
   icon?: string;
   appKey: string;
+  /** Who the app is by, as appOS checked it (publisher.ts authorLine). */
+  publisher: string;
   fileName: string;
   /** More room: the bytes asked for, and what the file has now. Absent, with no `fork`: opening it to the open web. */
   storage?: { bytes: number; has: number };

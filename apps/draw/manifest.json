@@ -9,6 +9,7 @@
     "apis": ["files"],
     "did": "did:web:simonfarshid.com:apps:draw",
     "update": "https://appos.assistant-ui.workers.dev/apps/draw/updates.json",
+    "embeddableFiles": true,
     "actors": { "Board": { "main": "backend.js" } }
   }
 }

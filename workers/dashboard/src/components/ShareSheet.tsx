@@ -18,6 +18,7 @@ import { accessChange, initials, linkAccess, linkToCopy, type LinkAccess, type S
 import { AGENT_VIA, type AgentVia } from "../lib/agent-scopes";
 import { Avatar } from "./Avatar";
 import { Dialog } from "./Dialog";
+import { Icon } from "./Icon";
 import { Menu, MenuItem, MenuSeparator } from "./Menu";
 
 interface Person {
@@ -376,7 +377,7 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
           <h3 id="sharing-link-title">Link access</h3>
           <div className="sharing-link">
             <span className="sharing-link-icon" aria-hidden>
-              {access === "none" ? <Glyph kind="lock" /> : <Glyph kind="globe" />}
+              <Icon name={access === "none" ? "square-lock-02" : "globe-02"} />
             </span>
             <span className="sharing-who">
               <MenuButton
@@ -476,7 +477,7 @@ function MenuButton<T extends string>({
         }}
       >
         <span className="sharing-pick-label">{children}</span>
-        <Glyph kind="chevron" />
+        <Icon name="arrow-down-01" size={14} />
       </button>
       {isOpen && (
         <Menu label={name} anchor={trigger.current} align={align} onClose={() => setOpen(null)}>
@@ -500,27 +501,3 @@ function MenuButton<T extends string>({
   );
 }
 
-
-const GLYPHS = {
-  chevron: <path d="M7 10l5 5 5-5" />,
-  lock: (
-    <>
-      <rect x="5" y="11" width="14" height="9" rx="2" />
-      <path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3" />
-    </>
-  ),
-  globe: (
-    <>
-      <circle cx="12" cy="12" r="8.5" />
-      <path d="M3.5 12h17M12 3.5c2.3 2.4 3.4 5.2 3.4 8.5s-1.1 6.1-3.4 8.5c-2.3-2.4-3.4-5.2-3.4-8.5S9.7 5.9 12 3.5z" />
-    </>
-  ),
-};
-
-function Glyph({ kind }: { kind: keyof typeof GLYPHS }) {
-  return (
-    <svg className={`sharing-glyph ${kind}`} viewBox="0 0 24 24" aria-hidden>
-      {GLYPHS[kind]}
-    </svg>
-  );
-}

@@ -13,7 +13,7 @@ There is no install step. An app is code; its data is in files. Home shows your 
 - **Files from other devices**: a host lists every file with its app (`GET /files` on a host, `/api/cloud/actors` in the cloud: `{ did, name?, src }`, `src` the app's `.swbn` or update feed). The Files app shows them even when the app isn't on this device yet; opening one gets the app from `src` (only if it is that DID), then opens the file. Until then, its menu has only **Remove from Files**.
 - **Open an app** (from Home, Apps, the canvas launcher, the App Store or an install link):
   - A **file-based app** (one with `appos.extension`) goes to its tab when one of its files is open. Otherwise it opens its **start page** in a new tab. The shell draws the page, so apps need no code for it.
-  - The start page shows the app's icon, name and description (the manifest's `description`). Under them are **New file** and **Open…**, the shell's dialogs ([Open and New](#open-and-new)).
+  - The start page shows the app's icon, name and description (the manifest's `description`). At the right end of that header (below it where the page is narrow) are **Open…** and **New file**, the shell's dialogs ([Open and New](#open-and-new)).
   - **Recent** lists the app's files opened on this device, newest first, up to 8, each with its host and when you opened it.
   - **All files** lists every file of the app on every host and this device, by name, each with its host and folder, and "Shared" when someone else is in it. A filter appears past 10 files.
   - A home file comes first in each list, marked Home. It has focus (else the first file does), so Enter opens it. With no files yet there is only New file, and a line saying where a new one is stored.
@@ -23,7 +23,7 @@ There is no install step. An app is code; its data is in files. Home shows your 
 - **App info** (an app's menu) lists the app's files: name, where each is stored (this device, the appOS cloud or a host, shared with you or by link), its size when the host reports it (the appOS cloud does), and when you last opened it. Open one, or New.
 - **Open** a share link, or a `.swbn` opened with appOS, and it just runs, in a tab. Its file is in the Files app from then on.
 - **Apps load from where they are published.** An app from a URL (the App Store, an install link, Open by URL, a share link, a file from another device) is read from its URL file by file, by HTTP Range requests, each file checked against the bundle's signed list; nothing is downloaded or stored whole. "Installed" means the app is in your apps, remembered with its URL and its own origin. Its updates are what its URL or feed serves, checked the same way, never older than a build that ran. Offline, it opens once it has run on this device, with the files it read then; a file it never read says that you're offline. Only a bundle with no URL (dragged, `appos push`, `appos.install`) or one signed before signed file lists is stored whole, and such an app moves to its URL, giving up the stored copy and keeping its data, as soon as it is installed or updated from one. Saving apps whole for offline use is for desktop shells, later.
-- **Drag** a `.swbn` onto appOS to get the app. An unsigned `.wbn` works too: it is signed on this device and becomes an app of your own. From a URL: `/home?install=<url-of-bundle>` (the URL must allow cross-origin requests).
+- **Drag** a `.swbn` onto appOS to get the app. An unsigned `.wbn` works too: it is signed on this device and becomes an app of your own. From a URL: `/?install=<url-of-bundle>` (the URL must allow cross-origin requests).
 - **From another app**: `await appos.install(bundle)` hands appOS a signed bundle's bytes, an `ArrayBuffer` of up to 32 MB that the call takes over. appOS asks in its own prompt, "Install <name> from <app>?". Install and open installs it and opens it in a tab, and the call answers `{ name, did }`; Cancel rejects with CloudError `declined`. Unsigned bundles are refused (`unsigned`). The new app is like any other: its own sandbox, its own data. Bakeoff's Play installs an app an agent built this way.
 - **Delete** a file: right-click it, long-press it on a phone, or press Delete on it. One confirm, Cancel first.
   - A file you own on a host is deleted there, for everyone who has access. In the appOS cloud it goes to **Trash** for 30 days (Home's dock → Trash, or Files → the host → Trash: Restore, Delete forever, Empty Trash), then for good. On other hosts it goes now.
@@ -209,3 +209,20 @@ appos.onSelection((s) => s && quote(s.text, s.address, s.lines, s.app.name));
 - The slot keeps its width; its height becomes the page's (its body's). A shown page keeps its body as tall as what it shows.
 - A selection is the words (at most 20,000 characters), the address of what they are in, and their first and last line there. The shell adds the app it came from, and gives it only to the pages that app shows.
 - One level: a shown page shows no other app's. Shown pages go with the document that showed them.
+
+### A file in another app
+
+An app can show a file inside its own, in the app that opens it: a team's calendar in a plan, live. It names the file by its address (its link: `appos.files.list()` and the Files app give it); appOS does the rest.
+
+```js
+const week = appos.embedFile(slot, "https://appos.assistant-ui.workers.dev/simon/team.cal");
+week.remove();
+```
+
+- The file's app says its files may be shown inside other apps, in its manifest: `"appos": { "embeddableFiles": true }`. A file of an app that doesn't shows "Can't open this file" ("This app doesn't allow its files to be shown in other apps"). An app opts in when its files make sense to see from elsewhere and look right read-only.
+- appOS, not the app that shows it, finds the file at the address and the app it opens in, and checks the person here may open it. Then it runs that app's frame on the file over the slot, as `embed` runs a page, with its own storage and grants. It stays live as the file changes.
+- A shown file is read-only: its frame runs as a viewer, whatever the person's role, the owner's too. Its calls are capped at viewer (the app's backend sees `viewer` in its caller's roles, a LiveWorker's `roles` say `viewer`), and it can't rename, share or delete the file, or make a new one. So nothing clicked in the slot changes the file, wherever the app that shows it lays the slot. The person opens the file itself to change it.
+- The app that shows it gets only `{ remove() }`: not the file's data, its app or a token. The file doesn't go to the person's Recent; it was shown, not opened.
+- A file the person can't open (nothing at the address, not shared with them, signed out, its app not to be had or not opted in) shows "Can't open this file" and why, in the slot. Nothing is thrown in the app that shows it.
+- The slot keeps the size the app gives it: unlike a shown page's, the file's height doesn't come back, since it would say whether the file opened. `appos.setSelection` reaches the file's frame as it reaches a shown page.
+- An address is a file in the appOS cloud. A file kept only on another host, or on this device, has none yet.

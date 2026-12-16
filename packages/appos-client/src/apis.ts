@@ -3,7 +3,7 @@
 // list. The build adds what it finds and says what it added; a call it can't see (through a package it doesn't read,
 // or a name it doesn't know) fails in appOS with "not-declared", naming the entry to add. Node only.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { APIS, type Api } from "../../../workers/dashboard/src/lib/swbn/manifest.ts";
 import { AI_GATEWAY_HOST } from "../../../workers/dashboard/src/lib/ai-gateway.ts";
@@ -34,8 +34,11 @@ const USES: [Api, RegExp, string][] = [
  */
 const SERVER_AI = new RegExp(`${AI_GATEWAY_HOST.replace(/\./g, "\\.")}|\\bLanguageModel\\b|\\baiCall\\s*\\(`);
 
-/** This package's own folder: its code names every API, and isn't the app's. */
-const OWN = fileURLToPath(new URL("..", import.meta.url));
+/**
+ * This package's own folder: its code names every API, and isn't the app's. Not `new URL("..", import.meta.url)`:
+ * Vite's library build inlines that as a data: URL, which fileURLToPath rejects.
+ */
+const OWN = join(dirname(fileURLToPath(import.meta.url)), "../");
 
 /** The APIs an app's code uses, each with where it was first seen. */
 export class ApiUses {

@@ -2,14 +2,31 @@
 // embeds): one rule, so no copy misses a part of it.
 
 /**
+ * What parentOrigin says when appOS served this page with its agent (workers/sandbox/src/inject.ts) and the agent didn't
+ * name a parent: it didn't run (a policy or browser that refused it), so nobody checked the page that frames this one.
+ * No message's origin is this, and a message posted to it reaches no window.
+ */
+export const NO_CHECKED_PARENT = "appos:unchecked";
+
+/**
  * The parent's origin: the one appOS's sandbox checked (workers/sandbox/src/inject.ts names it), never whichever page
- * frames this one now; else what the browser says framed it (ancestorOrigins; Firefox has none), else the referrer.
- * Undefined at the top.
+ * frames this one now. On a page appOS served (its agent's script element is in it) and the agent named none, a parent
+ * on this page's own origin (the app's own frame, where the agent stands aside), else NO_CHECKED_PARENT: the page
+ * framing it is never taken for the shell. Elsewhere (a dev server, a site serving the app itself), what the browser
+ * says framed it (ancestorOrigins; Firefox has none), else the referrer. Undefined at the top.
  */
 export function parentOrigin(): string | undefined {
   if (window.parent === window) return undefined;
   const checked = (window as unknown as Record<string, unknown>)["appos:parent"];
   if (typeof checked === "string") return checked;
+  if (typeof document !== "undefined" && document.querySelector("script[data-appos-agent]")) {
+    try {
+      if (window.parent.location.origin === location.origin) return location.origin;
+    } catch {
+      // Another origin's frame.
+    }
+    return NO_CHECKED_PARENT;
+  }
   try {
     const a = location.ancestorOrigins?.[0];
     if (a) return a;

@@ -23,6 +23,7 @@ export class Notes extends DurableObject {
   async fetch(request) {
     const url = new URL(request.url);
     const sql = this.ctx.storage.sql;
+    if (url.pathname === "/roles") return Response.json({ roles: request.headers.get("x-appos-roles") });
     if (url.pathname === "/add") {
       sql.exec("INSERT INTO notes (text) VALUES (?)", await request.text());
       return Response.json({ ok: true });
@@ -152,9 +153,9 @@ export default {
 });
 after(() => mf?.dispose());
 
-type Who = { user?: string; shell?: boolean; via?: "cli"; app?: typeof app };
+type Who = { user?: string; shell?: boolean; via?: "cli"; app?: typeof app; cap?: "viewer" };
 /** A call on a file as AppEntry hands it to the runner: who it is for, and whether appOS's own page made it. */
-async function call(id: { className: string; name: string }, path: string, { user = OWNER, shell = false, via, app: as = app }: Who = {}, init: RequestInit & { call?: string } = {}) {
+async function call(id: { className: string; name: string }, path: string, { user = OWNER, shell = false, via, app: as = app, cap }: Who = {}, init: RequestInit & { call?: string } = {}) {
   const c = {
     app: as.did,
     user,
@@ -162,6 +163,7 @@ async function call(id: { className: string; name: string }, path: string, { use
     client: { version: "1.0.0", hash: as.hash },
     ...(shell ? { shell: true } : {}),
     ...(via ? { via } : {}),
+    ...(cap ? { cap } : {}),
   };
   const res = await mf.dispatchFetch(`http://cloud/${path.includes("?") ? `?${path.split("?")[1]}` : ""}`, { method: init.method ?? "GET", headers: { "x-appos-call": JSON.stringify(c), ...(init.body && typeof init.body === "string" && init.call ? { "content-type": "application/json" } : {}) }, body: init.body });
   const text = await res.text();
@@ -171,7 +173,7 @@ async function call(id: { className: string; name: string }, path: string, { use
   } catch {
     body = text;
   }
-  return { status: res.status, body };
+  return { status: res.status, body, role: res.headers.get("x-appos-role") };
 }
 const key = (id: string) => ({ className: "Notes", name: id.split("-").slice(2).join("-") });
 const forkCall = (file: { className: string; name: string }, body: unknown, who: Who = { shell: true }) => call(file, "/", who, { method: "POST", call: "_fork", body: JSON.stringify(body) });
@@ -254,6 +256,26 @@ test("_fork is owner only, from appOS's page, and copies the data and nothing el
   assert.deepEqual((await call(file, "/read")).body, original);
   const files = async (b: typeof app) => ((await (await mf.dispatchFetch(`http://cloud/files?did=${encodeURIComponent(b.did)}&user=${OWNER}`)).json()) as unknown[]).length;
   assert.deepEqual([await files(app), await files(fork)], [2, 1]);
+});
+
+test("a call capped to viewer (a file another app shows, appos.embedFile) runs as a viewer, its owner's too", async () => {
+  const file = { className: "Notes", name: "capped-file-key" };
+  assert.equal((await call(file, "/", {}, { method: "POST", call: "_create" })).status, 201);
+  // Uncapped, the owner is the owner everywhere.
+  const own = await call(file, "/roles");
+  assert.deepEqual([own.body.roles, own.role], ["owner", "owner"]);
+  // Capped: the app's fetch(), the answer's x-appos-role and _info all say viewer, and _info shows no grants.
+  const capped = await call(file, "/roles", { cap: "viewer" });
+  assert.deepEqual([capped.status, capped.body.roles, capped.role], [200, "viewer", "viewer"]);
+  const info = await call(file, "/", { cap: "viewer" }, { call: "_info" });
+  assert.deepEqual([info.body.roles, info.body.isOwner, info.body.grants], [["viewer"], false, undefined]);
+  // The owner's own platform calls are refused: no fork, no members, no Trash.
+  assert.equal((await forkCall(file, {}, { shell: true, cap: "viewer" })).status, 403);
+  assert.equal((await call(file, "/", { shell: true, cap: "viewer" }, { method: "POST", call: "_members", body: JSON.stringify({ user: EDITOR, role: "editor" }) })).status, 403);
+  assert.equal((await call(file, "/", { shell: true, cap: "viewer" }, { method: "POST", call: "_delete" })).status, 403);
+  // Someone with no role stays out: the cap lowers a role, never gives one.
+  assert.equal((await call(file, "/roles", { user: "user_stranger", cap: "viewer" })).status, 403);
+  assert.equal((await call(file, "/roles")).body.roles, "owner");
 });
 
 test("a file with many blob parts is forked over several calls", async () => {

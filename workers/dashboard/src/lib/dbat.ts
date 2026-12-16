@@ -6,14 +6,14 @@
 // A file on another host (one the shell is signed in to, host-client.ts) has its own host's broker: framed here the
 // first time an app on such a file asks for a token (brokerHelloFor), found as a site finds it (appos-host's unstable_dbatBroker:
 // the host's /.well-known/openid-configuration), so the app's calls go to that host with a token of its own too.
-import { useEffect, useLayoutEffect, useRef, useState, createElement } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, createElement } from "react";
 import { useAccount } from "./cloud";
 import { brokerHello as hostBrokerHello, brokerNamed, unstable_dbatBroker, type DbatBroker as HostBroker } from "../../../../packages/appos-host/src/dbat";
 import { fileHost, onShellHost } from "../../../../packages/appos-client/src/dbat";
 import { clientMetadata } from "../../client-metadata";
 import { REMOTE_BROKER_PATH } from "./broker-path";
 import { promptQueue } from "./prompt-queue";
-import { returnFrom, returnNote, stillHere, wordAfterSignIn } from "./connect-wait";
+import { dbatSignInUrl, hostFrom, returnFrom, returnNote, stillHere, wordAfterSignIn } from "./connect-wait";
 
 /** The broker's frame name (dbat.ts BROKER_NAME). */
 export const BROKER_NAME = "dbat";
@@ -73,6 +73,19 @@ function allowNeeded(host: string, on: boolean): void {
   allowListeners.forEach((f) => f());
 }
 
+/** Whether a host's broker waits for its Allow tap: Layout steps Settings aside meanwhile, as a modal keeps the tap out. */
+export function useAllowWanted(): boolean {
+  return useAllowing() !== undefined;
+}
+/** The host whose broker waits for its Allow tap, if any. */
+function useAllowing(): { host: string } | undefined {
+  return useSyncExternalStore(onAllow, () => allowing);
+}
+function onAllow(f: () => void): () => void {
+  allowListeners.add(f);
+  return () => void allowListeners.delete(f);
+}
+
 /** Frames the broker of `host` here, keeping what it says (connectHost reads it). */
 function frameRemote(host: string): HostBroker | undefined {
   const me = clientMetadata(location.origin);
@@ -129,15 +142,46 @@ const RETURN_KEY = "appos:connect-return";
 /** How long Continue waits for this page to leave for the host's sign-in before it counts as not gone. */
 const LEAVE_MS = 10_000;
 
-/** The page this tab left for a host's sign-in, once and only lately (the host sends it back to /accounts), or undefined. */
+/**
+ * The page this tab left for a host's sign-in, once and only lately (the host sends it back to /accounts), or undefined.
+ * The host's broker is framed here at once (unless the person said no there): where the browser wants a tap for it
+ * (Safari's storage access), its Allow sheet shows now, at the end of connecting, not when an app first needs the host.
+ */
 export function takeConnectReturn(): string | undefined {
   try {
-    const back = returnFrom(sessionStorage.getItem(RETURN_KEY));
+    const raw = sessionStorage.getItem(RETURN_KEY);
     sessionStorage.removeItem(RETURN_KEY);
-    return back;
+    const host = hostFrom(raw);
+    if (host && !new URLSearchParams(location.search).has("error") && !remote.has(host)) frameRemote(host);
+    return returnFrom(raw);
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Add account's last step, right after the host's own sign-in (saved-hosts.ts finishAddHost): the tab goes on to the
+ * host's DBAT sign-in, where the person is signed in already. That visit sets the host's broker cookie (it is set only
+ * by the host's own pages) and asks once whether this appOS may use the account for apps' tokens; it comes back to
+ * /accounts, which goes to `then` (stays in Settings' Accounts when none), and takeConnectReturn frames the broker. Without it, an app's first
+ * file on the host met "Connect <host>" right after the person had connected it. True when the tab is leaving; false
+ * for a host with no DBAT sign-in (or none found now), which has nothing more to connect.
+ */
+export async function connectAddedHost(host: string, then?: string): Promise<boolean> {
+  if (host === location.origin) return false;
+  const meta = await fetch(`${host}/.well-known/openid-configuration`, { credentials: "omit", cache: "no-store" })
+    .then((r) => (r.ok ? r.json() : undefined))
+    .catch(() => undefined);
+  const me = clientMetadata(location.origin);
+  const to = dbatSignInUrl(meta, host, me.client_id, me.redirect_uris[0]!);
+  if (!to) return false;
+  try {
+    sessionStorage.setItem(RETURN_KEY, returnNote(then, Date.now(), host));
+  } catch {
+    // Storage blocked: the person comes back to Accounts, and the broker is framed when an app needs it.
+  }
+  location.assign(to);
+  return true;
 }
 
 function forgetReturn(): void {
@@ -176,7 +220,7 @@ export function connectHost(actor: string | undefined): Promise<boolean> {
         // The host's own sign-in, in this tab (appos-host's DbatBroker.signIn); back to this page after.
         go: () => {
           try {
-            sessionStorage.setItem(RETURN_KEY, returnNote(location.pathname + location.search + location.hash));
+            sessionStorage.setItem(RETURN_KEY, returnNote(location.pathname + location.search + location.hash, Date.now(), host));
           } catch {
             // Storage blocked: the person comes back to Accounts.
           }
@@ -280,13 +324,8 @@ const browserName = () => (/Safari\//.test(navigator.userAgent) && !/Chrome|Chro
  * hides it; the app's ask then times out as it would.
  */
 export function AllowSheet() {
-  const [want, setWant] = useState(allowing);
+  const want = useAllowing();
   const slot = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const f = () => setWant(allowing);
-    allowListeners.add(f);
-    return () => void allowListeners.delete(f);
-  }, []);
   useLayoutEffect(() => {
     const frame = want && remote.get(want.host)?.frame;
     if (!frame) return;

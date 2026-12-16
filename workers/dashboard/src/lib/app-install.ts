@@ -12,6 +12,7 @@
 // bundle installed (Play pressed again) only opens the app. One that isn't newer installs nothing: appOS tells the
 // person, and the asking app hears "declined" once they close that, as after a no, so it can't learn from the answer
 // or its timing whether an app is installed or on which release.
+import { authorLine } from "./publisher";
 import { shownName } from "./shown-name";
 import { sha256Hex } from "./swbn/digest";
 import { installBundle, listApps, verifySigned, type AppSummary, type InstalledApp } from "./apps";
@@ -29,6 +30,8 @@ export interface InstallPrompt {
   appName: string;
   icon?: string;
   appKey: string;
+  /** Who the app is by, as appOS checked it (publisher.ts authorLine). */
+  publisher: string;
   /** The app it would install: its name and DID. */
   name: string;
   did: string;
@@ -82,9 +85,9 @@ async function describeBundle(bytes: unknown): Promise<Omit<InstallPrompt, "id" 
  * that DID). Resolves with the app installed, or rejects with describeBundle's errors, or with "declined" once the
  * person says no or closes the notice that there is nothing newer to install: the same answer either way.
  */
-export async function requestInstall(asker: Pick<InstalledApp, "name" | "icon" | "key">, bytes: unknown): Promise<AppSummary> {
+export async function requestInstall(asker: InstalledApp, bytes: unknown): Promise<AppSummary> {
   const what = await describeBundle(bytes);
-  const [install] = await prompts.ask({ appName: shownName(asker.name), icon: asker.icon, appKey: asker.key, ...what, name: shownName(what.name), ...(what.installed ? { installed: { ...what.installed, name: shownName(what.installed.name) } } : {}) });
+  const [install] = await prompts.ask({ appName: shownName(asker.name), icon: asker.icon, appKey: asker.key, publisher: authorLine(asker), ...what, name: shownName(what.name), ...(what.installed ? { installed: { ...what.installed, name: shownName(what.installed.name) } } : {}) });
   if (!install || what.installed?.kind === "current") throw new CloudError("declined", `${what.name} wasn't installed.`);
   const same = what.installed?.kind === "open" && (await listApps()).find((a) => a.bundleId === what.did);
   return same || installBundle(bytes as ArrayBuffer, { kind: "file", value: `${what.name}.swbn` });

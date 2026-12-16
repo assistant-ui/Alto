@@ -1,8 +1,8 @@
 // node --test apps/bakeoff/runner/runner.test.mjs
 // The runner's credential never reaches a run's file: every member can read a run's detail. Its copies are replaced in
 // all the runner sends, the text, paths and titles alike: the output's entries (text, title, call) and model, the
-// files and the paths gone, and the trace. An agent's stream-json is redacted before a result or title is cut, so a
-// token cut short there doesn't slip past.
+// files and the paths gone, the trace, and the agent's stderr. Its stream-json and stderr are redacted before a result,
+// title or tail is cut, so a token cut short there doesn't slip past.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
@@ -110,4 +110,21 @@ test("Antigravity's stream-json: its model and what it says go redacted", () => 
   assert.equal(leaks([init, said]), false);
   assert.equal(init.model, `gemini-${NAME}`);
   assert.deepEqual(said.entries, [{ kind: "text", text: NAME }]);
+});
+
+test("stderr: a token across the 4,000-character cut, or across two chunks, leaves no piece of itself", () => {
+  const r = redact();
+  const half = Math.floor(TOKEN.length / 2);
+  const pieceOf = (text) => text.includes(TOKEN.slice(0, half)) || text.includes(TOKEN.slice(half));
+  // The cut falls in the token's middle: cut before redacting, its second half would stay.
+  const across = `${TOKEN}${"x".repeat(4000 - half)}`;
+  assert.equal(pieceOf(across.slice(-4000)), true);
+  const kept = m.stderrTail(r, "", across);
+  assert.equal(kept.length, 4000);
+  assert.equal(pieceOf(kept), false);
+  // The token comes in two chunks, the second long enough to push where it starts past the cut.
+  let tail = m.stderrTail(r, "", `${"y".repeat(5000)}${TOKEN.slice(0, half)}`);
+  tail = m.stderrTail(r, tail, `${TOKEN.slice(half)}${"z".repeat(3990)}`);
+  assert.equal(tail.length, 4000);
+  assert.equal(pieceOf(tail), false);
 });

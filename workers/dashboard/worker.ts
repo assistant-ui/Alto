@@ -20,7 +20,7 @@ import aui from "./aui.json";
 import { csp } from "./csp";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { isStoreMember, isStorePath, normalize } from "./store";
-import { isLandingFile, isProgramFile, LANDING, refusal, SIGN_IN_JS, SIGN_IN_SCRIPT } from "./members-only";
+import { EXPLORE, isLandingFile, isProgramFile, LANDING, refusal, SIGN_IN_JS, SIGN_IN_SCRIPT } from "./members-only";
 import { parseMintPath } from "../cloud/mint-core";
 import { appFileAt, feedPath, storeCatalog, uploadsFeed, type Upload } from "./store-uploads";
 import { BUNDLE_BY_HASH, BUNDLE_FILES, bundleUrl } from "./src/lib/bundle-url";
@@ -119,7 +119,7 @@ function authFor(env: Env) {
     });
     issuer = where.issuer;
     clientId = where.clientId;
-    auth = createAuth({ ...where, errorPath: "/", afterLogoutPath: "/" });
+    auth = createAuth({ ...where, errorPath: "/", afterLogoutPath: "/home" });
   }
   return auth;
 }
@@ -202,7 +202,7 @@ async function authRoute(request: Request, env: Env, ctx: Ctx): Promise<Response
 // STORE_EXTRA_MEMBERS (accounts' staff flag also lets in;
 // workers/dashboard/store.ts). Draw stays public: its install links and
 // update feed predate the store, and anyone's installed copy updates from
-// it. Install links (/home?install=<url>) don't go through the store.
+// it. Install links (/?install=<url>) don't go through the store.
 
 /**
  * Whether the path asks the cloud for the newest build (/api/cloud/bundles/<DID>/latest) of an app only the store lists.
@@ -346,7 +346,7 @@ async function loadShellHtml(env: Env, url: string): Promise<CachedShellHtml | u
   }
 }
 
-const KNOWN_SPA_ROUTE = /^\/(?:home|a|f|dev|settings|accounts|oauth)(?:\/|$)/;
+const KNOWN_SPA_ROUTE = /^\/(?:a|f|dev|settings|accounts|oauth)(?:\/|$)/;
 const APP_TAB_SPA_ROUTE = /^\/apps\/(?:start-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/|$)/i;
 
 /**
@@ -427,9 +427,11 @@ async function shellFile(request: Request, env: Env, ctx: Ctx): Promise<Response
   const read = request.method === "GET" || request.method === "HEAD";
   // The landing page at its own path, for anyone: with its own Link header, never the shell's.
   if (pathname === LANDING && read) return landingPage(request, env);
-  // / is the landing page for everyone; Home is /home. A link from when Home was / (/?install=…, /?side=…) goes there.
-  const atLanding = pathname === "/" && read && isPageLoad(request);
-  if (atLanding && search) return new Response(null, { status: 302, headers: { Location: `/home${search}`, "Cache-Control": "no-store" } });
+  // / is Home, the shell; /home is the landing page, for everyone (Open appOS for someone Home lets in).
+  const atHome = pathname === "/" && read && isPageLoad(request);
+  // /explore is the next landing page, for everyone too (/explore/ is where its files are).
+  const atExplore = (pathname === "/explore" || pathname === EXPLORE) && read;
+  const atLanding = (pathname === "/home" || atExplore) && read && isPageLoad(request);
   if (!env.APPOS_MEMBERS_ONLY && !atLanding) return appFile(request, env);
   if (isProgramFile(pathname) || isLandingFile(pathname)) {
     const res = await appFile(request, env);
@@ -438,8 +440,14 @@ async function shellFile(request: Request, env: Env, ctx: Ctx): Promise<Response
   // Before the Worker has its key (a new Worker's first deploy), nobody is signed in.
   const { session, setCookies, refused = false, resolvedWithoutWebSession = false } = signInReady(env) ? await sessionOf(request, env, ctx) : { session: null, setCookies: [] };
   const no = refusal(request, session, env.STORE_EXTRA_MEMBERS, isPageLoad(request));
-  // At /: the landing page, with Sign in, or Open Home for someone Home lets in (members only while the flag is on).
-  if (atLanding) return withCookies(await landingPage(request, env, Boolean(session) && (!env.APPOS_MEMBERS_ONLY || !no)), setCookies);
+  if (atLanding) {
+    const member = Boolean(session) && (!env.APPOS_MEMBERS_ONLY || !no);
+    // A link from when Home was at /home (Dec 14-15, 2026: /home?install=…, ?side=, ?tab=) opens Home for someone it lets in.
+    if (member && !atExplore && shellQuery(search)) return withCookies(new Response(null, { status: 302, headers: { Location: `/${search}`, "Cache-Control": "no-store" } }), setCookies);
+    return withCookies(await landingPage(request, env, member, atExplore ? EXPLORE : LANDING), setCookies);
+  }
+  // Signed out at Home: the landing page, with Sign in, which comes back here with the query (/?install=…).
+  if (atHome && !session) return withCookies(new Response(null, { status: 302, headers: { Location: `/home${search}`, "Cache-Control": "no-store" } }), setCookies);
   if (no && session) noteRefusedSignIn(request, session, env, ctx);
   // DBAT's broker cookie (dbat.ts), next to the sign-in on this host's own pages.
   // A sign-in that couldn't be renewed now (accounts unreachable) isn't a sign-out: its broker is left as it is.
@@ -448,16 +456,24 @@ async function shellFile(request: Request, env: Env, ctx: Ctx): Promise<Response
   return withCookies(no ?? (await appFile(request, env)), [...setCookies, ...broker]);
 }
 
+/** Whether a query is for the shell (?install=, ?side=, ?tab=), not only a sign-in's error for the landing page to keep. */
+function shellQuery(search: string): boolean {
+  const q = new URLSearchParams(search);
+  q.delete("error");
+  q.delete("error_description");
+  return q.size > 0;
+}
+
 /**
  * The landing page's own page, from its build at /about/ (landing/vite.config.ts), with its own files to preload.
  * `member`: signed in and let into Home, so its button opens Home (<html data-signed-in>, landing/Landing.tsx).
  */
-async function landingPage(request: Request, env: Env, member = false): Promise<Response> {
-  const res = await env.ASSETS.fetch(new Request(new URL(LANDING, request.url)));
+async function landingPage(request: Request, env: Env, member = false, at = LANDING): Promise<Response> {
+  const res = await env.ASSETS.fetch(new Request(new URL(at, request.url)));
   if (!res.ok) return res;
   let html = await res.text();
   const headers = new Headers(res.headers);
-  const link = extractShellLinks(html, LANDING);
+  const link = extractShellLinks(html, at);
   if (link) headers.set("Link", link);
   if (member) html = html.replace("<html", "<html data-signed-in");
   // One page signed in, another signed out: no cache keeps either for the other.
@@ -667,7 +683,7 @@ async function mintFile(request: Request, env: Env): Promise<Response> {
  *
  *   POST /api/cloud/cli/token { app | url }   the CLI's accounts access token
  *     (a bearer) for an app token marked via: "cli"; the cloud verifies it.
- *   /api/cloud/cli/relay[/<id>/pull|ack]       a personal host's side of the webhook relay (workers/cloud/relay.ts)
+ *   /api/cloud/cli/relay[/<id>/pull|ack|later] a personal host's side of the webhook relay (workers/cloud/relay.ts)
  *   /api/cloud/cli/drive                       the person's file tree (workers/cloud/drive.ts), as /api/cloud/drive
  *   GET /api/cloud/cli/path?p=<address>        the file a short address names, as /api/cloud/path
  *   /api/cloud/cli/mint/*                       Mint (workers/cloud/mint.ts), as the person

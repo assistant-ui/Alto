@@ -7,7 +7,7 @@
 // What needs the whole bundle (a host that runs the app's LiveWorkers and lacks this build) gets it once, fetched from
 // the same URL and checked like an install (appBytes). A bundle signed without a file list is refused: it is signed
 // again (appos resign).
-import { appWithBundleId, fetchBundle, installBundle, listApps, manifestFields, sandboxTrust, notifyAppsChanged, updateApp, type AppSource, type AppSummary, type InstalledApp } from "./apps";
+import { addApp, appWithBundleId, fetchBundle, installBundle, listApps, manifestFields, sandboxTrust, notifyAppsChanged, updateApp, type AppSource, type AppSummary, type InstalledApp } from "./apps";
 import { bundleHash, verifyRangeHead } from "./swbn/verify";
 import { sha512Hex } from "./swbn/digest";
 import { req, store } from "./db";
@@ -302,8 +302,13 @@ export async function saveHosted(
     ...(followsUrl && { updateUrl: undefined, channels: undefined }),
     ...(prev?.bundleHash !== read.hash && { sandbox: undefined, problem: undefined }),
   };
-  if (!prev) Object.assign(app, await (await import("./origins")).newPlacement(app));
-  await req((target ?? await store("readwrite")).put(app));
+  if (!prev) {
+    Object.assign(app, await (await import("./origins")).newPlacement(app));
+    // Another install of this DID got here first (a second open, another tab): this build moves that app instead.
+    const same = await addApp(app);
+    return same ? saveHosted(read, source, { followsUrl: asked }) : app;
+  }
+  await req(target!.put(app));
   notifyAppsChanged();
   return app;
 }

@@ -15,6 +15,7 @@
 // Some grants also go into the app's frame (frameAllowFor): the browser keys
 // those on appOS's origin, not the app's, so the frame gets them only once
 // the user allowed this app here.
+import { authorLine, type PublisherOf } from "./publisher";
 import { shownName } from "./shown-name";
 import { META, req, store } from "./db";
 import { allLimits, clearLimit, onBudgetChanged, setLimit } from "./ai-budget";
@@ -331,6 +332,8 @@ export interface Prompt {
   appName: string;
   icon?: string;
   appKey: string;
+  /** Who the app is by, as appOS checked it (publisher.ts authorLine). */
+  publisher: string;
   cap: Capability;
   /** A provider's: the scopes the app's manifest declares (GitHub's prompt says when it may write; the Atmosphere account's names each kind of record). */
   scopes?: string[];
@@ -355,7 +358,7 @@ const dismissed = new Set<string>();
  * (the app now declares more than the person saw).
  */
 export function requestPermission(
-  app: { bundleId: string; name: string; icon?: string; key: string; connections?: ConnectionsInfo; apis?: Api[] },
+  app: PublisherOf & { name: string; icon?: string; key: string; connections?: ConnectionsInfo; apis?: Api[] },
   cap: Capability,
   again = false,
 ): Promise<boolean> {
@@ -377,7 +380,7 @@ export function requestPermission(
     if (grant === "denied") return false;
     if (grant === "granted" && !again && (await covered())) return true;
     if (dismissed.has(k)) return false;
-    const [answer, limit] = await prompts.ask({ appName: shownName(app.name), icon: app.icon, appKey: app.key, cap, ...(scopes ? { scopes } : {}) });
+    const [answer, limit] = await prompts.ask({ appName: shownName(app.name), icon: app.icon, appKey: app.key, publisher: authorLine(app), cap, ...(scopes ? { scopes } : {}) });
     // AI's prompt also sets the app's daily spend limit (src/lib/ai-budget.ts), with the grant.
     if (answer) await setGrant(did, cap, answer, scopes, limit);
     else dismissed.add(k);

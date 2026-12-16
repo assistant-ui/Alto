@@ -105,5 +105,5 @@ try {
 } finally {
   rmSync(out, { recursive: true, force: true });
 }
-console.log(`\n${title} ${version} is live in the App Store.\nInstall: https://appos.assistant-ui.workers.dev/home?install=/apps/${name}/${name}.swbn`);
+console.log(`\n${title} ${version} is live in the App Store.\nInstall: https://appos.assistant-ui.workers.dev/?install=/apps/${name}/${name}.swbn`);
 for (const command of clis) console.log(`CLI: https://appos.assistant-ui.workers.dev/apps/${name}/${command}.mjs`);

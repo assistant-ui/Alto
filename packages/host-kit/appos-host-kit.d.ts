@@ -472,6 +472,7 @@ export interface SingleUserAuth extends AuthAdapter {
   revokeAll(): Promise<void>;
 }
 export declare function accountsAuth(config: { issuer: string; audience: string | string[] }): AuthAdapter;
+/** A host with one account's sign-in. It changes its store's logins one at a time within itself: make one for the store and keep it. */
 export declare function singleUserAuth(options: SingleUserOptions): SingleUserAuth;
 
 // --- App tokens (workers/cloud/token.ts) and the checks a request passes (workers/cloud/routing.ts)
@@ -524,13 +525,27 @@ export interface RelayDelivery {
   at: number;
   headers: [string, string][];
   body: Uint8Array;
+  /** Its last try: a throw now drops it. */
+  last?: boolean;
 }
-export declare const RELAY_LIMITS: { readonly bodyBytes: number; readonly waiting: number; readonly keepMs: number; readonly perMinute: number; readonly waitS: number; readonly idleMs: number; readonly perAccount: number };
+export declare const RELAY_LIMITS: { readonly bodyBytes: number; readonly waiting: number; readonly keepMs: number; readonly retryMaxMs: number; readonly aside: number; readonly perMinute: number; readonly waitS: number; readonly idleMs: number; readonly perAccount: number };
 /** A pull's relay expired (nobody pulled it for 30 days): register a new one. */
 export declare class RelayExpired extends Error {}
-export declare function relayClient(options: { cloud: string; token: () => Promise<string | null>; fetch?: typeof fetch }): {
+/**
+ * `onDelivery` resolving acknowledges a delivery; throwing puts it aside in the cloud and gives it again later (waiting
+ * as long as it has waited, up to RELAY_LIMITS.retryMaxMs) while the ones behind it come. A throw on its last try
+ * (`last`, before RELAY_LIMITS.keepMs, 3 days, runs out) drops it, logged, and `onDropped` hears of it. Past
+ * RELAY_LIMITS.aside put aside at once, the cloud drops the oldest.
+ */
+export declare function relayClient(options: {
+  cloud: string;
+  token: () => Promise<string | null>;
+  fetch?: typeof fetch;
+  onDropped?: (delivery: RelayDelivery, error: unknown) => void | Promise<void>;
+}): {
   /** A new relay: `url` is what env.appos.webhookUrl() answers. */
   register(): Promise<{ id: string; url: string; pull: string }>;
+  /** One round: hands each delivery over in order, acknowledges what was handled or dropped and puts aside what threw. Returns how many were handled. */
   once(relay: { pull: string }, onDelivery: (d: RelayDelivery) => Promise<unknown>, waitS?: number, signal?: AbortSignal): Promise<number>;
   /** Pulls until `signal` aborts. An expired relay is replaced by a new one handed to `onReplaced` (keep it: its url is the webhook URL now); without it, run ends. */
   run(relay: { pull: string }, onDelivery: (d: RelayDelivery) => Promise<unknown>, signal?: AbortSignal, onReplaced?: (relay: { id: string; url: string; pull: string }) => void | Promise<void>): Promise<void>;

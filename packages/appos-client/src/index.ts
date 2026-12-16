@@ -19,14 +19,16 @@
 // frame's CSS color-scheme): style with @media or light-dark(), read it with
 // matchMedia. Nothing here for it.
 //
-// Another app's page can live in this one (appos.embed), and this one tells it what is selected (appos.setSelection):
+// Another app's page can live in this one (appos.embed), and so can a file, in the app that opens it
+// (appos.embedFile), and this one tells them what is selected (appos.setSelection):
 //   const composer = appos.embed(slot, "did:web:…:board", "/composer");   // the Board's composer, in `slot`
+//   const week = appos.embedFile(slot, "https://…/simon/team.cal");       // that calendar, live, read-only, in Calendar
 //   appos.setSelection({ address, lines: [12, 14], text });               // it quotes what is selected here
 // The shown page reads it with appos.onSelection(fn).
 import { upgradeSheet } from "./update-text.ts";
 import { cliInstallLine } from "./cli-line.ts";
 import { LanguageModel } from "./language-model.ts";
-import { parentOrigin } from "./parent-origin.ts";
+import { NO_CHECKED_PARENT, parentOrigin } from "./parent-origin.ts";
 import { askBroker, callTarget, controlCall, DbatError, directFetch, directHost, directSocket, hostOrigin, withConnect, type BrokerInfo, type CallTarget, type DirectBackend } from "./dbat.ts";
 import { oauthSnapshot, type OAuthClient, type OAuthState } from "./oauth.ts";
 
@@ -89,8 +91,14 @@ async function signInRedirect(url: string): Promise<void> {
     location.assign(url);
     return;
   }
-  await ask("appos:sign-in-redirect", { url });
+  await ask("appos:sign-in-redirect", { url }, PERSON_MS);
 }
+
+/**
+ * How long a request waits when appOS asks the person first (a sign-in, a permission, a connection, an install): they
+ * take their time, and the shell answers once they decide or cancel, so it never times out while the dialog is up.
+ */
+const PERSON_MS = 24 * 3600_000;
 
 /** Asks the appOS shell; it answers only frames it opened, on their own origin. */
 function ask<T>(
@@ -102,6 +110,8 @@ function ask<T>(
   if (window.parent === window) return Promise.reject(new CloudError("no-shell", "Open this app from appOS."));
   const id = `${Date.now()}-${++seq}`;
   const origin = parentOrigin();
+  // appOS's agent checked no parent here: the page framing this one is nobody's shell.
+  if (origin === NO_CHECKED_PARENT) return Promise.reject(new CloudError("no-shell", "appOS couldn't check the page this app runs in."));
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
       removeEventListener("message", onMessage);
@@ -147,8 +157,11 @@ interface Hello {
   removed?: string[];
   /** CSS px of the shell's own chrome over the start of the app's header; absent is 0 (appos.markSpace()). */
   markSpace?: number;
-  /** This frame is a page another app shows (appos.embed): which app. */
-  embedded?: { app: { did: string; name: string } };
+  /**
+   * This frame is a page another app shows (appos.embed): which app. `role: "viewer"`: a file it shows
+   * (appos.embedFile), read-only, whatever the person's role; this frame's own calls say so too (DirectBackend.cap).
+   */
+  embedded?: { app: { did: string; name: string }; role?: "viewer" };
   /** What is selected in that app now. */
   selection?: EmbeddedSelection | null;
   /** A site runs this frame (appos-host's embed), not appOS (appos.onSite). */
@@ -365,6 +378,7 @@ async function directBackend(h: Hello, path: string): Promise<DirectBackend> {
     },
     version: h.version,
     ...(h.build !== undefined ? { buildNumber: h.build } : {}),
+    ...(h.embedded?.role === "viewer" ? { cap: "viewer" as const } : {}),
   };
 }
 
@@ -423,7 +437,7 @@ async function dbatToken(fresh = false, target?: CallTarget): Promise<{ token: s
 async function connectedHost(h: Hello, target: CallTarget): Promise<boolean> {
   if (h.site || target.host === hostOrigin(parentOrigin())) return false;
   const st = stateOf(target);
-  const asked = (st.connect ??= ask<{ connected?: boolean; offline?: boolean }>("appos:dbat-connect", targetAsk(target), 15 * 60_000).then(
+  const asked = (st.connect ??= ask<{ connected?: boolean; offline?: boolean }>("appos:dbat-connect", targetAsk(target), PERSON_MS).then(
     (r) => {
       // The host is out of reach (offline, slow), not kept out: the call fails as offline, with no sheet.
       if (r.offline === true) throw new CloudError("unreachable", `${new URL(target.host).host} can't be reached right now.`);
@@ -484,7 +498,8 @@ async function deliverRemoved(fns: readonly ((ids: string[]) => void | Promise<v
 /** "0.0.1 (12)" for apps with builds, else the version. */
 const labelOf = (h: Pick<Hello, "version" | "build">) => (h.build === undefined ? h.version : `${h.version} (${h.build})`);
 
-// --- Another app's page in this one (appos.embed), and the selection it quotes (appos.setSelection, onSelection)
+// --- Another app's page in this one (appos.embed), a file in its own app (appos.embedFile), and the selection they
+// quote (appos.setSelection, onSelection)
 
 let embedSeq = 0;
 
@@ -496,6 +511,26 @@ let embedSeq = 0;
  */
 function embed(slot: HTMLElement, app: string, path: string): { remove(): void } {
   if (typeof app !== "string" || !app || typeof path !== "string" || !path.startsWith("/")) throw new TypeError("appos.embed takes an element, an app's DID and a path starting with /.");
+  return showIn(slot, { app, path });
+}
+
+/**
+ * Shows the file at `address` (its link, as appos.files.list() and the Files app give it) in `slot`, in the app that
+ * opens it, read-only: the shell finds the file, checks they may open it and that its app lets its files be shown in
+ * other apps (appos.embeddableFiles: true in that app's manifest), and runs that app's frame on it over the slot, with
+ * its own storage and grants, as a viewer whatever the person's role (the owner too): nothing clicked in the slot
+ * changes the file. It stays live as the file changes. This page gets none of it: not the file's data, its app or a
+ * token. A file that won't show (nothing there, not shared with them, signed out, an app that doesn't allow it) shows
+ * "Can't open this file" and why in the slot; nothing is thrown here. Size the slot: unlike embed's, it keeps its size
+ * (the file's height would tell this page whether it opened). Outside a shell, nothing.
+ */
+function embedFile(slot: HTMLElement, address: string): { remove(): void } {
+  if (typeof address !== "string" || !address) throw new TypeError("appos.embedFile takes an element and a file's address.");
+  return showIn(slot, { address });
+}
+
+/** Asks the shell to show `what` over `slot`, and follows the slot as it moves and sizes. */
+function showIn(slot: HTMLElement, what: { app: string; path: string } | { address: string }): { remove(): void } {
   if (window.parent === window) return { remove() {} };
   const id = `embed-${++embedSeq}`;
   let sent = "";
@@ -508,7 +543,7 @@ function embed(slot: HTMLElement, app: string, path: string): { remove(): void }
     const key = JSON.stringify(rect);
     if (key === sent) return;
     sent = key;
-    tell("appos:embed", { id, app, path, rect });
+    tell("appos:embed", { id, ...what, rect });
   };
   const later = () => void (frame ||= requestAnimationFrame(send));
   const sizes = new ResizeObserver(later);
@@ -536,8 +571,8 @@ function embed(slot: HTMLElement, app: string, path: string): { remove(): void }
 }
 
 /**
- * Tells the pages this one shows (appos.embed) what is selected here, as it changes: the words, the address of what
- * they are in, and their lines there. null: nothing is selected. Nothing comes back.
+ * Tells the pages this one shows (appos.embed, appos.embedFile) what is selected here, as it changes: the words, the
+ * address of what they are in, and their lines there. null: nothing is selected. Nothing comes back.
  */
 function setSelection(selection: Selection | null): void {
   if (selection !== null && (typeof selection?.address !== "string" || typeof selection.text !== "string")) throw new TypeError("appos.setSelection takes { address, lines?, text } or null.");
@@ -1570,7 +1605,7 @@ const permissions = {
   },
   /** Asks the user (the shell's prompt) if they never have; the answer is remembered per app. */
   async request(cap: Capability): Promise<PermissionState> {
-    return (await ask<{ state: PermissionState }>("appos:permission", { cap, request: true }, 10 * 60_000)).state;
+    return (await ask<{ state: PermissionState }>("appos:permission", { cap, request: true }, PERSON_MS)).state;
   },
 };
 
@@ -1633,7 +1668,7 @@ const connections = {
    * editors; by default the file this page runs.
    */
   async add(input: { url: string; label?: string; liveWorker?: string }): Promise<{ id: string }> {
-    return (await ask<{ connection: { id: string } }>("appos:connections", { op: "add", url: input.url, label: input.label, liveWorker: input.liveWorker }, 15 * 60_000)).connection;
+    return (await ask<{ connection: { id: string } }>("appos:connections", { op: "add", url: input.url, label: input.label, liveWorker: input.liveWorker }, PERSON_MS)).connection;
   },
   /** The connections this app may use now: GitHub and atproto once the person connected each and allowed the app, and the ones they added for it. */
   async list(): Promise<Connection[]> {
@@ -1995,6 +2030,8 @@ export const appos = {
   },
   /** Another app's page in this one: embed(slot, did, path); see appos.embeddable in that app's manifest. */
   embed,
+  /** A file in this page, in the app that opens it, read-only: embedFile(slot, address); see appos.embeddableFiles in that app's manifest. */
+  embedFile,
   /** What is selected here, for the pages this one shows: setSelection({ address, lines?, text }) or null. */
   setSelection,
   /** In a page another app shows: what is selected in that app, now and as it changes. */
@@ -2099,7 +2136,7 @@ export const appos = {
    * person, and it rejects with "declined" once they close that, as after a no.
    */
   async install(bundle: ArrayBuffer): Promise<{ name: string; did: string }> {
-    return (await ask<{ app: { name: string; did: string } }>("appos:install", { bundle }, 600_000, [bundle])).app;
+    return (await ask<{ app: { name: string; did: string } }>("appos:install", { bundle }, PERSON_MS, [bundle])).app;
   },
   /**
    * Opens appOS Settings (AI & voice, permissions), e.g. after a "not-configured" error. Call it from the person's

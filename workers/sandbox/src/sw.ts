@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 import { ASSETS_PREFIX, BOOT_PATH, COMPANION_PARAM, COMPANION_PATH, COMPANION_RELAY, FONTS_PREFIX, OPEN_PATH, PROOF_PATH, RESERVED_PREFIX, companionApp, companionOrigin, movedFrom, originLabel } from "./config";
-import { agentScript, companionRelayScript, injectIntoHtml } from "./inject";
+import { agentSource, companionRelayScript, withAgent } from "./inject.ts";
 import {
   bundleDigests,
   clearBundle,
@@ -114,7 +114,7 @@ let cachedAgent: { parent: string | null; script: string } | undefined;
  */
 function agent(parent: string | null): string {
   if (cachedAgent?.parent !== parent) {
-    cachedAgent = { parent, script: agentScript(parent, COMPANION_ORIGIN) };
+    cachedAgent = { parent, script: agentSource(parent, COMPANION_ORIGIN) };
   }
   return cachedAgent.script;
 }
@@ -484,7 +484,8 @@ async function serveRemote(app: RemoteMeta, url: URL, parent: string | null): Pr
   const headers = { "content-type": type, "x-content-type-options": "nosniff" };
   if (NULL_BODY.has(status)) return new Response(null, { status, headers });
   if (isDocument(type)) {
-    return new Response(withAgent(await res.text(), type, agent(parent)), { status, headers });
+    const page = withAgent(await res.text(), type, headers, { source: agent(parent) });
+    return new Response(page.html, { status, headers: page.headers });
   }
   return new Response(res.body, { status, headers });
 }
@@ -495,12 +496,6 @@ async function serveRemote(app: RemoteMeta, url: URL, parent: string | null): Pr
  */
 function isDocument(type: string | undefined): boolean {
   return /^\s*(text\/html|application\/xhtml\+xml)\s*(;|$)/i.test(type ?? "");
-}
-
-/** `html` with `script` first in it; in XHTML, which is XML, its source kept out of the markup. */
-function withAgent(html: string, type: string, script: string): string {
-  const xml = /^\s*application\/xhtml\+xml/i.test(type);
-  return injectIntoHtml(html, xml ? script.replace(/^<script>/, "<script>//<![CDATA[\n").replace(/<\/script>$/, "\n//]]></script>") : script);
 }
 
 /**
@@ -514,12 +509,9 @@ async function serve(record: StoredResponse, range: string | null, parent: strin
   if (!type || !isDocument(type) || NULL_BODY.has(record.status)) {
     return toResponse(record, range);
   }
-  // An external script: the page's own CSP may refuse inline ones, but takes its own origin's.
-  const html = withAgent(new TextDecoder().decode(record.body), type, APP_ORIGIN ? `<script src="${COMPANION_RELAY}"></script>` : agent(parent));
-  const headers = Object.fromEntries(
-    Object.entries(record.headers).filter(([k]) => k.toLowerCase() !== "content-length"),
-  );
-  return new Response(html, { status: record.status, headers });
+  // The app's own Content-Security-Policy headers are kept, each letting the agent's one script run (withAgent).
+  const page = withAgent(new TextDecoder().decode(record.body), type, record.headers, APP_ORIGIN ? { src: COMPANION_RELAY } : { source: agent(parent) });
+  return new Response(page.html, { status: record.status, headers: page.headers });
 }
 
 function text(status: number, body: string) {

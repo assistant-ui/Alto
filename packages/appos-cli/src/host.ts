@@ -102,7 +102,7 @@ async function hostApps(host: string): Promise<HostApp[]> {
 export function bundleSource(app: string): { url: string } | { file: string } | undefined {
   if (/^https?:\/\//i.test(app)) {
     const url = new URL(app);
-    // appOS's install link (…/home?install=/apps/x/x.swbn) names the bundle on its own origin.
+    // appOS's install link (…/?install=/apps/x/x.swbn) names the bundle on its own origin.
     const named = url.searchParams.get("install");
     return { url: named ? new URL(named, url.origin).href : url.href };
   }

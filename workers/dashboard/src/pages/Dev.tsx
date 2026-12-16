@@ -1,122 +1,58 @@
-import { newPlacement } from "../lib/origins";
-import { useAppFilePicker } from "../components/DropToInstall";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { listApps, onAppsChanged, type InstalledApp } from "../lib/apps";
-import { sha256Hex } from "../lib/swbn/digest";
-import {
-  bundleDevApp,
-  createDevApp,
-  createFile,
-  deleteFile,
-  getDevApp,
-  removeDevApp,
-  writeFile,
-} from "../lib/dev-apps";
+import { ago } from "appos-ui/ago";
+import { AppIcon } from "../components/AppIcon";
+import { AppsEmpty } from "../components/AppsEmpty";
+import { Button, IconButton } from "../components/Button";
+import { useAppFilePicker } from "../components/DropToInstall";
+import { ConfirmDialog } from "../components/HomeSheets";
+import { Icon } from "../components/Icon";
+import { Menu, MenuItem, MenuSeparator } from "../components/Menu";
+import { Panels, usePanels } from "../components/Panels";
+import { listApps, onAppsChanged } from "../lib/apps";
+import { createDevApp, removeDevApp } from "../lib/dev-apps";
 import { listDevApps, onDevAppsChanged, promotedApp, type DevAppSummary } from "../lib/dev-store";
-import { clearLogs, getLogs, onLogs, pushLog, type LogEntry } from "../lib/logs";
-import { launch } from "../lib/sandbox";
 import { promoteDevApp } from "../lib/tools";
 import { AGENTS_DOCS } from "../name";
+import { DevBar, DevCode, DevLogs, DevLogsHead, DevPreview, Tool, useDevApp, useLogs } from "./DevWorkspace";
 
-/** Picks a .swbn or .wbn and installs it like a drop (for phones, mainly). */
-function UploadApp() {
-  const appFile = useAppFilePicker();
-  return (
-    <div className="dev-upload">
-      <button type="button" onClick={appFile.pick}>
-        Upload app file
-      </button>
-      {appFile.input}
-    </div>
-  );
-}
+/** A menu under the button that opened it: Add's, or an app's. `side`: opened from the sidebar, not the page. */
+type DevMenu = { anchor: HTMLElement; side: boolean } & ({ kind: "add" } | { kind: "app"; id: string });
 
-/** The Dev viewer: dev apps, their files, the running app and its logs. */
+const CreateAppDialog = lazy(() => import("../components/CreateAppDialog"));
+
+/**
+ * Developer, in panels (components/Panels.tsx): the dev apps in the left one, and in the main one either all of them
+ * (/dev) or the code of the one open to work on (/dev/<id>, DevWorkspace.tsx), which runs in the right panel and logs
+ * in the bottom one. Add, an app's menu and its dialogs are here, so the sidebar, the list and the open app share them.
+ */
 export function Dev() {
   const { id } = useParams();
   const navigate = useNavigate();
   const [apps, setApps] = useState<DevAppSummary[] | null>(null);
-  const [name, setName] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [installed, setInstalled] = useState<Set<string>>(new Set());
+  const [menu, setMenu] = useState<DevMenu | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [deleting, setDeleting] = useState<DevAppSummary | null>(null);
+  const [promoting, setPromoting] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  /** Saves the open app's unsaved text now (set by its editor). */
+  const flush = useRef<() => Promise<void>>(async () => {});
+  const appFile = useAppFilePicker();
+  const [app, setApp] = useDevApp(id);
+  const logs = useLogs(id);
+  /** Counts Reloads: each starts the preview over. */
+  const [restart, setRestart] = useState(0);
+  // An app is open, or on its way: its panels are there. Not for an address that names no app.
+  const working = id !== undefined && app !== null;
 
   useEffect(() => {
-    const refresh = () => listDevApps().then(setApps, (e: Error) => setError(e.message));
+    const refresh = () => listDevApps().then(setApps, (e: Error) => setStatus(e.message));
     void refresh();
     return onDevAppsChanged((c) => {
       if (c.kind !== "file") void refresh();
     });
   }, []);
-
-  async function create(e: FormEvent) {
-    e.preventDefault();
-    if (!name.trim()) return;
-    try {
-      const app = await createDevApp(name);
-      setName("");
-      navigate(`/dev/${app.id}`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  }
-
-  return (
-    <div className="dev">
-      <aside className="dev-side">
-        <UploadApp />
-        <form className="dev-new" onSubmit={create}>
-          <input
-            aria-label="New dev app name"
-            placeholder="New app name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-          <button disabled={!name.trim()}>Create</button>
-        </form>
-        {error && <p className="error">{error}</p>}
-        <nav className="dev-apps" aria-label="Dev apps">
-          {apps?.map((a) => (
-            <Link key={a.id} to={`/dev/${a.id}`} className={a.id === id ? "active" : undefined}>
-              {a.name}
-            </Link>
-          ))}
-        </nav>
-        {apps && apps.length === 0 && (
-          <p className="muted dev-hint">
-            No dev apps yet. Create one here, or ask an agent. How:{" "}
-            <a href={AGENTS_DOCS} target="_blank" rel="noreferrer">
-              Build with agents
-            </a>
-          </p>
-        )}
-      </aside>
-      {id ? (
-        <DevWorkspace key={id} id={id} />
-      ) : (
-        <div className="dev-empty muted">Pick a dev app, or create one.</div>
-      )}
-    </div>
-  );
-}
-
-function DevWorkspace({ id }: { id: string }) {
-  const navigate = useNavigate();
-  const [app, setApp] = useState<DevApp | null | undefined>(undefined);
-  const [selected, setSelected] = useState<string>("/index.html");
-  const [status, setStatus] = useState<string | null>(null);
-  const [newPath, setNewPath] = useState("");
-  const [promoting, setPromoting] = useState(false);
-  const [installed, setInstalled] = useState<Set<string>>(new Set());
-  /** Saves the editor's unsaved text now (set by the Editor). */
-  const flush = useRef<() => Promise<void>>(async () => {});
-
-  useEffect(() => {
-    const load = () => getDevApp(id).then((a) => setApp(a ?? null));
-    void load();
-    return onDevAppsChanged((c) => {
-      if (c.id === id) void load();
-    });
-  }, [id]);
 
   useEffect(() => {
     let stale = false;
@@ -129,350 +65,300 @@ function DevWorkspace({ id }: { id: string }) {
     };
   }, []);
 
-  const paths = useMemo(() => (app ? Object.keys(app.files).sort() : []), [app]);
-  useEffect(() => {
-    if (app && !(selected in app.files) && paths.length) setSelected(paths[0]);
-  }, [app, paths, selected]);
+  // What one app said doesn't follow the person to the next.
+  useEffect(() => setStatus(null), [id]);
 
-  async function promote() {
-    setPromoting(true);
-    setStatus("Promoting…");
-    // The home screen gets what's in the editor, not the last autosave.
-    const r = await flush
-      .current()
-      .then(() => promoteDevApp(id))
-      .catch((e: Error) => {
-        setStatus(e.message);
-        return null;
-      });
-    setPromoting(false);
-    if (r) setStatus(r.updated ? "Updated on the home screen" : "Added to the home screen");
-  }
-
-  async function addFile(e: FormEvent) {
-    e.preventDefault();
-    const p = newPath.trim();
-    if (!p) return;
+  async function promote(appId: string) {
+    setPromoting(appId);
+    setStatus("Adding to the home screen…");
     try {
-      // An existing file opens; it isn't emptied. Shown with the record that has it, so the selection holds.
-      const { path, app } = await createFile(id, p);
-      setApp(app);
-      setSelected(path);
-      setNewPath("");
-    } catch (err) {
-      setStatus(err instanceof Error ? err.message : String(err));
+      // The home screen gets what's in the editor, not the last autosave.
+      if (appId === id) await flush.current();
+      const r = await promoteDevApp(appId);
+      setStatus(r.updated ? "Updated on the home screen" : "Added to the home screen");
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPromoting(null);
     }
   }
 
-  if (app === null) return <div className="dev-empty muted">Dev app not found.</div>;
-  if (!app) return <div className="dev-empty" />;
-  const promoted = promotedApp(app, installed);
+  const toggleMenu = (anchor: HTMLElement, what: { kind: "add" } | { kind: "app"; id: string }) =>
+    setMenu((current) => (current?.anchor === anchor ? null : { ...what, anchor, side: anchor.closest(".dev-side") !== null }));
+  const addMenu = (anchor: HTMLElement) => toggleMenu(anchor, { kind: "add" });
+  const appMenu = (appId: string, anchor: HTMLElement) => toggleMenu(anchor, { kind: "app", id: appId });
+  const menuApp = menu?.kind === "app" ? apps?.find((a) => a.id === menu.id) : undefined;
+  const menuPromoted = menuApp && promotedApp(menuApp, installed);
 
   return (
-    <section className="dev-work" aria-label={app.name}>
-      <div className="app-bar">
-        <span className="app-name">{app.name}</span>
-        <code className="muted">{id}</code>
-        <span className="spacer" />
-        {status && <span className="muted dev-status" role="status">{status}</span>}
-        {promoted && (
-          <Link className="ghost" to={`/apps/${promoted}`}>
-            Open installed
-          </Link>
-        )}
-        <button className="ghost" disabled={promoting} onClick={() => void promote()}>
-          {promoted ? "Update home screen app" : "Add to home screen"}
-        </button>
-        <button
-          className="ghost danger"
-          onClick={async () => {
-            if (!confirm(`Delete the dev app ${app.name}? Its files are lost.`)) return;
-            await removeDevApp(id);
-            navigate("/dev");
-          }}
-        >
-          Delete
-        </button>
-      </div>
-      <div className="dev-panes">
-        <div className="dev-files">
-          <ul aria-label="Files">
-            {paths.map((p) => (
-              <li key={p}>
-                <button
-                  className={`ghost${p === selected ? " active" : ""}`}
-                  onClick={() => setSelected(p)}
-                >
-                  {p.slice(1)}
-                </button>
-              </li>
-            ))}
-          </ul>
-          <form onSubmit={addFile}>
-            <input
-              aria-label="New file path"
-              placeholder="new-file.js"
-              value={newPath}
-              onChange={(e) => setNewPath(e.target.value)}
+    <div className="dev">
+      <Panels
+        names={{ left: "apps", right: "preview", bottom: "logs" }}
+        // The preview opens at a phone's width, and can be drawn out past the code.
+        sizes={{ right: ["390px", "240px", "70%"] }}
+        defaultOpen={{ right: true }}
+        left={
+          <DevSide
+            apps={apps}
+            id={id}
+            addOpen={menu?.kind === "add" && menu.side}
+            onAdd={addMenu}
+            menuOpen={menu?.kind === "app" && menu.side ? menu.id : undefined}
+            onMenu={appMenu}
+          />
+        }
+        right={working ? <>{app && <DevPreview key={app.id} app={app} restart={restart} />}</> : undefined}
+        bottom={working ? <DevLogs key={id} logs={logs} /> : undefined}
+        headers={{
+          left: <DevSideTitle />,
+          main: app && (
+            <DevBar
+              app={app}
+              promoted={Boolean(promotedApp(app, installed))}
+              status={status}
+              promoting={promoting === app.id}
+              onPromote={() => void promote(app.id)}
+              onMenu={(anchor) => appMenu(app.id, anchor)}
+              menuOpen={menu?.kind === "app" && !menu.side && menu.id === app.id}
             />
-          </form>
-        </div>
-        <Editor
-          key={`${id} ${selected}`}
-          appId={id}
-          path={selected}
-          content={app.files[selected]}
-          flush={flush}
-          onDelete={async () => {
-            await deleteFile(id, selected);
-          }}
-        />
-        <div className="dev-run">
-          <DevPreview app={app} />
-          <LogPanel appId={id} />
-        </div>
-      </div>
-    </section>
-  );
-}
-
-const AUTOSAVE_MS = 400;
-
-function Editor({
-  appId,
-  path,
-  content,
-  flush,
-  onDelete,
-}: {
-  appId: string;
-  path: string;
-  content: string | undefined;
-  flush: { current: () => Promise<void> };
-  onDelete: () => Promise<void>;
-}) {
-  const [draft, setDraft] = useState(content ?? "");
-  const dirty = useRef(false);
-  const timer = useRef<number | undefined>(undefined);
-  // The text the timer will save: saved at once if the editor goes first (another file, another app, leaving /dev).
-  const pending = useRef<string | undefined>(undefined);
-  const latest = useRef(draft);
-  latest.current = draft;
-
-  // Follow writes from elsewhere (an agent) unless there are unsaved edits.
-  useEffect(() => {
-    if (!dirty.current && content !== undefined) setDraft(content);
-  }, [content]);
-
-  // The save under way, so a flush waits for it too.
-  const saving = useRef<Promise<unknown>>(Promise.resolve());
-  const save = useCallback(
-    async (text: string) => {
-      clearTimeout(timer.current);
-      pending.current = undefined;
-      const write = writeFile(appId, path, text);
-      saving.current = write.catch(() => {});
-      await write;
-      // Typing during the write is still unsaved: don't let the store's echo of the older text replace it.
-      if (latest.current === text) dirty.current = false;
-    },
-    [appId, path],
-  );
-  flush.current = async () => {
-    if (pending.current !== undefined) await save(pending.current);
-    else await saving.current;
-  };
-  useEffect(
-    () => () => {
-      clearTimeout(timer.current);
-      if (pending.current !== undefined) void writeFile(appId, path, pending.current);
-    },
-    [appId, path],
-  );
-
-  if (content === undefined) {
-    return <div className="dev-editor muted dev-empty">No file selected.</div>;
-  }
-  return (
-    <div className="dev-editor">
-      <div className="dev-editor-bar">
-        <code>{path}</code>
-        <span className="spacer" />
-        <button className="ghost danger" onClick={() => {
-            // A deleted file isn't written back by the pending save.
-            clearTimeout(timer.current);
-            pending.current = undefined;
-            void onDelete();
-          }}>
-          Delete file
-        </button>
-      </div>
-      <textarea
-        aria-label={`Edit ${path}`}
-        spellCheck={false}
-        value={draft}
-        onChange={(e) => {
-          const text = e.target.value;
-          setDraft(text);
-          dirty.current = true;
-          clearTimeout(timer.current);
-          pending.current = text;
-          timer.current = window.setTimeout(() => void save(text), AUTOSAVE_MS);
+          ),
+          right: (
+            <>
+              <span className="panel-title">Preview</span>
+              <Tool icon="refresh" label="Reload" onClick={() => setRestart((n) => n + 1)} />
+            </>
+          ),
+          bottom: id && <DevLogsHead appId={id} count={logs.length} />,
         }}
-        onKeyDown={(e) => {
-          if ((e.metaKey || e.ctrlKey) && e.key === "s") {
-            e.preventDefault();
-            void save(draft);
-          }
-          if (e.key === "Tab" && !e.shiftKey) {
-            e.preventDefault();
-            const el = e.currentTarget;
-            el.setRangeText("  ", el.selectionStart, el.selectionEnd, "end");
-            const text = el.value;
-            setDraft(text);
-            dirty.current = true;
-            clearTimeout(timer.current);
-            pending.current = text;
-            timer.current = window.setTimeout(() => void save(text), AUTOSAVE_MS);
-          }
-        }}
-      />
-    </div>
-  );
-}
-
-/** Runs the dev app; rebuilds its bundle and reloads on every change. */
-function DevPreview({ app }: { app: DevApp }) {
-  const frame = useRef<HTMLIFrameElement>(null);
-  const [loaded, setLoaded] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [restart, setRestart] = useState(0);
-  const lastPath = useRef<string | undefined>(undefined);
-  const firstRun = useRef(true);
-
-  useEffect(() => {
-    const iframe = frame.current;
-    if (!iframe) return;
-    let dispose: (() => void) | undefined;
-    let cancelled = false;
-    // Coalesce bursts of writes (an agent writing several files).
-    const t = setTimeout(async () => {
-      let bytes: Uint8Array;
-      let key: string;
-      let did: string;
-      try {
-        ({ bundle: bytes, key, did } = await bundleDevApp(app));
-      } catch (e) {
-        setProblem(e instanceof Error ? e.message : String(e));
-        return;
-      }
-      setProblem(null);
-      const bundle = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-      const hash = await sha256Hex(bundle);
-      if (cancelled) return;
-      if (!firstRun.current) {
-        pushLog(app.id, { level: "system", text: "Reloaded", time: Date.now() });
-      }
-      firstRun.current = false;
-      const run: InstalledApp = {
-        id: app.id,
-        key,
-        bundleId: did,
-        name: app.name,
-        size: bundle.byteLength,
-        addedAt: app.createdAt,
-        bundle,
-        hash,
-      };
-      // Placed up front: a preview isn't stored, so bootTarget couldn't keep a placement it made.
-      Object.assign(run, await newPlacement(run));
-      if (cancelled) return;
-      dispose = launch(
-        iframe,
-        run,
-        {
-          onError: setProblem,
-          onAppLoaded: () => setLoaded(true),
-          onHide: () => {},
-          onLocation: (p) => {
-            lastPath.current = p;
-          },
-        },
-        { startPath: lastPath.current, persist: false },
-      );
-    }, 120);
-    return () => {
-      cancelled = true;
-      clearTimeout(t);
-      dispose?.();
-    };
-    // Files change only with updatedAt; renames and promotes don't reload.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [app.id, app.updatedAt, restart]);
-
-  return (
-    <div className="dev-preview">
-      <div className="dev-editor-bar">
-        <span className="muted">Preview</span>
-        <span className="spacer" />
-        <button
-          className="ghost"
-          onClick={() => {
-            lastPath.current = undefined;
-            setRestart((n) => n + 1);
-          }}
-        >
-          Restart
-        </button>
-      </div>
-      <div className="app-stage">
-        {problem && (
-          <div className="app-loading error" role="alert">
-            {problem}
+      >
+        {id === undefined ? (
+          <DevHome
+            apps={apps}
+            installed={installed}
+            status={status}
+            onAdd={addMenu}
+            addAnchor={menu?.kind === "add" && !menu.side ? menu.anchor : undefined}
+            onMenu={appMenu}
+            menuOpen={menu?.kind === "app" && !menu.side ? menu.id : undefined}
+          />
+        ) : app === null ? (
+          <div className="dev-missing">
+            <h2>This app isn&apos;t here</h2>
+            <p>It may have been deleted, or the link may be wrong.</p>
+            <Button className="secondary" onClick={() => navigate("/dev")}>
+              All apps
+            </Button>
           </div>
+        ) : (
+          app && <DevCode key={app.id} app={app} flush={flush} onApp={setApp} />
         )}
-        <iframe
-          ref={frame}
-          // The app's page never learns this page's address from its referrer (AUI-856).
-          referrerPolicy="no-referrer"
-          className={`app-frame${loaded && !problem ? " loaded" : ""}`}
-          title={`${app.name} preview`}
+      </Panels>
+
+      {appFile.input}
+      {menu?.kind === "add" && (
+        <Menu label="Add" anchor={menu.anchor} align={menu.side ? "start" : "end"} onClose={() => setMenu(null)}>
+          <MenuItem icon="pencil-edit-02" onClick={() => setCreating(true)}>Create…</MenuItem>
+          <MenuItem icon="file-01" onClick={appFile.pick}>App file…</MenuItem>
+          <MenuSeparator />
+          <MenuItem icon="git-branch" onClick={() => window.open(AGENTS_DOCS, "_blank", "noopener,noreferrer")}>Build with agents</MenuItem>
+        </Menu>
+      )}
+      {menu?.kind === "app" && menuApp && (
+        <Menu label={menuApp.name} anchor={menu.anchor} align="end" onClose={() => setMenu(null)}>
+          <MenuItem icon="add-01" disabled={promoting === menuApp.id} onClick={() => void promote(menuApp.id)}>
+            {menuPromoted ? "Update home screen app" : "Add to home screen"}
+          </MenuItem>
+          {menuPromoted && (
+            <MenuItem icon="arrow-up-right-01" onClick={() => navigate(`/apps/${menuPromoted}`)}>Open installed</MenuItem>
+          )}
+          <MenuSeparator />
+          <MenuItem icon="delete-02" danger onClick={() => setDeleting(menuApp)}>Delete</MenuItem>
+        </Menu>
+      )}
+      {creating && (
+        <Suspense>
+          <CreateAppDialog onClose={() => setCreating(false)} onSubmit={async (name, made) => navigate(`/dev/${(await createDevApp(name, "html", made)).id}`)} />
+        </Suspense>
+      )}
+      {deleting && (
+        <ConfirmDialog
+          key={deleting.id}
+          title={`Delete ${deleting.name}?`}
+          text="This permanently deletes the draft and all its files."
+          action="Delete"
+          onClose={() => setDeleting(null)}
+          onConfirm={() => {
+            const gone = deleting.id;
+            setDeleting(null);
+            void removeDevApp(gone).then(
+              () => gone === id && navigate("/dev"),
+              (e: Error) => setStatus(e.message),
+            );
+          }}
         />
-      </div>
+      )}
     </div>
   );
 }
 
-function LogPanel({ appId }: { appId: string }) {
-  const [logs, setLogs] = useState<LogEntry[]>(() => getLogs(appId));
-  const list = useRef<HTMLOListElement>(null);
-  useEffect(
-    () =>
-      onLogs((id) => {
-        if (id === appId) setLogs(getLogs(appId));
-      }),
-    [appId],
-  );
-  useEffect(() => {
-    const el = list.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [logs]);
+/** The left panel's header: the way back to every app. On a phone the panel is a sheet, which a pick puts away. */
+function DevSideTitle() {
+  const { closeSheet } = usePanels();
   return (
-    <div className="dev-logs">
-      <div className="dev-editor-bar">
-        <span className="muted">Logs</span>
-        <span className="spacer" />
-        <button className="ghost" onClick={() => clearLogs(appId)}>
-          Clear
-        </button>
-      </div>
-      <ol ref={list} aria-label="Logs">
-        {logs.map((l) => (
-          <li key={l.seq} className={`log-${l.level}`}>
-            <time>{new Date(l.time).toLocaleTimeString()}</time> {l.text}
-          </li>
+    <Link to="/dev" className="dev-side-title" onClick={closeSheet}>
+      Developer
+    </Link>
+  );
+}
+
+/** The left panel: Add, over the dev apps. */
+function DevSide({ apps, id, addOpen, onAdd, menuOpen, onMenu }: {
+  apps: DevAppSummary[] | null;
+  /** The app that's open. */
+  id: string | undefined;
+  addOpen: boolean;
+  onAdd: (anchor: HTMLElement) => void;
+  /** The app whose menu is open from its row. */
+  menuOpen: string | undefined;
+  onMenu: (id: string, anchor: HTMLElement) => void;
+}) {
+  const { closeSheet } = usePanels();
+  return (
+    <div className="dev-side">
+      <button type="button" className="dev-side-row dev-side-add" aria-haspopup="menu" aria-expanded={addOpen} onClick={(e) => onAdd(e.currentTarget)}>
+        <Icon name="add-01" />
+        Add
+      </button>
+      <nav className="dev-side-list" aria-label="Dev apps">
+        {apps && apps.length > 0 && <h3>Drafts</h3>}
+        {apps?.map((a) => (
+          <div key={a.id} className="dev-side-item">
+            <Link to={`/dev/${a.id}`} className="dev-side-row" aria-current={a.id === id ? "page" : undefined} onClick={closeSheet}>
+              <AppIcon name={a.name} icon={a.icon} appKey={a.id} />
+              <span>{a.name}</span>
+            </Link>
+            <IconButton
+              size="sm"
+              icon="more-horizontal"
+              label={`More for ${a.name}`}
+              aria-haspopup="menu"
+              aria-expanded={menuOpen === a.id}
+              onClick={(e) => onMenu(a.id, e.currentTarget)}
+            />
+          </div>
         ))}
-      </ol>
+        {apps?.length === 0 && <p>No apps yet.</p>}
+      </nav>
+    </div>
+  );
+}
+
+/** /dev: every dev app as a card, with a search over them and Add. */
+function DevHome({ apps, installed, status, onAdd, addAnchor, onMenu, menuOpen }: {
+  apps: DevAppSummary[] | null;
+  installed: Set<string>;
+  status: string | null;
+  onAdd: (anchor: HTMLElement) => void;
+  /** The Add button here that has its menu open. */
+  addAnchor: HTMLElement | undefined;
+  onMenu: (id: string, anchor: HTMLElement) => void;
+  /** The app whose menu is open from its card. */
+  menuOpen: string | undefined;
+}) {
+  const navigate = useNavigate();
+  const [query, setQuery] = useState("");
+  const searchInput = useRef<HTMLInputElement>(null);
+  const emptyAdd = useRef<HTMLButtonElement>(null);
+  const wanted = query.trim().toLowerCase();
+  // The newest work first.
+  const shown = apps?.filter((a) => a.name.toLowerCase().includes(wanted)).sort((a, b) => b.updatedAt - a.updatedAt);
+
+  return (
+    <div className="dev-home">
+      <div className="dev-home-column">
+        <div className="home-top">
+          <h2 className="home-head">Developer</h2>
+          <div className="home-tools">
+            <label className="home-search">
+              <Icon name="search-01" size={18} />
+              <input
+                ref={searchInput}
+                type="text"
+                placeholder="Search apps"
+                aria-label="Search apps"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              <IconButton
+                size="sm"
+                icon="cancel-01"
+                className="home-search-clear"
+                label="Clear search"
+                data-shown={query ? "" : undefined}
+                tabIndex={query ? 0 : -1}
+                aria-hidden={!query}
+                onClick={() => {
+                  setQuery("");
+                  searchInput.current?.focus();
+                }}
+              />
+            </label>
+            <Button icon="add-01" aria-haspopup="menu" aria-expanded={addAnchor !== undefined && addAnchor !== emptyAdd.current} onClick={(e) => onAdd(e.currentTarget)}>
+              Add
+            </Button>
+          </div>
+          <p className="dev-lede">Make apps and run them, each in its own sandbox.</p>
+        </div>
+        {status && <p className="dev-home-status" role="status">{status}</p>}
+
+        {shown && shown.length > 0 && (
+          <section className="dev-group" aria-label="Drafts">
+            <h3>Drafts</h3>
+            <ul className="dev-cards">
+              {shown.map((a) => (
+                <li key={a.id} className="dev-card">
+                  <button type="button" className="dev-card-open" onClick={() => navigate(`/dev/${a.id}`)}>
+                    <AppIcon name={a.name} icon={a.icon} appKey={a.id} />
+                    <span className="dev-card-text">
+                      <span className="dev-card-title">{a.name}</span>
+                      <span className="dev-card-desc">
+                        {promotedApp(a, installed) ? "On the home screen · " : ""}Edited {ago(a.updatedAt)}
+                      </span>
+                    </span>
+                  </button>
+                  <IconButton
+                    size="sm"
+                    icon="more-horizontal"
+                    label={`More for ${a.name}`}
+                    aria-haspopup="menu"
+                    aria-expanded={menuOpen === a.id}
+                    onClick={(e) => onMenu(a.id, e.currentTarget)}
+                  />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {apps?.length === 0 ? (
+          <AppsEmpty
+            title="No apps yet"
+            actions={
+              <>
+                <Button ref={emptyAdd} icon="add-01" aria-haspopup="menu" aria-expanded={addAnchor !== undefined && addAnchor === emptyAdd.current} onClick={(e) => onAdd(e.currentTarget)}>
+                  Add
+                </Button>
+                <Button className="secondary" onClick={() => window.open(AGENTS_DOCS, "_blank", "noopener,noreferrer")}>
+                  Build with agents
+                </Button>
+              </>
+            }
+          >
+            Create one, drop an app file here, or have an agent build one.
+          </AppsEmpty>
+        ) : (
+          shown?.length === 0 && <p className="dev-home-none">No apps match “{query.trim()}”.</p>
+        )}
+      </div>
     </div>
   );
 }

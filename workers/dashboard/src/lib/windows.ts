@@ -3,7 +3,7 @@ import { useSyncExternalStore } from "react";
 import * as wm from "./wm";
 
 // The shell's windows (src/lib/wm.ts is the core, shared
-// with nomOS). A screen is a shell route: Home ("/home") or an open file
+// with nomOS). A screen is a shell route: Home ("/") or an open file
 // ("/apps/<id>"). The main window is the route, so its stack is the
 // browser's history. The side window opens beside it on a wide screen when
 // an app opens another file (appos.newLiveFile(), appos.files.openInApp(), a
@@ -21,7 +21,7 @@ const screenOf = (id: string) => `/apps/${id}`;
 const idOf = (url: string | null) => (url ? tabAt(url.split(/[?#]/, 1)[0])?.id : undefined);
 
 function load(): wm.Wm {
-  const fresh = wm.start("/home");
+  const fresh = wm.start("/");
   try {
     const kept = wm.parse(JSON.parse(localStorage.getItem(KEY) ?? "null"));
     // A link's ?side= wins over what was kept, unless it names the screen the kept side window shows (a reload).

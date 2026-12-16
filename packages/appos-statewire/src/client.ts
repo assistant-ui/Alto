@@ -10,19 +10,29 @@
 // refreshes the token itself. Version negotiation between client and host
 // is Statewire's own (Statewire-Version and Statewire-Protocol headers), on
 // top of the cloud's upgrade rules.
+//
+// It keeps a page's commands through a stream refused for a moment (Statewire's refusalGraceMs): a 403 or 410 within
+// REFUSAL_GRACE_MS of the first in a row, Statewire attaches again and sends the commands it still holds under their
+// own numbers, which the file's host remembers (fileClients), so none is lost and none runs twice. A 410 is the file's
+// host closing for a restart; a 403 is often a token that was being refreshed. Refused past that, the stream stops,
+// and the page reports why to appOS (stream-stopped: the reason and status only).
 import { type Statewire } from "statewire";
 import { StatewireHttp } from "statewire/http";
-import { type LiveWorker } from "@assistant-ui/appos";
+import { appos, type LiveWorker } from "@assistant-ui/appos";
 
 type HttpOptions = Parameters<typeof StatewireHttp>[0];
 
 type Commands = Statewire.Commands;
+
+/** How long a run of 403s and 410s is taken for a passing refusal. */
+const REFUSAL_GRACE_MS = 15_000;
 
 export function cloudTransport<TState = unknown, TCommands extends Commands = Commands>(
   liveWorker: LiveWorker,
   options: Omit<HttpOptions, "url" | "fetch"> = {},
 ) {
   return StatewireHttp<TState, TCommands>({
+    refusalGraceMs: REFUSAL_GRACE_MS,
     ...options,
     // A backend path, not a URL: only backend.fetch understands it.
     url: `${liveWorker.path}/sw`,
@@ -31,6 +41,12 @@ export function cloudTransport<TState = unknown, TCommands extends Commands = Co
       // gives sign-in, update and approval problems the SDK's own sheets, for this LiveWorker.
       if (typeof input !== "string" || !input.startsWith(`${liveWorker.path}/`)) throw new TypeError("cloudTransport sends the LiveWorker's backend paths only.");
       return liveWorker.fetch(input.slice(liveWorker.path.length), init);
+    },
+    onChange: (connection: Parameters<NonNullable<HttpOptions["onChange"]>>[0]) => {
+      options.onChange?.(connection);
+      // Why it stopped, in fixed words only: the reason, and the HTTP status when that is what Statewire says.
+      if (connection.status === "stopped")
+        appos.reportError("stream-stopped", `${connection.reason}${/^HTTP \d{3}$/.test(connection.message ?? "") ? ` (${connection.message})` : ""}`);
     },
   } as HttpOptions);
 }

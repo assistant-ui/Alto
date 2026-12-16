@@ -415,7 +415,7 @@ export const KEYS_RECHECK_MS = 10 * 60 * 1000;
 
 /** Only an already verified copy may run while its publisher is unreachable. A did:key is self-contained. */
 const OFFLINE_LIMIT_MS = 7 * 24 * 60 * 60 * 1000;
-export function canOpenCached(id: string, identity: VerifiedIdentity | undefined): boolean {
+export function canOpenCached(id: string, identity: Pick<VerifiedIdentity, "id" | "method" | "verifiedAt"> | undefined): boolean {
   if (!identity || identity.id !== id) return false;
   if (identity.method === "key") return id.startsWith("did:key:");
   const age = Date.now() - identity.verifiedAt;

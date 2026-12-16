@@ -41,14 +41,14 @@ export function dbcrReturn(search: string): string {
   } catch {
     kept = null;
   }
-  if (!kept || typeof kept.href !== "string" || typeof kept.at !== "number" || Date.now() - kept.at > KEEP_MS) return "/home";
+  if (!kept || typeof kept.href !== "string" || typeof kept.at !== "number" || Date.now() - kept.at > KEEP_MS) return "/";
   let to: URL;
   try {
     to = new URL(kept.href);
   } catch {
-    return "/home";
+    return "/";
   }
-  if (to.origin !== location.origin) return "/home";
+  if (to.origin !== location.origin) return "/";
   const error = q.get("error");
   if (error !== null) to.searchParams.set("dbcr_error", /^[a-z_]{1,64}$/.test(error) ? error : "invalid_request");
   else if (q.get("dbcr") === "ok") to.searchParams.set("dbcr", "ok");
@@ -60,6 +60,8 @@ export interface LeavePrompt {
   appName: string;
   icon?: string;
   appKey: string;
+  /** Who the app is by, as appOS checked it (publisher.ts authorLine). */
+  publisher: string;
   /** The file the app runs, and its host: the sign-in is for it. */
   file?: { name: string; host: string };
   /** Takes the tab there: run from Continue's own click. */

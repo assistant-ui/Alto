@@ -29,7 +29,8 @@ import { DEVICE_PUSH_TEXT, turnOnPush, useDevicePush } from "../lib/push";
 /**
  * appOS's own questions, one at a time, in src/lib/prompt-kinds.ts's order: "Riff wants to use your microphone",
  * "Set up AI", a file owner's questions, an app to install, a connection, a sign-in that leaves the tab, an update
- * that wants to reach new hosts. Then the AI spend limit's notice bar.
+ * that wants to reach new hosts. Then the AI spend limit's notice bar. Each question for an app says under its name who
+ * the app is by, as appOS checked it (src/lib/publisher.ts authorLine), never what the app says of itself.
  */
 export function PermissionPrompts() {
   // Re-rendered whenever the question on screen changes, of whatever kind (src/lib/prompt-kinds.ts keeps the order).
@@ -130,6 +131,7 @@ function ConnectionDialog({ prompt }: { prompt: ConnectionPrompt }) {
       onClose={() => answer(undefined)}
       heading={`Connect ${prompt.appName} to ${prompt.host}?`}
       icon={<AppIcon name={prompt.appName} icon={prompt.icon} appKey={prompt.appKey} />}
+      description={<p>{prompt.publisher}</p>}
     >
       <p className="notice">
         appOS keeps the key or sign-in and sends it only to {prompt.host}. {prompt.appName} never sees it; it can send requests to {prompt.host} with it and read the answers.
@@ -233,6 +235,7 @@ function PromptDialog({ prompt }: { prompt: Prompt }) {
       onClose={() => answer(undefined)}
       heading={`${prompt.appName} ${cap.ask}`}
       icon={<AppIcon name={prompt.appName} icon={prompt.icon} appKey={prompt.appKey} />}
+      description={<p>{prompt.publisher}</p>}
     >
       <p className="notice">
         {prompt.cap === "github" && prompt.scopes?.includes("write") ? GITHUB_WRITE_DETAIL : prompt.cap === "atproto" && prompt.scopes ? atprotoDetail(prompt.scopes) : cap.detail}
@@ -283,6 +286,7 @@ function OwnerDialog({ prompt }: { prompt: OwnerPrompt }) {
             : `Allow connections from the open web to ${prompt.fileName}?`
       }
       icon={<AppIcon name={prompt.appName} icon={prompt.icon} appKey={prompt.appKey} />}
+      description={<p>{prompt.publisher}</p>}
     >
       {prompt.fork ? (
         <>
@@ -396,6 +400,7 @@ function InstallDialog({ prompt }: { prompt: InstallPrompt }) {
               : `Install ${prompt.name} from ${prompt.appName}?`
       }
       icon={<AppIcon name={prompt.appName} icon={prompt.icon} appKey={prompt.appKey} />}
+      description={<p>{prompt.publisher}</p>}
     >
       <p className="notice">
         {installed?.kind === "current" ? (
@@ -446,6 +451,7 @@ function LeaveDialog({ prompt }: { prompt: LeavePrompt }) {
       onClose={() => answer(false)}
       heading={`${prompt.appName} wants to sign you in`}
       icon={<AppIcon name={prompt.appName} icon={prompt.icon} appKey={prompt.appKey} />}
+      description={<p>{prompt.publisher}</p>}
     >
       {prompt.file && (
         <p className="notice" id="leave-file">
@@ -466,7 +472,7 @@ function LeaveDialog({ prompt }: { prompt: LeavePrompt }) {
 }
 
 /**
- * "Connect home.example.com": an app opened a file on that host, and the host wants the person to sign in there, or to
+ * "Connect home.example.com": an app needs a file on that host, and the host wants the person to sign in there, or to
  * let this appOS use their account there, before the app's own calls get a token. Continue takes the tab to the host's
  * sign-in and back here; the app tries again then. Escape or Cancel: the app's call fails as it was.
  */
@@ -487,11 +493,11 @@ function ConnectHostDialog({ prompt }: { prompt: ConnectPrompt }) {
       <p className="notice">
         {prompt.reason === "unreachable"
           ? prompt.blocked
-            ? `An app here opened a file on ${prompt.host}, which is on your local network. Your browser blocks this appOS from your local network: allow Local network access for this site in the browser's site settings, then Continue.`
-            : `An app here opened a file on ${prompt.host}, which this appOS can't reach yet. If your browser asks, allow it to reach devices on your local network.`
+            ? `${prompt.host} is on your local network, and your browser blocks this appOS from it: allow Local network access for this site in the browser's site settings, then Continue.`
+            : `This appOS can't reach ${prompt.host} yet. If your browser asks, allow it to reach devices on your local network.`
           : prompt.reason === "login_required"
-            ? `An app here opened a file on ${prompt.host}. Sign in there so it can reach the file.`
-            : `An app here opened a file on ${prompt.host}. Let this appOS use your account there so it can reach the file.`}
+            ? `Sign in to ${prompt.host} so your apps can reach your files there.`
+            : `Let this appOS use your account on ${prompt.host} so your apps can reach your files there.`}
       </p>
       {prompt.reason !== "unreachable" && <p className="notice">You go to {prompt.host} to sign in, then come back here.</p>}
       <div className="dialog-actions">
@@ -524,6 +530,7 @@ function NetworkUpdateDialog({ prompt }: { prompt: NetworkUpdatePrompt }) {
       onClose={() => answer(false)}
       heading={`${prompt.appName}'s update wants to reach: ${prompt.hosts}`}
       icon={<AppIcon name={prompt.appName} icon={prompt.icon} appKey={prompt.appKey} />}
+      description={<p>{prompt.publisher}</p>}
     >
       <p className="notice">
         With {prompt.to}, {prompt.appName}'s backend could send your data there; {prompt.from} can't. Not now keeps {prompt.from}, and appOS asks again the

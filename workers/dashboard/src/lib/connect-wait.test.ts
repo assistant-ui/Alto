@@ -74,4 +74,35 @@ test("the page kept for the return is good only lately, and only a path here", a
   assert.equal(returnFrom(returnNote("//evil.example/", now), now), undefined);
   assert.equal(returnFrom("/apps/x", now), undefined, "the old bare path isn't one");
   assert.equal(returnFrom(null, now), undefined);
+  assert.equal(returnFrom(returnNote(undefined, now, "https://home.example.com"), now), undefined, "Add account with no file link stays in Accounts");
+});
+
+test("the host kept for the return is framed only lately, and only a web origin", async () => {
+  const { RETURN_MS, hostFrom, returnFrom, returnNote } = await import("./connect-wait.ts");
+  const now = 1_000_000_000;
+  const note = returnNote("/home", now, "https://home.example.com");
+  assert.equal(hostFrom(note, now + 60_000), "https://home.example.com");
+  assert.equal(returnFrom(note, now + 60_000), "/home", "the page still comes back with it");
+  assert.equal(hostFrom(note, now + RETURN_MS), undefined);
+  assert.equal(hostFrom(returnNote("/home", now), now), undefined, "a note from before hosts were kept frames nothing");
+  assert.equal(hostFrom(returnNote("/home", now, "http://home.example.com"), now), undefined, "http only on this machine");
+  assert.equal(hostFrom(returnNote("/home", now, "https://home.example.com/x"), now), undefined);
+  assert.equal(hostFrom(returnNote("/home", now, "http://localhost:8787"), now), "http://localhost:8787");
+});
+
+test("Add account goes on to the host's DBAT sign-in only where its metadata names one on its own origin", async () => {
+  const { dbatSignInUrl } = await import("./connect-wait.ts");
+  const host = "https://home.example.com";
+  const id = "https://appos.example/oauth-client.json";
+  const back = "https://appos.example/accounts";
+  const meta = { issuer: host, dbat_signin_endpoint: `${host}/dbat/signin` };
+  const to = new URL(dbatSignInUrl(meta, host, id, back)!);
+  assert.equal(to.origin + to.pathname, `${host}/dbat/signin`);
+  assert.equal(to.searchParams.get("client_id"), id);
+  assert.equal(to.searchParams.get("redirect_uri"), back);
+  assert.equal(dbatSignInUrl(undefined, host, id, back), undefined, "no metadata: nothing more to connect");
+  assert.equal(dbatSignInUrl({ issuer: host }, host, id, back), undefined, "a host without DBAT");
+  assert.equal(dbatSignInUrl({ ...meta, issuer: "https://other.example" }, host, id, back), undefined);
+  assert.equal(dbatSignInUrl({ ...meta, dbat_signin_endpoint: "https://other.example/dbat/signin" }, host, id, back), undefined);
+  assert.equal(dbatSignInUrl({ ...meta, dbat_signin_endpoint: "https://u:p@home.example.com/dbat/signin" }, host, id, back), undefined);
 });

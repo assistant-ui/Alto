@@ -2,6 +2,7 @@
 // app whose manifest declares appos.storage may ask for more for the file a frame runs (appos.requestStorage(bytes));
 // appOS asks the file's owner in its own prompt ("Let <app> keep up to 20 GB of files in <file>?"), within the most the
 // file's host gives one. The grant lives on the LiveWorker, on its host; App info shows it and takes it back.
+import { authorLine } from "./publisher";
 import type { InstalledApp } from "./apps";
 import { backendApp, shareCall } from "./backend";
 import { CloudError } from "./cloud";
@@ -52,7 +53,7 @@ export function requestStorage(app: InstalledApp, liveWorker: string, fileName: 
     if (bytes <= room.bytes) return { allowed: true, bytes: room.bytes };
     if (bytes > room.most) throw new CloudError("host-limit", `This file's host gives a file at most ${gb(room.most)} for its files.`, { most: room.most });
     if (!info.isOwner) throw new CloudError("forbidden", "Only the file's owner can give it more room.");
-    const allow = await askOwner({ appName: app.name, icon: app.icon, appKey: app.key, fileName, storage: { bytes, has: room.bytes } });
+    const allow = await askOwner({ appName: app.name, icon: app.icon, appKey: app.key, publisher: authorLine(app), fileName, storage: { bytes, has: room.bytes } });
     if (!allow) return { allowed: false, bytes: room.bytes };
     return { allowed: true, bytes: (await setStorage(app, liveWorker, bytes)).bytes };
   })().finally(() => pending.delete(key));

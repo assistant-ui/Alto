@@ -42,8 +42,7 @@ import { resource } from "@assistant-ui/tap";
 import { useEffect } from "react";
 import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "appos-statewire/server";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
-import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
-import { tool } from "toolport";
+import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { IN_PROGRESS_MS, MAX_BYTES, PREVIEW_CHARS, SEVERITIES, SOURCES, STATES, isKey, isSource, originOf, parseFacts, parseMark, type Facts, type From, type Items, type Mark, type Source } from "./items";
 
 /** The file as the MCP server reads and writes it. Harvest (index.ts) gives it. */
@@ -181,112 +180,108 @@ const HarvestHost = resource((file: HarvestFile) => {
     },
   });
 
-  const mcp = useMcpServer(
-    { state, commands },
-    {
-      name: "harvest",
-      instructions:
-        "Harvest: friction, ideas and things worth deleting that coding agents post while they work, review findings, and error cases and slow-frame groups, and their triage. Each item has a source: review (a finding; every item from before sources too), error or perf. post adds one: say it plainly, with the card it came up in and where you are (repo, commit, run: your session); an error or perf case is posted with its source, its key (ER-12) and its facts, and posting that key again updates its item in place. list reads them newest first, each with its whole text; filter by status, source, key, card, since or changedSince (status changes), and pass next as before for the next page. mark triages one: in-progress when you start on it (mark it again within the hour, or it goes back to New), snoozed until a time when it should wait (it comes back to New then), park (optionally until a time, when it comes back), kill, fixed (with a link to the PR, commit or card), invalid or needs-owner, with a note saying why (every status but in-progress needs one). wait_for_events waits for posted, a new item, and marked, a status set on the page, by an agent, or by Harvest itself (back to New).",
-      tools: {
-        post: tool({
-          description: "Posts an item: friction, an idea, or something worth deleting, in plain words, and where it came from: the repository, the commit and your session, as the harvest CLI records them. An error case or slow-frame group comes with its source, key and facts: a key already there updates that item's text and facts, never a second item, and leaves its status as it is. Answers its id, and created (false: an update).",
-          parameters: {
-            type: "object",
-            properties: {
-              text: { type: "string", description: "What happened or what you'd change, up to 1 MB as sent (in JSON, a quote, backslash or newline takes two bytes); no NUL characters." },
-              card: { type: "string", description: "The card it came up in, by its key (AUI-420)." },
-              repo: { type: "string", description: "The repository you're working in: owner/name for GitHub (assistant-ui/appOS)." },
-              commit: { type: "string", description: "The commit you're on (git rev-parse HEAD)." },
-              run: { type: "string", description: "Your session's id (Claude Code's CLAUDE_CODE_SESSION_ID, Codex's CODEX_THREAD_ID)." },
-              cwd: { type: "string", description: "The folder you're working in." },
-              source: { type: "string", enum: SOURCES, description: "review (the default), error or perf." },
-              key: { type: "string", description: "The case it is (ER-12, PF-3): one item per source and key." },
-              facts: {
-                type: "object",
-                description: "The case's facts, shown beside the text and updated with each post of its key.",
-                properties: {
-                  severity: { type: "string", enum: SEVERITIES },
-                  count: { type: "integer" },
-                  firstSeen: { type: "string" },
-                  lastSeen: { type: "string" },
-                  route: { type: "string" },
-                  app: { type: "string" },
-                  show: { type: "string", description: "The command that shows the case whole (nomos errors show ER-12)." },
-                  p95: { type: "integer", description: "A slow-frame group's 95th percentile, ms." },
-                },
-              },
-              mark: {
-                type: "object",
-                description: "The status a new item starts in, as mark takes it (a known error case's park, with its note and until): set before anyone hears of it. Left out of an update.",
-                properties: { status: { type: "string", enum: STATES }, note: { type: "string" }, links: { type: "array", items: { type: "string" } }, until: { type: "string" } },
-                required: ["status"],
+  const mcp = useMcpServer({
+    name: "harvest",
+    instructions:
+      "Harvest: friction, ideas and things worth deleting that coding agents post while they work, review findings, and error cases and slow-frame groups, and their triage. Each item has a source: review (a finding; every item from before sources too), error or perf. post adds one: say it plainly, with the card it came up in and where you are (repo, commit, run: your session); an error or perf case is posted with its source, its key (ER-12) and its facts, and posting that key again updates its item in place. list reads them newest first, each with its whole text; filter by status, source, key, card, since or changedSince (status changes), and pass next as before for the next page. mark triages one: in-progress when you start on it (mark it again within the hour, or it goes back to New), snoozed until a time when it should wait (it comes back to New then), park (optionally until a time, when it comes back), kill, fixed (with a link to the PR, commit or card), invalid or needs-owner, with a note saying why (every status but in-progress needs one). wait_for_events waits for posted, a new item, and marked, a status set on the page, by an agent, or by Harvest itself (back to New).",
+    tools: {
+      post: tool({
+        description: "Posts an item: friction, an idea, or something worth deleting, in plain words, and where it came from: the repository, the commit and your session, as the harvest CLI records them. An error case or slow-frame group comes with its source, key and facts: a key already there updates that item's text and facts, never a second item, and leaves its status as it is. Answers its id, and created (false: an update).",
+        parameters: {
+          type: "object",
+          properties: {
+            text: { type: "string", description: "What happened or what you'd change, up to 1 MB as sent (in JSON, a quote, backslash or newline takes two bytes); no NUL characters." },
+            card: { type: "string", description: "The card it came up in, by its key (AUI-420)." },
+            repo: { type: "string", description: "The repository you're working in: owner/name for GitHub (assistant-ui/appOS)." },
+            commit: { type: "string", description: "The commit you're on (git rev-parse HEAD)." },
+            run: { type: "string", description: "Your session's id (Claude Code's CLAUDE_CODE_SESSION_ID, Codex's CODEX_THREAD_ID)." },
+            cwd: { type: "string", description: "The folder you're working in." },
+            source: { type: "string", enum: SOURCES, description: "review (the default), error or perf." },
+            key: { type: "string", description: "The case it is (ER-12, PF-3): one item per source and key." },
+            facts: {
+              type: "object",
+              description: "The case's facts, shown beside the text and updated with each post of its key.",
+              properties: {
+                severity: { type: "string", enum: SEVERITIES },
+                count: { type: "integer" },
+                firstSeen: { type: "string" },
+                lastSeen: { type: "string" },
+                route: { type: "string" },
+                app: { type: "string" },
+                show: { type: "string", description: "The command that shows the case whole (nomos errors show ER-12)." },
+                p95: { type: "integer", description: "A slow-frame group's 95th percentile, ms." },
               },
             },
-            required: ["text"],
-          },
-          execute: ({ text, card, repo, commit, run, cwd, source, key, facts, mark }, { commands }) => commands.post(text, card, { repo, commit, run, cwd }, { source, key, facts, mark }),
-        }),
-        list: tool({
-          description: `Items, newest first, each with its whole text, its status (changed and changedBy: when and by whom it was last set), and its last mark's note and links. A page holds what fits in about ${LIST_CHARS.toLocaleString("en-US")} characters; pass its next as before for the next one. An item longer than that comes alone, cut (size is its whole length): list it again by id with from, the characters read so far, for the rest.`,
-          parameters: {
-            type: "object",
-            properties: {
-              id: { type: "string", description: "Only this item (h_…): harvest show. It comes with its history: every post, update, mark and return to New." },
-              from: { type: "integer", description: "With id: the item's text from this character on (0-based), to read the rest of an item that came cut." },
-              status: { type: "string", enum: STATES, description: "Only items in this status." },
-              source: { type: "string", enum: SOURCES, description: "Only items of this source (review includes every item from before sources)." },
-              key: { type: "string", description: "Only the item of this case (ER-12)." },
-              card: { type: "string", description: "Only items posted with this card." },
-              since: { type: "string", description: "Only items that arrived since: 30m, 2h, 3d, 1w, or a date or time (2026-11-20)." },
-              changedSince: { type: "string", description: "Only items whose status changed since (on the page or by an agent), in the same words as since." },
-              before: { type: "integer", description: "A page's next: the items older than it." },
+            mark: {
+              type: "object",
+              description: "The status a new item starts in, as mark takes it (a known error case's park, with its note and until): set before anyone hears of it. Left out of an update.",
+              properties: { status: { type: "string", enum: STATES }, note: { type: "string" }, links: { type: "array", items: { type: "string" } }, until: { type: "string" } },
+              required: ["status"],
             },
           },
-          annotations: { readOnlyHint: true },
-          execute: ({ id, from: start, status, source, key, card, since, changedSince, before }) => {
-            const when = (name: string, v: string | undefined) => {
-              const at = v === undefined ? undefined : sinceOf(v);
-              if (v !== undefined && at === undefined) throw new Error(`${name} is 30m, 2h, 3d, 1w or a date (2026-11-20), not ${v.slice(0, 40)}.`);
-              return at;
-            };
-            const from = when("since", since);
-            const changed = when("changedSince", changedSince);
-            if (before !== undefined && !(Number.isSafeInteger(before) && before >= 0)) throw new Error("before is a page's next.");
-            if (start !== undefined && (id === undefined || !(Number.isSafeInteger(start) && start >= 0))) throw new Error("from is a character offset, with id.");
-            const page = file.items.listed({ ...(id !== undefined && { id }), ...(start !== undefined && { from: start }), ...(status !== undefined && { state: status }), ...(source !== undefined && { source }), ...(key !== undefined && { key }), ...(card !== undefined && { card }), since: from, changedSince: changed, before }, LIST_CHARS);
-            // One item by its id comes with its history (harvest show), when its text started at the top.
-            const [one] = page.items;
-            if (id === undefined || !one || start) return page;
-            const history = (file.items.get(id)?.history ?? []).map((s) => ({ ...s, at: new Date(s.at).toISOString() }));
-            return { ...page, items: [{ ...one, history }] };
+          required: ["text"],
+        },
+        execute: ({ text, card, repo, commit, run, cwd, source, key, facts, mark }, { caller }) => commands.as(caller).post(text, card, { repo, commit, run, cwd }, { source, key, facts, mark }),
+      }),
+      list: tool({
+        description: `Items, newest first, each with its whole text, its status (changed and changedBy: when and by whom it was last set), and its last mark's note and links. A page holds what fits in about ${LIST_CHARS.toLocaleString("en-US")} characters; pass its next as before for the next one. An item longer than that comes alone, cut (size is its whole length): list it again by id with from, the characters read so far, for the rest.`,
+        parameters: {
+          type: "object",
+          properties: {
+            id: { type: "string", description: "Only this item (h_…): harvest show. It comes with its history: every post, update, mark and return to New." },
+            from: { type: "integer", description: "With id: the item's text from this character on (0-based), to read the rest of an item that came cut." },
+            status: { type: "string", enum: STATES, description: "Only items in this status." },
+            source: { type: "string", enum: SOURCES, description: "Only items of this source (review includes every item from before sources)." },
+            key: { type: "string", description: "Only the item of this case (ER-12)." },
+            card: { type: "string", description: "Only items posted with this card." },
+            since: { type: "string", description: "Only items that arrived since: 30m, 2h, 3d, 1w, or a date or time (2026-11-20)." },
+            changedSince: { type: "string", description: "Only items whose status changed since (on the page or by an agent), in the same words as since." },
+            before: { type: "integer", description: "A page's next: the items older than it." },
           },
-        }),
-        mark: tool({
-          description: `Triages an item: its status, a note saying why (every status but in-progress needs one), and up to 3 links (a URL, a card key such as AUI-1, or owner/repo#n). in-progress: you started on it; with no mark for ${IN_PROGRESS_MS / 60_000} minutes it goes back to New, so mark it again to keep it. snoozed: it waits until until, then goes back to New. park may take until too (a known error case's expiry): it comes back to New then. fixed needs a link: the PR, commit or card. Answers { id, status }.`,
-          parameters: {
-            type: "object",
-            properties: {
-              id: { type: "string", description: "The item's id (h_…)." },
-              status: { type: "string", enum: STATES },
-              note: { type: "string", description: "Why, in a sentence or two (up to 500 characters). Needed for every status but in-progress." },
-              links: { type: "array", items: { type: "string" }, description: "Where it happened: a PR, a commit, a card." },
-              until: { type: "string", description: "snoozed (needed) and park (optional) only: when it comes back to New, 30m, 2h, 3d or 1w from now, or a date or time (2026-12-01T09:00Z)." },
-            },
-            required: ["id", "status"],
+        },
+        annotations: { readOnlyHint: true },
+        execute: ({ id, from: start, status, source, key, card, since, changedSince, before }) => {
+          const when = (name: string, v: string | undefined) => {
+            const at = v === undefined ? undefined : sinceOf(v);
+            if (v !== undefined && at === undefined) throw new Error(`${name} is 30m, 2h, 3d, 1w or a date (2026-11-20), not ${v.slice(0, 40)}.`);
+            return at;
+          };
+          const from = when("since", since);
+          const changed = when("changedSince", changedSince);
+          if (before !== undefined && !(Number.isSafeInteger(before) && before >= 0)) throw new Error("before is a page's next.");
+          if (start !== undefined && (id === undefined || !(Number.isSafeInteger(start) && start >= 0))) throw new Error("from is a character offset, with id.");
+          const page = file.items.listed({ ...(id !== undefined && { id }), ...(start !== undefined && { from: start }), ...(status !== undefined && { state: status }), ...(source !== undefined && { source }), ...(key !== undefined && { key }), ...(card !== undefined && { card }), since: from, changedSince: changed, before }, LIST_CHARS);
+          // One item by its id comes with its history (harvest show), when its text started at the top.
+          const [one] = page.items;
+          if (id === undefined || !one || start) return page;
+          const history = (file.items.get(id)?.history ?? []).map((s) => ({ ...s, at: new Date(s.at).toISOString() }));
+          return { ...page, items: [{ ...one, history }] };
+        },
+      }),
+      mark: tool({
+        description: `Triages an item: its status, a note saying why (every status but in-progress needs one), and up to 3 links (a URL, a card key such as AUI-1, or owner/repo#n). in-progress: you started on it; with no mark for ${IN_PROGRESS_MS / 60_000} minutes it goes back to New, so mark it again to keep it. snoozed: it waits until until, then goes back to New. park may take until too (a known error case's expiry): it comes back to New then. fixed needs a link: the PR, commit or card. Answers { id, status }.`,
+        parameters: {
+          type: "object",
+          properties: {
+            id: { type: "string", description: "The item's id (h_…)." },
+            status: { type: "string", enum: STATES },
+            note: { type: "string", description: "Why, in a sentence or two (up to 500 characters). Needed for every status but in-progress." },
+            links: { type: "array", items: { type: "string" }, description: "Where it happened: a PR, a commit, a card." },
+            until: { type: "string", description: "snoozed (needed) and park (optional) only: when it comes back to New, 30m, 2h, 3d or 1w from now, or a date or time (2026-12-01T09:00Z)." },
           },
-          annotations: { idempotentHint: true },
-          execute: ({ id, status, note, links, until }, { commands }) => {
-            const at = untilArg(until);
-            if ("error" in at) throw new Error(at.error);
-            return commands.mark(id, status, note, links, at.at);
-          },
-        }),
-        wait_for_events: waitForEvents(),
-      },
-      events: { posted, marked },
-      eventStore: file.events.store,
+          required: ["id", "status"],
+        },
+        annotations: { idempotentHint: true },
+        execute: ({ id, status, note, links, until }, { caller }) => {
+          const at = untilArg(until);
+          if ("error" in at) throw new Error(at.error);
+          return commands.as(caller).mark(id, status, note, links, at.at);
+        },
+      }),
     },
-  );
+    events: { posted, marked },
+    eventStore: file.events.store,
+  });
   return { state, commands, mcp };
 });
 

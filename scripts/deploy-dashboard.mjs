@@ -13,7 +13,7 @@
 // goes out with a plain deploy, which carries the live site's CLI release over (the build has none: only the deploy
 // packs one), so the install line and installed CLIs keep finding it.
 // Each version's message is APPOS_DEPLOY_SHA when set, and its tag APPOS_DEPLOY_TIME.
-// An upload carries the last day's builds' hashed files over (keepAssets): a version serves only its own static assets, and a page
+// An upload carries the last day's builds' hashed files over (keepAssets), the shell's and each page's: a version serves only its own static assets, and a page
 // loaded before a deploy still asks for its lazy chunks by their old names.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
@@ -70,15 +70,21 @@ if (mode === "promote") {
 }
 
 /**
- * Keeps each build's hashed files (dist/assets) for a day and a bit after the last upload that had them, in `kept` (the
- * deploy runner keeps the folder beside its versions, scripts/deploy.mjs's <dir>), and puts the kept ones this build
- * lacks into its dist/assets: the newest first, at most MAX_CARRIED, under Workers' per-version file limit. Their names
- * are content hashes, so none clashes with a new file, and an upload sends only files Cloudflare doesn't have yet.
+ * Keeps each build's hashed files for a day and a bit after the last upload that had them, in `kept` (the deploy runner
+ * keeps the folder beside its versions, scripts/deploy.mjs's <dir>), and puts the kept ones this build lacks back into
+ * the build: the newest first, at most MAX_CARRIED, under Workers' per-version file limit. Their names are content
+ * hashes, so none clashes with a new file, and an upload sends only files Cloudflare doesn't have yet.
+ * For the shell (dist/assets, kept in `kept` itself) and for each page with a build of its own: the landing page
+ * (dist/about/assets, in kept/about) and the explore page (dist/explore/assets, in kept/explore).
  */
 function keepAssets(kept) {
+  keepHashed("workers/dashboard/dist/assets", kept);
+  for (const page of ["about", "explore"]) keepHashed(`workers/dashboard/dist/${page}/assets`, join(kept, page));
+}
+
+function keepHashed(assets, kept) {
   const KEEP_MS = 26 * 60 * 60_000;
   const MAX_CARRIED = 5000;
-  const assets = "workers/dashboard/dist/assets";
   if (!existsSync(assets)) return;
   mkdirSync(kept, { recursive: true });
   const now = new Date();
@@ -102,7 +108,7 @@ function keepAssets(kept) {
     copyFileSync(from, join(kept, name));
     utimesSync(join(kept, name), now, now);
   }
-  console.log(`deploy-dashboard: ${carried} older hashed file(s) carried into this version (kept 26 h after their last build).`);
+  console.log(`deploy-dashboard: ${carried} older hashed file(s) carried into ${assets} (kept 26 h after their last build).`);
 }
 
 /**

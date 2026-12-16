@@ -867,6 +867,11 @@ export interface Call {
   /** A request from the open web: no user, no token (AppEntry #atAddress). */
   open?: true;
   /**
+   * The highest role the call runs with (ROLE_CAP_HEADER): a file another app shows (appos.embedFile) is a viewer's,
+   * whatever the person's role. Only lowers: the app, _info and the shell all see the capped role.
+   */
+  cap?: "viewer";
+  /**
    * A GET or HEAD at a signed URL (AppEntry #atAddress): no user, no token; the
    * signature the LiveWorker asked for lets it in. `exp` is its expiry (epoch seconds), when an event stream ends;
    * `grant`, the open-web grant it was signed under (its `at`), which must still be the file's.

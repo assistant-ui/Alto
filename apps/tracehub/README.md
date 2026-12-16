@@ -31,6 +31,6 @@ reads at the file's address with the hosted API's own routes (`backend/index.ts`
   (gzipped, in 1 MB parts) and redacts on write and read as the hosted Worker does. A trace shows as Tracelake shows a
   session: each of its sessions turned into ATIF (`packages/atif`, `fromTracehub`) and drawn with atif-ui, under the
   appOS person who uploaded it. Its pages don't match tracehub.aui.dev's.
-- Install: `https://appos.assistant-ui.workers.dev/home?install=/apps/tracehub/tracehub.swbn`, or Get in the App Store.
+- Install: `https://appos.assistant-ui.workers.dev/?install=/apps/tracehub/tracehub.swbn`, or Get in the App Store.
   Release: `pnpm app publish tracehub` signs the next build, with the CLI in it, with
   `~/.config/appos/keys/appos-tracehub.pem` and uploads it to the App Store.

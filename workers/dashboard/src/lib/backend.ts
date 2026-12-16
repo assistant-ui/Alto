@@ -19,7 +19,7 @@ import { bundleHash } from "./swbn/verify";
 import { appBytes, isHosted } from "./hosted";
 import { isRole, parseLiveWorkerId, type Role } from "./live-workers/model";
 import { createLiveWorker, liveWorkerHosts, routeLiveWorker, type LiveWorkerEntry, type CloudSide } from "./live-workers/hosts";
-import { AI_REFUSED_HEADER, AI_SINCE_HEADER, ROLE_HEADER, SHELL_CALL_HEADER } from "./cloud-headers";
+import { AI_REFUSED_HEADER, AI_SINCE_HEADER, ROLE_CAP_HEADER, ROLE_CAP_PARAM, ROLE_HEADER, SHELL_CALL_HEADER } from "./cloud-headers";
 import { innerBundle } from "./swbn/integrity";
 import { shellOnlyCall } from "./shell-calls";
 import { readManifest } from "./swbn/manifest";
@@ -571,7 +571,9 @@ async function accessOf(res: Response, path: string): Promise<Access | undefined
 /**
  * Serves one frame's handle port. `current` returns the app as it is now
  * (an update can replace the bundle while it runs). `onAccess` hears what
- * each call found about the person's access. Returns a cleanup.
+ * each call found about the person's access. `cap`: the frame of a file another
+ * app shows (appos.embedFile), whose every call runs as a viewer at most
+ * (ROLE_CAP_HEADER). Returns a cleanup.
  */
 export function serveBackend(
   port: MessagePort,
@@ -579,6 +581,7 @@ export function serveBackend(
   onAiRefused?: (refused: string) => void,
   onAccess?: (access: Access) => void,
   onShareCall?: (liveWorker: string) => void,
+  cap?: "viewer",
 ): () => void {
   const aborts = new Map<number, AbortController>();
   const sockets = new Map<number, WebSocket>();
@@ -594,6 +597,8 @@ export function serveBackend(
       let res: Response;
       if (!url) res = jsonError(400, "bad-path", "Not a backend path.");
       else if (!METHODS.has(method)) res = jsonError(405, "method", `${m.method} is not allowed.`);
+      // A read-only frame (a file another app shows) makes no new file and joins no link either.
+      else if (cap && method !== "GET" && method !== "HEAD" && /^\/actors(?:[/?]|$)|^\/actor\/[^/?]+\/_join(?:[/?]|$)/.test(path)) res = jsonError(403, "read-only", "This file is shown inside another app, read-only.");
       else if (await joinedByShell(await current(), path.split("?")[0]!, method, m.body instanceof ArrayBuffer ? m.body : undefined)) res = Response.json({ joined: true });
       else if (shellOnlyCall(path, method)) {
         const sharing = shareCallOf(path);
@@ -613,7 +618,9 @@ export function serveBackend(
         const body = method === "GET" || method === "HEAD" ? undefined : m.body;
         const targetActor = method !== "GET" && method !== "HEAD" ? liveWorkerOf(path) : undefined;
         if (targetActor) dropWarmedInfo(targetActor);
-        const warmed = method === "GET" && ![...headers.keys()].length ? await takeWarmedInfo(app, path) : undefined;
+        // A warmed answer is the person's own role's: never a capped frame's.
+        const warmed = method === "GET" && ![...headers.keys()].length && !cap ? await takeWarmedInfo(app, path) : undefined;
+        if (cap) headers.set(ROLE_CAP_HEADER, cap);
         abort.signal.throwIfAborted();
         res =
           warmed ??
@@ -686,6 +693,7 @@ export function serveBackend(
       url.searchParams.set("appos_v", encodeURIComponent(app.version ?? "0"));
       if (app.build !== undefined) url.searchParams.set("appos_b", String(app.build));
       url.searchParams.set("appos_h", hash);
+      if (cap) url.searchParams.set(ROLE_CAP_PARAM, cap);
       const own = (Array.isArray(m.protocols) ? m.protocols : []).filter(
         (p) => typeof p === "string" && /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/.test(p) && !p.startsWith("appos"),
       );

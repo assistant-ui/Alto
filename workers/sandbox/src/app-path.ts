@@ -1,7 +1,7 @@
 // The one check of "a page on the app's own origin": a path an app's page or a URL gives (untrusted), before anything
 // goes there or shows it. Every copy imports it: the boot page's landing (boot.ts), the sandbox's script on every app
 // page for appos:navigate (inject.ts, which stringifies it), and the shell's URL (workers/dashboard/src/lib/app-url.ts).
-import { RESERVED_PREFIX } from "./config";
+import { RESERVED_PREFIX } from "./config.ts";
 
 /**
  * `raw` as a path on the app's own origin ("/a?b#c"), parsed and normalized as a browser would ("/a/../b" is "/b",

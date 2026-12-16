@@ -1,8 +1,11 @@
 /* A file-based app's start page (StartPane.tsx). */
+.start {
+  container-type: inline-size;
+}
 .start-head {
   --icon: 48px;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 14px;
 }
 .start-head .icon-tile {
@@ -13,6 +16,7 @@
   font-size: 22px;
 }
 .start-title {
+  flex: 1;
   min-width: 0;
 }
 .start-title h1 {
@@ -28,19 +32,22 @@
   line-height: 1.45;
 }
 
+/* At the header's right end, as Home's tools are; on a phone or in a narrow side window, on a line of their own below the title. */
 .start-actions {
   display: flex;
-  flex-wrap: wrap;
+  flex: none;
   gap: 8px;
-  margin: 20px 0 8px;
 }
-button.start-secondary {
-  border-color: var(--border);
-  background: var(--bg);
-  color: var(--fg);
-}
-button.start-secondary:hover:not(:disabled) {
-  background: var(--subtle);
+@container (max-width: 480px) {
+  .start-head {
+    flex-wrap: wrap;
+  }
+  .start-title {
+    flex-basis: calc(100% - var(--icon) - 14px);
+  }
+  .start-actions {
+    flex-basis: 100%;
+  }
 }
 
 .start-error {

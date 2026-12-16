@@ -5,7 +5,8 @@
 //
 // - Install the shell first. Fill in lazy features when the app has opened
 //   or the page is quiet. An upgrade keeps the old worker until both succeed.
-// - Navigations: network first, the precached index.html when offline.
+// - Navigations: network first (the navigation preload), the precached index.html when offline; sign-in, the
+//   cloud and the broker's pages only from the network.
 // - /assets/* (hashed, immutable): cache first.
 // - /__appos/* and other origins: never touched.
 // - Pushes: the notices apps send (src/lib/push.ts, workers/cloud/push.ts), shown under the app's name; a tap opens
@@ -22,8 +23,8 @@ const VERSION = self.__APPOS_VERSION__;
 const PRECACHE = self.__APPOS_PRECACHE__;
 const LAZY = self.__APPOS_LAZY__;
 const CACHE = `appos-shell-${VERSION}`;
-// Home's page: the shell (/ is the landing page). Not "/index.html": Workers static assets redirect it.
-const INDEX = "/home";
+// Home's page: the shell (/home is the landing page). Not "/index.html": Workers static assets redirect it.
+const INDEX = "/";
 
 // CPU idle can come while the Store is still loading. Give the first click
 // a head start, and pause between requests during an open (bounded if the tab closes).
@@ -99,16 +100,19 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   // Sign-in, the cloud and the token broker always go to the network (offline, the broker's frame must not become the shell).
-  if (url.pathname.startsWith("/__appos/") || url.pathname.startsWith("/api/") || url.pathname === "/sw.js") return;
-  if (url.pathname.startsWith("/dbat/") || url.pathname.startsWith("/.well-known/")) return;
+  const networkOnly =
+    url.pathname.startsWith("/__appos/") || url.pathname.startsWith("/api/") || url.pathname === "/sw.js" ||
+    url.pathname.startsWith("/dbat/") || url.pathname.startsWith("/.well-known/");
 
+  // Every navigation is answered here, with its navigation preload. One left to the browser goes to the network a
+  // second time (Chrome sends the preload, then its own request), and a sign-in's callback would spend its code twice.
   if (request.mode === "navigate") {
     event.respondWith(
       (async () => {
         try {
           return (await event.preloadResponse) ?? (await fetch(request));
         } catch (error) {
-          const cached = await caches.match(INDEX, { cacheName: CACHE, ignoreVary: true });
+          const cached = !networkOnly && (await caches.match(INDEX, { cacheName: CACHE, ignoreVary: true }));
           if (cached) return cached;
           throw error;
         }
@@ -116,6 +120,7 @@ self.addEventListener("fetch", (event) => {
     );
     return;
   }
+  if (networkOnly) return;
 
   const precached = url.pathname !== INDEX && (PRECACHE.includes(url.pathname) || LAZY.includes(url.pathname));
   const hashed = url.pathname.startsWith("/assets/");

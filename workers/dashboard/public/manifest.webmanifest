@@ -4,7 +4,7 @@
   "short_name": "appOS",
   "version": "0.0.1",
   "description": "A home screen for signed web apps.",
-  "start_url": "/home",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#0a0a0a",
@@ -17,7 +17,7 @@
   ],
   "file_handlers": [
     {
-      "action": "/home",
+      "action": "/",
       "accept": { "application/webbundle": [".swbn", ".wbn"] },
       "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }],
       "launch_type": "single-client"

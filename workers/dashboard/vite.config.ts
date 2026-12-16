@@ -7,6 +7,8 @@ import { apposRelay } from "../../scripts/relay.ts";
 import { STARTUP } from "./startup.ts";
 import { clientMetadata } from "./client-metadata.ts";
 import { BUNDLES_ORIGIN } from "./src/lib/bundle-url.ts";
+import { storeApps } from "./explore/store-apps.ts";
+import { docs } from "./explore/guides.ts";
 
 export default defineConfig({
   // index.html, public/ and dist/ are this folder's; run from the repo root (pnpm dev, pnpm dashboard:build).
@@ -32,6 +34,19 @@ export default defineConfig({
           const origin = `${proto}://${req.headers.host ?? "localhost:10031"}`;
           res.setHeader("content-type", "application/json");
           res.end(JSON.stringify(clientMetadata(origin)));
+        });
+      },
+    },
+    // The next landing page at /explore, as the worker serves it (worker.ts shellFile): explore/index.html, not the shell.
+    // Its list of the store's apps is a module made from the catalog (explore/store-apps.ts).
+    storeApps(),
+    docs(),
+    {
+      name: "appos-explore",
+      configureServer(server) {
+        server.middlewares.use((req, _res, next) => {
+          if (req.url?.split("?")[0] === "/explore") req.url = "/explore/index.html";
+          next();
         });
       },
     },

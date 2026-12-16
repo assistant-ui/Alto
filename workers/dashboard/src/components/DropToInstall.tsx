@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { installFromFile, openFile } from "../lib/apps";
-import { consumeLaunchQueue, isIos } from "../lib/pwa";
+import { consumeLaunchQueue } from "../lib/pwa";
 
 const INSTALL_FILES = "appos:install-files";
 
@@ -10,28 +10,20 @@ function installFiles(files: File[]) {
   window.dispatchEvent(new CustomEvent<File[]>(INSTALL_FILES, { detail: files }));
 }
 
+const AppFileDialog = lazy(() => import("./AppFileDialog"));
+
 /**
- * A hidden picker for a .swbn or .wbn that installs what is picked like a drop (Home's Add, Dev's Upload): render
- * `input`, open it with `pick`. iOS greys out files whose type it doesn't know when `accept` lists custom extensions,
- * so there it takes any file and installFromFile checks the extension.
+ * Add's "App file…" (Home's, Dev's): a dialog with a file dropper that installs what is dropped or picked like a drop
+ * on the page. Render `input`, open it with `pick`.
  */
 export function useAppFilePicker() {
-  const ref = useRef<HTMLInputElement>(null);
+  const [open, setOpen] = useState(false);
   return {
-    pick: () => ref.current?.click(),
-    input: (
-      <input
-        ref={ref}
-        type="file"
-        accept={isIos() ? "" : ".swbn,.wbn"}
-        aria-label="App file to install"
-        hidden
-        onChange={(e) => {
-          const picked = [...(e.target.files ?? [])];
-          e.target.value = "";
-          installFiles(picked);
-        }}
-      />
+    pick: () => setOpen(true),
+    input: open && (
+      <Suspense>
+        <AppFileDialog onClose={() => setOpen(false)} onFile={(file) => installFiles([file])} />
+      </Suspense>
     ),
   };
 }
@@ -72,7 +64,7 @@ export function DropToInstall() {
     // A drop or Upload puts the app on Home (organizing, like a desktop).
     const install = async (files: File[]) => {
       if (files.length === 0) return;
-      navigate("/home");
+      navigate("/");
       for (const file of files) {
         try {
           const app = await installFromFile(file);

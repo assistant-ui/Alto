@@ -21,7 +21,19 @@ export interface DevApp {
   promotedAppId?: string;
 }
 
-export type DevAppSummary = Omit<DevApp, "files"> & { fileCount: number };
+export type DevAppSummary = Omit<DevApp, "files"> & { fileCount: number; icon?: string };
+
+/** A new dev app's id. Create app makes it first, so the letter it previews has the colour the app will have. */
+export const newDevAppId = () => `dev-${crypto.randomUUID()}`;
+
+/** The path of the icon Create app writes: the last place a bundle's icon is looked for (bundleMeta), so it needs no manifest. */
+export const DEV_ICON = "/favicon.svg";
+
+/** A dev app's icon as a data: URL, or nothing for the letter. */
+export function devIcon(files: Record<string, string>): string | undefined {
+  const svg = files[DEV_ICON];
+  return svg ? `data:image/svg+xml,${encodeURIComponent(svg)}` : undefined;
+}
 
 /**
  * The installed app this dev app was promoted to, while it's still installed: once that app is deleted, the dev app
@@ -76,7 +88,8 @@ export function onDevAppsChanged(fn: (change: DevChange) => void): () => void {
 }
 
 function summarize({ files, ...rest }: DevApp): DevAppSummary {
-  return { ...rest, fileCount: Object.keys(files).length };
+  const icon = devIcon(files);
+  return { ...rest, fileCount: Object.keys(files).length, ...(icon && { icon }) };
 }
 
 export async function listDevApps(): Promise<DevAppSummary[]> {

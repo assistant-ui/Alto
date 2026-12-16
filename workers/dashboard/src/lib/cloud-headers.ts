@@ -13,3 +13,12 @@ export const AI_SINCE_HEADER = "x-appos-ai-since";
  * headers the shell drops: the cloud changes who a file is shared with, or joins a link, only on these (Call.shell).
  */
 export const SHELL_CALL_HEADER = "x-appos-shell";
+
+/**
+ * On an app frame's call to a LiveWorker, from the frame of a file another app shows (appos.embedFile), set by the shell
+ * on what it carries and by appos-client on the frame's own calls: the call runs as a viewer at most, whatever the
+ * person's role (the only value is "viewer"). It can only lower a role, so the cloud takes it from any caller. A
+ * WebSocket names it as ROLE_CAP_PARAM, since a browser's socket carries no headers.
+ */
+export const ROLE_CAP_HEADER = "x-appos-role-cap";
+export const ROLE_CAP_PARAM = "appos_cap";

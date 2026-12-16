@@ -1,4 +1,5 @@
-// One app's page inside another's (appos.embed): the Board's composer in Blueprints, say. The shell runs it, not the
+// One app's page inside another's (appos.embed): the Board's composer in Blueprints, say; or a file in its own app inside
+// another app (appos.embedFile): a calendar in a plan, live. The shell runs it, not the
 // app that shows it: the page is a frame of its own app, booted and served as any of that app's frames are (its own
 // origin, storage, files and grants), laid over the slot the showing app keeps for it. So the showing app never holds
 // the other app's frame (it can't navigate it, read it or cover it), and the other app sees nothing of the showing
@@ -8,14 +9,23 @@
 //
 //   appos:embed { id, app, path, rect }   show the page at `path` of the app with DID `app` over `rect` (CSS px of
 //                                         the frame's viewport), or move it there; another app or path starts again
+//   appos:embed { id, address, rect }     the same for the file at `address`, in the app that opens it (embedFile)
 //   appos:embed-end { id }                take it away
 //   appos:selection { selection }         what is selected in it now ({ address, lines?, text }, or null): every page
 //                                         it shows gets it, with { did, name } of the app
-//   shell -> app: appos:embed-size { id, height }, the shown page's height, which its slot takes
+//   shell -> app: appos:embed-size { id, height }, the shown page's height, which its slot takes (a page's, not a file's)
 //
-// A page is shown only where its app lists its path in appos.embeddable: the app decides which of its pages make sense
-// inside another app's. One level: a shown page shows no other app's. The pages go with the showing app's document
-// (a reload, a new page) and with its frame.
+// Every kind of embed keeps the embedded app's consent: the showing app lays another app's UI, with the person's
+// access, wherever it likes in its frame, so only an app that says so is shown, or a click there could be the showing
+// app's trick (clickjacking). A page is shown only where its app lists its path in appos.embeddable: the app decides
+// which of its pages make sense inside another app's. A file is shown only where its app says its files may be
+// (appos.embeddableFiles: true, checked in embed-file.ts once the shell knows the app), the shell finds it and the
+// person may open it (EmbedShell.openFile); and it is read-only (EmbedOf.role), whatever their role, so nothing clicked
+// in the slot changes it. The showing app names an address and gets nothing back, not the file's data, its app or
+// whether it opened. So a file's slot keeps the size the showing app gives it (its height would say whether the file
+// opened), and a file that won't open shows why in it ("Can't open this file"), never as an error in the showing app.
+// One level: a shown page shows no other app's. The pages go with the showing app's document (a reload, a new page)
+// and with its frame.
 //
 // It imports nothing: `pnpm host:kit --web-out` ships this file as it is to a shell outside appOS (nomOS's dashboard),
 // which passes in what differs (EmbedShell): how it finds an app, how it starts a page's frame, and where a page that
@@ -37,6 +47,11 @@ export type EmbedOf = {
   by: { did: string; name: string };
   selection: { get(): EmbeddedSelection | null; subscribe(fn: () => void): () => void };
   onSize(height: number): void;
+  /**
+   * "viewer": a file's frame (appos.embedFile), which runs as a viewer at most, whatever the person's role: the shell
+   * caps its calls (the cloud's x-appos-role-cap), tells it so in its hello, and changes nothing for it.
+   */
+  role?: "viewer";
 };
 
 type Rect = { x: number; y: number; width: number; height: number };
@@ -46,6 +61,8 @@ const MAX_EMBEDS = 4;
 /** The most of a selection's text that goes, and the longest address. */
 const MAX_SELECTION = 20_000;
 const MAX_ADDRESS = 2048;
+/** What a file's box says when it won't open, and the room it takes. */
+const REFUSED = "Can't open this file";
 /** A coordinate or size past this is no layout. */
 const MAX_PX = 100_000;
 
@@ -87,6 +104,11 @@ function embeddable(app: { embeddable?: string[] }, path: string): string | unde
   return url.origin === "https://app.invalid" && app.embeddable?.includes(url.pathname) ? url.pathname + url.search : undefined;
 }
 
+/** A file's address as an app sent it: a URL or a path, one line, not too long; else undefined. */
+function readAddress(v: unknown): string | undefined {
+  return typeof v === "string" && v && v.length <= MAX_ADDRESS && !/[\u0000-\u001f\u007f]/.test(v) ? v : undefined;
+}
+
 /** What a shell gives serveEmbeds. */
 export type EmbedShell<App extends { embeddable?: string[] }> = {
   /** The app with this DID, with its appos.embeddable; null when this shell has none to show. */
@@ -96,6 +118,20 @@ export type EmbedShell<App extends { embeddable?: string[] }> = {
    * `fail(why)` takes it away. Answers how to stop it.
    */
   mount(box: HTMLDivElement, app: App, path: string, embed: EmbedOf, on: { loaded(on: boolean): void; fail(why: string): void }): Promise<() => void> | (() => void);
+  /**
+   * Opens the file at `address` in `box`, as a page `embedFile` shows: the shell finds the file and the app that opens
+   * it, for the person here, and starts that app's frame on it only when that app lets its files be shown
+   * (appos.embeddableFiles) and they may open it, read-only (`embed.role`) whatever their access to it.
+   * `refuse(why)` when it won't (nothing there, not shared with them, signed out, an app that doesn't allow it): the
+   * box says so, in words for the person. Answers how to stop it. A shell without it shows no files: each one is
+   * refused.
+   */
+  openFile?(
+    box: HTMLDivElement,
+    address: string,
+    embed: EmbedOf,
+    on: { loaded(on: boolean): void; fail(why: string): void; refuse(why: string): void },
+  ): Promise<() => void> | (() => void);
   /** A page that didn't show, in a line. */
   report(text: string): void;
 };
@@ -126,7 +162,8 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
     },
   };
 
-  type Shown = { box: HTMLDivElement; app: string; path: string; stop?: () => void };
+  /** A page (`app`, `path`) or a file (`address`). */
+  type Shown = { box: HTMLDivElement; app: string; path: string; address?: string; stop?: () => void };
   const shown = new Map<string, Shown>();
   const place = (box: HTMLDivElement, r: Rect) => Object.assign(box.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px` });
   const end = (id: string) => {
@@ -136,23 +173,68 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
     s.stop?.();
     s.box.remove();
   };
+  // A file that won't open: its box says so, and the showing app hears nothing of it.
+  const refused = (id: string, s: Shown, why: string) => {
+    if (shown.get(id) !== s) return;
+    s.stop?.();
+    s.stop = undefined;
+    const card = document.createElement("div");
+    card.className = "app-embed-refused";
+    card.setAttribute("role", "status");
+    Object.assign(card.style, {
+      boxSizing: "border-box",
+      height: "100%",
+      overflow: "hidden",
+      display: "flex",
+      flexDirection: "column",
+      justifyContent: "center",
+      padding: "12px 16px",
+      border: "1px dashed color-mix(in srgb, currentColor 30%, transparent)",
+      borderRadius: "8px",
+      background: "Canvas",
+      color: "CanvasText",
+      font: "14px/1.4 system-ui, sans-serif",
+    });
+    const title = document.createElement("strong");
+    title.textContent = REFUSED;
+    const words = document.createElement("div");
+    words.textContent = why;
+    Object.assign(words.style, { opacity: "0.7", marginTop: "2px" });
+    card.append(title, words);
+    s.box.replaceChildren(card);
+    s.box.style.visibility = "visible";
+  };
   const failed = (id: string, s: Shown, why: string) => {
+    if (s.address !== undefined) {
+      // No address in the log: it names the file.
+      shell.report(`A file didn't show in ${by.name}: ${why}`);
+      return refused(id, s, why);
+    }
     shell.report(`The page ${s.path} of ${s.app} didn't show in ${by.name}: ${why}`);
     if (shown.get(id) === s) end(id);
   };
 
   const start = async (id: string, s: Shown) => {
     const fail = (why: string) => failed(id, s, why);
+    // A file's slot keeps its size (above).
+    const onSize = (height: number) => void (shown.get(id) === s && s.address === undefined && post({ type: "appos:embed-size", id, height }));
+    const loaded = (on: boolean) => {
+      s.box.style.visibility = on ? "visible" : "hidden";
+      s.box.classList.toggle("loaded", on);
+    };
+    if (s.address !== undefined) {
+      if (!shell.openFile) return refused(id, s, "Files don't open inside apps here.");
+      // Read-only, always: nothing clicked in the slot changes the file (above).
+      const stop = await shell.openFile(s.box, s.address, { by, selection: selected, onSize, role: "viewer" }, { loaded, fail, refuse: (why) => refused(id, s, why) });
+      if (shown.get(id) !== s) return stop();
+      s.stop = stop;
+      return;
+    }
     const app = await shell.find(s.app);
     if (shown.get(id) !== s) return;
     if (!app) return fail("that app isn't here.");
     const path = embeddable(app, s.path);
     if (!path) return fail("that app doesn't list the page in appos.embeddable.");
-    const onSize = (height: number) => void (shown.get(id) === s && post({ type: "appos:embed-size", id, height }));
-    const loaded = (on: boolean) => {
-      s.box.style.visibility = on ? "visible" : "hidden";
-      s.box.classList.toggle("loaded", on);
-    };
     const stop = await shell.mount(s.box, app, path, { by, selection: selected, onSize }, { loaded, fail });
     if (shown.get(id) !== s) return stop();
     s.stop = stop;
@@ -170,9 +252,12 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
       if (!id) return;
       if (data.type === "appos:embed-end") return end(id);
       const rect = readRect(data.rect);
-      if (typeof data.app !== "string" || typeof data.path !== "string" || !rect) return;
+      const address = data.address === undefined ? undefined : readAddress(data.address);
+      const app = address === undefined ? data.app : "";
+      const path = address === undefined ? data.path : "";
+      if ((data.address !== undefined && address === undefined) || typeof app !== "string" || typeof path !== "string" || !rect) return;
       const had = shown.get(id);
-      if (had && (had.app !== data.app || had.path !== data.path)) end(id);
+      if (had && (had.app !== app || had.path !== path || had.address !== address)) end(id);
       const now = shown.get(id);
       if (now) return void place(now.box, rect);
       if (shown.size >= MAX_EMBEDS) return;
@@ -182,7 +267,7 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
       Object.assign(box.style, { position: "absolute", pointerEvents: "auto", visibility: "hidden", colorScheme: "light dark" });
       place(box, rect);
       layer.append(box);
-      const s: Shown = { box, app: data.app, path: data.path };
+      const s: Shown = { box, app, path, ...(address !== undefined && { address }) };
       shown.set(id, s);
       void start(id, s).catch((e: unknown) => failed(id, s, e instanceof Error ? e.message : String(e)));
     },

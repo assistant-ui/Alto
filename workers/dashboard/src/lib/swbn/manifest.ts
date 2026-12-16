@@ -87,6 +87,8 @@ export interface ManifestInfo extends BootManifestInfo {
   permissions?: FramePermission[];
   /** appos.embeddable: the pages of the app other apps may show inside theirs (appos.embed), by path. */
   embeddable?: string[];
+  /** appos.embeddableFiles: true, other apps may show its files inside theirs, read-only (appos.embedFile). */
+  embeddableFiles?: true;
   /** appos.roles: the OS roles the app can fill (src/lib/roles.ts), which the person may give it in Settings. */
   roles?: RoleName[];
   /**
@@ -490,6 +492,7 @@ export function manifestInfo(m: ManifestJson | undefined): ManifestInfo {
     if (permissions) out.permissions = permissions;
     const embeddable = parseEmbeddable(appos.embeddable);
     if (embeddable) out.embeddable = embeddable;
+    if (appos.embeddableFiles === true) out.embeddableFiles = true;
     const connections = parseConnections(appos.connections);
     if (connections) out.connections = connections;
     const roles = parseRoles(appos.roles);

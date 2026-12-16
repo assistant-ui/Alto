@@ -7,7 +7,9 @@
 // and the record is saved a moment after each change.
 //
 // One tab runs a recording: it holds the recording's Web Lock, runs the updater and saves. Another tab of the same
-// recording shows it read-only, follows the running tab's saves, and takes over once that tab closes.
+// recording shows it read-only, follows the running tab's saves, and takes over once that tab closes. The lock is this
+// browser's: another device or editor runs the recording too. A save names the revision it was made from, the file
+// refuses it once another save landed since, and the page then shows the newer copy, never overwrites it (useRecording).
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { appos, CloudError, type LiveFile, type LiveWorker } from "@assistant-ui/appos";
 import { assemble, batches, diff, fromItems, type Items, toItems } from "./file-state";
@@ -68,16 +70,31 @@ function deviceKept(id: string): Kept {
   };
 }
 
+/** A save the file refused, or that failed, while the file has a newer copy than the one the save was made from. */
+class NewerCopy extends Error {
+  constructor() {
+    super("This recording changed on another device or by another editor since this page read it.");
+  }
+}
+
 /** The file's LiveWorker: each save sends only the items that changed since the last (file-state.ts). One at a time. */
 function fileKept(id: string, worker: LiveWorker): Kept {
   let last: Items | undefined;
+  /** The file's revision `last` is: each save is made from it. */
+  let rev = 0;
   let saving = Promise.resolve();
   return {
     async load() {
+      // A save already on its way was made from the copy before this one, so it goes (or is refused) first.
+      await saving.catch(() => {});
       // A save that lands while the parts are read answers null: read again.
       for (let tries = 0; tries < 5; tries++) {
         const head = await worker.call<{ rev: number; lines: number; runs: string[]; createdAt?: number }>("read");
-        if (!head.rev) return undefined;
+        if (!head.rev) {
+          last = undefined;
+          rev = 0;
+          return undefined;
+        }
         const parts: [string, number, string][] = [];
         let after: [string, number] | null = null;
         let page: { parts: [string, number, string][]; more: boolean } | null;
@@ -90,6 +107,7 @@ function fileKept(id: string, worker: LiveWorker): Kept {
         } while (page.more);
         if (!page) continue;
         last = assemble(parts, head.lines, head.runs);
+        rev = head.rev;
         return { id, createdAt: head.createdAt ?? Date.now(), state: fromItems(last) };
       }
       throw new Error("The recording kept changing while it was read.");
@@ -101,8 +119,17 @@ function fileKept(id: string, worker: LiveWorker): Kept {
         if (!ops.length) return;
         const version = crypto.randomUUID();
         const sends = batches(ops);
-        for (const [b, batch] of sends.entries()) await worker.call("save", version, b, sends.length, batch, rec.createdAt);
+        const base = rev;
+        let saved: { rev: number } | null = null;
+        try {
+          for (const [b, batch] of sends.entries()) saved = await worker.call<{ rev: number } | null>("save", version, b, sends.length, batch, rec.createdAt, base);
+        } catch (e) {
+          // Refused, or cut off, once the file is past `base`: this copy is old, and the file refuses it every time.
+          if ((await worker.call<{ rev: number }>("read")).rev !== base) throw new NewerCopy();
+          throw e;
+        }
         last = next;
+        rev = saved!.rev;
       };
       saving = saving.then(run, run);
       return saving;
@@ -180,6 +207,10 @@ export class Recording {
   private renderTimer: ReturnType<typeof setTimeout> | undefined;
   private alarm: ReturnType<typeof setTimeout> | undefined;
   private readonly state: SessionState;
+  /** The file has a newer copy than this one: this one never saves again. */
+  private stale = false;
+  /** Called once the file turns out to have a newer copy (useRecording shows that copy instead). */
+  onNewerCopy = () => {};
 
   /**
    * `readOnly`: another tab runs this recording. This one never runs the updater or saves, and shows what the running
@@ -225,8 +256,17 @@ export class Recording {
 
   async save() {
     clearTimeout(this.saveTimer);
-    if (this.readOnly) return;
-    await this.kept.save({ id: this.id, createdAt: this.createdAt, state: plain(this.state) });
+    if (this.readOnly || this.stale) return;
+    try {
+      await this.kept.save({ id: this.id, createdAt: this.createdAt, state: plain(this.state) });
+    } catch (e) {
+      if (!(e instanceof NewerCopy)) throw e;
+      if (!this.stale) {
+        this.stale = true;
+        this.onNewerCopy();
+      }
+      return;
+    }
     saves.postMessage(this.id);
   }
 
@@ -274,6 +314,12 @@ export function useRecording(): Recording | "failed" | undefined {
     const show = (r: Recording) => {
       opened?.dispose();
       opened = r;
+      // Another device or editor saved since this copy was read: show theirs (listening goes on into it).
+      r.onNewerCopy = () =>
+        void openRecording(false).then(show, (e: unknown) => {
+          console.error("[riff] couldn't read the newer copy of the recording:", e);
+          if (live) setRec("failed");
+        });
       if (live) setRec(r);
       else r.dispose();
     };
