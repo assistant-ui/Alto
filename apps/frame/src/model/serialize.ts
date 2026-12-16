@@ -96,17 +96,18 @@ function isValidIndex(key: string): boolean {
 
 /** Structural problems zod can't see: ids, parents and order keys. Answers the first, or undefined for a sound tree. */
 export function treeError(nodes: Record<string, SceneNode>): string | undefined {
-  for (const [key, node] of Object.entries(nodes)) {
+  const entries = Object.entries(nodes);
+  for (const [key, node] of entries) {
     if (node.id !== key) return `node ${key} has id ${node.id}`;
     if (!isValidIndex(node.index)) return `node ${key} has an invalid order key`;
     if (node.parentId === null) continue;
     const parent = nodes[node.parentId];
     if (!parent) return `node ${key} points to a missing parent`;
     if (parent.type !== "frame" && parent.type !== "group") return `node ${key} is inside a ${parent.type}`;
-    const seen = new Set([key]);
+    // A sound tree has fewer ancestors than nodes: a walk longer than that, or back to the node, runs in a loop.
+    let depth = 0;
     for (let p: SceneNode | undefined = parent; p; p = p.parentId === null ? undefined : nodes[p.parentId]) {
-      if (seen.has(p.id)) return `node ${key} is inside itself`;
-      seen.add(p.id);
+      if (p.id === key || ++depth > entries.length) return `node ${key} is inside itself`;
     }
   }
   return undefined;
