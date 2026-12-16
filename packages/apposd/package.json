@@ -12,7 +12,7 @@
   },
   "scripts": {
     "start": "pnpm -w host:kit && node src/cli.ts start",
-    "test": "pnpm -w host:kit && node --test tests/*.test.ts",
+    "test": "node --test-global-setup=./tests/build-kit.mjs --test tests/*.test.ts",
     "typecheck": "pnpm -w host:kit && tsc --noEmit"
   },
   "dependencies": {
