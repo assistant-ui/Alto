@@ -32,3 +32,5 @@ minimumReleaseAgeExclude:
   # statewire 0.37.0 and toolport 0.4.1 (Dec 15), assistant-ui's own: cloudTransport's 403/410 grace is statewire's refusalGraceMs. Can go after Dec 18.
   - "statewire@0.37.0"
   - "toolport@0.4.1"
+  # @assistant-ui/pinboard 0.21.0 (Dec 15), assistant-ui's own: apposd runs each file's LiveWorker in its /sandbox box (harness-sdk#1086). Can go after Dec 18.
+  - "@assistant-ui/pinboard@0.21.0"

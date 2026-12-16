@@ -89,10 +89,6 @@ app's frame ──/api/cloud/app/v1 (its app token)──▶ ┘
 - **No `schedule()`, alarms or notifications**, which appOS's spec also lists as not yet on other hosts.
 - **One person.** Every file is yours, and there is no sharing.
 - **No agent sign-ins** (`appos host login`), no MCP at a file's `/mcp`, and no open web.
-- **A Pinboard that isn't released.** apposd needs `@assistant-ui/pinboard` with its sandbox, from harness-sdk#1086;
-  npm's 0.20.4 has no `/sandbox`. `vendor/` holds that branch's build, and `vendor.json` names its commit and hash.
-  `node packages/apposd/scripts/vendor.mjs --check` checks the tarball against it, and `--harness <checkout>` builds
-  it again from that commit, writing nothing unless the bytes match. Once Pinboard's sandbox is released, `vendor/` goes.
 
 ## Run it on Linux (a VM, a server, or a machine at home)
 
@@ -303,9 +299,8 @@ Known limits:
 
 ## Checking it
 
-appOS commits no tests (AGENTS.md), so check a change to apposd locally. These two are in the repo:
+appOS commits no tests (AGENTS.md), so check a change to apposd locally. The type-check is in the repo:
 
 ```sh
-pnpm -C packages/apposd typecheck                  # builds the host kit, then type-checks apposd against it
-node packages/apposd/scripts/vendor.mjs --check    # the Pinboard tarball against vendor.json
+pnpm -C packages/apposd typecheck    # builds the host kit, then type-checks apposd against it
 ```

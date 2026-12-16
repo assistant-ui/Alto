@@ -15,7 +15,7 @@
     "typecheck": "pnpm -w host:kit && tsc --noEmit"
   },
   "dependencies": {
-    "@assistant-ui/pinboard": "file:vendor/assistant-ui-pinboard-0.20.4.tgz",
+    "@assistant-ui/pinboard": "0.21.0",
     "hono": "^4.13.26"
   },
   "devDependencies": {
