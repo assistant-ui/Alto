@@ -41,6 +41,13 @@ none builds on another's lines:
   writes into it (`workbench/extension-host-page.ts`); its CSP lets it fetch
   data URLs. A local build (`APPOS_CODE_LOCAL=1`) also lets it reach the
   app's `http://<label>.localhost` origin.
+- `extension-no-clipboard-read.patch`: extensions don't read the
+  clipboard: `vscode.env.clipboard.readText()` returns `""` and `${CLIPBOARD}`
+  in their snippets is empty, so the app's `clipboard-read` permission is
+  only for the person's own Paste.
+- `open-folder-confirm.patch`: opening a folder other than the window's
+  asks first ("Open 'X'?"), since an extension can open one too
+  (`vscode.openFolder`) and then reach its files through the store port.
 - `rpc-error-code.patch`: an error that answers a call between the
   workbench and the extension host keeps its `code`, so a refused or failed
   model request reaches the extension as the LanguageModelError it was
@@ -63,7 +70,8 @@ where the workbench's secrets are too. It runs in the extension host, so it
 makes its store calls on the page, over a port the page gives it
 (`src/store-bridge.ts`), and the page answers only for the folder the window
 opened (the Extension Development Host has a folder of its own): any
-extension could take that port. The same extension finds files for
+extension could take that port, and the window opens another folder only
+once the person says so (`open-folder-confirm.patch`). The same extension finds files for
 Quick Open (from their paths alone) and text for Search there
 (`extensions/workspace-fs/search.ts`), through the
 `fileSearchProvider2` and `textSearchProvider2` proposals, which the workbench
@@ -241,8 +249,9 @@ workspace folder. Code-OSS copies it into the workspace through the app's
 file system, and F5 then builds it and opens the Extension Development Host.
 
 The manifest declares `clipboard-read` (`appos.permissions`), so Paste in the
-workbench's menus can read the clipboard once the person allows it. The first
-Paste that the browser refuses asks (`src/clipboard.ts`:
+workbench's menus can read the clipboard once the person allows it; extensions
+can't (`extension-no-clipboard-read.patch`). The first Paste of the person's (a
+click or key behind it) that the browser refuses asks (`src/clipboard.ts`:
 `appos.permissions.request("clipboard")`), and on a yes the app restarts
 (`appos.restart()`) so its frame gets `allow="clipboard-read"`; then the
 browser asks before the first read.

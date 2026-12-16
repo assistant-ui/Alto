@@ -45,7 +45,7 @@ import { type Statewire } from "statewire";
 import { credential, serveHost, type StatewireHost } from "statewire/host";
 import { StatewireHttp } from "statewire/http";
 import type { StatewireMcp } from "statewire/mcp";
-import { appos, canWrite as rolesCanWrite, type LiveWorker } from "./index.ts";
+import { appos, type LiveWorker } from "./index.ts";
 
 /** What command handlers see as `this.caller.claims`; `this.caller.auth` is the user's id. */
 export interface AppOSClaims {
@@ -58,7 +58,8 @@ export interface AppOSClaims {
  * request carries (x-appos-roles).
  */
 export const canWrite = (who: StatewireHost.Ctx | readonly string[]): boolean => {
-  return rolesCanWrite(Array.isArray(who) ? who : ((who as StatewireHost.Ctx).caller.claims as AppOSClaims).roles);
+  const roles: readonly string[] = Array.isArray(who) ? who : ((who as StatewireHost.Ctx).caller.claims as AppOSClaims).roles;
+  return roles.includes("owner") || roles.includes("editor");
 };
 
 /**

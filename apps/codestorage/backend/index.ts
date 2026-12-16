@@ -14,11 +14,12 @@
 //       refs, log, trees, files, commits, branches, uploads (small files many
 //       to a request), bundles, the name
 //       and description, each row's last commit, activity, languages, and each
-//       member's git tokens.
+//       member's git tokens (the owner's view: everyone's, to revoke).
 //
 // Tokens are stored as SHA-256 hashes, shown once, work only in the file that
-// made them (a duplicate gets the rows, not the tokens), and stop working when
-// revoked or when their person loses access to the file.
+// made them (a duplicate gets the rows, not the tokens), and are gone when
+// revoked or when their person loses access to the file (onAccess): adding
+// them back brings none back.
 //
 // Heavy work (a push's pack, a fetch's, a bundle in or out, an upload made a
 // file) takes its turn at the isolate's gate (gate.ts), one at a time across
@@ -506,6 +507,7 @@ export class Repo extends DurableObject<Env> {
       // A git token acts with its person's whole role, for as long as they hold it: only they make one, on this page,
       // never an agent or a CLI acting for them (it would outlast its grant and its cap).
       if (caller.via || caller.agent) return error(403, "forbidden", "Git access tokens are made on CodeStorage's page, by their person.");
+      if (parts[1] === "people") return this.#peoplesTokens(request, parts[2], caller);
       return this.#tokens(request, parts[1], caller.user);
     }
     if (method === "POST" && path === "/description") {
@@ -655,6 +657,25 @@ export class Repo extends DurableObject<Env> {
   /** The bytes of an upload's parts so far. */
   #uploaded(id: string): number {
     return Number(this.#rows(`SELECT COALESCE(SUM(LENGTH(data)), 0) AS n FROM uploads WHERE id = ?`, id)[0]?.n ?? 0);
+  }
+
+  /** Someone lost access (removed, or left): their tokens go now, so adding them back later revives none. */
+  onAccess(event: { type: string; user: string }): void {
+    if (event.type === "revoked" || event.type === "left") this.#rows(`DELETE FROM tokens WHERE user = ?`, event.user);
+  }
+
+  /** The owner's view of everyone else's git tokens here: GET each person's count and last use, DELETE /<user> revokes all of theirs. */
+  #peoplesTokens(request: Request, user: string | undefined, caller: Caller & { user: string }): Response {
+    if (!caller.roles.includes("owner")) return error(403, "forbidden", "Only the owner sees everyone's tokens.");
+    if (request.method === "GET" && !user) {
+      const rows = this.#rows(`SELECT user, COUNT(*) AS n, MAX(used) AS used FROM tokens WHERE file = ? AND user != ? GROUP BY user ORDER BY user`, this.#file(), caller.user);
+      return json(rows.map((r) => ({ user: r.user, tokens: r.n, used: r.used ?? null })));
+    }
+    if (request.method === "DELETE" && user) {
+      this.#rows(`DELETE FROM tokens WHERE user = ? AND file = ?`, user, this.#file());
+      return json({ ok: true });
+    }
+    return error(405, "method", "Not allowed.");
   }
 
   /** The caller's own git tokens here: GET lists them, POST { name } makes one (shown once), DELETE /<id> revokes one. */

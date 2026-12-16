@@ -1100,9 +1100,6 @@ function launchLinkOnce(): { actor: string; key: string } | undefined {
 
 export type LiveWorkerRole = "owner" | "editor" | "viewer";
 
-/** Whether these roles may change a LiveWorker: its owner or an editor. A viewer only reads. */
-export const canWrite = (roles: readonly string[]): boolean => roles.includes("owner") || roles.includes("editor");
-
 export interface LiveWorkerEntry {
   id: string;
   /** The LiveWorker's class, as appos.actors names it. */

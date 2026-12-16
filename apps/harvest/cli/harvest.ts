@@ -169,6 +169,9 @@ const cutoff = (when: string | undefined, now: number) => {
   return rel ? new Date(now - Number(rel[1]) * UNITS[rel[2] as keyof typeof UNITS]).toISOString() : when;
 };
 
+/** C0 controls but tab and newline, DEL and C1: what an item says (anyone who posts writes it) can't drive the terminal. */
+const CONTROLS = /[\0-\x08\x0b-\x1f\x7f-\x9f]/g;
+
 function print(items: Listed[]) {
   const indent = (s: string) => s.replace(/\s+$/, "").replace(/^/gm, "  ");
   for (const i of items) {
@@ -181,7 +184,8 @@ function print(items: Listed[]) {
     const cut = chars(i.text) < i.size ? `\n  [… cut: ${i.size} characters in all]` : "";
     const mark = i.note || i.links ? `\n  -> ${i.status}:${i.note ? ` ${i.note}` : ""}${i.links ? ` (${i.links.join(", ")})` : ""}` : "";
     const history = i.history?.length ? `\n  history:\n${i.history.map((s) => `    ${minute(s.at)}  ${s.what}${s.state && s.what !== "posted" ? ` ${s.state}` : ""}${s.by ? ` (${s.by})` : ""}${s.note ? `: ${s.note}` : ""}`).join("\n")}` : "";
-    process.stdout.write(`${head}${facts}${back}\n${indent(i.text)}${cut}${mark}${history}\n\n`);
+    const out = `${head}${facts}${back}\n${indent(i.text)}${cut}${mark}${history}\n\n`;
+    process.stdout.write(process.stdout.isTTY ? out.replace(CONTROLS, "") : out);
   }
 }
 

@@ -39,8 +39,20 @@ const str = (v: unknown, max: number) => (typeof v === "string" && v.length > 0 
 const subset = <T extends string>(v: unknown, all: T[]): T[] | undefined =>
   Array.isArray(v) ? (v.filter((x): x is T => all.includes(x as T)) as T[]) : undefined;
 
-/** A registry as the source sent it, checked: scenes without an id, surface, title or page are dropped, ids once. */
-export function parseRegistry(raw: unknown): Registry {
+/**
+ * A registry as the source at `base` sent it, checked: scenes without an id, surface, title or page are dropped, ids
+ * once. A page, `feedback` or `pins` that resolves off the source's origin goes too: a `javascript:` page would run
+ * on Lightbox's origin, and another host would get the person's local network access and pins.
+ */
+export function parseRegistry(raw: unknown, base: string): Registry {
+  const origin = new URL(base).origin;
+  const onSource = (path: string | undefined) => {
+    try {
+      return path !== undefined && new URL(path, base).origin === origin ? path : undefined;
+    } catch {
+      return undefined;
+    }
+  };
   const r = (raw ?? {}) as Record<string, unknown>;
   if (!Array.isArray(r.scenes)) throw new Error("That source has no scenes (lightbox.json needs a scenes list).");
   const seen = new Set<string>();
@@ -49,7 +61,7 @@ export function parseRegistry(raw: unknown): Registry {
     const id = str(s?.id, 200);
     const surface = str(s?.surface, 100);
     const title = str(s?.title, 200);
-    const page = str(s?.page, 2000);
+    const page = onSource(str(s?.page, 2000));
     if (!id || !surface || !title || !page || seen.has(id)) continue;
     seen.add(id);
     const devices = subset(s.devices, ALL_DEVICES);
@@ -58,8 +70,8 @@ export function parseRegistry(raw: unknown): Registry {
     const note = str(s.note, 500);
     scenes.push({ id, surface, title, page, ...(phoneQuery && { phoneQuery }), ...(devices?.length && { devices }), ...(schemes?.length && { schemes }), ...(note && { note }) });
   }
-  const feedback = str(r.feedback, 500);
-  const pins = str(r.pins, 500);
+  const feedback = onSource(str(r.feedback, 500));
+  const pins = onSource(str(r.pins, 500));
   return { name: str(r.name, 100) ?? "Scenes", scenes, ...(feedback && { feedback }), ...(pins && { pins }) };
 }
 
