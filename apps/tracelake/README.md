@@ -20,7 +20,8 @@ a session is read, so a better converter needs no re-import.
   session in its SQLite, summarized as lines arrive (title, folder, model, tokens). The page's Statewire state is the
   session list; MCP has `sessions`. A file starts with 1 GB of room for blobs (two weeks of one busy machine's Claude
   Code sessions is about that, compressed); as it fills, its owner gets Make room on the page (`appos.requestStorage`,
-  up to 20 GB in the cloud). The CLI stops cleanly when the file is full, and the next run goes on.
+  up to 20 GB in the cloud). The CLI stops cleanly when the file is full, and the next run goes on. Delete on a
+  session's page (its machine's importer, or the owner) frees its room for good: imports skip it after.
 - **The converters** (`packages/atif`): Claude Code and Antigravity CLI to ATIF, with Harbor's converters' mappings
   (Apache-2.0). The page (`src/viewer.tsx`) fetches a session's raw files and converts them in the browser.
 

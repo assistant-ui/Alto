@@ -1,6 +1,7 @@
 // Tracelake's Statewire host: the file's sessions for the page, live as imports land, and its MCP server for agents,
-// one instance, served by @assistant-ui/appos/statewire's statewireFile (tracelakeHost). The sessions live in the file's SQLite
-// (store.ts); the state is read from there when the host is built and kept in step as appends change a session.
+// one instance, served by @assistant-ui/appos/statewire's statewireFile (tracelakeHost). The sessions live in the file's
+// SQLite (store.ts); the state is read from there when the host is built and kept in step as appends change a session
+// and deletes take one away.
 //
 //   State   { sessions: Session[], stored, blobs }   newest activity first; what the blobs take, and how many
 //   Tools   sessions { limit? }                      anyone on the file: the sessions, newest activity first
@@ -30,14 +31,15 @@ const TracelakeHost = resource((file: TracelakeFile) => {
   const [state] = useStatewireState<State>(() => ({ sessions: file.store.sessions(), ...file.store.usage() }));
   useEffect(
     () =>
-      file.store.listen((s) => {
+      file.store.listen((s, deleted) => {
         const i = state.sessions.findIndex((x) => same(x, s));
         if (i >= 0) state.sessions.splice(i, 1);
-        const at = state.sessions.findIndex((x) => lastTime(x) <= lastTime(s));
-        state.sessions.splice(at === -1 ? state.sessions.length : at, 0, s);
         const usage = file.store.usage();
         state.stored = usage.stored;
         state.blobs = usage.blobs;
+        if (deleted) return;
+        const at = state.sessions.findIndex((x) => lastTime(x) <= lastTime(s));
+        state.sessions.splice(at === -1 ? state.sessions.length : at, 0, s);
       }),
     [file, state],
   );

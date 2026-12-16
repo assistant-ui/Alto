@@ -126,6 +126,7 @@ function SessionView({ recording, writer }: { recording: Recording; writer: bool
   const blocks = useMemo(() => buildTimeline(subjects, file.timeline), [subjects, file]);
   const timelineScroll = useStickToBottom<HTMLDivElement>(blocks);
   const updating = runs.some((run) => run.status === "running");
+  const undoable = !readOnly && runs.some((run) => run.after === subjectsText);
   const active = status === "listening" || status === "connecting";
   // One page is one session: stopping pauses the clock, and starting again continues after the last thing heard.
   const recorded = Math.max(elapsed, transcript.at(-1)?.end ?? 0);
@@ -187,6 +188,7 @@ function SessionView({ recording, writer }: { recording: Recording; writer: bool
           <CommandBar
             runs={runs}
             disabled={readOnly || subjects.length === 0}
+            onUndo={undoable ? () => session.undoReorganize() : undefined}
             onCommand={(instruction) => {
               if (!session.reorganize("a command from the person running the session.", instruction)) {
                 throw new Error("The agent is already reworking the map; try again when it finishes.");

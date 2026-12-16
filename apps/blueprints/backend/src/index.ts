@@ -9,9 +9,9 @@
 // other caller with owner or editor is an agent, and may edit, propose, revise, reply and withdraw, never decide.
 //
 //   Signed in, through appOS (the page, an agent's CLI token, a host's own calls):
-//     GET  /blueprints                        { blueprints, waiting, back }: each blueprint (no text); what waits for
-//                                             the owner, oldest first (proposals, and edits he hasn't looked at); and
-//                                             what went back to its author with his comment
+//     GET  /blueprints                        { blueprints, waiting, back, removed }: each blueprint (no text); what
+//                                             waits for the owner, oldest first (proposals, and edits he hasn't looked
+//                                             at); what went back to its author with his comment; the removed ones
 //     GET  /blueprints/<id>[?version=n]       { blueprint, text, version, constraints, open, history }: open changes
 //                                             with how each would land now (landing: baseText, merged or null for a
 //                                             conflict). The owner's or an editor's read without a version is a
@@ -29,6 +29,8 @@
 //                                             was: the rule as read, refused (409) once it changed
 //     POST /blueprints/<id>/remove { version?, reason?, by? }       the owner in person's at once, an agent's a proposal;
 //                                             version: the one read, refused (409) once a newer one came in
+//     POST /blueprints/<id>/restore                                 the owner in person: a removed one comes back, its
+//                                                                   last text as its next version
 //     POST /proposals/<id>/revise { text, reason, by?, base? }      its new text: pending again, or applied again
 //     POST /proposals/<id>/reply { text, by? }                      words, no new text
 //     POST /proposals/<id>/withdraw { by? }
@@ -44,6 +46,7 @@
 //     POST /reviews { subject, philosophy, summary, hunches, needsSimon?, by? }   an agent files its review
 //     POST /reviews/<id>/answer { hunch, agree, note? }              the owner in person: agree or disagree with a verdict
 //     POST /reviews/<id>/miss { text, principle? }                  the owner in person: a hunch the review missed
+//     POST /reviews/<id>/miss/<m>/remove                            the owner in person: takes miss m (m1, m2, …) back
 //     GET  /changes?after=<seq>&limit=        { changes, head }: what happened, in order, for a host that tells its
 //                                             person (nomOS: blueprints.proposed, .decided, .reviewed and
 //                                             .review-answered on nom's stream)
@@ -90,8 +93,8 @@ function whoOf(caller: ReturnType<Env["appos"]["caller"]>): Who | undefined {
 }
 
 const proposalPath = /^\/proposals\/(\d{1,12})(?:\/(revise|reply|withdraw|acknowledge|reject|comment))?$/;
-const blueprintPath = new RegExp(`^/blueprints/(${ID.source.slice(1, -1)})(?:/(code|garden|remove))?$`);
-const reviewPath = /^\/reviews\/(\d{1,12})(?:\/(answer|miss))?$/;
+const blueprintPath = new RegExp(`^/blueprints/(${ID.source.slice(1, -1)})(?:/(code|garden|remove|restore))?$`);
+const reviewPath = /^\/reviews\/(\d{1,12})(?:\/(answer|miss)|\/miss\/(m\d{1,6})\/remove)?$/;
 
 export class Blueprints extends DurableObject<Env> {
   #store: Store;
@@ -176,7 +179,7 @@ export class Blueprints extends DurableObject<Env> {
     };
 
     const summary = (p: Proposal) => this.#summary(p);
-    if (path === "/blueprints" && method === "GET") return json({ blueprints: store.list(), waiting: store.waiting().map(summary), back: store.proposals({ status: "returned" }).map(summary) });
+    if (path === "/blueprints" && method === "GET") return json({ blueprints: store.list(), waiting: store.waiting().map(summary), back: store.proposals({ status: "returned" }).map(summary), removed: store.removed() });
     if (path === "/constraints" && method === "GET") return json({ constraints: store.constraints(url.searchParams.get("blueprint") ?? undefined) });
     if (path === "/constraints" && method === "POST") {
       writer();
@@ -207,7 +210,7 @@ export class Blueprints extends DurableObject<Env> {
     const rp = reviewPath.exec(path);
     if (rp) {
       const id = Number(rp[1]);
-      if (!rp[2]) {
+      if (!rp[2] && !rp[3]) {
         if (method !== "GET") return fail(405, "method", "GET.");
         const review = this.#reviews.get(id);
         if (!review) return fail(404, "not-found", "No such review.");
@@ -215,8 +218,9 @@ export class Blueprints extends DurableObject<Env> {
       }
       if (method !== "POST") return fail(405, "method", "POST.");
       simon();
-      const b = await body();
       const name = await this.#ownerName(who.user);
+      if (rp[3]) return json({ removed: this.#reviews.unmiss(id, rp[3], name) });
+      const b = await body();
       if (rp[2] === "answer") return json(this.#reviews.answer(id, { hunch: b.hunch, agree: b.agree, note: b.note, by: name }));
       return json({ miss: this.#reviews.miss(id, { text: b.text, principle: b.principle, by: name }) }, 201);
     }
@@ -236,6 +240,11 @@ export class Blueprints extends DurableObject<Env> {
         const b = await body();
         const r = store.remove(id, { version: b.version, reason: b.reason, by: who.simon ? await this.#ownerName(who.user) : by(b), via: who.via, owner: who.simon });
         return r.proposal ? json({ proposal: summary(r.proposal) }, 201) : json({ version: r.version });
+      }
+      if (bp[2] === "restore") {
+        if (method !== "POST") return fail(405, "method", "POST.");
+        simon();
+        return json(store.restore(id, await this.#ownerName(who.user)));
       }
       if (bp[2]) {
         if (method !== "POST") return fail(405, "method", "POST.");

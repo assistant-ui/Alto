@@ -11,8 +11,8 @@
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "@assistant-ui/appos/statewire";
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, PANEL, SEGMENT, SEGMENT_ON, SEGMENTS, cn } from "appos-ui";
-import { AppWindow, ArrowUp, Bot, ChevronDown, ChevronLeft, Clock, Cloud, Cpu, FileCode, Gamepad2, Gauge, Globe, Hammer, Laptop, LoaderCircle, MessageSquare, Play as PlayIcon, RotateCcw, ScanSearch, Server, ShieldCheck } from "lucide-react";
+import { Button, confirm, ConfirmButton, DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, PANEL, SEGMENT, SEGMENT_ON, SEGMENTS, cn } from "appos-ui";
+import { AppWindow, ArrowUp, Bot, ChevronDown, ChevronLeft, CircleStop, Clock, Cloud, Cpu, FileCode, Gamepad2, Gauge, Globe, Hammer, Laptop, LoaderCircle, MessageSquare, Play as PlayIcon, RotateCcw, ScanSearch, Server, ShieldCheck, Trash2 } from "lucide-react";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
@@ -92,7 +92,7 @@ function useNow(on: boolean): number {
 /** A run's status; a running one says how long it has run, to the second. */
 function Status({ run }: { run: Run }) {
   // A copy that stopped partway is no finished run here: it says so until a copy finishes it.
-  const s = run.copying ? { ...STATUS.queued, label: "Copy unfinished" } : STATUS[run.status];
+  const s = run.copying ? { ...STATUS.queued, label: "Copy unfinished" } : run.stopping ? { ...STATUS.running, label: "Stopping" } : STATUS[run.status];
   const now = useNow(run.status === "running");
   return (
     <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-meta font-medium", s.pill)}>
@@ -432,18 +432,17 @@ async function install(worker: LiveWorker, run: Run): Promise<void> {
  * The run's Play button. A finished build run: Play starts its convert run, or follows it while it goes, or installs
  * the app it made. A convert run: plays its app once it has one. A craft run made its own app: Open installs it.
  */
-function Play({ client, worker, run, runs, canEdit }: { client: Client; worker: LiveWorker; run: Run; runs: Run[]; canEdit: boolean }) {
+function Play({ client, worker, run, runs, canEdit, onProblem }: { client: Client; worker: LiveWorker; run: Run; runs: Run[]; canEdit: boolean; onProblem: (problem?: string) => void }) {
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string>();
   const made = run.from === undefined && !run.craft ? conversionOf(run, runs) : run;
   // A copy still arriving (Copy unfinished), or whose app run is, has nothing to play yet.
   if (run.status !== "done" || run.copying || made?.copying) return null;
   const act = (work: () => Promise<unknown>) => {
     setBusy(true);
-    setProblem(undefined);
+    onProblem(undefined);
     work()
       .catch((e: unknown) => {
-        if (!(e instanceof CloudError && e.code === "declined")) setProblem(errorText(e));
+        if (!(e instanceof CloudError && e.code === "declined")) onProblem(errorText(e));
       })
       .finally(() => setBusy(false));
   };
@@ -464,18 +463,46 @@ function Play({ client, worker, run, runs, canEdit }: { client: Client; worker: 
   // A viewer opens an app made already; making one queues a run, which only the owner and editors do.
   if (!made?.app && !canEdit) return null;
   return (
-    <span className="flex items-center gap-2">
-      {problem && <span className="hidden max-w-64 truncate text-meta text-destructive sm:inline" title={problem}>{problem}</span>}
-      <Button
-        size="sm"
-        disabled={busy}
-        title={made?.app ? `Install ${made.app.name} in appOS and open it` : "Have an agent make this an appOS app you can play"}
-        onClick={() => act(async () => (made?.app ? install(worker, made) : go({ run: (await client.commands.play(run.id)).id, output: true })))}
-      >
-        {busy ? <LoaderCircle className="animate-spin" /> : run.craft ? <AppWindow aria-hidden /> : <PlayIcon aria-hidden />}
-        {run.craft ? "Open" : "Play"}
-      </Button>
-    </span>
+    <Button
+      size="sm"
+      disabled={busy}
+      title={made?.app ? `Install ${made.app.name} in appOS and open it` : "Have an agent make this an appOS app you can play"}
+      onClick={() => act(async () => (made?.app ? install(worker, made) : go({ run: (await client.commands.play(run.id)).id, output: true })))}
+    >
+      {busy ? <LoaderCircle className="animate-spin" /> : run.craft ? <AppWindow aria-hidden /> : <PlayIcon aria-hidden />}
+      {run.craft ? "Open" : "Play"}
+    </Button>
+  );
+}
+
+/**
+ * A queued run's Cancel, a running one's Stop (its runner stops it at its next report; pressed again, Stop now fails it
+ * at once, for a runner gone quiet), or an ended one's Remove, which takes a build run's convert runs with it.
+ */
+function Manage({ client, run, runs, onProblem }: { client: Client; run: Run; runs: Run[]; onProblem: (problem?: string) => void }) {
+  const act = (work: () => Promise<unknown>) => {
+    onProblem(undefined);
+    work().catch((e: unknown) => onProblem(errorText(e)));
+  };
+  if (run.status === "queued" || run.status === "running") {
+    const label = run.status === "queued" ? "Cancel" : run.stopping ? "Stop now" : "Stop";
+    return (
+      <ConfirmButton variant="outline" ask={`${label}?`} onConfirm={() => act(() => client.commands.cancel(run.id))}>
+        <CircleStop />
+        {label}
+      </ConfirmButton>
+    );
+  }
+  const made = run.from === undefined && !run.craft ? runs.filter((r) => r.from === run.id).map((r) => r.id) : [];
+  const remove = async () => {
+    const text = made.length ? `Its output, files and the app made from it (${made.length === 1 ? "run" : "runs"} ${made.join(", ")}) go for everyone on the file.` : "Its output and files go for everyone on the file.";
+    if (await confirm({ title: `Remove run ${run.id}?`, text, action: "Remove" })) act(() => client.commands.remove(run.id).then(() => go({})));
+  };
+  return (
+    <Button variant="outline" size="sm" aria-label="Remove" title="Remove" onClick={() => void remove()}>
+      <Trash2 />
+      <span className="max-sm:hidden">Remove</span>
+    </Button>
   );
 }
 
@@ -504,7 +531,7 @@ function Related({ run, runs }: { run: Run; runs: Run[] }) {
   );
 }
 
-function RunPage({ client, worker, run, runs, output, picked, again, canEdit }: { client: Client; worker: LiveWorker; run: Run; runs: Run[]; output: boolean; picked?: Base; again: boolean; canEdit: boolean }) {
+function RunPage({ client, worker, run, runs, output, picked, again, canEdit, problem }: { client: Client; worker: LiveWorker; run: Run; runs: Run[]; output: boolean; picked?: Base; again: boolean; canEdit: boolean; problem?: string }) {
   const detail = useDetail(client, run.id);
   // The base asked for in the URL, if it's one there is; else the run's default.
   const asked = picked === "empty" || runs.some((r) => r.id === picked && r.id !== run.id) ? picked : undefined;
@@ -542,6 +569,11 @@ function RunPage({ client, worker, run, runs, output, picked, again, canEdit }: 
         <Facts run={run} />
         <Related run={run} runs={runs} />
         {run.error && <p className="text-meta text-destructive">{run.error}</p>}
+        {problem && (
+          <p role="alert" className="text-meta text-destructive">
+            {problem}
+          </p>
+        )}
       </section>
       {again && <NewRun client={client} from={run} />}
       {run.craft && <CraftPanel run={run} progress={detail?.craft} loading={!detail} worker={worker} answer={canEdit ? (card, answer) => client.commands.answer(run.id, card, answer) : undefined} />}
@@ -582,8 +614,13 @@ function Bakeoff({ worker }: { worker: LiveWorker }) {
   const place = usePlace();
   const canEdit = useCanWrite(worker);
   const [again, setAgain] = useState(false);
+  // What went wrong with the bar's Play, Open, Cancel, Stop or Remove, shown on the run's own page.
+  const [problem, setProblem] = useState<string>();
   // Open again on its run when words typed into it were kept (the tab slept).
-  useEffect(() => setAgain(place.run !== undefined && !!kept(composerKey(place.run))), [place.run]);
+  useEffect(() => {
+    setAgain(place.run !== undefined && !!kept(composerKey(place.run)));
+    setProblem(undefined);
+  }, [place.run]);
   const runs = client.state?.runs;
   const run = place.run === undefined ? undefined : runs?.find((r) => r.id === place.run);
   return (
@@ -600,7 +637,7 @@ function Bakeoff({ worker }: { worker: LiveWorker }) {
             </a>
           </Button>
           <h1 className="min-w-0 flex-1 truncate text-title">{`Run ${place.run}`}</h1>
-          {run && runs && <Play client={client} worker={worker} run={run} runs={runs} canEdit={canEdit} />}
+          {run && runs && <Play client={client} worker={worker} run={run} runs={runs} canEdit={canEdit} onProblem={setProblem} />}
           {run && run.from === undefined && canEdit && (
             <Button
               variant="outline"
@@ -618,6 +655,7 @@ function Bakeoff({ worker }: { worker: LiveWorker }) {
               <span className="max-sm:hidden">Run again</span>
             </Button>
           )}
+          {run && runs && canEdit && <Manage client={client} run={run} runs={runs} onProblem={setProblem} />}
         </Bar>
       )}
       <main className="mx-auto max-w-6xl px-gutter pb-10">
@@ -626,7 +664,7 @@ function Bakeoff({ worker }: { worker: LiveWorker }) {
         ) : place.run === undefined ? (
           <Runs client={client} runs={runs} canEdit={canEdit} />
         ) : run ? (
-          <RunPage client={client} worker={worker} run={run} runs={runs} output={!!place.output} picked={place.base} again={again && canEdit} canEdit={canEdit} />
+          <RunPage client={client} worker={worker} run={run} runs={runs} output={!!place.output} picked={place.base} again={again && canEdit} canEdit={canEdit} problem={problem} />
         ) : (
           <p className="py-10 text-center text-muted-foreground">No such run.</p>
         )}

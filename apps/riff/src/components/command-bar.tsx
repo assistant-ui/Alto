@@ -10,11 +10,14 @@ import { useIsMobile } from "@/hooks/use-mobile";
  */
 export function CommandBar({
   onCommand,
+  onUndo,
   runs,
   disabled,
 }: {
   /** Starts the run; throws when it can't (another pass is already reworking the map). */
   onCommand: (instruction: string) => void;
+  /** Puts back the map from before the latest rework, while nothing else changed it since. */
+  onUndo?: () => void;
   runs: readonly AgentRun[];
   disabled: boolean;
 }) {
@@ -38,7 +41,7 @@ export function CommandBar({
     }
   };
 
-  const note = error ?? (working ? "Working on it…" : failed ? `The last command failed: ${lastCommand.error ?? "unknown error"}` : undefined);
+  const note = error ?? (working ? "Working on it…" : failed ? `The last command failed: ${lastCommand.error ?? "unknown error"}` : onUndo && "The agent reworked the map.");
   return (
     <form onSubmit={submit} className="mx-auto w-full max-w-3xl px-4 pb-3">
       <div className="flex items-center gap-1 rounded-full border bg-background/90 py-1 pr-1 pl-4 shadow-xs backdrop-blur focus-within:ring-3 focus-within:ring-ring/50">
@@ -63,8 +66,13 @@ export function CommandBar({
         </Button>
       </div>
       {note && (
-        <p role={error || failed ? "alert" : "status"} className="mt-1 px-4 text-xs text-muted-foreground">
+        <p role={error || failed ? "alert" : "status"} className="mt-1 flex items-center gap-2 px-4 text-xs text-muted-foreground">
           {note}
+          {onUndo && (
+            <Button type="button" variant="link" size="xs" className="px-0" onClick={onUndo}>
+              Undo
+            </Button>
+          )}
         </p>
       )}
     </form>

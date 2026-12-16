@@ -218,6 +218,9 @@ export class Session {
     this.reorganizing = true;
     this.runsSinceReorganize = 0;
     this.lastReorganizeAt = Date.now();
+    // Undo is for the latest pass only: one copy of the map is kept, not one per run in the log.
+    for (const run of this.state.runs) if (run.before !== undefined) Object.assign(run, { before: undefined, after: undefined });
+    const before = this.state.subjectsText;
     const runId = this.createRun(instruction ? `Command: ${instruction}` : `Reorganize: ${reason}`);
     void import("./agent.ts")
       .then(({ runReorganize }) => runReorganize(this, runId, reason, instruction))
@@ -231,8 +234,23 @@ export class Session {
       .finally(() => {
         this.reorganizing = false;
         this.reorganizedText = this.state.subjectsText;
+        // Undo puts back the map from before the pass, so only a pass no updater run changed the map alongside.
+        const alone = !this.busy && this.runsSinceReorganize === 0;
+        if (alone && this.state.subjectsText !== before) this.patchRun(runId, { before, after: this.state.subjectsText });
       });
     return true;
+  }
+
+  /**
+   * Puts the map back as it was before the latest reorganize pass, while it is still as that pass left it. The updater
+   * hears of it as of any change outside its conversation: it last knew either map, and is told only if it knew the
+   * pass's.
+   */
+  undoReorganize() {
+    const run = this.state.runs.find((r) => r.after === this.state.subjectsText);
+    if (this.reorganizing || run?.before === undefined) return;
+    this.setSubjects(run.before);
+    Object.assign(run, { before: undefined, after: undefined });
   }
 
   /** Starts the periodic pass when enough updater runs have changed the map since the last one. */
