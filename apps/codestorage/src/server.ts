@@ -89,8 +89,9 @@ export class ServerRepo {
     await this.post("/branch", { name, from });
     this.reset();
   }
-  async deleteBranch(name: string) {
-    await this.res(`/branch/${encodeURIComponent(name)}`, { method: "DELETE" });
+  /** Refused as "unmerged" when its commits are on no other branch or tag, unless `force`. */
+  async deleteBranch(name: string, force = false) {
+    await this.res(`/branch/${encodeURIComponent(name)}${force ? "?force=1" : ""}`, { method: "DELETE" });
     this.reset();
   }
 

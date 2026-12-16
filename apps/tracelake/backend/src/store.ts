@@ -14,6 +14,8 @@
 //             when the store opens; a non-empty one sets skip (the next frame starts inside a line), an empty one
 //             only goes.
 //   sessions  one row per session: the sums and picks of its files' summaries.
+//   dropped   one row per session deleted: an append to any of its files is refused from then on (410 dropped), so a
+//             scheduled import, which sends any file the store doesn't hold, doesn't bring it back.
 //
 // An append at offset 0 replaces the file (a new file, or one rewritten in place, such as a SQLite store). An append
 // at any other offset must be exactly at the end of what is held, or it is refused with what is held, so a rerun
@@ -21,7 +23,7 @@
 // row after: if the LiveWorker stops between them, the blob has a frame the row doesn't count; the next append finds
 // the blob's parts and the row's frames apart, and starts that file over from 0.
 //
-// Only a machine's importer, or the Tracelake file's owner, appends under its name: another member's append is refused,
+// Only a machine's importer, or the Tracelake file's owner, appends under its name or deletes its sessions: another member's append is refused,
 // whatever the path, so no one replaces or adds to a session someone else imported, nor starts one shown as theirs (a
 // machine and a session are only names the CLI sends, and a session's files are all on its machine). A machine from
 // before machines were kept goes to whoever imported most of its files (their per-file importer); one with none goes
@@ -128,7 +130,7 @@ function frameSize(frame: Uint8Array): number | undefined {
 
 export class Store {
   readonly #sql: Sql;
-  #listeners = new Set<(s: Session) => void>();
+  #listeners = new Set<(s: Session, deleted?: true) => void>();
 
   constructor(sql: Sql) {
     this.#sql = sql;
@@ -154,10 +156,11 @@ export class Store {
       input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL,
       files INTEGER NOT NULL, bytes INTEGER NOT NULL, stored INTEGER NOT NULL,
       PRIMARY KEY (machine, agent, session))`);
+    sql(`CREATE TABLE IF NOT EXISTS dropped (machine TEXT NOT NULL, agent TEXT NOT NULL, session TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (machine, agent, session))`);
   }
 
-  /** Runs `fn` with each session whose row changed. */
-  listen(fn: (s: Session) => void): () => void {
+  /** Runs `fn` with each session whose row changed, and with each one deleted (`deleted`). */
+  listen(fn: (s: Session, deleted?: true) => void): () => void {
     this.#listeners.add(fn);
     return () => this.#listeners.delete(fn);
   }
@@ -172,6 +175,11 @@ export class Store {
   /** What the file holds from one machine: each file's size and the hash of its last raw bytes. */
   held(machine: string): Held[] {
     return this.#sql(`SELECT agent, path, size, tail_hash FROM files WHERE machine = ? ORDER BY agent, path`, machine).map((r) => ({ agent: String(r.agent), path: String(r.path), size: Number(r.size), tail: String(r.tail_hash) }));
+  }
+
+  /** The sessions deleted from one machine: an import skips them. */
+  dropped(machine: string): { agent: string; session: string }[] {
+    return this.#sql(`SELECT agent, session FROM dropped WHERE machine = ?`, machine).map((r) => ({ agent: String(r.agent), session: String(r.session) }));
   }
 
   /** The bytes every blob takes, and how many there are. */
@@ -217,6 +225,10 @@ export class Store {
     if (importer !== by.user && !by.owner) {
       throw new Refusal("not-yours", `Someone else imports ${machine}: only they and this file's owner add files under it. To import yourself, use another --machine.`, 403);
     }
+    // By session, not path: a new file of a deleted session (a sub-agent's log) would bring part of it back.
+    const dropped = () => this.#sql(`SELECT 1 FROM dropped WHERE machine = ? AND agent = ? AND session = ?`, machine, agent, role.session).length > 0;
+    const refuseDropped = () => new Refusal("dropped", "This session was deleted from the file, so it isn't imported again.", 410);
+    if (dropped()) throw refuseDropped();
     const key = `f${(await sha256(new TextEncoder().encode(`${machine}\n${agent}\n${p}`))).slice(0, 40)}`;
     let row: Record<string, unknown> | undefined = this.#sql(`SELECT * FROM files WHERE key = ?`, key)[0];
     if (row && offset !== 0) {
@@ -263,16 +275,47 @@ export class Store {
       if (code === "full" || code === "too-big" || /^(full|too-big)\b/.test(message)) throw new Refusal("full", `Tracelake's file is full: ${message}`, 507);
       throw error;
     }
+    const tailHash = await sha256(tail);
+    // Deleted while this frame was on its way: its blob goes too, and no row brings the session back. From here to the
+    // row nothing awaits, so a delete can't land in between.
+    if (dropped()) {
+      await blobs.delete(key);
+      throw refuseDropped();
+    }
     this.#sql(
       `INSERT INTO files (key, machine, agent, path, session, role, size, stored, frames, tail, tail_hash, summary, skip, updated)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (key) DO UPDATE SET size = excluded.size, stored = excluded.stored, frames = excluded.frames, tail = excluded.tail,
          tail_hash = excluded.tail_hash, summary = excluded.summary, skip = excluded.skip, updated = excluded.updated`,
-      key, machine, agent, p, role.session, role.role, size, put.size, put.parts, tail, await sha256(tail), summary ? JSON.stringify(summary) : null, skip ? 1 : 0, now,
+      key, machine, agent, p, role.session, role.role, size, put.size, put.parts, tail, tailHash, summary ? JSON.stringify(summary) : null, skip ? 1 : 0, now,
     );
     this.#sql(`INSERT OR IGNORE INTO machines (machine, importer) VALUES (?, ?)`, machine, importer);
     this.#refresh(machine, agent as string, role.session);
     return { size };
+  }
+
+  /**
+   * Deletes a session for `by` (its machine's importer, or the file's owner): its files' blobs and rows, and its row,
+   * kept as dropped first so no append brings it back meanwhile. Answers how many files went.
+   */
+  async drop(blobs: Blobs, machine: string, agent: string, session: string, by: { user: string; owner: boolean }): Promise<{ files: number }> {
+    const files = this.#sql(`SELECT key FROM files WHERE machine = ? AND agent = ? AND session = ?`, machine, agent, session).map((r) => String(r.key));
+    if (!files.length) throw new Refusal("not-found", "No such session.", 404);
+    if (!this.mayDrop(machine, by)) throw new Refusal("not-yours", `Someone else imports ${machine}: only they and this file's owner delete its sessions.`, 403);
+    this.#sql(`INSERT OR REPLACE INTO dropped (machine, agent, session, at) VALUES (?, ?, ?, ?)`, machine, agent, session, Date.now());
+    for (const key of files) {
+      await blobs.delete(key);
+      this.#sql(`DELETE FROM files WHERE key = ?`, key);
+    }
+    this.#sql(`DELETE FROM sessions WHERE machine = ? AND agent = ? AND session = ?`, machine, agent, session);
+    const gone: Session = { machine, agent, session, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, files: 0, bytes: 0, stored: 0 };
+    for (const fn of this.#listeners) fn(gone, true);
+    return { files: files.length };
+  }
+
+  /** Whether `by` may delete a machine's sessions: its importer, or the file's owner. */
+  mayDrop(machine: string, by: { user: string; owner: boolean }): boolean {
+    return by.owner || this.#importer(machine) === by.user;
   }
 
   /** Who imports under a machine name: its row, else (from before machines were kept) who imported most of its files. */

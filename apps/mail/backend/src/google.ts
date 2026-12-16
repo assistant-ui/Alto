@@ -94,12 +94,12 @@ export class GoogleSource implements MailSource {
     return [...COMMON_FOLDERS, ...own.map((l) => ({ id: `label:${l.id}`, name: l.name, query: `label:${l.name.replace(/[\s"]+/g, "-")}` }))];
   }
 
-  async list(query: string, limit: number): Promise<MailList> {
+  async list(query: string, limit: number, after?: string): Promise<MailList> {
     const account = await this.#account();
-    const q = new URLSearchParams({ maxResults: String(limit), ...(query && { q: query }) });
+    const q = new URLSearchParams({ maxResults: String(limit), ...(query && { q: query }), ...(after && { pageToken: after }) });
     const r = (await this.google.get(`/messages?${q}`)) as { messages?: { id: string }[]; nextPageToken?: string };
     const messages = await Promise.all((r.messages ?? []).map((m) => this.google.get(`/messages/${m.id}?format=metadata&${META}`) as Promise<unknown> as Promise<GmailMessage>));
-    return { messages: messages.map((m) => summaryOf(m, account)), ...(r.nextPageToken && { more: true }) };
+    return { messages: messages.map((m) => summaryOf(m, account)), ...(r.nextPageToken && { after: r.nextPageToken }) };
   }
 
   async message(id: string): Promise<MailMessage> {

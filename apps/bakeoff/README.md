@@ -12,8 +12,8 @@ one, its log as a conversation drawn with assistant-ui.
 
 - **The file** (`backend/`): the runs live in its SQLite; the page's state is every run's row, and a run's output,
   files, commits and trace are a keyed Statewire document the page asks for when it opens the run (`open(id)`). Runners
-  and agents use its MCP tools (`backend/src/host.ts` lists them): `list`, `get`, `start`, `craft`, `play` and
-  `answer`, and a runner's `claim`, `log`, `add_files`, `add_trace`, `add_app`, `progress`, `add_image` and `finish`,
+  and agents use its MCP tools (`backend/src/host.ts` lists them): `list`, `get`, `start`, `craft`, `play`, `answer`,
+  `cancel` and `remove`, and a runner's `claim`, `log`, `add_files`, `add_trace`, `add_app`, `progress`, `add_image` and `finish`,
   and the owner's `copy`. Only the person whose claim took a run reports on it. Each person has at most 10 runs queued
   at once, and a file keeps 1,000. A runner wakes on `queued` over the file's event stream (statewire's events/stream).
 - **The runner** (`runner/runner.ts`, its command line `runner/bin.ts`;
@@ -26,7 +26,8 @@ one, its log as a conversation drawn with assistant-ui.
   folders are, and stops the run with the largest folder if either drops under that. That container and the runner's
   others (a convert run's seed and signing, a craft run's) have the sandbox's memory, CPU and process limits, and are
   killed after 5 minutes by a timer the run can't reach, since a run's files can make one wait for good (a git filter's
-  command on `git add`). `bakeoff-runner copy <from> <to>` copies one file's ended runs into another.
+  command on `git add`). A run someone stopped (`cancel`) is stopped at its next `log` or `progress` call, which answers
+  `stop`. `bakeoff-runner copy <from> <to>` copies one file's ended runs into another.
 - **Play** (a convert run): Play on a finished run queues a run that makes its files an appOS app. Its agent also gets
   appOS's kit read-only at `/appos` (`runner/kit.ts`: the docs, the SDK and two example apps), and the app it leaves
   in `dist/` is packed and signed in a container of its own (`runner/sign.mjs`), for the run's page to open.

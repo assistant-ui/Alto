@@ -18,6 +18,11 @@
 //              play { id }                           owner, editor: a finished run's convert run, queued now if it
 //                                                    has none that hasn't failed (not for a convert or craft run,
 //                                                    whose app is made already); answers its id
+//              cancel { id }                         owner, editor: a queued run fails at once; a running one stops
+//                                                    at its runner's next log or progress call, which answers stop;
+//                                                    one stopping already (its runner gone quiet) fails at once
+//              remove { id }                         owner, editor: an ended run goes, with its output, files, app
+//                                                    and pictures; a build run with its convert runs
 //              claim { runner, agents, kinds?, on? }   owner, editor (a runner): the oldest queued run for its agents
 //                                                    and kinds (build unless it says convert or craft too) that runs
 //                                                    where it does (on: local unless it says cloud), now running
@@ -25,7 +30,7 @@
 //                                                    tools below, for the runner, take only runs its caller claimed
 //              log { id, entries, model? }           the runner: the agent's output, as it comes: what it said, its
 //                                                    tool calls and their results, and notes; and the model the
-//                                                    agent says it runs on
+//                                                    agent says it runs on. Answers stop: true once it's cancelled
 //              add_files { id, files, removed? }     the runner: the run's files that are new or changed, and the
 //                                                    paths gone, since its last send, in batches under 1 MB: while
 //                                                    it runs, the working tree so far; at its end, its last commit
@@ -36,7 +41,8 @@
 //                                                    by part (the first replaces, each next appends); with the last,
 //                                                    app { name, did }: the run's app, which its page can play
 //              progress { id, status, label, step?, note?, questions, checks }   the runner: a craft run's progress
-//                                                    at each look; answers the cards' answers to hand Craft Anything
+//                                                    at each look; answers the cards' answers to hand Craft Anything,
+//                                                    and stop: true once it's cancelled
 //              add_image { id, name, part, data }    the runner: a picture a craft run's check took, base64, part by
 //                                                    part, served at /runs/<id>/images/<name>
 //              finish { id, status, commits, error? }   the runner: the run ends
@@ -63,13 +69,15 @@ export type Commands = {
   start(prompt: string, agent?: Agent, model?: string, effort?: string): { id: number };
   open(id: number): Record<string, never>;
   play(id: number): { id: number };
+  cancel(id: number): Run;
+  remove(id: number): Record<string, never>;
   craft(request: string, target?: string, mode?: Mode, on?: Place): { id: number };
   answer(id: number, card: string, answer: Answer): Record<string, never>;
   claim(runner: string, agents: Agent[], kinds?: Kind[], on?: Place, ticket?: string): { run: Run | null };
-  progress(id: number, report: Report): { answers: (Answer & { id: string })[] };
+  progress(id: number, report: Report): { answers: (Answer & { id: string })[]; stop?: true };
   addImage(id: number, name: string, part: number, data: string): { size: number };
   addApp(id: number, part: number, data: string, app?: { name: string; did: string }): { size: number };
-  log(id: number, entries: Omit<Entry, "at">[], model?: string, ticket?: string): { entries: number };
+  log(id: number, entries: Omit<Entry, "at">[], model?: string, ticket?: string): { entries: number; stop?: true };
   addFiles(id: number, files: File[], removed?: string[]): { files: number };
   addTrace(id: number, parts: TracePart[]): { chars: number };
   finish(id: number, status: "done" | "failed", commits: Commit[], error?: string): Run;
@@ -90,6 +98,7 @@ export const DETAIL_PROTOCOL = "default";
 export interface Blobs {
   put(key: string, bytes: Uint8Array, options?: { type?: string; append?: boolean }): Promise<{ size: number }>;
   head?(key: string): { size: number } | null | Promise<{ size: number } | null>;
+  delete(key: string): Promise<boolean>;
 }
 
 /** The file as the host reads and writes it. Bakeoff (index.ts) gives it. */
@@ -419,6 +428,38 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       file.events.emit("queued", { ...queued }, this.caller);
       return { id: queued.id };
     },
+    cancel(id: number) {
+      writer(this, "stop runs");
+      const run = runOf(id);
+      if (run.status !== "queued" && run.status !== "running") reject(`Run ${run.id} is ${run.status} already.`, "ended");
+      // A queued run, or one its runner hasn't come back to stop: it fails now.
+      const now = run.status === "queued" || run.stopping;
+      const done = now ? file.runs.finish(run.id, "failed", [], run.status === "queued" ? "Cancelled." : "Stopped.") : file.runs.stop(run.id);
+      show(done);
+      if (now && mounted.has(run.id)) remount(run.id, file.runs.detail(run.id));
+      return done;
+    },
+    async remove(id: number) {
+      writer(this, "remove runs");
+      const run = runOf(id);
+      // A build run's convert runs only make it an app: they go with it.
+      const gone = [run, ...(run.from === undefined && !run.craft ? file.runs.conversions(run.id) : [])];
+      const going = gone.find((r) => r.status === "queued" || r.status === "running");
+      if (going) reject(`Run ${going.id} is ${going.status}: stop it first.`, "not-ended");
+      // The blobs first: one that won't go leaves every run as it was, to remove again. A convert or craft run may hold
+      // part of an app's bundle without an app yet (it failed while sending it).
+      const keys = gone.flatMap((r) => [...(r.from !== undefined || r.craft ? [appKey(r.id)] : []), ...file.runs.images(r.id).map((name) => imageKey(r.id, name))]);
+      const blobs = file.blobs();
+      if (blobs) await Promise.all(keys.map((key) => blobs.delete(key)));
+      for (const r of gone) {
+        file.runs.remove(r.id);
+        // Gone already when another remove came while this one's blobs went.
+        const i = state.runs.findIndex((x) => x.id === r.id);
+        if (i >= 0) state.runs.splice(i, 1);
+        if (mounted.delete(r.id)) getStateHost(state)!.unmount(DETAIL_PROTOCOL, [String(r.id)]);
+      }
+      return {};
+    },
     craft(request: string, target?: string | null, mode: Mode = "clean", on: Place = "local") {
       writer(this, "start runs");
       // The page leaves a blank address out, which JSON carries as null.
@@ -467,7 +508,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
         file.runs.setProgress(run.id, progress);
         if (mounted.has(run.id)) remount(run.id, file.runs.detail(run.id));
       }
-      return { answers };
+      return { answers, ...(run.stopping && { stop: true as const }) };
     },
     async addImage(id: number, name: string, part: number, data: string) {
       const run = claimed(this, id);
@@ -494,13 +535,14 @@ const BakeoffHost = resource((file: BakeoffFile) => {
     log(id: number, entries: Omit<Entry, "at">[], model?: string, ticket?: string) {
       let run = claimed(this, id);
       // Sent again after a lost answer: it added its entries already, so it answers as it did, before they are counted.
-      if (ticket !== undefined && file.runs.logged(run.id, text(ticket, 100, "A log call's ticket"))) return { entries: mounted.get(run.id)?.log.length ?? file.runs.entries(run.id) };
+      const stop = run.stopping && { stop: true as const };
+      if (ticket !== undefined && file.runs.logged(run.id, text(ticket, 100, "A log call's ticket"))) return { entries: mounted.get(run.id)?.log.length ?? file.runs.entries(run.id), ...stop };
       const clean = cleanEntries(run.id, entries);
       if (model !== undefined && text(model, 100, "A model").trim() && model !== run.model) show((run = file.runs.setModel(run.id, model)));
       const added = file.runs.log(run.id, clean, ticket);
       const detail = mounted.get(run.id);
       if (detail) remount(run.id, { ...detail, log: [...detail.log, ...added] });
-      return { entries: detail ? detail.log.length + added.length : file.runs.entries(run.id) };
+      return { entries: detail ? detail.log.length + added.length : file.runs.entries(run.id), ...stop };
     },
     addFiles(id: number, files: File[], removed: string[] = []) {
       const run = claimed(this, id);
@@ -606,6 +648,17 @@ const BakeoffHost = resource((file: BakeoffFile) => {
         description: "Makes a finished build run's output an app you can play (a convert or craft run made one already): queues a convert run, in which an agent turns the output into an appOS app and the runner packs and signs it. Answers the convert run's id; a run that has one already (not failed) answers that one.",
         parameters: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
         execute: ({ id }, { caller }) => commands.as(caller).play(id),
+      }),
+      cancel: tool({
+        description: "Stops a run: a queued one fails at once; a running one stops at its runner's next report (call again to fail it at once, if its runner has gone quiet). Answers the run.",
+        parameters: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
+        execute: ({ id }, { caller }) => commands.as(caller).cancel(id),
+      }),
+      remove: tool({
+        description: "Removes an ended run for good: its output, files, app and pictures. A build run's convert runs go with it.",
+        parameters: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
+        annotations: { destructiveHint: true },
+        execute: ({ id }, { caller }) => commands.as(caller).remove(id),
       }),
       craft: tool({
         description: `Queues a craft run: Craft Anything studies target (a web address; none: it builds from the request alone) and has Claude Code rebuild it from request. mode clean (the default, Clean room: only what a visitor sees) or deep (it reads the target's own code; only on: local). on local (the default, and for now the only place: a runner on the owner's computer). Answers its id; follow it with get, and answer its questions with answer.`,

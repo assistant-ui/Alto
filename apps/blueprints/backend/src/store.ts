@@ -7,7 +7,7 @@
 //   spec        how a project is today. An agent's change applies at once (an edit); the owner reads it as a diff and
 //               says it looks good, or sends it back with a comment to the agent that made it.
 // A blueprint removed is one whose newest version is empty: it leaves the list, and its versions stay. Only the owner
-// removes one; an agent proposes it.
+// removes one (an agent proposes it), and only he restores one: a next version with its last text.
 //
 // A constraint is a record in a blueprint's constraints list, one hard rule in a line, never a line of its text. One
 // exists only once the owner made it, or acknowledged an agent's proposal of it; only he changes or removes one. His
@@ -151,10 +151,10 @@ export interface Change {
   /**
    * A change's: applied (an edit), proposed, revised, returned, acknowledged (a proposal taken, or an edit the owner
    * said looks good), rejected, withdrawn, replied; the owner's own: constrained (a constraint he made, changed or
-   * removed) and removed (a blueprint). A review's (reviews.ts): reviewed (an agent filed one), answered and missed
-   * (the owner's).
+   * removed), removed and restored (a blueprint). A review's (reviews.ts): reviewed (an agent filed one), answered and
+   * missed (the owner's; a miss he took back is missed with data.removed).
    */
-  kind: "applied" | "proposed" | "revised" | "returned" | "acknowledged" | "rejected" | "withdrawn" | "replied" | "constrained" | "removed" | "reviewed" | "answered" | "missed";
+  kind: "applied" | "proposed" | "revised" | "returned" | "acknowledged" | "rejected" | "withdrawn" | "replied" | "constrained" | "removed" | "restored" | "reviewed" | "answered" | "missed";
   /** The blueprint: a review's is the philosophy it was judged against. */
   blueprint: string;
   /** The change's number; 0 for a review's (its number is data.review) and the owner's own. */
@@ -461,6 +461,14 @@ export class Store {
     });
   }
 
+  /** The removed blueprints, newest removal first, for the list's quiet Removed group. */
+  removed(): Pick<Blueprint, "id" | "title" | "kind" | "version" | "updated">[] {
+    return this.#sql(`SELECT id, title, kind, version, updated FROM blueprints WHERE text = '' ORDER BY updated DESC`).map((r) => {
+      const { id, title, kind, version, updated } = blueprintOf({ ...r, text: "" });
+      return { id, title, kind, version, updated };
+    });
+  }
+
   get(id: string): Blueprint | undefined {
     const [r] = this.#sql(`SELECT * FROM blueprints WHERE id = ?`, id);
     return r && blueprintOf(r);
@@ -597,7 +605,7 @@ export class Store {
     const bp = this.get(id);
     // An id made from a new title that another blueprint has (long titles cut at 40, punctuation dropped): never an edit of it.
     if (bp && !(typeof o.blueprint === "string" && o.blueprint.trim()) && (titleOf(bp.text) ?? bp.title) !== title) refuse(409, "id-taken", `${id} is "${bp.title}", another blueprint. To edit it, name it (blueprint: ${id}); for a new one, give it an id of its own.`);
-    if (bp && !bp.text) refuse(409, "removed", `${id} was removed in version ${bp.version}, and its versions stay in its history. A new blueprint takes another id.`);
+    if (bp && !bp.text) refuse(409, "removed", `${id} was removed in version ${bp.version}, and its versions stay in its history. Simon can restore it there; a new blueprint takes another id.`);
     if (o.kind !== undefined && o.kind !== null && !(KINDS as readonly unknown[]).includes(o.kind)) refuse(400, "bad-kind", `kind is ${KINDS.join(" or ")}.`);
     const kind = bp?.kind ?? (o.kind as Kind | undefined) ?? refuse(400, "no-kind", `${id} is a new blueprint: say its kind, philosophy (only Simon changes it) or spec (agents edit it).`);
     if (bp && o.kind != null && o.kind !== bp.kind) refuse(400, "bad-kind", `${id} is a ${bp.kind}; an edit doesn't change its kind.`);
@@ -821,6 +829,18 @@ export class Store {
     const [same] = this.#sql(`SELECT id FROM proposals WHERE blueprint = ? AND kind != 'constraint' AND status IN ('pending', 'returned') AND text = ''`, id);
     if (same) refuse(409, "duplicate", `#${same.id} proposes removing it already: it waits for Simon.`);
     return { proposal: this.#propose({ blueprint: id, kind: bp.kind, base: bp.version, text: "", reason, by: o.by, via: o.via }, { title: bp.title, removal: true }, now) };
+  }
+
+  /** The owner in person brings a removed blueprint back: its last text as its next version, its constraints with it. */
+  restore(id: string, by: string): { version: number } {
+    const now = Date.now();
+    const bp = this.get(id) ?? refuse(404, "not-found", `No blueprint ${id}.`);
+    if (bp.text) refuse(409, "not-removed", `${id} isn't removed.`);
+    const last = this.#sql(`SELECT version, text FROM versions WHERE blueprint = ? AND text != '' ORDER BY version DESC LIMIT 1`, id)[0] ?? refuse(409, "no-text", `${id} has no version to restore.`);
+    const from = Number(last.version);
+    const version = this.#version(id, bp.kind, String(last.text), { by, reason: `Restored version ${from}` }, now);
+    this.record("restored", id, 0, { title: bp.title, version, from, by }, now);
+    return { version };
   }
 
   /** The code a blueprint describes, as an agent sets it (an empty list unbinds it). */

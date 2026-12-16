@@ -407,6 +407,8 @@ export class Reviews {
       at INTEGER NOT NULL,
       PRIMARY KEY (review, n)
     )`);
+    // The misses taken back: their ids are never given again, so the change feed's misses stay apart.
+    sql(`CREATE TABLE IF NOT EXISTS review_misses_taken (review INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (review, n))`);
   }
 
   // Reads.
@@ -651,13 +653,25 @@ export class Reviews {
     const review = this.get(id) ?? fail404();
     const line = text(o.text, "The hunch", 300, { line: true })!;
     const principle = text(o.principle, "Its principle", 160, { optional: true, line: true })?.replace(/\.$/, "");
-    const n = Number(this.#sql(`SELECT coalesce(max(n), 0) AS n FROM review_misses WHERE review = ?`, id)[0]?.n ?? 0) + 1;
-    if (n > MAX_MISSES) throw new Refusal(429, "too-many", `A review keeps at most ${MAX_MISSES} missed hunches.`);
+    if (this.misses(id).length >= MAX_MISSES) throw new Refusal(429, "too-many", `A review keeps at most ${MAX_MISSES} missed hunches.`);
+    const n = Number(this.#sql(`SELECT coalesce(max(n), 0) AS n FROM (SELECT n FROM review_misses WHERE review = ? UNION ALL SELECT n FROM review_misses_taken WHERE review = ?)`, id, id)[0]?.n ?? 0) + 1;
     this.#sql(`INSERT INTO review_misses (review, n, text, principle, by, at) VALUES (?, ?, ?, ?, ?, ?)`, id, n, line, principle ?? null, o.by, now);
     this.#sql(`UPDATE reviews SET updated = ? WHERE id = ?`, now, id);
     const miss: Miss = { id: `m${n}`, text: line, ...(principle && { principle }), by: o.by, at: now };
     const answered = this.answers(id).filter((a) => review.hunches.some((h) => h.id === a.hunch)).length;
     this.#store.record("missed", review.philosophy.blueprint, 0, { review: id, ref: review.ref, title: review.subject.title, miss: miss.id, text: line, ...(principle && { principle }), complete: answered === review.hunches.length, answered, hunches: review.hunches.length }, now);
+    return miss;
+  }
+
+  /** The owner takes a miss back (a slip, the wrong principle): it stops counting against trust, and the feed says so. */
+  unmiss(id: number, miss: string, by: string): string {
+    const now = Date.now();
+    const review = this.get(id) ?? fail404();
+    const [gone] = this.#sql(`DELETE FROM review_misses WHERE review = ? AND n = ? RETURNING n`, id, Number(miss.slice(1)));
+    if (!gone) throw new Refusal(404, "not-found", "No such miss.");
+    this.#sql(`INSERT INTO review_misses_taken (review, n) VALUES (?, ?)`, id, gone.n);
+    this.#sql(`UPDATE reviews SET updated = ? WHERE id = ?`, now, id);
+    this.#store.record("missed", review.philosophy.blueprint, 0, { review: id, ref: review.ref, title: review.subject.title, miss, removed: true, by }, now);
     return miss;
   }
 }

@@ -169,7 +169,8 @@ Embedded by a site (appos-host), the app opens a workspace the page sends
    last written there (so a reader's edits survive their next visit), opens
    it, and posts `{ type: "code:seeded" }`; or `{ type:
    "code:seed-failed", message }` for a seed it can't read or write, and
-   for a second one (reload the frame to send another).
+   for a second one (reload the frame to send another). A start that fails
+   before `code:ready` (storage refused, say) posts `code:seed-failed` alone.
 
 Only `window.parent` is heard, and anything else is ignored. In appOS each
 of the app's files is a workspace of its own, "Workspace" in a folder named by
