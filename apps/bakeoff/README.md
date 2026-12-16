@@ -15,7 +15,7 @@ one, its log as a conversation drawn with assistant-ui.
   and agents use its MCP tools (`backend/src/host.ts` lists them): `list`, `get`, `start`, `craft`, `play`, `answer`,
   `cancel` and `remove`, and a runner's `claim`, `log`, `add_files`, `add_trace`, `add_app`, `progress`, `add_image` and `finish`,
   and the owner's `copy`. Only the person whose claim took a run reports on it. Each person has at most 10 runs queued
-  at once, and a file keeps 1,000. A runner wakes on `queued` over the file's event stream (statewire's events/stream).
+  at once, and a file 100 queued or running. A runner wakes on `queued` over the file's event stream (statewire's events/stream).
 - **The runner** (`runner/runner.ts`, its command line `runner/bin.ts`;
   `pnpm exec vite build -c apps/bakeoff/runner/vite.config.ts` builds it into one file): an agent on the file signed in as the appOS CLI is, which runs each run in a Docker container that sees only
   the run's folder and the internet. A firewall set before the agent starts (`runner/firewall.sh`) refuses this

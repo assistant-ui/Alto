@@ -179,9 +179,12 @@ export const LIMITS = {
   /** All of a run's trace together, in characters, and one piece of it: under the 1 MB request cap. */
   trace: 32 * 1024 * 1024,
   traceChunk: 700 * 1024,
-  /** Runs one person may have queued at once, and runs a file keeps in all: each spends the runner's money. */
+  /**
+   * Runs one person may have queued at once, and runs a file may have queued or running at once: each spends the
+   * runner's money. Finished runs don't count, so a file never fills up for good.
+   */
   queued: 10,
-  runs: 1_000,
+  runs: 100,
 } as const;
 
 /** What a convert run's agent is told. The runner gives it the run's files as its repository and appOS's kit at /appos. */
@@ -304,10 +307,10 @@ export class Store {
     return r && runOf(r);
   }
 
-  /** The runs `author` (the caller's id) has queued, and the file's runs in all. */
-  counts(author: string): { queued: number; all: number } {
-    const [r] = this.#sql(`SELECT count(*) AS n, coalesce(sum(status = 'queued' AND author = ?), 0) AS queued FROM runs`, author);
-    return { queued: Number(r!.queued), all: Number(r!.n) };
+  /** The runs `author` (the caller's id) has queued, and the file's runs not yet finished (queued or running). */
+  counts(author: string): { queued: number; open: number } {
+    const [r] = this.#sql(`SELECT count(*) AS n, coalesce(sum(author = ? AND status = 'queued'), 0) AS queued FROM runs WHERE status IN ('queued', 'running')`, author);
+    return { queued: Number(r!.queued), open: Number(r!.n) };
   }
 
   /** A queued run, by `author` (the caller's id); with `from`, a convert run of that run. */

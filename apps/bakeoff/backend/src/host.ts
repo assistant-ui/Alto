@@ -9,7 +9,7 @@
 //              get { id }                            anyone: one run with its output, files and commits
 //              start { prompt, agent?, model?, effort? }   owner, editor: queues a run; answers its id. start, craft
 //                                                    and play refuse past LIMITS.queued of the caller's runs waiting,
-//                                                    or LIMITS.runs in the file
+//                                                    or LIMITS.runs queued or running in the file
 //              craft { request, target?, mode?, on? }   owner, editor: queues a craft run (craft.ts): Craft Anything
 //                                                    rebuilds the target from the request, on this computer's runner
 //                                                    (craft.ts OFFERED); answers its id
@@ -172,11 +172,11 @@ const BakeoffHost = resource((file: BakeoffFile) => {
     const claimant = file.runs.claimant(run.id);
     return claimant === undefined || claimant === ctx.caller.auth ? run : reject(`Run ${run.id} is another runner's.`, "forbidden");
   };
-  /** The caller, with room for one more run: so many queued of theirs at once, and so many in the file. */
+  /** The caller, with room for one more run: so many queued of theirs at once, and so many unfinished in the file. */
   const author = (ctx: StatewireHost.Ctx) => {
-    const { queued, all } = file.runs.counts(ctx.caller.auth!);
+    const { queued, open } = file.runs.counts(ctx.caller.auth!);
     if (queued >= LIMITS.queued) reject(`You have ${LIMITS.queued} runs waiting already; let one start first.`, "full");
-    if (all >= LIMITS.runs) reject(`A file keeps at most ${LIMITS.runs} runs.`, "full");
+    if (open >= LIMITS.runs) reject(`This file has ${LIMITS.runs} runs waiting or running already; let some finish first.`, "full");
     return ctx.caller.auth!;
   };
   const show = (run: Run) => {
