@@ -4,8 +4,11 @@
 //           where the repository is (on the server, or here, or moved)
 //   git     a repository on this device (v1): its files, [repo, path] → bytes.
 //           A repository on the server keeps nothing here (server.ts).
-//   drafts  changes not yet committed, so closing the tab loses nothing
+//   drafts  changes not yet committed, so closing the tab loses nothing; appOS keeps a
+//           copy too (appos.keep), since Safari wipes this storage at every quit
 //   moves   unused since a file moves to the server in place (main.tsx adopt())
+import { appos } from "@assistant-ui/appos";
+import { frameFiles, unframeFiles } from "./batch";
 import { RepoFs } from "./fs";
 
 const DB = "codestorage";
@@ -19,9 +22,11 @@ export interface RepoMeta {
   moveAsked?: number;
 }
 
-interface Draft {
+export interface Draft {
   id: string;
   changes: [string, Uint8Array | null][];
+  /** Each changed path's blob id when it was first changed (null: none there). A draft from before them has none. */
+  bases?: [string, string | null][];
   message: string;
 }
 
@@ -90,11 +95,35 @@ export async function loadDraft(id: string): Promise<Draft | undefined> {
   return req((await db()).transaction("drafts").objectStore("drafts").get(id) as IDBRequest<Draft | undefined>);
 }
 
+const keptKey = (id: string) => `codestorage:draft:${id}`;
+
+/** A draft as one Blob for appos.keep: its JSON (each change's bytes as a flag), then those bytes, framed (batch.ts). */
+function draftBlob({ changes, ...rest }: Draft): Blob {
+  const json = new TextEncoder().encode(JSON.stringify({ ...rest, changes: changes.map(([p, data]) => [p, data !== null]) }));
+  return new Blob([frameFiles([json, ...changes.flatMap(([, data]) => data ?? [])]) as Uint8Array<ArrayBuffer>]);
+}
+
 export async function saveDraft(draft: Draft) {
   const s = (await db()).transaction("drafts", "readwrite").objectStore("drafts");
-  if (draft.changes.length || draft.message) await req(s.put(draft));
+  const any = draft.changes.length > 0 || !!draft.message;
+  if (any) await req(s.put(draft));
   else await req(s.delete(draft.id));
+  // One past appOS's limits (10 MB, 50 MB an app) isn't kept there: only this copy is left.
+  appos.keep(keptKey(draft.id), any ? draftBlob(draft) : null);
   channel.postMessage({ type: "draft", id: draft.id });
+}
+
+/** The draft appOS kept, put back here: for when this storage starts without one (a Safari quit wiped it). */
+export async function keptDraft(id: string): Promise<Draft | undefined> {
+  const blob = (await appos.kept([keptKey(id)]).catch((): Record<string, string | Blob> => ({})))[keptKey(id)];
+  if (!(blob instanceof Blob)) return undefined;
+  const [json, ...files] = unframeFiles(new Uint8Array(await blob.arrayBuffer()));
+  const { changes, ...rest } = JSON.parse(new TextDecoder().decode(json)) as Omit<Draft, "changes"> & { changes: [string, boolean][] };
+  // Copies: a view keeps (and IndexedDB would store) the whole Blob's buffer.
+  let at = 0;
+  const draft: Draft = { ...rest, changes: changes.map(([p, has]) => [p, has ? files[at++]!.slice() : null]) };
+  await req((await db()).transaction("drafts", "readwrite").objectStore("drafts").put(draft));
+  return draft;
 }
 
 /** Whether this origin keeps a repository's files for `id` (a v1 repository on this device). */
@@ -109,4 +138,5 @@ export async function deleteRepo(id: string) {
   t.objectStore("git").delete(range(id));
   t.objectStore("drafts").delete(id);
   await done(t);
+  appos.keep(keptKey(id), null);
 }

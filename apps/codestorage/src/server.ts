@@ -165,9 +165,8 @@ export class ServerRepo {
     return (await this.json<{ oids: string[] }>("/blobs/batch", { method: "POST", body: frameFiles(data) as Uint8Array<ArrayBuffer> })).oids;
   }
 
-  /** Uploads the changed files, then commits them on the head this tab saw (a branch that moved since: MovedError). */
-  async commit({ branch, message, author, changes }: { branch: string; message: string; author: Author; changes: Changes }): Promise<string> {
-    const expect = (await this.head(branch)) ?? null;
+  /** Uploads the changed files, then commits them on `expect`, the head the page checked them against (a branch that moved since: MovedError). */
+  async commit({ branch, message, author, changes, expect }: { branch: string; message: string; author: Author; changes: Changes; expect: string | null }): Promise<string> {
     const files: Record<string, string | null> = {};
     const small: { path: string; data: Uint8Array; byteLength: number }[] = [];
     for (const [path, data] of changes) {
