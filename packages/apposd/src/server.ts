@@ -14,6 +14,7 @@ import { b64url, replayStore } from "./dpop.ts";
 import { systemLookup, type Lookup } from "./egress.ts";
 import { boxDir, fileObject, hostDir, type BoxLimits } from "./files.ts";
 import {
+  BUNDLE_HASH,
   DeployError,
   MAX_BUNDLE_BYTES,
   TokenError,
@@ -61,7 +62,6 @@ const RPC_BYTES = 1024 * 1024;
 const FETCH_BYTES = 16 * 1024 * 1024;
 const REPORTS_BYTES = 256 * 1024;
 const CLASS_RE = /^[A-Z][A-Za-z0-9_]{0,63}$/;
-const HASH_RE = /^[0-9a-f]{128}$/;
 const INTERNAL = "http://apposd.internal/file";
 /** The door for an app's own calls, with its app token (the spec: `/api/cloud/app/v1/…` on every host). */
 const APP_API = "/api/cloud/app/v1";
@@ -398,7 +398,8 @@ export async function createApposd(options: ApposdOptions) {
     }
     if (head === "bundles" && segments.length === 2 && method === "PUT") {
       const hash = segments[1]!;
-      if (!HASH_RE.test(hash)) return fail(400, "bad-hash", "A bundle's hash is its SHA-512, in hex.");
+      if (!BUNDLE_HASH.test(hash))
+        return fail(400, "bad-hash", "A bundle's hash is its build hash (64 hex digits), or a .swbn's SHA-512 (128).");
       const bytes = await readBytes(request, MAX_BUNDLE_BYTES);
       if (!bytes) return fail(413, "too-big", `A bundle is at most ${MAX_BUNDLE_BYTES / 1024 / 1024} MB.`);
       try {
@@ -448,10 +449,11 @@ export async function createApposd(options: ApposdOptions) {
   for (const path of ["/.well-known/openid-configuration", "/.well-known/jwks.json", "/dbat/*"])
     http.all(path, async (c) => (await appTokens.route(c.req.raw)) ?? fail(404, "not-found", "Not a route of this host."));
   http.all(`${APP_API}/*`, (c) => door(c.req.raw));
-  // A kept build, by its hash: the `bundle` (and, for an app with no update feed, the `src`) GET /files names.
+  // A kept build, by its hash: the `bundle` (and, for an app with no update feed, the `src`) GET /files names. Either
+  // format is served as .swbn, the path the shell takes as a signed bundle (files.ts bundlePath); it reads the bytes.
   http.get("/apps/:file", async (c) => {
-    const m = /^([0-9a-f]{128})\.swbn$/.exec(c.req.param("file"));
-    if (!m || !store.build(m[1]!)) return fail(404, "no-bundle", "No such build here.");
+    const m = /^(.+)\.swbn$/.exec(c.req.param("file"));
+    if (!m || !BUNDLE_HASH.test(m[1]!) || !store.build(m[1]!)) return fail(404, "no-bundle", "No such build here.");
     const bytes = Readable.toWeb(createReadStream(bundlePath(dataDir, m[1]!))) as ReadableStream<Uint8Array>;
     return new Response(bytes, { headers: { ...cors(), "content-type": "application/webbundle", "cache-control": "public, max-age=31536000, immutable" } });
   });
