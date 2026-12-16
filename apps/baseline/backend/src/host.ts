@@ -5,7 +5,7 @@
 //   State   { notes: [{ id, text, at }] }   oldest first
 //   Tools   list {}                         anyone on the file: the notes
 //           add { text }                    owner, editor: a new note; answers its id
-//           remove { id }                   owner, editor
+//           remove { id }                   owner, editor; one already gone answers as removed
 //           wait_for_events { names?, cursor? }   statewire's: waits for `added`
 //   Events  added   a new note, from the page or an agent
 //
@@ -89,7 +89,9 @@ const BaselineHost = resource((file: BaselineFile) => {
     },
     remove(id: number) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors remove notes.", { code: "forbidden" });
-      if (!Number.isSafeInteger(id) || !file.notes.remove(id)) throw new StatewireReject("No such note.", { code: "not-found" });
+      if (!Number.isSafeInteger(id)) throw new StatewireReject("No such note.", { code: "not-found" });
+      // A note already gone answers as removed: the tool is idempotent, so a retry after a lost answer isn't an error.
+      if (!file.notes.remove(id)) return { removed: id };
       state.notes = state.notes.filter((n) => n.id !== id);
       return { removed: id };
     },

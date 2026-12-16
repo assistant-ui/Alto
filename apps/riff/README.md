@@ -15,6 +15,21 @@ from `https://appos.assistant-ui.workers.dev/apps/riff/updates.json` (members
 only; the dashboard fetches its own origin's feeds with the sign-in). Riff
 needs the person's own Anthropic key in Settings → AI & voice.
 
+A recording's file keeps items (`src/engine/file-state.ts`), each a JSON
+text: `line:<i>`, transcript line i (a `Segment`: `{ id, start, end,
+speaker?, text }`, in seconds from the start); `run:<id>`, one agent run
+(`AgentRun`); and `head`, the rest of `SessionState` (`shared/protocol.ts`),
+whose `subjectsText` is the map: the subjects file, as `SubjectsFileSchema`
+there describes it.
+
+Agents read a recording through the file's MCP server, at its address +
+`/mcp`: `get_map` (the subjects file, parsed, with the revision and the
+number of lines) and `get_transcript { from?, to? }` (lines from `from` up
+to `to`, a page at a time). It has no write tools: a write would move the
+revision under an open page, whose next save is then refused. The app's DID
+is a did:key, so the CLI needs a name for it: `appos attach <the file's link>
+--as riff`, then `appos riff get_map`.
+
 Riff opened at `/embed` (the boot's `path`) shows one finished conversation,
 read-only, that its parent page sends: it posts `{ type: "riff:embed-ready" }`
 to the parent's origin, takes `{ type: "riff:embed", title, segments,

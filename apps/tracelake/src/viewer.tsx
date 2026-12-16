@@ -5,7 +5,6 @@
 // log and its small parts draw first; its sub-agents' logs, which can be most of a long session's bytes, load after
 // and the page draws again with them. Leaving the page stops it all: the downloads are aborted and nothing more is
 // converted. Nothing here reads the raw files.
-import { converters } from "atif";
 import type { AtifTrajectoriesDocument } from "atif-ui/atif";
 import { AtifTrace } from "atif-ui/trace";
 import { AtifTraceHeader } from "atif-ui/trace-header";
@@ -13,12 +12,10 @@ import { AtifWaterfall } from "atif-ui/waterfall";
 import { CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { Markdown } from "appos-ui/markdown";
 import { fold } from "cmdfold";
-import { decompress } from "fzstd";
 import { useEffect, useState } from "react";
+import { rawText, sessionFiles } from "../backend/src/read";
 import type { Part, Session } from "../backend/src/store";
 import { agentName, projectOf, size, when } from "./words";
-
-const decoder = new TextDecoder();
 
 async function fetchJson<T>(worker: LiveWorker, path: string, signal: AbortSignal): Promise<T> {
   const res = await worker.fetch(path, { signal });
@@ -32,7 +29,7 @@ async function raw(worker: LiveWorker, part: Part, signal: AbortSignal): Promise
   if (!res.ok) throw new Error(`${part.path}: ${res.status}`);
   const bytes = new Uint8Array(await res.arrayBuffer());
   signal.throwIfAborted();
-  return decoder.decode(decompress(bytes));
+  return rawText(bytes);
 }
 
 const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
@@ -56,12 +53,11 @@ async function fetchAll(worker: LiveWorker, parts: Part[], texts: Map<string, st
 async function load(worker: LiveWorker, session: Session, signal: AbortSignal, show: (document: AtifTrajectoriesDocument, pending: number) => void) {
   const q = new URLSearchParams({ machine: session.machine, agent: session.agent, session: session.session });
   const { files: parts } = await fetchJson<{ files: Part[] }>(worker, `/api/session?${q}`, signal);
-  const converter = converters[session.agent];
-  if (!converter) throw new Error(`Tracelake has no converter for ${session.agent}.`);
-  const wanted = parts.filter((p) => converter.roleOf(p.path) && !/\.db(-wal)?$/.test(p.path));
-  const later = wanted.filter((p) => converter.roleOf(p.path)!.role === "part" && converter.roleOf(p.path)!.log);
+  const files = sessionFiles(session.agent, parts);
+  if (!files) throw new Error(`Tracelake has no converter for ${session.agent}.`);
+  const { converter, first, later } = files;
   const texts = new Map<string, string>();
-  await fetchAll(worker, wanted.filter((p) => !later.includes(p)), texts, signal);
+  await fetchAll(worker, first, texts, signal);
   signal.throwIfAborted();
   show(converter.convert(texts), later.length);
   if (!later.length) return;

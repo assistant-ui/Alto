@@ -1,7 +1,7 @@
 {
   "name": "Mail",
   "short_name": "Mail",
-  "description": "Your Gmail, read-only. Inbox, threads, search and labels. You sign in to Google once in Mail; your mail goes from Google to your file and nowhere else.",
+  "description": "Your Gmail, read-only. Inbox, threads, search and labels. You sign in to Google once in Mail; your mail goes from Google to your file and nowhere else. For people only: no agent access.",
   "start_url": "/",
   "display": "standalone",
   "icons": [

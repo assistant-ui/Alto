@@ -241,6 +241,67 @@ export function lineOf(name: string, principles: string[]): string | undefined {
   return opened.length === 1 ? opened[0] : undefined;
 }
 
+/** A review as file() takes it, as JSON Schema: MCP's file_review parameters (mcp.ts). file() checks the rest. */
+export const REVIEW_SCHEMA = {
+  subject: {
+    type: "object",
+    description: "The change reviewed: a pull request (number) or commits (range).",
+    properties: {
+      kind: { type: "string", enum: ["pr", "commits"] },
+      repo: { type: "string", description: "owner/name on GitHub." },
+      number: { type: "integer" },
+      range: { type: "string", description: "A commit's sha, or a..b." },
+      title: { type: "string" },
+      url: { type: "string", description: "The change's https link." },
+      author: { type: "string" },
+      agent: { type: "boolean", description: "An agent made it." },
+      state: { type: "string", enum: STATES },
+      additions: { type: "integer" },
+      deletions: { type: "integer" },
+      files: { type: "integer" },
+      head: { type: "string", description: "Its head commit's sha: evidence links open files there." },
+    },
+    required: ["kind", "repo", "title", "url"],
+  },
+  philosophy: {
+    type: "object",
+    description: "The philosophy blueprint it was judged against: the version read, or the pending proposal (and its revision).",
+    properties: { blueprint: { type: "string" }, version: { type: "integer" }, proposal: { type: "integer" }, revision: { type: "integer" } },
+    required: ["blueprint"],
+  },
+  summary: { type: "string", description: "A few lines." },
+  needsSimon: { type: "array", items: { type: "string" }, description: "What stays the owner's to decide (a public API, an npm version, a breaking change), a line each." },
+  hunches: {
+    type: "array",
+    description: `In order of importance; at most ${MAX_HUNCHES}, few and sharp.`,
+    items: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "h1, h2 and so on." },
+        principle: { type: "string", description: `The opening words of one line of the philosophy as it is now, exactly; or "${UNWRITTEN}" when no line covers it.` },
+        restsOn: { type: "string", description: `Only with "${UNWRITTEN}": the principle it rests on, in a few words (Correctness).` },
+        hunch: { type: "string", description: "The suspicion, in one line, as written before checking it." },
+        found: { type: "string", description: "The hunch it came up while checking (its id)." },
+        verdict: { type: "string", enum: VERDICTS, description: "fine (the hunch was wrong), problem, or exception (the code is right, and departs from the philosophy)." },
+        why: { type: "string" },
+        fix: { type: "string", description: "A problem's fix." },
+        philosophy: { type: "string", description: "An exception's line: what the philosophy should say." },
+        underTheHood: { type: "string", description: "Why an agent made the mistake, and what would stop it next time." },
+        evidence: {
+          type: "array",
+          description: `At most ${MAX_EVIDENCE}.`,
+          items: {
+            type: "object",
+            properties: { path: { type: "string", description: "A file from the repo's root." }, line: { type: "integer" }, changed: { type: "boolean", description: "The change adds or edits the line." }, text: { type: "string" } },
+            required: ["text"],
+          },
+        },
+      },
+      required: ["id", "principle", "hunch", "verdict", "why"],
+    },
+  },
+} as const;
+
 function subjectOf(v: unknown): Subject {
   const s = object(v, "subject");
   const kind = s.kind === "pr" || s.kind === "commits" ? s.kind : refuse("bad-review", "subject.kind is pr or commits.");

@@ -11,7 +11,8 @@
 //     GET  /api/session?machine&agent&session     a session's files: { files: Part[] }
 //     GET  /api/raw/<key>                         one file's blob as it is stored: zstd frames, which the page
 //                                                 decompresses and converts to ATIF (packages/atif)
-//   Agents: the file's address + /mcp, the host's MCP server (appos.mcp), which the platform hands to onMcp().
+//   Agents: the file's address + /mcp, the host's MCP server (appos.mcp), which the platform hands to onMcp(): the
+//           sessions, and one session as ATIF (host.ts).
 //
 // Who calls is the person the platform verified, with their role on the file (env.appos.caller()). Anyone on the file
 // reads; only its owner and editors append (canWrite), an editor only under the machines they import (store.ts).
@@ -33,7 +34,7 @@ export class Tracelake extends DurableObject<Env> {
   #host: ((request: Request) => Promise<Response>) | undefined;
 
   #serve(request: Request): Promise<Response> {
-    this.#host ??= tracelakeHost({ store: this.#store }, this.env, this.ctx.storage.sql);
+    this.#host ??= tracelakeHost({ store: this.#store, blobs: () => this.#blobs }, this.env, this.ctx.storage.sql);
     return this.#host(request);
   }
 

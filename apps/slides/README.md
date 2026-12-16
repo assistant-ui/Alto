@@ -17,6 +17,8 @@ is code. A slide whose only lines are an h1 and up to two short lines is a title
 Limits: the page merges each change it hears into what the person is typing, and saves the whole deck over the
 revision it merged; the LiveWorker refuses a stale one, and the page merges the newer deck and saves again. So an
 agent's change to another part of the deck stays; where both change the same part at once, the person's typing wins.
+Agents' changes keep the deck from before their latest run (`read`'s `before_agents`), and the page offers to restore
+it while they are the newest.
 Present fills the app's frame, not the screen: appOS doesn't delegate `fullscreen` to app frames. No speaker notes or
 themes yet.
 

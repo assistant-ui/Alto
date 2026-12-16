@@ -16,6 +16,12 @@ Release: `pnpm app publish markdown` signs the next build with
 `~/.config/appos/keys/appos-markdown.pem` (nomOS secret `APPOS_MARKDOWN_KEY`)
 and uploads it to the App Store.
 
+Agents reach a file on a host through its MCP server, at the file's address +
+`/mcp` (`backend/index.ts`): `read` answers `{ text, rev }`, and `write { text,
+rev }` (owner and editors) replaces the whole text only while the document is
+still at `rev`, else it is refused as a conflict and the agent reads again.
+`appos attach <the file's link>`, then `appos markdown read`.
+
 Live files shared by link, `/f/<id>#k=<key>`, have no owner and need no
 account: the link is the capability, and anyone who has it opens the document
 and edits it live (`appos.shareFile()`, `appos.liveText()`). The key stays in the fragment, so no server sees it. Old file links,
