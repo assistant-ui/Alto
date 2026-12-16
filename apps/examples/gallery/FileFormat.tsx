@@ -1,5 +1,5 @@
-// The File format page: the specification of the web app bundle, the file appOS apps are moving to (today they
-// ship as .wbn and .swbn). Where it carries over, it matches appOS today: identity and origin labels (src/lib/swbn/identity.ts), keys
+// The File format page: the specification of the web app bundle, the file an appOS app ships as. Where it
+// carries over, it matches appOS today: identity and origin labels (src/lib/swbn/identity.ts), keys
 // (keys.ts), builds (release.ts), the manifest (manifest.ts) and the boot page's checks (sandbox/src/boot.ts).
 import type { ReactNode } from "react";
 
@@ -164,8 +164,7 @@ signature  = [ key: tstr, alg: tstr, sig: bstr ]`}</Code>
         Each signature signs the head's first 12 bytes (the magic and the format version) followed by the header's H
         bytes. Nothing else: not the lengths, not the other signatures, not the body. A reader must verify every
         signature, and refuse the bundle if one fails, if a key's type doesn't match its <code>alg</code>, or if an{" "}
-        <code>alg</code> is unknown. Both algorithms are WebCrypto's, so the sandbox verifies in the browser. appOS
-        verifies only <code>ed25519</code> today.
+        <code>alg</code> is unknown. Both algorithms are WebCrypto's, so the sandbox verifies in the browser.
       </p>
 
       <h2>Verifying</h2>
@@ -300,9 +299,9 @@ signature  = [ key: tstr, alg: tstr, sig: bstr ]`}</Code>
 
       <h2>Loading one in appOS</h2>
       <p>
-        A load instruction will reach the app's sandbox origin as a message to its boot page, or in the URL fragment it
-        opens with. It will name the bundle one of three ways, and the boot page will run every check above before it
-        stores or serves a byte; then the service worker will serve each request from the index, checking every read.
+        A load instruction reaches the app's sandbox origin as a message to its boot page, or in the URL fragment it
+        opens with. It names the bundle one of three ways, and the boot page runs every check above before it stores
+        or serves a byte; then the service worker serves each request from the index, checking every read.
       </p>
       <Table
         head={["Field", "Type", "Meaning"]}

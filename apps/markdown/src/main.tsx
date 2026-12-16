@@ -1,19 +1,18 @@
 // Markdown on appOS: each file is one document, kept in its LiveWorker on the person's host (backend/index.ts), or on this
 // device while signed out (store.ts). View renders it; Edit is a plain text box that saves as you type. The first H1 names the file on
 // Home and in Recent. New makes another file; Import and drop fill an empty
-// document, or open the text as a new one. Share opens appOS's Share sheet for a
-// file on a host. On this device, Copy link moves the document to the appOS cloud
-// as a live file (no account; the link is the key) and copies its short link:
-// anyone who opens it sees the document and edits it live.
+// document, or open the text as a new one. Copy link moves the document to
+// the appOS cloud as a live file (no account; the link is the key) and copies
+// its short link: anyone who opens it sees the document and edits it live.
 // A viewer of a file on a host only reads it: no Edit, no Import.
 // Drawn with appos-ui, as nomOS and the Board are.
 import "./styles.css";
 import { appos, CloudError, type LiveText, type LiveWorker } from "@assistant-ui/appos";
+import { isRetryable } from "appos-ui/retryable";
 import { copyText, Button } from "appos-ui";
 import { beginAt, findAgain } from "appos-ui/find-again";
 import { useCanWrite } from "appos-ui/live";
 import { rebase } from "appos-ui/rebase";
-import { isRetryable } from "appos-ui/retryable";
 import { useEffect, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { decodeDoc } from "./link";
@@ -21,7 +20,7 @@ import { render, titleOf } from "./render";
 import { channel, currentFile, deleteDoc, loadDoc, saveDoc } from "./store";
 
 const SAVE_MS = 400;
-/** A save that failed (no space left, offline, say) is tried again this much later, or at once by Save. */
+/** A save this device refused (no space left, say) is tried again this much later, or at once by Save. */
 const RETRY_MS = 5000;
 
 let id = "dev";
@@ -159,8 +158,6 @@ async function flush(now = false) {
   saveTimer = undefined;
   if (held) return say(HELD, 0);
   let stored = true;
-  /** Why the file refused the text (a viewer's write, too long): trying again won't help. */
-  let refused: string | undefined;
   if (worker) {
     const sent = text;
     const r = await worker.call<{ rev: number; text?: string }>("write", sent, rev).catch((e: unknown) => {
@@ -279,7 +276,7 @@ async function newDocument() {
   }
 }
 
-async function share() {
+async function copyLink() {
   await flush();
   // A file on a host is shared in appOS's Share sheet: its people, their roles and its links.
   if (worker) return appos.share(worker.id).catch((e: unknown) => say(e instanceof Error && e.message ? e.message : "Couldn't share this document.", 4000));
@@ -481,8 +478,8 @@ function Markdown() {
             Import
           </Button>
         )}
-        <Button variant="ghost" size="sm" title={worker ? "Share this document" : "Copy a link: anyone with it can open and edit this document"} onClick={() => void share()}>
-          {worker ? "Share" : "Copy link"}
+        <Button variant="ghost" size="sm" title="Copy a link: anyone with it can open and edit this document" onClick={() => void copyLink()}>
+          Copy link
         </Button>
         <span className="min-w-0 flex-1 truncate px-1 text-right text-meta text-muted-foreground" role="status" aria-live="polite">
           {v.message}

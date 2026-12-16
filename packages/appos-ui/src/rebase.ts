@@ -26,6 +26,8 @@ export function rebase(base: string, mine: string, theirs: string): { text: stri
     return { text, move: (i: number) => (i >= m.from && i <= m.toB ? at + i - m.from : i >= d.to ? i + d.toB - d.to : Math.min(i, d.toB)) };
   };
   if (theirs === base || mine === base) return merged(theirs === base ? mine : theirs);
+  // The same change on both sides (this page's own save read back before it answered): once, not twice.
+  if (theirs === mine) return merged(mine);
   const t = stretch(base, theirs);
   if (m.to <= t.from) return merged(mine.slice(0, m.toB) + base.slice(m.to, t.from) + theirs.slice(t.from));
   if (t.to <= m.from) return merged(theirs.slice(0, t.toB) + base.slice(t.to, m.from) + mine.slice(m.from), t.toB + m.from - t.to);

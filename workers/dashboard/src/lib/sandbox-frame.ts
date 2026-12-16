@@ -97,8 +97,8 @@ const BOOT_STATES: Record<string, readonly DocState[]> = {
 export interface SandboxFrameOptions {
   /** Initial color scheme preference for the frame's CSS color-scheme. Default "system". */
   colorScheme?: ColorSchemePreference;
-  /** Boot page has loaded and announced appos:ready; send the open/load command now. */
-  onBootReady: (post: FramePost) => void;
+  /** Boot page has loaded and announced appos:ready; send the open/load command now. `boot`: its BOOT_VERSION, 0 if none. */
+  onBootReady: (post: FramePost, boot: number) => void;
   /** Boot page asked for the whole bundle bytes (appos:need-bundle). */
   onNeedBundle?: (post: FramePost) => void;
   /** Boot page verified the bundle and is navigating to the app (appos:loaded:reply is sent automatically). */
@@ -146,6 +146,7 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
   let origin = "";
   let doc: DocState = "app";
   let readyWaits = false;
+  let readyBoot = 0;
   let expectAppLoad = false;
   let disposed = false;
 
@@ -191,7 +192,7 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
       doc = "boot";
       if (readyWaits) {
         readyWaits = false;
-        options.onBootReady(post);
+        options.onBootReady(post, readyBoot);
       }
     }
     if (expectAppLoad) {
@@ -211,8 +212,9 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
       if (!BOOT_STATES[type].includes(doc)) return;
       switch (type) {
         case "appos:ready":
+          readyBoot = typeof data.boot === "number" ? data.boot : 0;
           if (doc === "navigating") readyWaits = true;
-          else options.onBootReady(post);
+          else options.onBootReady(post, readyBoot);
           return;
         case "appos:need-bundle":
           options.onNeedBundle?.(post);

@@ -198,7 +198,7 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
   const remove = (id: string) =>
     void run(async (b) => {
       const r = await shareCall<{ rotated?: { id: string } }>(b, liveWorker, "_members", "DELETE", { user: id });
-      return r.rotated ? `Removed ${nameOf(id)}. Links they had stopped working for everyone. Share the new link with anyone who still needs it.` : `Removed ${nameOf(id)}.`;
+      return r.rotated ? `Removed ${nameOf(id)}. The links they could rejoin by were replaced.` : `Removed ${nameOf(id)}.`;
     });
 
   /** Withdraws an invite not yet answered: gone from their Home too. */

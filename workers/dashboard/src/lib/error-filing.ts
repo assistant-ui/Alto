@@ -128,6 +128,17 @@ export function fileShellError(code: string, message: string): void {
 }
 
 /**
+ * How long one of the shell's own actions took, as a tap's event on the shell's route: `target` in fixed words (never a
+ * name of an app or file). Under 50 ms it isn't kept, as no slow spot is.
+ */
+export function fileShellTiming(target: string, ms: number): void {
+  perf.file(
+    { app: SHELL_APP, version: shellBuild().slice(0, 12) },
+    { source: "event", interaction: "tap", route: location.pathname, target, count: 1, durations: [Math.round(ms)], at: new Date().toISOString() },
+  );
+}
+
+/**
  * The shell's own uncaught errors and rejections, console.error and .warn, CSP violations, resources that didn't load
  * and slow spots, filed as app "appos-shell" (another site's script's and a browser extension's are noise, not filed);
  * and every report still held, sent when the page hides (another tab, the app in the background) or goes away, so

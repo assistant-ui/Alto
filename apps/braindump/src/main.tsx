@@ -324,7 +324,8 @@ function LeftOver({ text }: { text: string }) {
   return (
     <div role="status" className="mx-auto mt-3 flex max-w-2xl items-center gap-3 rounded-md border px-3 py-2 text-meta">
       <span className="min-w-0 flex-1">
-        A dump saved in this browser is too long to add to this file. Copy it now: the browser may clear it.
+        A dump kept in this browser ({text.length.toLocaleString()} characters) doesn't fit in this file, which holds {MAX_CHARS.toLocaleString()}. It stays
+        here; copy it to keep it elsewhere.
       </span>
       <Button
         variant="outline"
@@ -569,18 +570,10 @@ function Dump({ state, commands, canEdit = true }: Source & { canEdit?: boolean 
       const made = kept && kept.kind === kind && kept.text === text ? kept.made : await format(kind, text);
       unkept.current = { kind, text, made };
       const old = state?.outputs.map((o) => o.id) ?? [];
-      const removeOld = async () => {
-        for (const id of old.splice(0)) await commands.remove(id).catch(() => {});
-      };
-      await commands.add(kind, made.title, made.items).catch(async (e: unknown) => {
-        // The file keeps only so many (agents add them too): the old ones go first then.
-        if (!(e instanceof StatewireSendError && "code" in e.failure && e.failure.code === "full")) throw e;
-        await removeOld();
-        return commands.add(kind, made.title, made.items);
-      });
+      await commands.add(kind, made.title, made.items);
       unkept.current = undefined;
       // One result at a time: the new one takes the old one's place.
-      await removeOld();
+      for (const id of old) await commands.remove(id).catch(() => {});
       setNote(made.note);
     } catch (e) {
       setProblem(errorText(e));

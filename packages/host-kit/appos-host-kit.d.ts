@@ -110,6 +110,11 @@ export declare function backendModules(
     storageBytes?: number;
   },
 ): Record<string, { js: string }>;
+/**
+ * A host call's rpc answer for a method the class doesn't have or that can't be called (before any app code runs): its
+ * message, to answer 404 `no-method`; undefined for any other answer.
+ */
+export declare function noMethod(answer: unknown): string | undefined;
 
 // --- A LiveWorker in a box (packages/host-kit/box.ts)
 /** What a boxed LiveWorker is, as the cloud attaches a facet: env.appos's identity, instance, version and origins. */
@@ -138,11 +143,16 @@ export interface BoxCaller {
   agent?: string;
   ticket?: string;
 }
+/** boxedLiveWorker's rpc for a method the class doesn't have or that can't be called: answer it 404 `no-method`. */
+export declare class NoMethodError extends Error {}
 /** A boxed LiveWorker as its host calls it. Every answer comes from the box, so it's the app's word. */
 export interface BoxedLiveWorker {
   /** A request for the LiveWorker's fetch(), with the host's x-appos-* headers on it. An x-appos-call on it is dropped. */
   fetch(request: Request): Promise<Response>;
-  /** The class's method, for the caller: liveWorker.call(method, ...args). Throws what the method threw. */
+  /**
+   * The class's method, for the caller: liveWorker.call(method, ...args). Throws what the method threw, or NoMethodError
+   * for a method the class doesn't have or that can't be called.
+   */
   rpc(method: string, args: readonly unknown[], caller: BoxCaller): Promise<unknown>;
   /** The class's onUpgrade(from, to), once the host runs a new version of the backend. */
   upgrade(from: string, to: string): Promise<unknown>;

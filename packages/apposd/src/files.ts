@@ -14,7 +14,7 @@ import { pinned } from "@assistant-ui/pinboard";
 import { SandboxError, createSandbox, type Sandbox } from "@assistant-ui/pinboard/sandbox";
 import { Hono } from "hono";
 import { boxOutbound, type Lookup } from "./egress.ts";
-import { BOX_PLATFORM, Blobs, boxModules, boxPlatform, boxedLiveWorker, fileBlobObjects, type BoxedLiveWorker, type Deployed } from "./kit.ts";
+import { BOX_PLATFORM, Blobs, NoMethodError, boxModules, boxPlatform, boxedLiveWorker, fileBlobObjects, type BoxedLiveWorker, type Deployed } from "./kit.ts";
 import type { FileRow, Store } from "./store.ts";
 
 export interface BoxLimits {
@@ -276,6 +276,7 @@ const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** What the shell gets for a call that failed: the app's own error, the box's end, or the file's. */
 function answer(e: unknown, appCode: string, appStatus: number): Response {
   if (e instanceof FileError) return Response.json({ error: e.code, message: e.message }, { status: e.status });
+  if (e instanceof NoMethodError) return Response.json({ error: "no-method", message: e.message }, { status: 404 });
   if (e instanceof SandboxError) {
     if (e.code === "handler-error") return Response.json({ error: appCode, message: e.message }, { status: appStatus });
     return Response.json({ error: `box-${e.code}`, message: `This file's box ended: ${e.message}` }, { status: 503, headers: { "retry-after": "1" } });

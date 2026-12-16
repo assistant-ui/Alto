@@ -29,16 +29,18 @@ export class Doc extends DurableObject<Env> {
 
   /**
    * Replaces the text (owner and editors), written over revision `base` (read's). Answers the new revision; when
-   * someone else wrote since `base`, nothing changes, and it answers the text there is now and its revision.
+   * someone else wrote since `base`, nothing changes, and it answers the text there is now and its revision. Without
+   * `base` (an older page), the write wins as before.
    */
   write(text: unknown, base: unknown): { rev: number; text?: string } {
     const roles = this.env.appos.identity.roles;
-    if (!roles.includes("owner") && !roles.includes("editor")) throw new Error("You can view this document but not edit it.");
+    if (!roles.includes("owner") && !roles.includes("editor")) throw new Error("Only the document's owner and editors change it.");
     if (typeof text !== "string") throw new Error("A document is text.");
-    if (typeof base !== "number") throw new Error("Send the revision the text was written over.");
+    if (base !== undefined && typeof base !== "number") throw new Error("Send the revision the text was written over.");
     if (new TextEncoder().encode(text).length > MAX_BYTES) throw new Error(`A document holds at most ${MAX_BYTES / 1024} KB.`);
     const now = this.read();
-    if (base !== now.rev) return now;
+    // A page from before revisions (an older build still open) sends none: its write wins, as it did then.
+    if (base !== undefined && base !== now.rev) return now;
     const rev = now.rev + 1;
     this.ctx.storage.kv.put("text", text);
     this.ctx.storage.kv.put("rev", rev);

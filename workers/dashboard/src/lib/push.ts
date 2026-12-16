@@ -120,7 +120,7 @@ export function turnOnPush(): Promise<void> {
   if (!supported()) return Promise.reject(new Error("This browser can't get notifications from appOS."));
   const asked = Notification.permission === "granted" ? Promise.resolve("granted") : Notification.requestPermission();
   return (async () => {
-    if ((await asked) !== "granted") throw new Error("The browser didn't allow notifications for appOS. Try again, or allow them in this browser's settings.");
+    if ((await asked) !== "granted") throw new Error("Notifications are blocked for appOS in this browser's settings.");
     const account = await loadAccount();
     if (account.status !== "signed-in") throw new Error("Sign in to appOS to get notifications.");
     const key = (await loadCloudPush())?.key;

@@ -93,12 +93,12 @@ export function oauthDefinition(raw: unknown): OAuthDefinition | string {
 
 /**
  * Why the app may not use this definition here, or undefined: its token and revoke URLs (which get the code, the
- * client's secret and the tokens) must be https on the default port, on a host the running build lists in appos.network ("public": any).
+ * client's secret and the tokens) must be https on a host the running build lists in appos.network ("public": any).
  */
 export function networkRefusal(def: OAuthDefinition, network: "public" | readonly string[] | undefined): string | undefined {
   for (const raw of [def.token, ...(def.revoke ? [def.revoke] : [])]) {
     const u = new URL(raw);
-    if (u.protocol !== "https:" || u.port !== "") return `${u.host}: a client's token and revoke URLs must be https on the default port.`;
+    if (u.protocol !== "https:" || u.port !== "") return `${u.host} isn't https: a client's token and revoke URLs are.`;
     if (network !== "public" && !(network ?? []).includes(u.hostname)) return `${u.hostname} is not in this app's appos.network: list it to sign in there.`;
   }
   return undefined;

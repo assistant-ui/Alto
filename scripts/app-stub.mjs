@@ -62,6 +62,8 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
 
   // The platform's module (appos.js) around the app's (app.js), as workers/cloud/runtime.ts's backendModules() makes them.
   let modules;
+  // __apposRpc's answer for a method the class doesn't have (runtime.ts FACET_NO_METHOD), from the runtime below.
+  let noMethod;
   const facetModules = {
     name: "app-stub-facet",
     resolveId: (id, importer) => (id === "virtual:app-stub" ? "\0app-stub/appos.js" : importer === "\0app-stub/appos.js" && id.startsWith("./") && modules[id.slice(2)] ? "\0app-stub/" + id.slice(2) : null),
@@ -94,6 +96,12 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
       const caller = { user: headers.get("x-appos-user"), roles: (headers.get("x-appos-roles") ?? "").split(",").filter(Boolean) };
       try {
         const result = await to.__apposRpc(method, Array.isArray(args) ? args : [], caller);
+        const refused = noMethod(result);
+        if (refused !== undefined) {
+          res.writeHead(404, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "no-method", message: refused }));
+          return;
+        }
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({ result: result === undefined ? null : result }));
       } catch (e) {
@@ -262,7 +270,9 @@ function ask<T>(type: string, data: Record<string, unknown> = {}, timeoutMs?: nu
     await server.listen();
     return { url: `http://127.0.0.1:${server.httpServer.address().port}`, close: () => server.close() };
   }
-  const { backendModules } = await server.ssrLoadModule(join(repo, "workers/cloud/runtime.ts"));
+  const runtime = await server.ssrLoadModule(join(repo, "workers/cloud/runtime.ts"));
+  const { backendModules } = runtime;
+  noMethod = runtime.noMethod;
   const { durableStorage } = await server.ssrLoadModule(join(repo, "packages/host-kit/durable-sql.ts"));
   const { Blobs, BlobError, memoryBlobObjects } = await server.ssrLoadModule(join(repo, "workers/cloud/blobs.ts"));
   oauth = await server.ssrLoadModule(join(repo, "workers/cloud/oauth-signin.ts"));

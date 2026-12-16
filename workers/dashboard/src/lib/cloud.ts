@@ -5,7 +5,7 @@
 // Everything goes through the dashboard's own worker (workers/dashboard/worker.ts):
 // /api/auth/* (aui-auth, host-only cookies the page never reads) and
 // /api/cloud/* (forwarded to the cloud with the access token). The Vite dev
-// server has neither, so a dev dashboard shows the cloud as unavailable.
+// server passes both to that worker and a local cloud (scripts/dev-backend.ts).
 import { bundleHash } from "./swbn/verify";
 import { uploadParts } from "./swbn/parts";
 import { startWork } from "./work";
@@ -228,7 +228,7 @@ async function cloudJson<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 async function cloudAnswer<T>(res: Response): Promise<T> {
   const type = res.headers.get("content-type") ?? "";
-  if (!type.includes("json")) throw new CloudError("unavailable", `The appOS cloud didn't answer as expected (${res.status}). Try again.`);
+  if (!type.includes("json")) throw new CloudError("unavailable", "The appOS cloud is not available here.");
   const body = (await res.json()) as T & { error?: string; message?: string };
   if (!res.ok) throw new CloudError(body.error ?? "error", body.message ?? `The cloud answered ${res.status}.`);
   return body;

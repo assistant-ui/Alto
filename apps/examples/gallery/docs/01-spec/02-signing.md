@@ -73,7 +73,7 @@ chain  = base64url(SHA-256(UTF-8 JSON ["appos:chain", parent origin, key]))
 label  = base32(SHA-256(UTF-8 JSON ["appos:chained", chain, id]))   all 52 characters
 ```
 
-The sandbox checks the label against the page's origin either way, so every page has its own copy of every app, with its own data, and can open, update or erase only that one. The salt only keeps the label from naming the app, or the page, to anyone without it. It never reaches an app's origin: the boot page gets the app's key, in its fragment (`#appos=`, `workers/dashboard/src/lib/fragment.ts`), and removes it before anything else runs on the origin. The sandbox's keep origin holds a copy of the salt (appOS always, a site when it calls `keepSalt()`), so a page that loses its own storage can still find its apps' data. App info shows the origin in appOS; `appos origin <did> --parent <origin>` prints an unsalted one. Labels that don't belong to an app always contain a hyphen, so they can never match one.
+The sandbox checks the label against the page's origin either way, so every page has its own copy of every app, with its own data, and can open, update or erase only that one. The salt only keeps the label from naming the app, or the page, to anyone without it, and never reaches the sandbox: the boot page gets the app's key, in its fragment (`#appos=`, `workers/dashboard/src/lib/fragment.ts`), and removes it before anything else runs on the origin. App info shows the origin in appOS; `appos origin <did> --parent <origin>` prints an unsalted one. Labels that don't belong to an app always contain a hyphen, so they can never match one.
 
 Before AUI-856 an app ran on a label of its id alone, `base32(SHA-256(UTF-8 DID))` (52 characters), or on a hash of it with appOS's salt. The sandbox no longer opens those (AUI-856's cut); nothing moves from them, and apps start fresh on their new origins.
 
@@ -102,7 +102,7 @@ The app's own origin checks every bundle before it runs it: one appOS hands over
 5. The label of the DID equals this origin's label.
 6. The build is not lower than the highest one this origin ran.
 
-A bundle handed over is kept under its hash: the build hash, or a `.swbn`'s SHA-512 of its `.wbn`. For one read by range, the origin keeps its signed head and the files it read, each checked against the signed file list. Either is checked again, from storage, every time the app opens. The DID's keys are cached on its origin, so apps open offline: a `did:key` app always, a `did:web` or `did:plc` app for 7 days after its last successful check. They are checked again on every update, and every 10 minutes when online. If the document stops listing the key, the app is removed from its origin; the person can still [fork](#forks) the build they have.
+A bundle handed over is kept under its hash: the build hash, or a `.swbn`'s SHA-512 of its `.wbn`. For one read by range, the origin keeps its signed head and the files it read, each checked against the signed file list. Either is checked again, from storage, every time the app opens. The DID's keys are cached on its origin, so apps open offline. They are checked again on every update, and every 10 minutes when online. If the document stops listing the key, the app is removed from its origin; the person can still [fork](#forks) the build they have.
 
 ## Changing keys
 

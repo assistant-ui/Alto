@@ -16,7 +16,7 @@ import { AgentGrants, isRefusal, type AgentGrant, type AgentView, type Refusal a
 import { capRole, type ClientKind, type Via as OAuthVia } from "./oauth";
 import { LIMITS_ACL, keyHash, linkForKey, linkKey, linkState, liveLinks, makeLink, neverExpiringLive, newLinkId, type AccessEvent, type AccessType, type Link, type Via } from "./acl";
 import { loggedAlarm } from "./alarm-error";
-import { COMPATIBILITY_DATE, COMPATIBILITY_FLAGS, backendModules, configVersion, isUnattached } from "./runtime";
+import { COMPATIBILITY_DATE, COMPATIBILITY_FLAGS, backendModules, configVersion, isUnattached, noMethod } from "./runtime";
 import { Schedules } from "./schedules";
 import { storageNotice, storageNoticeKey, storageWarning } from "./storage-warning";
 import { appNoticeKey, noticeRecipient } from "./push";
@@ -40,7 +40,8 @@ import { NO_STORE, fail, json } from "./answers";
 import { forkAsk, forkCaller, forkTarget } from "./fork";
 import { COPIER, COPIER_CLASS, copyDatabase, type CopierStub } from "./fork-copy";
 import type { KeysRefusal } from "./app-store";
-import { AGENT_REFUSED, LIMITS, TooBig, appHeaders, didFetcher, getPublic, jsonBody, listedKey, log, readFeed, shellOrigins, signedOut, urlKey, withoutPlatformHeaders, type Call, type Env, type Invite, type Notice, type Profile, type R2BucketLike } from "./worker";
+import { AGENT_REFUSED } from "./names";
+import { LIMITS, TooBig, appHeaders, didFetcher, getPublic, jsonBody, listedKey, log, readFeed, shellOrigins, signedOut, urlKey, withoutPlatformHeaders, type Call, type Env, type Invite, type Notice, type Profile, type R2BucketLike } from "./worker";
 
 /** One LiveWorker's objects in the bucket: under a prefix only its supervisor knows how to name. */
 function r2Objects(bucket: R2BucketLike, prefix: string): BlobObjects {
@@ -514,6 +515,9 @@ export class AppRunner extends DurableObject<Env> {
         const result = await this.#withFacet((facet) =>
           facet.__apposRpc(body.method as string, Array.isArray(body.args) ? body.args : [], { user, roles, ...(via ? { via } : {}), ...(ticket ? { ticket } : {}) }),
         ).finally(() => ticket && this.#callerTickets.delete(ticket));
+        // A method the class doesn't have: the caller's miss, not the app's error (runtime.ts FACET_NO_METHOD).
+        const refused = noMethod(result);
+        if (refused !== undefined) return fail("no-method", refused, 404);
         this.#noteChange();
         return json({ result: result === undefined ? null : result });
       } catch (e) {
@@ -748,7 +752,6 @@ export class AppRunner extends DurableObject<Env> {
         hash: pending.hash,
         by: pending.by,
         denied: pending.denied === true,
-        ...(pending.reaches?.length ? { reaches: pending.reaches } : {}),
       },
     };
   }

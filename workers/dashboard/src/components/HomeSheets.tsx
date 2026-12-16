@@ -296,35 +296,54 @@ export function TrashSheet({
   );
 }
 
-/** Are you sure? For deleting data. */
+/**
+ * Are you sure? For deleting data. An onConfirm that answers a promise keeps the dialog up while it runs, its action
+ * saying `busy` (else its own name) and nothing else to press, so a slow delete never reads as one that did nothing;
+ * the caller closes it when that settles.
+ */
 export function ConfirmDialog({
   title,
   text,
   action,
+  busy,
   onClose,
   onConfirm,
 }: {
   title: string;
   text: string;
   action: string;
+  busy?: string;
   onClose: () => void;
-  onConfirm: () => void;
+  onConfirm: () => void | Promise<unknown>;
 }) {
+  const [running, setRunning] = useState(false);
   return (
     <Dialog
       className="sheet"
       role="alertdialog"
-      dismissOnBackdrop
+      dismissOnBackdrop={!running}
+      onCancel={(e) => running && e.preventDefault()}
       onClose={onClose}
       heading={title}
       description={<p>{text}</p>}
       actions={
         <>
-          <button className="ghost" autoFocus>
+          <button className="ghost" autoFocus disabled={running}>
             Cancel
           </button>
-          <button type="button" className="danger" onClick={onConfirm}>
-            {action}
+          <button
+            type="button"
+            className="danger"
+            disabled={running}
+            aria-busy={running}
+            onClick={() => {
+              const run = onConfirm();
+              if (!run) return;
+              setRunning(true);
+              void run.finally(() => setRunning(false));
+            }}
+          >
+            {running ? (busy ?? action) : action}
           </button>
         </>
       }

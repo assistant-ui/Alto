@@ -1,7 +1,7 @@
 // Live files: the user's files on this device. A live file is one
 // instance of an app: a file on this device, or a LiveWorker on one of the
 // user's hosts that this device has opened. It references the app's code
-// (the signed bundle in `apps`). The Files app lists every file (src/lib/files.ts):
+// (the signed bundle in `apps`). Home lists every file (src/lib/files.ts):
 // these, and the LiveWorkers every host lists.
 //
 // Every live file of an app runs on the app's one origin (label(DID)), so local
@@ -203,7 +203,7 @@ export async function deleteLiveFile(id: string, erase: Eraser, created?: number
 
 /**
  * The one confirm before removeAppWithFiles (Home's Remove, an app that can no longer open): its data on this device
- * always goes, with any files here; files on hosts stay, and so does the cloud copy of a file shared by link.
+ * always goes, with any files here; files on hosts stay.
  */
 export async function removeAppConfirm(app: { id: string; name: string }): Promise<{ title: string; text: string; action: string; local: string[] }> {
   const files = await liveFilesOf(app.id);
@@ -212,8 +212,6 @@ export async function removeAppConfirm(app: { id: string; name: string }): Promi
   const text = [
     here === 0 ? "Its data on this device is deleted." : here === 1 ? "Its file on this device and its data are deleted." : `Its ${here} files on this device and its data are deleted.`,
     files.length > here ? "Its files on your hosts stay there." : "",
-    // A file shared by link (`live`) is a row here, but its data stays in the appOS cloud for whoever has the link.
-    files.some((f) => f.kind === "local" && f.live) ? "Files shared by link stay open to anyone with the link." : "",
   ];
   return { title: `Remove ${app.name}?`, text: text.filter(Boolean).join(" "), action: "Remove", local };
 }

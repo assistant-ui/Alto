@@ -14,8 +14,8 @@ import { launch } from "../lib/sandbox";
 import { sha256Hex } from "../lib/swbn/digest";
 
 // One dev app, open (/dev/<id>), as the parts Dev.tsx puts in its panels: its name and what's done with it in the main
-// header (DevBar), its files beside the one being edited in the main panel (DevCode), the app running in the right
-// panel (DevPreview) and what it logs in the bottom one (DevLogs).
+// header (DevBar), the app running in the main panel (DevPreview), its files beside the one being edited in the right
+// panel (DevCode) and what it logs in the bottom one (DevLogs).
 
 /** A 28px tool in a bar: an icon, its name as a tooltip. */
 export function Tool({ icon, label, ...props }: { icon: IconName; label: string } & ComponentProps<"button">) {
@@ -56,13 +56,12 @@ export function useLogs(appId: string | undefined): LogEntry[] {
   return logs;
 }
 
-/** The open app in the main header: its name, where it stands, and what's done with it. */
-export function DevBar({ app, promoted, status, promoting, onPromote, onMenu, menuOpen }: {
+/** The main header: the app, where it stands (a draft, or on the home screen), Reload for its preview, and More. */
+export function DevBar({ app, promoted, status, onReload, onMenu, menuOpen }: {
   app: DevApp;
   promoted: boolean;
   status: string | null;
-  promoting: boolean;
-  onPromote: () => void;
+  onReload: () => void;
   onMenu: (anchor: HTMLElement) => void;
   menuOpen: boolean;
 }) {
@@ -70,13 +69,11 @@ export function DevBar({ app, promoted, status, promoting, onPromote, onMenu, me
     <>
       <AppIcon name={app.name} icon={devIcon(app.files)} appKey={app.id} />
       <Name key={app.id} app={app} />
-      <span className="dev-badge">{promoted ? "On home screen" : "Draft"}</span>
+      <span className="dev-badge" data-promoted={promoted ? "" : undefined}>{promoted ? "On home screen" : "Draft"}</span>
       <span className="dev-status" role="status">
         {status}
       </span>
-      <Button className="secondary dev-promote" disabled={promoting} onClick={onPromote}>
-        {promoted ? "Update home screen app" : "Add to home screen"}
-      </Button>
+      <Tool icon="refresh" label="Reload" onClick={onReload} />
       <Tool icon="more-horizontal" label="More" aria-haspopup="menu" aria-expanded={menuOpen} onClick={(e) => onMenu(e.currentTarget)} />
     </>
   );
@@ -497,7 +494,18 @@ function Editor({ appId, path, content, flush, discard }: {
   const pending = useRef<string | undefined>(undefined);
   const latest = useRef(draft);
   latest.current = draft;
-  const gutter = useRef<HTMLDivElement>(null);
+  // The file's colours (appos-ui/highlight), once its grammar is in; plain until then, and for a kind it has none for.
+  const [paint, setPaint] = useState<(text: string) => string>();
+  useEffect(() => {
+    let stale = false;
+    void import("appos-ui/highlight")
+      .then((m) => m.highlighterFor(path))
+      .then((fn) => !stale && setPaint(() => fn), () => {});
+    return () => {
+      stale = true;
+    };
+  }, [path]);
+  const painted = useMemo(() => paint?.(draft), [paint, draft]);
 
   // Follow writes from elsewhere (an agent) unless there are unsaved edits.
   useEffect(() => {
@@ -543,35 +551,50 @@ function Editor({ appId, path, content, flush, discard }: {
   };
   const lines = useMemo(() => Array.from({ length: draft.split("\n").length }, (_, i) => i + 1).join("\n"), [draft]);
 
+  // The text in colour, with a see-through textarea laid exactly over it, both in one scroller: the textarea does the
+  // typing, the selection and undo, and what shows is the coloured copy under it. A last line break has a line after
+  // it in a textarea, and none in a <pre>, so the copy ends with one more.
   return (
     <div className="dev-edit">
-      <div className="dev-gutter" ref={gutter} aria-hidden>
-        {lines}
+      <div className="dev-edit-rows">
+        <div className="dev-gutter" aria-hidden>
+          {lines}
+        </div>
+        <div className="dev-edit-text">
+          {painted === undefined ? (
+            <pre aria-hidden>{`${draft}\n`}</pre>
+          ) : (
+            // highlight.js's HTML, which escapes the text it colours.
+            <pre aria-hidden dangerouslySetInnerHTML={{ __html: `${painted}\n` }} />
+          )}
+          <textarea
+            aria-label={`Edit ${shown(path)}`}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            wrap="off"
+            value={draft}
+            onChange={(e) => edit(e.target.value)}
+            // A key can scroll the field itself a few pixels; it's the scroller round both that scrolls.
+            onScroll={(e) => {
+              e.currentTarget.scrollTop = 0;
+              e.currentTarget.scrollLeft = 0;
+            }}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === "s") {
+                e.preventDefault();
+                void save(draft);
+              }
+              if (e.key === "Tab" && !e.shiftKey) {
+                e.preventDefault();
+                const el = e.currentTarget;
+                el.setRangeText("  ", el.selectionStart, el.selectionEnd, "end");
+                edit(el.value);
+              }
+            }}
+          />
+        </div>
       </div>
-      <textarea
-        aria-label={`Edit ${shown(path)}`}
-        spellCheck={false}
-        autoCapitalize="off"
-        autoCorrect="off"
-        wrap="off"
-        value={draft}
-        onChange={(e) => edit(e.target.value)}
-        onScroll={(e) => {
-          if (gutter.current) gutter.current.scrollTop = e.currentTarget.scrollTop;
-        }}
-        onKeyDown={(e) => {
-          if ((e.metaKey || e.ctrlKey) && e.key === "s") {
-            e.preventDefault();
-            void save(draft);
-          }
-          if (e.key === "Tab" && !e.shiftKey) {
-            e.preventDefault();
-            const el = e.currentTarget;
-            el.setRangeText("  ", el.selectionStart, el.selectionEnd, "end");
-            edit(el.value);
-          }
-        }}
-      />
     </div>
   );
 }

@@ -1,10 +1,10 @@
 // One recording = one appOS live file. Its whole state (transcript, map,
 // agent runs) is kept in the file's LiveWorker on the person's host (backend/index.ts), or, for a file on this device
 // (signed out), as one record in this origin's IndexedDB, keyed by the live file's id. That storage is only a cache
-// (Safari wipes it at every quit): a file on this device moves to the person's host as soon as one takes it, and its
-// record moves into the file (openFile). The Session (session.ts) runs here in the page: it mutates the state in place, so the state sits
-// behind a proxy that marks it dirty; the page re-renders from snapshots,
-// and the record is saved a moment after each change.
+// (Safari wipes it at every quit): a file on this
+// device moves to the person's host as soon as one takes it, and its record moves into the file (openFile). The Session
+// (session.ts) runs here in the page: it mutates the state in place, so the state sits behind a proxy that marks it
+// dirty; the page re-renders from snapshots, and the record is saved a moment after each change.
 //
 // One tab runs a recording: it holds the recording's Web Lock, runs the updater and saves. Another tab of the same
 // recording shows it read-only, follows the running tab's saves, and takes over once that tab closes. The lock is this
@@ -13,8 +13,8 @@
 // this page heard since added on top (useRecording). A save that fails otherwise shows, and is tried again while it may
 // still go through.
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { appos, CloudError, type LiveFile, type LiveWorker } from "@assistant-ui/appos";
 import { isRetryable } from "appos-ui/retryable";
+import { appos, CloudError, type LiveFile, type LiveWorker } from "@assistant-ui/appos";
 import { assemble, batches, diff, fromItems, type Items, toItems } from "./file-state";
 import type { SessionState } from "@shared/protocol";
 import { restoreSessionState, Session } from "./session.ts";
@@ -330,8 +330,6 @@ export class Recording {
 async function openRecording(readOnly: boolean): Promise<Recording> {
   const { id, kept, worker } = await openFile();
   const rec = await kept.load();
-  // A viewer can't save, so running the updater would only spend their AI on the sharer's text, again at every open.
-  readOnly ||= worker !== undefined && !worker.roles.some((r) => r === "owner" || r === "editor");
   return new Recording(id, rec?.createdAt ?? Date.now(), rec?.state, readOnly, kept, worker ? HOST_SAVE_MS : SAVE_MS);
 }
 
@@ -385,7 +383,8 @@ export function useRecording(writer: boolean): Recording | "failed" | undefined 
       return held;
     };
     void openFile().then(async ({ id }) => {
-      // A viewer never runs the recording, so it takes no lock.
+      // A viewer never runs the recording (it can't save, so the updater would only spend their AI on the sharer's
+      // text), so it takes no lock. `writer` follows their role while the page is open, where the worker's roles don't.
       if (!writer) return show(await openRecording(true));
       // Without Web Locks (an old browser), every tab runs the recording, as before.
       if (!navigator.locks) return void run();

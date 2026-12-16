@@ -28,7 +28,8 @@ import { toRunner } from "./runner-reset";
 import { ROOT } from "./drive";
 import { addressPath } from "../dashboard/src/lib/address";
 import { parseLiveWorkerId, type Role } from "../dashboard/src/lib/live-workers/model";
-import { AGENT_REFUSED, log, type Call, type Env } from "./worker";
+import { AGENT_REFUSED } from "./names";
+import { log, type Call, type Env } from "./worker";
 import { fileToOpen } from "./agent-sessions-routes";
 import { MCP_VERSIONS, SESSION_APP, SESSION_EVENTS, STATIC_SUFFIX, aliasFrom, aliasRefusal, logDetail, occurrenceFor, rpcAnswerOf, seqOf, splitTool, type LaneRow } from "./agent-sessions";
 

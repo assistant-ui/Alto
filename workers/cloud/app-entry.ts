@@ -26,7 +26,8 @@ import { FILE_TOKEN_TYPE, TOKEN_ISSUER, TokenError, carriesPlatformToken, peekTo
 import { NO_STORE, fail, json } from "./answers";
 import type { AppStore, KeysRefusal } from "./app-store";
 import { sessionOfPath, sessionPath, sessionTokenFits } from "./agent-sessions";
-import { AGENT_REFUSED, type Call, type Env, LIMITS, appHeaders, log, platformKeys, safeDecode, shellOrigins, signedOut, urlKey, withoutParams, withoutPlatformHeaders } from "./worker";
+import { AGENT_REFUSED } from "./names";
+import { type Call, type Env, LIMITS, appHeaders, log, platformKeys, safeDecode, shellOrigins, signedOut, urlKey, withoutParams, withoutPlatformHeaders } from "./worker";
 
 /**
  * A file's address, refused (AppEntry #atAddress): the one answer for an address that names nothing and for every

@@ -19,6 +19,13 @@ export const SW_PATH = `${RESERVED_PREFIX}sw.js`;
 export const BOOT_PATH = `${RESERVED_PREFIX}boot.html`;
 
 /**
+ * What the boot page can read, in its appos:ready. Raise it when the boot page learns to read something an older one
+ * can't (a bundle format): a service worker serves the boot page from its cache first, so an origin unopened since the
+ * change runs the old page once, which then refuses a good build (the shell opens it again on a fresh page).
+ */
+export const BOOT_VERSION = 1;
+
+/**
  * Erasing a page's copy of an app without its boot page (src/erase-page.ts): the service worker never answers it, so a
  * copy that can't boot can still be removed.
  */

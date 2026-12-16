@@ -12,13 +12,13 @@
 ```
 
 - The app manifest lists the app's LiveWorkers: a name and the module that implements it.
-- A LiveWorker is one instance of that class with its own state, addressed by an id. To the user it is a file: the Files app lists the LiveWorkers on every host ([App files](01-app-files.md)).
+- A LiveWorker is one instance of that class with its own state, addressed by an id. To the user it is a file: Home lists the LiveWorkers on every host ([App files](01-app-files.md)).
 - The app asks to create a LiveWorker. The shell puts it on the user's default host: the appOS cloud, or another backend they signed in to.
 - The app code is the same wherever the LiveWorker runs, and only uses web standards.
 - One authoritative LiveWorker per file. Clients talk to it; it orders every change.
 - An app can be a viewer over several LiveWorkers at once, e.g. a private board and a team board.
 - Auth lives outside the app. The platform assigns roles and claims; the app decides what each claim may do.
-- Sharing is appOS's: the app calls `appos.share(id)` and appOS shows its Share sheet.
+- Sharing is an API: the app gets a link and designs its own share sheet.
 
 ## Declare them
 
@@ -59,7 +59,7 @@ A host is a backend the shell is signed in to. The shell holds one account per h
 - The shell can be signed in to many hosts at once, each with its own token. Each file names its host, so it opens with that host's account; an app never picks or sees an account.
 - Not yet: live sockets to LiveWorkers on other hosts, sharing them.
 - Later: Trash on other hosts. Their deletes are for good for now.
-- No separate places per host: the Files app and `list()` span them all.
+- No separate places per host: Home and `list()` span them all.
 - Hosts on this device are optional, and not built yet. They'd come with a warning: no sharing, and the data goes with the device.
 
 ### Other hosts
@@ -130,7 +130,7 @@ Every host, the cloud too, hands each app a short token of its own, so an app's 
 
 ## Delete
 
-- appOS deletes files, not apps: the calls below are the shell's. An app frame that sends them gets 403.
+- Home deletes files, not apps: the calls below are the shell's. An app frame that sends them gets 403.
 - Only the owner deletes. Anyone else gets 403 `forbidden`.
 - `POST /actor/<id>/_delete` (`{ title? }`): in the cloud, the LiveWorker goes to Trash. Nobody reaches it, no list shows it, it is no one's home file any more, and its schedules wait until it is restored.
 - `GET /trash`: the owner's Trash, `[{ id, name, title?, deleted }]`. 30 days after `deleted` it goes for good.

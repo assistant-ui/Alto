@@ -87,8 +87,8 @@ function Gateway() {
   return (
     <>
       <p className="py-3 text-muted-foreground">
-        Your keys stay in this app. To have it serve your apps' AI calls, open appOS Settings and pick AI Gateway under Roles. Apps never see a key. A call
-        for a provider you have no key for goes to the first provider below that has one, on its default model.
+        Your keys stay in this app. To have it serve your apps' AI calls, open appOS Settings and pick AI Gateway under Roles. Apps never see a key; a call
+        that names a provider you have no key for goes to the first one you have.
       </p>
       {(Object.keys(PROVIDERS) as Provider[]).map((p) => (
         <KeyRow key={p} provider={p} saved={keys?.find((k) => k.provider === p)} onChange={change} />

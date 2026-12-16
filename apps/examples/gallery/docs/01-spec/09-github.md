@@ -81,7 +81,7 @@ GitHub's own refusals (401 aside, 403, 404, 422) come back as its answer, not as
 
 ## Connecting
 
-Settings → Connections → GitHub:
+Settings → GitHub:
 
 - **Connect GitHub** signs the user in to appOS's GitHub App on github.com. GitHub sends them back to Settings. Signed in to appOS only: the token is kept in their appOS account, encrypted, and used only in the cloud.
 - It shows who it is connected as. **Disconnect** ends appOS's authorization at GitHub and forgets the token.

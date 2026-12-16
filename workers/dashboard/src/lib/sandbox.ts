@@ -45,7 +45,7 @@ import { checkHostedHead, watchKeys, createSandboxFrame, confirmTrust, directOpe
 import type { StoreBoot } from "./store-boot";
 import { ask as askKept, askKey, forgetKept, keep, keepKey } from "./kept";
 import { bootTarget, runsOn } from "./origins";
-import { ERASE_PATH, KEEP_LABEL } from "../../../sandbox/src/config";
+import { BOOT_VERSION, ERASE_PATH, KEEP_LABEL } from "../../../sandbox/src/config";
 import { SDK_REQUESTS } from "./sdk-requests";
 import { serveEmbeds, type EmbedOf, type EmbedShell } from "./embeds";
 import { fileToEmbed } from "./embed-file";
@@ -469,7 +469,8 @@ async function stopFrames(appId: string): Promise<void> {
  * live file. Its frames open in this page stop first, so a running app can't
  * write its data back after the erase. Resolves once the sandbox says it is done.
  */
-async function eraseOrigin(app: Pick<InstalledApp, "id" | "key" | "runsOn" | "remote" | "bundleId">): Promise<void> {
+async function eraseOrigin(app: Pick<InstalledApp, "id" | "key" | "runsOn" | "remote" | "bundleId">, mark?: (step: EraseMark) => void): Promise<void> {
+  mark?.("stop");
   await stopFrames(app.id);
   // The origin the app runs on now, with the salt it was opened with: the sandbox erases only this appOS's copy of the
   // app it names. On its erase page (workers/sandbox/src/erase-page.ts), not its boot page: the service worker never
@@ -480,8 +481,9 @@ async function eraseOrigin(app: Pick<InstalledApp, "id" | "key" | "runsOn" | "re
   // report, and with no answer, the step the page last said it was on ("load": it never started erasing).
   let step = "load";
   const onOther = (data: Record<string, unknown>) => {
-    if (data.type === "appos:erase-step" && (data.step === "others" || data.step === "origin")) step = data.step;
+    if (data.type === "appos:erase-step" && (data.step === "others" || data.step === "origin")) mark?.((step = data.step));
   };
+  mark?.("load");
   await hiddenBootFrame(url, (post) => post({ type: "appos:erase", id: app.bundleId }), ["appos:erased"], { timeoutMs: 60_000, onOther }).done.catch(
     (e: unknown) => {
       throw (e as { code?: unknown } | null)?.code === "no-sandbox" ? Object.assign(e as Error, { step }) : e;
@@ -489,9 +491,19 @@ async function eraseOrigin(app: Pick<InstalledApp, "id" | "key" | "runsOn" | "re
   );
 }
 
-/** Erases an app origin's data, and forgets what the sandbox held and what the shell kept for it, for live-files.ts. */
-export async function eraseAppData(app: Pick<InstalledApp, "id" | "key" | "runsOn" | "remote" | "bundleId">): Promise<void> {
-  await eraseOrigin(app);
+/**
+ * Where an erase is, for its timing (remove-app.ts): stopping the app's frames and finding its origin, the erase page
+ * loading, its old and companion origins going, the origin itself, then what the shell kept for it.
+ */
+export type EraseMark = "stop" | "load" | "others" | "origin" | "kept";
+
+/**
+ * Erases an app origin's data, and forgets what the sandbox held and what the shell kept for it, for live-files.ts.
+ * `mark`: called as each step starts.
+ */
+export async function eraseAppData(app: Pick<InstalledApp, "id" | "key" | "runsOn" | "remote" | "bundleId">, mark?: (step: EraseMark) => void): Promise<void> {
+  await eraseOrigin(app, mark);
+  mark?.("kept");
   await forgetKept(app.id);
   await updateApp(app.id, { sandbox: undefined });
 }
@@ -824,6 +836,9 @@ export function launch(
 
   /** The boot page's appos:ready: what it should load. */
   let bootGen = 0;
+  /** The boot page's BOOT_VERSION, and whether a stale one's refusal was opened again already (handleBootError). */
+  let bootVersion = BOOT_VERSION;
+  let staleRetried = false;
   const answerReady = async (gen: number) => {
     hash ??= await sha256Hex(app.bundle);
     if (disposed || gen !== bootGen) return;
@@ -962,6 +977,13 @@ export function launch(
 
   const handleBootError = async (data: BootErrorData) => {
     bootGen++;
+    // A boot page older than this shell's sandbox (the origin's service worker served it from its cache) may refuse a
+    // build it can't read. That worker fetches the current page as it serves the old one: open it once more on that.
+    if (bootVersion < BOOT_VERSION && !staleRetried) {
+      staleRetried = true;
+      setTimeout(() => !disposed && boot(), 1000);
+      return;
+    }
     let moved = false;
     const code = data.code;
     // Gone from its host, or below the floor its publisher's DID document sets now (boot.ts keepFloor): its newest build.
@@ -1442,7 +1464,8 @@ export function launch(
   const handlers: SandboxFrameOptions = {
     // The shell's theme: a choice is the frame's; System, the device's, as color-scheme.ts takes "system".
     colorScheme: theme(),
-    onBootReady: () => {
+    onBootReady: (_post, version) => {
+      bootVersion = version;
       const gen = ++bootGen;
       void answerReady(gen);
     },

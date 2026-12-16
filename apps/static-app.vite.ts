@@ -96,7 +96,8 @@ export function staticApp(root: string, port: number, { backend, server, startup
     };
   }
 
-  const policy = Object.entries({ ...PAGE_CSP, ...csp })
+  const directives = { ...PAGE_CSP, ...csp };
+  const policy = Object.entries(directives)
     .flatMap(([directive, value]) => (value === undefined ? [] : [`${directive} ${value}`]))
     .join("; ");
   const pageCsp: Plugin = {
@@ -104,12 +105,17 @@ export function staticApp(root: string, port: number, { backend, server, startup
     apply: "build",
     transformIndexHtml: () => [{ tag: "meta", attrs: { "http-equiv": "Content-Security-Policy", content: policy }, injectTo: "head-prepend" }],
   };
+  // Zod (statewire's MCP client has it) tries `new Function("")` once to see whether it may compile its parsers, and
+  // the CSP blocks and reports it. Under a policy with no eval, the entry tells it up front that it may not.
+  const scripts = directives["script-src"];
+  const noEval = scripts !== undefined && !scripts.includes("'unsafe-eval'");
+  const intro = (chunk: { isEntry: boolean }) => (noEval && chunk.isEntry ? "(globalThis.__zod_globalConfig ??= {}).jitless = true;" : "");
 
   return defineConfig({
     root,
     base: "/",
     plugins: [react(), reactRuntime(), tailwindcss(), manifest(), pageCsp, startupAssets(startup), ...(backend ? [backendModule(backend)] : []), ...(server ? [backendModule(server, "_appos/server.js")] : [])],
     server: { port, strictPort: true, host: "127.0.0.1" },
-    build: { outDir, emptyOutDir: true },
+    build: { outDir, emptyOutDir: true, rolldownOptions: { output: { intro } } },
   });
 }

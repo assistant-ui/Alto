@@ -81,7 +81,7 @@ ${DRIVE_HELP}
                                   and the files you open in it for the agent.
   appos session connect <url|id>  Connect this machine's agent to a session; appos session headers <id> prints its
                                   headers (harness-launcher's headersCommand).
-  appos stream                    The attached boards' events, as the plugin's monitor runs it.
+  appos stream                    The attached files' events, as the plugin's monitor runs it.
   appos events | ping | hook <Event> | skill | connect | rename '<name>' | leave
   appos pair <code> | devices     The devices whose signed words this machine trusts (harness-launcher's list,
                                   /etc/harness-launcher/paired-keys.json).

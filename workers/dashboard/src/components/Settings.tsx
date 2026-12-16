@@ -142,7 +142,7 @@ function NotificationsSection() {
     <section aria-labelledby="notifications">
       <header className="settings-head">
         <h2 id="notifications">Notifications</h2>
-        <p className="settings-hint">Apps you allow notify each device where this is on, even with appOS closed. They can show on your lock screen. Recent notices also show in the avatar menu.</p>
+        <p className="settings-hint">Apps you allow notify each device where this is on, even with appOS closed. Notices show on the lock screen and stay in the avatar menu.</p>
       </header>
       {!signedIn ? (
         <p className="settings-hint">Sign in to get notifications.</p>

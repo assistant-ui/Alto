@@ -201,7 +201,7 @@ into `dist/`.
 
 Without React: `embedApp(iframe, options)` returns `{ update(options), destroy(), erase() }`. `erase()` erases this
 page's copy of the app (its data and the sandbox's copy of its bundle); the frame goes blank, and embedding it again
-starts fresh. It has no built-in dialog: pass `onPermissionRequest`, or a `"prompt"` is a no.
+starts fresh.
 
 ### Your own shell: `loadApp`
 
@@ -233,8 +233,7 @@ the loader doesn't take itself (the boot, `appos:painted`, `appos:hold`, `appos:
 `appos:restart`) goes to `onMessage`; answer what waits on an answer. Also: `onReady(app)` once the bundle checks out,
 `onLocation(path)`, `onUnload()` when the frame is pointed elsewhere (end what you held for the page),
 `openExternal(url)`, `allow`, `bootTimeoutMs` and `bootTries`. It returns `{ origin, app, post, navigate(path),
-reboot(path?), recheckAllow(), setColorScheme, erase(), destroy() }`. Call `recheckAllow()` when `allow` takes a
-permission back: the frame keeps what it loaded with until it loads again.
+reboot(path?), setColorScheme, erase(), destroy() }`.
 
 Also exported:
 
@@ -302,7 +301,8 @@ can change live. Any other value (negative, `NaN`, over `10000`) throws a
 falls back to `5`.
 
 - **Metered in the page, per visitor.** Each call's token usage times the
-  model's list price (appOS's price table), priced by the model your
+  model's list price (appOS's one price table,
+  [ai-spend.ts](https://github.com/assistant-ui/appOS/blob/main/workers/dashboard/src/lib/ai-spend.ts)), priced by the model your
   service's stream names in `response-metadata` (`modelId`; `aiGateway`
   passes on the AI SDK's). A stream that names none, or a model the table
   doesn't know, costs as much as the dearest one: the app's hint never
@@ -380,8 +380,7 @@ A report carries what failed, never what people wrote. Without
 - **Origin isolation.** The app runs on an origin of its own for your page,
   `{key}.apps.auiusercontent.com`, where `key` is the hash of the app's DID and your page's origin (and your salt),
   in an iframe with `allow-scripts allow-same-origin allow-forms
-  allow-popups allow-popups-to-escape-sandbox allow-downloads allow-storage-access-by-user-activation`
-  (popups the app opens aren't sandboxed). The host's page and the app can't read each other's DOM,
+  allow-popups allow-downloads`. The host's page and the app can't read each other's DOM,
   storage or cookies. They talk only through `postMessage`, checked by
   origin and source on both sides.
 - **Signatures.** For a signed bundle, the host checks every signature before
@@ -426,7 +425,7 @@ A report carries what failed, never what people wrote. Without
 ## Who may embed
 
 Any https page, or http on `localhost` or `127.0.0.1` while you build, in any browser, and any appOS app's page. There
-is no list to join, and no page is trusted more than another, appOS included (the sandbox's frame policy): every page
+is no list to join, and no page is trusted more than another, appOS included ([frame-policy.ts](https://github.com/assistant-ui/appOS/blob/main/workers/sandbox/src/frame-policy.ts)): every page
 may open, load, update (`stageApp`) and erase an app, and run one from a URL, for its own
 copy only.
 
@@ -439,12 +438,12 @@ can't open or erase another's.
 **With a salt.** `salt` (a secret of your page: 32 random bytes, `keepSalt()`) runs the app on
 `labelInSalted(id, your origin, salt)` instead: still your page's alone, since the origin is checked too, but the label
 no longer names the app or your page to anyone without the salt, the app included. appOS runs every app this way. Off
-by default. The salt never reaches the app's origin: the boot page's fragment carries the app's key from it (HMAC-SHA-256 of
+by default. The salt never reaches the sandbox: the boot page's fragment carries the app's key from it (HMAC-SHA-256 of
 the app's id, keyed by the salt), which the app can read. The key tells the app only how to compute its own label; it
 can't get the salt back, or another app's key. The label is two hashes, `chain = SHA-256(["appos:chain", your origin,
 key])` and the label from `["appos:chained", chain, id]`, so the app can show `{ did, chain }` (the sandbox answers
 `/__appos/proof` with them) and anyone can check it against the app's origin without learning your page: how an app
-proves which app it is when it signs in to its developer's service. What still tells an
+proves which app it is when it signs in to its developer's service (appOS's `examples/sign-in`). What still tells an
 app who frames it:
 
 - `location.ancestorOrigins`: Chromium and WebKit list every ancestor's origin, whatever the referrer policy (checked
@@ -470,7 +469,8 @@ scripts run.
 the app runs on `labelIn(id, the hosting app's origin)`, with its own storage. The page's `permissions`, `services` and
 `onPermissionRequest` answer none of its asks then: its AI calls and permission asks go up as the host page's own, to
 appOS (or the site on top), which asks the person and counts the spend. An app that sets its own
-Content-Security-Policy must allow the sandbox origins in `frame-src`.
+Content-Security-Policy must allow the sandbox origins in `frame-src`. The threat model is
+[frame-policy.md](https://github.com/assistant-ui/appOS/blob/main/workers/sandbox/src/frame-policy.md).
 
 Why the page's identity doesn't need a list:
 
@@ -482,8 +482,7 @@ Why the page's identity doesn't need a list:
   what it renders. That is the shell's role.
 - **What the app can do to its page**: post messages, which appos-host checks by origin and source and answers only for
   the services the page gave it. The frame has no `allow-top-navigation`, so it can't navigate the page. It can open
-  popups (`allow-popups`), which run unsandboxed (`allow-popups-to-escape-sandbox`), and hand the person a file
-  (`allow-downloads`), as in appOS.
+  popups (`allow-popups`) and hand the person a file (`allow-downloads`), as in appOS.
 
 Limits:
 
@@ -493,16 +492,15 @@ Limits:
 - Apps embedded before 0.0.14 ran on the app's own origin (`labelForId`). They start fresh on their new origin: nothing
   moves.
 
-For appOS contributors, your own sandbox: deploy appOS's `workers/sandbox/` on a wildcard domain you control, add
+Your own sandbox: deploy appOS's [`workers/sandbox/`](https://github.com/assistant-ui/appOS/blob/main/workers/sandbox) on a wildcard domain you control, add
 it to `APP_HOST_SUFFIXES`, and pass `sandbox="https://{key}.apps.example.com"`.
 `appos origin <did> --parent <your origin>` prints an app's origin for your page.
 Locally, `pnpm sandbox` in a clone of appOS serves `http://{key}.localhost:10032`.
 
 ## Not supported yet
 
-- Capabilities other than `ai` and `clipboard`: voice and the microphone, files,
-  LiveWorkers, share links, cloud updates. Their calls get `unavailable` at once.
-  The backend handle (`backend.fetch()`, `backend.token()`) works only with a
-  broker ([Host tokens](#host-tokens-experimental)).
+- Capabilities other than `ai` and `clipboard`: voice and the microphone, files, the
+  backend handle and LiveWorkers, share links, cloud updates. Their calls get
+  `unavailable` at once.
 - Persisted permission answers: a "prompt" answer lasts for the page load.
 - Unsigned bundles from another origin (sign them).

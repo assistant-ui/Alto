@@ -83,7 +83,7 @@ const USAGE =
   "  appos origin <did> --parent <origin> [--sandbox <origin template>]\n" +
   "             the app's origin in the page at <origin> that embeds it (a page with a salt: only it knows);\n" +
   "             in appOS, App info shows it\n" +
-  "  appos secrets <dir> [--key <keyfile> | --mint <origin>] [--did <did>] [--env <file>] [--cloud <appOS origin>]\n" +
+  "  appos secrets <dir> [--key <keyfile> | --mint <origin>] [--did <did>] [--env <file>] [--cloud <dashboard-url>]\n" +
   "             the app's server env (not NEXT_PUBLIC_*), for its server Worker and LiveWorkers in the appOS\n" +
   "             cloud: a Next app's .env files, else <dir>/.env or --env; without --key, Mint signs their digest\n" +
   "             with the key it holds for the app (appos login): the appOS cloud's, or --mint's for another host\n" +
@@ -94,7 +94,6 @@ const USAGE =
   "  appos --version\n" +
   "  token: --token, $APPOS_TOKEN, or .appos-token in the appOS repo\n" +
   "  url:   --url, $APPOS_URL, default http://localhost:10031\n" +
-  "  cloud: secrets' --cloud or git-setup's origin, else $APPOS_SITE, else https://appos.assistant-ui.workers.dev\n" +
   "  APPOS_NO_BROWSER=1: git's sign-in (git-credential) asks you to paste the page it lands on, opening no browser\n" +
   "  did:   the key's did:key by default; did:web:… or did:plc:… for published apps\n" +
   "  build: appos.build in the manifest; appos.minimumBuild (1 to the build) lets a copy that ran this build\n" +

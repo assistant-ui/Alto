@@ -1,5 +1,5 @@
 // The shell's one menu: Home's (an app's, Add, Filter), the avatar's and Share's pickers.
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Icon, type IconName } from "./Icon";
 
@@ -47,12 +47,14 @@ export function Menu({ label, width, children, anchor, x = 0, y = 0, align = "st
   }, [anchor, x, y, align]);
 
   useEffect(() => {
+    // A submenu (MenuSub) is beside the menu, not in it, and is part of it all the same.
+    const mine = (t: Node) => ref.current?.contains(t) || (t instanceof Element && t.closest("[data-menu-sub]") !== null);
     const away = (e: Event) => {
       const t = e.target as Node;
-      if (!ref.current?.contains(t) && !anchor?.contains(t)) close.current();
+      if (!mine(t) && !anchor?.contains(t)) close.current();
     };
     const moved = (e: Event) => {
-      if (!ref.current?.contains(e.target as Node)) close.current();
+      if (!mine(e.target as Node)) close.current();
     };
     // A press in a frame never reaches this document: the window loses focus to the frame instead. Losing focus any
     // other way (another window, the browser's own UI, a host that embeds the shell) leaves the menu open.
@@ -144,6 +146,99 @@ export function MenuItem({
       </span>
       {checked && <Icon name="tick-02" size={14} />}
     </button>
+  );
+}
+
+/**
+ * A row that opens a menu of its own beside the menu it is in (on the other side where there's no room): on a press,
+ * a hover, Enter or the right arrow. The left arrow or Escape goes back to the row; a pick in it closes both, unless
+ * the item keeps the menu open.
+ */
+export function MenuSub({ label, icon, children }: { label: string; icon?: IconName; children: ReactNode }) {
+  const dismiss = useContext(DismissMenu);
+  const row = useRef<HTMLButtonElement>(null);
+  const sub = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const rows = () => [...(sub.current?.querySelectorAll<HTMLButtonElement>("button[role^=menuitem]:not(:disabled)") ?? [])];
+
+  useLayoutEffect(() => {
+    const el = sub.current;
+    const from = row.current;
+    if (!open || !el || !from) return;
+    const m = el.getBoundingClientRect();
+    const r = from.getBoundingClientRect();
+    const parent = from.closest(".menu")!.getBoundingClientRect();
+    const right = parent.right + 4;
+    el.style.left = `${Math.max(8, right + m.width <= innerWidth - 8 ? right : parent.left - 4 - m.width)}px`;
+    // Its first row level with the row it opened from.
+    el.style.top = `${Math.max(8, Math.min(r.top - 6, innerHeight - m.height - 8))}px`;
+    el.dataset.placed = "";
+    const enabled = rows();
+    (enabled.find((item) => item.getAttribute("aria-checked") === "true") ?? enabled[0] ?? el).focus();
+  }, [open]);
+
+  const back = () => {
+    setOpen(false);
+    row.current?.focus();
+  };
+
+  return (
+    <>
+      <button
+        ref={row}
+        type="button"
+        className="menu-item"
+        role="menuitem"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        tabIndex={-1}
+        onClick={() => setOpen(!open)}
+        onPointerEnter={(e) => e.pointerType === "mouse" && setOpen(true)}
+        onKeyDown={(e) => {
+          if (e.key !== "ArrowRight") return;
+          e.preventDefault();
+          setOpen(true);
+        }}
+      >
+        {icon && <Icon name={icon} />}
+        <span className="menu-text">
+          <span className="menu-title">{label}</span>
+        </span>
+        <Icon name="arrow-right-01" size={14} />
+      </button>
+      {open &&
+        createPortal(
+          <div
+            ref={sub}
+            className="menu"
+            data-menu-sub=""
+            role="menu"
+            tabIndex={-1}
+            aria-label={label}
+            onBlur={(e) => {
+              // Focus went back to the menu's other rows, or away: this one is done.
+              const to = e.relatedTarget as Node | null;
+              if (to && !e.currentTarget.contains(to) && to !== row.current) setOpen(false);
+            }}
+            onKeyDown={(e) => {
+              // The menu it is beside doesn't act on these too.
+              e.stopPropagation();
+              const list = rows();
+              const i = list.indexOf(document.activeElement as HTMLButtonElement);
+              const go = (n: number) => (e.preventDefault(), list[(n + list.length) % list.length]?.focus());
+              if (e.key === "ArrowDown") go(i + 1);
+              else if (e.key === "ArrowUp") go(i - 1);
+              else if (e.key === "Home") go(0);
+              else if (e.key === "End") go(list.length - 1);
+              else if (e.key === "ArrowLeft" || e.key === "Escape") (e.preventDefault(), back());
+              else if (e.key === "Tab") (e.preventDefault(), dismiss());
+            }}
+          >
+            {children}
+          </div>,
+          row.current?.closest("dialog") ?? document.body,
+        )}
+    </>
   );
 }
 

@@ -35,15 +35,17 @@ function json(body: unknown, status: number): Response {
 const RETIRED_PATHS = new Set([`${RESERVED_PREFIX}remote`, `${RESERVED_PREFIX}remote-manifest`]);
 
 /**
- * Erases the asking page's origin whole, in the browser's storage partition it asks from: its storage, cookies, cache
- * and service worker. Only for a page of that origin (Sec-Fetch-Site): another app's frame asking would otherwise
+ * Erases the asking page's origin whole, in the browser's storage partition it asks from: its storage, cookies and
+ * service worker. Not "cache": the HTTP cache holds no data the app wrote (its pages come from its service worker), and
+ * Chrome clears it by walking the whole profile's cache, seconds on a used one, which held each remove up 5 s per
+ * origin. Only for a page of that origin (Sec-Fetch-Site): another app's frame asking would otherwise
  * erase this app's copy in the same page.
  */
 function clearSite(request: Request): Response {
   const own = request.headers.get("sec-fetch-site") === "same-origin";
   return new Response(null, {
     status: own ? 204 : 403,
-    headers: { "Cache-Control": "no-store", ...(own ? { "Clear-Site-Data": '"cache", "cookies", "storage"' } : {}) },
+    headers: { "Cache-Control": "no-store", ...(own ? { "Clear-Site-Data": '"cookies", "storage"' } : {}) },
   });
 }
 
