@@ -72,4 +72,4 @@ The label, in the host name of every request for the sandbox's own files (boot p
 - At the cut, every copy on an old label is left behind unopened: apps that keep their data only in the browser start empty.
 - The frame token stays in the frame's name for the app's own reloads and links, so a page the app sends its own frame to, on another origin, could read it. Using it still takes an app that frames this app's page in the same tab.
 - Voice, connections and backends aren't passed up: a nested app gets "unavailable" for them, as on a website.
-- An app's own Content-Security-Policy, if it sets one, must allow the sandbox origins in `frame-src` for it to host apps. Bundles have none by default, and the sandbox's `frame-ancestors` already allows https pages.
+- An app's own Content-Security-Policy, if it sets one, must allow the sandbox origins in `frame-src` for it to host apps. Bundles have none by default (appOS's own apps set one without `frame-src`: apps/static-app.vite.ts), and the sandbox's `frame-ancestors` already allows https pages.
