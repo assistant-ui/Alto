@@ -6,7 +6,7 @@ import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "@assistant-ui/appos/statewire";
 import { Button, cn, confirm } from "appos-ui";
-import { useCanWrite } from "appos-ui/live";
+import { Offline, useCanWrite, Waiting } from "appos-ui/live";
 import { Copy, Mic, Square, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -294,7 +294,7 @@ type Source = {
 /** The file's own dump, live for everyone on it. `moveIn`: dumps this browser kept (moveKept), to move into it. */
 function LiveDump({ worker, moveIn = [] }: { worker: LiveWorker; moveIn?: string[] }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
-  const { state, commands } = useStatewire<State | undefined, Commands>({ transport });
+  const { state, commands, connection } = useStatewire<State | undefined, Commands>({ transport });
   const canEdit = useCanWrite(worker);
   const moving = useRef(false);
   // Dumps that didn't fit in the file: they stay in this browser, and the person can copy them out.
@@ -306,8 +306,10 @@ function LiveDump({ worker, moveIn = [] }: { worker: LiveWorker; moveIn?: string
       console.error("[braindump] couldn't move this browser's dump into the file; it stays here, and moves on the next open:", e),
     );
   }, [state, commands, moveIn]);
+  if (!state) return <Waiting connection={connection} worker={worker} loading="Loading the dump…" failed="The dump didn't load." />;
   return (
     <>
+      <Offline connection={connection} unsaved={canEdit} className="mx-auto mt-3 max-w-2xl px-gutter" />
       {left.map((text, i) => (
         <LeftOver key={i} text={text} />
       ))}

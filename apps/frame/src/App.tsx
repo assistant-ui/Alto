@@ -156,13 +156,17 @@ export function Workspace({ editor, storage, kept, layer }: { editor: Editor; st
   );
 }
 
-/** The page while a file opens: the frame of the editor, nothing to touch yet. */
-export function Opening() {
+/** The page while a file opens: the frame of the editor, nothing to touch yet. `children` say how the opening goes. */
+export function Opening({ children }: { children?: ReactNode }) {
   const isPhone = useMediaQuery("(max-width: 767px)");
   const empty = <div className="h-full" />;
   return (
     <Layout isPhone={isPhone} toolbar={<StaticToolbar />} left={empty} right={empty}>
-      <div className="h-full bg-canvas" role="status" aria-label="Opening the design" />
+      {children ? (
+        <div className="flex h-full items-center justify-center bg-canvas p-6">{children}</div>
+      ) : (
+        <div className="h-full bg-canvas" role="status" aria-label="Opening the design" />
+      )}
     </Layout>
   );
 }
