@@ -28,6 +28,13 @@ export interface GitToken {
   token?: string;
 }
 
+/** Someone else's git tokens here, as the owner sees them. */
+export interface PersonsTokens {
+  user: string;
+  tokens: number;
+  used: number | null;
+}
+
 const uploadId = () => `u${crypto.randomUUID().replace(/-/g, "")}`;
 
 export class ServerRepo {
@@ -204,5 +211,12 @@ export class ServerRepo {
   }
   async revokeToken(id: string): Promise<void> {
     await this.res(`/tokens/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+  /** The owner's only. */
+  peoplesTokens(): Promise<PersonsTokens[]> {
+    return this.json("/tokens/people");
+  }
+  async revokeTokensOf(user: string): Promise<void> {
+    await this.res(`/tokens/people/${encodeURIComponent(user)}`, { method: "DELETE" });
   }
 }

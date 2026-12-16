@@ -3,8 +3,8 @@
 // logos, <details>, tables). A repository can come from anyone, so the HTML
 // goes through an allowlist: no scripts, styles, forms, frames or event
 // handlers, and links only to http(s), mailto, anchors and the repository's
-// own files. Images in the repository show from it; fenced code is
-// highlighted.
+// own files. Images in the repository show from it, remote ones as links;
+// fenced code is highlighted.
 import { Marked } from "marked";
 import { highlightFence } from "appos-ui/highlight";
 
@@ -161,9 +161,20 @@ function image(img: HTMLImageElement, hooks: MarkdownHooks) {
   const src = img.getAttribute("src")?.trim() ?? "";
   img.loading = "lazy";
   img.referrerPolicy = "no-referrer";
-  if (/^https:/i.test(src) || DATA_IMAGE.test(src)) return;
+  if (DATA_IMAGE.test(src)) return;
   img.removeAttribute("src");
-  const path = !src || SCHEME.test(src) || src.startsWith("//") ? undefined : resolvePath(hooks.dir, src);
+  // A remote image would tell its host who read the page and when: a link to it instead (its text, inside a link).
+  if (/^(https?:|\/\/)/i.test(src)) {
+    const label = img.alt || "Image";
+    if (img.closest("a")) return void img.replaceWith(label);
+    const a = document.createElement("a");
+    a.href = src;
+    a.target = "_blank";
+    a.rel = "noreferrer noopener";
+    a.textContent = label;
+    return void img.replaceWith(a);
+  }
+  const path = !src || SCHEME.test(src) ? undefined : resolvePath(hooks.dir, src);
   if (!path) return void img.replaceWith(img.alt);
   void hooks.image(path).then((url) => {
     if (!url) return img.replaceWith(img.alt);

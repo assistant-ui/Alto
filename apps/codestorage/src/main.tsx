@@ -2376,6 +2376,10 @@ async function cloneView(): Promise<ReactNode> {
       </section>
     );
   const [refs, tokens] = await Promise.all([server.refs(), server.tokens().catch(() => [] as GitToken[]), readOpenWeb()]);
+  // The owner also sees everyone else's tokens, by name, to revoke a person's all at once.
+  const isOwner = refs.role === "owner";
+  const [people, profiles] = await Promise.all([isOwner ? server.peoplesTokens().catch(() => []) : [], isOwner && worker ? worker.profiles().catch(() => []) : []]);
+  const nameOf = (user: string) => profiles.find((p) => p.id === user)?.name ?? user;
   const url = cloneUrl();
   return (
     <section aria-label="Clone" className={NARROW}>
@@ -2476,6 +2480,29 @@ async function cloneView(): Promise<ReactNode> {
         </ul>
       ) : (
         <p className={NOTE}>No tokens yet.</p>
+      )}
+      {people.length > 0 && (
+        <>
+          <h3 className="mt-2 text-title">Other people's tokens</h3>
+          <ul aria-label="Other people's tokens" className={cn(BOX, LIST)}>
+            {people.map((p) => (
+              <li key={p.user} className={ITEM}>
+                <span className="grid min-w-0 flex-1 gap-1">
+                  <span className="font-medium break-all">{nameOf(p.user)}</span>
+                  <span className={META}>{`${p.tokens} ${p.tokens === 1 ? "token" : "tokens"} · ${p.used ? `used ${ago(p.used)}` : "not used yet"}`}</span>
+                </span>
+                <ConfirmButton
+                  label="Revoke all"
+                  ask="Revoke all?"
+                  run={async () => {
+                    await server!.revokeTokensOf(p.user);
+                    await render();
+                  }}
+                />
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </section>
   );
