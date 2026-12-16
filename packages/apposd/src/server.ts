@@ -218,7 +218,9 @@ export async function createApposd(options: ApposdOptions) {
         case "_info": {
           if (method !== "GET") return fail(405, "method", "GET.");
           const running = store.build(file.build)?.record;
-          const room = (await (await toFile(id, "control/info")).json()) as { storage: unknown };
+          const res = await toFile(id, "control/info");
+          if (!res.ok) return fromBoxes(res);
+          const room = (await res.json()) as { storage: unknown };
           return json({
             id: file.id,
             className: file.className,
