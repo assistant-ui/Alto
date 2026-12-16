@@ -1,6 +1,7 @@
 import { BundleBuilder } from "wbn";
 import { CHUNK_CUTOFF, CHUNKS_PREFIX, STARTUP_MARKER, chunkTable } from "./swbn/chunks.ts";
 import { findManifestAt, manifestPaths, readBootManifest } from "./swbn/boot-manifest.ts";
+import { equal } from "./swbn/digest.ts";
 import { pathOfUrl, readWbn, wbnText } from "./swbn/wbn.ts";
 
 // Packs a set of files into a Web Bundle. Shared by the browser (dev apps,
@@ -186,7 +187,7 @@ export function manifestRewriter(wbn: Uint8Array): ((edit: (manifest: Record<str
     const startup = files.filter((f) => byPath.get(f.path)!.offset < marker.offset).map((f) => f.path.slice(1));
     files.push({ path: STARTUP_INPUT, body: JSON.stringify(startup) });
   }
-  if (!sameBytes(packFiles(files), wbn)) return undefined;
+  if (!equal(packFiles(files), wbn)) return undefined;
   return (edit) => {
     const body = `${JSON.stringify(edit(found.manifest as Record<string, unknown>), null, 2)}\n`;
     return packFiles(files.map((f) => (f.path === found.path ? { path: f.path, body } : f)));
@@ -196,10 +197,4 @@ export function manifestRewriter(wbn: Uint8Array): ((edit: (manifest: Record<str
 /** The manifest's appos.build in a .wbn, when it has a manifest with one. */
 export function ownBuild(wbn: Uint8Array): number | undefined {
   return readBootManifest(wbn).build;
-}
-
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-  return true;
 }
