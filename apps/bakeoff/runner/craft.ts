@@ -313,7 +313,7 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, claude: Cl
     proxy.revoke(token);
     void client.close();
   }, timeoutMs + GRACE_MS);
-  /** Why the runner wants this run stopped (watchDisk), once it does. */
+  /** Why the runner wants this run stopped (watchDisk, or cancel), once it does. */
   let stopFor: string | undefined;
   live.set(dir, (why) => (stopFor = why));
   try {
@@ -389,7 +389,9 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, claude: Cl
       // Every word of it is the builder's or the target's, which could repeat a secret: redacted, as the output is,
       // before reportOf cuts any of it.
       const clean = <T>(value: T) => JSON.parse(redact(JSON.stringify(value))) as T;
-      const { answers } = await file.call<{ answers: (Answer & { id: string })[] }>("progress", { id: run.id, ...reportOf(clean(status), clean(shown), images), delivered: [...delivered].slice(-CRAFT_LIMITS.cards) });
+      const { answers, stop } = await file.call<{ answers: (Answer & { id: string })[]; stop?: true }>("progress", { id: run.id, ...reportOf(clean(status), clean(shown), images), delivered: [...delivered].slice(-CRAFT_LIMITS.cards) });
+      // Someone on the file stopped the run (cancel).
+      if (stop) stopFor ??= "Stopped.";
       // The file counts an answer sent once it hands it over, so one that fails is kept here and tried again at each
       // look while Craft Anything still waits on its question.
       const waiting = new Set(shown.questions.map((q) => q.id));

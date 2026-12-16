@@ -14,8 +14,9 @@
 // request under appOS's 1 MB cap, cut at line ends where the file is a log (a line is cut only when it alone doesn't
 // fit in a frame), and only up to its last complete line, so a line the agent is still writing waits for the next run. The file refuses a frame at any offset but the end of
 // what it holds, so a run that stopped partway resumes where it stopped, and running it again sends nothing new: it
-// is safe to run on a schedule. It parses nothing: converting is the app's (packages/atif), so a converter fix needs
-// no reimport. Antigravity's files are skipped while the conversation is active (changed in the last 2 minutes).
+// is safe to run on a schedule; a session deleted on the page is skipped. It parses nothing: converting is the app's
+// (packages/atif), so a converter fix needs no reimport. Antigravity's files are skipped while the conversation is
+// active (changed in the last 2 minutes).
 //
 // The sign-in is for this one file wherever its host offers that (the appOS cloud: file-grant.ts
 // and workers/cloud/oauth.ts): `tracelake login <address>` asks for the file's /api, prints the link and the
@@ -253,9 +254,12 @@ function nextFrame(file: LocalFile, start: number, limit: number): { raw: number
 
 /** What the importer asks of the Tracelake file: its routes (backend/src/index.ts). */
 interface Remote {
-  held(machine: string): Promise<{ files: { agent: string; path: string; size: number; tail: string }[]; stored: number; blobs: number }>;
-  /** Answers the size held after the frame, or { offset: size held } when the file refused the offset. */
-  append(machine: string, file: LocalFile, offset: number, frame: Buffer): Promise<{ size: number } | { offset: number }>;
+  held(machine: string): Promise<{ files: { agent: string; path: string; size: number; tail: string }[]; dropped?: { agent: string; session: string }[]; stored: number; blobs: number }>;
+  /**
+   * Answers the size held after the frame, { offset: size held } when the file refused the offset, or { dropped } when
+   * its session was deleted from the file.
+   */
+  append(machine: string, file: LocalFile, offset: number, frame: Buffer): Promise<{ size: number } | { offset: number } | { dropped: true }>;
 }
 
 class Full extends Error {}
@@ -284,11 +288,14 @@ function pendingRaw(files: LocalFile[], held: Map<string, { size: number }>, sin
  * Sends every file's new bytes, sessions newest first. Stops at the first refusal that says the Tracelake file is full
  * (Report.full); any other failure throws, and a rerun resumes.
  */
-async function importAll(remote: Remote, files: LocalFile[], options: { machine: string; since?: number; say?: (line: string) => void; wholes?: Wholes }): Promise<Report> {
+async function importAll(remote: Remote, local: LocalFile[], options: { machine: string; since?: number; say?: (line: string) => void; wholes?: Wholes }): Promise<Report> {
   const wholes = options.wholes ?? {};
   const say = options.say ?? (() => {});
   const now = Date.now();
-  const { files: heldList } = await remote.held(options.machine);
+  const { files: heldList, dropped = [] } = await remote.held(options.machine);
+  // Sessions deleted on the page: nothing of them is sent, nor counted as still to send.
+  const deleted = new Set(dropped.map((d) => `${d.agent}\n${d.session}`));
+  const files = local.filter((f) => !deleted.has(`${f.agent}\n${f.session}`));
   const held = new Map(heldList.map((h) => [`${h.agent}\n${h.path}`, h]));
   const report: Report = { sessions: 0, files: 0, changed: 0, raw: 0, sent: 0, frames: 0, skipped: 0 };
   for (const session of sessionsOf(files, options.since)) {
@@ -330,6 +337,11 @@ async function importAll(remote: Remote, files: LocalFile[], options: { machine:
             return report;
           }
           throw error;
+        }
+        if ("dropped" in answer) {
+          // Deleted on the page since this run read what the file holds: skipped, and not counted as changed.
+          report.changed--;
+          break;
         }
         if ("offset" in answer) {
           // The file holds another length than asked after (another run, or a frame it lost): go from what it holds.
@@ -399,6 +411,7 @@ function remoteOver(call: (path: string, init?: RequestInit) => Promise<Response
       const q = new URLSearchParams({ machine, agent: file.agent, path: file.path, offset: String(offset) });
       const res = await call(`/api/append?${q}`, { method: "POST", headers: { "content-type": "application/zstd" }, body: new Uint8Array(frame) });
       if (res.status === 409) return { offset: Number(((await res.json()) as { size?: number }).size ?? 0) };
+      if (res.status === 410) return { dropped: true };
       if (res.status === 507) throw new Full(((await res.json().catch(() => ({}))) as { message?: string }).message ?? "The Tracelake file is full.");
       if (!res.ok) throw await fail(res);
       return (await res.json()) as { size: number };

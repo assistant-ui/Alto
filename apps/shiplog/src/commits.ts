@@ -21,12 +21,17 @@ export interface Commit {
 
 export type Order = "newest" | "oldest";
 
+/** The longest subject, and name or person, the index keeps (backend/index.ts refuses a batch with a longer one). */
+export const MAX_SUBJECT = 1000;
+export const MAX_NAME = 200;
+
+/** Cut to what the index keeps: one commit with a longer subject or name would stop every sync at its batch. */
 export function fromGithub(c: GithubCommit): Commit {
-  const name = c.commit.author?.name || c.author?.login || "unknown";
+  const name = (c.commit.author?.name || c.author?.login || "unknown").slice(0, MAX_NAME);
   return {
     sha: c.sha,
-    subject: c.commit.message.split("\n", 1)[0]!,
-    person: c.author?.login ?? name,
+    subject: c.commit.message.split("\n", 1)[0]!.slice(0, MAX_SUBJECT),
+    person: c.author?.login.slice(0, MAX_NAME) ?? name,
     name,
     at: Date.parse(c.commit.committer?.date ?? c.commit.author?.date ?? "") || 0,
   };

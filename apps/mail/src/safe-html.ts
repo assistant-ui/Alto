@@ -1,11 +1,12 @@
 // An email's HTML made safe to show: DOMPurify in this browser's own parser, then a pass that keeps nothing able to
-// reach out. Shown in a shadow root (main.tsx), so the email's styles stay inside it. Besides this, the page's own CSP
-// (appOS's sandbox: scripts from the app only, images from the app or data: only) stops what might be left.
+// reach out. Shown in a shadow root (main.tsx) as these nodes, never parsed again, so the email's styles stay inside
+// it and a style's text never becomes markup. Besides this, the page's own CSP (vite.config.ts: scripts from the app
+// only, styles, images and fonts from the app or inline or data: only) stops what might be left.
 //
 // - No scripts, frames, objects, forms or inputs, meta, link or base, SVG or MathML, media.
 // - Remote images never load: an <img> keeps only a data: source (inline images); every other one goes, counted.
 // - CSS stays (newsletters need it) but can't import or fetch: @import and url(…) that isn't data: are taken out.
-// - Links open outside the app (http, https, mailto only), without the app as referrer.
+// - Links (and image map areas) open outside the app (http, https, mailto only), without the app as referrer.
 import DOMPurify from "dompurify";
 
 const FORBID_TAGS = ["form", "input", "button", "textarea", "select", "option", "iframe", "frame", "frameset", "object", "embed", "script", "noscript", "meta", "link", "base", "svg", "math", "video", "audio", "source", "track", "template", "portal", "dialog", "picture"];
@@ -24,7 +25,7 @@ export function quietCss(css: string): { css: string; removed: number } {
 }
 
 export interface SafeMail {
-  html: string;
+  body: DocumentFragment;
   /** Remote images (and CSS fetches) that were taken out. */
   blocked: number;
 }
@@ -58,14 +59,12 @@ export function safeMailHtml(raw: string): SafeMail {
     blocked += q.removed;
     style.textContent = q.css;
   }
-  for (const a of [...frag.querySelectorAll("a")]) {
+  for (const a of [...frag.querySelectorAll("a, area")]) {
     const href = a.getAttribute("href") ?? "";
     if (SAFE_LINK.test(href.trim())) {
       a.setAttribute("target", "_blank");
       a.setAttribute("rel", "noopener noreferrer");
     } else a.removeAttribute("href");
   }
-  const holder = document.createElement("div");
-  holder.append(frag);
-  return { html: holder.innerHTML, blocked };
+  return { body: frag, blocked };
 }

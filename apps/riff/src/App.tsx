@@ -1,6 +1,7 @@
 import { Mic, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { appos } from "@assistant-ui/appos";
+import { appos, type LiveWorker } from "@assistant-ui/appos";
+import { useCanWrite } from "appos-ui/live";
 import { DEFAULT_SPEAKER_NAME, type Utterance } from "@shared/protocol";
 import { subjectsFromFile } from "@shared/timeline";
 import { useStickToBottom } from "@/hooks/use-stick-to-bottom";
@@ -19,7 +20,7 @@ import { useTranscription } from "@/hooks/use-transcription";
 import { useVocabulary } from "@/hooks/use-vocabulary";
 import { buildTimeline } from "@/lib/timeline";
 import { parse } from "@/engine/subjects-file";
-import { type Recording, useRecording, useRecordingState } from "@/engine/store";
+import { openFile, type Recording, useRecording, useRecordingState } from "@/engine/store";
 
 /** The subject with the most talk time names the recording. */
 function mainSubjectTitle(subjects: readonly { title: string; spans: { start: number; end: number }[] }[]) {
@@ -31,27 +32,46 @@ function mainSubjectTitle(subjects: readonly { title: string; spans: { start: nu
   return best?.title ?? null;
 }
 
+function CantOpen() {
+  return (
+    <div role="alert" className="flex h-dvh flex-col items-center justify-center gap-3 p-6 text-center">
+      <p>This recording can't be opened right now. Nothing in it was changed.</p>
+      <button type="button" className="rounded-md border px-3 py-1.5 text-sm" onClick={() => location.reload()}>
+        Try again
+      </button>
+    </div>
+  );
+}
+
 /** One frame is one recording: the appOS file it was opened as. */
 export default function App() {
-  const recording = useRecording();
+  const [file, setFile] = useState<{ worker?: LiveWorker } | "failed">();
+  useEffect(() => {
+    openFile().then(setFile, (e: unknown) => {
+      // Not knowing which file this is (or unable to read it), the page opens none, and writes none, until it asks again.
+      console.error("[riff] couldn't open the recording:", e);
+      setFile("failed");
+    });
+  }, []);
+  if (!file) return null;
+  if (file === "failed") return <CantOpen />;
+  return <Opened worker={file.worker} />;
+}
+
+/** Mounted once the file is known, so the person's role is known before the recording opens, and followed while it's open. */
+function Opened({ worker }: { worker?: LiveWorker }) {
+  // A file on this device has no roles: it is the person's own.
+  const writer = useCanWrite(worker);
+  const recording = useRecording(writer);
   if (!recording) return null;
-  if (recording === "failed") {
-    return (
-      <div role="alert" className="flex h-dvh flex-col items-center justify-center gap-3 p-6 text-center">
-        <p>This recording can't be opened right now. Nothing in it was changed.</p>
-        <button type="button" className="rounded-md border px-3 py-1.5 text-sm" onClick={() => location.reload()}>
-          Try again
-        </button>
-      </div>
-    );
-  }
+  if (recording === "failed") return <CantOpen />;
   // A read-only tab that takes over gets a new Recording, and a fresh view of it.
-  return <SessionView key={String(recording.readOnly)} recording={recording} />;
+  return <SessionView key={String(recording.readOnly)} recording={recording} writer={writer} />;
 }
 
 const exportDate = new Intl.DateTimeFormat([], { month: "short", day: "numeric" });
 
-function SessionView({ recording }: { recording: Recording }) {
+function SessionView({ recording, writer }: { recording: Recording; writer: boolean }) {
   const state = useRecordingState(recording);
   const session = recording.session;
   const readOnly = recording.readOnly;
@@ -106,6 +126,7 @@ function SessionView({ recording }: { recording: Recording }) {
   const blocks = useMemo(() => buildTimeline(subjects, file.timeline), [subjects, file]);
   const timelineScroll = useStickToBottom<HTMLDivElement>(blocks);
   const updating = runs.some((run) => run.status === "running");
+  const undoable = !readOnly && runs.some((run) => run.after === subjectsText);
   const active = status === "listening" || status === "connecting";
   // One page is one session: stopping pauses the clock, and starting again continues after the last thing heard.
   const recorded = Math.max(elapsed, transcript.at(-1)?.end ?? 0);
@@ -142,7 +163,7 @@ function SessionView({ recording }: { recording: Recording }) {
           <>
             {readOnly && (
               <p role="status" className="flex basis-full justify-end text-xs text-muted-foreground">
-                This recording is open in another tab. This tab follows it, and takes over when that one closes.
+                {writer ? "This recording is open in another tab. This tab follows it, and takes over when that one closes." : "View only"}
               </p>
             )}
             {/* Under the record button, so it is never hidden behind the controls floating over the timeline. */}
@@ -167,6 +188,7 @@ function SessionView({ recording }: { recording: Recording }) {
           <CommandBar
             runs={runs}
             disabled={readOnly || subjects.length === 0}
+            onUndo={undoable ? () => session.undoReorganize() : undefined}
             onCommand={(instruction) => {
               if (!session.reorganize("a command from the person running the session.", instruction)) {
                 throw new Error("The agent is already reworking the map; try again when it finishes.");

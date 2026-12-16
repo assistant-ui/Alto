@@ -2,25 +2,28 @@
 // blueprints (philosophies and specs), and what waits for you first: proposals to decide, and edits to look at. One
 // blueprint as a page of text, under its constraints; every change as a plain file diff, and a revision as only what
 // changed since you last looked at it. An edit is in effect already: it looks good, or goes back with your comment to
-// the agent that made it. A proposal is acknowledged in one tap; rejecting and sending back take a line. Each decision
-// moves on to the next change that waits. The page reads again as the file changes (its Statewire state, mcp.ts),
-// without moving what you're reading; nothing spins. Everything is read from and written to the file's LiveWorker
-// (backend/src/index.ts); nothing is kept here. Drawn with appos-ui, as nomOS and the Board are.
+// the agent that made it. A proposal is acknowledged in one tap (a removal asks first); rejecting and sending back take
+// a line. Only the owner gets these decisions; an editor or viewer reads. Each decision moves on to the next change
+// that waits. The page reads again as the file changes (its Statewire state, mcp.ts), without moving what you're
+// reading; nothing spins, and a line under the header says when the file can't be reached. Everything is read from and
+// written to the file's LiveWorker (backend/src/index.ts); nothing is kept here. Drawn with appos-ui, as nomOS and the
+// Board are.
 //
 // Routes (the page's own paths, so a shell can open one: appos:navigate):
-//   /                    what waits for you, the blueprints, the reviews, what went back to its author
+//   /                    what waits for you, the blueprints, the reviews, what went back to its author, the removed
 //   /b/<id>              a blueprint, read whole; ?p=<n> puts that change in front, as its diff
-//   /b/<id>/history      its versions (who made each, why, when), what wasn't taken, and removing it
+//   /b/<id>/history      its versions (who made each, why, when), what wasn't taken, and removing or restoring it
 //   /b/<id>/v/<n>        version n, as its diff from the one before
 //   /r                   hunch reviews: trust per principle, the philosophy edits waiting, the reviews (reviews.tsx)
 //   /r/<n>               one review: its hunches, your agree or disagree on each, and the hunches it missed
 import "./styles.css";
 import { appos } from "@assistant-ui/appos";
 import { cloudTransport } from "@assistant-ui/appos/statewire";
-import { Button, Textarea } from "appos-ui";
+import { Button, confirm, Textarea } from "appos-ui";
 import { History } from "lucide-react";
 import { DiffRows, LineCounts, lineDiff, patchLines, tally, type DiffLine } from "appos-ui/diff";
 import { keep, kept } from "appos-ui/kept";
+import { Offline } from "appos-ui/live";
 import { composing } from "appos-ui/keys";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -28,7 +31,7 @@ import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
 import type { Proposal } from "../backend/src/store";
 import { inline, render } from "./markdown";
-import { call, Colophon, errorText, go, Header, keepPlace, Link, liveWorker, onNavigate, Page, plural, post, Quiet, reportSelection, Row, Screen, Section, setMarkSpace, setWorker, Tag, Time } from "./page";
+import { call, Colophon, errorText, go, Header, isOwner, keepPlace, Link, liveWorker, onNavigate, Page, plural, post, Quiet, reportSelection, Row, Screen, Section, setMarkSpace, setWorker, Status, Tag, Time } from "./page";
 import { ReviewRow, ReviewScreen, ReviewsScreen } from "./reviews";
 import { blueprintShown, liveRead, load, routeOf, type Asking, type BlueprintShown, type HistoryShown, type Listed, type Shown, type Summary, type View } from "./routes";
 
@@ -148,7 +151,7 @@ function whatOf(p: Proposal): string {
 // The list.
 
 function ListScreen({ s }: { s: Extract<Shown, { name: "list" }> }) {
-  const { blueprints, waiting, back, reviews } = s;
+  const { blueprints, waiting, back, removed, reviews } = s;
   const unjudged = reviews.filter((r) => r.waiting);
   const titles = new Map(blueprints.map((b) => [b.id, b.title]));
   const change = (p: Summary, meta: string) => {
@@ -203,7 +206,7 @@ function ListScreen({ s }: { s: Extract<Shown, { name: "list" }> }) {
       {waiting.length > 0 && <Section title="Waiting for you">{waiting.map((p) => change(p, `${p.edit ? ` · version ${p.version}` : ""}${p.revision > 1 ? " · revised" : ""}`))}</Section>}
       {group("Philosophy", blueprints.filter((b) => b.kind === "philosophy"))}
       {group("Specs", blueprints.filter((b) => b.kind === "spec"))}
-      {!blueprints.length && <Quiet>No blueprints yet. Agents write specs and propose philosophies here.</Quiet>}
+      {!blueprints.length && !removed.length && <Quiet>No blueprints yet. Agents write specs and propose philosophies here.</Quiet>}
       {reviews.length > 0 && (
         <Section title="Reviews">
           {unjudged.slice(0, 5).map((r) => (
@@ -215,6 +218,23 @@ function ListScreen({ s }: { s: Extract<Shown, { name: "list" }> }) {
       {back.length > 0 && (
         <Section title="Sent back with your comment" quiet>
           {back.map((p) => change(p, ` · waits for ${p.by}`))}
+        </Section>
+      )}
+      {removed.length > 0 && (
+        <Section title="Removed" quiet>
+          {removed.map((b) => (
+            <Row
+              key={b.id}
+              to={`/b/${b.id}/history`}
+              title={b.title}
+              meta={
+                <>
+                  {`Removed in version ${b.version} · `}
+                  <Time at={b.updated} />
+                </>
+              }
+            />
+          ))}
         </Section>
       )}
     </Screen>
@@ -358,11 +378,22 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
   const said = front.notes.filter((n) => n.kind === "comment" || n.kind === "reply" || (n.kind === "revised" && n.revision > 1));
   const ask = (kind: Asking["kind"]) => patch({ asking: { kind, text: "" }, failed: undefined });
   const stale = !!s.revised;
-  const buttons =
-    p.status === "pending"
+  // Acknowledging a removal removes the blueprint: it reads so, and asks first.
+  const removal = p.kind !== "constraint" && !p.text;
+  const title = data.blueprint?.title ?? p.blueprint;
+  const buttons = !isOwner()
+    ? []
+    : p.status === "pending"
       ? [
-          <Button key="a" size="lg" disabled={busy || conflict || stale} className="max-sm:flex-1" onClick={() => void acknowledge(p, front.landing)}>
-            {busy ? "Acknowledging" : "Acknowledge"}
+          <Button
+            key="a"
+            size="lg"
+            variant={removal ? "destructive" : "default"}
+            disabled={busy || conflict || stale}
+            className="max-sm:flex-1"
+            onClick={async () => (!removal || (await confirm({ title: `Remove ${title}?`, text: "It leaves your list. You can restore it from its history.", action: "Remove" }))) && void acknowledge(p, front.landing)}
+          >
+            {busy ? (removal ? "Removing" : "Acknowledging") : removal ? "Remove" : "Acknowledge"}
           </Button>,
           <Button key="c" size="lg" variant="outline" disabled={busy || stale} className="max-sm:flex-1" onClick={() => ask("comment")}>
             Send back
@@ -513,7 +544,7 @@ function RuleForm({ s }: { s: BlueprintShown }) {
           {s.busy ? "Saving" : rule.id === undefined ? "Add" : "Save"}
         </Button>
         {rule.id !== undefined && (
-          <Button type="button" variant="destructive" disabled={s.busy} className="max-sm:flex-1" onClick={() => void saveRule(s.page.id, { id: rule.id, remove: true, was: rule.was })}>
+          <Button type="button" variant="destructive" disabled={s.busy} className="max-sm:flex-1" onClick={async () => (await confirm({ title: "Remove this constraint?", text: "Agents stop following it, and it can't be brought back.", action: "Remove" })) && void saveRule(s.page.id, { id: rule.id, remove: true, was: rule.was })}>
             Remove
           </Button>
         )}
@@ -528,6 +559,7 @@ function RuleForm({ s }: { s: BlueprintShown }) {
 /** A blueprint's constraints, over its text: its hard rules, which only you make, change or remove. */
 function Constraints({ s }: { s: BlueprintShown }) {
   const { page, rule } = s;
+  const owner = isOwner();
   return (
     <section className="mb-7" aria-label="Constraints">
       <h2 className="mb-1.5 text-meta font-medium text-muted-foreground">Constraints</h2>
@@ -540,7 +572,7 @@ function Constraints({ s }: { s: BlueprintShown }) {
           ) : (
             <li key={c.id} className="flex items-start justify-between gap-3 border-l-2 border-brand/60 pl-3">
               <span className="text-message">{inline(c.text)}</span>
-              {!rule && (
+              {!rule && owner && (
                 <Button variant="ghost" size="sm" className="-my-0.5 text-muted-foreground" onClick={() => patch({ rule: { id: c.id, text: c.text, was: c.text }, failed: undefined })}>
                   Change
                 </Button>
@@ -554,7 +586,7 @@ function Constraints({ s }: { s: BlueprintShown }) {
           </li>
         )}
       </ul>
-      {!rule && (
+      {!rule && owner && (
         <Button variant="ghost" size="sm" className="mt-1 -ml-2.5 text-muted-foreground" onClick={() => patch({ rule: { text: "" }, failed: undefined })}>
           Add a constraint
         </Button>
@@ -613,7 +645,7 @@ function BlueprintScreen({ s }: { s: BlueprintShown }) {
                 {data.reviews === 1 ? "1 review judged against it" : `${data.reviews} reviews judged against it`}
               </Link>
             )}
-            {!ruled && data.blueprint?.kind === "spec" && !data.removed && (
+            {!ruled && data.blueprint?.kind === "spec" && !data.removed && isOwner() && (
               <>
                 {" · "}
                 <button type="button" className="underline underline-offset-2" onClick={() => patch({ rule: { text: "" }, failed: undefined })}>
@@ -630,12 +662,12 @@ function BlueprintScreen({ s }: { s: BlueprintShown }) {
 
 // History and versions.
 
-/** You remove a blueprint: it leaves the list at once, and its versions stay. */
-async function removeBlueprint(id: string, version: number | undefined) {
+/** You remove a blueprint (it leaves the list at once, and its versions stay), or restore a removed one. */
+async function onBlueprint(id: string, action: "remove" | "restore", version?: number) {
   patchHistory({ busy: true, failed: undefined });
   try {
-    await post(`/blueprints/${id}/remove`, version === undefined ? {} : { version });
-    go("/", true);
+    await post(`/blueprints/${id}/${action}`, version === undefined ? {} : { version });
+    go(action === "remove" ? "/" : `/b/${id}`, true);
   } catch (e) {
     patchHistory({ busy: false, failed: errorText(e) });
   }
@@ -680,14 +712,22 @@ function HistoryScreen({ s }: { s: HistoryShown }) {
           ))}
         </Section>
       )}
-      {data.blueprint && !data.removed && (
+      {data.blueprint && data.removed && isOwner() && (
+        <div className="mt-2 flex flex-col items-start gap-2">
+          <Button variant="outline" disabled={s.busy} onClick={() => void onBlueprint(id, "restore")}>
+            {s.busy ? "Restoring" : "Restore"}
+          </Button>
+          {s.failed && <p className="text-sm text-destructive">{s.failed}</p>}
+        </div>
+      )}
+      {data.blueprint && !data.removed && isOwner() && (
         <div className="mt-2">
           {s.removing ? (
             <div className="flex flex-col gap-2.5 rounded-surface border p-3.5">
-              <p>{`Remove ${title}? It leaves your list, and its versions stay here.`}</p>
+              <p>{`Remove ${title}? It leaves your list, and you can restore it here.`}</p>
               {s.failed && <p className="text-sm text-destructive">{s.failed}</p>}
               <div className="flex flex-wrap gap-2">
-                <Button variant="destructive" disabled={s.busy} className="max-sm:flex-1" onClick={() => void removeBlueprint(id, data.blueprint?.version)}>
+                <Button variant="destructive" disabled={s.busy} className="max-sm:flex-1" onClick={() => void onBlueprint(id, "remove", data.blueprint?.version)}>
                   {s.busy ? "Removing" : "Remove"}
                 </Button>
                 <Button variant="outline" className="max-sm:flex-1" onClick={() => patchHistory({ removing: false, failed: undefined })}>
@@ -777,7 +817,7 @@ function App() {
   }, []);
   // Live: each change in the file moves its head, and the page reads in what changed.
   const [transport] = useState(() => cloudTransport<Live>(liveWorker()));
-  const { state } = useStatewire<Live | undefined>({ transport });
+  const { state, connection } = useStatewire<Live | undefined>({ transport });
   const head = state?.head;
   const heard = useRef<number | undefined>(undefined);
   useEffect(() => {
@@ -788,6 +828,11 @@ function App() {
     if (head !== was) void refresh();
   }, [head]);
   if (!s) return null;
+  // Writes go over REST, so a dropped stream only means what's shown may be behind.
+  return <Status value={<Offline connection={connection} className="border-b px-gutter py-1.5" />}>{screenOf(s)}</Status>;
+}
+
+function screenOf(s: Shown) {
   switch (s.name) {
     case "list":
       return <ListScreen s={s} />;

@@ -4,19 +4,21 @@
 // the first commit (src/sync.ts).
 // The page reads GitHub (appos.github.fetch) and hands the commits here; nothing here calls GitHub.
 import { DurableObject } from "cloudflare:workers";
-import type { Commit } from "../src/commits.ts";
-import type { Index, IndexState } from "../src/sync.ts";
+import { MAX_NAME, MAX_SUBJECT, type Commit } from "../src/commits.ts";
+import { INDEX_PAGE, type Index, type IndexState } from "../src/sync.ts";
 
 type Env = { appos: { identity: { roles: readonly string[] } } };
 type Row = Record<string, string | number | null>;
 
 const REPO = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
+/** The most commits a file keeps, over every repository: far past a real one's history, and under the file's quota with every field full. */
+const MAX_COMMITS = 50_000;
 const isSha = (s: unknown): s is string => typeof s === "string" && /^[0-9a-f]{40}$/.test(s);
 const isCommit = (c: unknown): c is Commit => {
   const v = c as Commit | null;
   return (
-    typeof v === "object" && v !== null && isSha(v.sha) && typeof v.subject === "string" && v.subject.length <= 1000 &&
-    typeof v.person === "string" && v.person.length <= 200 && typeof v.name === "string" && v.name.length <= 200 && typeof v.at === "number"
+    typeof v === "object" && v !== null && isSha(v.sha) && typeof v.subject === "string" && v.subject.length <= MAX_SUBJECT &&
+    typeof v.person === "string" && v.person.length <= MAX_NAME && typeof v.name === "string" && v.name.length <= MAX_NAME && typeof v.at === "number"
   );
 };
 
@@ -37,12 +39,13 @@ export class Shiplog extends DurableObject<Env> {
     return repo;
   }
 
-  /** The repository's index: every commit kept, newest first, and how far the backfill got. */
-  index(repo: unknown): Index {
+  /** The repository's index: INDEX_PAGE of its commits, newest first (after `after`, the last of the page before), and how far the backfill got. */
+  index(repo: unknown, after?: { at: unknown; sha: unknown }): Index {
     const r = this.#repo(repo);
+    if (after !== undefined && !(Number.isFinite(after?.at) && isSha(after?.sha))) throw new Error("Not a commit to page after.");
     const commits = this.#sql<{ sha: string; subject: string; person: string; name: string; at: number }>(
-      `SELECT sha, subject, person, name, at FROM commits WHERE repo = ? ORDER BY at DESC, sha`,
-      r,
+      `SELECT sha, subject, person, name, at FROM commits WHERE repo = ? ${after ? "AND (at < ? OR (at = ? AND sha > ?))" : ""} ORDER BY at DESC, sha LIMIT ?`,
+      r, ...(after ? [after.at, after.at, after.sha] : []), INDEX_PAGE,
     );
     const [state] = this.#sql<{ top: string | null; head: string | null; page: number | null; done: number }>(`SELECT top, head, page, done FROM state WHERE repo = ?`, r);
     return { commits, top: state?.top ?? null, cursor: state?.head && state.page ? { head: state.head, page: state.page } : null, done: !!state?.done };
@@ -58,6 +61,7 @@ export class Shiplog extends DurableObject<Env> {
     if (top !== undefined && !isSha(top)) throw new Error("Not a head.");
     if (cursor !== undefined && !(isSha(cursor?.head) && Number.isInteger(cursor?.page) && cursor!.page >= 1)) throw new Error("Not a backfill cursor.");
     if (done !== undefined && typeof done !== "boolean") throw new Error("Not a backfill state.");
+    if (this.#sql<{ n: number }>(`SELECT count(*) AS n FROM commits`)[0]!.n + commits.length > MAX_COMMITS) throw new Error(`This index keeps at most ${MAX_COMMITS.toLocaleString("en-US")} commits.`);
     this.ctx.storage.transactionSync(() => {
       for (const c of commits) this.#sql(`INSERT OR IGNORE INTO commits (repo, sha, subject, person, name, at) VALUES (?, ?, ?, ?, ?, ?)`, r, c.sha, c.subject, c.person, c.name, c.at);
       this.#sql(`INSERT OR IGNORE INTO state (repo) VALUES (?)`, r);

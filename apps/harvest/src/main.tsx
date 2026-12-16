@@ -3,11 +3,12 @@
 // perf source opens on its dashboard: its counts by status, what's open (most severe, then most recently seen), what
 // came back, and what's parked, with why and until when. Each item's first line is its title; the rest folds under
 // it, with its history. Every triage says why: Park, Kill and putting an item back in New ask for a reason first, and
-// Fixed (errors and perf) asks where. The last reason (a person's, or an agent's from harvest mark, with its links)
-// shows under the item. Everything is read from and written to the file's LiveWorker (backend/src/index.ts); nothing
-// is kept here. The page is live: the file's head moves with every change (Statewire, as the baseline app's page
-// syncs), and the page reads what it shows again. Drawn with appos-ui, as nomOS and the Board are: quiet, no spinners,
-// nothing moves.
+// Fixed (errors and perf) asks where. An item an agent left elsewhere (needs you, in progress, fixed) goes back to New
+// with its answer. Only the owner and editors get these buttons. The last reason (a person's, or an agent's from
+// harvest mark, with its links) shows under the item. Everything is read from and written to the file's LiveWorker
+// (backend/src/index.ts); nothing is kept here. The page is live: the file's head moves with every change (Statewire,
+// as the baseline app's page syncs), and the page reads what it shows again; a line under the tabs says when the file
+// can't be reached. Drawn with appos-ui, as nomOS and the Board are: quiet, no spinners, nothing moves.
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "@assistant-ui/appos/statewire";
@@ -15,6 +16,7 @@ import { Button, cn, Input, SEGMENT, SEGMENT_ON, SEGMENTS } from "appos-ui";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import { Offline, useCanWrite } from "appos-ui/live";
 import { useStatewire } from "statewire";
 import type { Dashboard, Facts, Item, Mark, Page, Source, State, Step } from "../backend/src/items";
 
@@ -221,6 +223,8 @@ function Harvest({ startProblem }: { startProblem?: string }) {
   /** Items whose triage is on its way: one at a time each, so a later choice never lands before an earlier one. */
   const sending = useRef(new Set<string>());
   const [, setSent] = useState(0);
+  // Without a file (start() failed) no items load, so no row asks.
+  const canEdit = useCanWrite(worker);
 
   const counts = view === "overview" ? board?.counts : page?.counts;
   const sources = (view === "overview" ? board : page)?.sources;
@@ -405,6 +409,9 @@ function Harvest({ startProblem }: { startProblem?: string }) {
     const seen = item.facts?.lastSeen ? Date.parse(item.facts.lastSeen) : NaN;
     const at = Number.isNaN(seen) ? item.at : seen;
     const ended = item.state === "snoozed" || item.state === "park" ? item.until : undefined;
+    const actions = ACTIONS.filter((a) => !a.cases || item.source !== "review");
+    // Not new and in no state a button here undoes (needs you, in progress, snoozed, invalid; a review item's fixed).
+    const elsewhere = item.state !== "new" && !actions.some((a) => a.state === item.state);
     return (
       <article key={item.id} className="border-b py-2.5">
         <button type="button" aria-expanded={isOpen} onClick={() => toggle(item.id)} className="flex w-full items-baseline gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
@@ -429,14 +436,21 @@ function Harvest({ startProblem }: { startProblem?: string }) {
           </Button>
         )}
         {isOpen && full?.history && <History steps={full.history} />}
-        <div className="mt-1.5 ml-4 flex items-center gap-0.5">
-          {ACTIONS.filter((a) => !a.cases || item.source !== "review").map((a) => (
-            <Button key={a.state} variant="ghost" size="sm" aria-pressed={item.state === a.state} className="text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground" onClick={() => choose(item, a.state)}>
-              {a.label}
-            </Button>
-          ))}
-          {failed.has(item.id) && <span className="ml-2 text-meta text-destructive">{failed.get(item.id)}</span>}
-        </div>
+        {canEdit && (
+          <div className="mt-1.5 ml-4 flex items-center gap-0.5">
+            {actions.map((a) => (
+              <Button key={a.state} variant="ghost" size="sm" aria-pressed={item.state === a.state} className="text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground" onClick={() => choose(item, a.state)}>
+                {a.label}
+              </Button>
+            ))}
+            {elsewhere && (
+              <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => choose(item, "new")}>
+                Back to New
+              </Button>
+            )}
+            {failed.has(item.id) && <span className="ml-2 text-meta text-destructive">{failed.get(item.id)}</span>}
+          </div>
+        )}
         {asking?.id === item.id && (
           <ReasonForm to={asking.to} note={asking.note} sending={sending.current.has(item.id)} onNote={(n) => setAsking({ ...asking, note: n })} onSend={() => void triage(item, asking.to, asking.note.trim())} onCancel={() => setAsking(undefined)} />
         )}
@@ -474,20 +488,24 @@ function Harvest({ startProblem }: { startProblem?: string }) {
             ))}
           </div>
         </nav>
+        {worker && <Live worker={worker} onChange={() => void load(shown.current.source, shown.current.view).catch((e: unknown) => setProblem(errorText(e)))} />}
       </header>
       <main aria-live="polite" className="mx-auto max-w-3xl px-gutter pt-1 pb-6">
         {body}
       </main>
-      {worker && <Live worker={worker} onChange={() => void load(shown.current.source, shown.current.view).catch((e: unknown) => setProblem(errorText(e)))} />}
       {worker && <HowAgentsPost />}
     </div>
   );
 }
 
-/** The file's head over Statewire: each change moves it, and `onChange` reads what the page shows again. */
+/**
+ * The file's head over Statewire: each change moves it, and `onChange` reads what the page shows again. While the
+ * stream is down, a line says what's shown may be behind (triage goes over REST, so nothing waits to save).
+ */
 function Live({ worker, onChange }: { worker: LiveWorker; onChange: () => void }) {
   const [transport] = useState(() => cloudTransport<{ head: number }>(worker));
-  const head = useStatewire<{ head: number } | undefined>({ transport }).state?.head;
+  const { state, connection } = useStatewire<{ head: number } | undefined>({ transport });
+  const head = state?.head;
   const heard = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (head === undefined) return;
@@ -496,7 +514,7 @@ function Live({ worker, onChange }: { worker: LiveWorker; onChange: () => void }
     // The first head too: a change between the first read and the stream's start shows without waiting for another.
     if (head !== was) onChange();
   }, [head]);
-  return null;
+  return <Offline connection={connection} className="border-t px-gutter py-1.5" />;
 }
 
 /** How agents post: the harvest CLI, signed in to this file (its link from Share). */

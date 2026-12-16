@@ -20,8 +20,8 @@ export interface CborItem {
   value: CborValue;
   start: number;
   end: number;
-  /** For arrays and maps: the items inside, with their byte ranges. */
-  items?: CborItem[];
+  /** For arrays and maps: the items inside, with their byte ranges. Always set, so every item has one shape. */
+  items: CborItem[] | undefined;
 }
 
 const MAX_DEPTH = 16;
@@ -35,13 +35,19 @@ export class CborError extends Error {
   }
 }
 
-/** An item's first bytes at `at`: its major type, its argument, and where what follows starts. */
-export function cborHead(bytes: Uint8Array, at: number): { major: number; arg: bigint; next: number } {
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const encoder = new TextEncoder();
+
+/**
+ * An item's first bytes at `at`: its major type, its argument, and where what follows starts. `arg` is a number, exact up
+ * to Number.MAX_SAFE_INTEGER; readItem reads bigger integers again as BigInt (big).
+ */
+export function cborHead(bytes: Uint8Array, at: number): { major: number; arg: number; next: number } {
   if (at >= bytes.length) throw new CborError("CBOR: unexpected end of data", true);
   const first = bytes[at];
   const major = first >> 5;
   const info = first & 31;
-  if (info < 24) return { major, arg: BigInt(info), next: at + 1 };
+  if (info < 24) return { major, arg: info, next: at + 1 };
   const size = info === 24 ? 1 : info === 25 ? 2 : info === 26 ? 4 : info === 27 ? 8 : 0;
   if (size === 0) {
     throw new CborError(
@@ -49,17 +55,20 @@ export function cborHead(bytes: Uint8Array, at: number): { major: number; arg: b
     );
   }
   if (at + 1 + size > bytes.length) throw new CborError("CBOR: unexpected end of data", true);
-  let arg = 0n;
-  for (let i = 0; i < size; i++) arg = (arg << 8n) | BigInt(bytes[at + 1 + i]);
+  let arg = 0;
+  for (let i = 0; i < size; i++) arg = arg * 256 + bytes[at + 1 + i];
   // Shortest form only: a value that fits a smaller encoding must use it.
-  const min = size === 1 ? 24n : 1n << BigInt((size / 2) * 8);
+  const min = size === 1 ? 24 : 2 ** ((size / 2) * 8);
   if (arg < min) throw new CborError("CBOR: non-minimal integer encoding");
   return { major, arg, next: at + 1 + size };
 }
 
-function length(arg: bigint, bytes: Uint8Array, at: number): number {
-  if (arg > BigInt(bytes.length - at)) throw new CborError("CBOR: length runs past the end", true);
-  return Number(arg);
+/** The exact 64-bit argument of the item at `at`, for integers past Number.MAX_SAFE_INTEGER. */
+const big = (bytes: Uint8Array, at: number) => new DataView(bytes.buffer, bytes.byteOffset).getBigUint64(at + 1);
+
+function length(arg: number, bytes: Uint8Array, at: number): number {
+  if (arg > bytes.length - at) throw new CborError("CBOR: length runs past the end", true);
+  return arg;
 }
 
 function readItem(bytes: Uint8Array, at: number, depth: number): CborItem {
@@ -67,24 +76,22 @@ function readItem(bytes: Uint8Array, at: number, depth: number): CborItem {
   const { major, arg, next } = cborHead(bytes, at);
   switch (major) {
     case 0:
-      return { value: arg <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(arg) : arg, start: at, end: next };
-    case 1: {
-      const n = -1n - arg;
-      return { value: n >= BigInt(Number.MIN_SAFE_INTEGER) ? Number(n) : n, start: at, end: next };
-    }
+      return { value: arg <= Number.MAX_SAFE_INTEGER ? arg : big(bytes, at), start: at, end: next, items: undefined };
+    case 1:
+      return { value: arg < Number.MAX_SAFE_INTEGER ? -1 - arg : -1n - big(bytes, at), start: at, end: next, items: undefined };
     case 2: {
       const len = length(arg, bytes, next);
-      return { value: bytes.slice(next, next + len), start: at, end: next + len };
+      return { value: bytes.slice(next, next + len), start: at, end: next + len, items: undefined };
     }
     case 3: {
       const len = length(arg, bytes, next);
       let text: string;
       try {
-        text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes.subarray(next, next + len));
+        text = utf8.decode(bytes.subarray(next, next + len));
       } catch {
         throw new CborError("CBOR: text is not valid UTF-8");
       }
-      return { value: text, start: at, end: next + len };
+      return { value: text, start: at, end: next + len, items: undefined };
     }
     case 4: {
       const count = length(arg, bytes, next);
@@ -106,10 +113,12 @@ function readItem(bytes: Uint8Array, at: number, depth: number): CborItem {
       for (let i = 0; i < count; i++) {
         const k = readItem(bytes, pos, depth + 1);
         const v = readItem(bytes, k.end, depth + 1);
-        // A key is its encoding: shortest form only, so two keys are equal exactly when their bytes are.
-        const id = bytes.subarray(k.start, k.end).join(",");
-        if (seen.has(id)) throw new CborError("CBOR: duplicate map key");
-        seen.add(id);
+        // A key is its encoding: shortest form only, so two keys are equal exactly when their bytes are. The map tells
+        // primitive keys apart by value already, which is as unique; byte strings, arrays and maps go by their bytes.
+        const byBytes = typeof k.value === "object" && k.value !== null;
+        const id = byBytes ? bytes.subarray(k.start, k.end).join(",") : "";
+        if (byBytes ? seen.has(id) : map.has(k.value)) throw new CborError("CBOR: duplicate map key");
+        if (byBytes) seen.add(id);
         map.set(k.value, v.value);
         items.push(k, v);
         pos = v.end;
@@ -121,9 +130,9 @@ function readItem(bytes: Uint8Array, at: number, depth: number): CborItem {
     default: {
       // Major type 7: only false, true and null.
       const info = bytes[at] & 31;
-      if (info === 20) return { value: false, start: at, end: at + 1 };
-      if (info === 21) return { value: true, start: at, end: at + 1 };
-      if (info === 22) return { value: null, start: at, end: at + 1 };
+      if (info === 20) return { value: false, start: at, end: at + 1, items: undefined };
+      if (info === 21) return { value: true, start: at, end: at + 1, items: undefined };
+      if (info === 22) return { value: null, start: at, end: at + 1, items: undefined };
       throw new CborError("CBOR: floats and other simple values are not allowed");
     }
   }
@@ -167,7 +176,7 @@ function write(out: number[], value: CborValue) {
   else if (value === true) out.push(0xf5);
   else if (value === null) out.push(0xf6);
   else if (typeof value === "string") {
-    const b = new TextEncoder().encode(value);
+    const b = encoder.encode(value);
     writeHead(out, 3, b.length);
     for (const x of b) out.push(x);
   } else if (value instanceof Uint8Array) {

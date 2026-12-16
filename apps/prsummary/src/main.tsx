@@ -3,6 +3,8 @@
 // token are kept in the person's file on their host (src/store.ts); Claude runs through appOS (src/agent.ts).
 import "./styles.css";
 import { appos } from "@assistant-ui/appos";
+import { confirm } from "appos-ui";
+import { useCanWrite } from "appos-ui/live";
 import { ArrowUpRight, GitPullRequest, KeyRound, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -91,7 +93,8 @@ function TokenForm({ store, onSaved, onCancel, why }: { store: Store; onSaved: (
   );
 }
 
-function SummaryView({ s, onAgain, busy }: { s: Saved; onAgain: () => void; busy: boolean }) {
+/** `onAgain`: none for a viewer, who can't keep a new one. */
+function SummaryView({ s, onAgain, busy }: { s: Saved; onAgain?: () => void; busy: boolean }) {
   return (
     <article className="mx-auto mt-8 max-w-3xl overflow-hidden rounded-xl border border-border bg-card" data-summary>
       <header className="border-b border-border px-5 py-4 sm:px-6">
@@ -112,15 +115,19 @@ function SummaryView({ s, onAgain, busy }: { s: Saved; onAgain: () => void; busy
       </div>
       <footer className="flex items-center gap-3 border-t border-border px-5 py-3 text-[12.5px] text-muted-foreground sm:px-6">
         <span>Written {new Date(s.at).toLocaleString()}</span>
-        <button type="button" onClick={onAgain} disabled={busy} className="ml-auto hover:text-foreground disabled:opacity-40">
-          Summarize again
-        </button>
+        {onAgain && (
+          <button type="button" onClick={onAgain} disabled={busy} className="ml-auto hover:text-foreground disabled:opacity-40">
+            Summarize again
+          </button>
+        )}
       </footer>
     </article>
   );
 }
 
 function App({ store }: { store: Store }) {
+  // Whether this person may keep and remove summaries: on a host, as their role says while the page is open.
+  const canWrite = useCanWrite(store.worker);
   // A pasted token, the fallback; used only while appOS has no GitHub for this app (`needToken` says why).
   const [token, setToken] = useState("");
   const [needToken, setNeedToken] = useState<string>();
@@ -234,12 +241,16 @@ function App({ store }: { store: Store }) {
   else
     body = (
       <>
-        <form onSubmit={submit} className="mx-auto flex max-w-3xl gap-2" aria-label="Summarize a pull request">
-          <input aria-label="Pull request" placeholder="https://github.com/owner/repo/pull/123" value={input} onChange={(e) => setInput(e.target.value)} className={INPUT} />
-          <button type="submit" disabled={!!busy || !input.trim()} className={BUTTON}>
-            Summarize
-          </button>
-        </form>
+        {canWrite ? (
+          <form onSubmit={submit} className="mx-auto flex max-w-3xl gap-2" aria-label="Summarize a pull request">
+            <input aria-label="Pull request" placeholder="https://github.com/owner/repo/pull/123" value={input} onChange={(e) => setInput(e.target.value)} className={INPUT} />
+            <button type="submit" disabled={!!busy || !input.trim()} className={BUTTON}>
+              Summarize
+            </button>
+          </form>
+        ) : (
+          <p className="mx-auto max-w-3xl text-[13.5px] text-muted-foreground">View only</p>
+        )}
         {problem && <p className="mx-auto mt-4 max-w-3xl rounded-md border border-rose-500/20 bg-rose-500/5 px-3 py-2 text-[13px] text-rose-700 dark:text-rose-300">{problem}</p>}
         {busy && (
           <section className="mx-auto mt-6 max-w-3xl rounded-lg border border-border bg-card px-4 py-3" aria-label="Progress">
@@ -255,7 +266,7 @@ function App({ store }: { store: Store }) {
             <pre className="mt-2 max-h-48 overflow-auto font-mono text-[12px] leading-relaxed text-muted-foreground">{log.slice(-12).join("\n")}</pre>
           </section>
         )}
-        {current && <SummaryView s={current} busy={!!busy} onAgain={() => void run(parsePrRef(current.ref), true)} />}
+        {current && <SummaryView s={current} busy={!!busy} onAgain={canWrite ? () => void run(parsePrRef(current.ref), true) : undefined} />}
         {!busy && !current && saved.length > 0 && (
           <section className="mx-auto mt-8 max-w-3xl" aria-label="Summaries">
             <h2 className="mb-2 text-[12.5px] font-medium text-muted-foreground">Summaries</h2>
@@ -266,9 +277,19 @@ function App({ store }: { store: Store }) {
                     <span className="block truncate text-[13.5px] font-medium">{s.markdown.match(/^# (.+)$/m)?.[1] ?? s.title}</span>
                     <span className="block truncate font-mono text-[12px] text-muted-foreground">{s.ref}</span>
                   </button>
-                  <button type="button" aria-label={`Remove ${s.ref}`} onClick={() => void store.remove(s.key).then(setSaved, (e: unknown) => setProblem(message(e)))} className="text-muted-foreground hover:text-foreground">
-                    <Trash2 className="size-3.5" />
-                  </button>
+                  {canWrite && (
+                    <button
+                      type="button"
+                      aria-label={`Remove ${s.ref}`}
+                      onClick={async () =>
+                        (await confirm({ title: `Remove the summary of ${s.ref}?`, text: "A new one means summarizing it again.", action: "Remove" })) &&
+                        void store.remove(s.key).then(setSaved, (e: unknown) => setProblem(message(e)))
+                      }
+                      className="-mr-2 grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      <Trash2 className="size-4" />
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
@@ -276,8 +297,9 @@ function App({ store }: { store: Store }) {
         )}
         {!busy && !current && saved.length === 0 && (
           <p className="mx-auto mt-6 max-w-3xl text-[13.5px] leading-relaxed text-muted-foreground">
-            Paste a pull request. Claude reads it (the diff, the files after it and linked issues) and writes one page: what changed, how, and the API
-            changes. It runs on your Anthropic key from appOS Settings → AI & voice.
+            {canWrite
+              ? "Paste a pull request. Claude reads it (the diff, the files after it and linked issues) and writes one page: what changed, how, and the API changes. It runs on your Anthropic key from appOS Settings → AI & voice."
+              : "No summaries yet."}
           </p>
         )}
       </>
