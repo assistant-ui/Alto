@@ -161,14 +161,15 @@ type DeleteKind = "trash" | "delete" | "remove";
 const deleteKind = (f: IndexedFile): DeleteKind => (f.install || (f.role && f.role !== "owner") ? "remove" : hostOf(f.host)?.trash ? "trash" : "delete");
 
 /**
- * Deletes a file as the menu said (`kind`). The shell refuses ("changed") when that's no longer what it would do,
- * say its app was installed in another tab meanwhile: then it asks again, saying what Delete does now.
+ * Deletes a file as the menu said (`kind`), once the person says yes. The shell refuses ("changed") when that's no
+ * longer what it would do, say its app was installed in another tab meanwhile: then it asks again, saying what Delete
+ * does now.
  */
-async function deleteFile(f: IndexedFile, kind = deleteKind(f), changed = false) {
+async function deleteFile(f: IndexedFile, kind = deleteKind(f)) {
   const host = hostOf(f.host);
   const ok =
     kind === "remove"
-      ? !changed || (await confirmIt(`Remove ${f.title} from Files?`, `It leaves Files on this device and stays on ${host?.label ?? f.hostLabel}.`, "Remove"))
+      ? await confirmIt(`Remove ${f.title} from Files?`, `It leaves Files on this device and stays on ${host?.label ?? f.hostLabel}.`, "Remove")
       : kind === "trash"
         ? await confirmIt(`Move ${f.title} to Trash?`, `It's deleted for good after 30 days. Until then it's in Trash on ${host?.label ?? f.hostLabel}, and nobody can open it.`, "Move to Trash")
         : await confirmIt(`Delete ${f.title}?`, f.host === "device" ? "Its data on this device is deleted. This can't be undone." : `It's deleted from ${host?.label ?? f.hostLabel} for everyone who has access. This can't be undone.`, "Delete");
@@ -178,7 +179,7 @@ async function deleteFile(f: IndexedFile, kind = deleteKind(f), changed = false)
     say("");
   } catch (e) {
     // What Delete does changed: ask again. A name that changed (renamed elsewhere) is said, and the list read again.
-    if (e instanceof CloudError && e.code === "changed" && e.details?.kind) return deleteFile(f, e.details.kind as DeleteKind, true);
+    if (e instanceof CloudError && e.code === "changed" && e.details?.kind) return deleteFile(f, e.details.kind as DeleteKind);
     say(`Couldn't ${kind === "remove" ? "remove" : "delete"} ${f.title}: ${why(e)}`);
   }
   await load();

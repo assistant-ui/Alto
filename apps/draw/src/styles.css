@@ -46,6 +46,11 @@ button.primary {
   color: var(--bg);
   border-color: var(--fg);
 }
+button.danger {
+  background: #e5484d;
+  color: #ffffff;
+  border-color: #e5484d;
+}
 .center {
   height: 100%;
   display: grid;

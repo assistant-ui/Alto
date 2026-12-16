@@ -16,6 +16,7 @@
     "./keys": "./src/keys.ts",
     "./kept": "./src/kept.ts",
     "./line-hunks": "./src/line-hunks.ts",
+    "./live": "./src/live.tsx",
     "./markdown": "./src/markdown.tsx",
     "./styles.css": "./src/styles.css",
     "./highlight.css": "./src/highlight.css",
@@ -30,6 +31,7 @@
     "tailwindcss": "^4.3.3"
   },
   "dependencies": {
+    "@assistant-ui/appos": "workspace:*",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "diff": "^9.0.0",

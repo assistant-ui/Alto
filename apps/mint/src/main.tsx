@@ -4,7 +4,7 @@
 // from the mint CLI, whose line the page shows. Drawn with appos-ui: quiet, no spinners, nothing moves.
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
-import { copyText, Button, CommandLine, Input } from "appos-ui";
+import { confirm, copyText, Button, CommandLine, Input } from "appos-ui";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 
@@ -116,9 +116,11 @@ function AppDetail({ worker, slug, onBack }: { worker: LiveWorker; slug: string;
   const mint = useMint(worker);
   const [data, setData] = useState<{ app: App; deployments: Deployment[]; promotions: Promotion[] }>();
   const [problem, setProblem] = useState<string>();
-  // Promote twice, and the first one's answers can come last: only the newest read and the newest action are shown.
+  // A read started before an action's own can answer after it: only the newest read is shown.
   const reads = useRef(0);
-  const ops = useRef(0);
+  // What's going live now (a deployment's id, or "rollback"): every Promote and Roll back waits for it, so a second
+  // press can't send another one.
+  const [busy, setBusy] = useState<string>();
   const load = useCallback(() => {
     const n = ++reads.current;
     return mint<{ app: App; deployments: Deployment[]; promotions: Promotion[] }>("app", { app: slug }).then(
@@ -128,20 +130,28 @@ function AppDetail({ worker, slug, onBack }: { worker: LiveWorker; slug: string;
   }, [mint, slug]);
   useEffect(() => void load(), [load]);
 
-  async function run(op: string, input: Record<string, unknown>) {
-    const n = ++ops.current;
+  /** Puts `target` in production once they say so; `key` is the button that shows it's on its way. */
+  async function goLive(key: string, target: string, action: string, op: string, input: Record<string, unknown>) {
+    if (!(await confirm({ title: `Put ${target} in production for everyone?`, text: `Everyone who has ${data?.app.name ?? slug} gets it on their next update check.`, action }))) return;
+    setBusy(key);
     try {
       await mint(op, input);
-      if (n !== ops.current) return;
       setProblem(undefined);
       await load();
     } catch (e) {
-      if (n === ops.current) setProblem(errorText(e));
+      setProblem(errorText(e));
+    } finally {
+      setBusy(undefined);
     }
   }
 
   const production = data?.app.production?.id;
   const builds = new Map(data?.deployments.map((d) => [d.id, d.build]));
+  const named = (d: Pick<Deployment, "version" | "build">) => `${d.version} (${d.build})`;
+  // Roll back's target, as the cloud picks it (workers/cloud/mint.ts, "rollback"): the newest build production listed
+  // before the current one.
+  const before = data?.promotions.find((p) => p.deployment !== data.promotions[0]?.deployment);
+  const beforeDeployment = before && data?.deployments.find((d) => d.id === before.deployment);
   return (
     <section className="py-2">
       <div className="flex items-center gap-2 py-2">
@@ -149,9 +159,14 @@ function AppDetail({ worker, slug, onBack }: { worker: LiveWorker; slug: string;
           All apps
         </Button>
         <h2 className="text-title flex-1">{data?.app.name ?? slug}</h2>
-        {data && data.promotions.length > 1 && (
-          <Button variant="secondary" size="sm" onClick={() => void run("rollback", { app: slug })}>
-            Roll back
+        {before && (
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={!!busy}
+            onClick={() => void goLive("rollback", beforeDeployment ? named(beforeDeployment) : `build ${before.build}`, "Roll back", "rollback", { app: slug })}
+          >
+            {busy === "rollback" ? "Rolling back…" : "Roll back"}
           </Button>
         )}
       </div>
@@ -166,9 +181,7 @@ function AppDetail({ worker, slug, onBack }: { worker: LiveWorker; slug: string;
         <article key={d.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b py-2.5" aria-label={`Build ${d.build}`}>
           <div className="min-w-0 flex-1">
             <p>
-              <span className="font-medium">
-                {d.version} ({d.build})
-              </span>
+              <span className="font-medium">{named(d)}</span>
               {d.id === production && <span className="ml-2 rounded bg-secondary px-1.5 py-0.5 text-meta">Production</span>}
             </p>
             <p className="text-meta text-muted-foreground">
@@ -180,8 +193,8 @@ function AppDetail({ worker, slug, onBack }: { worker: LiveWorker; slug: string;
           <OpenLink href={d.links.open}>Open</OpenLink>
           <Copy text={d.links.open} label="Copy link" />
           {d.id !== production && (
-            <Button variant="secondary" size="sm" onClick={() => void run("promote", { app: slug, deployment: d.id })}>
-              Promote
+            <Button variant="secondary" size="sm" disabled={!!busy} onClick={() => void goLive(d.id, named(d), "Promote", "promote", { app: slug, deployment: d.id })}>
+              {busy === d.id ? "Promoting…" : "Promote"}
             </Button>
           )}
         </article>

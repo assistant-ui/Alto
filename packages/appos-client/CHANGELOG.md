@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `canWrite(roles)`: whether a LiveWorker's roles may change it (owner or editor), so a page can show a viewer a
+  read-only view instead of controls the file refuses.
 - `appos.embedFile(slot, address)`: a file shown in this page, in the app that opens it, live, as the person here
   would see it opened (a viewer as a viewer). appOS, not the app, finds the file at the address, checks the person may
   open it, and runs that app's frame on it over the slot; the app gets `{ remove() }`, as from `appos.embed`, and never

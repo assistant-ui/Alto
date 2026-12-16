@@ -60,7 +60,8 @@
   "pending": {
     ".": {
       "OAuthClient": "AUI-942: host-owned sign-in, liveWorker.oauth (experimental), via nom",
-      "OAuthState": "AUI-942: host-owned sign-in, liveWorker.oauth (experimental), via nom"
+      "OAuthState": "AUI-942: host-owned sign-in, liveWorker.oauth (experimental), via nom",
+      "canWrite": "bnb/apps-ui-safety: whether roles may change a LiveWorker (owner or editor), for pages hiding edit controls from viewers"
     }
   }
 }

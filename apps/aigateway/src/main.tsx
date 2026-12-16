@@ -4,7 +4,7 @@
 // appos-ui: quiet, no spinners, nothing moves.
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
-import { Button, Input } from "appos-ui";
+import { Button, confirm, Input } from "appos-ui";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import type { SavedKey, Usage } from "../backend/src/index";
@@ -32,7 +32,15 @@ function KeyRow({ provider, saved, onChange }: { provider: Provider; saved?: Sav
       {saved ? (
         <>
           <code className="flex-1 text-meta text-muted-foreground">{saved.hint}</code>
-          <Button type="button" variant="ghost" size="sm" onClick={() => void onChange(() => worker!.call<SavedKey[]>("removeKey", provider))}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={async () =>
+              (await confirm({ title: `Remove the ${name} key?`, text: "Apps using it stop working until you add one.", action: "Remove" })) &&
+              void onChange(() => worker!.call<SavedKey[]>("removeKey", provider))
+            }
+          >
             Remove
           </Button>
         </>

@@ -304,8 +304,9 @@ async function currentFile(): Promise<Pick<LiveFile, "id"> & Partial<Pick<LiveFi
 /**
  * The recording this frame shows, once loaded. The tab holding the recording's Web Lock runs it; any other tab gets
  * it read-only, follows the running tab's saves, and runs it itself once the lock comes free (that tab closed).
+ * `writer`: whether the person may change it. A viewer's tab only ever reads it, and opens it again if that changes.
  */
-export function useRecording(): Recording | "failed" | undefined {
+export function useRecording(writer: boolean): Recording | "failed" | undefined {
   const [rec, setRec] = useState<Recording | "failed">();
   useEffect(() => {
     let live = true;
@@ -337,6 +338,8 @@ export function useRecording(): Recording | "failed" | undefined {
       return held;
     };
     void openFile().then(async ({ id }) => {
+      // A viewer never runs the recording, so it takes no lock.
+      if (!writer) return show(await openRecording(true));
       // Without Web Locks (an old browser), every tab runs the recording, as before.
       if (!navigator.locks) return void run();
       const name = `riff:${id}`;
@@ -358,7 +361,7 @@ export function useRecording(): Recording | "failed" | undefined {
       opened?.dispose();
       release();
     };
-  }, []);
+  }, [writer]);
   return rec;
 }
 

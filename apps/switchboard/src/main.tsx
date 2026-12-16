@@ -5,7 +5,8 @@
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "appos-statewire/client";
-import { Button, cn, Input, SEGMENT, SEGMENT_ON, SEGMENTS, Switch } from "appos-ui";
+import { Button, cn, confirm, Input, SEGMENT, SEGMENT_ON, SEGMENTS, Switch } from "appos-ui";
+import { useCanWrite } from "appos-ui/live";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
@@ -35,6 +36,11 @@ function Switchboard({ worker }: { worker: LiveWorker }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
   const { state, commands } = useStatewire<State | undefined, Commands>({ transport });
   const [problem, setProblem] = useState<string>();
+  // Only the owner adds, connects, removes and switches tools (the file refuses anyone else), and owner is never a
+  // role someone is moved into while the page is open.
+  const owner = worker.roles.includes("owner");
+  /** Refresh is the owner's and editors'. */
+  const canWrite = useCanWrite(worker);
 
   async function run(work: () => Promise<{ error?: string } | unknown>) {
     try {
@@ -51,9 +57,9 @@ function Switchboard({ worker }: { worker: LiveWorker }) {
       {problem && <p className="pb-2 text-meta text-destructive">{problem}</p>}
       <section aria-label="Connections" className="pt-4">
         <h2 className={kicker}>Connections</h2>
-        {state?.connections.map((c) => <ConnectionRow key={c.slug} c={c} worker={worker} run={run} commands={commands} />)}
-        {state && !state.connections.length && <p className="py-3 text-muted-foreground">No connections yet. Add an MCP server below.</p>}
-        <AddConnection worker={worker} run={run} commands={commands} />
+        {state?.connections.map((c) => <ConnectionRow key={c.slug} c={c} worker={worker} owner={owner} canWrite={canWrite} run={run} commands={commands} />)}
+        {state && !state.connections.length && <p className="py-3 text-muted-foreground">{owner ? "No connections yet. Add an MCP server below." : "No connections yet."}</p>}
+        {owner && <AddConnection worker={worker} run={run} commands={commands} />}
       </section>
       <section aria-label="Log" className="pt-6">
         <h2 className={kicker}>Log</h2>
@@ -98,7 +104,7 @@ function Endpoint({ worker }: { worker: LiveWorker }) {
   );
 }
 
-function ConnectionRow({ c, worker, run, commands }: { c: ShownConnection; worker: LiveWorker; run: Run; commands: Sent }) {
+function ConnectionRow({ c, worker, owner, canWrite, run, commands }: { c: ShownConnection; worker: LiveWorker; owner: boolean; canWrite: boolean; run: Run; commands: Sent }) {
   const [open, setOpen] = useState(false);
   const off = c.tools.filter((t) => !t.on).length;
   const status = c.status === "ok" ? `${c.tools.length} tool${c.tools.length === 1 ? "" : "s"}${off ? `, ${off} off` : ""}` : (c.error ?? "Not reached yet");
@@ -112,6 +118,7 @@ function ConnectionRow({ c, worker, run, commands }: { c: ShownConnection; worke
     return r;
   };
   const remove = async () => {
+    if (!(await confirm({ title: `Remove ${c.name}?`, text: "Its sign-in or key goes too, and agents lose its tools.", action: "Remove" }))) return;
     const r = await commands.remove({ slug: c.slug });
     await forget(r.connection);
     return r;
@@ -123,20 +130,26 @@ function ConnectionRow({ c, worker, run, commands }: { c: ShownConnection; worke
           <span className="font-medium">{c.name}</span> <span className="font-mono text-meta text-muted-foreground">{c.slug}.*</span>
           <span className={`ml-2 text-meta ${c.status === "ok" ? "whitespace-nowrap text-muted-foreground" : "text-destructive"}`}>{status}</span>
         </button>
-        <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => void run(() => commands.refresh({ slug: c.slug }))}>
-          Refresh
-        </Button>
-        <Button variant="ghost" size="sm" className={c.connection ? "text-muted-foreground" : undefined} onClick={() => void run(reconnect)}>
-          {c.connection ? "Reconnect" : "Connect"}
-        </Button>
-        <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => void run(remove)}>
-          Remove
-        </Button>
+        {canWrite && (
+          <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => void run(() => commands.refresh({ slug: c.slug }))}>
+            Refresh
+          </Button>
+        )}
+        {owner && (
+          <>
+            <Button variant="ghost" size="sm" className={c.connection ? "text-muted-foreground" : undefined} onClick={() => void run(reconnect)}>
+              {c.connection ? "Reconnect" : "Connect"}
+            </Button>
+            <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => void run(remove)}>
+              Remove
+            </Button>
+          </>
+        )}
       </div>
       {open && (
         <div className="mt-2 ml-1 text-meta text-muted-foreground">
           <p className="font-mono [overflow-wrap:anywhere]">{c.url ?? c.host}</p>
-          {c.tools.length > 0 && <Tools c={c} run={run} commands={commands} />}
+          {c.tools.length > 0 && <Tools c={c} owner={owner} run={run} commands={commands} />}
         </div>
       )}
     </article>
@@ -149,7 +162,7 @@ const LIMITS = [
 ] as const;
 
 /** Which of a connection's tools agents get: its limit, then each tool. The owner changes them; the file refuses anyone else. */
-function Tools({ c, run, commands }: { c: ShownConnection; run: Run; commands: Sent }) {
+function Tools({ c, owner, run, commands }: { c: ShownConnection; owner: boolean; run: Run; commands: Sent }) {
   const limit = c.limit ?? null;
   return (
     <>
@@ -161,6 +174,7 @@ function Tools({ c, run, commands }: { c: ShownConnection; run: Run; commands: S
               key={label}
               type="button"
               aria-pressed={limit === value}
+              disabled={!owner}
               className={cn(SEGMENT, limit === value && SEGMENT_ON)}
               onClick={() => {
                 if (limit !== value) void run(() => commands.setLimit({ slug: c.slug, limit: value }));
@@ -174,7 +188,7 @@ function Tools({ c, run, commands }: { c: ShownConnection; run: Run; commands: S
       {limit === "read-only" && <p className="mt-1">Only the tools its server marks read-only. The server decides that mark, and appOS doesn't check it.</p>}
       <ul className="mt-1">
         {c.tools.map((t) => (
-          <ToolRow key={t.name} c={c} t={t} run={run} commands={commands} />
+          <ToolRow key={t.name} c={c} t={t} owner={owner} run={run} commands={commands} />
         ))}
       </ul>
     </>
@@ -182,7 +196,7 @@ function Tools({ c, run, commands }: { c: ShownConnection; run: Run; commands: S
 }
 
 /** One tool: its name, what its server says of it, and a switch for whether agents get it. */
-function ToolRow({ c, t, run, commands }: { c: ShownConnection; t: ShownTool; run: Run; commands: Sent }) {
+function ToolRow({ c, t, owner, run, commands }: { c: ShownConnection; t: ShownTool; owner: boolean; run: Run; commands: Sent }) {
   const said = [t.readOnly && "read-only", t.destructive && "destructive"].filter(Boolean).join(", ");
   // Kept off by the connection's read-only limit, not by its own switch.
   const held = !t.on && !t.off;
@@ -199,7 +213,7 @@ function ToolRow({ c, t, run, commands }: { c: ShownConnection; t: ShownTool; ru
         className="mt-0.5"
         aria-label={`Agents get ${name}`}
         checked={t.on}
-        disabled={held}
+        disabled={held || !owner}
         onCheckedChange={(on) => void run(() => commands.setTool({ connection: c.slug, tool: t.name, on }))}
       />
     </li>
