@@ -67,8 +67,6 @@ const SEVERITY: Record<NonNullable<Facts["severity"]>, string> = {
 const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
 
 let worker: LiveWorker | undefined;
-/** Who has no file open (start() failed): no one who triages. */
-const NOBODY = { id: "", roles: [] };
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await worker!.fetch(path, init);
   const body = (await res.json().catch(() => null)) as (T & { error?: string; message?: string }) | null;
@@ -225,7 +223,8 @@ function Harvest({ startProblem }: { startProblem?: string }) {
   /** Items whose triage is on its way: one at a time each, so a later choice never lands before an earlier one. */
   const sending = useRef(new Set<string>());
   const [, setSent] = useState(0);
-  const canEdit = useCanWrite(worker ?? NOBODY);
+  // Without a file (start() failed) no items load, so no row asks.
+  const canEdit = useCanWrite(worker);
 
   const counts = view === "overview" ? board?.counts : page?.counts;
   const sources = (view === "overview" ? board : page)?.sources;

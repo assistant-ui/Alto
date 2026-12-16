@@ -418,16 +418,8 @@ const pickerRef = (el: HTMLInputElement | null) => void (picker = el);
 
 function Markdown() {
   const v = useSyncExternalStore(subscribe, () => view);
-  // Its own component, so the file's role is read before the page first shows the file. A file on this device or
-  // shared by link has no roles: anyone who has it edits it.
-  return v.worker ? <OnHost v={v} worker={v.worker} /> : <Page v={v} canEdit />;
-}
-
-function OnHost({ v, worker }: { v: typeof view; worker: LiveWorker }) {
-  return <Page v={v} canEdit={useCanWrite(worker)} />;
-}
-
-function Page({ v, canEdit }: { v: typeof view; canEdit: boolean }) {
+  // A file on this device or shared by link has no roles: anyone who has it edits it.
+  const canEdit = useCanWrite(v.worker);
   useEffect(() => {
     writable = canEdit;
     if (!canEdit) setEditing(false);

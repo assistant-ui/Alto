@@ -1,7 +1,7 @@
 // Slides' page: the file's deck, live for everyone on the file. The deck and the commands are the file's Statewire
 // host's (backend/src/host.ts), over cloudTransport; a slide an agent adds shows the moment it is added. Three views:
 // the deck (every slide, small), Edit (the Markdown beside the slide the caret is in) and Present (one slide filling
-// the frame). Drawn with appos-ui, as the Baseline is: quiet, and nothing moves once the deck is in.
+// the frame). Drawn with appos-ui, as the Baseline is: quiet, no spinners, nothing moves.
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "@assistant-ui/appos/statewire";

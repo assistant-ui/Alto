@@ -68,11 +68,6 @@
       "statewireFile"
     ]
   },
-  "pending": {
-    ".": {
-      "canWrite": "bnb/apps-ui-safety: whether roles may change a LiveWorker (owner or editor), for pages hiding edit controls from viewers"
-    }
-  },
   "approvedBy": {
     "./statewire": "Simon, Dec 15, AUI-1009 step 13: Statewire for appOS apps ships as this entry, not as a package of its own"
   }

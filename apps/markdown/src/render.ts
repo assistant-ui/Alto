@@ -1,12 +1,14 @@
 // GitHub-flavored Markdown to HTML. Documents can come from links, so raw
 // HTML shows as text and only http(s), mailto and #anchor links stay links.
-import { Marked, type Token, type Tokens } from "marked";
+// A remote image would tell its host who read the document and when, so it
+// shows as a link to it; only data: images show inline.
+import { Lexer, Marked, type Token, type Tokens } from "marked";
 
 const escape = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 const SAFE_LINK = /^(https?:|mailto:|#)/i;
-const SAFE_IMAGE = /^(https:|data:image\/(png|gif|jpeg|webp);)/i;
+const DATA_IMAGE = /^data:image\/(png|gif|jpeg|webp);/i;
 
 const slug = (text: string) =>
   text
@@ -20,6 +22,8 @@ export function render(source: string): string {
   /** The ids given so far, and the next suffix to try for each base. */
   const used = new Set<string>();
   const ids = new Map<string, number>();
+  /** A link's text is being rendered: an image in it can't be a link of its own. */
+  let inLink = false;
   const md = new Marked({
     gfm: true,
     renderer: {
@@ -39,13 +43,16 @@ export function render(source: string): string {
         return `<h${depth} id="${id}">${inner}</h${depth}>\n`;
       },
       link({ href, title, tokens }) {
+        inLink = true;
         const inner = this.parser.parseInline(tokens);
+        inLink = false;
         if (!SAFE_LINK.test(href)) return inner;
         const external = !href.startsWith("#");
         return `<a href="${escape(href)}"${title ? ` title="${escape(title)}"` : ""}${external ? ' target="_blank" rel="noreferrer"' : ""}>${inner}</a>`;
       },
       image({ href, title, text }) {
-        if (!SAFE_IMAGE.test(href)) return escape(text);
+        if (/^https?:/i.test(href) && !inLink) return `<a href="${escape(href)}" target="_blank" rel="noreferrer">${escape(text || "Image")}</a>`;
+        if (!DATA_IMAGE.test(href)) return escape(text);
         return `<img src="${escape(href)}" alt="${escape(text)}"${title ? ` title="${escape(title)}"` : ""} loading="lazy">`;
       },
       table(token) {
@@ -59,10 +66,11 @@ export function render(source: string): string {
   return md.parse(source, { async: false });
 }
 
-/** The document's title: its first H1 as plain text, if it has one. */
+/** The document's title: its first H1 as plain text, if it has one. Only that heading's text is read inline. */
 export function titleOf(source: string): string | undefined {
-  const h1 = new Marked({ gfm: true }).lexer(source).find((t): t is Tokens.Heading => t.type === "heading" && t.depth === 1);
-  const title = h1 && plain(h1.tokens).replace(/\s+/g, " ").trim();
+  const lexer = new Lexer({ gfm: true });
+  const h1 = lexer.blockTokens(source.replace(/\r\n?/g, "\n")).find((t): t is Tokens.Heading => t.type === "heading" && t.depth === 1);
+  const title = h1 && plain(lexer.inlineTokens(h1.text)).replace(/\s+/g, " ").trim();
   return title || undefined;
 }
 

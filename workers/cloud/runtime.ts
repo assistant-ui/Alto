@@ -6,6 +6,7 @@
 // handed to anyone else).
 import { AGENT_NAME } from "./auth";
 import { BLOB_LIMITS } from "./blobs";
+import { CLIENT_ID_NAME, CLIENT_SECRET_NAME } from "./oauth-signin";
 
 export const COMPATIBILITY_DATE = "2026-12-01";
 /** The compatibility flags an app backend runs with: appos.js imports node:async_hooks (AsyncLocalStorage). */
@@ -65,7 +66,9 @@ const UNATTACHED_ANSWER = freeze({ [UNATTACHED]: true });
 // the host's sealing key for this app; the client is the publisher's (its secrets, under the names def gives) or the one
 // the file's owner gave the host. A flow waits OAUTH_FLOW_MS (oauth-signin.ts) for its code.
 const OAUTH_FLOW_MS = 10 * 60 * 1000;
-const CONFIG_NAME = /^[A-Z_][A-Z0-9_]{0,63}$/;
+// The config names a definition may give (oauth-signin.ts): only a public id may land in an authorize URL.
+const CLIENT_ID_NAME = __CLIENT_ID_NAME__;
+const CLIENT_SECRET_NAME = __CLIENT_SECRET_NAME__;
 const b64url = (bytes) => {
   let s = "";
   for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
@@ -111,8 +114,8 @@ function makeOAuth(state, later) {
   const https = (u) => typeof u === "string" && (apply(STARTS_WITH, u, ["https://"]) || apply(STARTS_WITH, u, ["http://127.0.0.1"]) || apply(STARTS_WITH, u, ["http://localhost"]));
   const checked = (def) => {
     if (!def || typeof def !== "object" || !https(def.authorize) || !https(def.token) || (def.revoke !== undefined && !https(def.revoke))) throw new ERROR("oauth: the client's authorize, token and revoke are https URLs.");
-    if (typeof def.clientId !== "string" || !CONFIG_NAME.test(def.clientId)) throw new ERROR("oauth: clientId names a config value (like GOOGLE_CLIENT_ID), not the id.");
-    if (def.clientSecret !== undefined && (typeof def.clientSecret !== "string" || !CONFIG_NAME.test(def.clientSecret))) throw new ERROR("oauth: clientSecret names a config value, not the secret.");
+    if (typeof def.clientId !== "string" || !CLIENT_ID_NAME.test(def.clientId)) throw new ERROR("oauth: clientId names a config value ending in _CLIENT_ID (like GOOGLE_CLIENT_ID), not the id.");
+    if (def.clientSecret !== undefined && (typeof def.clientSecret !== "string" || !CLIENT_SECRET_NAME.test(def.clientSecret))) throw new ERROR("oauth: clientSecret names a config value ending in _CLIENT_SECRET (like GOOGLE_CLIENT_SECRET), not the secret.");
     if (!IS_ARRAY(def.scopes)) throw new ERROR("oauth: scopes is a list.");
     return def;
   };
@@ -1380,6 +1383,8 @@ export function backendModules(code: string, classes: string[], options: { attac
         .replace("__UNATTACHED__", JSON.stringify(FACET_UNATTACHED))
         .replace("__UNATTACHED_HEADER__", JSON.stringify(FACET_UNATTACHED_HEADER))
         .replace("__STORAGE_BYTES__", JSON.stringify(options.storageBytes ?? null))
+        .replace("__CLIENT_ID_NAME__", () => String(CLIENT_ID_NAME))
+        .replace("__CLIENT_SECRET_NAME__", () => String(CLIENT_SECRET_NAME))
         // A function, so a `$` in a class name is the name's own, not a replacement pattern.
         .replace("__EXPORTS__", () => exports),
     },

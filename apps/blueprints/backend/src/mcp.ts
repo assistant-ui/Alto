@@ -154,7 +154,7 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
         description: "A blueprint's text as it is now (or an older version), its constraints, its open changes and its history.",
         parameters: { type: "object", properties: { id: { type: "string", description: "Its id (harvest)." }, version: { type: "integer", description: "An older version." } }, required: ["id"] },
         annotations: { readOnlyHint: true },
-        execute: ({ id: name, version }) =>
+        execute: ({ id: name, version }, { caller }) =>
           run(() => {
             const bp = file.store.get(name);
             const open = file.store.proposals({ status: "open", blueprint: name }).map(({ text: _t, ...p }) => p);
@@ -165,7 +165,7 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
             const v = version ?? bp.version;
             const text = file.store.versionText(name, v);
             if (text === undefined || v < 1) throw new Refusal(404, "no-version", `${name} has versions 1 to ${bp.version}.`);
-            if (version === undefined) file.store.read(name);
+            if (version === undefined && canWrite({ caller } as StatewireHost.Ctx)) file.store.read(name);
             return { id: name, title: bp.title, kind: bp.kind, version: v, current: bp.version, text, ...(!bp.text && { removed: true }), constraints: file.store.constraints(name).map(({ id: n, text: rule }) => ({ id: n, text: rule })), code: bp.code, open, history: file.store.history(name) };
           }),
       }),

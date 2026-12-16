@@ -17,9 +17,9 @@ export interface OAuthClient {
   scopes: readonly string[];
   /** Extra authorize parameters ({ access_type: "offline" }). */
   params?: Readonly<Record<string, string>>;
-  /** The NAME of the config value that holds the client id ("GOOGLE_CLIENT_ID"), never the id. */
+  /** The NAME of the config value that holds the client id, ending in _CLIENT_ID ("GOOGLE_CLIENT_ID"), never the id. */
   clientId: string;
-  /** The NAME of the config value that holds the client secret; left out for a PKCE-only client. */
+  /** The NAME of the config value that holds the client secret, ending in _CLIENT_SECRET; left out for a PKCE-only client. */
   clientSecret?: string;
 }
 

@@ -55,16 +55,13 @@ export default function App() {
   }, []);
   if (!file) return null;
   if (file === "failed") return <CantOpen />;
+  return <Opened worker={file.worker} />;
+}
+
+/** Mounted once the file is known, so the person's role is known before the recording opens, and followed while it's open. */
+function Opened({ worker }: { worker?: LiveWorker }) {
   // A file on this device has no roles: it is the person's own.
-  return file.worker ? <OnHost worker={file.worker} /> : <Opened writer />;
-}
-
-/** Its own component, so the person's role is known before the recording opens, and followed while it's open. */
-function OnHost({ worker }: { worker: LiveWorker }) {
-  return <Opened writer={useCanWrite(worker)} />;
-}
-
-function Opened({ writer }: { writer: boolean }) {
+  const writer = useCanWrite(worker);
   const recording = useRecording(writer);
   if (!recording) return null;
   if (recording === "failed") return <CantOpen />;

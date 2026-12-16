@@ -1,10 +1,5 @@
 # @assistant-ui/appos
 
-## Unreleased
-
-- `canWrite(roles)`: whether a LiveWorker's roles may change it (owner or editor), so a page can show a viewer a
-  read-only view instead of controls the file refuses.
-
 ## 0.0.40
 
 - `@assistant-ui/appos/statewire`: Statewire for appOS apps, from the package rather than appOS's repository (it was
