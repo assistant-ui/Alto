@@ -12,12 +12,17 @@ const stroke = z.object({ color, opacity: unit, width: size });
 const vec = z.object({ x: finite, y: finite });
 // newId()'s ids only: nodes are keys of a plain object, where an id like "__proto__" would replace its prototype.
 const nodeId = z.string().regex(/^[0-9a-z]{16}$/);
+// Caps far past anything drawn by hand, so one node stays small. The file's total is the backend's (host.ts MAX_SIZE).
+const MAX_TEXT = 100_000;
+const MAX_POINTS = 10_000;
+const MAX_PAINTS = 100;
+const MAX_LABEL = 1000;
 
 const base = {
   id: nodeId,
   parentId: nodeId.nullable(),
-  index: z.string().min(1),
-  name: z.string(),
+  index: z.string().min(1).max(MAX_LABEL),
+  name: z.string().max(MAX_LABEL),
   x: finite,
   y: finite,
   width: size,
@@ -27,7 +32,7 @@ const base = {
   visible: z.boolean(),
   locked: z.boolean(),
 };
-const painted = { ...base, fills: z.array(fill), strokes: z.array(stroke) };
+const painted = { ...base, fills: z.array(fill).max(MAX_PAINTS), strokes: z.array(stroke).max(MAX_PAINTS) };
 
 const frameProps = {
   cornerRadius: size,
@@ -36,9 +41,9 @@ const frameProps = {
   layoutPadding: size,
   clipsContent: z.boolean(),
 };
-const pathProps = { points: z.array(z.object({ x: finite, y: finite, in: vec.optional(), out: vec.optional() })), closed: z.boolean() };
+const pathProps = { points: z.array(z.object({ x: finite, y: finite, in: vec.optional(), out: vec.optional() })).max(MAX_POINTS), closed: z.boolean() };
 const textProps = {
-  content: z.string(),
+  content: z.string().max(MAX_TEXT),
   fontFamily: z.enum(["sans", "serif", "mono"]),
   fontSize: z.number().positive(),
   fontWeight: z.number().int().min(100).max(900),

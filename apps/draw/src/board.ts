@@ -35,6 +35,8 @@ export const COLORS = ["#111111", "#e5484d", "#f76b15", "#ffc53d", "#30a46c", "#
 export const SIZES = [0.004, 0.009, 0.018];
 export const MAX_POINTS = 4000;
 export const MAX_STROKES = 5000;
+/** The most points (as MAX_POINTS counts them) a board's strokes hold in all: its LiveWorker parses them all at start. */
+export const MAX_BOARD_POINTS = 1_000_000;
 /** How far a point may be from the board's top left, in board widths, either way (validStroke). */
 export const EDGE = { min: -0.5, max: 10 };
 

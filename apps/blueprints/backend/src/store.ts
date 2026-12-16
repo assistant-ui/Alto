@@ -49,6 +49,8 @@ const MAX_OPEN = 20;
 const MAX_GARDEN = 16_000;
 const MAX_REPOS = 10;
 const MAX_PATHS = 50;
+/** The most rows of what writers add without the owner (changes, notes, reviews) a file keeps, far past real use: a writer in a loop would otherwise grow it to its quota, and then every member's writes fail. */
+const MAX_ROWS = { proposals: 20_000, notes: 100_000, reviews: 20_000 };
 /** Change feed rows kept (a host reads them within minutes). */
 const KEEP_CHANGES = 2_000;
 /** How far back a blueprint's reads count. */
@@ -464,7 +466,7 @@ export class Store {
     return r && blueprintOf(r);
   }
 
-  /** Someone read the blueprint as it is now (not an older version): a use, which the gardener's schedule counts. */
+  /** The owner or an editor (or their agent) read the blueprint as it is now (not an older version): a use, which the gardener's schedule counts. */
   read(id: string) {
     const now = Date.now();
     const day = Math.floor(now / DAY);
@@ -609,6 +611,7 @@ export class Store {
       const merged = !bp || base === bp.version ? text : merge3(this.versionText(id, base) ?? "", current, text);
       if (merged === null) refuse(409, "conflict", `This was written against version ${base}, and version ${bp!.version} changed the same lines. Read it again and edit against version ${bp!.version}.`);
       if (merged === current) refuse(400, "no-change", `Version ${bp!.version} of ${id} already says that: nothing would change.`);
+      this.room("proposals");
       const [row] = this.#sql(
         `INSERT INTO proposals (blueprint, kind, edit, base, text, reason, by, via, status, revision, created, updated) VALUES (?, ?, 1, ?, ?, ?, ?, ?, 'applied', 1, ?, ?) RETURNING *`,
         id,
@@ -673,6 +676,7 @@ export class Store {
     const p = this.proposal(id) ?? refuse(404, "not-found", "No such change.");
     if (p.status !== "pending" && p.status !== "returned" && p.status !== "applied") refuse(409, "closed", `This proposal is ${p.status}.`);
     const text = noteOf(o.text, "reply");
+    this.room("notes");
     const note = this.#note(id, "agent", o.by, "reply", text, p.revision, now);
     const status = p.status === "returned" ? (p.edit ? "applied" : "pending") : p.status;
     const [row] = this.#sql(`UPDATE proposals SET status = ?, updated = ? WHERE id = ? RETURNING *`, status, now, id);
@@ -838,6 +842,12 @@ export class Store {
   }
 
   #count = () => Number(this.#sql(`SELECT count(*) AS n FROM blueprints`)[0]?.n ?? 0);
+
+  /** Refuses a writer's next row of `table` once the file keeps MAX_ROWS of them. */
+  room(table: keyof typeof MAX_ROWS) {
+    const max = MAX_ROWS[table];
+    if (Number(this.#sql(`SELECT count(*) AS n FROM ${table}`)[0]?.n ?? 0) >= max) refuse(507, "full", `This file keeps at most ${max.toLocaleString("en-US")} ${table}.`);
+  }
   #open = (id: string) => Number(this.#sql(`SELECT count(*) AS n FROM proposals WHERE blueprint = ? AND status IN ('pending', 'returned')`, id)[0]?.n ?? 0);
 
   /** A proposal that waits for the owner: its first revision, note and change. */
@@ -847,6 +857,7 @@ export class Store {
       const [same] = this.#sql(`SELECT id FROM proposals WHERE blueprint = ? AND status IN ('pending', 'returned') AND text = ?`, o.blueprint, o.text);
       if (same) refuse(409, "duplicate", `#${same.id} proposes that text already: it waits for Simon.`);
     }
+    this.room("proposals");
     const [row] = this.#sql(
       `INSERT INTO proposals (blueprint, kind, edit, target, base, text, reason, by, via, status, revision, created, updated) VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, 'pending', 1, ?, ?) RETURNING *`,
       o.blueprint,

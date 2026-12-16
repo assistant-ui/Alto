@@ -14,7 +14,8 @@ one, its log as a conversation drawn with assistant-ui.
   files, commits and trace are a keyed Statewire document the page asks for when it opens the run (`open(id)`). Runners
   and agents use its MCP tools (`backend/src/host.ts` lists them): `list`, `get`, `start`, `craft`, `play` and
   `answer`, and a runner's `claim`, `log`, `add_files`, `add_trace`, `add_app`, `progress`, `add_image` and `finish`,
-  and the owner's `copy`. A runner wakes on `queued` over the file's event stream (statewire's events/stream).
+  and the owner's `copy`. Only the person whose claim took a run reports on it. Each person has at most 10 runs queued
+  at once, and a file keeps 1,000. A runner wakes on `queued` over the file's event stream (statewire's events/stream).
 - **The runner** (`runner/runner.ts`, its command line `runner/bin.ts`;
   `pnpm exec vite build -c apps/bakeoff/runner/vite.config.ts` builds it into one file): an agent on the file signed in as the appOS CLI is, which runs each run in a Docker container that sees only
   the run's folder and the internet. A firewall set before the agent starts (`runner/firewall.sh`) refuses this
@@ -52,7 +53,9 @@ one, its log as a conversation drawn with assistant-ui.
   on only the betas Claude Code sends on a craft run and drops any other (one may bill past what the body shows, as
   message threads do); it paces a run's requests (a burst of 20, then one a second), and ends a run whose builder sends
   three requests Claude Code never would. Build and convert runs, and Antigravity's sign-in, still hold the agent's own subscription credential in a
-  container with the internet open.
+  container with the internet open. Any editor, or an agent with the editor role over MCP, can start or play a run, so
+  they can read the runner operator's credential; and a build run can leave a `CLAUDE.md` or `.claude/` that the
+  convert run made from it picks up (`runner/seed.mjs` copies every file).
 
 **appOS Cloud's runner** takes the craft runs queued for appOS Cloud (`runner/cloud.ts`), one at a time; run more of
 its containers to take more at once. It runs only Clean room crafts of a web address and fails anything else at once.
@@ -80,7 +83,7 @@ done
 
 On its first start each signs in as the appOS CLI does: `docker logs bakeoff-cloud-1` shows the link and code to
 approve, and the sign-in stays in its own `bakeoff-cloud-1` volume. `BAKEOFF_RUNNER_NAME` must stay the same across
-restarts (a claim fails the runs its name left running) and differ between containers. So must `BAKEOFF_RUN_UID`
+restarts (a claim fails the runs its name left running under the same sign-in) and differ between containers. So must `BAKEOFF_RUN_UID`
 (2000 to 59999), the uid the container's run user takes, which no other container or user on the host may have: the
 kernel counts a uid's processes and other limits across the host, so runs sharing one would share them. `--memory 2g`
 and `--pids-limit 2500` are a start for one run, a Chromium and a Claude Code and at most 2,048 processes (cloud.ts caps

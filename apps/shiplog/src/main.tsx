@@ -9,7 +9,7 @@ import { ago } from "appos-ui/ago";
 import { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { byDay, fromGithub, people, shown, type Commit, type GithubCommit, type Order } from "./commits";
-import { PER_PAGE, sync, type Github, type Index, type IndexStore } from "./sync";
+import { INDEX_PAGE, PER_PAGE, sync, type Github, type Index, type IndexStore } from "./sync";
 
 const REPO = "assistant-ui/appOS";
 const DAY = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
@@ -28,7 +28,15 @@ const github: Github = {
 };
 
 const fileIndex = (worker: LiveWorker): IndexStore => ({
-  index: () => worker.call<Index>("index", REPO),
+  index: async () => {
+    const index = await worker.call<Index>("index", REPO);
+    for (let page = index.commits; page.length === INDEX_PAGE; ) {
+      const { at, sha } = page.at(-1)!;
+      page = (await worker.call<Index>("index", REPO, { at, sha })).commits;
+      index.commits.push(...page);
+    }
+    return index;
+  },
   add: (commits, state) => worker.call("add", REPO, commits, state),
 });
 

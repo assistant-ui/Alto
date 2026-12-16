@@ -34,7 +34,5 @@ minimumReleaseAgeExclude:
   - "toolport@0.4.1"
   # statewire 0.38.0 (Dec 16 UTC), assistant-ui's own: @assistant-ui/appos/statewire serves a file's host with serveHost, as 0.38 removed the router it used. Can go after Dec 19.
   - "statewire@0.38.0"
-  # @assistant-ui/pinboard 0.21.0 (Dec 15), assistant-ui's own: apposd runs each file's LiveWorker in its /sandbox box (harness-sdk#1086). Can go after Dec 18.
-  - "@assistant-ui/pinboard@0.21.0"
   # @assistant-ui/pinboard 0.21.1 (Dec 15), assistant-ui's own: a sandbox box can't make symbolic or hard links. Can go after Dec 18.
   - "@assistant-ui/pinboard@0.21.1"
