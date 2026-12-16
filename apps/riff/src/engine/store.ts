@@ -213,8 +213,8 @@ export class Recording {
   onNewerCopy = () => {};
 
   /**
-   * `readOnly`: another tab runs this recording. This one never runs the updater or saves, and shows what the running
-   * tab saves (follow).
+   * `readOnly`: another tab runs this recording, or the person only views it. This one never runs the updater or saves,
+   * and shows what the running tab saves (follow).
    */
   constructor(
     readonly id: string,
@@ -286,6 +286,8 @@ export class Recording {
 async function openRecording(readOnly: boolean): Promise<Recording> {
   const { id, kept, worker } = await openFile();
   const rec = await kept.load();
+  // A viewer can't save, so running the updater would only spend their AI on the sharer's text, again at every open.
+  readOnly ||= worker !== undefined && !worker.roles.some((r) => r === "owner" || r === "editor");
   return new Recording(id, rec?.createdAt ?? Date.now(), rec?.state, readOnly, kept, worker ? HOST_SAVE_MS : SAVE_MS);
 }
 

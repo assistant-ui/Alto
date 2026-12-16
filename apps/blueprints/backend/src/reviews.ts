@@ -588,6 +588,7 @@ export class Reviews {
     const json = JSON.stringify(body);
     if (json.length > MAX_BODY) throw new Refusal(413, "too-big", `A review is at most ${MAX_BODY.toLocaleString("en-US")} characters, and a good one is far shorter.`);
     const ref = subject.kind === "pr" ? `${subject.repo}#${subject.number}` : `${subject.repo}@${subject.range}`;
+    this.#store.room("reviews");
     const who = by;
     const [row] = this.#sql(`INSERT INTO reviews (ref, blueprint, body, by, via, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *`, ref, body.philosophy.blueprint, json, who, via, now, now);
     const review = reviewOf(row!);

@@ -97,8 +97,8 @@ export const google = {
   token: "https://oauth2.googleapis.com/token",
   revoke: "https://oauth2.googleapis.com/revoke",
   scopes: ["https://www.googleapis.com/auth/gmail.readonly"],
-  clientId: "GOOGLE_CLIENT_ID", // the name of a config value, never the id
-  clientSecret: "GOOGLE_CLIENT_SECRET",
+  clientId: "GOOGLE_CLIENT_ID", // the name of a config value ending in _CLIENT_ID, never the id
+  clientSecret: "GOOGLE_CLIENT_SECRET", // one ending in _CLIENT_SECRET
 };
 
 const state = await liveWorker.oauth(google); // the page

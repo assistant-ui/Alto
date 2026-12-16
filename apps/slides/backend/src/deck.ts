@@ -77,7 +77,8 @@ export function titleOf(slide: string): string | undefined {
   let fence: string | undefined;
   let paragraph: string[] = [];
   for (const raw of slide.split("\n")) {
-    const line = raw.replace(/\r$/, "");
+    // A line's first 500 characters only: ATX and plain() backtrack quadratically on a long run of spaces or underscores.
+    const line = raw.slice(0, 500).replace(/\r$/, "");
     const inCode = fence;
     fence = fenceAfter(fence, line);
     if (inCode || fence) {

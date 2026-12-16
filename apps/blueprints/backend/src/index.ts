@@ -14,8 +14,8 @@
 //                                             what went back to its author with his comment
 //     GET  /blueprints/<id>[?version=n]       { blueprint, text, version, constraints, open, history }: open changes
 //                                             with how each would land now (landing: baseText, merged or null for a
-//                                             conflict). A read without a version is a use, which the gardener's
-//                                             schedule counts.
+//                                             conflict). The owner's or an editor's read without a version is a
+//                                             use, which the gardener's schedule counts.
 //     GET  /proposals[?status=&blueprint=]    newest first; open ones unless a status (or all) is named
 //     GET  /proposals/<id>                    { proposal, notes, landing, diff, seen, since? }: diff is unified, from the
 //                                             text before to the text it makes (or from its base, in conflict); seen,
@@ -256,7 +256,8 @@ export class Blueprints extends DurableObject<Env> {
       const version = v === null ? blueprint.version : Number(v);
       const text = store.versionText(id, version);
       if (text === undefined || version < 1) return fail(404, "no-version", `${id} has versions 1 to ${blueprint.version}.`);
-      if (v === null) store.read(id);
+      // Only the owner's and editors' reads (theirs or their agents') count: a viewer's would steer the gardener.
+      if (v === null && who.writer) store.read(id);
       const { garden: _garden, ...rest } = blueprint;
       return json({
         blueprint: { ...rest, text: undefined },

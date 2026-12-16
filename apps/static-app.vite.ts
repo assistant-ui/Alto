@@ -31,7 +31,16 @@ export function backendReactShim(): Plugin {
   return reactShim((importer) => BACKEND_SRC.test(importer));
 }
 
-export function staticApp(root: string, port: number, { backend, server, startup = [] }: { backend?: string; server?: string; startup?: string[] } = {}) {
+/** CSP directives: an app's `csp` goes over PAGE_CSP, and undefined drops one. */
+type Csp = Record<string, string | undefined>;
+/**
+ * Every app page's Content-Security-Policy, a <meta> at the top of the built page: scripts only from the bundle, so
+ * whatever slips past a page's sanitizing (an email, a scene source, a shared doc) can't run. The sandbox's agent comes
+ * before it (workers/sandbox/src/frame-policy.md). Not on Vite's dev server, whose React refresh is an inline script.
+ */
+const PAGE_CSP: Csp = { "script-src": "'self'", "object-src": "'none'", "base-uri": "'none'" };
+
+export function staticApp(root: string, port: number, { backend, server, startup = [], csp = {} }: { backend?: string; server?: string; startup?: string[]; csp?: Csp } = {}) {
   const name = basename(root);
   const env = (key: string) => process.env[`APPOS_${name.toUpperCase()}_${key}`];
   const outDir = resolve(root, "dist");
@@ -87,10 +96,19 @@ export function staticApp(root: string, port: number, { backend, server, startup
     };
   }
 
+  const policy = Object.entries({ ...PAGE_CSP, ...csp })
+    .flatMap(([directive, value]) => (value === undefined ? [] : [`${directive} ${value}`]))
+    .join("; ");
+  const pageCsp: Plugin = {
+    name: `${name}-csp`,
+    apply: "build",
+    transformIndexHtml: () => [{ tag: "meta", attrs: { "http-equiv": "Content-Security-Policy", content: policy }, injectTo: "head-prepend" }],
+  };
+
   return defineConfig({
     root,
     base: "/",
-    plugins: [react(), reactRuntime(), tailwindcss(), manifest(), startupAssets(startup), ...(backend ? [backendModule(backend)] : []), ...(server ? [backendModule(server, "_appos/server.js")] : [])],
+    plugins: [react(), reactRuntime(), tailwindcss(), manifest(), pageCsp, startupAssets(startup), ...(backend ? [backendModule(backend)] : []), ...(server ? [backendModule(server, "_appos/server.js")] : [])],
     server: { port, strictPort: true, host: "127.0.0.1" },
     build: { outDir, emptyOutDir: true },
   });
