@@ -1,5 +1,5 @@
-// Quick open (⌘K or Ctrl+K, Layout.tsx): an app, a file on this device or any host, or a place in appOS (Settings and
-// its panes, accounts, Dev), found by name and opened as Home and appOS's menus open it. Names only (appos-ui/find,
+// Quick open (⌘K or Ctrl+K, Layout.tsx): an app, a draft in Dev, a file on this device or any host, or a place in appOS
+// (Settings and its panes, accounts, Dev), found by name and opened as Home and appOS's menus open it. Names only (appos-ui/find,
 // as the Files app's search), never what's in a file.
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
@@ -8,6 +8,7 @@ import { AppIcon } from "./AppIcon";
 import { Dialog } from "./Dialog";
 import { listApps, type AppSummary } from "../lib/apps";
 import { useStoreAccess } from "../lib/catalog";
+import { listDevApps, promotedApp, type DevAppSummary } from "../lib/dev-store";
 import { folderNames, hostLabel, loadFileTree, openApp, openHomeFile, type HomeFile, type HostFolder } from "../lib/files";
 import { openWhenReady } from "../lib/opening";
 import { openSettings, type SettingsPane } from "../lib/sandbox";
@@ -46,6 +47,7 @@ export function QuickOpen({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();
   const store = useStoreAccess();
   const [apps, setApps] = useState<AppSummary[] | Error>([]);
+  const [drafts, setDrafts] = useState<DevAppSummary[]>([]);
   const [tree, setTree] = useState<{ files: HomeFile[]; folders: HostFolder[] } | Error>();
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState<string>();
@@ -58,6 +60,7 @@ export function QuickOpen({ onClose }: { onClose: () => void }) {
       (a) => !stale && setApps(a),
       (e: unknown) => !stale && setApps(e instanceof Error ? e : new Error(String(e))),
     );
+    listDevApps().then((d) => !stale && setDrafts(d), () => {});
     loadFileTree().then(
       (t) => !stale && setTree(t),
       (e: unknown) => !stale && setTree(e instanceof Error ? e : new Error(String(e))),
@@ -78,14 +81,18 @@ export function QuickOpen({ onClose }: { onClose: () => void }) {
     icon: { name: f.app.name, icon: f.app.icon, appKey: f.app.key },
     open: async () => ({ tab: await openHomeFile(f) }),
   }));
+  // A dev app put on the home screen is that app there (an App hit), not a draft, as Home and Developer count it.
+  const installed = new Set((apps instanceof Error ? [] : apps).map((a) => a.id));
+  const unpromoted = drafts.filter((d) => !promotedApp(d, installed));
   const typed = query.trim();
-  // Nothing typed: Home's files in Home's order (the last opened first). Typed: apps, then appOS's places, then files,
+  // Nothing typed: Home's files in Home's order (the last opened first). Typed: apps, drafts, appOS's places, then files,
   // best match first; equal ones keep that order, so "mark" puts the Markdown app ahead of a file called "Markdown notes".
   const found = !typed
     ? files
     : findByName<Hit>(
         [
           ...(apps instanceof Error ? [] : apps).map((a): Hit => ({ key: `app:${a.id}`, name: a.name, meta: "App", icon: { name: a.name, icon: a.icon, appKey: a.key }, open: async () => ({ tab: await openApp(a.id) }) })),
+          ...unpromoted.map((d): Hit => ({ key: `draft:${d.id}`, name: d.name, meta: "Draft", icon: { name: d.name, icon: d.icon, appKey: d.id }, open: async () => ({ path: `/dev/${d.id}` }) })),
           ...PLACES.filter((p) => store || p !== STORE).map(({ name, meta, ...to }): Hit => ({ key: `place:${name}`, name, meta, icon: SHELL_ICON, open: async () => to })),
           ...files,
         ],

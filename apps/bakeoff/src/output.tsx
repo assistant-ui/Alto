@@ -4,12 +4,11 @@
 import { AssistantRuntimeProvider, MessagePrimitive, ThreadPrimitive, useExternalStoreRuntime, type ThreadMessageLike, type ToolCallMessagePartProps } from "@assistant-ui/react";
 import { MarkdownTextPrimitive, type SyntaxHighlighterProps } from "@assistant-ui/react-markdown";
 import { cn } from "appos-ui";
-import { highlightFence } from "appos-ui/highlight";
 import { Image, Link } from "appos-ui/markdown";
-import { Bot, ChevronRight, CircleCheck, CircleX, FilePenLine, FilePlus2, FileText, FolderSearch, Globe, ListChecks, LoaderCircle, Search, SquareTerminal, Wrench, type LucideIcon } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import { fold } from "cmdfold";
+import { Bot, ChevronRight, CircleCheck, CircleX, LoaderCircle } from "lucide-react";
+import { useMemo, useState } from "react";
 import remarkGfm from "remark-gfm";
+import { Command, Pre, local, toolIcon, useHighlighted } from "./code";
 import type { Entry, Run } from "../backend/src/store";
 
 type Part = Exclude<ThreadMessageLike["content"], string>[number];
@@ -85,18 +84,6 @@ export function Output({ log, status }: { log: Entry[]; status: Run["status"] })
 
 // --- The parts.
 
-/** `code` in color as HTML, once appos-ui/highlight has it; undefined until then, or for a language it doesn't know. */
-function useHighlighted(code: string, language: string): string | undefined {
-  const [html, setHtml] = useState<{ code: string; html?: string }>();
-  useEffect(() => {
-    let live = true;
-    void highlightFence(code, language).then((h) => live && setHtml({ code, html: h }), () => {});
-    return () => {
-      live = false;
-    };
-  }, [code, language]);
-  return html?.code === code ? html.html : undefined;
-}
 
 /** A fenced code block in color, when appos-ui/highlight knows its language. */
 function Code({ components: { Pre, Code }, language, code }: SyntaxHighlighterProps) {
@@ -110,24 +97,6 @@ const Markdown = () => <MarkdownTextPrimitive className="prose" smooth={false} r
 /** A note of the runner's in the middle of the output. */
 const Note = ({ data }: { data: unknown }) => <p className="text-meta whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{String(data)}</p>;
 
-const ICONS: Record<string, LucideIcon> = {
-  Bash: SquareTerminal,
-  Write: FilePlus2,
-  Edit: FilePenLine,
-  MultiEdit: FilePenLine,
-  NotebookEdit: FilePenLine,
-  Read: FileText,
-  Glob: FolderSearch,
-  Grep: Search,
-  WebFetch: Globe,
-  WebSearch: Globe,
-  TodoWrite: ListChecks,
-  Task: Bot,
-  Agent: Bot,
-};
-
-/** The agent's repository is /work in its container: a path in it shows from there. */
-const local = (arg: string) => (arg.startsWith("/work/") ? arg.slice("/work/".length) : arg);
 
 /**
  * A tool call: its icon, its name and its own title when it gives one (with the main argument under it), else the main
@@ -136,7 +105,7 @@ const local = (arg: string) => (arg.startsWith("/work/") ? arg.slice("/work/".le
  */
 function ToolCard({ toolName, args, argsText, result, isError, status }: ToolCallMessagePartProps) {
   const [open, setOpen] = useState(false);
-  const Icon = ICONS[toolName] ?? Wrench;
+  const Icon = toolIcon(toolName);
   const title = typeof args.title === "string" ? args.title : undefined;
   const arg = local(argsText);
   const line = arg.split("\n", 1)[0]!;
@@ -176,24 +145,3 @@ function ToolCard({ toolName, args, argsText, result, isError, status }: ToolCal
     </div>
   );
 }
-
-/** A shell command laid out one command per line (cmdfold) and in color, with the command as written a click away. */
-function Command({ command }: { command: string }) {
-  const [raw, setRaw] = useState(false);
-  const shown = raw ? command : fold(command);
-  const html = useHighlighted(shown, "bash");
-  return (
-    <div className="relative">
-      <pre className={cn("max-h-96 overflow-auto rounded-md bg-foreground/[0.04] py-2 pr-16 pl-2.5 font-mono text-caption leading-relaxed", raw ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-pre")}>
-        {html === undefined ? <code>{shown}</code> : <code dangerouslySetInnerHTML={{ __html: html }} />}
-      </pre>
-      <button type="button" aria-pressed={raw} className="absolute top-1.5 right-1.5 rounded-control px-1.5 py-0.5 text-caption text-muted-foreground outline-none hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50" onClick={() => setRaw((r) => !r)}>
-        {raw ? "Laid out" : "As written"}
-      </button>
-    </div>
-  );
-}
-
-const Pre = ({ children, error }: { children: string; error?: boolean | undefined }) => (
-  <pre className={cn("max-h-80 overflow-auto rounded-md bg-foreground/[0.04] px-2.5 py-2 font-mono text-caption leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]", error && "text-destructive")}>{children}</pre>
-);

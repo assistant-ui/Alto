@@ -1,6 +1,6 @@
 // Frame's LiveWorker (appos.actors.Frame): one design. Its nodes live in the LiveWorker's own SQLite, and one Statewire
 // host per file (host.ts) serves the page's live state and commands at /sw/stream and /sw/frames, through appOS,
-// signed in. Who calls is the person the platform verified, with their role on the file (appos-statewire's checks);
+// signed in. Who calls is the person the platform verified, with their role on the file (@assistant-ui/appos/statewire's checks);
 // nobody gets in without one.
 import { DurableObject } from "cloudflare:workers";
 import { frameHost, Store } from "./host";

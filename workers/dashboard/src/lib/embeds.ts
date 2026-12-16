@@ -15,13 +15,17 @@
 //                                         it shows gets it, with { did, name } of the app
 //   shell -> app: appos:embed-size { id, height }, the shown page's height, which its slot takes (a page's, not a file's)
 //
-// A page is shown only where its app lists its path in appos.embeddable: the app decides which of its pages make sense
-// inside another app's. A file is shown only where the shell finds it and the person may open it (EmbedShell.openFile):
-// the showing app names an address and gets nothing back, not the file's data, its app or whether it opened. So a
-// file's slot keeps the size the showing app gives it (its height would say whether the file opened), and a file that
-// won't open shows why in it ("Can't open this file"), never as an error in the showing app. One level: a
-// shown page shows no other app's. The pages go with the showing app's document (a reload, a new page) and with its
-// frame.
+// Every kind of embed keeps the embedded app's consent: the showing app lays another app's UI, with the person's
+// access, wherever it likes in its frame, so only an app that says so is shown, or a click there could be the showing
+// app's trick (clickjacking). A page is shown only where its app lists its path in appos.embeddable: the app decides
+// which of its pages make sense inside another app's. A file is shown only where its app says its files may be
+// (appos.embeddableFiles: true, checked in embed-file.ts once the shell knows the app), the shell finds it and the
+// person may open it (EmbedShell.openFile); and it is read-only (EmbedOf.role), whatever their role, so nothing clicked
+// in the slot changes it. The showing app names an address and gets nothing back, not the file's data, its app or
+// whether it opened. So a file's slot keeps the size the showing app gives it (its height would say whether the file
+// opened), and a file that won't open shows why in it ("Can't open this file"), never as an error in the showing app.
+// One level: a shown page shows no other app's. The pages go with the showing app's document (a reload, a new page)
+// and with its frame.
 //
 // It imports nothing: `pnpm host:kit --web-out` ships this file as it is to a shell outside appOS (nomOS's dashboard),
 // which passes in what differs (EmbedShell): how it finds an app, how it starts a page's frame, and where a page that
@@ -43,6 +47,11 @@ export type EmbedOf = {
   by: { did: string; name: string };
   selection: { get(): EmbeddedSelection | null; subscribe(fn: () => void): () => void };
   onSize(height: number): void;
+  /**
+   * "viewer": a file's frame (appos.embedFile), which runs as a viewer at most, whatever the person's role: the shell
+   * caps its calls (the cloud's x-appos-role-cap), tells it so in its hello, and changes nothing for it.
+   */
+  role?: "viewer";
 };
 
 type Rect = { x: number; y: number; width: number; height: number };
@@ -111,9 +120,11 @@ export type EmbedShell<App extends { embeddable?: string[] }> = {
   mount(box: HTMLDivElement, app: App, path: string, embed: EmbedOf, on: { loaded(on: boolean): void; fail(why: string): void }): Promise<() => void> | (() => void);
   /**
    * Opens the file at `address` in `box`, as a page `embedFile` shows: the shell finds the file and the app that opens
-   * it, for the person here, and starts that app's frame on it only when they may open it, with their own access to it.
-   * `refuse(why)` when it won't (nothing there, not shared with them, signed out): the box says so, in words for the
-   * person. Answers how to stop it. A shell without it shows no files: each one is refused.
+   * it, for the person here, and starts that app's frame on it only when that app lets its files be shown
+   * (appos.embeddableFiles) and they may open it, read-only (`embed.role`) whatever their access to it.
+   * `refuse(why)` when it won't (nothing there, not shared with them, signed out, an app that doesn't allow it): the
+   * box says so, in words for the person. Answers how to stop it. A shell without it shows no files: each one is
+   * refused.
    */
   openFile?(
     box: HTMLDivElement,
@@ -213,7 +224,8 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
     };
     if (s.address !== undefined) {
       if (!shell.openFile) return refused(id, s, "Files don't open inside apps here.");
-      const stop = await shell.openFile(s.box, s.address, { by, selection: selected, onSize }, { loaded, fail, refuse: (why) => refused(id, s, why) });
+      // Read-only, always: nothing clicked in the slot changes the file (above).
+      const stop = await shell.openFile(s.box, s.address, { by, selection: selected, onSize, role: "viewer" }, { loaded, fail, refuse: (why) => refused(id, s, why) });
       if (shown.get(id) !== s) return stop();
       s.stop = stop;
       return;

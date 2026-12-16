@@ -90,13 +90,14 @@ export interface Part {
 }
 
 export class Refusal extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-    readonly status: number,
-    readonly extra: Record<string, unknown> = {},
-  ) {
+  readonly code: string;
+  readonly status: number;
+  readonly extra: Record<string, unknown>;
+  constructor(code: string, message: string, status: number, extra: Record<string, unknown> = {}) {
     super(message);
+    this.code = code;
+    this.status = status;
+    this.extra = extra;
   }
 }
 

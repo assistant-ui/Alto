@@ -6,7 +6,7 @@
 //              export, or host.ts exporting mount(el)), and api/, its backend's routes at /api/<route> (gallery/server.ts)
 // An example with host/ is a host and an app; without it, an app alone, which the gallery embeds with <AppOSApp src>.
 import type { ComponentType } from "react";
-import { version as appVersion } from "../../../packages/appos-client/package.json";
+import { version as appVersion } from "../../../packages/appos/package.json";
 import { version as hostVersion } from "../../../packages/appos-host/package.json";
 import { exampleFolders } from "../scripts/examples.ts";
 import { ESSENTIALS, type Essential } from "./essentials.ts";

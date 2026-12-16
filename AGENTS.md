@@ -7,7 +7,7 @@
 - Minimalism: Less is more correct.
 - Agent maintained: People give you direction, but will not supervise the implementation.
 - Optimistic development: Ship as soon as you believe it works; review and telemetry prove you wrong. Develop in main and push to prod.
-- Test only what telemetry can't show: data and migrations, auth and secrets, the public API contract.
+- No tests in the repo (Simon, AUI-852): write a test locally to check your work if it helps, but never commit it. Review and telemetry catch what's left.
 - A breaking change moves its callers in the same change.
 - Eventual correctness: Async review of code changes and prod telemetry flag problems. Bugs, mistakes, build errors, type errors get filed as GitHub issues and agents fix the issues forward.
 - One-way doors (public API, data people own, npm releases other than 0.0.x patches) wait for a person. Everything else ships.

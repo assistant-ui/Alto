@@ -256,7 +256,10 @@ function loadVisible() {
     const box = world.querySelector<HTMLElement>(`[data-frame="${CSS.escape(id)}"]`);
     const f = frames.find((x) => x.id === id);
     if (!box || !f || box.dataset.loaded !== undefined) continue;
-    const iframe = el("iframe", { src: frameSrc(source.url, f.scene, f.device, f.scheme), title: `${f.scene.title}, ${f.device}, ${f.scheme}`, referrerPolicy: "no-referrer" });
+    // A page off the source's origin stays a placeholder.
+    const src = frameSrc(source.url, f.scene, f.device, f.scheme);
+    if (!src) continue;
+    const iframe = el("iframe", { src, title: `${f.scene.title}, ${f.device}, ${f.scheme}`, referrerPolicy: "no-referrer" });
     iframe.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms");
     // A host's source on a private address (nomOS on a tailnet): the frame's navigation is a local network request too.
     // Only a host-served source (one with refresh) gets it: a link can name any host, so a URL is never taken as local.

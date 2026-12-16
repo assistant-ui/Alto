@@ -18,6 +18,7 @@ import { isPublicHost } from "./identity.ts";
 import { readCapped } from "./did-fetch.ts";
 import { DEFAULT_CHANNEL } from "./manifest.ts";
 import { compareReleases, parseBuild, releaseError, type Release } from "./release.ts";
+import { BUNDLE_HASH } from "./integrity.ts";
 
 export interface UpdateEntry {
   /** Display version only. */
@@ -168,7 +169,7 @@ export function parseUpdateManifest(json: unknown, base: string, devOrigins: rea
       version: e.version,
       ...(build !== undefined ? { build } : {}),
       src: url.href,
-      ...(typeof e.hash === "string" && /^[0-9a-f]{128}$/.test(e.hash) ? { hash: e.hash } : {}),
+      ...(typeof e.hash === "string" && BUNDLE_HASH.test(e.hash) ? { hash: e.hash } : {}),
     });
   }
   return out;

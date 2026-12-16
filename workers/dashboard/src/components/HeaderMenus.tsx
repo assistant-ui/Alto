@@ -1,23 +1,25 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router";
-import { notifications, signIn, signOut, type CloudNotice } from "../lib/cloud";
+import { notifications, signOut, type CloudNotice } from "../lib/cloud";
+import { signIn } from "../lib/sign-in";
 import { useAccounts } from "../lib/accounts";
 import { appWithBundleId, type InstalledApp } from "../lib/apps";
 import { grantsOf, requestPermission } from "../lib/permissions";
 import { shownName } from "../lib/shown-name";
 import { isIosSafari, isStandalone, promptInstall, usePwa } from "../lib/pwa";
 import { openSettings } from "../lib/sandbox";
+import { onThemeChanged, setTheme, theme, type Theme } from "../lib/theme";
 import { PRODUCT_NAME, PRODUCT_VERSION } from "../name";
 import { Avatar } from "./Avatar";
 import { Menu, MenuItem, MenuLabel, MenuSeparator } from "./Menu";
 import { SHOW_IOS_HINT } from "./PwaPrompts";
-import { Icon } from "./Icon";
+import { Icon, type IconName } from "./Icon";
 
 /**
  * The person's avatar (the first signed-in account's face, or a blank one) and
  * appOS's menu: Manage accounts (the accounts the shell is signed in to, in Settings), the
  * notifications apps sent, Install appOS (Chromium's install dialog, or the
- * iOS hint), Settings, and Sign in or Sign out of the appOS Cloud (where it has a sign-in).
+ * iOS hint), Agents (agent sessions, signed in), Settings, Sign in or Sign out of the appOS Cloud (where it has a sign-in), and, beside the version, the theme.
  */
 export function HeaderMenus() {
   const { accounts, cloud } = useAccounts();
@@ -27,6 +29,7 @@ export function HeaderMenus() {
   const { canInstall } = usePwa();
   const installable = canInstall || (isIosSafari() && !isStandalone());
   const first = accounts[0];
+  const shown = useSyncExternalStore(onThemeChanged, theme);
 
   return (
     <div className="header-menus">
@@ -76,17 +79,54 @@ export function HeaderMenus() {
               Install {PRODUCT_NAME}
             </MenuItem>
           )}
+          {/* Agent sessions (src/pages/Agents.tsx): the person connects their own agent and opens files for it. */}
+          {cloud.status === "signed-in" && (
+            <MenuItem
+              onClick={() => {
+                setOpen(false);
+                navigate("/agents");
+              }}
+            >
+              Agents
+            </MenuItem>
+          )}
           <MenuItem onClick={() => openSettings()}>Settings</MenuItem>
-          <MenuItem onClick={() => location.assign("/home")}>About {PRODUCT_NAME}</MenuItem>
+          <MenuItem onClick={() => location.assign("/explore")}>About {PRODUCT_NAME}</MenuItem>
           {cloud.status === "signed-out" && <MenuItem onClick={() => void signIn()}>Sign in</MenuItem>}
           {cloud.status === "signed-in" && <MenuItem onClick={() => void signOut()}>Sign out</MenuItem>}
           <MenuSeparator />
-          <MenuLabel>{PRODUCT_NAME} {PRODUCT_VERSION}</MenuLabel>
+          <div className="menu-foot">
+            <MenuLabel>{PRODUCT_NAME} {PRODUCT_VERSION}</MenuLabel>
+            {/* Menu items to the arrow keys, but a choice here keeps the menu open, so the change shows under it. */}
+            <div className="theme-toggle" role="group" aria-label="Theme">
+              {THEMES.map((t) => (
+                <button
+                  key={t.value}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={shown === t.value}
+                  aria-label={t.label}
+                  title={t.label}
+                  tabIndex={-1}
+                  onClick={() => setTheme(t.value)}
+                >
+                  <Icon name={t.icon} size={14} />
+                </button>
+              ))}
+            </div>
+          </div>
         </Menu>
       )}
     </div>
   );
 }
+
+/** The shell's theme, kept on this browser (src/lib/theme.ts). System follows the device. */
+const THEMES: { value: Theme; label: string; icon: IconName }[] = [
+  { value: "light", label: "Light", icon: "sun-03" },
+  { value: "dark", label: "Dark", icon: "moon-02" },
+  { value: "system", label: "System", icon: "computer" },
+];
 
 /**
  * The cloud's notifications to the person: what apps sent them (appos.notify()), and appOS's own, each under the name

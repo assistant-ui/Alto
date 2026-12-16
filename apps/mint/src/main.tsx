@@ -1,7 +1,7 @@
 // Mint's page: your own app store. Your apps, each one identity from its first deploy to production; every deploy with
-// a link that opens it in appOS; promote one to production, roll back to the one before. The store is the cloud's
-// (workers/cloud/mint.ts), reached through this app's LiveWorker (backend/src/index.ts); nothing is kept here. Deploys come
-// from the mint CLI, whose line the page shows. Drawn with appos-ui: quiet, no spinners, nothing moves.
+// a link that opens it in appOS; promote one to production, roll back to the one before, unlist an app or relist it. The
+// store is the cloud's (workers/cloud/mint.ts), reached through this app's LiveWorker (backend/src/index.ts); nothing is
+// kept here. Deploys come from the mint CLI, whose line the page shows. Drawn with appos-ui: quiet, no spinners, nothing moves.
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { copyText, Button, CommandLine, Input } from "appos-ui";
@@ -102,6 +102,7 @@ function AppRow({ app, onOpen }: { app: App; onOpen: () => void }) {
         <p className="font-medium">{app.name}</p>
         <p className="text-meta text-muted-foreground">
           {app.slug} · {p ? `production ${p.version} (${p.build})` : "not in production yet"} · {app.deployments} {app.deployments === 1 ? "deploy" : "deploys"}
+          {app.unlisted ? " · unlisted" : ""}
         </p>
       </button>
       {p && <OpenLink href={p.links.open}>Open</OpenLink>}
@@ -154,11 +155,21 @@ function AppDetail({ worker, slug, onBack }: { worker: LiveWorker; slug: string;
             Roll back
           </Button>
         )}
+        {data && (
+          <Button variant="secondary" size="sm" onClick={() => void run(data.app.unlisted ? "relist" : "unlist", { app: slug })}>
+            {data.app.unlisted ? "Relist" : "Unlist"}
+          </Button>
+        )}
       </div>
       {data && (
         <p className="pb-2 text-meta text-muted-foreground [overflow-wrap:anywhere]">
           {data.app.did}
           {data.app.description ? ` · ${data.app.description}` : ""}
+        </p>
+      )}
+      {data?.app.unlisted && (
+        <p className="pb-2 text-meta text-muted-foreground">
+          Unlisted since {when(data.app.unlisted)}: your catalog doesn't offer it and its feed lists nothing. Installed copies keep the build they run.
         </p>
       )}
       {problem && <p className="pb-2 text-meta text-destructive">{problem}</p>}
@@ -194,7 +205,8 @@ function AppDetail({ worker, slug, onBack }: { worker: LiveWorker; slug: string;
       {data && (
         <p className="pt-4 text-meta text-muted-foreground">
           Everyone who has {data.app.name} gets production on their next update check. A link opens that one build; anyone with it can open it. Promoting an
-          older build rolls back: Mint signs its contents again as a new build, since appOS never goes down a build.
+          older build rolls back: Mint signs its contents again as a new build, since appOS never goes down a build. Unlisting takes it off your catalog
+          and empties its feed, so nobody new gets it; its identity stays, and relisting offers production again.
         </p>
       )}
     </section>

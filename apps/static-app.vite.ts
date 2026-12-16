@@ -16,25 +16,19 @@ import { readFileSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { build, defineConfig, type Plugin } from "vite";
-import { ApiUses } from "../packages/appos-client/src/apis.ts";
-import { startupAssets } from "../packages/appos-client/src/startup.ts";
+import { defineConfig, type Plugin } from "vite";
+import { ApiUses } from "../packages/appos/src/apis.ts";
+import { bundleBackend, reactShim } from "../packages/appos/src/backend-build.ts";
+import { startupAssets } from "../packages/appos/src/startup.ts";
 import { reactRuntime } from "../scripts/react-runtime.ts";
 
 /**
  * For a package backend's src/ (its build here, and scripts/app-stub.mjs): "react" there reads as tap's react-shim, so
  * a hook inside a tap resource runs as tap's. A resolver rather than an alias: the shim itself imports react.
  */
+const BACKEND_SRC = /\/apps\/[^/]+\/backend\/src\//;
 export function backendReactShim(): Plugin {
-  const src = /\/apps\/[^/]+\/backend\/src\//;
-  return {
-    name: "backend-react-shim",
-    enforce: "pre",
-    resolveId(source, importer, options) {
-      if (source !== "react" || !importer || !src.test(importer)) return null;
-      return this.resolve("@assistant-ui/tap/react-shim", importer, { ...options, skipSelf: true });
-    },
-  };
+  return reactShim((importer) => BACKEND_SRC.test(importer));
 }
 
 /** CSP directives: an app's `csp` goes over PAGE_CSP, and undefined drops one. */
@@ -95,23 +89,9 @@ export function staticApp(root: string, port: number, { backend, server, startup
       name: `${name}-${fileName}`,
       apply: "build",
       async closeBundle() {
+        // The one way appOS builds a backend (backend-build.ts), as appos() builds an app's LiveWorkers.
         const path = resolve(root, backend);
-        await build({
-          configFile: false,
-          logLevel: "warn",
-          root,
-          plugins: [backendReactShim()],
-          define: { "process.env.NODE_ENV": JSON.stringify("production") },
-          build: {
-            outDir,
-            emptyOutDir: false,
-            target: "es2022",
-            minify: true,
-            copyPublicDir: false,
-            lib: { entry: statSync(path).isDirectory() ? join(path, "src/index.ts") : path, formats: ["es"], fileName: () => fileName },
-            rolldownOptions: { external: [/^cloudflare:/, /^node:/] },
-          },
-        });
+        await bundleBackend({ root, entry: statSync(path).isDirectory() ? join(path, "src/index.ts") : path, outDir, fileName, shimIn: (importer) => BACKEND_SRC.test(importer) });
       },
     };
   }

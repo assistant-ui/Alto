@@ -10,10 +10,17 @@
       "type": "Multikey",
       "controller": "did:web:appos.assistant-ui.workers.dev:apps:braindump",
       "publicKeyMultibase": "z6MktFdxJzD74w9WhRsuEGbbsm7ziFDAjRsPHoksiRqgQ7Qk"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:braindump#mint",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:apps:braindump",
+      "publicKeyMultibase": "z6MkmmV7BSUnUCxRfVoYjZ1fscWWJLhBNfMpf1Sh6786FsnZ"
     }
   ],
   "assertionMethod": [
-    "did:web:appos.assistant-ui.workers.dev:apps:braindump#appos"
+    "did:web:appos.assistant-ui.workers.dev:apps:braindump#appos",
+    "did:web:appos.assistant-ui.workers.dev:apps:braindump#mint"
   ],
   "service": [
     {

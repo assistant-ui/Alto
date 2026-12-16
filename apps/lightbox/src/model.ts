@@ -75,9 +75,14 @@ export function parseRegistry(raw: unknown, base: string): Registry {
   return { name: str(r.name, 100) ?? "Scenes", scenes, ...(feedback && { feedback }), ...(pins && { pins }) };
 }
 
-/** A frame's page: the scene's page on the source, with the phone's query and the scheme. */
-export function frameSrc(source: string, scene: Scene, device: Device, scheme: Scheme): string {
-  const url = new URL(scene.page, source);
+/** A frame's page: the scene's page on the source, with the phone's query and the scheme. None for a page off the source's origin. */
+export function frameSrc(source: string, scene: Scene, device: Device, scheme: Scheme): string | undefined {
+  // The parsed URL is checked, not the page as written: the parser drops spaces, tabs and newlines, so " javascript:…"
+  // parses as javascript:, which a frame runs as Lightbox. http(s) too, since a blob: URL has its maker's origin.
+  const base = new URL(source);
+  if (!URL.canParse(scene.page, base)) return undefined;
+  const url = new URL(scene.page, base);
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.origin !== base.origin) return undefined;
   const extra = [device === "phone" ? scene.phoneQuery : undefined, `scheme=${scheme}`].filter(Boolean).join("&");
   url.search = url.search ? `${url.search}&${extra}` : `?${extra}`;
   return url.href;

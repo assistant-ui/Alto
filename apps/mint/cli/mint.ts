@@ -13,6 +13,23 @@
 //   mint promote <app> <deploy id>     put a deploy in production: everyone who has the app gets it on their next
 //                                      update check. An older one is a rollback (Mint signs it again as a new build).
 //   mint rollback <app>                production goes back to the build before
+//   mint unlist <app>                  take it off your store's catalog and empty its feed: nobody new gets it, and
+//                                      installed copies keep the build they run (its DID document stays)
+//   mint relist <app>                  offer it again, at production
+//   mint sign <file.wbn|dir> [--out <file.swbn>]
+//                                      sign an app you hold a key for here, as it is: the app its manifest's appos.did
+//                                      names. Writes the .swbn and prints the App Store upload's proof for it (5 minutes);
+//                                      Mint doesn't publish it. A build over 30 MB goes in parts (sign-client.ts).
+//   mint key add <did> --key <file.pem>
+//                                      Mint holds the app's key (its DID document must list it); you're its owner
+//   mint key create <did> --key <file.pem>
+//                                      Mint makes a key for the app and holds it, the private half never leaving it; it
+//                                      signs once the app's DID document lists the public half it prints. --key is a key
+//                                      the DID lists now (the Mac's): it signs Mint's challenge here, to prove control,
+//                                      and never leaves this machine
+//   mint key remove <did>               Mint forgets it
+//   mint key share|unshare <did> <@handle>
+//                                      who else may sign with it (not manage it)
 //
 // Add --json to any of them for the cloud's answer as it is.
 //
@@ -23,12 +40,14 @@
 //
 // Built into one file with `pnpm exec vite build -c apps/mint/cli/vite.config.ts`: dist/mint.mjs. The app publishes it beside its DID
 // document (manifest appos.cli, scripts/app-publish.mjs), and its page shows the line that installs it.
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { createPrivateKey, sign as cryptoSign } from "node:crypto";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { basename, join, relative, resolve } from "node:path";
-import { deviceHeaders, signIn, SignedOut } from "../../../packages/appos-cli/src/auth.ts";
+import { signIn, SignedOut } from "../../../packages/appos-cli/src/auth.ts";
+import { MintRefused, MintUnreachable, mintHeaders, signWithMint, type MintSigned } from "./sign-client.ts";
 import { packFiles } from "../../../workers/dashboard/src/lib/pack.ts";
-import { isBuildOutput, packPath, packWalk } from "../../../packages/appos-client/src/pack-walk.ts";
+import { isBuildOutput, packPath, packWalk } from "../../../packages/appos/src/pack-walk.ts";
 // @ts-expect-error: plain JS, no types
 import { crashText, logFailure } from "../../../packages/appos-cli/bin/failure-log.js";
 
@@ -42,6 +61,15 @@ const USAGE = `usage:
   mint deploys <app>                 an app's deploys, newest first
   mint promote <app> <deploy id>     put a deploy in production (an older one is a rollback)
   mint rollback <app>                production goes back to the build before
+  mint unlist <app>                  off your catalog, its feed empty; installed copies keep their build
+  mint relist <app>                  offer it again
+  mint sign <file.wbn|dir> [--out <file.swbn>]
+                                     sign an app whose key Mint holds, as it is (its manifest's appos.did)
+  mint key add <did> --key <file.pem>    Mint holds the app's key; you own it
+  mint key create <did> --key <file.pem> Mint makes the app a key (--key, one the DID lists, proves control
+                                         here and stays here); list it in the DID document
+  mint key remove <did>
+  mint key share|unshare <did> <@handle> who else may sign with it
 add --json for the cloud's answer as it is`;
 
 /**
@@ -63,7 +91,7 @@ function die(message: string, code = 1): never {
 const say = (line: string) => process.stdout.write(`${line}\n`);
 
 /** The flags that take a value; --json is the one other. */
-const VALUED = ["app", "note", "store"];
+const VALUED = ["app", "note", "store", "key", "out"];
 
 function parse(argv: string[]) {
   const flags: Record<string, string | true> = {};
@@ -85,9 +113,8 @@ function parse(argv: string[]) {
 /** The sign-in's headers for one request: this machine's (DPoP-bound, deviceHeaders), or MINT_TOKEN's as a bearer. */
 async function signedIn(method: string, to: string): Promise<Record<string, string>> {
   // An accounts access token from elsewhere (a CI job's), instead of this machine's sign-in.
-  if (process.env.MINT_TOKEN) return { authorization: `Bearer ${process.env.MINT_TOKEN}` };
   try {
-    return await deviceHeaders(HOST, method, to);
+    return await mintHeaders(HOST, method, to);
   } catch (e) {
     if (e instanceof SignedOut) die(`Not signed in to appOS. Run: mint login`, 2);
     throw e;
@@ -179,7 +206,7 @@ async function main() {
       const answer = await call("apps");
       return out(answer, () => {
         if (!answer.apps.length) say("No apps yet: mint deploy <your build>.");
-        for (const a of answer.apps) say(`${a.slug}  ${a.name}  ${a.production ? `production ${built(a.production)}` : "not in production"}  ${a.deployments} deploys`);
+        for (const a of answer.apps) say(`${a.slug}  ${a.name}  ${a.production ? `production ${built(a.production)}` : "not in production"}  ${a.deployments} deploys${a.unlisted ? "  unlisted" : ""}`);
       });
     }
     case "deploys": {
@@ -205,6 +232,79 @@ async function main() {
             : `${args[0]} production: ${built(p)}${answer.rollbackOf ? ` (a rollback: the contents of ${answer.rollbackOf}, signed again as build ${p.build})` : ""}. Installed copies take it on their next update check.`,
         ),
       );
+    }
+    case "unlist":
+    case "relist": {
+      if (!args[0]) die(USAGE, 2);
+      const answer = await call(command, { app: args[0] });
+      return out(answer, () =>
+        say(
+          command === "unlist"
+            ? `${args[0]} is ${answer.unchanged ? "unlisted already" : "unlisted"}: your catalog doesn't offer it and its feed lists nothing. Installed copies keep the build they run. Offer it again: mint relist ${args[0]}`
+            : `${args[0]} is ${answer.unchanged ? "listed already" : "listed again"}${answer.app.production ? `, at production ${built(answer.app.production)}` : ""}.`,
+        ),
+      );
+    }
+    case "sign": {
+      const { bytes, from, folder } = buildAt(args[0] ?? ".");
+      let signed: MintSigned;
+      try {
+        signed = await signWithMint(bytes, HOST);
+      } catch (e) {
+        if (e instanceof SignedOut) die(`Not signed in to appOS. Run: mint login`, 2);
+        if (e instanceof MintRefused || e instanceof MintUnreachable) die(e.message);
+        throw e;
+      }
+      const swbn = signed.swbn;
+      const plain = /\.s?wbn$/.test(from) ? from.replace(/\.s?wbn$/, ".swbn") : join(folder, "app.swbn");
+      const file = resolve(typeof flags.out === "string" ? flags.out : plain === from ? from.replace(/\.swbn$/, ".mint.swbn") : plain);
+      writeFileSync(file, swbn);
+      const answer = { did: signed.did, file, hash: signed.hash, proof: signed.proof };
+      return out(answer, () => {
+        say(`Signed as ${answer.did}: ${relative(process.cwd(), file) || file}`);
+        say(`Its hash: ${answer.hash}`);
+        say(`The App Store upload's proof (5 minutes): ${answer.proof}`);
+      });
+    }
+    case "key": {
+      const [sub, did, member] = args;
+      if (!did) die(USAGE, 2);
+      /** The private key at --key, read here. */
+      const keyFile = () => {
+        if (typeof flags.key !== "string") die(`Name the key: mint key ${sub} <did> --key <file.pem>.`, 2);
+        try {
+          return createPrivateKey(readFileSync(resolve(flags.key as string)));
+        } catch {
+          return die(`${flags.key} isn't a private key file (PEM).`);
+        }
+      };
+      if (sub === "add") {
+        const key = keyFile().export({ type: "pkcs8", format: "der" }).toString("base64url");
+        const answer = await call("key-add", { did, key });
+        return out(answer, () => say(`Mint ${answer.replaced ? "holds your new key" : "holds the key"} for ${did} (${answer.key}). Sign with: mint sign <file.wbn>`));
+      }
+      if (sub === "create") {
+        const signer = keyFile();
+        // Proof of control: Mint's challenge for this DID and account, signed here; only the signature goes.
+        const { challenge } = await call("key-challenge", { did });
+        const sig = cryptoSign(null, Buffer.from(challenge), signer).toString("base64url");
+        const answer = await call("key-create", { did, challenge, sig });
+        return out(answer, () => {
+          say(`Mint made a key for ${did}: ${answer.key}`);
+          say(`It signs once ${did}'s DID document lists it, in verificationMethod and assertionMethod:`);
+          say(JSON.stringify({ id: `${did}#mint`, type: "Multikey", controller: did, publicKeyMultibase: answer.key }, null, 2));
+        });
+      }
+      if (sub === "remove") {
+        const answer = await call("key-remove", { did });
+        return out(answer, () => say(`Mint no longer holds a key for ${did}.`));
+      }
+      if (sub === "share" || sub === "unshare") {
+        if (!member) die(USAGE, 2);
+        const answer = await call(`key-${sub}`, { did, member });
+        return out(answer, () => say(`${member} ${sub === "share" ? "may sign" : "no longer signs"} as ${did} (${answer.members} besides you).`));
+      }
+      return die(USAGE, 2);
     }
     default:
       die(USAGE, command ? 2 : 0);
