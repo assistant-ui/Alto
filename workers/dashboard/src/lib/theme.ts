@@ -1,7 +1,7 @@
 // The shell's theme: Light, Dark, or System (the default), kept per browser. startup.ts applies the kept choice before
 // the first paint as <html data-theme="light|dark">, which styles.css keys its dark set on; this keeps it current when
-// the choice changes (here or in another tab) and, on System, when the system's does. Frames follow it through
-// color-scheme.ts.
+// the choice changes (here or in another tab) and, on System, when the system's does. The shell's frames follow it
+// (sandbox.ts). Shell only: importing it sets the page's theme, so nothing appos-host ships may import it.
 import { THEME_KEY } from "../../startup";
 import type { ColorScheme } from "./color-scheme";
 
@@ -59,7 +59,7 @@ export function onThemeChanged(listener: () => void): () => void {
 if (typeof document !== "undefined") {
   apply();
   if (typeof matchMedia === "function") matchMedia(DARK).addEventListener("change", () => current === "system" && apply());
-  addEventListener("storage", (e) => {
+  addEventListener("storage", (e: StorageEvent) => {
     if (e.key !== THEME_KEY && e.key !== null) return;
     current = kept();
     apply();

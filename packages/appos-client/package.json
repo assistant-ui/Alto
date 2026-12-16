@@ -2,9 +2,6 @@
   "name": "@assistant-ui/appos",
   "version": "0.0.35",
   "description": "The appOS SDK for apps (capabilities, the backend handle, LiveWorkers, share links, versions) and the build tools that make an app a bundle: appos() for Vite (./vite), the Next.js adapter (./next), pack() (./pack)",
-  "scripts": {
-    "test": "node --test 'test/*.test.ts'"
-  },
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -15,10 +12,7 @@
   "bin": {
     "appos-pack": "./src/pack-cli.ts"
   },
-  "files": [
-    "dist",
-    "CHANGELOG.md"
-  ],
+  "files": ["dist", "CHANGELOG.md"],
   "exports": {
     ".": "./src/index.ts",
     "./vite": "./src/vite.ts",

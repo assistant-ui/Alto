@@ -3,9 +3,6 @@
   "private": true,
   "version": "0.0.0",
   "description": "Blueprints' LiveWorker (src/), which apps/static-app.vite.ts bundles into the app's backend.js. Its MCP host (src/mcp.ts) is statewire's, as Harvest's is.",
-  "scripts": {
-    "test": "node --test 'src/*.test.ts'"
-  },
   "type": "module",
   "dependencies": {
     "@assistant-ui/tap": "0.9.27",

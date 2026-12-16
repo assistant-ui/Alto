@@ -1,10 +1,11 @@
 // Home's app grid, list and sheets. Shared dialogs live in Dialog.tsx.
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Dialog } from "./Dialog";
 import { AppIcon } from "./AppIcon";
 import { Icon } from "./Icon";
 import { Skeleton } from "./SkeletonReveal";
-import { type TrashFile } from "../lib/files";
+import { listApps } from "../lib/apps";
+import { listAllLiveWorkers, purgeFile, restoreFile, trashFiles, type TrashFile } from "../lib/files";
 import { daysLeft, TRASH_DAYS } from "../lib/live-workers/model";
 
 /** One app on Home: its icon and name, opened by a click; its menu by a right-click or a long press. */
@@ -408,5 +409,46 @@ export function AddAppSheet({ onClose, onSubmit }: {
         </div>
       </form>
     </Dialog>
+  );
+}
+
+/**
+ * Home's Trash, wherever it opens (Home's dock, Developer's sidebar): the sheet, Restore, and Delete now after its
+ * question. `files`: the page's own list of them, read again after each change through `onChanged`; without it, Trash
+ * lists them itself while it shows.
+ */
+export function Trash({ files, onClose, onChanged, onError }: { files?: TrashFile[]; onClose: () => void; onChanged?: () => void; onError: (e: unknown) => void }) {
+  const [listed, setListed] = useState<TrashFile[]>([]);
+  const [purging, setPurging] = useState<TrashFile | null>(null);
+  const [relist, setRelist] = useState(0);
+  useEffect(() => {
+    if (files) return;
+    let stale = false;
+    void Promise.all([listApps(), listAllLiveWorkers()]).then(
+      ([apps, m]) => !stale && setListed(trashFiles(apps, m.trash, m.trashElsewhere)),
+      () => {},
+    );
+    return () => {
+      stale = true;
+    };
+  }, [files, relist]);
+  const changed = () => {
+    setRelist((n) => n + 1);
+    onChanged?.();
+  };
+  return purging ? (
+    <ConfirmDialog
+      key={purging.key}
+      title={`Delete ${purging.title} now?`}
+      text="It's deleted for good, for everyone who had access. This can't be undone."
+      action="Delete now"
+      onClose={() => setPurging(null)}
+      onConfirm={() => {
+        setPurging(null);
+        void purgeFile(purging).then(changed, onError);
+      }}
+    />
+  ) : (
+    <TrashSheet files={files ?? listed} onClose={onClose} onRestore={(t) => restoreFile(t).then(changed)} onPurge={setPurging} />
   );
 }

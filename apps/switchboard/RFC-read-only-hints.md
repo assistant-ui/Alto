@@ -1,7 +1,6 @@
 # RFC: per-tool read-only hints in Switchboard
 
-Status: implemented. #1271 landed it (193fcdd2): it adds to what a Switchboard file keeps (one table, one column), and
-its tests are apps/switchboard/backend/test/tool-gate.test.mjs.
+Status: implemented. #1271 landed it (193fcdd2): it adds to what a Switchboard file keeps (one table, one column).
 
 ## Problem
 

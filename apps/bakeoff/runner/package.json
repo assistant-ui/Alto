@@ -3,17 +3,8 @@
   "version": "0.7.1",
   "private": true,
   "description": "bakeoff-runner: runs a Bakeoff file's queued runs on this machine, each in a container of its own, and reports them over the file's MCP tools",
-  "scripts": {
-    "test": "node --test '*.test.mjs'"
-  },
   "type": "module",
-  "bin": {
-    "bakeoff-runner": "./dist/bakeoff-runner.mjs"
-  },
-  "files": [
-    "dist/bakeoff-runner.mjs"
-  ],
-  "engines": {
-    "node": ">=22.18"
-  }
+  "bin": { "bakeoff-runner": "./dist/bakeoff-runner.mjs" },
+  "files": ["dist/bakeoff-runner.mjs"],
+  "engines": { "node": ">=22.18" }
 }

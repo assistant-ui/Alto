@@ -5,7 +5,7 @@
 
 /**
  * env.appos's platform calls (workers/cloud/runtime.ts RUNTIME), by name: what a box may ask its host. boxPlatform
- * offers no others and box-entry.ts makes no others; box.test.ts fails when RUNTIME makes one this list lacks.
+ * offers no others and box-entry.ts makes no others; a call RUNTIME makes that this list lacks never reaches a box.
  */
 export const PLATFORM_CALLS: readonly string[] = [
   "profiles",

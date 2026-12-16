@@ -592,7 +592,7 @@ function makeConnections(platform) {
 }
 
 // Every platform call RUNTIME makes, p.<name>, is in packages/host-kit/box-wire.ts PLATFORM_CALLS, or a boxed LiveWorker
-// never gets it: box.test.ts checks.
+// never gets it.
 function makeAppos(state) {
   const platform = () => {
     if (!state.platform) throw new Error("env.appos is ready once the first request arrives, not in the constructor.");

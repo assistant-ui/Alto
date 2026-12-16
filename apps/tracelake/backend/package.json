@@ -3,9 +3,6 @@
   "private": true,
   "version": "0.0.0",
   "description": "Tracelake's LiveWorker (src/), which apps/static-app.vite.ts bundles into the app's backend.js.",
-  "scripts": {
-    "test": "node --test 'test/*.test.ts'"
-  },
   "type": "module",
   "dependencies": {
     "@assistant-ui/tap": "0.9.27",

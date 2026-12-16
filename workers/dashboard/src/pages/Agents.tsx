@@ -6,9 +6,17 @@ import { Link, useNavigate, useParams } from "react-router";
 import { Button } from "../components/Button";
 import { ownCloudTree, useAccount, signIn } from "../lib/cloud";
 import type { HostFile } from "../lib/live-workers/hosts";
+import { addWithKey, addWithSignIn, loadCloudConnections, probeConnection } from "../lib/connections-account";
 import {
+  SESSION_APP,
   aliasFrom,
   closeInSession,
+  dismissAsk,
+  openConnection,
+  sessionLog,
+  setSwitches,
+  type SessionCall,
+  type SessionFile,
   disconnectAgent,
   endSession,
   getSession,
@@ -127,7 +135,8 @@ function SessionRows({ sessions }: { sessions: AgentSessionView[] }) {
 function SessionPage({ id }: { id: string }) {
   const [s, setS] = useState<AgentSessionView>();
   const [error, setError] = useState<string>();
-  const [opening, setOpening] = useState(false);
+  const [opening, setOpening] = useState<"file" | "connection" | { name: string; url: string; ask: string } | false>(false);
+  const [log, setLog] = useState<SessionCall[]>();
   const navigate = useNavigate();
   useEffect(() => {
     let dead = false;
@@ -170,26 +179,74 @@ function SessionPage({ id }: { id: string }) {
         {s.files.length === 0 && <p className="agents-hint">{ended ? "None." : "No files open. The agent sees only what you open here."}</p>}
         <ul className="agents-list">
           {s.files.map((f) => (
-            <li key={f.alias} className="agents-row">
-              <span className="agents-row-name">
-                <code>{f.alias}</code> {f.name}
-              </span>
-              <span className="agents-row-meta" title={f.app}>
-                {ROLE[f.role]} · {f.tools.length} tools · {f.events.length} events · {f.app}
-              </span>
-              {!ended && (
-                <button className="ghost" onClick={() => act(() => closeInSession(id, f.alias))}>
-                  Close
-                </button>
-              )}
-            </li>
+            <OpenRow key={f.alias} f={f} ended={ended} onClose={() => act(() => closeInSession(id, f.alias))} onSwitch={(sw) => act(() => setSwitches(id, f.alias, sw))} />
           ))}
         </ul>
-        {!ended && (opening ? <OpenFile onCancel={() => setOpening(false)} onOpen={(file) => act(async () => (setOpening(false), openInSession(id, file)))} taken={s.files.map((f) => f.alias)} /> : (
-          <Button icon="add-01" className="secondary" onClick={() => setOpening(true)}>
-            Open a file…
+        {!ended && s.asks.length > 0 && (
+          <ul className="agents-list" aria-label="Asks">
+            {s.asks.map((a) => (
+              <li key={a.id} className="agents-row agents-ask">
+                <span className="agents-row-name">
+                  {a.by} asks to connect {hostOf(a.url)}
+                </span>
+                <span className="agents-row-meta">{a.name} · {a.url}</span>
+                <button className="ghost" onClick={() => setOpening({ name: a.name, url: a.url, ask: a.id })}>
+                  Connect…
+                </button>
+                <button className="ghost" onClick={() => act(() => dismissAsk(id, a.id))}>
+                  Dismiss
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {!ended &&
+          (opening === "file" ? (
+            <OpenFile onCancel={() => setOpening(false)} onOpen={(file) => act(async () => (setOpening(false), openInSession(id, file)))} taken={s.files.map((f) => f.alias)} />
+          ) : opening ? (
+            <OpenConnection
+              asked={typeof opening === "object" ? opening : undefined}
+              onCancel={() => setOpening(false)}
+              onOpen={(connection, alias) => act(async () => (setOpening(false), openConnection(id, connection, alias)))}
+            />
+          ) : (
+            <div className="agents-actions">
+              <Button icon="add-01" className="secondary" onClick={() => setOpening("file")}>
+                Open a file…
+              </Button>
+              <Button icon="add-01" className="secondary" onClick={() => setOpening("connection")}>
+                Open a connection…
+              </Button>
+            </div>
+          ))}
+      </section>
+      <section className="agents-section-box" aria-labelledby="log">
+        <h2 id="log" className="agents-section">Log</h2>
+        <p className="agents-hint">Every call an agent made through this session. Only you see it: the arguments can hold private text.</p>
+        {log === undefined ? (
+          <Button className="secondary" onClick={() => void sessionLog(id).then(setLog, (e: Error) => setError(e.message))}>
+            Show the log
           </Button>
-        ))}
+        ) : log.length === 0 ? (
+          <p className="agents-hint">No calls yet.</p>
+        ) : (
+          <ul className="agents-list agents-log">
+            {log.map((c) => (
+              <li key={c.id} className="agents-row">
+                <span className={c.ok ? "agents-dot on" : "agents-dot agents-dot-bad"} aria-label={c.ok ? "OK" : "Failed"} />
+                <span className="agents-row-name">
+                  <code>
+                    {c.file}.{c.tool}
+                  </code>
+                </span>
+                <span className="agents-row-meta">
+                  {when(c.at)} · {c.by.name} · {c.ms} ms
+                </span>
+                <pre className="agents-log-detail">{c.detail}</pre>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
       {!ended && (
         <section className="agents-section-box" aria-labelledby="agents">
@@ -282,6 +339,162 @@ function OpenFile({ onOpen, onCancel, taken }: { onOpen: (f: { app: string; lw: 
       </select>
       {alias && taken.includes(alias) && <span className="agents-error">Taken</span>}
       <Button type="submit" disabled={!chosen}>
+        Open
+      </Button>
+      <button type="button" className="ghost" onClick={onCancel}>
+        Cancel
+      </button>
+    </form>
+  );
+}
+
+const hostOf = (u: string) => {
+  try {
+    return new URL(u).hostname;
+  } catch {
+    return u;
+  }
+};
+
+/** An open file or connection: its role or server, its switches (read-only tools only, each tool on or off) and Close. */
+function OpenRow({ f, ended, onClose, onSwitch }: { f: SessionFile; ended: boolean; onClose: () => void; onSwitch: (sw: { readOnly?: boolean; off?: string[] }) => void }) {
+  const [tools, setTools] = useState(false);
+  const on = f.tools.filter((t) => !f.off.includes(t) && (!f.readOnly || f.readOnlyTools.includes(t))).length;
+  return (
+    <li className="agents-row agents-open-row">
+      <span className="agents-row-name">
+        <code>{f.alias}</code> {f.name}
+      </span>
+      <span className="agents-row-meta" title={f.kind ? f.url : f.app}>
+        {f.kind ? `Connection · ${hostOf(f.url ?? "")}` : ROLE[f.role]} · {on} of {f.tools.length} tools · {f.events.length} events{f.kind ? "" : ` · ${f.app}`}
+      </span>
+      {!ended && (
+        <>
+          <button className="ghost" aria-expanded={tools} onClick={() => setTools(!tools)}>
+            Tools
+          </button>
+          <button className="ghost" onClick={onClose}>
+            Close
+          </button>
+        </>
+      )}
+      {tools && !ended && (
+        <div className="agents-tools">
+          <label>
+            <input type="checkbox" checked={f.readOnly} onChange={(e) => onSwitch({ readOnly: e.target.checked })} /> Read-only tools only
+          </label>
+          {f.tools.map((t) => {
+            const writes = !f.readOnlyTools.includes(t);
+            return (
+              <label key={t} className={f.readOnly && writes ? "agents-tool-hidden" : undefined}>
+                <input
+                  type="checkbox"
+                  checked={!f.off.includes(t)}
+                  disabled={f.readOnly && writes}
+                  onChange={(e) => onSwitch({ off: e.target.checked ? f.off.filter((x) => x !== t) : [...f.off, t] })}
+                />{" "}
+                <code>{t}</code>
+                {writes ? " (writes)" : ""}
+              </label>
+            );
+          })}
+        </div>
+      )}
+    </li>
+  );
+}
+
+/**
+ * Open a connection: one of the person's connections for their agent sessions (Settings lists them), or a new one, added
+ * here with the server's own sign-in or a key, in appOS: neither ever passes through an agent.
+ */
+function OpenConnection({ asked, onOpen, onCancel }: { asked?: { name: string; url: string }; onOpen: (connection: string, alias?: string) => void; onCancel: () => void }) {
+  const [mine, setMine] = useState<{ id: string; label: string; url: string }[]>();
+  const [pick, setPick] = useState("");
+  const [alias, setAlias] = useState(asked ? aliasFrom(asked.name) : "");
+  const [adding, setAdding] = useState(!!asked);
+  const [url, setUrl] = useState(asked?.url ?? "");
+  const [label, setLabel] = useState(asked?.name ?? "");
+  const [probe, setProbe] = useState<{ oauth: boolean; signIn?: string }>();
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    void loadCloudConnections(true).then((c) => setMine((c?.custom ?? []).filter((x) => x.app === SESSION_APP).map((x) => ({ id: x.id, label: x.label, url: x.url }))));
+  }, []);
+  const target = () => ({ app: SESSION_APP, url: url.trim(), ...(label.trim() ? { label: label.trim() } : {}) });
+  const run = async (f: () => Promise<void>) => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await f();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const added = (id: string) => onOpen(id, alias || aliasFrom(label || hostOf(url)));
+  if (adding) {
+    return (
+      <form
+        className="agents-open"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run(async () => {
+            if (!probe) return setProbe(await probeConnection(target()));
+            if (!probe.oauth || key) added((await addWithKey(target(), key || undefined)).id);
+          });
+        }}
+      >
+        <input aria-label="Server URL" placeholder="https://mcp.example.com/mcp" value={url} required disabled={!!probe} onChange={(e) => setUrl(e.target.value)} />
+        <input aria-label="Name" placeholder="Name" value={label} maxLength={60} disabled={!!probe} onChange={(e) => setLabel(e.target.value)} />
+        <input aria-label="Alias" placeholder={aliasFrom(label || hostOf(url) || "alias")} value={alias} onChange={(e) => setAlias(e.target.value)} />
+        {probe && !probe.oauth && <input aria-label="Key" type="password" placeholder="Key (optional)" value={key} onChange={(e) => setKey(e.target.value)} />}
+        {probe?.oauth ? (
+          <Button
+            disabled={busy}
+            onClick={() => {
+              const popup = window.open("about:blank", "_blank", "popup,width=520,height=720");
+              if (!popup) return setError("Your browser blocked the sign-in window.");
+              void run(async () => added((await addWithSignIn(target(), popup, probe.signIn)).id));
+            }}
+          >
+            Sign in at {probe.signIn ?? hostOf(url)}
+          </Button>
+        ) : (
+          <Button type="submit" disabled={busy}>
+            {probe ? "Connect" : "Next"}
+          </Button>
+        )}
+        <button type="button" className="ghost" onClick={onCancel}>
+          Cancel
+        </button>
+        {probe && <span className="agents-hint">Its {probe.oauth ? "sign-in" : "key"} stays in appOS: agents only call its tools through this session.</span>}
+        {error && <span className="agents-error">{error}</span>}
+      </form>
+    );
+  }
+  return (
+    <form
+      className="agents-open"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const c = mine?.find((x) => x.id === pick);
+        if (c) onOpen(c.id, alias || aliasFrom(c.label));
+      }}
+    >
+      <select aria-label="Connection" value={pick} onChange={(e) => (e.target.value === "+" ? setAdding(true) : setPick(e.target.value))} required>
+        <option value="">{mine ? "Choose a connection" : "Loading…"}</option>
+        {mine?.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.label} ({hostOf(c.url)})
+          </option>
+        ))}
+        <option value="+">Add a connection…</option>
+      </select>
+      <input aria-label="Alias" placeholder="alias" value={alias} onChange={(e) => setAlias(e.target.value)} />
+      <Button type="submit" disabled={!pick}>
         Open
       </Button>
       <button type="button" className="ghost" onClick={onCancel}>

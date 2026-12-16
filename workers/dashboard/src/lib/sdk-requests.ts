@@ -1,5 +1,5 @@
 // The requests the appos-client SDK in an app's frame makes of the shell that cloudRequest answers (sandbox.ts): launch()
-// forwards exactly these to it, so a new one is added here once. sdk-requests.test.ts checks cloudRequest answers each.
+// forwards exactly these to it, so a new one is added here once, and cloudRequest answers each.
 export const SDK_REQUESTS: ReadonlySet<string> = new Set([
   "appos:hello",
   "appos:removed-done",

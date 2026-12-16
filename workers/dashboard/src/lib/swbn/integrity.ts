@@ -207,6 +207,24 @@ export function webCryptoSigner(privateKey: CryptoKey, publicRaw: Uint8Array): S
 }
 
 /**
+ * The integrity block alone, for a .wbn whose SHA-512 is `wbnHash` and whose signed file list (range.ts
+ * buildFileList) is `list`: what goes before the .wbn's bytes to make the .swbn. For a signer that never holds the
+ * .wbn whole (Mint's signing in parts, workers/cloud/mint.ts).
+ */
+export async function signHead(list: Map<string, CborValue>, wbnHash: Uint8Array, webBundleId: string, signers: Signer[]): Promise<Uint8Array> {
+  if (signers.length === 0) throw new Error("No signing key");
+  const attributes = new Map<string, CborValue>([["webBundleId", webBundleId], [FILES_ATTRIBUTE, list]]);
+  const stripped = encodeCbor([MAGIC, VERSION, attributes, []]);
+  const sigs = [];
+  for (const signer of signers) {
+    const attrs = new Map([["ed25519PublicKey", signer.key.raw]]);
+    const signature = await signer.sign(dataToBeSigned(wbnHash, stripped, encodeCbor(attrs)));
+    sigs.push([attrs, signature]);
+  }
+  return encodeCbor([MAGIC, VERSION, attributes, sigs]);
+}
+
+/**
  * Signs a .wbn (or re-signs a .swbn's inner bundle) into a .swbn. The
  * integrity block carries the signed file list (range.ts) so the bundle can
  * also be loaded from a static host by range reads.
@@ -219,19 +237,9 @@ export async function signBundle(
   if (signers.length === 0) throw new Error("No signing key");
   const bundle = innerBundle(bytes);
   if (!isWebBundle(bundle)) throw new Error("Not a Web Bundle");
-  const attributes = new Map<string, CborValue>([["webBundleId", webBundleId]]);
   // One SHA-512 of the .wbn: the list carries it, and the signatures sign it.
   const hash = await sha512(bundle);
-  attributes.set(FILES_ATTRIBUTE, await buildFileList(bundle, hash));
-  const stripped = encodeCbor([MAGIC, VERSION, attributes, []]);
-  const sigs = [];
-  for (const signer of signers) {
-    const attrs = new Map([["ed25519PublicKey", signer.key.raw]]);
-    const attrBytes = encodeCbor(attrs);
-    const signature = await signer.sign(dataToBeSigned(hash, stripped, attrBytes));
-    sigs.push([attrs, signature]);
-  }
-  const block = encodeCbor([MAGIC, VERSION, attributes, sigs]);
+  const block = await signHead(await buildFileList(bundle, hash), hash, webBundleId, signers);
   const out = new Uint8Array(block.length + bundle.length);
   out.set(block);
   out.set(bundle, block.length);

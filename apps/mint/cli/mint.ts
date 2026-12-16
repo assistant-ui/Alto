@@ -19,7 +19,7 @@
 //   mint sign <file.wbn|dir> [--out <file.swbn>]
 //                                      sign an app you hold a key for here, as it is: the app its manifest's appos.did
 //                                      names. Writes the .swbn and prints the App Store upload's proof for it (5 minutes);
-//                                      Mint doesn't publish it.
+//                                      Mint doesn't publish it. A build over 30 MB goes in parts (sign-client.ts).
 //   mint key add <did> --key <file.pem>
 //                                      Mint holds the app's key (its DID document must list it); you're its owner
 //   mint key create <did> --key <file.pem>
@@ -44,7 +44,8 @@ import { createPrivateKey, sign as cryptoSign } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { basename, join, relative, resolve } from "node:path";
-import { deviceHeaders, signIn, SignedOut } from "../../../packages/appos-cli/src/auth.ts";
+import { signIn, SignedOut } from "../../../packages/appos-cli/src/auth.ts";
+import { MintRefused, MintUnreachable, mintHeaders, signWithMint, type MintSigned } from "./sign-client.ts";
 import { packFiles } from "../../../workers/dashboard/src/lib/pack.ts";
 import { isBuildOutput, packPath, packWalk } from "../../../packages/appos-client/src/pack-walk.ts";
 // @ts-expect-error: plain JS, no types
@@ -112,9 +113,8 @@ function parse(argv: string[]) {
 /** The sign-in's headers for one request: this machine's (DPoP-bound, deviceHeaders), or MINT_TOKEN's as a bearer. */
 async function signedIn(method: string, to: string): Promise<Record<string, string>> {
   // An accounts access token from elsewhere (a CI job's), instead of this machine's sign-in.
-  if (process.env.MINT_TOKEN) return { authorization: `Bearer ${process.env.MINT_TOKEN}` };
   try {
-    return await deviceHeaders(HOST, method, to);
+    return await mintHeaders(HOST, method, to);
   } catch (e) {
     if (e instanceof SignedOut) die(`Not signed in to appOS. Run: mint login`, 2);
     throw e;
@@ -247,14 +247,19 @@ async function main() {
     }
     case "sign": {
       const { bytes, from, folder } = buildAt(args[0] ?? ".");
-      const to = `${HOST}/api/cloud/cli/mint/sign`;
-      const res = await fetch(to, { method: "POST", headers: { ...(await signedIn("POST", to)), "content-type": "application/octet-stream" }, body: bytes as BodyInit });
-      if (!res.ok) die(((await res.json().catch(() => null)) as any)?.message ?? `appOS answered ${res.status}.`);
-      const swbn = new Uint8Array(await res.arrayBuffer());
+      let signed: MintSigned;
+      try {
+        signed = await signWithMint(bytes, HOST);
+      } catch (e) {
+        if (e instanceof SignedOut) die(`Not signed in to appOS. Run: mint login`, 2);
+        if (e instanceof MintRefused || e instanceof MintUnreachable) die(e.message);
+        throw e;
+      }
+      const swbn = signed.swbn;
       const plain = /\.s?wbn$/.test(from) ? from.replace(/\.s?wbn$/, ".swbn") : join(folder, "app.swbn");
       const file = resolve(typeof flags.out === "string" ? flags.out : plain === from ? from.replace(/\.swbn$/, ".mint.swbn") : plain);
       writeFileSync(file, swbn);
-      const answer = { did: res.headers.get("x-appos-did"), file, hash: res.headers.get("x-appos-bundle-hash"), proof: res.headers.get("x-appos-upload-proof") };
+      const answer = { did: signed.did, file, hash: signed.hash, proof: signed.proof };
       return out(answer, () => {
         say(`Signed as ${answer.did}: ${relative(process.cwd(), file) || file}`);
         say(`Its hash: ${answer.hash}`);

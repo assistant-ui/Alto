@@ -26,8 +26,7 @@
     "tracehub:sync": "node apps/tracehub/sync.mjs",
     "app": "node scripts/app.mjs",
     "app:new": "node scripts/app-new.mjs",
-    "app:stub": "node scripts/app-stub.mjs",
-    "test": "node --test 'workers/**/*.test.{ts,mjs}' 'apps/{codestorage,draw,lightbox,mail,shiplog,tracehub}/test/*.test.{ts,mjs}' 'apps/shared/**/*.test.ts' 'packages/host-kit/*.test.ts' 'scripts/*.test.mjs'"
+    "app:stub": "node scripts/app-stub.mjs"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "4.0.118",

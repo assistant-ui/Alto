@@ -32,6 +32,14 @@ export function sessionOfResource(raw: unknown, origin: string): string | undefi
   return id && raw === `${origin}${sessionPath(id)}` ? id : undefined;
 }
 
+/**
+ * Whether a verified file token is for session `id`'s MCP server on `origin`: issued here, for the session (not a
+ * file), with the session's URL as its audience. A token for another session, or for a file, never is.
+ */
+export function sessionTokenFits(claims: { iss: string; app: string; lw: string; aud: string }, id: string, origin: string): boolean {
+  return !!origin && claims.iss === origin && claims.app === SESSION_APP && claims.lw === id && claims.aud === `${origin}${sessionPath(id)}`;
+}
+
 /** Names no open file may take as its alias: the session's own tools and statewire's. */
 export const RESERVED_ALIASES = new Set(["session", "wait_for_events", "file"]);
 
@@ -72,7 +80,21 @@ export const SESSION_EVENTS: Record<string, string> = {
   "session.file.opened": "A file was opened in the session: { file: <alias>, name, app, role, aud }. aud is the file's stable MCP URL, which its signed events name.",
   "session.file.closed": "A file was closed: { file: <alias> }. Its tools are gone and none of its events follow.",
   "session.ended": "The session ended: every grant on it is revoked and every file closed.",
+  "session.called": "A call the session relayed, to a file or a connection: { id, at, file: <alias>, tool, by: { name, grant }, ok, ms, detail }. detail is the arguments as JSON, cut, then the error if there was one.",
 };
+
+/** A call log row's detail: the arguments as JSON cut to LOG_DETAIL_CHARS (as Switchboard's), then the error, if one. */
+export const LOG_DETAIL_CHARS = 1000;
+export function logDetail(args: unknown, error?: string): string {
+  let json: string;
+  try {
+    json = JSON.stringify(args ?? {});
+  } catch {
+    json = "{}";
+  }
+  const cut = json.length > LOG_DETAIL_CHARS ? `${json.slice(0, LOG_DETAIL_CHARS)}…` : json;
+  return error ? `${cut}\n${error.slice(0, 500)}` : cut;
+}
 
 /** One row of the session's lane, as kept. File events are kept once, as "file.event", with their alias and event. */
 export interface LaneRow {

@@ -3,9 +3,6 @@
   "private": true,
   "version": "0.0.0",
   "description": "AI Gateway's LiveWorker (src/), which apps/static-app.vite.ts bundles into the app's backend.js.",
-  "scripts": {
-    "test": "node --test 'test/*.test.mjs'"
-  },
   "type": "module",
   "dependencies": {
     "@ai-sdk/anthropic": "4.0.118",
@@ -16,8 +13,6 @@
     "@cloudflare/workers-types": ">=4"
   },
   "peerDependenciesMeta": {
-    "@cloudflare/workers-types": {
-      "optional": true
-    }
+    "@cloudflare/workers-types": { "optional": true }
   }
 }

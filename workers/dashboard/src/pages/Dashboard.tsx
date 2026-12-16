@@ -10,7 +10,7 @@ import {
   AppSection,
   AppsSkeleton,
   ConfirmDialog,
-  TrashSheet,
+  Trash,
   type AppsItem,
 } from "../components/HomeSheets";
 import { Button, IconButton } from "../components/Button";
@@ -21,7 +21,8 @@ import { Tabs } from "../components/Tabs";
 import { downloadApp, getApp, listApps, madeHere, onAppsChanged, type AppSummary } from "../lib/apps";
 import { publisherLabel } from "../lib/publisher";
 import { filesForkConfirm, forkApp, forkConfirm, forkFiles, forkRefusal, ownedFiles } from "../lib/fork";
-import { loadCatalog, openStoreApp, useStoreAccess, type CatalogApp } from "../lib/catalog";
+import { loadCatalog, useStoreAccess, type CatalogApp } from "../lib/catalog";
+import { storeFilesApp, useOpenApp } from "../lib/use-open-app";
 import { FILES_APP_DID } from "../lib/files-app";
 import { listDevApps, onDevAppsChanged, promotedApp, type DevAppSummary } from "../lib/dev-store";
 import { AGENTS_DOCS } from "../name";
@@ -33,19 +34,15 @@ import {
   homeFiles,
   listAllLiveWorkers,
   newFile,
-  openApp,
   findOpen,
   openHomeFile,
-  purgeFile,
-  restoreFile,
   trashFiles,
   type HostName,
-  type TrashFile,
 } from "../lib/files";
 import { hiddenLiveWorkers, listLiveFiles, onLiveFilesChanged, removeAppConfirm, removeAppWithFiles, type LiveFile } from "../lib/live-files";
-import { eraseAppData, markOpenStart } from "../lib/sandbox";
+import { eraseAppData } from "../lib/sandbox";
 import { getSalt } from "../lib/origins";
-import { hover, openWhenReady, press, unhover, unpress } from "../lib/opening";
+import { hover, press, unhover, unpress } from "../lib/opening";
 import { releaseLabel } from "../lib/swbn/release";
 
 type HomeMenu =
@@ -107,7 +104,6 @@ export function Dashboard() {
   const [adding, setAdding] = useState<string[]>([]);
   /** The store's catalog, or why it didn't load; the store apps being added now; a count that reads the catalog again. */
   const [catalog, setCatalog] = useState<CatalogApp[] | Error>();
-  const [opening, setOpening] = useState<string[]>([]);
   const [reread, setReread] = useState(0);
   const [liveFiles, setLiveFiles] = useState<LiveFile[]>([]);
   const [liveWorkers, setLiveWorkers] = useState<Map<string, LiveWorkerEntry[]>>(new Map());
@@ -244,49 +240,13 @@ export function Dashboard() {
   );
 
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
-  const go = (liveFileId: string) => openWhenReady(liveFileId, () => navigate(`/apps/${liveFileId}`));
-  /** `go`, unless the person went elsewhere (another tab) while the file was looked up: then it doesn't open over them. */
-  const goFromHere = () => {
-    const at = window.location.href;
-    return (liveFileId: string) => void (window.location.href === at && go(liveFileId));
-  };
-
-  /** An app opened without a file: a file-based app's open tab or start page; any other's home file, else its last-used file, or a new one. */
-  const launch = (appId: string) => openApp(appId).then(goFromHere(), fail);
-
-  /** A store app that isn't here yet: added, then opened, timed from the click; not over a person who left Home meanwhile. */
-  function openFromStore(c: CatalogApp) {
-    if (opening.includes(c.id)) return;
-    const started = performance.now();
-    const at = window.location.pathname;
-    setOpening((ids) => [...ids, c.id]);
-    void openStoreApp(c)
-      .then((id) => {
-        if (window.location.pathname !== at) return;
-        markOpenStart(started);
-        navigate(`/apps/${id}`);
-      }, fail)
-      .finally(() => setOpening((ids) => ids.filter((other) => other !== c.id)));
-  }
+  const { go, goFromHere, launch, openFromStore, opening } = useOpenApp(fail);
 
   async function makeNew(appId: string) {
     // Made either way; opened only when the person is still where they asked.
     const open = goFromHere();
     const app = await getApp(appId);
     if (app) open(await newFile(app));
-  }
-
-  function confirmPurge(t: TrashFile) {
-    setSheet({
-      kind: "confirm",
-      title: `Delete ${t.title} now?`,
-      text: "It's deleted for good, for everyone who had access. This can't be undone.",
-      action: "Delete now",
-      run: async () => {
-        await purgeFile(t);
-        setRelist((n) => n + 1);
-      },
-    });
   }
 
   async function confirmRemoveApp(app: AppSummary) {
@@ -387,7 +347,7 @@ export function Dashboard() {
     };
   }, [store, inStore, noFiles, reread]);
   const listed = Array.isArray(catalog) ? catalog : [];
-  const storeFiles = listed.find((c) => c.id === FILES_APP_DID);
+  const storeFiles = storeFilesApp(listed);
 
   const installed = tab === "all" ? [...(apps?.values() ?? [])].filter((a) => a !== filesApp) : [];
   const needle = query.trim().toLowerCase();
@@ -631,15 +591,7 @@ export function Dashboard() {
       )}
       {sheet?.kind === "url" && <AddAppSheet onClose={() => setSheet(null)} onSubmit={async (url) => go((await openRemoteApp(url)).id)} />}
       {sheet?.kind === "trash" && (
-        <TrashSheet
-          files={trashed}
-          onClose={() => setSheet(null)}
-          onRestore={async (t) => {
-            await restoreFile(t);
-            setRelist((n) => n + 1);
-          }}
-          onPurge={(t) => confirmPurge(t)}
-        />
+        <Trash files={trashed} onClose={() => setSheet(null)} onChanged={() => setRelist((n) => n + 1)} onError={fail} />
       )}
       {sheet?.kind === "confirm" && (
         <ConfirmDialog

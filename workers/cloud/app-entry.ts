@@ -24,7 +24,7 @@ import { withoutCookies } from "./cookies";
 import { FILE_TOKEN_TYPE, TOKEN_ISSUER, TokenError, carriesPlatformToken, peekTokenType, verifyFileToken, verifyAppToken } from "./token";
 import { NO_STORE, fail, json } from "./answers";
 import type { AppStore, KeysRefusal } from "./app-store";
-import { SESSION_APP, sessionOfPath, sessionPath } from "./agent-sessions";
+import { sessionOfPath, sessionPath, sessionTokenFits } from "./agent-sessions";
 import { AGENT_REFUSED, type Call, type Env, HASH, LIMITS, appHeaders, log, platformKeys, safeDecode, shellOrigins, signedOut, urlKey, withoutParams, withoutPlatformHeaders } from "./worker";
 
 /**
@@ -383,7 +383,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       if (e instanceof TokenError) return challenge(true);
       throw e;
     }
-    if (claims.iss !== origin || claims.app !== SESSION_APP || claims.lw !== id || claims.aud !== `${origin}${pathname}`) return challenge(true);
+    if (!sessionTokenFits(claims, id, origin)) return challenge(true);
     if (Number(h.get("content-length")) > LIMITS.requestBytes) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
     let body: Uint8Array | null = null;
     if (request.method === "POST") {

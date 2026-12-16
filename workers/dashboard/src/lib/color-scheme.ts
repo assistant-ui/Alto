@@ -8,32 +8,35 @@
 // (prefers-color-scheme: dark)` or `light-dark()`, and read it with
 // matchMedia; nothing of appOS's runs for it in the app's page.
 
-import { onThemeChanged, shellScheme } from "./theme";
-
 export type ColorScheme = "light" | "dark";
-/** What a shell asks for: a scheme, or "system" to follow its own page (the shell's theme, src/lib/theme.ts). */
+/** What a shell asks for: a scheme, or "system" to follow its own page. */
 export type ColorSchemePreference = ColorScheme | "system";
 
 function isColorScheme(value: unknown): value is ColorScheme {
   return value === "light" || value === "dark";
 }
 
+const DARK_QUERY = "(prefers-color-scheme: dark)";
+
+/** "system" as this page sees it now: its own prefers-color-scheme. */
+function resolveColorScheme(preference: ColorSchemePreference | undefined): ColorScheme {
+  if (isColorScheme(preference)) return preference;
+  return typeof matchMedia === "function" && matchMedia(DARK_QUERY).matches ? "dark" : "light";
+}
+
 /**
  * Calls `onScheme` with the resolved scheme now and whenever it changes:
- * for "system", when the shell's theme does. Returns a stop function.
+ * for "system", when this page's prefers-color-scheme does. Returns a stop
+ * function.
  */
 export function watchColorScheme(
   preference: ColorSchemePreference | undefined,
   onScheme: (scheme: ColorScheme) => void,
 ): () => void {
-  if (isColorScheme(preference)) {
-    onScheme(preference);
-    return () => {};
-  }
-  let last = shellScheme();
-  onScheme(last);
-  return onThemeChanged(() => {
-    const next = shellScheme();
-    if (next !== last) onScheme((last = next));
-  });
+  onScheme(resolveColorScheme(preference));
+  if (isColorScheme(preference) || typeof matchMedia !== "function") return () => {};
+  const query = matchMedia(DARK_QUERY);
+  const onChange = () => onScheme(query.matches ? "dark" : "light");
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
 }

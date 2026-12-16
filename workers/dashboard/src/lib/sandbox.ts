@@ -40,6 +40,7 @@ import { ADD_PAUSED, addCancelled, mayAct, mayAdd, RATE_LIMITED, SHELL_ACTIONS }
 import { ConnectionError, connectionCall, connectionList, loadCloudProvider, removeConnection, requestConnection } from "./connections-account";
 import { serveAi } from "./capabilities/ai";
 import { identitySummary } from "./swbn/verify";
+import { onThemeChanged, theme } from "./theme";
 import { checkHostedHead, watchKeys, createSandboxFrame, confirmTrust, directOpenUrl, hiddenBootFrame, warmSandboxOrigin, type BootErrorData, type BootLoadedData, type SandboxFrameOptions } from "./sandbox-frame";
 import type { StoreBoot } from "./store-boot";
 import { ask as askKept, askKey, forgetKept, keep, keepKey } from "./kept";
@@ -1435,7 +1436,8 @@ export function launch(
     }
   };
   const handlers: SandboxFrameOptions = {
-    colorScheme: "system",
+    // The shell's theme: a choice is the frame's; System, the device's, as color-scheme.ts takes "system".
+    colorScheme: theme(),
     onBootReady: () => {
       const gen = ++bootGen;
       void answerReady(gen);
@@ -1460,6 +1462,9 @@ export function launch(
     onMessage: (type, data, event, post) => void onMessage(type, data, event, post),
   };
   const frame = early?.frame ?? createSandboxFrame(iframe, handlers);
+  // A frame booted early (store-boot.ts) started on "system".
+  frame.setColorScheme(theme());
+  const offTheme = onThemeChanged(() => frame.setColorScheme(theme()));
 
   const open = (placed: InstalledApp, initialBootUrl?: string) => {
     if (disposed) return;
@@ -1534,6 +1539,7 @@ export function launch(
     stopCapPorts();
     clearTimeout(timer);
     clearTimeout(wait);
+    offTheme();
     frame.dispose();
     const flushing = dataPorts.splice(0);
     if (flushing.length) {

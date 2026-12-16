@@ -6,7 +6,11 @@
 //   POST   /agents/<id>/end                 ends it (can't be undone)
 //   POST   /agents/<id>/files { app, lw, name?, alias?, role? } | { path, alias?, role? }
 //                                           opens one of their files in it (path: its address, for the CLI)
-//   DELETE /agents/<id>/files/<alias>       closes it
+//   DELETE /agents/<id>/files/<alias>       closes it (a file or a connection)
+//   PATCH  /agents/<id>/files/<alias> { readOnly?, off? }   its switches: read-only tools only, tools off
+//   POST   /agents/<id>/connections { connection, alias? }  opens one of their connections for agent sessions
+//   GET    /agents/<id>/log[?before=]           the call log, newest first (only theirs: arguments may be private)
+//   DELETE /agents/<id>/asks/<ask>              dismisses an agent's ask for a connection
 //   DELETE /agents/<id>/agents/<grant>      Disconnect: revokes one agent's grant
 //   POST   /cli/agents/<id>/grant { device? }  the CLI only: a grant for appos-cli and its refresh token
 import { randomId } from "./b64";
@@ -92,7 +96,25 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     if ("error" in r) return fail(r.error, r.message, r.status);
     return json({ session: await stub.view(user) });
   }
+  if (rest === "/connections" && request.method === "POST") {
+    const body = (await jsonBody(request)) as { connection?: unknown; alias?: unknown } | null;
+    if (typeof body?.connection !== "string") return fail("bad-request", "Send { connection, alias? }.", 400);
+    const r: { file: unknown } | { error: string; message: string; status: number } = await stub.openConnection(user, { connection: body.connection, ...(typeof body.alias === "string" && body.alias ? { alias: body.alias } : {}) });
+    if ("error" in r) return fail(r.error, r.message, r.status);
+    return json({ session: await stub.view(user) });
+  }
+  if (rest === "/log" && request.method === "GET") {
+    const before = Number(new URL(request.url).searchParams.get("before")) || undefined;
+    const rows = await stub.log(user, before);
+    return rows ? json({ calls: rows }) : fail("no-session", "No such session.", 404);
+  }
+  const ask = /^\/asks\/([^/]+)$/.exec(rest);
+  if (ask && request.method === "DELETE") return (await stub.dismissAsk(user, decodeURIComponent(ask[1]!))) ? json({ session: await stub.view(user) }) : fail("not-found", "No such ask.", 404);
   const file = /^\/files\/([^/]+)$/.exec(rest);
+  if (file && request.method === "PATCH") {
+    const body = (await jsonBody(request)) as { readOnly?: unknown; off?: unknown } | null;
+    return (await stub.setSwitches(user, decodeURIComponent(file[1]!), body ?? {})) ? json({ session: await stub.view(user) }) : fail("not-open", "Nothing is open under that alias.", 404);
+  }
   if (file && request.method === "DELETE") return (await stub.closeFile(user, decodeURIComponent(file[1]!))) ? json({ session: await stub.view(user) }) : fail("not-open", "No file is open under that alias.", 404);
   const agent = /^\/agents\/([^/]+)$/.exec(rest);
   if (agent && request.method === "DELETE") return (await stub.disconnect(user, agent[1]!)) ? json({ session: await stub.view(user) }) : fail("no-agent", "No such agent.", 404);

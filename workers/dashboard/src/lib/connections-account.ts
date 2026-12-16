@@ -189,6 +189,9 @@ export async function requestConnection(app: PublisherOf & { name: string; icon?
 /** The dialog's Connect: with the key the person typed there, or with none. */
 export const addWithKey = (target: AddTarget, key?: string) => post<{ id: string }>("/custom", { ...target, ...(key ? { key } : {}) });
 
+/** Whether the server at `target.url` signs people in itself (MCP's OAuth), before a key is asked for: the Agents tab's own add form. */
+export const probeConnection = (target: AddTarget) => post<{ oauth: boolean; signIn?: string }>("/custom/probe", target);
+
 /** The channel a sign-in's own window tells the dialog's on: { state, id } or { state, error }. */
 const SIGN_IN_CHANNEL = "appos-connection-sign-in";
 const SIGN_IN_MS = 10 * 60_000;

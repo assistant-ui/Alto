@@ -5,6 +5,7 @@ import { MEMBERS_ONLY, NotAMember, SignInUnavailable, accountsAuth, sharedVerify
 import { labelForId, labelForUrl, parseDid } from "../dashboard/src/lib/swbn/identity";
 import type { Upload } from "../dashboard/store-uploads";
 import { BUNDLE_PART_BYTES, MAX_PARTS_BUNDLE_BYTES, type Deployed } from "./deploy";
+import { MAX_HEAD } from "../dashboard/src/lib/swbn/range";
 import { normalizeAppUrl } from "../dashboard/src/lib/remote";
 import { bundleUrl } from "../dashboard/src/lib/bundle-url";
 import { API_PREFIX, cliUrlApp, isPlatformHost, instanceName, parseTarget } from "./routing";
@@ -20,7 +21,7 @@ import { modelCall } from "./ai";
 import { MAX_AI_REQUEST } from "../dashboard/src/lib/ai-call";
 import { parsePolicy } from "./ai-account";
 import { aiByRole, pickHolder } from "./roles";
-import { mintCall, mintDeploy, mintPublic, mintSign } from "./mint";
+import { mintCall, mintDeploy, mintPublic, mintSign, mintSignParts } from "./mint";
 import { MAX_DEPLOY_BYTES, MintError, parseMintPath } from "./mint-core";
 import { isAiKey } from "./ai-keys";
 import { membersOnly, parseConnectionPolicy, type CustomInput } from "./connections-account";
@@ -39,6 +40,7 @@ import { TOKEN_LIFETIME_S, importSigningKey, mintAppToken, type SigningKey } fro
 import { closeBroker, cloudDbatStore, mintFor, openBroker, type MintResult, type Requester } from "./dbat";
 import { fail, json } from "./answers";
 import { agentsRoute } from "./agent-sessions-routes";
+import { SESSION_APP } from "./agent-sessions";
 import { deviceSummary, parseDevice, parsePushPolicy, pushDeviceId, pushEndpoint, vapidKey, type PushDevice, type PushDeviceSummary, type PushPolicy, type PushSummary } from "./push";
 import type { AppStore } from "./app-store";
 import { Drive, type DriveOp, type Env, HASH, LIMITS, type Profile, STORE_CATALOG, aiBudget, aiGrant, bundleKey, getPublicWith, jsonBody, log, platformKeys, safeDecode, shellOrigins, storeOrigins } from "./worker";
@@ -324,6 +326,11 @@ async function connectionsRoute(request: Request, path: string, user: string, en
   /** What a custom connection is added for, as the shell names it: the app, and one of its files the person may write to. */
   const customInput = async (b: Record<string, unknown>): Promise<CustomInput | Response> => {
     const { app, liveWorker, url, label } = b;
+    // A connection for the person's agent sessions (agent-session.ts): bound to their account, opened per session.
+    if (app === SESSION_APP) {
+      if (liveWorker !== undefined || typeof url !== "string") return fail("bad-request", "Send { app, url } for your agent sessions.", 400);
+      return { app, url, ...(typeof label === "string" ? { label } : {}) };
+    }
     if (typeof app !== "string" || !parseDid(app)) return fail("bad-did", "Name the app by its DID.", 400);
     if (typeof url !== "string") return fail("bad-request", "Send { app, url }.", 400);
     if (liveWorker !== undefined) {
@@ -578,8 +585,29 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
   }
 
   async #mint(request: Request, path: string, user: string): Promise<Response> {
-    if (request.method !== "POST") return fail("method", "POST it.", 405);
+    const parts = path === "/cli/mint/sign-parts";
+    if (request.method !== "POST" && !(parts && request.method === "PUT")) return fail("method", "POST it.", 405);
     try {
+      if (parts) {
+        // A build over the cap, signed in parts (mint.ts mintSignParts): POST ?did=&size= with its file list starts it,
+        // PUT ?did=&id=&part= sends each part, POST ?did=&id= { etags } ends it and answers the integrity block.
+        const q = new URL(request.url).searchParams;
+        const id = q.get("id");
+        if (request.method === "PUT") {
+          const bytes = await readRequestCapped(request, BUNDLE_PART_BYTES);
+          if (!bytes) return fail("too-big", `A part is at most ${BUNDLE_PART_BYTES >> 20} MB.`, 413);
+          return json(await mintSignParts(this.ctx.exports, user, q.get("did"), { step: "part", id: id ?? "", part: Number(q.get("part")), bytes }));
+        }
+        if (id) {
+          const body = (await jsonBody(request)) as { etags?: unknown } | null;
+          const etags = body?.etags;
+          if (!Array.isArray(etags) || etags.some((e) => typeof e !== "string")) return fail("bad-request", "Send the parts' etags, in order.", 400);
+          return json(await mintSignParts(this.ctx.exports, user, q.get("did"), { step: "end", id, etags: etags as string[] }));
+        }
+        const list = await readRequestCapped(request, MAX_HEAD);
+        if (!list) return fail("too-big", "The file list is too big.", 413);
+        return json(await mintSignParts(this.ctx.exports, user, q.get("did"), { step: "begin", size: Number(q.get("size")), list }));
+      }
       if (path === "/cli/mint/call") {
         const body = (await jsonBody(request)) as { op?: unknown; input?: unknown } | null;
         if (!body || typeof body.op !== "string") return fail("bad-request", "Send { op, input }.", 400);
@@ -981,7 +1009,8 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     }
     // Mint (workers/cloud/mint.ts), from its CLI on the person's device login: /cli/mint/call { op, input }, and
     // /cli/mint/deploy?app=&note=&store= with the bundle as the body, and /cli/mint/sign with an app's .wbn (a key Mint holds).
-    if (path === "/cli/mint/call" || path === "/cli/mint/deploy" || path === "/cli/mint/sign") return this.#mint(request, path, user);
+    // /cli/mint/sign-parts: the same for a build over the cap, in parts.
+    if (path === "/cli/mint/call" || path === "/cli/mint/deploy" || path === "/cli/mint/sign" || path === "/cli/mint/sign-parts") return this.#mint(request, path, user);
     // A file's address: the page's, or a CLI's on its device login (the Board CLI's board attach).
     if ((path === "/path" || path === "/cli/path") && request.method === "GET") return this.#resolvePath(new URL(request.url).searchParams.get("p") ?? "", user);
     // The person's file tree (workers/cloud/drive.ts): the page's, or a CLI's on their device login.

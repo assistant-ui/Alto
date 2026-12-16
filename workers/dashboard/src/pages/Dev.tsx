@@ -5,17 +5,16 @@ import { AppIcon } from "../components/AppIcon";
 import { AppsEmpty } from "../components/AppsEmpty";
 import { Button, IconButton } from "../components/Button";
 import { useAppFilePicker } from "../components/DropToInstall";
-import { ConfirmDialog, TrashSheet } from "../components/HomeSheets";
+import { ConfirmDialog, Trash } from "../components/HomeSheets";
 import { Icon } from "../components/Icon";
 import { Menu, MenuItem, MenuSeparator } from "../components/Menu";
 import { Panels, usePanels } from "../components/Panels";
 import { listApps, onAppsChanged } from "../lib/apps";
-import { loadCatalog, openStoreApp, useStoreAccess } from "../lib/catalog";
+import { loadCatalog, useStoreAccess } from "../lib/catalog";
 import { createDevApp, removeDevApp } from "../lib/dev-apps";
 import { listDevApps, onDevAppsChanged, promotedApp, type DevAppSummary } from "../lib/dev-store";
-import { listAllLiveWorkers, openApp, purgeFile, restoreFile, trashFiles, type TrashFile } from "../lib/files";
 import { FILES_APP_DID } from "../lib/files-app";
-import { openWhenReady } from "../lib/opening";
+import { storeFilesApp, useOpenApp } from "../lib/use-open-app";
 import { promoteDevApp } from "../lib/tools";
 import { AGENTS_DOCS, EXAMPLES_APP } from "../name";
 import { DevAsk } from "./DevAsk";
@@ -46,6 +45,8 @@ export function Dev() {
   const [deleting, setDeleting] = useState<DevAppSummary | null>(null);
   const [promoting, setPromoting] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  const fail = (e: unknown) => setStatus(e instanceof Error ? e.message : String(e));
+  const { launch, openFromStore } = useOpenApp(fail);
   /** Saves the open app's unsaved text now (set by its editor). */
   const flush = useRef<() => Promise<void>>(async () => {});
   const appFile = useAppFilePicker();
@@ -100,16 +101,9 @@ export function Dev() {
 
   /** The Files app, as Home's dock opens it: the one here, or for the App Store's members the store's, which this adds. */
   async function openFiles() {
-    try {
-      if (filesApp) {
-        const file = await openApp(filesApp);
-        return openWhenReady(file, () => navigate(`/apps/${file}`));
-      }
-      const listed = (await loadCatalog()).find((c) => c.id === FILES_APP_DID);
-      if (listed) navigate(`/apps/${await openStoreApp(listed)}`);
-    } catch (e) {
-      setStatus(e instanceof Error ? e.message : String(e));
-    }
+    if (filesApp) return void launch(filesApp);
+    const listed = await loadCatalog().then(storeFilesApp, (e: unknown) => void fail(e));
+    if (listed) openFromStore(listed);
   }
 
   const toggleMenu = (anchor: HTMLElement, what: { kind: "add" } | { kind: "app"; id: string }) =>
@@ -213,7 +207,7 @@ export function Dev() {
           <CreateAppDialog onClose={() => setCreating(false)} onSubmit={async (name, made) => navigate(`/dev/${(await createDevApp(name, "html", made)).id}`)} />
         </Suspense>
       )}
-      {trash && <DevTrash onClose={() => setTrash(false)} onError={(e) => setStatus(e.message)} />}
+      {trash && <Trash onClose={() => setTrash(false)} onError={fail} />}
       {deleting && (
         <ConfirmDialog
           key={deleting.id}
@@ -242,40 +236,6 @@ function DevSideTitle() {
     <Link to="/dev" className="dev-side-title" onClick={closeSheet}>
       Developer
     </Link>
-  );
-}
-
-/** Trash, over Developer: Home's sheet, with the deleted files listed while it shows. */
-function DevTrash({ onClose, onError }: { onClose: () => void; onError: (e: Error) => void }) {
-  const [files, setFiles] = useState<TrashFile[]>([]);
-  const [purging, setPurging] = useState<TrashFile | null>(null);
-  const [relist, setRelist] = useState(0);
-  useEffect(() => {
-    let stale = false;
-    void Promise.all([listApps(), listAllLiveWorkers()]).then(
-      ([apps, m]) => !stale && setFiles(trashFiles(apps, m.trash, m.trashElsewhere)),
-      () => {},
-    );
-    return () => {
-      stale = true;
-    };
-  }, [relist]);
-  const again = () => setRelist((n) => n + 1);
-
-  return purging ? (
-    <ConfirmDialog
-      key={purging.key}
-      title={`Delete ${purging.title} now?`}
-      text="It's deleted for good, for everyone who had access. This can't be undone."
-      action="Delete now"
-      onClose={() => setPurging(null)}
-      onConfirm={() => {
-        setPurging(null);
-        void purgeFile(purging).then(again, onError);
-      }}
-    />
-  ) : (
-    <TrashSheet files={files} onClose={onClose} onRestore={(t) => restoreFile(t).then(again)} onPurge={setPurging} />
   );
 }
 

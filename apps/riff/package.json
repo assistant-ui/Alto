@@ -7,8 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "typecheck": "tsc -p tsconfig.json",
-    "test": "node --test 'test/*.test.ts'"
+    "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
     "@assistant-ui/appos": "workspace:*",

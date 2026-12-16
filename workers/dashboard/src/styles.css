@@ -6085,3 +6085,32 @@ a.agents-row:hover {
   background: var(--danger);
   color: var(--on-danger);
 }
+.agents-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.agents-dot-bad {
+  background: var(--danger);
+}
+.agents-tools {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  font-size: 13px;
+}
+.agents-tool-hidden {
+  color: var(--muted);
+}
+.agents-log-detail {
+  flex-basis: 100%;
+  margin: 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--fill);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

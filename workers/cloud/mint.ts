@@ -18,7 +18,7 @@
 // LiveWorker (env.appos.host.call("mint", …), only for the Mint app), and the public files (/mint/<store>/…: DID
 // documents, feeds, the store's catalog), which the dashboard worker passes on.
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
-import { signBundle, webCryptoSigner, innerBundle } from "../dashboard/src/lib/swbn/integrity";
+import { signBundle, signHead, webCryptoSigner, innerBundle } from "../dashboard/src/lib/swbn/integrity";
 import { bundleObject, bundleUrl } from "../dashboard/src/lib/bundle-url";
 import {
   catalogUrl,
@@ -39,8 +39,10 @@ import {
 } from "./mint-core";
 import { readMintDid } from "./mint-did";
 import { keysKey, openKey, sealKey } from "./ai-keys";
-import { signedByDid } from "./deploy";
-import { didFetcher } from "./worker";
+import { BUNDLE_PART_BYTES, MAX_PARTS_BUNDLE_BYTES, signedByDid, verifyDeployRange } from "./deploy";
+import { decodeCbor, type CborValue } from "../dashboard/src/lib/swbn/cbor";
+import { hex } from "../dashboard/src/lib/swbn/digest";
+import { didFetcher, type R2BucketLike } from "./worker";
 import { verifyBundle } from "../dashboard/src/lib/swbn/verify";
 import { readManifest } from "../dashboard/src/lib/swbn/manifest";
 import { partsProof } from "../dashboard/src/lib/swbn/parts";
@@ -53,6 +55,8 @@ interface MintEnv {
   APPOS_SHELL_ORIGINS: string;
   /** The bucket the cloud's builds are served from (workers/dashboard/src/lib/bundle-url.ts). */
   BUNDLES: { get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>; head(key: string): Promise<unknown | null> };
+  /** Where a build Mint signs in parts waits while it is checked and signed (mintSignParts), then is deleted. */
+  BLOBS?: R2BucketLike;
   /** The cloud's at-rest secret (ai-keys.ts): seals the keys Mint holds for apps it didn't make. */
   APPOS_AI_KEYS_SECRET?: string;
 }
@@ -186,6 +190,24 @@ const addChallenge = (did: string, at: number) => `appos-mint-key:${did}:${at}`;
 const createChallenge = (did: string, user: string, nonce: string, expires: number) => ["appos-mint-create", did, user, nonce, String(expires)].join("\n");
 const notHeld = (did: string) => new MintError("not-held", `Mint holds no key for ${did} you may sign with.`, 404);
 
+/** How long a signing upload in parts stays open. */
+const SIGN_PARTS_MS = 60 * 60 * 1000;
+
+/** The signed file list a build in parts comes with (range.ts buildFileList, CBOR): its map, and the .wbn hash it names. */
+function fileList(bytes: Uint8Array): { map: Map<string, CborValue>; wbn: Uint8Array } {
+  let map: unknown;
+  try {
+    map = decodeCbor(bytes);
+  } catch {
+    map = undefined;
+  }
+  const wbn = map instanceof Map ? map.get("wbn") : undefined;
+  if (!(map instanceof Map) || map.get("v") !== 1 || !(wbn instanceof Uint8Array) || wbn.length !== 64) {
+    throw new MintError("bad-list", "Send the build's signed file list (CBOR, range.ts buildFileList) to begin.");
+  }
+  return { map: map as Map<string, CborValue>, wbn };
+}
+
 function heldDid(v: unknown): string {
   const did = typeof v === "string" ? parseDid(v) : undefined;
   if (!did) throw new MintError("bad-did", `Name the app by its DID (did:web:…), not ${JSON.stringify(v)}.`);
@@ -263,6 +285,32 @@ export async function mintSign(exports: any, user: string, bytes: Uint8Array): P
   if (!did) throw new MintError("no-did", "The bundle's manifest names no app (appos.did): Mint signs as the app its manifest names.");
   if (!parseDid(did)) throw new MintError("bad-did", `The manifest's appos.did isn't a DID: ${JSON.stringify(did)}.`);
   return unwrap(exports.MintStore.getByName(heldName(did)).heldSign(user, did, wbn));
+}
+
+/**
+ * A build over MAX_DEPLOY_BYTES, signed in parts and never held whole (AUI-854). The author's machine sends the signed
+ * file list it built (range.ts buildFileList) and the build's size ("begin"), then the .wbn in parts of partBytes
+ * ("part"), then the parts' etags ("end"). Mint puts the parts together in R2, hashes them as a stream against the
+ * SHA-512 the list names, signs only the integrity block (signHead), checks it by range reads as the App Store checks
+ * a build sent in parts (verifyDeployRange, against the live DID document), deletes the staged build and answers the
+ * block: the .swbn is the block and the author's .wbn, put together where the .wbn is.
+ */
+export type SignParts =
+  | { step: "begin"; size: number; list: Uint8Array }
+  | { step: "part"; id: string; part: number; bytes: Uint8Array }
+  | { step: "end"; id: string; etags: string[] };
+
+export interface SignedHead {
+  did: string;
+  /** The integrity block, base64url. */
+  block: string;
+  hash: string;
+  proof: string;
+}
+
+export async function mintSignParts(exports: any, user: string, did: unknown, step: SignParts): Promise<unknown> {
+  const id = heldDid(did);
+  return unwrap(exports.MintStore.getByName(heldName(id)).heldParts(user, id, step));
 }
 
 /** A public file (/mint/<store>/…): a DID document, a feed or the catalog, as JSON; null for none. */
@@ -604,6 +652,102 @@ export class MintStore extends DurableObject<MintEnv> {
     const sig = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, key, new TextEncoder().encode(partsProof(did, swbn.length, hash, at))));
     console.log(JSON.stringify({ src: "appos-cloud", event: "mint-signed", did, bytes: swbn.length }));
     return { swbn, did, hash, proof: `at=${at}&sig=${toBase64Url(sig)}` };
+  }
+
+  heldParts(user: string, did: string, step: SignParts): Promise<Answer<unknown>> {
+    return answer(() => this.#heldParts(user, did, step));
+  }
+
+  async #heldParts(user: string, did: string, step: SignParts): Promise<unknown> {
+    const h = this.#held(user, did);
+    const kv = this.ctx.storage.kv;
+    const bucket = this.env.BLOBS;
+    if (!bucket) throw new MintError("no-parts", "This cloud can't sign builds in parts.", 501);
+    const now = Date.now();
+    type Open = { user: string; key: string; upload: string; size: number; list: string; expires: number };
+    const uploads = () => kv.get<Record<string, Open>>("sign-parts") ?? {};
+    const save = (u: Record<string, Open>) => kv.put("sign-parts", u);
+    const opened = (id: string) => {
+      const u = uploads()[id];
+      if (!u || u.user !== user || u.expires < now) throw new MintError("no-upload", "That signing upload isn't open: start it again.", 404);
+      return u;
+    };
+    if (step.step === "begin") {
+      if (!Number.isSafeInteger(step.size) || step.size <= 0 || step.size > MAX_PARTS_BUNDLE_BYTES) throw new MintError("too-big", `A build is at most ${MAX_PARTS_BUNDLE_BYTES >> 30} GB.`, 413);
+      const list = fileList(step.list);
+      // Ended or forgotten uploads go first: aborted in R2, which drops their parts.
+      const all = uploads();
+      for (const [id, u] of Object.entries(all)) {
+        if (u.expires < now || u.user === user) {
+          delete all[id];
+          await bucket.resumeMultipartUpload(u.key, u.upload).abort().catch(() => {});
+        }
+      }
+      const id = toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
+      const key = `mint-sign/${id}`;
+      const upload = await bucket.createMultipartUpload(key);
+      save({ ...all, [id]: { user, key, upload: upload.uploadId, size: step.size, list: toBase64Url(step.list), expires: now + SIGN_PARTS_MS } });
+      return { id, partBytes: BUNDLE_PART_BYTES, parts: Math.ceil(step.size / BUNDLE_PART_BYTES), wbn: hex(list.wbn) };
+    }
+    if (step.step === "part") {
+      const u = opened(step.id);
+      const count = Math.ceil(u.size / BUNDLE_PART_BYTES);
+      const want = step.part === count ? u.size - (count - 1) * BUNDLE_PART_BYTES : BUNDLE_PART_BYTES;
+      if (!Number.isSafeInteger(step.part) || step.part < 1 || step.part > count || step.bytes.length !== want) {
+        throw new MintError("bad-part", `Part ${step.part} of ${count} is ${want} bytes.`, 400);
+      }
+      return { etag: (await bucket.resumeMultipartUpload(u.key, u.upload).uploadPart(step.part, step.bytes)).etag };
+    }
+    const u = opened(step.id);
+    // Ending it ends the upload, whatever comes of it.
+    const rest = uploads();
+    delete rest[step.id];
+    save(rest);
+    try {
+      let size: number;
+      try {
+        ({ size } = await bucket.resumeMultipartUpload(u.key, u.upload).complete(step.etags.map((etag, i) => ({ partNumber: i + 1, etag }))));
+      } catch (e) {
+        await bucket.resumeMultipartUpload(u.key, u.upload).abort().catch(() => {});
+        throw new MintError("bad-parts", `These parts don't make the build: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      if (size !== u.size) throw new MintError("bad-parts", `The parts make ${size} bytes, not the ${u.size} the upload began with.`);
+      const listBytes = fromBase64(u.list);
+      const list = fileList(listBytes);
+      // Every byte, once, as a stream: the build must be the one its list names.
+      const digest = new (crypto as any).DigestStream("SHA-512");
+      await (await bucket.get(u.key))!.body.pipeTo(digest);
+      const wbnHash = new Uint8Array(await digest.digest);
+      if (hex(wbnHash) !== hex(list.wbn)) throw new MintError("not-the-list", "The build isn't the one its file list names (its SHA-512 differs).");
+      const pkcs8 = fromBase64(await openKey(await keysKey(this.env.APPOS_AI_KEYS_SECRET), heldSeal(did), h.sealed));
+      const key = await crypto.subtle.importKey("pkcs8", pkcs8 as Uint8Array<ArrayBuffer>, { name: "Ed25519" }, false, ["sign"]);
+      const block = await signHead(list.map, wbnHash, did, [webCryptoSigner(key, fromBase64(h.publicRaw))]);
+      // The App Store's own check of a build sent in parts, on the block and the staged build, by ranges.
+      const B = block.length;
+      const read = async (start: number, end: number) => {
+        const stop = Math.min(end, B + size);
+        if (start >= stop) return new Uint8Array(0);
+        const out = new Uint8Array(stop - start);
+        if (start < B) out.set(block.subarray(start, Math.min(stop, B)));
+        if (stop > B) {
+          const from = Math.max(start, B);
+          const o = await bucket.get(u.key, { range: { offset: from - B, length: stop - from } });
+          out.set(new Uint8Array(await o!.arrayBuffer()), from - start);
+        }
+        return out;
+      };
+      try {
+        await verifyDeployRange({ read }, async () => wbnHash, { fetcher: this.#didFetcher(), frontendOnly: true });
+      } catch (e) {
+        throw new MintError("refused", `Mint signed it, but it wouldn't run: ${e instanceof Error ? e.message : String(e)}`, 400);
+      }
+      const at = Date.now();
+      const sig = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, key, new TextEncoder().encode(partsProof(did, B + size, hex(wbnHash), at))));
+      console.log(JSON.stringify({ src: "appos-cloud", event: "mint-signed", did, bytes: B + size, parts: step.etags.length }));
+      return { did, block: toBase64Url(block), hash: hex(wbnHash), proof: `at=${at}&sig=${toBase64Url(sig)}` } satisfies SignedHead;
+    } finally {
+      await bucket.delete(u.key).catch(() => {});
+    }
   }
 
   /** The held key, for its owner or a member; not-held for anyone else, so nobody learns which DIDs Mint holds. */

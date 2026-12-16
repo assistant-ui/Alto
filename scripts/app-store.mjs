@@ -83,7 +83,8 @@ function packedHash(app) {
 /**
  * Uploads a signed build (.swbn): live once it answers. Uploading the same file again answers the same. One over
  * 32 MB goes up in parts, read from the file a part at a time (workers/dashboard/src/lib/swbn/parts.ts). `key`, the file of the
- * key that signed it, signs the upload: the store takes one only from a holder of the app's key.
+ * key that signed it, signs the upload: the store takes one only from a holder of the app's key. Or `{ proof }`: the
+ * proof Mint made with the key it holds when it signed the build (apps/mint/cli/sign-client.ts), good for 5 minutes.
  */
 export async function upload(did, file, key) {
   const url = `${CLOUD}/store/${encodeURIComponent(did)}`;
@@ -102,7 +103,8 @@ export async function upload(did, file, key) {
     // The proof names this bundle: its hash, as its signed list names it.
     const hash = hex((await readHead({ read })).list.wbn);
     const at = Date.now();
-    const proof = `at=${at}&sig=${crypto.sign(null, Buffer.from(partsProof(did, size, hash, at)), crypto.createPrivateKey(readFileSync(key))).toString("base64url")}`;
+    const proof =
+      typeof key === "object" ? key.proof : `at=${at}&sig=${crypto.sign(null, Buffer.from(partsProof(did, size, hash, at)), crypto.createPrivateKey(readFileSync(key))).toString("base64url")}`;
     if (size <= BUNDLE_MAX_BYTES) return answer(await fetch(`${url}?${proof}`, { method: "POST", body: readFileSync(file) }));
     return await uploadParts(async (method, query, body) => answer(await fetch(`${url}/parts?${query}`, { method, body })), read, size, proof);
   } finally {

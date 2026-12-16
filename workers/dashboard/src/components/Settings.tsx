@@ -437,7 +437,7 @@ function ConnectionsSection() {
   }, []);
   if (!signedIn || custom.length + shared.length === 0) return null;
   const me = account.user.id;
-  const appName = (did: string) => apps.find((a) => a.bundleId === did)?.name ?? "an app no longer installed";
+  const appName = (did: string) => (did === "agent-session" ? "your agent sessions" : (apps.find((a) => a.bundleId === did)?.name ?? "an app no longer installed"));
   const remove = (id: string) => void removeConnection(id).then(() => setError(undefined), (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   const how = { key: "a key", oauth: "a sign-in", none: "no key" } as const;
   return (
