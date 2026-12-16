@@ -12,7 +12,7 @@ import { closeTab, getTabs, lastUsedTab, openTab, reorderTabs, useIsAwake, useTa
 import { closeSide, isWide, openFromApp, pruneSide, setMain, sideId, useWindows } from "./lib/windows";
 import { HomeTab } from "./components/HomeTab";
 import { HeaderMenus } from "./components/HeaderMenus";
-import { OPEN_LIVE_FILE, OPEN_SETTINGS, OPEN_SHARE, type SettingsPane } from "./lib/sandbox";
+import { OPEN_LIVE_FILE, OPEN_QUICK, OPEN_SETTINGS, OPEN_SHARE, type SettingsPane } from "./lib/sandbox";
 import { anyPrompt, onAnyPrompt } from "./lib/prompt-kinds";
 import { currentPick, onPicks } from "./lib/picker";
 import { AppHost, activeAppId, markOpened } from "./pages/AppView";
@@ -127,8 +127,14 @@ export function Layout() {
       if (shown) shown.close();
       else if (!document.querySelector("dialog:modal")) setFinding(true);
     };
+    // A button for it: Developer's gooey plus.
+    const asked = () => setFinding(true);
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    window.addEventListener(OPEN_QUICK, asked);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener(OPEN_QUICK, asked);
+    };
   }, []);
   const [settings, setSettings] = useState<SettingsPane | null>(null);
   useEffect(() => {

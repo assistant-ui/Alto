@@ -1,0 +1,16 @@
+{
+  "name": "Docs",
+  "short_name": "Docs",
+  "description": "Documents in blocks, one per file: headings, lists, to-dos, tables and code. Live for everyone on it and for their agents.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "appos": {
+    "apis": ["files"],
+    "did": "did:web:appos.assistant-ui.workers.dev:apps:docs",
+    "extension": "docs",
+    "update": "https://appos.assistant-ui.workers.dev/apps/docs/updates.json",
+    "actors": { "Docs": { "main": "backend.js" } },
+    "mcp": true
+  }
+}

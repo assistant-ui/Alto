@@ -4,7 +4,7 @@
 // for its workspace (seed.ts) and opens that, or the folder in ?folder=. In a frame of its own page with ?devhost=, it's the runner's Extension
 // Development Host (devhost.ts).
 import { appos, type LiveFile } from "@assistant-ui/appos";
-import { parentOrigin } from "../../../packages/appos-client/src/parent-origin.ts";
+import { parentOrigin } from "../../../packages/appos/src/parent-origin.ts";
 import { askForClipboardOnPaste } from "./clipboard";
 import { devHostOf } from "./devhost";
 import { DEV_HOST_FOLDER } from "./options/store-port";

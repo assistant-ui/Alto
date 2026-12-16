@@ -31,3 +31,14 @@ export async function callDirect<T = unknown>(worker: LiveWorker, method: string
   }
   return body.result as T;
 }
+
+/**
+ * What a failed call shows, and its way on: Sign in when the file's host wants the person first (signed out there, or
+ * this appOS not let in yet). Asking again then brings up appOS's "Connect <host>", whose Continue goes to that host's
+ * sign-in; anything else, Try again. A problem is never shown without one.
+ */
+export type Problem = { text: string; signIn: boolean };
+export const problemOf = (e: unknown): Problem => ({
+  text: e instanceof Error ? e.message : String(e),
+  signIn: e instanceof CloudError && (e.code === "login_required" || e.code === "consent_required"),
+});

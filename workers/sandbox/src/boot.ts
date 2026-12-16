@@ -1,7 +1,7 @@
 import { asTrust, bundleUrlId, canOpenCached, checkIdentity, PUBLISHER_REQUIRED, PUBLISHER_UNREACHED, PublisherUnavailableError, IdentityError, labelIn, type Trust, type VerifiedIdentity } from "../../dashboard/src/lib/swbn/identity";
 import { readFragment, SALT_RE } from "../../dashboard/src/lib/fragment";
 import { browserDidFetch, DID_CORS_HEADER, prefetchDid } from "../../dashboard/src/lib/swbn/did-fetch";
-import { isSigned, isWebBundle } from "../../dashboard/src/lib/swbn/integrity";
+import { BUNDLE_HASH, isSigned, isWebBundle } from "../../dashboard/src/lib/swbn/integrity";
 import { formatKey } from "../../dashboard/src/lib/swbn/keys";
 import { normalizeAppUrl } from "../../dashboard/src/lib/remote";
 import { FRAME_TOKEN_KEY, KEEP_LABEL, OPEN_PATH, SW_PATH, originLabel } from "./config";
@@ -311,7 +311,7 @@ async function recheck(
   const signers = head.signed.signatures.map((sig) => formatKey(sig.key));
   const fresh = (identity: VerifiedIdentity) =>
     canOpenCached(id, identity) && identity.signers.length === signers.length && signers.every((key, i) => key === identity.signers[i]);
-  if (!force && stored.bundleHash === hex(head.list.wbn) && fresh(previous) && fresh(stored.identity)) return previous;
+  if (!force && stored.bundleHash === hex(head.list.hash) && fresh(previous) && fresh(stored.identity)) return previous;
   try {
     await labelFor(id);
     const next = await checkIdentity(id, signers);
@@ -404,9 +404,9 @@ function checkRan(ran: RanBuilds | undefined, release: Release, bundleHash: stri
  * (checkRan) and, when the parent pins one, as that build.
  */
 function keptBuild(head: RangeHead, ran: RanBuilds | undefined, pin?: string) {
-  if (pin && hex(head.list.wbn) !== pin) throw new BundleRangeError("This origin holds another build than the one this app runs.", "mismatch");
+  if (pin && hex(head.list.hash) !== pin) throw new BundleRangeError("This origin holds another build than the one this app runs.", "mismatch");
   const release: Release = { version: head.list.version, ...(head.list.build !== undefined ? { build: head.list.build } : {}) };
-  checkRan(ran, release, hex(head.list.wbn));
+  checkRan(ran, release, hex(head.list.hash));
   return release;
 }
 
@@ -421,7 +421,8 @@ let boundId: string | undefined;
 let boundChain: string | undefined;
 
 /**
- * Verifies a whole signed .swbn in memory using the unified range/integrity-block path (apposFiles + ByteCache).
+ * Verifies a whole signed bundle in memory by the range path (its head, then ByteCache): an appOS bundle, or a .swbn
+ * with its apposFiles list.
  * Throws VerifyError for unsigned/non-bundle bytes, and for one signed without a file list: every signer writes the
  * list, so a bundle without one is signed again (appos resign). One installed before that is still read (store.ts).
  */
@@ -431,11 +432,11 @@ async function verifyWholeSigned(
 ) {
   if (!isSigned(bytes)) {
     throw new VerifyError(
-      isWebBundle(bytes) ? "This app is not signed. appOS runs only signed bundles (.swbn)." : "This is not an app bundle.",
+      isWebBundle(bytes) ? "This app is not signed. appOS runs only signed bundles." : "This is not an app bundle.",
     );
   }
   const head = await wholeHead(bytes);
-  if (!head.signed.blockAttributes.has(FILES_ATTRIBUTE)) {
+  if (!head.signed.app && !head.signed.blockAttributes.has(FILES_ATTRIBUTE)) {
     throw new VerifyError("This app was signed without a file list. Sign it again with a current appos (appos resign).");
   }
   await labelFor(head.signed.webBundleId);
@@ -461,7 +462,7 @@ async function loadRange(
 ): Promise<{ loaded: Loaded; known: OriginBinding; warm?: WarmHandoff; head?: RangeHead }> {
   const url = checkedBundleUrl(raw);
   // `pinned`: the build the shell's record names (a host's bundle by hash, a feed's build). Another is refused.
-  const pin = typeof pinned === "string" && /^[0-9a-f]{128}$/.test(pinned) ? pinned : undefined;
+  const pin = typeof pinned === "string" && BUNDLE_HASH.test(pinned) ? pinned : undefined;
   // Start registering the service worker in parallel while boot.ts reads and verifies directly (connect-src 'self' https:).
   // navigate() awaits workerReady() before navigating to the app.
   workerReady().catch(() => {});
@@ -499,7 +500,7 @@ async function loadRange(
       const head = await verifyStoredHead(kept.block, previous);
       const release = keptBuild(head, ran, pin);
       const identity = await recheck(db, kept, head, previous, forceRecheck, release);
-      const loaded = { hash: kept.hash, primaryPath: head.list.primary, identity: identitySummary(identity), ...release, bundleHash: hex(head.list.wbn) };
+      const loaded = { hash: kept.hash, primaryPath: head.list.primary, identity: identitySummary(identity), ...release, bundleHash: hex(head.list.hash) };
       return { loaded: { ...loaded, ...(trust ? { trust: nextTrust(identity, release) } : {}) }, known, head };
     };
     // The build this origin checked already, at the same URL: opened from what it keeps, with no read. One the parent's
@@ -533,7 +534,7 @@ async function loadRange(
       if (error instanceof VerifyError || error instanceof BundleRangeError) throw error;
       return await reopen(error);
     }
-    if (pin && hex(head.list.wbn) !== pin) throw new BundleRangeError(`${new URL(url).host} served another build than the one this app runs.`, "mismatch");
+    if (pin && hex(head.list.hash) !== pin) throw new BundleRangeError(`${new URL(url).host} served another build than the one this app runs.`, "mismatch");
     const hash = await rangeHash(head.block);
     if (kept?.hash === hash) {
       const done = await reopened();
@@ -716,7 +717,7 @@ async function handle(origin: string, message: unknown) {
       // The build the parent runs: `hash` is only the label this origin stored it under, which the app's code can
       // write, so the stored head itself must be this build (keptBuild).
       const raw = (data as { bundleHash?: unknown }).bundleHash;
-      const pin = typeof raw === "string" && /^[0-9a-f]{128}$/.test(raw) ? raw : undefined;
+      const pin = typeof raw === "string" && BUNDLE_HASH.test(raw) ? raw : undefined;
       // Checked again from storage: signatures, label, identity, the pinned build, and its build against those that
       // ran (checkRan). One that doesn't open (a key its DID no longer lists, a lower build, another build) is asked for whole, and
       // checked as an install, which says why.
@@ -731,7 +732,7 @@ async function handle(origin: string, message: unknown) {
       if (stored && kept && previous) {
         const { head, release } = kept;
         const identity = await recheck(db, stored, head, previous, forceRecheck, release).finally(() => db.close());
-        const loaded = { hash: stored.hash, primaryPath: head.list.primary, identity: identitySummary(identity), bundleHash: hex(head.list.wbn) };
+        const loaded = { hash: stored.hash, primaryPath: head.list.primary, identity: identitySummary(identity), bundleHash: hex(head.list.hash) };
         await navigate(origin, { ...loaded, ...(trust ? { trust: nextTrust(identity, release) } : {}) }, path, known, undefined, head);
       } else {
         const unsigned = meta.urlBundle;

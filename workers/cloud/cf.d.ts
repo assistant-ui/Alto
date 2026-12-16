@@ -3,7 +3,7 @@
 // conflicts with; wrangler bundles this file's imports itself.)
 declare module "cloudflare:workers" {
   export interface SqlStorage {
-    exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[]; one(): Record<string, unknown> };
+    exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[]; one(): Record<string, unknown>; readonly rowsWritten: number };
     readonly databaseSize: number;
   }
   export interface DurableObjectStorage {
@@ -14,6 +14,7 @@ declare module "cloudflare:workers" {
       list<T = unknown>(options?: { prefix?: string }): Iterable<[string, T]>;
     };
     sql: SqlStorage;
+    transactionSync<T>(fn: () => T): T;
     setAlarm(at: number): Promise<void>;
     deleteAlarm(): Promise<void>;
     deleteAll(): Promise<void>;

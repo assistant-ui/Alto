@@ -54,11 +54,11 @@ export const answerInstallPrompt = prompts.answer;
  * What a bundle says it is, and what it would do to the app installed with its DID, read before anything is installed.
  * Throws CloudError for anything that isn't a bundle signed by a key its DID lists.
  */
-async function describeBundle(bytes: unknown): Promise<Omit<InstallPrompt, "id" | "appName" | "icon" | "appKey" | "answer">> {
+async function describeBundle(bytes: unknown): Promise<Omit<InstallPrompt, "id" | "appName" | "icon" | "appKey" | "publisher" | "answer">> {
   if (!(bytes instanceof ArrayBuffer)) throw new CloudError("bad-request", "install(bundle) takes the bundle's bytes (an ArrayBuffer).");
   if (bytes.byteLength > BUNDLE_MAX_BYTES) throw new CloudError("too-big", "Bundles are at most 32 MB.");
   const input = new Uint8Array(bytes);
-  if (!isSigned(input)) throw new CloudError("unsigned", "Only signed bundles (.swbn) can be installed this way.");
+  if (!isSigned(input)) throw new CloudError("unsigned", "Only signed bundles can be installed this way.");
   let did: string, name: string, manifest: ManifestInfo;
   try {
     // What the prompt says of the bundle is checked here, as its sandbox checks it: signed by a key its DID lists, so
@@ -90,5 +90,5 @@ export async function requestInstall(asker: InstalledApp, bytes: unknown): Promi
   const [install] = await prompts.ask({ appName: shownName(asker.name), icon: asker.icon, appKey: asker.key, publisher: authorLine(asker), ...what, name: shownName(what.name), ...(what.installed ? { installed: { ...what.installed, name: shownName(what.installed.name) } } : {}) });
   if (!install || what.installed?.kind === "current") throw new CloudError("declined", `${what.name} wasn't installed.`);
   const same = what.installed?.kind === "open" && (await listApps()).find((a) => a.bundleId === what.did);
-  return same || installBundle(bytes as ArrayBuffer, { kind: "file", value: `${what.name}.swbn` });
+  return same || installBundle(bytes as ArrayBuffer, { kind: "file", value: `${what.name}.wbn` });
 }

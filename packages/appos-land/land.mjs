@@ -279,6 +279,12 @@ export async function land({ name, checks, argv = process.argv.slice(2) }) {
       const oldMain = main;
       step = "fetch";
       main = await fetchMain();
+      // As on the first attempt: a checkout switched or committed to during the fetch stops it, never rebases in its place.
+      const after = (await git(["rev-parse", "HEAD"])).trim();
+      if (after !== before) {
+        step = "";
+        throw new Error(`land: HEAD moved from ${before.slice(0, 8)} to ${after.slice(0, 8)} while land fetched (a branch switch or a commit); nothing was pushed. Run pnpm land again.`);
+      }
       await rebase(main);
       prepared = (await git(["rev-parse", "HEAD"])).trim();
       phase("rebase", `onto ${main.slice(0, 8)}`);

@@ -1,5 +1,5 @@
 // Slides' Statewire host: the file's deck for the page, its commands, and its MCP server for agents, all one instance,
-// served by appos-statewire's statewireFile (slidesHost). The deck is one Markdown text in the file's SQLite (Store),
+// served by @assistant-ui/appos/statewire's statewireFile (slidesHost). The deck is one Markdown text in the file's SQLite (Store),
 // slides split by `---` (deck.ts); the state is what the page shows, read from there when the host is built and kept in
 // step by each command.
 //
@@ -22,16 +22,15 @@
 // kept (the last one only) with those lines as the save wrote them (`won`), and the state names those revisions, so a
 // page that wrote one tells its person and can put back just their lines (where `won` differs from the replaced
 // version) into the deck as it is then, and an agent reads it whole. That is why the one-slide commands change only
-// their slide's part of the deck. Its events live in the file's SQLite too (appos-statewire's fileEvents), so a cursor resumes after the
+// their slide's part of the deck. Its events live in the file's SQLite too (@assistant-ui/appos/statewire's fileEvents), so a cursor resumes after the
 // LiveWorker restarts or upgrades. A command names its caller (`by`), so the MCP session that made a change doesn't
 // hear it back. Hooks come from "react", which this package's build
 // (apps/static-app.vite.ts) and scripts/app-stub.mjs read as tap's react-shim, so a hook inside the resource below runs as tap's.
 import { resource } from "@assistant-ui/tap";
-import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "appos-statewire/server";
+import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "@assistant-ui/appos/statewire";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useEffect } from "react";
-import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
-import { tool } from "toolport";
+import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { SEPARATOR, split, titleOf } from "./deck";
 
 /**
@@ -138,7 +137,7 @@ export class Store {
 /** The file as the host reads and writes it. Slides (index.ts) gives it. */
 interface SlidesFile {
   deck: Store;
-  /** The file's events (appos-statewire's fileEvents): every change raises its own through it. */
+  /** The file's events (@assistant-ui/appos/statewire's fileEvents): every change raises its own through it. */
   events: FileEvents;
 }
 
@@ -290,60 +289,56 @@ const SlidesHost = resource((file: SlidesFile) => {
     },
   });
 
-  const mcp = useMcpServer(
-    { state, commands },
-    {
-      name: "slides",
-      instructions:
-        "A slide deck, written in Markdown: a line of --- with a blank line before it starts the next slide. A slide whose only lines are an h1 and up to two short lines is a title slide, centered. read gives the deck and its revision; set_slide, add_slide and remove_slide change one slide, numbered from 1; write replaces the whole deck (pass rev to write only over the revision you read). Prefer the one-slide tools: they leave the rest of the deck as it is. The page lays a person's typing over your changes, but where you both change the same part of the deck while they type, their typing wins: changed tells you the deck moved (with replaced, the revision it replaced), and read shows what stayed and, as replaced, the last version replaced that way, whole. wait_for_events waits for changed.",
-      tools: {
-        read: tool({
-          description: "The deck's Markdown, its revision, each slide's number (1 is the first) and first heading, and the last version a person's typing replaced (replaced: its revision, the one over it, and its text).",
-          parameters: { type: "object", properties: {} },
-          annotations: { readOnlyHint: true },
-          execute: () => {
-            const r = file.deck.replaced();
-            const replaced = r && { rev: r.rev, over: r.over, text: r.text };
-            return {
-              text: state.text,
-              rev: state.rev,
-              slides: split(state.text).map((s, i) => ({ slide: i + 1, ...(titleOf(s.text) && { title: titleOf(s.text) }) })),
-              ...(replaced && { replaced }),
-            };
-          },
-        }),
-        write: tool({
-          description: `Replaces the whole deck, up to ${MAX_CHARS} characters. With rev, only if the deck is still at that revision (else a conflict). Answers the new revision.`,
-          parameters: { type: "object", properties: { text: { type: "string" }, rev: { type: "integer" } }, required: ["text"] },
-          execute: ({ text, rev }, { commands }) => commands.write(text, rev),
-        }),
-        set_slide: tool({
-          description: "Replaces one slide's Markdown, by its number (1 is the first).",
-          parameters: { type: "object", properties: { slide: { type: "integer" }, markdown: { type: "string" } }, required: ["slide", "markdown"] },
-          execute: ({ slide, markdown }, { commands }) => commands.setSlide(slide, markdown),
-        }),
-        add_slide: tool({
-          description: "Adds a slide after slide `after` (0 puts it first; left out, it goes last). Answers its number.",
-          parameters: { type: "object", properties: { markdown: { type: "string" }, after: { type: "integer" } }, required: ["markdown"] },
-          execute: ({ markdown, after }, { commands }) => commands.addSlide(markdown, after),
-        }),
-        remove_slide: tool({
-          description: "Removes a slide by its number (1 is the first).",
-          parameters: { type: "object", properties: { slide: { type: "integer" } }, required: ["slide"] },
-          annotations: { destructiveHint: true },
-          execute: ({ slide }, { commands }) => commands.removeSlide(slide),
-        }),
-        wait_for_events: waitForEvents(),
-      },
-      events: { changed },
-      eventStore: file.events.store,
+  const mcp = useMcpServer({
+    name: "slides",
+    instructions:
+      "A slide deck, written in Markdown: a line of --- with a blank line before it starts the next slide. A slide whose only lines are an h1 and up to two short lines is a title slide, centered. read gives the deck and its revision; set_slide, add_slide and remove_slide change one slide, numbered from 1; write replaces the whole deck (pass rev to write only over the revision you read). Prefer the one-slide tools: they leave the rest of the deck as it is. The page lays a person's typing over your changes, but where you both change the same part of the deck while they type, their typing wins: changed tells you the deck moved (with replaced, the revision it replaced), and read shows what stayed and, as replaced, the last version replaced that way, whole. wait_for_events waits for changed.",
+    tools: {
+      read: tool({
+        description: "The deck's Markdown, its revision, each slide's number (1 is the first) and first heading, and the last version a person's typing replaced (replaced: its revision, the one over it, and its text).",
+        parameters: { type: "object", properties: {} },
+        annotations: { readOnlyHint: true },
+        execute: () => {
+          const r = file.deck.replaced();
+          const replaced = r && { rev: r.rev, over: r.over, text: r.text };
+          return {
+            text: state.text,
+            rev: state.rev,
+            slides: split(state.text).map((s, i) => ({ slide: i + 1, ...(titleOf(s.text) && { title: titleOf(s.text) }) })),
+            ...(replaced && { replaced }),
+          };
+        },
+      }),
+      write: tool({
+        description: `Replaces the whole deck, up to ${MAX_CHARS} characters. With rev, only if the deck is still at that revision (else a conflict). Answers the new revision.`,
+        parameters: { type: "object", properties: { text: { type: "string" }, rev: { type: "integer" } }, required: ["text"] },
+        execute: ({ text, rev }, { caller }) => commands.as(caller).write(text, rev),
+      }),
+      set_slide: tool({
+        description: "Replaces one slide's Markdown, by its number (1 is the first).",
+        parameters: { type: "object", properties: { slide: { type: "integer" }, markdown: { type: "string" } }, required: ["slide", "markdown"] },
+        execute: ({ slide, markdown }, { caller }) => commands.as(caller).setSlide(slide, markdown),
+      }),
+      add_slide: tool({
+        description: "Adds a slide after slide `after` (0 puts it first; left out, it goes last). Answers its number.",
+        parameters: { type: "object", properties: { markdown: { type: "string" }, after: { type: "integer" } }, required: ["markdown"] },
+        execute: ({ markdown, after }, { caller }) => commands.as(caller).addSlide(markdown, after),
+      }),
+      remove_slide: tool({
+        description: "Removes a slide by its number (1 is the first).",
+        parameters: { type: "object", properties: { slide: { type: "integer" } }, required: ["slide"] },
+        annotations: { destructiveHint: true },
+        execute: ({ slide }, { caller }) => commands.as(caller).removeSlide(slide),
+      }),
     },
-  );
+    events: { changed },
+    eventStore: file.events.store,
+  });
   return { state, commands, mcp };
 });
 
 /**
- * The file's Statewire host as one fetch handler (appos-statewire's statewireFile): its state for the page at /sw, and
+ * The file's Statewire host as one fetch handler (@assistant-ui/appos/statewire's statewireFile): its state for the page at /sw, and
  * its MCP server for onMcp's request. Built once per LiveWorker, on its first request; `env` is the LiveWorker's.
  */
 export const slidesHost = (file: SlidesFile, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => SlidesHost(file), env, sql);

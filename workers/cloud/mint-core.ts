@@ -12,6 +12,9 @@
 //   promote   the production feed lists that build; every installed copy takes it on its next update check.
 //   rollback  promoting an older build: appOS never installs a lower build than one it ran, so Mint restamps the older
 //             build's contents as a new, higher build ("rollback of …") and promotes that.
+//   unlist    the store's catalog drops the app and its feed lists nothing, so nobody new gets it. Its key and DID
+//             document stay: installed copies keep running and verifying, on the build they have.
+//   relist    the catalog and the feed offer it again, at production as it is then.
 import { BundleBuilder, Bundle } from "wbn";
 import { mintDid, SLUG } from "./mint-did";
 import { chunkTable, CHUNKS_PREFIX } from "../dashboard/src/lib/swbn/chunks";

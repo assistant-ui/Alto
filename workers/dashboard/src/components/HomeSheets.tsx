@@ -1,10 +1,11 @@
 // Home's app grid, list and sheets. Shared dialogs live in Dialog.tsx.
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Dialog } from "./Dialog";
 import { AppIcon } from "./AppIcon";
 import { Icon } from "./Icon";
 import { Skeleton } from "./SkeletonReveal";
-import { type TrashFile } from "../lib/files";
+import { listApps } from "../lib/apps";
+import { listAllLiveWorkers, purgeFile, restoreFile, trashFiles, type TrashFile } from "../lib/files";
 import { daysLeft, TRASH_DAYS } from "../lib/live-workers/model";
 
 /** One app on Home: its icon and name, opened by a click; its menu by a right-click or a long press. */
@@ -331,13 +332,11 @@ export function ConfirmDialog({
   );
 }
 
-/** The two single-field forms in Home's Add menu. */
-export function AddAppSheet({ kind, onClose, onSubmit }: {
-  kind: "create" | "url";
+/** Open by URL, in Home's Add menu. */
+export function AddAppSheet({ onClose, onSubmit }: {
   onClose: () => void;
   onSubmit: (value: string) => Promise<void>;
 }) {
-  const create = kind === "create";
   const dialog = useRef<HTMLDialogElement>(null);
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
@@ -361,8 +360,8 @@ export function AddAppSheet({ kind, onClose, onSubmit }: {
       className="sheet"
       dismissOnBackdrop
       onClose={onClose}
-      heading={create ? "Create app" : "Open by URL"}
-      description={create ? undefined : <p>A web app hosted on its own server, with a web app manifest. It runs in its own sandbox, like any app.</p>}
+      heading="Open by URL"
+      description={<p>A web app hosted on its own server, with a web app manifest. It runs in its own sandbox, like any app.</p>}
     >
       <form
         onSubmit={(e) => {
@@ -377,15 +376,15 @@ export function AddAppSheet({ kind, onClose, onSubmit }: {
         }}
       >
         <label ref={field} className="app-field" data-invalid={error ? "" : undefined}>
-          {!create && <Icon name="link-01" />}
+          <Icon name="link-01" />
           <input
             type="text"
-            inputMode={create ? "text" : "url"}
+            inputMode="url"
             autoFocus
-            aria-label={create ? "App name" : "App URL"}
+            aria-label="App URL"
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? "app-field-error" : undefined}
-            placeholder={create ? "App name" : "https://example.com/app/"}
+            placeholder="https://example.com/app/"
             value={value}
             readOnly={busy}
             onChange={(e) => {
@@ -393,8 +392,8 @@ export function AddAppSheet({ kind, onClose, onSubmit }: {
               setError(null);
             }}
             spellCheck={false}
-            autoCapitalize={create ? "sentences" : "off"}
-            autoComplete={create ? "off" : "url"}
+            autoCapitalize="off"
+            autoComplete="url"
           />
         </label>
         {error && (
@@ -406,11 +405,50 @@ export function AddAppSheet({ kind, onClose, onSubmit }: {
           <button type="button" className="ghost" onClick={() => dialog.current?.close()}>
             Cancel
           </button>
-          <button disabled={busy || !value.trim()}>
-            {create ? (busy ? "Creating…" : "Create") : (busy ? "Opening…" : "Open")}
-          </button>
+          <button disabled={busy || !value.trim()}>{busy ? "Opening…" : "Open"}</button>
         </div>
       </form>
     </Dialog>
+  );
+}
+
+/**
+ * Home's Trash, wherever it opens (Home's dock, Developer's sidebar): the sheet, Restore, and Delete now after its
+ * question. `files`: the page's own list of them, read again after each change through `onChanged`; without it, Trash
+ * lists them itself while it shows.
+ */
+export function Trash({ files, onClose, onChanged, onError }: { files?: TrashFile[]; onClose: () => void; onChanged?: () => void; onError: (e: unknown) => void }) {
+  const [listed, setListed] = useState<TrashFile[]>([]);
+  const [purging, setPurging] = useState<TrashFile | null>(null);
+  const [relist, setRelist] = useState(0);
+  useEffect(() => {
+    if (files) return;
+    let stale = false;
+    void Promise.all([listApps(), listAllLiveWorkers()]).then(
+      ([apps, m]) => !stale && setListed(trashFiles(apps, m.trash, m.trashElsewhere)),
+      () => {},
+    );
+    return () => {
+      stale = true;
+    };
+  }, [files, relist]);
+  const changed = () => {
+    setRelist((n) => n + 1);
+    onChanged?.();
+  };
+  return purging ? (
+    <ConfirmDialog
+      key={purging.key}
+      title={`Delete ${purging.title} now?`}
+      text="It's deleted for good, for everyone who had access. This can't be undone."
+      action="Delete now"
+      onClose={() => setPurging(null)}
+      onConfirm={() => {
+        setPurging(null);
+        void purgeFile(purging).then(changed, onError);
+      }}
+    />
+  ) : (
+    <TrashSheet files={files ?? listed} onClose={onClose} onRestore={(t) => restoreFile(t).then(changed)} onPurge={setPurging} />
   );
 }

@@ -23,7 +23,8 @@
     { "tag": "v11", "new_sqlite_classes": ["MintStore"] },
     // Shared canvas frames went with appOS Desktop: their rooms are deleted.
     { "tag": "v12", "deleted_classes": ["ShareRoom"] },
-    { "tag": "v13", "new_sqlite_classes": ["DbatStore"] }
+    { "tag": "v13", "new_sqlite_classes": ["DbatStore"] },
+    { "tag": "v14", "new_sqlite_classes": ["AgentSession"] }
   ],
   "worker_loaders": [{ "binding": "LOADER" }],
   // Blob storage for actors (env.appos.blobs, workers/cloud/blobs.ts): each actor's files under a prefix of its own.

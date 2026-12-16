@@ -41,7 +41,7 @@ export class Notes extends DurableObject {
 ```
 
 - `env.appos.identity` is `{ app, user, roles }`: the app's DID, the user the cloud verified, and their roles in this LiveWorker (`owner`, `editor` or `viewer`). Apps never handle keys or sign-in tokens.
-- `env.appos.passport` is the same user as a Passport-style auth provider: `await env.appos.passport.validate(request)` answers `{ provider: "appos", sub, scopes, claims: { app, roles, via?, agent? } }` (`scopes` are the roles), or `null` when nobody the platform vouches for sent it. `env.appos.origins` lists the shell origins whose pages reach the LiveWorker.
+- `env.appos.passport` is the same user as a Passport-style auth provider: `await env.appos.passport.validate(request)` answers `{ provider: "appos", sub, scopes, claims: { app, roles, via?, agent? } }` (`scopes` are the roles), or `null` when nobody the platform vouches for sent it. `env.appos.origins` lists the origins whose pages reach the LiveWorker: the shell's, and, while the app's own call from its page is handled, that page's origin, which the platform checked against the app's token.
 - Agents reach the same LiveWorker at its file's address, `https://…/<handle>/<file>/…`. They sign in through appOS's own OAuth server, and the person allows each agent for each file. The LiveWorker then sees that person, with `caller().via` set to `"mcp"`, `"cli"` or `"git"`, and never a token.
 - An app's server (`appos.server`: a Next.js app's route handlers, or a Vite app's `server.main`) runs in the cloud, one stateless Worker per build. Inside appOS it runs only there: signed out, its routes answer 401 `{ "error": "sign-in-required" }` and appOS shows "Sign in to use this app"; with the cloud unreachable, 503 `{ "error": "cloud-unavailable" }`. Only with no appOS shell (the page in a tab of its own, or embedded in a site with appos-host) does the page run `/_appos/server.js` itself.
 - To make each file an MCP server, declare `"mcp": true` and write `onMcp(request)` ([LiveWorkers](08-live-workers.md#mcp)).
@@ -133,7 +133,7 @@ const { open, url } = await appos.requestOpenWeb(); // for the file this frame r
 - **Nothing to see for anyone else.** An address that names nothing and every refusal at one that does get the same 401 with a Basic challenge: a file not opened, no token, a wrong one, any 4xx your `fetch()` answers. Refuse a member in your protocol's own words with a 200 (git's `ERR` line) so they see why.
 - **No one the platform vouches for.** `env.appos.caller()` is `{ roles: [], web: true }` and `identity.user` is undefined. `Authorization` arrives untouched. The app decides who gets in, for example with access tokens it gives its members and checks against `env.appos.members()`.
 - Never from a page: a request with an `Origin`, fetch metadata or a cookie is refused, and so is an appOS token (a CLI calls its file's CLI URL instead). Only git's three routes are on the open web. At most 600 requests a minute per file.
-- The owner sees it in App info and the Files app, and closes it there. Closing ends the webhook URL and every URL the file signed for good, and any event stream open at one of them: opened again, the file gets a new webhook URL, and URLs signed before stay dead. Trash closes it too, so a restored file stays closed until its owner opens it again. `_info` (`liveWorker.info()`) answers `openWeb: { url, since }` while it is open.
+- The owner sees it in App info and the Files app, and closes it there. The Files app closes it even when the file's app isn't on this device. Closing ends the webhook URL and every URL the file signed for good, and any event stream open at one of them: opened again, the file gets a new webhook URL, and URLs signed before stay dead. Trash closes it too, so a restored file stays closed until its owner opens it again. `_info` (`liveWorker.info()`) answers `openWeb: { url, since }` while it is open.
 - Closed, or deleted, or a build without `appos.openWeb`: the same 401 as an address that names nothing. Files on other hosts have no address and can't be opened to the web yet.
 
 ## More room for files
@@ -164,11 +164,11 @@ const { allowed, bytes } = await appos.requestStorage(8 * 1024 ** 3); // room fo
 
 ## Sync with Statewire
 
-For shared state, use Statewire through `appos-statewire`. Each file is one Statewire host: the page gets live state and typed commands, and agents get the same host's MCP server ([MCP](08-live-workers.md#mcp)). The data lives in the LiveWorker's own SQLite, and the host's state is what the page shows. The baseline app (`apps/baseline`) is built this way, and every new app starts as a copy of it (`pnpm app:new <name>`). Who may attach is already wired: the user `env.appos.passport` names, from a page on one of `env.appos.origins` or from no page at all (a CLI or an agent).
+For shared state, use Statewire through `@assistant-ui/appos/statewire` (install `statewire` beside it). Each file is one Statewire host: the page gets live state and typed commands, and agents get the same host's MCP server ([MCP](08-live-workers.md#mcp)). The data lives in the LiveWorker's own SQLite, and the host's state is what the page shows. The baseline app (`apps/baseline`) is built this way, and every new app starts as a copy of it (`pnpm app:new <name>`). Who may attach is already wired: the user `env.appos.passport` names, from a page on one of `env.appos.origins` or from no page at all (a CLI or an agent).
 
 ```js
 // backend.js
-import { fileEvents, statewireFile } from "appos-statewire/server";
+import { fileEvents, statewireFile } from "@assistant-ui/appos/statewire";
 const NotesHost = resource((file) => {
   const [state] = useStatewireState(() => ({ notes: file.notes.all() }));
   const added = useMcpEvent({ description: "A new note.", payload: NOTE });
@@ -191,7 +191,7 @@ export class Notes extends DurableObject {
 }
 
 // the app
-import { cloudTransport } from "appos-statewire/client";
+import { cloudTransport } from "@assistant-ui/appos/statewire";
 const { state, commands } = useStatewire({ transport: cloudTransport(notes) });
 ```
 

@@ -1,0 +1,209 @@
+/* appOS — generated from tokens.json */
+:root, [data-theme="light"] {
+  --ground: #fcfcfc; /* The window and sidebar. Everything that is not the working panel sits on it. */
+  --surface: #ffffff; /* The working panel, the composer, menus, popovers and cards. The only pure white. */
+  --surface-sunken: #f7f7f7; /* Tracks that hold a raised thumb: the segmented control. */
+  --surface-tray: #f5f5f5; /* The shelf tucked under the composer that holds its scope chips. */
+  --fill: #f3f3f3; /* Quiet containers on surface: message bubbles, tiles, file cards, grey buttons, selected tabs and tab chips, the command palette. */
+  --fill-selected: #f0f0f0; /* The current row on ground: the selected sidebar item or thread. */
+  --hover: #0000000d; /* 5% ink laid over whatever is underneath, for hovered and keyboard-highlighted rows, chips and icon buttons, and for kbd chips. Never a text colour. */
+  --overlay: #00000014; /* 8% ink over fill: the inline code chip inside a bubble. */
+  --scrim: #00000021; /* 13% ink over the whole window behind the command palette. */
+  --glass: #f4f4f4cc; /* The NavBar's frosted surfaces, always with a 40px backdrop blur: the panel under a link, and the floating pill with its section list. Only ink sits on it; the blur, not the tint, keeps text readable over the page. */
+  --line: #eeeeee; /* The 1px hairline: the panel's left edge, menu separators, the tab strip's bottom edge, the composer's border, the activity rule. */
+  --line-strong: #e6e6e6; /* A hairline that has to hold a shape on its own: the outlined search field, the dividers inside the command palette, tab dividers. Measured from the source at 1.3:1 on surface, so a field is always found by its icon and placeholder, never by its edge alone. */
+  --line-overlay: #0000000f; /* A 6% ink hairline for cards that sit on imagery, such as a place card over a map. */
+  --ink: #171717; /* Primary text and active icons on ground, surface and fill (17.9:1 on surface). Also the fill of the composer's round primary button and of tooltips. Never pure black. */
+  --ink-secondary: #444444; /* Sidebar labels, thread titles and resting icons on ground and surface (9.7:1 on surface). */
+  --ink-muted: #686868; /* Descriptions, timestamps, quiet headings and the spinner on surface, ground and fill (5.6:1 on surface, 5.0:1 on fill). The lightest ink for anything a person has to read. */
+  --ink-subtle: #8f8f8f; /* Section labels, unselected tabs, shortcuts, suggestions and footnotes on ground and surface. Measured from the source at 3.2:1 on surface, below the 4.5:1 floor for body text: keep it to labels that repeat what the layout already says, and use ink-muted for anything essential. */
+  --ink-placeholder: #c7c7c7; /* Placeholder text in the composer only. Measured from the source at 1.7:1 on surface: it is a hint, never the only place an instruction lives. */
+  --ink-disabled: #d0d0d0; /* Icons and chevrons that cannot be used right now, on ground and surface. */
+  --solid: #303030; /* The fill of the primary pill button and of initials avatars; the hover of the round ink button. */
+  --on-solid: #ffffff; /* Labels and icons on solid (13.2:1). */
+  --on-ink: #ffffff; /* Text and icons on ink: the round primary button and tooltips (17.9:1). */
+  --on-ink-fill: #ffffff40; /* 25% white over ink: the kbd chip inside a tooltip. */
+  --accent: #1f8ae6; /* The send button of a companion chat when it can be pressed. Chosen, not measured: the source only shows this button at rest. A white arrow reads on it at 3.6:1; never set text on it. */
+  --on-accent: #ffffff; /* The icon on accent (3.6:1) and on accent-pale. */
+  --accent-pale: #a7d7fb; /* The accent send button at rest, before there is anything to send. Measured from the source. */
+  --accent-soft: #e1e9fb; /* The ground of a pressed view toggle. */
+  --accent-soft-hover: #d5e1fc; /* A pressed view toggle under the pointer. */
+  --accent-ink: #143680; /* The icon on accent-soft (9.2:1) and accent-soft-hover (8.6:1). */
+  --highlight: #931cef; /* The plan or tier name beside the model in the composer, and media file icons, on surface (5.8:1). One word at a time. */
+  --success: #54a754; /* The online dot. Measured from the source at 3.0:1 on surface, right at the floor for a mark, so it always sits beside words that say the same thing. */
+  --danger-ink: #701315; /* Text for a closed or unavailable state on surface (11.7:1). */
+  --syntax-keyword: #b01a43; /* Keywords and at-rules: import, const, return, @media, npm. Code only, on surface and in a code chip (6.8:1 on surface, 5.2:1 in a chip). */
+  --syntax-string: #0a6636; /* Strings and template literals. Code only, on surface and in a code chip (7.1:1 on surface, 5.4:1 in a chip). */
+  --syntax-number: #1a57b0; /* Numbers, units and hex values. Code only, on surface and in a code chip (6.9:1 on surface, 5.2:1 in a chip). */
+  --syntax-comment: #5e5e5e; /* Comments. A grey, never italic. Code only, on surface and in a code chip (6.5:1 on surface, 4.9:1 in a chip). */
+  --syntax-function: #7136b8; /* Function and method calls. Code only, on surface and in a code chip (7.2:1 on surface, 5.4:1 in a chip). */
+  --syntax-tag: #9e340d; /* JSX and HTML tag names, CSS selectors. Code only, on surface and in a code chip (7.1:1 on surface, 5.4:1 in a chip). */
+  --syntax-attr: #7f4c00; /* Attribute names, object keys and CSS properties. Code only, on surface and in a code chip (7.2:1 on surface, 5.4:1 in a chip). */
+  --syntax-type: #0c6276; /* Types and components: capitalised names. Code only, on surface and in a code chip (6.9:1 on surface, 5.3:1 in a chip). */
+  --shadow-composer: 0 1px 2px #00000008, 0 4px 12px #00000008, 0 16px 56px #0000000a; /* The composer and the large search field: a glow more than a drop, always with a line border. */
+  --shadow-menu: 0 0 0 1px #00000008, 0 2px 4px #00000008, 0 8px 24px #00000014; /* Menus, popovers, profile cards, the open MorphMenu and card stacks. A faint 3% edge with a softer, wider lift carrying the shape; never add a border as well. */
+  --shadow-palette: 0 0 0 1px #0000000a, 0 4px 16px #0000000f, 0 24px 64px #00000029; /* The command palette over scrim. */
+  --shadow-thumb: 0 0 0 1px #0000000d, 0 2px 4px #0000000a; /* The selected thumb of the segmented control. */
+  --shadow-pin: 0 0 0 1px #0000000a, 0 1px 4px #00000029; /* Rating pins on a map. */
+}
+:root {
+  --space-2: 2px; /* Between neighbouring icon buttons and palette tabs. */
+  --space-4: 4px; /* Between filter tabs; between a menu and its submenu. */
+  --space-6: 6px; /* Padding inside menus; icon to label inside a chip or button. */
+  --space-8: 8px; /* Icon to label in rows; row padding; composer padding; gaps in the action grid; a popover's distance from its trigger. */
+  --space-12: 12px; /* Padding of fields and palette tabs; between place cards. */
+  --space-16: 16px; /* Padding of cards, bubbles (sideways) and side panels; between sidebar sections. */
+  --space-24: 24px; /* Gutter of the file grid; between fields in a side panel. */
+  --space-32: 32px; /* Gutter of two-column lists; above a timestamp. */
+  --space-48: 48px; /* Page padding inside the panel. */
+  --radius-xs: 5px; /* Inline code chips. */
+  --radius-sm: 7px; /* Tab chips, kbd chips, thumbnails. */
+  --radius-md: 10px; /* Rows (sidebar, menu, palette), grey buttons, media tiles, place cards, the panel's left corners. */
+  --radius-lg: 16px; /* Menus, popovers, the command palette, tiles, profile cards, the composer's tray. */
+  --radius-xl: 20px; /* The composer, message bubbles, file tiles, map cards. */
+  --radius-2xl: 32px; /* The NavBar glass panel, the one surface larger than a menu. */
+  --radius-full: 9999px; /* Pills and discs: primary and ghost buttons, icon buttons, tabs, the segmented control, search fields, tooltips, pins. */
+  --duration-stagger: 40ms; /* The gap between items that enter in sequence: words in a reveal, digits in a number, droplets from the plus. */
+  --duration-micro: 80ms; /* One segment of a shake; a short delay before a second part starts, such as the check after its box fills; the gap between lines in a text reveal. */
+  --duration-quick: 150ms; /* Text swaps, and anything closing or leaving: a menu morphing shut, a clear button, an unchecked mark. */
+  --duration-fast: 250ms; /* Icon swaps, hovers, and anything opening or resizing: a menu morphing open, a label changing width, the arrow of a learn-more link. */
+  --duration-medium: 350ms; /* A toast leaving. */
+  --duration-slow: 400ms; /* A skeleton giving way to content, cleared text streaking out, a number's digits landing, anything springing back. */
+  --duration-very-slow: 500ms; /* A toast arriving and text rising in: the two moments meant to be noticed. */
+  --ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1); /* Anything that opens, moves or changes size: menus, toasts arriving, widths, hovers. */
+  --ease-in-out: ease-in-out; /* Swaps and cross-fades: text, icons, skeleton to content, a shake. */
+  --ease-out: ease-out; /* Small labels that appear on hover, such as the name over an avatar. */
+  --ease-linear: linear; /* Loops only: the shimmer sweep. */
+  --ease-bounce: cubic-bezier(0.34, 1.36, 0.64, 1); /* A pop that lands: changed digits, the heart, droplets leaving the plus, a card stack closing. */
+  --ease-bounce-strong: cubic-bezier(0.34, 3.85, 0.64, 1); /* The springy return when the pointer leaves an avatar group. Nowhere else: it overshoots by the full distance. */
+  --distance-micro: 4px; /* Text swaps and an error message arriving. */
+  --distance-small: 6px; /* The second pair of segments in a shake. */
+  --distance-base: 8px; /* The first pair of segments in a shake; a toast leaving. */
+  --distance-medium: 12px; /* Text rising in; a toast arriving. */
+  --distance-large: 30px; /* Cleared words streaking out of a field. */
+  --blur-small: 2px; /* Text, icon and digit swaps; skeleton to content; a menu's trigger and panel changing places. */
+  --blur-medium: 3px; /* Text rising in; a toast arriving. */
+  --blur-large: 8px; /* Cleared words streaking out of a field. */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --text-display-lg: 500 44px/48px var(--font-sans); /* The headline of a Hero on a page outside the app. Never inside the app, where display is the largest size. */
+  --text-display: 400 28px/34px var(--font-sans); /* The one question at the centre of an empty panel. */
+  --text-title-lg: 500 24px/30px var(--font-sans); /* Page titles, top left of the panel. */
+  --text-title: 600 18px/24px var(--font-sans); /* The product name at the top of the sidebar. */
+  --text-lead: 400 17px/24px var(--font-sans); /* The field of the command palette, and the supporting line of a Hero. */
+  --text-heading: 500 16px/22px var(--font-sans); /* Section headings inside a page. */
+  --text-heading-strong: 600 16px/22px var(--font-sans); /* A person's or agent's name in a profile card. */
+  --text-body: 400 14px/20px var(--font-sans); /* Sidebar rows, composer text, palette rows, bubbles in a companion chat. */
+  --text-body-relaxed: 400 14px/22.5px var(--font-sans); /* Long-form assistant text in a working thread and values in a side panel. */
+  --text-body-strong: 500 14px/20px var(--font-sans); /* Titles of list rows and place cards. */
+  --text-ui: 400 13px/18px var(--font-sans); /* Menu rows, chips, unselected tabs, file names, descriptions, the model label. */
+  --text-ui-strong: 500 13px/18px var(--font-sans); /* Button labels, the selected tab and segment, tile labels. */
+  --text-caption: 400 12px/16px var(--font-sans); /* Timestamps, shortcuts, kbd chips, second lines in menus. */
+  --text-code: 400 13px/17px var(--font-mono); /* Inline code chips: identifiers, keys, file names inside a sentence. */
+  --text-code-block: 400 13px/20px var(--font-mono); /* Blocks of code: the file tabs of an Example. */
+}
+.display-lg {
+  font-family: var(--font-sans);
+  font-size: 44px;
+  line-height: 48px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+.display {
+  font-family: var(--font-sans);
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.title-lg {
+  font-family: var(--font-sans);
+  font-size: 24px;
+  line-height: 30px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.title {
+  font-family: var(--font-sans);
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.lead {
+  font-family: var(--font-sans);
+  font-size: 17px;
+  line-height: 24px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.heading {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.heading-strong {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.body {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.body-relaxed {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 22.5px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.body-strong {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.ui {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.ui-strong {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.caption {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.code {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 17px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.code-block {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
+  letter-spacing: 0;
+}

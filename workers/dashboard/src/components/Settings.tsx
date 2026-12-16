@@ -17,6 +17,7 @@ import {
 } from "../lib/capabilities/settings";
 import { VOICE_PROVIDERS } from "../lib/capabilities/voice";
 import { onOutboxChanged, pendingOf, type AccountCap } from "../lib/grant-outbox";
+import { DEV_ASSISTANT } from "../lib/dev-assistant";
 import { CAPABILITIES, PROVIDERS, allGrants, isProvider, onPermissionsChanged, setGrant, type Capability, type Grants, type ProviderCapability } from "../lib/permissions";
 import {
   disconnect,
@@ -34,16 +35,17 @@ import { stopVoice } from "../lib/capabilities/voice";
 import { ROLES, mayHoldRole, type RoleName, type RolesState } from "../lib/roles";
 import { loadRoles, onRolesChanged, setRoleHolder } from "../lib/roles-account";
 import type { SettingsPane } from "../lib/sandbox";
-import { Icon } from "./Icon";
-import { DEVICE_PUSH_TEXT, PUSH_READY, turnOffPush, turnOnPush, useDevicePush } from "../lib/push";
+import { Icon, type IconName } from "./Icon";
+import { DEVICE_PUSH_TEXT, PUSH_READY, loadCloudPush, loadPushDevices, removePushDevice, thisPushDeviceId, turnOffPush, turnOnPush, useDevicePush } from "../lib/push";
+import type { PushDeviceSummary } from "../../../cloud/push";
 
-const PANES: { id: SettingsPane; title: string }[] = [
-  { id: "ai", title: "AI & voice" },
-  { id: "roles", title: "Roles" },
-  { id: "connections", title: "Connections" },
-  ...(PUSH_READY ? [{ id: "notifications" as const, title: "Notifications" }] : []),
-  { id: "permissions", title: "App permissions" },
-  { id: "accounts", title: "Accounts" },
+const PANES: { id: SettingsPane; title: string; icon: IconName }[] = [
+  { id: "ai", title: "AI & voice", icon: "ai-magic" },
+  { id: "roles", title: "Roles", icon: "briefcase-01" },
+  { id: "connections", title: "Connections", icon: "link-01" },
+  ...(PUSH_READY ? [{ id: "notifications" as const, title: "Notifications", icon: "notification-03" as const }] : []),
+  { id: "permissions", title: "App permissions", icon: "square-lock-02" },
+  { id: "accounts", title: "Accounts", icon: "user" },
 ];
 
 /**
@@ -69,6 +71,7 @@ export function SettingsDialog({ pane, onPane, onClose }: { pane: SettingsPane; 
         <div ref={tabs} className="settings-tabs">
           {PANES.map((p) => (
             <button key={p.id} type="button" aria-current={p.id === pane ? "page" : undefined} onClick={() => onPane(p.id)}>
+              <Icon name={p.icon} size={16} />
               {p.title}
             </button>
           ))}
@@ -81,20 +84,20 @@ export function SettingsDialog({ pane, onPane, onClose }: { pane: SettingsPane; 
         {pane === "ai" && <AiSection />}
         {pane === "roles" && <RolesSection />}
         {pane === "connections" && (
-          <>
-            <ProviderSection
-              id="github"
-              title="GitHub"
-              hint="Connect GitHub once; apps that use it ask you first, and appOS makes their GitHub calls as you. Apps never see your GitHub sign-in. Read-only unless you allow an app more."
-            />
+          <section aria-labelledby="connections-pane">
+            <header className="settings-head">
+              <h2 id="connections-pane">Connections</h2>
+              <p className="settings-hint">Connect once. Apps ask before using it, and appOS acts for them as you; they never see your sign-in.</p>
+            </header>
+            <ProviderSection id="github" title="GitHub" hint="Read-only unless you allow an app more." />
             <ProviderSection
               id="atproto"
               title="Atmosphere"
-              hint="Connect your Atmosphere account (Bluesky and other AT Protocol apps use it) once; apps that publish to it ask you first, naming the kinds of records, and appOS publishes for them as you. Apps can't read anything in the account and never see your sign-in. The account's server ends the sign-in after two weeks; connect again then."
+              hint="For Bluesky and other AT Protocol apps. Apps publish only the records you allow and can't read the account. Reconnect every two weeks."
               handle
             />
             <ConnectionsSection />
-          </>
+          </section>
         )}
         {pane === "notifications" && PUSH_READY && <NotificationsSection />}
         {pane === "permissions" && <AppPermissions />}
@@ -105,43 +108,77 @@ export function SettingsDialog({ pane, onPane, onClose }: { pane: SettingsPane; 
 }
 
 /**
- * Notifications (src/lib/push.ts): this device's part, turned on here. Which apps may send them is each app's grant,
- * under App permissions; the account holds both.
+ * Notifications (src/lib/push.ts): this device's part, turned on here, and every device it's on for, any of which
+ * (a lost or stolen one) is removed here. Which apps may send them is each app's grant, under App permissions; the
+ * account holds both.
  */
 function NotificationsSection() {
   const account = useAccount();
+  const signedIn = account.status === "signed-in";
   const device = useDevicePush();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  // The account's devices, and which is this one's subscription (none while it's off here).
+  const [devices, setDevices] = useState<{ list: PushDeviceSummary[]; here?: string }>();
+  const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
+  const read = () => Promise.all([loadPushDevices(), thisPushDeviceId()]).then(([list, here]) => setDevices({ list, here }), fail);
+  useEffect(() => {
+    if (signedIn && device) void read();
+  }, [signedIn, device]);
   // Called in the click itself: the browser asks only then.
   const act = (fn: () => Promise<void>) => {
     setBusy(true);
     fn()
-      .then(
-        () => setError(undefined),
-        (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
-      )
+      .then(() => {
+        setError(undefined);
+        return read();
+      }, fail)
       .finally(() => setBusy(false));
   };
+  // On here, but removed from the account on another device: it gets nothing, so it's off until turned on again.
+  const state = device === "on" && devices?.here && !devices.list.some((d) => d.id === devices.here) ? "off" : device;
+  const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
   return (
     <section aria-labelledby="notifications">
-      <h2 id="notifications">Notifications</h2>
-      <p className="settings-hint">
-        Apps you allow send their notices to each device where notifications are on, even with appOS closed, under the app's name. They can show on your lock screen. Recent notices also show in appOS, in the avatar's menu.
-      </p>
-      {account.status !== "signed-in" ? (
-        <p className="settings-hint">Sign in to appOS to get notifications.</p>
+      <header className="settings-head">
+        <h2 id="notifications">Notifications</h2>
+        <p className="settings-hint">Apps you allow notify each device where this is on, even with appOS closed. They can show on your lock screen. Recent notices also show in the avatar menu.</p>
+      </header>
+      {!signedIn ? (
+        <p className="settings-hint">Sign in to get notifications.</p>
       ) : (
-        <div className="settings-row">
-          <span>
-            This device <span className="settings-hint">{device ? DEVICE_PUSH_TEXT[device] : "Checking…"}</span>
-          </span>
-          {(device === "off" || device === "on") && (
-            <button type="button" className={device === "on" ? "ghost" : undefined} disabled={busy} onClick={() => act(device === "on" ? turnOffPush : turnOnPush)}>
-              {device === "on" ? "Turn off" : "Turn on"}
-            </button>
+        <>
+          <div className="settings-row">
+            <span>
+              This device <span className="settings-hint">{state ? DEVICE_PUSH_TEXT[state] : "Checking…"}</span>
+            </span>
+            {(state === "off" || state === "on") && (
+              <button type="button" className={state === "on" ? "ghost" : undefined} disabled={busy} onClick={() => act(state === "on" ? turnOffPush : turnOnPush)}>
+                {state === "on" ? "Turn off" : "Turn on"}
+              </button>
+            )}
+          </div>
+          {devices && devices.list.length > 0 && (
+            <>
+              <h3 id="push-devices">Your devices</h3>
+              <p className="settings-hint">Notifications are on for these. Remove one you lost or no longer use, and it gets no more.</p>
+              {devices.list.map((d) => {
+                const name = d.label ?? "Unknown device";
+                const added = `${d.id === devices.here ? "This device, added" : "Added"} ${day(d.at)}`;
+                return (
+                  <div key={d.id} className="settings-row">
+                    <span>
+                      {name} <span className="settings-hint">{added}</span>
+                    </span>
+                    <button type="button" className="ghost" disabled={busy} aria-label={`Remove ${name} (${added})`} onClick={() => act(() => removePushDevice(d.id))}>
+                      Remove
+                    </button>
+                  </div>
+                );
+              })}
+            </>
           )}
-        </div>
+        </>
       )}
       {error && (
         <p className="settings-hint" role="alert">
@@ -161,12 +198,10 @@ function AiSection() {
   }, []);
   return (
     <section aria-labelledby="ai-voice">
-      <h2 id="ai-voice">AI &amp; voice</h2>
-      <p className="settings-hint">
-        Apps that use AI or transcription call them through appOS; apps never see your keys. Signed in, your AI key is kept
-        in your appOS account, encrypted, and serves every app's AI calls, in appOS and in the cloud. Each app spends up to
-        the daily limit you set for it.
-      </p>
+      <header className="settings-head">
+        <h2 id="ai-voice">AI &amp; voice</h2>
+        <p className="settings-hint">Apps call AI and transcription through appOS and never see your keys. Each app spends up to the daily limit you set.</p>
+      </header>
       {ai && (
         <>
           <AiKeyField local={ai.anthropicKey} />
@@ -226,10 +261,12 @@ function RolesSection() {
   const done = (p: Promise<void>) => void p.then(() => setError(undefined), (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   return (
     <section aria-labelledby="roles">
-      <h2 id="roles">Roles</h2>
-      <p className="settings-hint">An app can do a job for every other app, like serving their AI calls. You pick which one here; no app can change it.</p>
+      <header className="settings-head">
+        <h2 id="roles">Roles</h2>
+        <p className="settings-hint">Pick the app that does a job for all your apps, like serving AI calls. Only you can change it.</p>
+      </header>
       {!signedIn ? (
-        <p className="settings-hint">Sign in to pick an app for a role. Until then appOS does each job itself.</p>
+        <p className="settings-hint">Sign in to pick one. Until then, appOS does each job.</p>
       ) : (
         state &&
         (Object.keys(ROLES) as RoleName[]).map((role) => {
@@ -253,7 +290,7 @@ function RolesSection() {
               </label>
               <p className="settings-hint">
                 {ROLES[role].hint}
-                {role === "ai-gateway" && holder ? " It keeps its own keys: your AI key and each app's daily limit here serve only while you're signed out. Each app still needs your OK to use AI." : ""}
+                {role === "ai-gateway" && holder ? " It uses its own keys, so your key and limits here apply only when signed out. Apps still ask before using AI." : ""}
                 {role === "ai-gateway" && offered.length === 0 && (
                   <>
                     {" "}
@@ -318,16 +355,16 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
   };
   return (
     <section aria-labelledby={id}>
-      <h2 id={id}>{title}</h2>
+      <h3 id={id}>{title}</h3>
       <p className="settings-hint">{hint}</p>
       {!signedIn ? (
-        <p className="settings-hint">Sign in to appOS to connect {name}.</p>
+        <p className="settings-hint">Sign in to connect {name}.</p>
       ) : !p ? null : !p.configured ? (
         <p className="settings-hint">{title} isn't set up on this appOS yet.</p>
       ) : p.connected ? (
         <div className="settings-row">
           <span className="settings-saved">
-            {p.connected.avatar && <img src={p.connected.avatar} alt="" width={20} height={20} style={{ borderRadius: "50%" }} />}
+            {p.connected.avatar && <img src={p.connected.avatar} alt="" draggable={false} width={20} height={20} style={{ borderRadius: "50%" }} />}
             <span>@{p.connected.login}</span>
           </span>
           <button type="button" className="ghost" disabled={busy} onClick={() => act(() => disconnect(id))}>
@@ -357,7 +394,7 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
       )}
       {p?.connected && p.install && (
         <p className="settings-hint">
-          For private repositories, <a href={p.install} target="_blank" rel="noreferrer">install appOS's GitHub App</a> on the account or organization that owns them.
+          For private repos, <a href={p.install} target="_blank" rel="noreferrer">install appOS's GitHub App</a> on their owner.
         </p>
       )}
       {error && (
@@ -400,13 +437,13 @@ function ConnectionsSection() {
   }, []);
   if (!signedIn || custom.length + shared.length === 0) return null;
   const me = account.user.id;
-  const appName = (did: string) => apps.find((a) => a.bundleId === did)?.name ?? "an app no longer installed";
+  const appName = (did: string) => (did === "agent-session" ? "your agent sessions" : (apps.find((a) => a.bundleId === did)?.name ?? "an app no longer installed"));
   const remove = (id: string) => void removeConnection(id).then(() => setError(undefined), (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   const how = { key: "a key", oauth: "a sign-in", none: "no key" } as const;
   return (
     <section aria-labelledby="connections">
-      <h2 id="connections">Connections</h2>
-      <p className="settings-hint">Servers you connected for an app. appOS keeps each key or sign-in and sends it only to its own server; apps never see one.</p>
+      <h3 id="connections">Servers</h3>
+      <p className="settings-hint">Servers you connected for an app. Each key goes only to its own server; apps never see it.</p>
       {custom.map((c) => (
         <div key={c.id} className="settings-row">
           <span>
@@ -418,7 +455,7 @@ function ConnectionsSection() {
           </button>
         </div>
       ))}
-      {shared.length > 0 && <p className="settings-hint">Added by people you share a file with, for that file. The key or sign-in is theirs. Remove takes it off your file.</p>}
+      {shared.length > 0 && <p className="settings-hint">Added with their own key by people you share a file with. Remove takes it off your file.</p>}
       {shared.map((c) => (
         <div key={c.id} className="settings-row">
           <span>
@@ -483,12 +520,12 @@ function AiKeyField({ local }: { local: string | undefined }) {
       action={deviceOnly ? { label: "Save to account", run: () => saveCloudKey(local!) } : undefined}
       help={
         !signedIn
-          ? "On this device: it serves your apps' AI calls while you're signed out. Signed in, they use your appOS account's key."
+          ? "On this device. Used while you're signed out."
           : saved
-            ? "In your appOS account, encrypted. Serves your apps' AI calls on every device and in the cloud."
+            ? "Encrypted in your appOS account. Used on every device and in the cloud."
             : deviceOnly
               ? "Only on this device, and not in use while you're signed in. Save it to your account to use it."
-              : "Saved in your appOS account, encrypted. Serves your apps' AI calls on every device and in the cloud."
+              : "Saved encrypted to your appOS account, for every device and the cloud."
       }
     />
   );
@@ -570,8 +607,8 @@ function KeyField({
 
 const GRANT_LABEL = { granted: "Allowed", denied: "Not allowed" } as const;
 
-/** Every app's grants, revocable. Shared with App info. */
-export function GrantList({ did, appName, grants }: { did: string; appName: string; grants: Grants }) {
+/** Every app's grants, revocable. Shared with App info. `away`: the app isn't on this device, so there's no Allow. */
+export function GrantList({ did, appName, grants, away = false }: { did: string; appName: string; grants: Grants; away?: boolean }) {
   // Allow waits as a prompt's yes does: an app can open Settings, and a click meant for the app must not land on it.
   const armed = useArmed();
   // Signed in, a change holds at once and waits in the outbox until the account takes it: shown per grant, with why
@@ -593,8 +630,8 @@ export function GrantList({ did, appName, grants }: { did: string; appName: stri
           <span>{CAPABILITIES[cap].label}</span>
           <span className="settings-saved">
             <span className="settings-hint">{GRANT_LABEL[grants[cap]!]}</span>
-            {/* A yes whose prompt has a choice (a provider's scopes, AI's daily limit) only that prompt gives: Turn off and Ask again here, then the app asks. */}
-            {!((isProvider(cap) || cap === "ai") && grants[cap] !== "granted") && (
+            {/* A yes whose prompt has a choice (a provider's scopes, AI's daily limit) only that prompt gives, and an app not on this device has no prompt here: Turn off and Ask again, then the app asks. */}
+            {!((away || isProvider(cap) || cap === "ai") && grants[cap] !== "granted") && (
               <button
                 type="button"
                 className="ghost"
@@ -646,17 +683,35 @@ function AppPermissions() {
     load();
     return onAppsChanged(load);
   }, []);
-  const asked = apps.filter((a) => grants[a.bundleId]);
+  // The name each app's notifications were allowed under, kept once seen: a Turn off sends no name.
+  const [pushNames, setPushNames] = useState<Record<string, string>>({});
+  useEffect(() => {
+    void loadCloudPush().then((p) => {
+      const named = Object.entries(p?.apps ?? {}).flatMap(([did, a]) => (a.name ? [[did, a.name] as const] : []));
+      if (named.length) setPushNames((had) => ({ ...had, ...Object.fromEntries(named) }));
+    });
+  }, [grants]);
+  // The Developer page's assistant asks for AI as an app does, and is none of the installed ones.
+  const here = new Set([DEV_ASSISTANT.bundleId, ...apps.map((a) => a.bundleId)]);
+  // An app removed from this device (or never on it) keeps its grants: the account's still serve it (its pushes, its
+  // AI), so they're listed by DID, under the name its notifications were allowed with when there is one.
+  const away = Object.keys(grants)
+    .filter((did) => !here.has(did))
+    .map((did) => ({ id: did, bundleId: did, name: pushNames[did] ?? did, away: true }));
+  const asked = [...(grants[DEV_ASSISTANT.bundleId] ? [DEV_ASSISTANT] : []), ...apps.filter((a) => grants[a.bundleId]), ...away];
   return (
     <section aria-labelledby="app-permissions">
-      <h2 id="app-permissions">App permissions</h2>
+      <header className="settings-head">
+        <h2 id="app-permissions">App permissions</h2>
+      </header>
       {asked.length === 0 ? (
         <p className="settings-hint">No app has asked for a permission yet.</p>
       ) : (
         asked.map((a) => (
           <div key={a.id} className="settings-app">
             <h3>{a.name}</h3>
-            <GrantList did={a.bundleId} appName={a.name} grants={grants[a.bundleId]!} />
+            {"away" in a && <p className="settings-hint">Not on this device.</p>}
+            <GrantList did={a.bundleId} appName={a.name} grants={grants[a.bundleId]!} away={"away" in a} />
           </div>
         ))
       )}

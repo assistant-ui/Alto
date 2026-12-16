@@ -4,7 +4,7 @@ import { APPS, committed, db, META, req, store } from "./db";
 import { listDevApps } from "./dev-store";
 import { createSigningKey, deleteKey, hasKey, signBuild } from "./signing";
 import { labelForId, parseDid, type Trust } from "./swbn/identity";
-import { isSigned, isWebBundle, parseSignedBundle } from "./swbn/integrity";
+import { isSigned, isSwbn, isWebBundle, parseSignedBundle } from "./swbn/integrity";
 import { manifestDid, type Api, type Heritage, type ConnectionsInfo, type FramePermission, type ManifestInfo } from "./swbn/manifest";
 import { releaseLabel } from "./swbn/release";
 import { verifyBundle, type VerifiedBundle } from "./swbn/verify";
@@ -64,6 +64,10 @@ export interface InstalledApp {
   network?: "public" | string[];
   /** The signed manifest's appos.embeddable: its pages other apps may show inside theirs (src/lib/embeds.ts). */
   embeddable?: string[];
+  /** The signed manifest's appos.embeddableFiles: other apps may show its files inside theirs, read-only (src/lib/embed-file.ts). */
+  embeddableFiles?: true;
+  /** The signed manifest's appos.movesIn: this build moves in what its frame kept for a device file (src/lib/moves-in.ts). */
+  movesIn?: true;
   /** The signed manifest's appos.connections: what the app uses through appOS (apps/examples/gallery/docs/01-spec/10-connections.md). */
   connections?: ConnectionsInfo;
   /** The signed manifest's appos.roles: the OS roles it can fill, which Settings offers it for (src/lib/roles.ts). */
@@ -223,14 +227,14 @@ function provenanceFor(source: AppSource | undefined): Provenance {
   return madeHere(source) ? "created" : "imported";
 }
 
-/** A file name for an app's .swbn: "<name>-<version>.swbn". */
-export function appFileName(app: Pick<AppSummary, "name" | "version">): string {
+/** A file name for an app's bundle: "<name>-<version>.wbn", or .swbn for one signed so (`bytes`, when known). */
+export function appFileName(app: Pick<AppSummary, "name" | "version">, bytes?: ArrayBuffer): string {
   const slug = app.name.trim().replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^-+|-+$/g, "") || "app";
-  return `${slug}-${app.version ?? "0"}.swbn`;
+  return `${slug}-${app.version ?? "0"}.${bytes && isSwbn(new Uint8Array(bytes)) ? "swbn" : "wbn"}`;
 }
 
 /**
- * Saves the app's stored .swbn, unchanged: the bundle its origin verified.
+ * Saves the app's stored bundle, unchanged: the bundle its origin verified.
  * A did:key app keeps its DID and origin wherever it is installed next.
  */
 export async function downloadApp(id: string): Promise<void> {
@@ -241,7 +245,7 @@ export async function downloadApp(id: string): Promise<void> {
   const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
   const a = document.createElement("a");
   a.href = url;
-  a.download = appFileName(app);
+  a.download = appFileName(app, bytes);
   document.body.append(a);
   a.click();
   a.remove();
@@ -597,7 +601,7 @@ export async function getApp(id: string): Promise<InstalledApp | undefined> {
 /** What an app record keeps of its build's manifest: every install and update writes these together. */
 export function manifestFields(m: ManifestInfo): Pick<
   InstalledApp,
-  "version" | "build" | "updateUrl" | "channels" | "heritage" | "home" | "multiple" | "extension" | "placement" | "permissions" | "apis" | "network" | "embeddable" | "connections" | "roles"
+  "version" | "build" | "updateUrl" | "channels" | "heritage" | "home" | "multiple" | "extension" | "placement" | "permissions" | "apis" | "network" | "embeddable" | "embeddableFiles" | "movesIn" | "connections" | "roles"
 > {
   return {
     version: m.version,
@@ -613,6 +617,8 @@ export function manifestFields(m: ManifestInfo): Pick<
     apis: m.apis,
     network: m.network,
     embeddable: m.embeddable,
+    embeddableFiles: m.embeddableFiles,
+    movesIn: m.movesIn,
     connections: m.connections,
     roles: m.roles,
   };

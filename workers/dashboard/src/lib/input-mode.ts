@@ -10,6 +10,6 @@ export function watchInputMode() {
     else delete root.dataset.input;
   };
   set(matchMedia("(pointer: coarse)").matches);
-  addEventListener("pointerdown", (e) => set(e.pointerType !== "mouse"), true);
-  addEventListener("keydown", (e) => !e.metaKey && !e.ctrlKey && !e.altKey && set(false), true);
+  window.addEventListener("pointerdown", (e) => set(e.pointerType !== "mouse"), true);
+  window.addEventListener("keydown", (e) => !e.metaKey && !e.ctrlKey && !e.altKey && set(false), true);
 }

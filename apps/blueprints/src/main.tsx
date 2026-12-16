@@ -16,7 +16,7 @@
 //   /r/<n>               one review: its hunches, your agree or disagree on each, and the hunches it missed
 import "./styles.css";
 import { appos } from "@assistant-ui/appos";
-import { cloudTransport } from "appos-statewire/client";
+import { cloudTransport } from "@assistant-ui/appos/statewire";
 import { Button, Textarea } from "appos-ui";
 import { History } from "lucide-react";
 import { DiffRows, LineCounts, lineDiff, patchLines, tally, type DiffLine } from "appos-ui/diff";

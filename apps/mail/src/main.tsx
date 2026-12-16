@@ -9,7 +9,7 @@ import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { Button, Input } from "appos-ui";
 import { GoogleSetup, type GoogleWords } from "../../shared/google/SignIn";
 import { gmail } from "../../shared/google/clients";
-import { callDirect } from "../../shared/direct";
+import { callDirect, problemOf, type Problem } from "../../shared/direct";
 import { ago } from "appos-ui/ago";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
@@ -93,12 +93,12 @@ function useMessage(worker: LiveWorker, id: string | undefined) {
     if (!id) return;
     let live = true;
     setProblem(undefined);
-    void keptGet<{ message: MailMessage; at: number }>(`message:${id}`).then((k) => live && k && setShown((s) => (s?.id === id ? s : { id, ...k })));
+    void keptGet<{ message: MailMessage; at: number }>(worker.id, `message:${id}`).then((k) => live && k && setShown((s) => (s?.id === id ? s : { id, ...k })));
     callDirect<Kept<{ message: MailMessage }>>(worker, "message", id)
       .then((r) => {
         if (!live) return;
         setShown({ id, message: r.message, at: r.at, ...(r.stale && { stale: r.stale }) });
-        void keptPut(`message:${id}`, { message: r.message, at: r.at });
+        void keptPut(worker.id, `message:${id}`, { message: r.message, at: r.at });
       })
       .catch((e) => live && setProblem(errorText(e)));
     return () => {
@@ -192,16 +192,18 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
   const [typed, setTyped] = useState("");
   const [limit, setLimit] = useState(PAGE);
   const [list, setList] = useState<Kept<MailList> & { query: string }>();
-  const [problem, setProblem] = useState<string>();
+  const [problem, setProblem] = useState<Problem>();
+  /** Bumped by Sign in / Try again: the list is read again through the effect, so a later read cancels it. */
+  const [again, setAgain] = useState(0);
   const [open, setOpen] = useState<string>();
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    void keptGet<MailFolder[]>("folders").then((f) => f && setFolders((now) => (now.length ? now : f)));
+    void keptGet<MailFolder[]>(worker.id, "folders").then((f) => f && setFolders((now) => (now.length ? now : f)));
     callDirect<MailFolder[]>(worker, "folders").then(
       (f) => {
         setFolders(f);
-        void keptPut("folders", f);
+        void keptPut(worker.id, "folders", f);
       },
       () => undefined,
     );
@@ -212,14 +214,14 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
       let live = true;
       setLoading(true);
       setProblem(undefined);
-      void keptGet<Kept<MailList>>(`list:${q}`).then((k) => live && k && setList((now) => (now?.query === q ? now : { ...k, query: q })));
+      void keptGet<Kept<MailList>>(worker.id, `list:${q}`).then((k) => live && k && setList((now) => (now?.query === q ? now : { ...k, query: q })));
       callDirect<Kept<MailList>>(worker, "list", q, { limit: n })
         .then((r) => {
           if (!live) return;
           setList({ ...r, query: q });
-          void keptPut(`list:${q}`, r);
+          void keptPut(worker.id, `list:${q}`, r);
         })
-        .catch((e) => live && setProblem(errorText(e)))
+        .catch((e) => live && setProblem(problemOf(e)))
         .finally(() => live && setLoading(false));
       return () => {
         live = false;
@@ -227,7 +229,7 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
     },
     [worker],
   );
-  useEffect(() => load(query, limit), [load, query, limit]);
+  useEffect(() => load(query, limit), [load, query, limit, again]);
 
   function search(e: FormEvent) {
     e.preventDefault();
@@ -275,7 +277,14 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
               </Button>
             ))}
           </div>
-          {(problem || shown?.stale) && <p className="px-gutter py-2 text-meta text-destructive">{shown ? `Last updated ${ago(shown.at)}. ` : ""}{problem ?? shown?.stale}</p>}
+          {(problem || shown?.stale) && <p className="px-gutter py-2 text-meta text-destructive">{shown ? `Last updated ${ago(shown.at)}. ` : ""}{problem?.text ?? shown?.stale}</p>}
+          {problem && (
+            <div className="px-gutter pb-2">
+              <Button variant={problem.signIn ? "default" : "ghost"} size="sm" disabled={loading} onClick={() => setAgain((n) => n + 1)}>
+                {problem.signIn ? "Sign in" : "Try again"}
+              </Button>
+            </div>
+          )}
           {shown?.skipped?.map((s) => (
             <p key={s.account} className="px-gutter py-1 text-meta text-muted-foreground">
               {s.account}: {s.error}
@@ -329,35 +338,41 @@ function Accounts({ worker, status, onChange, onDone }: { worker: LiveWorker; st
 
 function App({ worker }: { worker: LiveWorker }) {
   const [status, setStatus] = useState<Status>();
-  const [problem, setProblem] = useState<string>();
+  const [problem, setProblem] = useState<Problem>();
   const [settings, setSettings] = useState(false);
   const refresh = useCallback(() => {
     callDirect<Status>(worker, "status").then(
       (s) => {
         setStatus(s);
         setProblem(undefined);
-        void keptPut("status", s);
+        void keptPut(worker.id, "status", s);
       },
-      (e) => setProblem(errorText(e)),
+      (e) => setProblem(problemOf(e)),
     );
   }, [worker]);
   useEffect(() => {
-    void keptGet<Status>("status").then((s) => s && setStatus((now) => now ?? s));
+    void keptGet<Status>(worker.id, "status").then((s) => s && setStatus((now) => now ?? s));
     refresh();
   }, [refresh]);
 
-  if (!status) return <Message text={problem ?? "Opening…"} />;
+  if (!status) return problem ? <Message text={problem.text} action={{ label: problem.signIn ? "Sign in" : "Try again", run: refresh }} /> : <Message text="Opening…" />;
   if (status.source === "none" || settings) return <Accounts worker={worker} status={status} onChange={refresh} {...(status.source !== "none" && { onDone: () => setSettings(false) })} />;
   return <Mailbox worker={worker} status={status} onSettings={() => setSettings(true)} />;
 }
 
-function Message({ text }: { text: string }) {
+/** A page of words, with its way on when it's a problem (`action`). */
+function Message({ text, action }: { text: string; action?: { label: string; run: () => void } }) {
   return (
     <div className="text-body">
       <header className="flex h-bar items-center border-b bg-background px-gutter">
         <h1 className="text-title">Mail</h1>
       </header>
-      <p className="py-6 text-center text-muted-foreground">{text}</p>
+      <p className="px-gutter py-6 text-center text-muted-foreground">{text}</p>
+      {action && (
+        <div className="flex justify-center">
+          <Button onClick={action.run}>{action.label}</Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -378,4 +393,6 @@ async function start(): Promise<{ worker?: LiveWorker; problem?: string }> {
   }
 }
 
-void start().then((shown) => createRoot(document.getElementById("root")!).render(shown.worker ? <App worker={shown.worker} /> : <Message text={shown.problem ?? ""} />));
+void start().then((shown) =>
+  createRoot(document.getElementById("root")!).render(shown.worker ? <App worker={shown.worker} /> : <Message text={shown.problem ?? ""} action={{ label: "Try again", run: () => location.reload() }} />),
+);

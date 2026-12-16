@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router";
-import { CloudError, resolvePath, signIn, useAccount } from "../lib/cloud";
+import { CloudError, resolvePath, useAccount } from "../lib/cloud";
+import { signIn } from "../lib/sign-in";
 import { cleanHandle } from "../lib/handles";
 import { splitAddress, tabAt } from "../lib/file-addresses";
 import { cleanAppPath, withParam } from "../lib/app-url";

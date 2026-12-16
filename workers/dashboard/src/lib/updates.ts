@@ -47,8 +47,8 @@ import { addedHosts, hostsText } from "./swbn/network";
 import { askNetworkUpdate } from "./network-question";
 import { shownName } from "./shown-name";
 import { asTrust, followedFeed, PublisherUnavailableError } from "./swbn/identity";
-import { bundleHash, identitySummary, type VerifiedBundle } from "./swbn/verify";
-import { sha256Hex, sha512Hex } from "./swbn/digest";
+import { bundleHash, bytesHash, identitySummary, type VerifiedBundle } from "./swbn/verify";
+import { sha256Hex } from "./swbn/digest";
 import { confirmTrust, hiddenBootFrame } from "./sandbox-frame";
 import { bootTarget } from "./origins";
 import { DEV_ORIGINS } from "./remote-apps";
@@ -319,11 +319,11 @@ function checkUpdate(
 
 /** A whole bundle's checks that need no sandbox (checkUpdate). */
 async function checkBundle(bytes: Uint8Array, app: InstalledApp, via: Pick<Held, "from" | "src">, entry?: UpdateEntry) {
-  if (!isSigned(bytes)) throw new UpdateError(entry ? `${entry.src} is not a signed bundle (.swbn).` : "Not a signed bundle (.swbn).");
+  if (!isSigned(bytes)) throw new UpdateError(entry ? `${entry.src} is not a signed bundle.` : "Not a signed bundle.");
   const signed = parseSignedBundle(bytes);
   const manifest = readManifest(signed.bundle);
   // Its signatures and who made them are checked in stage(), before the sandbox sees it.
-  checkUpdate({ did: signed.webBundleId, hash: await sha512Hex(signed.bundle), release: releaseOf(manifest), network: manifest.network, signed }, app, via, entry);
+  checkUpdate({ did: signed.webBundleId, hash: await bytesHash(bytes), release: releaseOf(manifest), network: manifest.network, signed }, app, via, entry);
 }
 
 /** Downloads `entry` and runs the checks that need no sandbox. */

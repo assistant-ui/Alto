@@ -10,10 +10,17 @@
       "type": "Multikey",
       "controller": "did:web:appos.assistant-ui.workers.dev:apps:blueprints",
       "publicKeyMultibase": "z6MkfE9qzzy5irEtdJnWmhEdZYb9gpXzSYKirmDTZmfNqf6r"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:blueprints#mint",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:apps:blueprints",
+      "publicKeyMultibase": "z6MkqGgfLL6EPaTr3skexfad6uHwKRpY8f4D1Ci17MAwbhfQ"
     }
   ],
   "assertionMethod": [
-    "did:web:appos.assistant-ui.workers.dev:apps:blueprints#appos"
+    "did:web:appos.assistant-ui.workers.dev:apps:blueprints#appos",
+    "did:web:appos.assistant-ui.workers.dev:apps:blueprints#mint"
   ],
   "service": [
     {

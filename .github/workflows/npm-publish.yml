@@ -1,4 +1,4 @@
-# Publishes @assistant-ui/appos (packages/appos-client) and @assistant-ui/appos-host when a push to main bumps a
+# Publishes @assistant-ui/appos (packages/appos) and @assistant-ui/appos-host when a push to main bumps a
 # version npm doesn't have. A push publishes only 0.0.x patches; any other version waits for a person to run it
 # manually. A manual run is a dry run unless dry_run is unticked.
 # The publish job holds the npm identity (trusted publishing over OIDC) and runs no package code.
@@ -7,7 +7,7 @@ name: npm Publish
 on:
   push:
     branches: [main]
-    paths: [packages/appos-client/package.json, packages/appos-host/package.json]
+    paths: [packages/appos/package.json, packages/appos-host/package.json]
   workflow_dispatch:
     inputs:
       dry_run:
@@ -31,15 +31,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [appos-client, appos-host]
+        package: [appos, appos-host]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: node scripts/check-exports.mjs --publish=packages/${{ matrix.package }}
-      - run: pnpm ${{ matrix.package == 'appos-client' && 'client' || 'host' }}:build
-      # A version npm has staged but not yet released is invisible to npm view; the publish step skips it on npm's 409.
+      - run: pnpm ${{ matrix.package == 'appos' && 'client' || 'host' }}:build
+      - run: node scripts/check-dist-imports.mjs packages/${{ matrix.package }}
+      # A version npm has staged but not yet released is invisible to npm view; the publish step skips it on npm's refusal
+      # (409 while staged, 403 once its release lands mid-run).
       - name: Is this version on npm yet?
         working-directory: packages/${{ matrix.package }}
         run: |
@@ -83,7 +85,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [appos-client, appos-host]
+        package: [appos, appos-host]
     concurrency:
       group: npm-publish-${{ matrix.package }}
       cancel-in-progress: false
@@ -102,8 +104,8 @@ jobs:
           if [ "$(cat "$RUNNER_TEMP/pack/publish")" != true ]; then echo "Nothing new to publish."; exit 0; fi
           status=0
           npm publish --access public --loglevel verbose "$RUNNER_TEMP"/pack/*.tgz 2>&1 | tee "$RUNNER_TEMP/publish.log" || status=$?
-          if [ "$status" != 0 ] && grep -q 'Cannot publish over previously staged version' "$RUNNER_TEMP/publish.log"; then
-            echo "npm already has this version staged, waiting for its release; nothing to publish."
+          if [ "$status" != 0 ] && grep -qiE 'Cannot publish over (previously staged version|the previously published versions)' "$RUNNER_TEMP/publish.log"; then
+            echo "npm already has this version, staged or released; nothing to publish."
             exit 0
           fi
           exit "$status"

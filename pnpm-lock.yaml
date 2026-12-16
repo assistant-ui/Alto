@@ -13,7 +13,7 @@ importers:
         version: 4.0.118(zod@4.6.7)
       '@assistant-ui/appos':
         specifier: workspace:*
-        version: link:packages/appos-client
+        version: link:packages/appos
       '@assistant-ui/react':
         specifier: 0.15.38
         version: 0.15.38(@opentelemetry/api@1.9.1)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(ai@7.1.3(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -21,17 +21,26 @@ importers:
         specifier: 0.14.26
         version: 0.14.26(@assistant-ui/react@0.15.38(@opentelemetry/api@1.9.1)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(ai@7.1.3(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@10.2.2)
       '@assistant-ui/tap':
-        specifier: 0.9.27
-        version: 0.9.27(@types/react@19.3.3)(react@19.3.1)
+        specifier: 0.9.28
+        version: 0.9.28(@types/react@19.3.3)(react@19.3.1)
       '@atcute/identity-resolver':
         specifier: 3.0.0
         version: 3.0.0(@atcute/identity@3.0.0(@atcute/lexicons@3.0.0)(typescript@7.0.2))(@atcute/lexicons@3.0.0)(typescript@7.0.2)
       '@atcute/oauth-node-client':
         specifier: 3.0.0
         version: 3.0.0(@atcute/identity-resolver@3.0.0(@atcute/identity@3.0.0(@atcute/lexicons@3.0.0)(typescript@7.0.2))(@atcute/lexicons@3.0.0)(typescript@7.0.2))(@atcute/lexicons@3.0.0)(typescript@7.0.2)
-      appos-statewire:
-        specifier: workspace:*
-        version: link:packages/appos-statewire
+      '@hugeicons/core-free-icons':
+        specifier: 4.5.0
+        version: 4.5.0
+      '@hugeicons/react':
+        specifier: 1.1.11
+        version: 1.1.11(react@19.3.1)
+      '@ui-sdk/core':
+        specifier: 0.1.0-beta.25
+        version: 0.1.0-beta.25
+      '@ui-sdk/react':
+        specifier: 0.1.0-beta.25
+        version: 0.1.0-beta.25(@types/react@19.3.3)(@ui-sdk/core@0.1.0-beta.25)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       appos-ui:
         specifier: workspace:*
         version: link:packages/appos-ui
@@ -42,8 +51,8 @@ importers:
         specifier: workspace:*
         version: link:packages/atif-ui
       aui-auth:
-        specifier: 0.5.1
-        version: 0.5.1(next@16.4.6(@opentelemetry/api@1.9.1)(@playwright/test@1.65.2)(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
+        specifier: 0.5.2
+        version: 0.5.2(hono@4.13.26)(next@16.4.6(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
       cmdfold:
         specifier: 0.1.0
         version: 0.1.0
@@ -59,6 +68,9 @@ importers:
       react-dom:
         specifier: 19.3.1
         version: 19.3.1(react@19.3.1)
+      react-resizable-panels:
+        specifier: 4.21.0
+        version: 4.21.0(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react-router:
         specifier: 8.5.3
         version: 8.5.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -66,8 +78,8 @@ importers:
         specifier: 4.0.1
         version: 4.0.1(supports-color@10.2.2)
       statewire:
-        specifier: 0.34.2
-        version: 0.34.2(@modelcontextprotocol/server@2.5.0)(@types/react@19.3.3)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.0
+        version: 0.38.0(@modelcontextprotocol/server@2.5.0)(@types/react@19.3.3)(react@19.3.1)(ws@8.23.1)
       wbn:
         specifier: 0.0.10
         version: 0.0.10
@@ -83,7 +95,7 @@ importers:
         version: 2.5.0
       '@tailwindcss/vite':
         specifier: 4.3.5
-        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
@@ -101,7 +113,7 @@ importers:
         version: 1.146.0
       '@vitejs/plugin-react':
         specifier: 6.3.1
-        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       ai:
         specifier: 7.1.3
         version: 7.1.3(zod@4.6.7)
@@ -149,7 +161,7 @@ importers:
         version: 0.3.0-261130-3ef745b
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
       wrangler:
         specifier: 4.172.1
         version: 4.172.1(@types/node@26.6.11)
@@ -171,27 +183,24 @@ importers:
 
   apps/bakeoff/backend:
     dependencies:
+      '@assistant-ui/appos':
+        specifier: workspace:*
+        version: link:../../../packages/appos
       '@assistant-ui/tap':
-        specifier: 0.9.27
-        version: 0.9.27(@types/react@19.3.3)(react@19.3.1)
+        specifier: 0.9.28
+        version: 0.9.28(@types/react@19.3.3)(react@19.3.1)
       '@cloudflare/workers-types':
         specifier: '>=4'
         version: 5.20261207.1
       '@modelcontextprotocol/server':
         specifier: 2.5.0
         version: 2.5.0
-      appos-statewire:
-        specifier: workspace:*
-        version: link:../../../packages/appos-statewire
       react:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.34.2
-        version: 0.34.2(@modelcontextprotocol/server@2.5.0)(@types/react@19.3.3)(react@19.3.1)(ws@8.23.1)
-      toolport:
-        specifier: 0.3.2
-        version: 0.3.2
+        specifier: 0.38.0
+        version: 0.38.0(@modelcontextprotocol/server@2.5.0)(@types/react@19.3.3)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.3
@@ -199,27 +208,24 @@ importers:
 
   apps/baseline/backend:
     dependencies:
+      '@assistant-ui/appos':
+        specifier: workspace:*
+        version: link:../../../packages/appos
       '@assistant-ui/tap':
-        specifier: 0.9.27
-        version: 0.9.27(@types/react@19.3.3)(react@19.3.1)
+        specifier: 0.9.28
+        version: 0.9.28(@types/react@19.3.3)(react@19.3.1)
       '@cloudflare/workers-types':
         specifier: '>=4'
         version: 5.20261207.1
       '@modelcontextprotocol/server':
         specifier: 2.5.0
         version: 2.5.0
-      appos-statewire:
-        specifier: workspace:*
-        version: link:../../../packages/appos-statewire
       react:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.34.2
-        version: 0.34.2(@modelcontextprotocol/server@2.5.0)(@types/react@19.3.3)(react@19.3.1)(ws@8.23.1)
-      toolport:
-        specifier: 0.3.2
-        version: 0.3.2
+        specifier: 0.38.0
+        version: 0.38.0(@modelcontextprotocol/server@2.5.0)(@types/react@19.3.3)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.3
@@ -227,18 +233,18 @@ importers:
 
   apps/blueprints/backend:
     dependencies:
+      '@assistant-ui/appos':
+        specifier: workspace:*
+        version: link:../../../packages/appos
       '@assistant-ui/tap':
-        specifier: 0.9.27
-        version: 0.9.27(@types/react@19.3.3)(react@19.3.1)
+        specifier: 0.9.28
+        version: 0.9.28(@types/react@19.3.3)(react@19.3.1)
       '@cloudflare/workers-types':
         specifier: '>=4'
         version: 5.20261207.1
       '@modelcontextprotocol/server':
         specifier: 2.5.0
         version: 2.5.0
-      appos-statewire:
-        specifier: workspace:*
-        version: link:../../../packages/appos-statewire
       diff:
         specifier: 9.0.0
         version: 9.0.0
@@ -246,11 +252,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.34.2
-        version: 0.34.2(@modelcontextprotocol/server@2.5.0)(@types/react@19.3.3)(react@19.3.1)(ws@8.23.1)
-      toolport:
-        specifier: 0.3.2
-        version: 0.3.2
+        specifier: 0.38.0
+        version: 0.38.0(@modelcontextprotocol/server@2.5.0)(@types/react@19.3.3)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.3
@@ -258,27 +261,24 @@ importers:
 
   apps/braindump/backend:
     dependencies:
+      '@assistant-ui/appos':
+        specifier: workspace:*
+        version: link:../../../packages/appos
       '@assistant-ui/tap':
-        specifier: 0.9.27
-        version: 0.9.27(@types/react@19.3.3)(react@19.3.1)
+        specifier: 0.9.28
+        version: 0.9.28(@types/react@19.3.3)(react@19.3.1)
       '@cloudflare/workers-types':
         specifier: '>=4'
         version: 5.20261207.1
       '@modelcontextprotocol/server':
         specifier: 2.5.0
         version: 2.5.0
-      appos-statewire:
-        specifier: workspace:*
-        version: link:../../../packages/appos-statewire
       react:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.34.2
-        version: 0.34.2(@modelcontextprotocol/server@2.5.0)(@types/react@19.3.3)(react@19.3.1)(ws@8.23.1)
-      toolport:
-        specifier: 0.3.2
-        version: 0.3.2
+        specifier: 0.38.0
+        version: 0.38.0(@modelcontextprotocol/server@2.5.0)(@types/react@19.3.3)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.3
@@ -289,6 +289,31 @@ importers:
       '@cloudflare/workers-types':
         specifier: '>=4'
         version: 5.20261207.1
+
+  apps/docs/backend:
+    dependencies:
+      '@assistant-ui/appos':
+        specifier: workspace:*
+        version: link:../../../packages/appos
+      '@assistant-ui/tap':
+        specifier: 0.9.28
+        version: 0.9.28(@types/react@19.3.3)(react@19.3.1)
+      '@cloudflare/workers-types':
+        specifier: '>=4'
+        version: 5.20261207.1
+      '@modelcontextprotocol/server':
+        specifier: 2.5.0
+        version: 2.5.0
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      statewire:
+        specifier: 0.38.0
+        version: 0.38.0(@modelcontextprotocol/server@2.5.0)(@types/react@19.3.3)(react@19.3.1)(ws@8.23.1)
+    devDependencies:
+      '@types/react':
+        specifier: 19.3.3
+        version: 19.3.3
 
   apps/examples:
     dependencies:
@@ -313,10 +338,7 @@ importers:
     devDependencies:
       '@assistant-ui/appos':
         specifier: workspace:*
-        version: link:../../packages/appos-client
-      '@playwright/test':
-        specifier: 1.65.2
-        version: 1.65.2
+        version: link:../../packages/appos
       '@shikijs/langs':
         specifier: 4.6.0
         version: 4.6.0
@@ -334,13 +356,13 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: 6.3.1
-        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       typescript:
         specifier: 7.0.2
         version: 7.0.2
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   apps/examples/examples/01-packing/01-hello/app:
     dependencies:
@@ -353,10 +375,10 @@ importers:
     devDependencies:
       '@assistant-ui/appos':
         specifier: workspace:*
-        version: link:../../../../../../packages/appos-client
+        version: link:../../../../../../packages/appos
       '@tailwindcss/vite':
         specifier: 4.3.5
-        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
@@ -368,7 +390,7 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: 6.3.1
-        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       tailwindcss:
         specifier: 4.3.5
         version: 4.3.5
@@ -377,13 +399,13 @@ importers:
         version: 7.0.2
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   apps/examples/examples/01-packing/02-nextjs/app:
     dependencies:
       next:
         specifier: 16.4.6
-        version: 16.4.6(@opentelemetry/api@1.9.1)(@playwright/test@1.65.2)(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 16.4.6(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -393,7 +415,7 @@ importers:
     devDependencies:
       '@assistant-ui/appos':
         specifier: workspace:*
-        version: link:../../../../../../packages/appos-client
+        version: link:../../../../../../packages/appos
       '@tailwindcss/postcss':
         specifier: 4.3.5
         version: 4.3.5
@@ -417,16 +439,16 @@ importers:
     devDependencies:
       '@assistant-ui/appos':
         specifier: workspace:*
-        version: link:../../../../../../packages/appos-client
+        version: link:../../../../../../packages/appos
 
   apps/examples/examples/02-embedding/01-without-react/app:
     devDependencies:
       '@assistant-ui/appos':
         specifier: workspace:*
-        version: link:../../../../../../packages/appos-client
+        version: link:../../../../../../packages/appos
       '@tailwindcss/vite':
         specifier: 4.3.5
-        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
@@ -438,7 +460,7 @@ importers:
         version: 7.0.2
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   apps/examples/examples/02-embedding/01-without-react/host:
     dependencies:
@@ -454,7 +476,7 @@ importers:
         version: 7.0.2
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   apps/examples/examples/02-embedding/02-inspect/app:
     dependencies:
@@ -467,10 +489,10 @@ importers:
     devDependencies:
       '@assistant-ui/appos':
         specifier: workspace:*
-        version: link:../../../../../../packages/appos-client
+        version: link:../../../../../../packages/appos
       '@tailwindcss/vite':
         specifier: 4.3.5
-        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
@@ -482,7 +504,7 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: 6.3.1
-        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       tailwindcss:
         specifier: 4.3.5
         version: 4.3.5
@@ -491,7 +513,7 @@ importers:
         version: 7.0.2
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   apps/examples/examples/02-embedding/02-inspect/host:
     dependencies:
@@ -516,19 +538,19 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: 6.3.1
-        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       typescript:
         specifier: 7.0.2
         version: 7.0.2
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   apps/examples/examples/02-embedding/03-error-reports/app:
     dependencies:
       '@assistant-ui/appos':
         specifier: workspace:*
-        version: link:../../../../../../packages/appos-client
+        version: link:../../../../../../packages/appos
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -541,7 +563,7 @@ importers:
         version: 4.0.40
       '@tailwindcss/vite':
         specifier: 4.3.5
-        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
@@ -553,7 +575,7 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: 6.3.1
-        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       tailwindcss:
         specifier: 4.3.5
         version: 4.3.5
@@ -562,7 +584,7 @@ importers:
         version: 7.0.2
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   apps/examples/examples/02-embedding/03-error-reports/host:
     dependencies:
@@ -587,13 +609,13 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: 6.3.1
-        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       typescript:
         specifier: 7.0.2
         version: 7.0.2
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   apps/examples/examples/03-look-and-feel/01-color-scheme/app:
     dependencies:
@@ -606,10 +628,10 @@ importers:
     devDependencies:
       '@assistant-ui/appos':
         specifier: workspace:*
-        version: link:../../../../../../packages/appos-client
+        version: link:../../../../../../packages/appos
       '@tailwindcss/vite':
         specifier: 4.3.5
-        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
@@ -621,7 +643,7 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: 6.3.1
-        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       tailwindcss:
         specifier: 4.3.5
         version: 4.3.5
@@ -630,7 +652,7 @@ importers:
         version: 7.0.2
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   apps/examples/examples/03-look-and-feel/01-color-scheme/host:
     dependencies:
@@ -655,13 +677,13 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: 6.3.1
-        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       typescript:
         specifier: 7.0.2
         version: 7.0.2
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   apps/examples/examples/03-look-and-feel/02-frame/app:
     dependencies:
@@ -674,10 +696,10 @@ importers:
     devDependencies:
       '@assistant-ui/appos':
         specifier: workspace:*
-        version: link:../../../../../../packages/appos-client
+        version: link:../../../../../../packages/appos
       '@tailwindcss/vite':
         specifier: 4.3.5
-        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
@@ -689,7 +711,7 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: 6.3.1
-        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       tailwindcss:
         specifier: 4.3.5
         version: 4.3.5
@@ -698,7 +720,7 @@ importers:
         version: 7.0.2
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   apps/examples/examples/03-look-and-feel/02-frame/host:
     dependencies:
@@ -723,19 +745,19 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: 6.3.1
-        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       typescript:
         specifier: 7.0.2
         version: 7.0.2
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   apps/examples/examples/04-ai/01-ai/app:
     dependencies:
       '@assistant-ui/appos':
         specifier: workspace:*
-        version: link:../../../../../../packages/appos-client
+        version: link:../../../../../../packages/appos
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -748,7 +770,7 @@ importers:
         version: 4.0.40
       '@tailwindcss/vite':
         specifier: 4.3.5
-        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
@@ -760,7 +782,7 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: 6.3.1
-        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       tailwindcss:
         specifier: 4.3.5
         version: 4.3.5
@@ -769,7 +791,7 @@ importers:
         version: 7.0.2
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   apps/examples/examples/04-ai/01-ai/host:
     dependencies:
@@ -797,19 +819,19 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: 6.3.1
-        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       typescript:
         specifier: 7.0.2
         version: 7.0.2
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   apps/examples/examples/04-ai/02-ai-gateway/app:
     dependencies:
       '@assistant-ui/appos':
         specifier: workspace:*
-        version: link:../../../../../../packages/appos-client
+        version: link:../../../../../../packages/appos
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -819,7 +841,7 @@ importers:
     devDependencies:
       '@tailwindcss/vite':
         specifier: 4.3.5
-        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
@@ -831,7 +853,7 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: 6.3.1
-        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       tailwindcss:
         specifier: 4.3.5
         version: 4.3.5
@@ -840,7 +862,7 @@ importers:
         version: 7.0.2
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   apps/examples/examples/04-ai/02-ai-gateway/host:
     dependencies:
@@ -868,19 +890,19 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: 6.3.1
-        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       typescript:
         specifier: 7.0.2
         version: 7.0.2
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   apps/examples/examples/04-ai/03-ai-errors/app:
     dependencies:
       '@assistant-ui/appos':
         specifier: workspace:*
-        version: link:../../../../../../packages/appos-client
+        version: link:../../../../../../packages/appos
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -893,7 +915,7 @@ importers:
         version: 4.0.40
       '@tailwindcss/vite':
         specifier: 4.3.5
-        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
@@ -905,7 +927,7 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: 6.3.1
-        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       tailwindcss:
         specifier: 4.3.5
         version: 4.3.5
@@ -914,7 +936,7 @@ importers:
         version: 7.0.2
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   apps/examples/examples/04-ai/03-ai-errors/host:
     dependencies:
@@ -942,19 +964,19 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: 6.3.1
-        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       typescript:
         specifier: 7.0.2
         version: 7.0.2
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   apps/examples/examples/05-permissions-and-spend/01-permissions/app:
     dependencies:
       '@assistant-ui/appos':
         specifier: workspace:*
-        version: link:../../../../../../packages/appos-client
+        version: link:../../../../../../packages/appos
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -967,7 +989,7 @@ importers:
         version: 4.0.40
       '@tailwindcss/vite':
         specifier: 4.3.5
-        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
@@ -979,7 +1001,7 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: 6.3.1
-        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       tailwindcss:
         specifier: 4.3.5
         version: 4.3.5
@@ -988,7 +1010,7 @@ importers:
         version: 7.0.2
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   apps/examples/examples/05-permissions-and-spend/01-permissions/host:
     dependencies:
@@ -1016,19 +1038,19 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: 6.3.1
-        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       typescript:
         specifier: 7.0.2
         version: 7.0.2
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   apps/examples/examples/05-permissions-and-spend/02-permission-dialog/app:
     dependencies:
       '@assistant-ui/appos':
         specifier: workspace:*
-        version: link:../../../../../../packages/appos-client
+        version: link:../../../../../../packages/appos
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -1041,7 +1063,7 @@ importers:
         version: 4.0.40
       '@tailwindcss/vite':
         specifier: 4.3.5
-        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
@@ -1053,7 +1075,7 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: 6.3.1
-        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       tailwindcss:
         specifier: 4.3.5
         version: 4.3.5
@@ -1062,7 +1084,7 @@ importers:
         version: 7.0.2
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   apps/examples/examples/05-permissions-and-spend/02-permission-dialog/host:
     dependencies:
@@ -1090,19 +1112,19 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: 6.3.1
-        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       typescript:
         specifier: 7.0.2
         version: 7.0.2
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   apps/examples/examples/05-permissions-and-spend/03-spend-limit/app:
     dependencies:
       '@assistant-ui/appos':
         specifier: workspace:*
-        version: link:../../../../../../packages/appos-client
+        version: link:../../../../../../packages/appos
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -1115,7 +1137,7 @@ importers:
         version: 4.0.40
       '@tailwindcss/vite':
         specifier: 4.3.5
-        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
@@ -1127,7 +1149,7 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: 6.3.1
-        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       tailwindcss:
         specifier: 4.3.5
         version: 4.3.5
@@ -1136,7 +1158,7 @@ importers:
         version: 7.0.2
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   apps/examples/examples/05-permissions-and-spend/03-spend-limit/host:
     dependencies:
@@ -1164,55 +1186,52 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: 6.3.1
-        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       typescript:
         specifier: 7.0.2
         version: 7.0.2
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   apps/frame/backend:
     dependencies:
+      '@assistant-ui/appos':
+        specifier: workspace:*
+        version: link:../../../packages/appos
       '@assistant-ui/tap':
-        specifier: 0.9.27
-        version: 0.9.27(@types/react@19.3.3)(react@19.3.1)
+        specifier: 0.9.28
+        version: 0.9.28(@types/react@19.3.3)(react@19.3.1)
       '@cloudflare/workers-types':
         specifier: '>=4'
         version: 5.20261207.1
-      appos-statewire:
-        specifier: workspace:*
-        version: link:../../../packages/appos-statewire
       frame:
         specifier: link:..
         version: link:..
       statewire:
-        specifier: 0.34.2
-        version: 0.34.2(@modelcontextprotocol/server@2.5.0)(@types/react@19.3.3)(react@19.3.1)(ws@8.23.1)
+        specifier: 0.38.0
+        version: 0.38.0(@modelcontextprotocol/server@2.5.0)(@types/react@19.3.3)(react@19.3.1)(ws@8.23.1)
 
   apps/harvest/backend:
     dependencies:
+      '@assistant-ui/appos':
+        specifier: workspace:*
+        version: link:../../../packages/appos
       '@assistant-ui/tap':
-        specifier: 0.9.27
-        version: 0.9.27(@types/react@19.3.3)(react@19.3.1)
+        specifier: 0.9.28
+        version: 0.9.28(@types/react@19.3.3)(react@19.3.1)
       '@cloudflare/workers-types':
         specifier: '>=4'
         version: 5.20261207.1
       '@modelcontextprotocol/server':
         specifier: 2.5.0
         version: 2.5.0
-      appos-statewire:
-        specifier: workspace:*
-        version: link:../../../packages/appos-statewire
       react:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.34.2
-        version: 0.34.2(@modelcontextprotocol/server@2.5.0)(@types/react@19.3.3)(react@19.3.1)(ws@8.23.1)
-      toolport:
-        specifier: 0.3.2
-        version: 0.3.2
+        specifier: 0.38.0
+        version: 0.38.0(@modelcontextprotocol/server@2.5.0)(@types/react@19.3.3)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.3
@@ -1234,7 +1253,7 @@ importers:
     dependencies:
       '@assistant-ui/appos':
         specifier: workspace:*
-        version: link:../../packages/appos-client
+        version: link:../../packages/appos
       appos-ui:
         specifier: workspace:*
         version: link:../../packages/appos-ui
@@ -1262,7 +1281,7 @@ importers:
     devDependencies:
       '@tailwindcss/vite':
         specifier: 4.3.5
-        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       '@types/react':
         specifier: 19.3.3
         version: 19.3.3
@@ -1271,7 +1290,7 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: 6.3.1
-        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       tailwindcss:
         specifier: 4.3.5
         version: 4.3.5
@@ -1280,31 +1299,28 @@ importers:
         version: 7.0.2
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   apps/slides/backend:
     dependencies:
+      '@assistant-ui/appos':
+        specifier: workspace:*
+        version: link:../../../packages/appos
       '@assistant-ui/tap':
-        specifier: 0.9.27
-        version: 0.9.27(@types/react@19.3.3)(react@19.3.1)
+        specifier: 0.9.28
+        version: 0.9.28(@types/react@19.3.3)(react@19.3.1)
       '@cloudflare/workers-types':
         specifier: '>=4'
         version: 5.20261207.1
       '@modelcontextprotocol/server':
         specifier: 2.5.0
         version: 2.5.0
-      appos-statewire:
-        specifier: workspace:*
-        version: link:../../../packages/appos-statewire
       react:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.34.2
-        version: 0.34.2(@modelcontextprotocol/server@2.5.0)(@types/react@19.3.3)(react@19.3.1)(ws@8.23.1)
-      toolport:
-        specifier: 0.3.2
-        version: 0.3.2
+        specifier: 0.38.0
+        version: 0.38.0(@modelcontextprotocol/server@2.5.0)(@types/react@19.3.3)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.3
@@ -1312,9 +1328,12 @@ importers:
 
   apps/switchboard/backend:
     dependencies:
+      '@assistant-ui/appos':
+        specifier: workspace:*
+        version: link:../../../packages/appos
       '@assistant-ui/tap':
-        specifier: 0.9.27
-        version: 0.9.27(@types/react@19.3.3)(react@19.3.1)
+        specifier: 0.9.28
+        version: 0.9.28(@types/react@19.3.3)(react@19.3.1)
       '@cloudflare/workers-types':
         specifier: '>=4'
         version: 5.20261207.1
@@ -1324,18 +1343,12 @@ importers:
       '@modelcontextprotocol/server':
         specifier: 2.5.0
         version: 2.5.0
-      appos-statewire:
-        specifier: workspace:*
-        version: link:../../../packages/appos-statewire
       react:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.34.2
-        version: 0.34.2(@modelcontextprotocol/server@2.5.0)(@types/react@19.3.3)(react@19.3.1)(ws@8.23.1)
-      toolport:
-        specifier: 0.3.2
-        version: 0.3.2
+        specifier: 0.38.0
+        version: 0.38.0(@modelcontextprotocol/server@2.5.0)(@types/react@19.3.3)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.3
@@ -1343,18 +1356,18 @@ importers:
 
   apps/tracelake/backend:
     dependencies:
+      '@assistant-ui/appos':
+        specifier: workspace:*
+        version: link:../../../packages/appos
       '@assistant-ui/tap':
-        specifier: 0.9.27
-        version: 0.9.27(@types/react@19.3.3)(react@19.3.1)
+        specifier: 0.9.28
+        version: 0.9.28(@types/react@19.3.3)(react@19.3.1)
       '@cloudflare/workers-types':
         specifier: '>=4'
         version: 5.20261207.1
       '@modelcontextprotocol/server':
         specifier: 2.5.0
         version: 2.5.0
-      appos-statewire:
-        specifier: workspace:*
-        version: link:../../../packages/appos-statewire
       atif:
         specifier: workspace:*
         version: link:../../../packages/atif
@@ -1365,15 +1378,28 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
       statewire:
-        specifier: 0.34.2
-        version: 0.34.2(@modelcontextprotocol/server@2.5.0)(@types/react@19.3.3)(react@19.3.1)(ws@8.23.1)
-      toolport:
-        specifier: 0.3.2
-        version: 0.3.2
+        specifier: 0.38.0
+        version: 0.38.0(@modelcontextprotocol/server@2.5.0)(@types/react@19.3.3)(react@19.3.1)(ws@8.23.1)
     devDependencies:
       '@types/react':
         specifier: 19.3.3
         version: 19.3.3
+
+  packages/appos:
+    dependencies:
+      esbuild-wasm:
+        specifier: 0.28.2
+        version: 0.28.2
+      vite:
+        specifier: ^8.0.0
+        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
+      wbn:
+        specifier: 0.0.10
+        version: 0.0.10
+    devDependencies:
+      statewire:
+        specifier: 0.38.0
+        version: 0.38.0(@modelcontextprotocol/server@2.5.0)(@types/react@19.3.3)(react@19.3.1)(ws@8.23.1)
 
   packages/appos-cli:
     dependencies:
@@ -1387,8 +1413,8 @@ importers:
         specifier: 0.2.0
         version: 0.2.0
       aui-auth:
-        specifier: 0.5.1
-        version: 0.5.1(next@16.4.6(@opentelemetry/api@1.9.1)(@playwright/test@1.65.2)(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
+        specifier: 0.5.2
+        version: 0.5.2(hono@4.13.26)(next@16.4.6(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
     devDependencies:
       '@types/node':
         specifier: 26.6.11
@@ -1397,18 +1423,6 @@ importers:
         specifier: 7.0.2
         version: 7.0.2
 
-  packages/appos-client:
-    dependencies:
-      esbuild-wasm:
-        specifier: 0.28.2
-        version: 0.28.2
-      vite:
-        specifier: ^8.0.0
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
-      wbn:
-        specifier: 0.0.10
-        version: 0.0.10
-
   packages/appos-host:
     dependencies:
       react:
@@ -1416,15 +1430,6 @@ importers:
         version: 19.3.1
 
   packages/appos-land: {}
-
-  packages/appos-statewire:
-    dependencies:
-      '@assistant-ui/appos':
-        specifier: workspace:*
-        version: link:../appos-client
-      statewire:
-        specifier: 0.34.2
-        version: 0.34.2(@modelcontextprotocol/server@2.5.0)(@types/react@19.3.3)(react@19.3.1)(ws@8.23.1)
 
   packages/appos-ui:
     dependencies:
@@ -1471,6 +1476,22 @@ importers:
       '@types/react-dom':
         specifier: ^19.3.0
         version: 19.3.0(@types/react@19.3.3)
+
+  packages/apposd:
+    dependencies:
+      '@assistant-ui/pinboard':
+        specifier: 0.21.1
+        version: 0.21.1(hono@4.13.26)
+      hono:
+        specifier: ^4.13.26
+        version: 4.13.26
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
 
   packages/atif:
     dependencies:
@@ -1555,6 +1576,11 @@ packages:
   '@assistant-ui/passport@0.1.6':
     resolution: {integrity: sha512-a6gZKjkx37HezGyaqTcNBrRpwHOqClSdRyXuelAUbN+WWEp0PKtkVr+ASvY3Vw/FLliVBPRYD4+Zq2IJrwyD1Q==}
 
+  '@assistant-ui/pinboard@0.21.1':
+    resolution: {integrity: sha512-WEQ6zwP1h+vdylv29qI9uAxguF23umS1FAvX4F4oO7sGhXhsLO7qKkxAW+UXDsqJdPGe3OD28d9bTHVfrmHaGw==}
+    peerDependencies:
+      hono: ^4.13.13
+
   '@assistant-ui/react-markdown@0.14.26':
     resolution: {integrity: sha512-gOW2h4LFoLV5zu/frTJsbiU1SWgL6ky9vD6WqmAbEQE6gkoDAktWhWLa44pD3PF0XxgXLJJ85AM/diz5ncgFyA==}
     peerDependencies:
@@ -1590,8 +1616,8 @@ packages:
       react:
         optional: true
 
-  '@assistant-ui/tap@0.9.27':
-    resolution: {integrity: sha512-DG0LAGq7UqO11h5BlYavqndHx3/2YYtV16dEXkzIhMUwGpu5I4ost/vt781K/Zqt1YDa9BC0u0Kl0FhZoTOacQ==}
+  '@assistant-ui/tap@0.9.28':
+    resolution: {integrity: sha512-DiVTUk6EeipM2ZzhUzB7uBBo6rjG1nYFlOl6B1GO4fnH2KZmAZR6U0ZsARwa1Abh7uc3GUxeTx3QYZyMGCv/0w==}
     peerDependencies:
       '@types/react': '*'
       react: ^18 || ^19
@@ -1893,6 +1919,14 @@ packages:
 
   '@floating-ui/utils@0.2.12':
     resolution: {integrity: sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==}
+
+  '@hugeicons/core-free-icons@4.5.0':
+    resolution: {integrity: sha512-rtYzoqplxsB+pY9FRMkSb3CC8wCQkI8yNcBv4b1323SyYbQHpghK4hn4Mg7RxvA8hPtDka0aPXnyz/iZRzCn9w==}
+
+  '@hugeicons/react@1.1.11':
+    resolution: {integrity: sha512-Y5Ric97LUUqLG90nGruzqRtmZqid1V2QvvCaTZ7bHRs8ahmHLBCVBPc01mhwNaGSiyuAwv33DMd9kkuKmHut3Q==}
+    peerDependencies:
+      react: '>=16.0.0'
 
   '@img/colour@1.1.0':
     resolution: {integrity: sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ==}
@@ -2213,11 +2247,6 @@ packages:
         optional: true
       react-dom:
         optional: true
-
-  '@playwright/test@1.65.2':
-    resolution: {integrity: sha512-YCNiTHPXCL7V3SOXfjAW27WcmwhqtInvsSbz8by1nRKZ7n6/GGgZfXtEx2ALLs+yUpiMptPFCT9V4HskTVw8Tg==}
-    engines: {node: '>=20'}
-    hasBin: true
 
   '@poppinss/colors@4.1.6':
     resolution: {integrity: sha512-H9xkIdFswbS8n1d6vmRd8+c10t2Qe+rZITbbDHHkQixH5+2x1FDGmi/0K+WgWiqQFKPSlIYB7jlH6Kpfn6Fleg==}
@@ -3235,6 +3264,9 @@ packages:
   '@types/vscode@1.146.0':
     resolution: {integrity: sha512-OtU25faeM997QQsW+D07FN9cX06j+EEI4aQaPw/UO3HWlCM39N1W7fG8ewhdZKluut31KffyMsmDzJzgMu6t8Q==}
 
+  '@types/ws@8.18.2':
+    resolution: {integrity: sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w==}
+
   '@types/ws@8.5.10':
     resolution: {integrity: sha512-vmQSUcfalpIq0R9q7uTo2lXs6eGIpt9wtnLdMv9LVpIjCA/+ufZRozlVoVelIYixx1ugCBKDhn89vnsEGOCx9A==}
 
@@ -3364,6 +3396,20 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@ui-sdk/core@0.1.0-beta.25':
+    resolution: {integrity: sha512-hKF2mFYdD+nzW8j6M38wXeLPWz/EP1D3DsoXN0XEjnRxTXNgTJvoAiL+MOl7xoqMPqMGQAeKx2shNeRB0xh7yg==}
+
+  '@ui-sdk/react@0.1.0-beta.25':
+    resolution: {integrity: sha512-v6gJ/VvMJRU0ZjKA6NJ5tqICrembZ4WC8VMY+Yzc+SbnWAZvM3WqKs8v1Q9/UqnWdTaGE4Gfdm8OcgPdfJS+cw==}
+    peerDependencies:
+      '@types/react': '>=19.2.10'
+      '@ui-sdk/core': ^0.1.0-beta.25
+      react: '>=19'
+      react-dom: '>=19'
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
+
   '@ungap/structured-clone@1.4.0':
     resolution: {integrity: sha512-1mEZtMKPM09vDmQt5y7YvmN2+DFTP7Tg0EWXdic8/C6VRnpb33e4ghisCIE3WZjsE2N8mf+QV1Zqh7ZFYLWInQ==}
 
@@ -3444,8 +3490,8 @@ packages:
   asynckit@0.4.0:
     resolution: {integrity: sha512-Oei9OH4tRh0YqU3GxhX79dM/mwVgvbZJaSNaRk+bshkj0S5cfHcgYakreBjrHwatXKbz+IoIdYLxrKim2MjW0Q==}
 
-  aui-auth@0.5.1:
-    resolution: {integrity: sha512-ZWFYt1EJ+qAPJwR+GZZdUxUxySklRtL5ukKGJhDlL950RnRbwmt8shKGnU8HuwAoajEmwcBEp32e9unJl45kdA==}
+  aui-auth@0.5.2:
+    resolution: {integrity: sha512-gNuVF26hwH91Uh96RJVR19c9Mcmula7kfH8xXaDLMwlRLyvysRRglIUOoe6blSHn/jKEAgaxxRsgek51npVu2Q==}
     peerDependencies:
       hono: '>=4'
       next: '>=16.3'
@@ -3837,6 +3883,10 @@ packages:
   highlight.js@11.12.0:
     resolution: {integrity: sha512-nbfWpyRMcMrPMmDwJB+dhX/eiaPKtc2RB+0QZskqJ3WjRA/FDS0e9hZrx8EC/lbEv8gXy98FcDbNa/dspAaJMg==}
     engines: {node: '>=12.0.0'}
+
+  hono@4.13.26:
+    resolution: {integrity: sha512-VHFrQfA69ha3J0bpxZ0P0GgoKVv6vMH6kmhYC5jmWfRrDt3z5GspR7UrCSyDAc63reI9VvsfdWvPUXjzNU3xYQ==}
+    engines: {node: '>=16.9.0'}
 
   html-url-attributes@3.0.1:
     resolution: {integrity: sha512-ol6UPyBWqsrO6EJySPz2O7ZSr856WDrEzM5zMqp+FJJLGMW35cLYmmZnl0vztAZxRUoNZJFTCohfjuIJ8I4QBQ==}
@@ -4433,6 +4483,16 @@ packages:
       '@types/react':
         optional: true
 
+  react-resizable-panels@4.21.0:
+    resolution: {integrity: sha512-SzNEQNH/xIn3aKKLSdv48h0eu1gF1bkvozIVStow2hRmh/d9jkyoZR7dF8GUx39Wc2TAJTmfSUr4y/wwtvMoRQ==}
+    peerDependencies:
+      '@types/react': ^18.2.6 || ^19.0.0
+      react: ^18.0.0 || ^19.0.0
+      react-dom: ^18.0.0 || ^19.0.0
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
+
   react-router@8.5.3:
     resolution: {integrity: sha512-oPYDMFH4CFeJ8n2dKvKHPAByYQhEikuvUf6OruNMuxgrq2hvZn7jz0cO/IdFW//EH1a/Vcwi84v405B2Q/gxTw==}
     engines: {node: '>=22.22.0'}
@@ -4581,8 +4641,8 @@ packages:
   sql.js@1.17.0:
     resolution: {integrity: sha512-HNdo5+2eSTEm7iLcfXUd2mjZX3Oe+5mJ0uDgIpirS7gSLHhZIw9kWDWxNcDVeFGEIBxJlkgo525g0CZJoH8GgA==}
 
-  statewire@0.34.2:
-    resolution: {integrity: sha512-nyqzUm6ngeLU2PPHjGlQ3lW476enbGZxzjVFiJ2k0sIYbKWK8rZ+PQZnrsq35gY9Y557SzOsfNe9UBmcMss+SQ==}
+  statewire@0.38.0:
+    resolution: {integrity: sha512-rTlhN50tN4tQMvJ55LPwEsr6IzF4ovcKc9I6bHc+he0dlIZpdSAMeF6eLQKU79z39uOke6frQ42Qouf3otLOXg==}
     peerDependencies:
       '@modelcontextprotocol/server': ^2.4.0
       react: ^18 || ^19
@@ -4652,10 +4712,15 @@ packages:
     resolution: {integrity: sha512-s9euYHM//T3loJtbNUYdbAzsMlvKBeRS+XCLFy+UGosMQH19Hwjap5k19i4PPAEJJBsVIpMpVTxl4fIqCuNfUg==}
     engines: {node: '>=14.16'}
 
-  toolport@0.3.2:
-    resolution: {integrity: sha512-mXoUYdROkNy8I+bN7lq+FOke05w3YMOPUbW8e5Q5EM5g2zEieo/QUW1jdZD1ImbbmTPGnH9t3t2vY4AmNSwASw==}
+  toolport@0.4.1:
+    resolution: {integrity: sha512-H98w1ce5YrDEfnCCV/MOJ1FIPBBulreTi6Dzp1TNZE8WkNfZZMbz47e1KUWHm5DeHrpFhApMUj4s/CYLD46Wsw==}
     engines: {node: '>=20.19.0'}
     hasBin: true
+    peerDependencies:
+      tsx: ^4.20.6
+    peerDependenciesMeta:
+      tsx:
+        optional: true
 
   tr46@0.0.3:
     resolution: {integrity: sha512-N3WMsuqV66lT30CrXNbEjx4GEwlow3v6rr4mCcv6prnfwhS01rkgyFdjPNBYd9br7LpXV1+Emh01fHnq2Gdgrw==}
@@ -4668,11 +4733,6 @@ packages:
 
   tslib@2.9.1:
     resolution: {integrity: sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==}
-
-  tsx@4.23.15:
-    resolution: {integrity: sha512-Yiex1Ovn8z2xPpOWckIiysV1SSyRMY9BkLF++q0yKiDxCqRhosKfMg3janKkiLBwZ5c/YryloKwGZcrEmtwxKw==}
-    engines: {node: '>=18.0.0'}
-    hasBin: true
 
   tunnel-agent@0.6.0:
     resolution: {integrity: sha512-McnNiV1l8RYeY8tBgEpuodCC1mLUdbSN+CYBL7kJsJNInOP8UjDDEwdk6Mw60vdLLrr5NHKZhMAOSrR2NZuQ+w==}
@@ -4981,10 +5041,10 @@ snapshots:
 
   '@alloc/quick-lru@5.3.0': {}
 
-  '@assistant-ui/core@0.3.38(@assistant-ui/store@0.3.25(@assistant-ui/tap@0.9.27(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(react@19.3.1))(@assistant-ui/tap@0.9.27(@types/react@19.3.3)(react@19.3.1))(@opentelemetry/api@1.9.1)(@types/react@19.3.3)(ai@7.1.3(zod@4.6.7))(react@19.3.1)':
+  '@assistant-ui/core@0.3.38(@assistant-ui/store@0.3.25(@assistant-ui/tap@0.9.28(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(react@19.3.1))(@assistant-ui/tap@0.9.28(@types/react@19.3.3)(react@19.3.1))(@opentelemetry/api@1.9.1)(@types/react@19.3.3)(ai@7.1.3(zod@4.6.7))(react@19.3.1)':
     dependencies:
-      '@assistant-ui/store': 0.3.25(@assistant-ui/tap@0.9.27(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(react@19.3.1)
-      '@assistant-ui/tap': 0.9.27(@types/react@19.3.3)(react@19.3.1)
+      '@assistant-ui/store': 0.3.25(@assistant-ui/tap@0.9.28(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(react@19.3.1)
+      '@assistant-ui/tap': 0.9.28(@types/react@19.3.3)(react@19.3.1)
       assistant-cloud: 0.2.13(@opentelemetry/api@1.9.1)(ai@7.1.3(zod@4.6.7))
       assistant-stream: 0.3.59(ai@7.1.3(zod@4.6.7))
       nanoid: 6.0.2
@@ -5004,6 +5064,15 @@ snapshots:
       jose: 6.3.1
       oauth4webapi: 3.8.9
 
+  '@assistant-ui/pinboard@0.21.1(hono@4.13.26)':
+    dependencies:
+      '@types/ws': 8.18.2
+      hono: 4.13.26
+      ws: 8.23.1
+    transitivePeerDependencies:
+      - bufferutil
+      - utf-8-validate
+
   '@assistant-ui/react-markdown@0.14.26(@assistant-ui/react@0.15.38(@opentelemetry/api@1.9.1)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(ai@7.1.3(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@10.2.2)':
     dependencies:
       '@assistant-ui/react': 0.15.38(@opentelemetry/api@1.9.1)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(ai@7.1.3(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -5022,9 +5091,9 @@ snapshots:
 
   '@assistant-ui/react@0.15.38(@opentelemetry/api@1.9.1)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(ai@7.1.3(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@assistant-ui/core': 0.3.38(@assistant-ui/store@0.3.25(@assistant-ui/tap@0.9.27(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(react@19.3.1))(@assistant-ui/tap@0.9.27(@types/react@19.3.3)(react@19.3.1))(@opentelemetry/api@1.9.1)(@types/react@19.3.3)(ai@7.1.3(zod@4.6.7))(react@19.3.1)
-      '@assistant-ui/store': 0.3.25(@assistant-ui/tap@0.9.27(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(react@19.3.1)
-      '@assistant-ui/tap': 0.9.27(@types/react@19.3.3)(react@19.3.1)
+      '@assistant-ui/core': 0.3.38(@assistant-ui/store@0.3.25(@assistant-ui/tap@0.9.28(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(react@19.3.1))(@assistant-ui/tap@0.9.28(@types/react@19.3.3)(react@19.3.1))(@opentelemetry/api@1.9.1)(@types/react@19.3.3)(ai@7.1.3(zod@4.6.7))(react@19.3.1)
+      '@assistant-ui/store': 0.3.25(@assistant-ui/tap@0.9.28(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(react@19.3.1)
+      '@assistant-ui/tap': 0.9.28(@types/react@19.3.3)(react@19.3.1)
       assistant-cloud: 0.2.13(@opentelemetry/api@1.9.1)(ai@7.1.3(zod@4.6.7))
       assistant-stream: 0.3.59(ai@7.1.3(zod@4.6.7))
       radix-ui: 1.8.4(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -5047,14 +5116,14 @@ snapshots:
       - redis
       - use-sync-external-store
 
-  '@assistant-ui/store@0.3.25(@assistant-ui/tap@0.9.27(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(react@19.3.1)':
+  '@assistant-ui/store@0.3.25(@assistant-ui/tap@0.9.28(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(react@19.3.1)':
     dependencies:
-      '@assistant-ui/tap': 0.9.27(@types/react@19.3.3)(react@19.3.1)
+      '@assistant-ui/tap': 0.9.28(@types/react@19.3.3)(react@19.3.1)
     optionalDependencies:
       '@types/react': 19.3.3
       react: 19.3.1
 
-  '@assistant-ui/tap@0.9.27(@types/react@19.3.3)(react@19.3.1)':
+  '@assistant-ui/tap@0.9.28(@types/react@19.3.3)(react@19.3.1)':
     optionalDependencies:
       '@types/react': 19.3.3
       react: 19.3.1
@@ -5298,6 +5367,12 @@ snapshots:
 
   '@floating-ui/utils@0.2.12': {}
 
+  '@hugeicons/core-free-icons@4.5.0': {}
+
+  '@hugeicons/react@1.1.11(react@19.3.1)':
+    dependencies:
+      react: 19.3.1
+
   '@img/colour@1.1.0': {}
 
   '@img/sharp-darwin-arm64@0.35.5':
@@ -5533,10 +5608,6 @@ snapshots:
       - '@pierre/theme'
       - '@shikijs/themes'
       - shiki
-
-  '@playwright/test@1.65.2':
-    dependencies:
-      playwright: 1.65.2
 
   '@poppinss/colors@4.1.6':
     dependencies:
@@ -6482,12 +6553,12 @@ snapshots:
       postcss: 8.5.34
       tailwindcss: 4.3.5
 
-  '@tailwindcss/vite@4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))':
+  '@tailwindcss/vite@4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))':
     dependencies:
       '@tailwindcss/node': 4.3.5
       '@tailwindcss/oxide': 4.3.5
       tailwindcss: 4.3.5
-      vite: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+      vite: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   '@tokenizer/inflate@0.4.1(supports-color@10.2.2)':
     dependencies:
@@ -6551,6 +6622,10 @@ snapshots:
   '@types/unist@3.0.3': {}
 
   '@types/vscode@1.146.0': {}
+
+  '@types/ws@8.18.2':
+    dependencies:
+      '@types/node': 26.6.11
 
   '@types/ws@8.5.10':
     dependencies:
@@ -6622,14 +6697,24 @@ snapshots:
   '@typescript/typescript-win32-x64@7.0.2':
     optional: true
 
+  '@ui-sdk/core@0.1.0-beta.25': {}
+
+  '@ui-sdk/react@0.1.0-beta.25(@types/react@19.3.3)(@ui-sdk/core@0.1.0-beta.25)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@ui-sdk/core': 0.1.0-beta.25
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+    optionalDependencies:
+      '@types/react': 19.3.3
+
   '@ungap/structured-clone@1.4.0': {}
 
   '@vercel/oidc@3.2.0': {}
 
-  '@vitejs/plugin-react@6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))':
+  '@vitejs/plugin-react@6.3.1(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))':
     dependencies:
       '@rolldown/pluginutils': 1.1.1
-      vite: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+      vite: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   '@workflow/serde@4.1.0': {}
 
@@ -6673,11 +6758,12 @@ snapshots:
 
   asynckit@0.4.0: {}
 
-  aui-auth@0.5.1(next@16.4.6(@opentelemetry/api@1.9.1)(@playwright/test@1.65.2)(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1):
+  aui-auth@0.5.2(hono@4.13.26)(next@16.4.6(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1):
     dependencies:
       authical: 0.0.4
     optionalDependencies:
-      next: 16.4.6(@opentelemetry/api@1.9.1)(@playwright/test@1.65.2)(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      hono: 4.13.26
+      next: 16.4.6(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react: 19.3.1
 
   authical@0.0.4: {}
@@ -7079,6 +7165,8 @@ snapshots:
       '@types/hast': 3.0.5
 
   highlight.js@11.12.0: {}
+
+  hono@4.13.26: {}
 
   html-url-attributes@3.0.1: {}
 
@@ -7652,7 +7740,7 @@ snapshots:
   napi-windows-process-start-time@0.1.0:
     optional: true
 
-  next@16.4.6(@opentelemetry/api@1.9.1)(@playwright/test@1.65.2)(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  next@16.4.6(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
       '@next/env': 16.4.6
       '@swc/helpers': 0.5.23
@@ -7672,7 +7760,6 @@ snapshots:
       '@next/swc-win32-arm64-msvc': 16.4.6
       '@next/swc-win32-x64-msvc': 16.4.6
       '@opentelemetry/api': 1.9.1
-      '@playwright/test': 1.65.2
       sharp: 0.35.5(@types/node@26.6.11)
     transitivePeerDependencies:
       - '@babel/core'
@@ -7911,6 +7998,13 @@ snapshots:
     optionalDependencies:
       '@types/react': 19.3.3
 
+  react-resizable-panels@4.21.0(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+    dependencies:
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+    optionalDependencies:
+      '@types/react': 19.3.3
+
   react-router@8.5.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
       '@remix-run/route-pattern': 0.22.1
@@ -8104,17 +8198,18 @@ snapshots:
 
   sql.js@1.17.0: {}
 
-  statewire@0.34.2(@modelcontextprotocol/server@2.5.0)(@types/react@19.3.3)(react@19.3.1)(ws@8.23.1):
+  statewire@0.38.0(@modelcontextprotocol/server@2.5.0)(@types/react@19.3.3)(react@19.3.1)(ws@8.23.1):
     dependencies:
       '@assistant-ui/passport': 0.1.6
-      '@assistant-ui/tap': 0.9.27(@types/react@19.3.3)(react@19.3.1)
+      '@assistant-ui/tap': 0.9.28(@types/react@19.3.3)(react@19.3.1)
       react: 19.3.1
-      toolport: 0.3.2
+      toolport: 0.4.1
     optionalDependencies:
       '@modelcontextprotocol/server': 2.5.0
       ws: 8.23.1
     transitivePeerDependencies:
       - '@types/react'
+      - tsx
 
   string_decoder@1.4.0:
     dependencies:
@@ -8180,10 +8275,9 @@ snapshots:
       '@tokenizer/token': 0.3.0
       ieee754: 1.2.1
 
-  toolport@0.3.2:
+  toolport@0.4.1:
     dependencies:
       '@modelcontextprotocol/client': 2.5.0
-      tsx: 4.23.15
 
   tr46@0.0.3: {}
 
@@ -8192,12 +8286,6 @@ snapshots:
   trough@2.2.0: {}
 
   tslib@2.9.1: {}
-
-  tsx@4.23.15:
-    dependencies:
-      esbuild: 0.28.2
-    optionalDependencies:
-      fsevents: 2.3.3
 
   tunnel-agent@0.6.0:
     dependencies:
@@ -8341,7 +8429,7 @@ snapshots:
       '@types/unist': 3.0.3
       vfile-message: 4.0.4
 
-  vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1):
+  vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1):
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.7
@@ -8354,7 +8442,6 @@ snapshots:
       fsevents: 2.3.3
       jiti: 2.7.0
       napi-windows-process-start-time: 0.1.0
-      tsx: 4.23.15
       yaml: 2.9.1
 
   wbn@0.0.10:

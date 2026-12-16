@@ -27,7 +27,7 @@
 // (objects.ts), never a pack whole, and what a request reads is counted.
 import "../src/buffer";
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
-import { canWrite } from "appos-statewire/server";
+import { canWrite } from "@assistant-ui/appos/statewire";
 import { leanCommit, MovedError, OBJECT_MAX, OID, RefClash, Repo as GitRepo, StoreFull, type Author, type Changes } from "../src/git";
 import { unframeFiles } from "../src/batch";
 import { sqlAnswers } from "./answers";

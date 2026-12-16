@@ -15,7 +15,7 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon-180.png" />
-    <!-- The first match wins: the colour scheme's, else the dark default. -->
+    <!-- The first match wins: the colour scheme's, else the dark default. src/lib/theme.ts sets all three to the shell's theme. -->
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0a0a0a" media="(prefers-color-scheme: dark)" />
     <meta name="theme-color" content="#0a0a0a" />
@@ -24,8 +24,8 @@
     <meta name="apple-mobile-web-app-title" content="appOS" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <style>
-      :root { color-scheme: light dark; background: #ffffff; color: #0a0a0a; }
-      @media (prefers-color-scheme: dark) { :root { background: #0a0a0a; color: #ededed; } }
+      :root { color-scheme: light; background: #ffffff; color: #0a0a0a; }
+      :root[data-theme="dark"] { color-scheme: dark; background: #0a0a0a; color: #ededed; }
       body { margin: 0; background: inherit; color: inherit; }
     </style>
   </head>

@@ -1,13 +1,14 @@
 // AppEntry: the Worker entrypoint for an app's own origin and a file's address: who calls, and the way to its
 // LiveWorker (AppRunner). Moved out of worker.ts as it was.
 import { randomId } from "./b64";
+import { BUNDLE_HASH } from "../dashboard/src/lib/swbn/integrity";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { labelForId, parseDid } from "../dashboard/src/lib/swbn/identity";
 import { shellOnlyCall } from "../dashboard/src/lib/shell-calls";
 import { DBAT_TOKEN_TYPE, dbatVerifyingKey, verifyDbatToken } from "./dbat";
 import { type Deployed } from "./deploy";
 import { sha256Hex } from "../dashboard/src/lib/swbn/digest";
-import { AI_REFUSED_HEADER, AI_SINCE_HEADER, SHELL_CALL_HEADER } from "../dashboard/src/lib/cloud-headers";
+import { AI_REFUSED_HEADER, AI_SINCE_HEADER, ROLE_CAP_HEADER, ROLE_CAP_PARAM, SHELL_CALL_HEADER } from "../dashboard/src/lib/cloud-headers";
 import { isDisplayVersion, parseBuild } from "../dashboard/src/lib/swbn/release";
 import { hostsText } from "../dashboard/src/lib/swbn/network";
 import { APP_PROTOCOL, API_PREFIX, BEARER_PROTOCOL, OriginError, bearerOf, checkShell, instanceName, parseTarget, type InstanceTarget } from "./routing";
@@ -24,7 +25,8 @@ import { withoutCookies } from "./cookies";
 import { FILE_TOKEN_TYPE, TOKEN_ISSUER, TokenError, carriesPlatformToken, peekTokenType, verifyFileToken, verifyAppToken } from "./token";
 import { NO_STORE, fail, json } from "./answers";
 import type { AppStore, KeysRefusal } from "./app-store";
-import { AGENT_REFUSED, type Call, type Env, HASH, LIMITS, appHeaders, log, platformKeys, safeDecode, shellOrigins, signedOut, urlKey, withoutParams, withoutPlatformHeaders } from "./worker";
+import { sessionOfPath, sessionPath, sessionTokenFits } from "./agent-sessions";
+import { AGENT_REFUSED, type Call, type Env, LIMITS, appHeaders, log, platformKeys, safeDecode, shellOrigins, signedOut, urlKey, withoutParams, withoutPlatformHeaders } from "./worker";
 
 /**
  * A file's address, refused (AppEntry #atAddress): the one answer for an address that names nothing and for every
@@ -135,7 +137,7 @@ function forwardedHeaders(request: Request): Headers {
 }
 
 /** The shell's own query parameters on an app's WebSocket dial (src/lib/backend.ts), as the x-appos-client-* headers. */
-const CLIENT_PARAMS = new Set(["appos_v", "appos_b", "appos_h"]);
+const CLIENT_PARAMS = new Set(["appos_v", "appos_b", "appos_h", ROLE_CAP_PARAM]);
 
 export class AppEntry extends WorkerEntrypoint<Env> {
   async fetch(request: Request): Promise<Response> {
@@ -148,6 +150,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     if (!url.pathname.startsWith(API_PREFIX)) return fail("not-found", "Not found", 404);
     if (url.pathname === `${API_PREFIX}health`) return json({ ok: true });
     if (url.pathname.startsWith(`${API_PREFIX}at/`)) return this.#atAddress(request, url);
+    if (url.pathname.startsWith(`${API_PREFIX}agents/`)) return this.#atSession(request, url);
     const token = bearerOf(request);
     if (!token) return signedOut();
     // An app's own DBAT token (workers/cloud/dbat.ts), from the app's origin: its call never passed through the shell.
@@ -203,6 +206,8 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     const version = clientVersion(request.headers.get("x-appos-client-version") ?? url.searchParams.get("appos_v") ?? "");
     const build = clientBuild(request.headers.get("x-appos-client-build") ?? url.searchParams.get("appos_b") ?? "");
     const hash = request.headers.get("x-appos-client-hash") ?? url.searchParams.get("appos_h") ?? "";
+    // A file another app shows (appos.embedFile) runs as a viewer at most: the cap only lowers, so any caller may send it.
+    const viewerOnly = (request.headers.get(ROLE_CAP_HEADER) ?? url.searchParams.get(ROLE_CAP_PARAM)) === "viewer";
     // The platform's, as the x-appos-client-* headers are (forwardedHeaders): app code never sees them in its URL.
     url.search = withoutParams(url.search, CLIENT_PARAMS);
     if (target.kind === "server") return this.#server(request, url, claims, hash, target.path, !direct && claims.via !== "cli");
@@ -211,7 +216,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       if (claims.via === "cli") return fail("shell-only", "Only appOS itself says which build a person runs.", 403);
       if (request.method !== "POST") return fail("method", "POST.", 405);
       const store = this.ctx.exports.AppStore.getByName(claims.aud);
-      const record: Deployed | null = HASH.test(hash) ? await store.get(hash) : null;
+      const record: Deployed | null = BUNDLE_HASH.test(hash) ? await store.get(hash) : null;
       if (!record) return fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash });
       await store.allowServerNetwork(claims.sub, record.network);
       return json({ allowed: true });
@@ -220,7 +225,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     if (target.kind === "create") {
       // A new LiveWorker in the cloud with a fresh key, owned by the caller.
       if (request.method !== "POST") return fail("method", "POST.", 405);
-      const record: Deployed | null = HASH.test(hash) ? await this.ctx.exports.AppStore.getByName(claims.aud).get(hash) : null;
+      const record: Deployed | null = BUNDLE_HASH.test(hash) ? await this.ctx.exports.AppStore.getByName(claims.aud).get(hash) : null;
       if (!record) return fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash });
       if (!record.backend?.classes.includes(target.className)) {
         return fail("no-class", `This app declares no LiveWorker ${target.className}.`, 404);
@@ -249,12 +254,13 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       client: {
         ...(version !== undefined ? { version } : {}),
         ...(build !== undefined ? { build } : {}),
-        ...(HASH.test(hash) ? { hash } : {}),
+        ...(BUNDLE_HASH.test(hash) ? { hash } : {}),
       },
       ...(claims.name || claims.img ? { profile: { name: claims.name, image: claims.img } } : {}),
       ...(claims.via === "cli" ? { via: "cli" as const } : {}),
       ...(!direct && claims.via !== "cli" && request.headers.get(SHELL_CALL_HEADER) === "1" ? { shell: true as const } : {}),
       ...(direct ? { direct: true as const } : {}),
+      ...(viewerOnly ? { cap: "viewer" as const } : {}),
     };
     // Nothing the frame sent about identity reaches the app.
     const headers = forwardedHeaders(request);
@@ -349,6 +355,58 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     }
     const out = new Response(res.body, res);
     return sealAnswer(out);
+  }
+
+  /**
+   * An agent session's MCP server (agent-session.ts): the dashboard sends /agents/<id>/mcp here as /v1/agents/<id>/mcp.
+   * Only with a token of that session's (issued by this deployment, for the session's URL as its resource and aud);
+   * anything else is the 401 that names appOS's OAuth server for it. Never from a page. The session checks the grant
+   * itself on every request, so a revoke or an end takes effect at once; the token goes no further than here.
+   */
+  async #atSession(request: Request, url: URL): Promise<Response> {
+    const origin = shellOrigins(this.env)[0] ?? "";
+    const asked = url.pathname.slice(API_PREFIX.length - 1);
+    const id = sessionOfPath(asked);
+    // The challenge names the session's one resource, also for its /static.
+    const pathname = id ? sessionPath(id) : asked;
+    const challenge = (invalid: boolean) => {
+      const headers = new Headers({ "Content-Type": "application/json", ...NO_STORE });
+      headers.set("WWW-Authenticate", `Bearer resource_metadata="${resourceMetadataUrl(`${origin}${pathname}`)}"${invalid ? ', error="invalid_token"' : ""}`);
+      return new Response(JSON.stringify({ error: invalid ? "invalid_token" : "signed-out", message: "Sign in through appOS (the resource metadata in WWW-Authenticate) for a token for this agent session." }), { status: 401, headers });
+    };
+    const h = request.headers;
+    if (!id || !origin || h.get("origin") !== null || h.get("sec-fetch-site") !== null || h.get("cookie") !== null || url.search) return challenge(false);
+    const auth = h.get("authorization");
+    const token = auth && /^Bearer [^\s,]+$/.test(auth) ? auth.slice(7) : undefined;
+    if (!token || peekTokenType(token) !== FILE_TOKEN_TYPE) return challenge(auth !== null);
+    let claims;
+    try {
+      claims = await verifyFileToken(token, (await platformKeys(this.ctx.exports)).verifying);
+    } catch (e) {
+      if (e instanceof TokenError) return challenge(true);
+      throw e;
+    }
+    if (!sessionTokenFits(claims, id, origin)) return challenge(true);
+    if (Number(h.get("content-length")) > LIMITS.requestBytes) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
+    let body: Uint8Array<ArrayBuffer> | null = null;
+    if (request.method === "POST") {
+      const bytes = await readRequestCapped(request, LIMITS.requestBytes);
+      if (!bytes) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
+      body = bytes;
+    }
+    const headers = new Headers();
+    // user-agent: which client it is, where it hasn't said in initialize (AgentSession #fromClaudeCode).
+    for (const k of ["content-type", "accept", "mcp-protocol-version", "mcp-session-id", "last-event-id", "user-agent"]) {
+      const v = h.get(k);
+      if (v !== null) headers.set(k, v);
+    }
+    headers.set("x-appos-session-call", JSON.stringify({ user: claims.sub, grant: claims.gid, client: claims.client_id, exp: claims.exp }));
+    const res: Response = await this.ctx.exports.AgentSession.getByName(id).fetch(new Request(`https://appos-cloud.internal${asked}`, { method: request.method, headers, body }));
+    if (res.headers.get(AGENT_REFUSED) !== null) {
+      await res.body?.cancel().catch(() => {});
+      return challenge(true);
+    }
+    return sealAnswer(new Response(res.body, res), true);
   }
 
   /**
@@ -482,11 +540,11 @@ export class AppEntry extends WorkerEntrypoint<Env> {
   async #server(request: Request, url: URL, claims: { aud: string; lbl: string; sub: string }, hash: string, path: string, fromShell: boolean): Promise<Response> {
     const started = Date.now();
     const store = this.ctx.exports.AppStore.getByName(claims.aud);
-    const stored: { record: Deployed; code: string } | { retired: number } | { refused: KeysRefusal } | null = HASH.test(hash) ? await store.serverCode(hash) : null;
+    const stored: { record: Deployed; code: string } | { retired: number } | { refused: KeysRefusal } | null = BUNDLE_HASH.test(hash) ? await store.serverCode(hash) : null;
     if (stored && "retired" in stored) return fail("build-retired", `The publisher retired this build's server: update the app to build ${stored.retired} or later.`, 409);
     if (stored && "refused" in stored) return fail(stored.refused.error, stored.refused.message, stored.refused.status);
     if (!stored) {
-      const known = HASH.test(hash) && (await store.get(hash));
+      const known = BUNDLE_HASH.test(hash) && (await store.get(hash));
       return known ? fail("no-server", "This app declares no appos.server.", 404) : fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash });
     }
     const { record, code } = stored;

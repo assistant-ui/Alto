@@ -8,7 +8,7 @@ export function Avatar({ label, image, small = false, text }: { label: string; i
     <span className={`avatar${small ? " avatar-small" : ""}`} aria-hidden>
       {src ? (
         // Google's avatars refuse requests that carry a referrer.
-        <img src={src} alt="" referrerPolicy="no-referrer" onError={() => setFailed(src)} />
+        <img src={src} alt="" draggable={false} referrerPolicy="no-referrer" onError={() => setFailed(src)} />
       ) : (
         (text ?? (label.slice(0, 1) || "?")).toUpperCase()
       )}

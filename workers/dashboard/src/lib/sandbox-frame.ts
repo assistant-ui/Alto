@@ -413,7 +413,7 @@ export async function checkHostedHead(
     const http = new HttpRangeSource(url, fetcher);
     const head = await readHead(new KeptSource(http)).finally(() => http.stop());
     const did = head.signed.webBundleId;
-    const hash = hex(head.list.wbn);
+    const hash = hex(head.list.hash);
     const rangeHash = await rangeHashOf(head.block);
     const sameDid = did === expected.did;
     const sameHash =

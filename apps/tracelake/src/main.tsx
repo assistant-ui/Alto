@@ -8,7 +8,7 @@
 // shows them and a reload or a copied link lands on the same session.
 import "./styles.css";
 import { appos, CloudError, type LiveWorker, type LiveWorkerInfo } from "@assistant-ui/appos";
-import { cloudTransport } from "appos-statewire/client";
+import { cloudTransport } from "@assistant-ui/appos/statewire";
 import { Button, CommandLine, cn } from "appos-ui";
 import { ChevronLeft, LoaderCircle, RotateCcw, Terminal } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";

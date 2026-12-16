@@ -143,6 +143,88 @@ export function guardRefresh(host: string, fetcher: typeof fetch = fetch, sleep:
   }) as typeof fetch;
 }
 
+const DEVICE_CODE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
+/** The longest wait between two tries of a sign-in's poll that got no answer. */
+const POLL_RETRY_MAX_MS = 30_000;
+/** How long the profile read right after an approval keeps being tried: the approval is spent by then. */
+const PROFILE_RETRY_MS = 120_000;
+
+const isDevicePoll = (init?: RequestInit) => {
+  const body = init?.body;
+  return (typeof body === "string" || body instanceof URLSearchParams) && new URLSearchParams(body.toString()).get("grant_type") === DEVICE_CODE_GRANT;
+};
+const isProfileRead = (input: RequestInfo | URL, init?: RequestInit) =>
+  (init?.method ?? "GET").toUpperCase() === "GET" && new URL(input instanceof Request ? input.url : String(input)).pathname.endsWith("/oauth2/userinfo");
+
+/** Why a try got no answer, in a few words: the network's code (ECONNRESET, ETIMEDOUT…) or message, or the status. */
+function lostWhy(lost: Error | Response): string {
+  if (lost instanceof Response) return `it answered ${lost.status}`;
+  const cause = (lost as { cause?: { code?: unknown; message?: unknown } }).cause;
+  return String(cause?.code ?? cause?.message ?? (lost.name === "TimeoutError" ? "timed out" : lost.message));
+}
+
+/**
+ * Whether a token endpoint's answer to a poll got lost on the way: no answer at all (a reset, a TLS handshake cut, a
+ * timeout), a 5xx, 408 or 429, or a 4xx that isn't an OAuth answer (a proxy's page, a route lost in a deploy). Only an
+ * OAuth answer (pending, slow down, denied, expired, invalid) says where the sign-in stands.
+ */
+async function lostOnTheWay(response: Error | Response): Promise<boolean> {
+  if (response instanceof Error) return true;
+  if (response.ok) return false;
+  if (response.status >= 500 || [408, 425, 429].includes(response.status)) return true;
+  const code = ((await response.clone().json().catch(() => null)) as { error?: unknown } | null)?.error;
+  return typeof code !== "string";
+}
+
+/**
+ * The fetch a sign-in waits for its approval through. aui-auth's poll (authical's `wait`) ends at its first failed
+ * request, and the code shown with it ends there too: one TLS connect dropped on the way lost a code the person was
+ * about to approve. So a poll that got no answer (`lostOnTheWay`) says so in one line (`notice`), waits (1 s, doubling
+ * up to 30 s) and reads as `authorization_pending`: the poll goes on with the same code, a fresh proof each time, until
+ * the host answers for real (approved, denied, expired or invalid), the code's own time runs out, or the person stops it.
+ * The profile read right after an approval is tried again the same way, for up to two minutes: the approval is spent.
+ */
+export function guardSignIn(host: string, fetcher: typeof fetch = fetch, sleep: (ms: number) => Promise<void> = pause, notice: (line: string) => void = (line) => void process.stderr.write(`${line}\n`)): typeof fetch {
+  let wait = 1000;
+  const once = (input: RequestInfo | URL, init?: RequestInit) => fetcher(input, init).catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (isDevicePoll(init)) {
+      const response = await once(input, init);
+      if (!(await lostOnTheWay(response))) {
+        wait = 1000;
+        return response as Response;
+      }
+      if (response instanceof Response) await response.body?.cancel().catch(() => {});
+      notice(`No answer from ${host} while waiting for the approval (${lostWhy(response)}). Trying again in ${Math.round(wait / 1000)} s; the code stays good until it expires.`);
+      await sleep(wait);
+      wait = Math.min(wait * 2, POLL_RETRY_MAX_MS);
+      return Response.json({ error: "authorization_pending", error_description: "No answer: trying again." }, { status: 400 });
+    }
+    if (!isProfileRead(input, init)) return fetcher(input, init);
+    const end = Date.now() + PROFILE_RETRY_MS;
+    for (let pace = 1000; ; pace = Math.min(pace * 2, POLL_RETRY_MAX_MS)) {
+      // Each try gets its own time: the signal the caller passed may have run out on the last one.
+      const response = await once(input, { ...init, signal: AbortSignal.timeout(10_000) });
+      if (!(response instanceof Error) && !(response.status >= 500 || response.status === 429)) return response;
+      if (Date.now() + pace > end) {
+        if (response instanceof Error) throw response;
+        return response;
+      }
+      if (response instanceof Response) await response.body?.cancel().catch(() => {});
+      notice(`Approved. No answer from ${host} reading who signed in (${lostWhy(response)}). Trying again in ${Math.round(pace / 1000)} s.`);
+      await sleep(pace);
+    }
+  }) as typeof fetch;
+}
+
+/**
+ * The fetch every `aui-auth/cli` sign-in of this CLI goes through (`auth`, and host.ts's host sign-in): its renewals
+ * guarded (`guardRefresh`) and its wait for an approval kept going through lost connections (`guardSignIn`). A new
+ * `cli()` takes it too.
+ */
+export const signInFetch = (host: string, fetcher: typeof fetch = fetch, sleep?: (ms: number) => Promise<void>, notice?: (line: string) => void): typeof fetch =>
+  guardRefresh(host, guardSignIn(host, fetcher, sleep, notice), sleep);
+
 /**
  * The sign-in (`aui-auth/cli`) for the host of a URL, and the app the URL names (`appIn`), the host's issuer as last
  * discovered (or discovered now). In the cloud one sign-in serves every app on the host. A host that is its own provider
@@ -152,10 +234,10 @@ export function guardRefresh(host: string, fetcher: typeof fetch = fetch, sleep:
  * refuses it for any app but its own: `bearer`). Signing out ends the sign-in that answers for the app; for the host
  * itself (the Board's), the one kept for the whole host before too, since `signIns` names both by the host.
  */
-export async function auth(url: string, fetcher: typeof fetch = fetch, sleep?: (ms: number) => Promise<void>) {
+export async function auth(url: string, fetcher: typeof fetch = fetch, sleep?: (ms: number) => Promise<void>, notice?: (line: string) => void) {
   const host = hostOf(url);
   const issuer = hostIssuer(host) ?? (await discoverIssuer(host, fetcher));
-  const options = { issuer, clientId: host, app: host, fetch: guardRefresh(host, fetcher, sleep), ...(sleep && { sleep }) };
+  const options = { issuer, clientId: host, app: host, fetch: signInFetch(host, fetcher, sleep, notice), ...(sleep && { sleep }) };
   if (issuer !== host) return cli({ ...options, audience: host });
   // A personal host: its own provider, one sign-in per app.
   const hostWide = cli({ ...options, audience: host });
@@ -182,13 +264,14 @@ export const userName = (user: unknown) => {
 
 /**
  * Signs in with the host of a URL, for the app it names (`auth`): the host's issuer is looked up again, then the device
- * grant runs on the host's origin, and `say` gets the link and the code to approve, then who signed in. The board
+ * grant runs on the host's origin, and `say` gets the link and the code to approve, a line for each poll that got no
+ * answer (`guardSignIn`: the same code is polled again until it expires), then who signed in. The board
  * command's `board login` and the harvest CLI's `harvest login` (appOS apps/harvest/cli) both run this.
  */
 export async function signIn(url: string, say: (line: string) => void): Promise<void> {
   const host = hostOf(url);
   await discoverIssuer(host);
-  const user = await (await auth(url)).login((authorization) => {
+  const user = await (await auth(url, fetch, undefined, say)).login((authorization) => {
     const a = authorization as unknown as Record<string, string | undefined>;
     say(`Open ${a.verificationUriComplete ?? a.verification_uri_complete ?? a.verificationUri ?? a.verification_uri} and confirm the code ${a.userCode ?? a.user_code}. Waiting…`);
   });

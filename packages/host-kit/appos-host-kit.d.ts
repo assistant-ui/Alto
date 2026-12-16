@@ -111,6 +111,102 @@ export declare function backendModules(
   },
 ): Record<string, { js: string }>;
 
+// --- A LiveWorker in a box (packages/host-kit/box.ts)
+/** What a boxed LiveWorker is, as the cloud attaches a facet: env.appos's identity, instance, version and origins. */
+export interface BoxAttach {
+  app: string;
+  owner: string;
+  version: string;
+  instance: { className: string; name: string; owner: string };
+  origins: readonly string[];
+  /**
+   * Whether env.appos.host is there: true if the platform's hostCall(name, payload, ticket) answers the host's JSON,
+   * "answers" if it answers { ok } or { refused: { code, message } }, as the cloud's does.
+   */
+  hostCalls?: true | "answers";
+}
+/**
+ * Who an RPC is for, as the host verified them: what a fetch's x-appos-user, x-appos-roles and x-appos-ticket say.
+ * `ticket` (16 to 64 of A-Z, a-z, 0-9, _ and -) is the host's handle on the caller, which env.appos hands back with
+ * their connections and hostCall calls. The app's code can read it, as it can read all the host sends the box, so make
+ * one good only for this LiveWorker's platform calls while the caller's call runs.
+ */
+export interface BoxCaller {
+  user: string;
+  roles: readonly string[];
+  via?: string;
+  agent?: string;
+  ticket?: string;
+}
+/** A boxed LiveWorker as its host calls it. Every answer comes from the box, so it's the app's word. */
+export interface BoxedLiveWorker {
+  /** A request for the LiveWorker's fetch(), with the host's x-appos-* headers on it. An x-appos-call on it is dropped. */
+  fetch(request: Request): Promise<Response>;
+  /** The class's method, for the caller: liveWorker.call(method, ...args). Throws what the method threw. */
+  rpc(method: string, args: readonly unknown[], caller: BoxCaller): Promise<unknown>;
+  /** The class's onUpgrade(from, to), once the host runs a new version of the backend. */
+  upgrade(from: string, to: string): Promise<unknown>;
+}
+/**
+ * The modules, for a box, that run `className` out of `code` (a verified bundle's backend module), with `mainModule`
+ * the one to start. The box runs Node 22.18 or later, which loads TypeScript, and starts in its own folder, where the
+ * LiveWorker's storage is kept (liveworker.sqlite).
+ */
+export declare function boxModules(code: string, className: string): { modules: Record<string, string>; mainModule: string };
+/**
+ * The host's calls into a box that runs boxModules, through `fetch`, the box's own (a sandbox's box.fetch). The box is
+ * attached with `attach` before the first call, and again after an attach that failed.
+ */
+export declare function boxedLiveWorker(fetch: (request: Request) => Promise<Response>, attach: BoxAttach): BoxedLiveWorker;
+/** The name of the binding (a box's `env.<name>.fetch`, answered by the host) that boxPlatform answers. */
+export declare const BOX_PLATFORM: "APPOS_PLATFORM";
+/**
+ * The platform a host gives one boxed LiveWorker: env.appos's calls, by name, answered for that LiveWorker alone, as
+ * the cloud's InstanceApi answers a facet's. Each takes what env.appos passes and answers JSON, bytes or dates; what it
+ * throws reaches the app with its message. A call left out is one the app can't make on this host: blobs, people,
+ * sealKey, signUrl, oauthClient, removeNotification, connections and hostCall are then absent, as env.appos documents,
+ * and the others say "unsupported". Bytes come as an ArrayBuffer or a Uint8Array (any other view as a Uint8Array).
+ *
+ * The box makes these calls itself. env.appos's own checks run in the box beside the app's code, which can skip them,
+ * so check every argument as the cloud's InstanceApi does: a blob's key and size, a schedule's time, a notification.
+ */
+export type BoxPlatform = { [call: string]: ((...args: never[]) => unknown) | undefined };
+/**
+ * The binding a host gives a box as BOX_PLATFORM: it answers the box's env.appos calls with `platform`'s. The box is
+ * the app's code, so every call is taken as untrusted: only env.appos's calls that `platform` has, with arguments
+ * that are JSON, bytes or dates, at most 4 MiB of them.
+ */
+export declare function boxPlatform(platform: BoxPlatform): (request: Request) => Promise<Response>;
+
+// --- Egress (workers/cloud/egress.ts): the cloud Gateway's rule for what a LiveWorker may fetch
+/** appos.network: the hosts listed, or "public" (any public host). */
+export type Network = "public" | readonly string[];
+/** checkEgress's answer: the addresses to connect to, or the refusal the app gets (its status and message). */
+export type EgressVerdict =
+  | { ok: true; addresses: string[] }
+  | { ok: false; status: number; reason: "not-listed" | "not-https" | "platform" | "private-address" | "unresolved"; message: string };
+/**
+ * Whether app code may send this request, as the cloud's Gateway asks before each one: https on 443 only, to a host
+ * `network` lists (or any for "public"), never an IP literal, a private or special-use name, or appOS's own hosts, and
+ * every address the name resolves to public. `lookup` defaults to DNS over HTTPS; a host on Node passes its own and
+ * connects only to the addresses an ok verdict names, so a name that changes its answer (DNS rebinding) can't reach
+ * another address.
+ */
+export declare function checkEgress(url: URL, network: Network, lookup?: (host: string) => Promise<string[]>): Promise<EgressVerdict>;
+/**
+ * True for an address that isn't on the public internet (or isn't an address at all): loopback, private, link-local,
+ * CGNAT and Tailscale, multicast, reserved, and IPv6 forms of them. checkEgress's address rule, for a host's own
+ * fetches (a shell's client document, a did:web document), which may reach appOS's own hosts as a box may not.
+ */
+export declare function isPrivateAddress(addr: string): boolean;
+/**
+ * The answer to a `/__appos/did?id=<did>` request, what verifyDeploy's `fetcher` is asked: the did:web or did:plc
+ * document, fetched over `fetcher` with no redirects, 64 KB and 5 s at most, served as JSON and for that DID; 200 with
+ * it, 404 for none, 422 for another DID's, 400 for an unsupported DID, 502 when the publisher couldn't be asked.
+ * A host on Node passes a fetch that keeps off private addresses (isPrivateAddress).
+ */
+export declare function fetchDidDocument(url: URL, fetcher?: (input: string, init?: RequestInit) => Promise<Response>): Promise<Response>;
+
 // --- Actors (workers/dashboard/src/lib/live-workers/model.ts, hosts.ts)
 export declare const ROLES: readonly ["owner", "editor", "viewer"];
 export type Role = "owner" | "editor" | "viewer";
@@ -285,6 +381,10 @@ export interface Signer {
 export declare function webCryptoSigner(privateKey: CryptoKey, publicRaw: Uint8Array): Signer;
 export declare function signBundle(bytes: Uint8Array, webBundleId: string, signers: Signer[]): Promise<Uint8Array>;
 export declare function innerBundle(bytes: Uint8Array): Uint8Array;
+/** A signed bundle's hash, hex, as verifyDeploy's record names it: an appOS bundle's build hash, a .swbn's SHA-512 of its .wbn. */
+export declare function bytesHash(bytes: Uint8Array): Promise<string>;
+/** A bundle's hash as bytesHash writes it: 64 hex digits (an appOS bundle) or 128 (a .swbn). */
+export declare const BUNDLE_HASH: RegExp;
 export declare function sha512Hex(bytes: Uint8Array): Promise<string>;
 export declare function packFiles(files: { path: string; body: Uint8Array | string }[]): Uint8Array;
 
@@ -376,6 +476,7 @@ export interface SingleUserAuth extends AuthAdapter {
   revokeAll(): Promise<void>;
 }
 export declare function accountsAuth(config: { issuer: string; audience: string | string[] }): AuthAdapter;
+/** A host with one account's sign-in. It changes its store's logins one at a time within itself: make one for the store and keep it. */
 export declare function singleUserAuth(options: SingleUserOptions): SingleUserAuth;
 
 // --- App tokens (workers/cloud/token.ts) and the checks a request passes (workers/cloud/routing.ts)
@@ -428,13 +529,27 @@ export interface RelayDelivery {
   at: number;
   headers: [string, string][];
   body: Uint8Array;
+  /** Its last try: a throw now drops it. */
+  last?: boolean;
 }
-export declare const RELAY_LIMITS: { readonly bodyBytes: number; readonly waiting: number; readonly keepMs: number; readonly perMinute: number; readonly waitS: number; readonly idleMs: number; readonly perAccount: number };
+export declare const RELAY_LIMITS: { readonly bodyBytes: number; readonly waiting: number; readonly keepMs: number; readonly retryMaxMs: number; readonly aside: number; readonly perMinute: number; readonly waitS: number; readonly idleMs: number; readonly perAccount: number };
 /** A pull's relay expired (nobody pulled it for 30 days): register a new one. */
 export declare class RelayExpired extends Error {}
-export declare function relayClient(options: { cloud: string; token: () => Promise<string | null>; fetch?: typeof fetch }): {
+/**
+ * `onDelivery` resolving acknowledges a delivery; throwing puts it aside in the cloud and gives it again later (waiting
+ * as long as it has waited, up to RELAY_LIMITS.retryMaxMs) while the ones behind it come. A throw on its last try
+ * (`last`, before RELAY_LIMITS.keepMs, 3 days, runs out) drops it, logged, and `onDropped` hears of it. Past
+ * RELAY_LIMITS.aside put aside at once, the cloud drops the oldest.
+ */
+export declare function relayClient(options: {
+  cloud: string;
+  token: () => Promise<string | null>;
+  fetch?: typeof fetch;
+  onDropped?: (delivery: RelayDelivery, error: unknown) => void | Promise<void>;
+}): {
   /** A new relay: `url` is what env.appos.webhookUrl() answers. */
   register(): Promise<{ id: string; url: string; pull: string }>;
+  /** One round: hands each delivery over in order, acknowledges what was handled or dropped and puts aside what threw. Returns how many were handled. */
   once(relay: { pull: string }, onDelivery: (d: RelayDelivery) => Promise<unknown>, waitS?: number, signal?: AbortSignal): Promise<number>;
   /** Pulls until `signal` aborts. An expired relay is replaced by a new one handed to `onReplaced` (keep it: its url is the webhook URL now); without it, run ends. */
   run(relay: { pull: string }, onDelivery: (d: RelayDelivery) => Promise<unknown>, signal?: AbortSignal, onReplaced?: (relay: { id: string; url: string; pull: string }) => void | Promise<void>): Promise<void>;

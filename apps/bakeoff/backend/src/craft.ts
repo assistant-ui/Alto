@@ -101,7 +101,11 @@ export const imageKey = (id: number, name: string) => `run-${id}-image-${name}`;
 export const IMAGE_NAME = /^[\w.-]{1,96}\.(png|jpe?g|webp)$/;
 export const imageType = (name: string) => (name.endsWith(".png") ? "image/png" : name.endsWith(".webp") ? "image/webp" : "image/jpeg");
 
-/** Why a craft job can't be queued, or undefined: a web address or none, and Deep only on this computer. */
+/**
+ * Why a craft job can't be queued, or undefined: a web address or none, and Deep only on this computer. appOS Cloud
+ * runs only Clean room crafts of a web address: there, assistant-ui pays for the builder, so it rebuilds what anyone
+ * can visit and nothing else.
+ */
 export function refusal(craft: Craft, place: Place): string | undefined {
   if (craft.mode !== "clean" && craft.mode !== "deep") return `A craft run's mode is ${Object.keys(MODES).join(" or ")}.`;
   if (craft.target !== undefined) {
@@ -110,6 +114,7 @@ export function refusal(craft: Craft, place: Place): string | undefined {
     if (url?.protocol !== "https:" && url?.protocol !== "http:") return `${JSON.stringify(craft.target)} isn't a web address (http or https).`;
   }
   if (craft.mode === "deep" && place !== "local") return "Deep reads the target's own code, so it runs only on this computer.";
+  if (place === "cloud" && craft.target === undefined) return "appOS Cloud rebuilds a web address: give it one, or run on this computer.";
   return undefined;
 }
 

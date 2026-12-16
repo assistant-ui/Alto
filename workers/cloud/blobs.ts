@@ -108,6 +108,12 @@ export class Blobs {
   #addToTotals(bytes: number, count: number) {
     this.#exec(`UPDATE blob_totals SET bytes = bytes + ?, count = count + ? WHERE id = 1`, bytes, count);
   }
+  /**
+   * What puts still writing their bytes will add: the totals count a put only once its bytes are written, and puts to
+   * other keys check the room meanwhile. Kept in memory (a put cut off mid-write holds nothing after), so a host gives
+   * each LiveWorker one Blobs, as #serial needs too.
+   */
+  #held = { bytes: 0, count: 0 };
 
   /** The room this LiveWorker has now: its owner's grant, within what the host gives today, or the base. */
   room(): BlobRoom {
@@ -178,22 +184,31 @@ export class Blobs {
     const base = append ? existing! : null;
     const size = (base?.size ?? 0) + bytes.byteLength;
     if (size > BLOB_LIMITS.blobBytes) throw new BlobError("too-big", `A blob is at most ${BLOB_LIMITS.blobBytes >> 30} GB.`);
-    // Every other blob: the totals less this key's own.
+    // Every other blob: the totals less this key's own, plus what other keys' puts hold while their bytes go.
     const totals = this.#totals();
     const room = this.room();
-    if (totals.bytes - (existing?.size ?? 0) + size > room.bytes) throw new BlobError("full", `This file's attachments would be over its room of ${gb(room.bytes)}.`);
-    if (!existing && totals.count >= room.blobs) throw new BlobError("full", `At most ${room.blobs} blobs.`);
-    const type = typeof options.type === "string" && TYPE.test(options.type) && options.type.length <= 100 ? options.type : (base?.type ?? "application/octet-stream");
-    const part = base ? base.parts : 0;
-    // The bytes first, the index after: a part the index doesn't count is never read.
-    await this.#objects.put(`${key}/${part}`, bytes);
-    if (existing && !append && existing.parts > 1) await this.#objects.delete(Array.from({ length: existing.parts - 1 }, (_, i) => `${key}/${i + 1}`));
-    const at = base?.at ?? this.#now();
-    // The row as it is now (clear() may have run while the bytes went), so the totals move by what changes.
-    const was = this.#row(key);
-    this.#addToTotals(size - (was?.size ?? 0), was ? 0 : 1);
-    this.#exec(`INSERT INTO blobs (key, size, type, parts, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET size = excluded.size, type = excluded.type, parts = excluded.parts, at = excluded.at`, key, size, type, part + 1, at);
-    return { key, size, type, parts: part + 1, at };
+    if (totals.bytes + this.#held.bytes - (existing?.size ?? 0) + size > room.bytes) throw new BlobError("full", `This file's attachments would be over its room of ${gb(room.bytes)}.`);
+    if (!existing && totals.count + this.#held.count >= room.blobs) throw new BlobError("full", `At most ${room.blobs} blobs.`);
+    // Taken in the check's turn, let go in the totals' turn: puts to other keys check against it while the bytes go.
+    const hold = { bytes: Math.max(0, size - (existing?.size ?? 0)), count: existing ? 0 : 1 };
+    this.#held.bytes += hold.bytes;
+    this.#held.count += hold.count;
+    try {
+      const type = typeof options.type === "string" && TYPE.test(options.type) && options.type.length <= 100 ? options.type : (base?.type ?? "application/octet-stream");
+      const part = base ? base.parts : 0;
+      // The bytes first, the index after: a part the index doesn't count is never read.
+      await this.#objects.put(`${key}/${part}`, bytes);
+      if (existing && !append && existing.parts > 1) await this.#objects.delete(Array.from({ length: existing.parts - 1 }, (_, i) => `${key}/${i + 1}`));
+      const at = base?.at ?? this.#now();
+      // The row as it is now (clear() may have run while the bytes went), so the totals move by what changes.
+      const was = this.#row(key);
+      this.#addToTotals(size - (was?.size ?? 0), was ? 0 : 1);
+      this.#exec(`INSERT INTO blobs (key, size, type, parts, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET size = excluded.size, type = excluded.type, parts = excluded.parts, at = excluded.at`, key, size, type, part + 1, at);
+      return { key, size, type, parts: part + 1, at };
+    } finally {
+      this.#held.bytes -= hold.bytes;
+      this.#held.count -= hold.count;
+    }
   }
 
   head(key: unknown): BlobInfo | null {

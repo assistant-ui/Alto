@@ -1,15 +1,16 @@
-// The appos-client of a page that scripts/app-stub.mjs serves: the real one, with what would go through an appOS shell
+// The @assistant-ui/appos of a page that scripts/app-stub.mjs serves: the real one, with what would go through an appOS shell
 // stood in for, since no shell is around the page. The backend is the stub server's /__appos, the file the page runs
-// is the stub's LiveWorker, and the shell's chrome takes no room. Another app's page (appos.embed), what the page
-// says is selected (appos.setSelection) and each backend call, by the way it would go (`calls`: "shell" for appOS's
-// controls, "direct" for the app's own data: controlCall), are kept on window.apposStub, for a check to read. A sign-in (liveWorker.oauth) takes
+// is the stub's LiveWorker, and the shell's chrome takes no room. Another app's page (appos.embed) or a file
+// (appos.embedFile), what the page says is selected (appos.setSelection) and each backend call, by the way it would go
+// (`calls`: "shell" for appOS's controls, "direct" for the app's own data: controlCall), are kept on window.apposStub,
+// for a check to read, with `appos` itself for a check to call. A sign-in (liveWorker.oauth) takes
 // the tab to the stub's own /dbcr/<DID>/start, as outside appOS. Anything else that asks the shell fails as it does
 // outside appOS.
-import { appos, backend, LiveWorker, type LiveFile, type Selection } from "../packages/appos-client/src/index.ts";
-import { controlCall } from "../packages/appos-client/src/dbat.ts";
+import { appos, backend, LiveWorker, type LiveFile, type Selection } from "../packages/appos/src/index.ts";
+import { controlCall } from "../packages/appos/src/dbat.ts";
 
-export * from "../packages/appos-client/src/index.ts";
-export { default } from "../packages/appos-client/src/index.ts";
+export * from "../packages/appos/src/index.ts";
+export { default } from "../packages/appos/src/index.ts";
 
 /**
  * Whether the app has a LiveWorker (app-stub.mjs defines it): its file is then the stub's LiveWorker, else a local one.
@@ -28,9 +29,10 @@ const file: LiveFile = localId
     ? { id: "stub", kind: "cloud", primary: true, actor: "stub" }
     : { id: "stub", kind: "local", primary: true };
 const stub = {
-  embeds: [] as { app: string; path: string }[],
+  embeds: [] as ({ app: string; path: string } | { address: string })[],
   selection: null as Selection | null,
   calls: [] as { via: "shell" | "direct"; method: string; path: string; body?: string }[],
+  appos,
 };
 Object.assign(window, { apposStub: stub });
 
@@ -54,10 +56,9 @@ if (localId && __APPOS_STUB_ACTOR__)
     return { id: "stub", kind: "cloud" };
   };
 
-const { embed, setSelection } = appos;
-appos.embed = (slot, app, path) => {
-  const shown = embed(slot, app, path);
-  const entry = { app, path };
+const { embed, embedFile, setSelection } = appos;
+/** Keeps what is shown on window.apposStub while it is. */
+const kept = (entry: (typeof stub.embeds)[number], shown: { remove(): void }) => {
   stub.embeds.push(entry);
   return {
     remove() {
@@ -66,6 +67,8 @@ appos.embed = (slot, app, path) => {
     },
   };
 };
+appos.embed = (slot, app, path) => kept({ app, path }, embed(slot, app, path));
+appos.embedFile = (slot, address) => kept({ address }, embedFile(slot, address));
 appos.setSelection = (selection) => {
   setSelection(selection);
   stub.selection = selection;

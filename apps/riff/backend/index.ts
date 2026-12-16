@@ -3,7 +3,9 @@
 // item cut into parts small enough for a request (a request to the file is at most 1 MB). The page saves only what
 // changed since its last save (src/engine/file-state.ts): a new line, the run that moved, the map when it changed.
 // A save may take several requests: its batches wait under its version and apply together with the last one, so a
-// reader never sees half of one. The words the transcriber listens for are kept here too.
+// reader never sees half of one. A save is made from one revision of the recording and is refused once there is a newer
+// one: another device or editor saved since, and its ops (whole items, line and run lists) would undo that save. The
+// words the transcriber listens for are kept here too.
 import { DurableObject } from "cloudflare:workers";
 import type { SessionState } from "../shared/protocol.ts";
 import { assemble, diff, type Op, toItems } from "../src/engine/file-state.ts";
@@ -124,22 +126,26 @@ export class Recording extends DurableObject<Env> {
   }
 
   /**
-   * Batch `b` of `n` of a save under the page's `version` (a new one per save). The last batch applies them all at
-   * once and answers the new revision; the batches before answer null. `createdAt`: when the recording began.
+   * Batch `b` of `n` of a save under the page's `version` (a new one per save), made from revision `base` (what read()
+   * or the page's last save answered). The last batch applies them all at once and answers the new revision; the
+   * batches before answer null. Any batch is refused, and nothing of the save applies, once the recording is past
+   * `base`: the page reads it again. `createdAt`: when the recording began.
    */
-  save(version: unknown, b: unknown, n: unknown, ops: unknown, createdAt: unknown): { rev: number } | null {
+  save(version: unknown, b: unknown, n: unknown, ops: unknown, createdAt: unknown, base: unknown): { rev: number } | null {
     this.#writer();
     this.#upgrade();
     if (typeof version !== "string" || version.length > 64 || !Number.isInteger(n) || !Number.isInteger(b) || (n as number) < 1 || (n as number) > MAX_BATCHES || (b as number) < 0 || (b as number) >= (n as number))
       throw new Error("Not a save of a recording.");
     if (!Array.isArray(ops) || !ops.every(isOp)) throw new Error("Not a save of a recording.");
+    // The page's Web Lock keeps one tab of one browser saving, not another device or another editor.
+    if (base !== this.#rev()) throw new Error("This recording changed since this page read it. Reload it to get the newer copy.");
     this.#sql(`INSERT OR REPLACE INTO staged (version, b, ops) VALUES (?, ?, ?)`, version, b, JSON.stringify(ops));
     if (b !== (n as number) - 1) return null;
     const batches = this.#sql(`SELECT ops FROM staged WHERE version = ? AND b < ? ORDER BY b`, version, n);
     if (batches.length !== n) throw new Error("A part of this recording's save is missing; save it again.");
     const rev = this.ctx.storage.transactionSync(() => {
       this.#apply(batches.flatMap((batch) => JSON.parse(String(batch.ops)) as Op[]));
-      // One save at a time (the page holds the recording's lock): what another left half-sent goes too.
+      // Every other save on its way was made from the revision this one replaces, so it is refused: its batches go.
       this.#sql(`DELETE FROM staged`);
       const rev = this.#rev() + 1;
       this.ctx.storage.kv.put("rev", rev);

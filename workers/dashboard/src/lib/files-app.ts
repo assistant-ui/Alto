@@ -6,17 +6,18 @@
 // capability is the shell's to give, by DID: no prompt, no grant in Settings.
 // The DID is a did:web on appOS's own domain, so only appOS's key signs a
 // bundle that passes as it.
-import { getApp, listApps, type InstalledApp } from "./apps";
+import { listApps, type AppSummary } from "./apps";
 import { forkPlan } from "./file-fork";
 import { forkFile } from "./fork";
+import { callByDid } from "./backend";
 import { CloudError, driveChange, dropCloudTreeCache } from "./cloud";
 import { liveWorkerHosts } from "./live-workers/hosts";
 import { CLOUD, purgeAt } from "./live-workers/model";
 import { DEVICE, deleteFile, deleteKind, fileIndex, liveFileForLiveWorker, loadAllFiles, loadFileTree, openHomeFile, purgeFile, restoreFile, type HomeFile } from "./files";
-import type { FileIndex, TrashedFile } from "../../../../packages/appos-client/src/index.ts";
+import type { FileIndex, TrashedFile } from "../../../../packages/appos/src/index.ts";
 import { createAnyFile } from "./picker";
 import { updateLiveFile, type Eraser } from "./live-files";
-import { setOpenWeb } from "./open-web";
+import { openWebTarget } from "./open-web-close.ts";
 
 /** The Files app's DID: the one app the shell gives appos.files to, and Home's dock keeps. */
 export const FILES_APP_DID = "did:web:appos.assistant-ui.workers.dev:apps:files";
@@ -40,10 +41,10 @@ export async function liveFileToOpen(key: string): Promise<string | undefined> {
 
 /** appos.files.closeOpenWeb(key): closes a file appos.files.all() listed as open to the web. False when it's gone. */
 export async function closeOpenWebOf(key: string): Promise<boolean> {
-  const f = (await loadAllFiles()).find((x) => x.key === key);
-  const app = f?.liveWorker && f.app.id ? await getApp(f.app.id) : undefined;
-  if (!f?.liveWorker || !app) return false;
-  await setOpenWeb(app, f.liveWorker, false);
+  // By the file's app's DID, whether the app is on this device or not: the cloud closes it without a build.
+  const target = openWebTarget(await loadAllFiles(), key);
+  if (!target) return false;
+  if (target !== "closed") await callByDid(target.did, target.liveWorker, "_openweb", { open: false });
   return true;
 }
 
@@ -60,7 +61,7 @@ interface FilesOps {
   /** Opens a live file in its app's tab. */
   open(liveFile: string): void;
   /** appOS's own question to the file's owner before a copy of it goes into `fork`, a fork of its app. */
-  askFork(fork: InstalledApp, fileName: string): Promise<boolean>;
+  askFork(fork: AppSummary, fileName: string): Promise<boolean>;
 }
 
 /** A cloud file the user owns, which their Drive names and places; or the reason it isn't. */

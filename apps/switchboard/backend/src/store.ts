@@ -9,7 +9,7 @@
 // connection they limited to read-only tools has `read_only` set.
 //
 // The log is the calls that passed through the file.
-import { slugFor as slug } from "appos-statewire/slug";
+import { slugFor as slug } from "./slug.ts";
 import type { Tool } from "./upstream";
 
 type Sql = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];

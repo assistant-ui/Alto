@@ -35,6 +35,10 @@ export interface CatalogApp {
   name: string;
   /** One line. */
   description: string;
+  /** The shelf it is on in the explore page: "create", "voice", "accounts", "agents", "developer" or "system". */
+  category?: string;
+  /** What it needs before it works, to finish "Needs …": "sign-in", "GitHub connected". Not in the description. */
+  needs?: string;
   /** Absolute URL. */
   icon?: string;
   publisher: string;
@@ -92,6 +96,8 @@ function parseCatalog(json: unknown, base: string): CatalogApp[] {
       id,
       name,
       description: str(e.description) ?? "",
+      ...(str(e.category, 40) ? { category: str(e.category, 40) } : {}),
+      ...(str(e.needs) ? { needs: str(e.needs) } : {}),
       ...(icon ? { icon } : {}),
       publisher: str(e.publisher, 100) ?? id,
       ...(feed ? { feed } : {}),
