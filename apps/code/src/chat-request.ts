@@ -1,5 +1,5 @@
 // A chat request to the workbench's language model service as an appOS AI call (the AI SDK's LanguageModelV4 call
-// options, which appos-client's aiCall sends the shell), and the call's stream parts and errors back as the
+// options, which @assistant-ui/appos's aiCall sends the shell), and the call's stream parts and errors back as the
 // workbench's. The workbench hands its own shapes to the page (patches/embedder-language-model.patch): IChatMessage
 // and IChatResponsePart in Code-OSS's contrib/chat/common/languageModels.ts.
 import type {

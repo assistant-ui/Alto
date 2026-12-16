@@ -8,6 +8,8 @@ export function pathOfUrl(url: string, base = "/"): string {
 }
 
 export interface WbnResponse {
+  /** The URL as the index writes it. */
+  url: string;
   path: string;
   status: number;
   headers: Record<string, string>;
@@ -73,6 +75,7 @@ export function readWbn(wbn: Uint8Array): WbnReader {
     }
     const offset = body.end - body.value.length;
     const exchange: WbnExchange = {
+      url,
       path: pathOfUrl(url),
       status,
       headers,

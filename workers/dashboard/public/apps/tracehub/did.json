@@ -10,10 +10,17 @@
       "type": "Multikey",
       "controller": "did:web:appos.assistant-ui.workers.dev:apps:tracehub",
       "publicKeyMultibase": "z6MkhUx7wyYLZpccYTwkp7X5ZJLyWEzrsHTahN4cEonseDET"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:tracehub#mint",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:apps:tracehub",
+      "publicKeyMultibase": "z6MkpGyQXAHKD2NdUCwaHhC3SXmesFkzEEPYZdNq2BY2Uee3"
     }
   ],
   "assertionMethod": [
-    "did:web:appos.assistant-ui.workers.dev:apps:tracehub#appos"
+    "did:web:appos.assistant-ui.workers.dev:apps:tracehub#appos",
+    "did:web:appos.assistant-ui.workers.dev:apps:tracehub#mint"
   ],
   "service": [
     {

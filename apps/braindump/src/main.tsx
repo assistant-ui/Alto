@@ -4,7 +4,7 @@
 // Drawn with appos-ui, as the other apps are. A prototype.
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
-import { cloudTransport } from "appos-statewire/client";
+import { cloudTransport } from "@assistant-ui/appos/statewire";
 import { Button, cn, confirm } from "appos-ui";
 import { Offline, useCanWrite, Waiting } from "appos-ui/live";
 import { Copy, Mic, Square, X } from "lucide-react";

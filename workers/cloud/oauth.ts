@@ -28,7 +28,8 @@ export const OAUTH = {
   clientDocMaxS: 24 * 3600,
   /** Dynamic registrations per client IP per hour. */
   registrationsPerHour: 20,
-  redirectUris: 10,
+  /** Redirect URIs one client lists: MCPJam's metadata document lists 18 (each of its hosts and dev ports). */
+  redirectUris: 64,
   /** Grants one person holds on one file (each consent is one). */
   grantsPerUser: 20,
   /** Refresh tokens a grant remembers having rotated out (workers/cloud/agents.ts): an hourly refresh for 30 days fits. */
@@ -341,15 +342,17 @@ const httpsUrl = (v: unknown) => {
 /**
  * Client metadata as appOS keeps it, from a Client ID Metadata Document (kind "cimd", `id` its URL) or a dynamic
  * registration (kind "dcr"). Throws OAuthError for metadata appOS can't use: no redirect URIs, one that is neither
- * https nor loopback, a token endpoint auth method other than "none" (appOS's clients are public: PKCE is their proof),
- * or a document whose client_id isn't its own URL.
+ * https nor loopback, a document whose token endpoint auth method isn't "none" (appOS's clients are public: PKCE is
+ * their proof), or a document whose client_id isn't its own URL.
  */
 export function clientFrom(meta: unknown, kind: "cimd" | "dcr", id: string): ClientInfo {
   const m = meta as Record<string, unknown> | null;
   if (!m || typeof m !== "object" || Array.isArray(m)) throw new OAuthError("invalid_client_metadata", "Client metadata is a JSON object.");
   if (kind === "cimd" && m.client_id !== id) throw new OAuthError("invalid_client", "The client metadata document's client_id is not its own URL.");
+  // A registration that asks for a client secret is registered as public, which its answer says (RFC 7591 §3.2.1): PKCE is
+  // the proof either way. A metadata document is the client's own word, so one that needs a secret is refused.
   const auth = m.token_endpoint_auth_method ?? "none";
-  if (auth !== "none") throw new OAuthError("invalid_client_metadata", 'appOS takes public clients only: token_endpoint_auth_method "none", with PKCE.');
+  if (auth !== "none" && kind === "cimd") throw new OAuthError("invalid_client_metadata", 'appOS takes public clients only: token_endpoint_auth_method "none", with PKCE.');
   const uris = m.redirect_uris;
   if (!Array.isArray(uris) || uris.length === 0 || uris.length > OAUTH.redirectUris) {
     throw new OAuthError("invalid_redirect_uri", `A client lists 1 to ${OAUTH.redirectUris} redirect_uris.`);

@@ -258,7 +258,10 @@ function loadVisible() {
     const box = world.querySelector<HTMLElement>(`[data-frame="${CSS.escape(id)}"]`);
     const f = frames.find((x) => x.id === id);
     if (!box || !f || box.dataset.loaded !== undefined) continue;
-    const iframe = el("iframe", { src: frameSrc(source.url, f.scene, f.device, f.scheme), title: `${f.scene.title}, ${f.device}, ${f.scheme}`, referrerPolicy: "no-referrer" });
+    // A page off the source's origin stays a placeholder.
+    const src = frameSrc(source.url, f.scene, f.device, f.scheme);
+    if (!src) continue;
+    const iframe = el("iframe", { src, title: `${f.scene.title}, ${f.device}, ${f.scheme}`, referrerPolicy: "no-referrer" });
     iframe.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms");
     // Out of the tab order and the pointer's way until the frame is in use (use()).
     iframe.inert = f.id !== using;

@@ -14,7 +14,7 @@ import { type CallOptions, estimateTokens, fromStreamPart, languageModelError, t
  */
 export type Call = (options: CallOptions, signal: AbortSignal, model?: string) => AsyncIterable<LanguageModelV4StreamPart>;
 
-/** The shell's AI, from this page (appos-client's aiCall). Aborting, or leaving early, cancels the call. */
+/** The shell's AI, from this page (@assistant-ui/appos's aiCall). Aborting, or leaving early, cancels the call. */
 export const shellCall: Call = async function* (options, signal, model) {
   if (signal.aborted) return;
   const reader = aiCall(options as unknown as Record<string, unknown>, model).getReader();

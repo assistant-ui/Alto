@@ -22,7 +22,7 @@
 // reads; only its owner and editors append or delete (canWrite), an editor only under the machines they import
 // (store.ts).
 import { DurableObject } from "cloudflare:workers";
-import { canWrite } from "appos-statewire/server";
+import { canWrite } from "@assistant-ui/appos/statewire";
 import { tracelakeHost } from "./host";
 import { Refusal, Store, type Blobs } from "./store";
 

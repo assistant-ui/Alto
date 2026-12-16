@@ -40,6 +40,7 @@ import {
 import { hashKey, keyFromProtocols, randomToken } from "../dashboard/src/lib/room-keys";
 import { timingSafeEqual } from "./b64";
 import { fail, json } from "./answers";
+import { BUNDLE_HASH } from "../dashboard/src/lib/swbn/integrity";
 
 interface Meta {
   app: string;
@@ -210,7 +211,7 @@ export async function liveFileRoute(request: Request, path: string, exports: any
     if (body === undefined) return tooBig();
     const app = typeof body?.app === "string" ? body.app : "";
     const data = typeof body?.data === "string" ? body.data : undefined;
-    const hash = typeof body?.hash === "string" && /^[0-9a-f]{128}$/.test(body.hash) ? body.hash : undefined;
+    const hash = typeof body?.hash === "string" && BUNDLE_HASH.test(body.hash) ? body.hash : undefined;
     if (!parseDid(app)) return fail("bad-did", "Name the file's app by its DID.", 400);
     if (data === undefined) return fail("bad-request", "A file needs data (text).", 400);
     if (byteLength(data) > MAX_FILE_BYTES) return tooBig();

@@ -1,7 +1,7 @@
 // Which public exports of appOS's two packages the examples use: @assistant-ui/appos (what an app imports, and the
 // build tools that make it a bundle) and @assistant-ui/appos-host (what a site that embeds apps imports).
 //
-// The exports are the packages' own in this repo (packages/appos-client, packages/appos-host), as main has them: each
+// The exports are the packages' own in this repo (packages/appos, packages/appos-host), as main has them: each
 // entry of its public-exports.json (".", "./server", …), named by its module specifier: "@assistant-ui/appos-host/react".
 // An example uses a name when a file under examples/ imports it (`import { AppOSApp }`, `import type { … }`, a default
 // import) or names the entry itself as a string, as a Next.js config does for the adapter

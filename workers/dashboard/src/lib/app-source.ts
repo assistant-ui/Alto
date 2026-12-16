@@ -33,7 +33,7 @@ export function didOfBundleUrl(url: string): string | undefined {
   } catch {
     return undefined;
   }
-  const m = u.origin === BUNDLES_ORIGIN ? /^\/([^/]+)\/[0-9a-f]{128}$/.exec(u.pathname) : BUNDLE_BY_HASH.exec(u.pathname);
+  const m = u.origin === BUNDLES_ORIGIN ? /^\/([^/]+)\/(?:[0-9a-f]{64}){1,2}$/.exec(u.pathname) : BUNDLE_BY_HASH.exec(u.pathname);
   if (!m) return undefined;
   try {
     const did = decodeURIComponent(m[1]);

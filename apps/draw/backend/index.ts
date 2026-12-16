@@ -1,5 +1,5 @@
 // The Draw backend: one LiveWorker per board. Its finished strokes live in the LiveWorker's own SQLite (Strokes), and
-// one Statewire host per board, appos-statewire's statewireFile, serves them to the page at /sw. Strokes in progress
+// one Statewire host per board, @assistant-ui/appos/statewire's statewireFile, serves them to the page at /sw. Strokes in progress
 // live only in the host's state: they don't outlive a restart.
 //
 // A board made before Draw kept its strokes in SQLite has them in @statewire/cloudflare's snapshot (the storage key
@@ -11,7 +11,7 @@ import { DurableObject } from "cloudflare:workers";
 import { resource } from "@assistant-ui/tap";
 import { useEffect, useRef } from "react";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
-import { canWrite, statewireFile } from "appos-statewire/server";
+import { canWrite, statewireFile } from "@assistant-ui/appos/statewire";
 import { MAX_STROKES, strokeOf, type BoardState, type Stroke } from "../src/board";
 
 /** Where @statewire/cloudflare kept a board's state before. */

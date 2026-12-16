@@ -2,7 +2,7 @@
 // The state and commands are the file's Statewire host's (backend/src/host.ts), over cloudTransport: the runs are its
 // state, and a run's output, files, commits and trace are its keyed document, which open(id) asks for. A runner on a machine
 // of the owner's (runner/runner.ts) takes each queued run. Drawn with appos-ui; code in color with appos-ui/highlight;
-// a run's output is its agent's trace drawn with atif-ui (trace.tsx), or for a run without one (a craft run, or one
+// a run's output is its agent's trace, read as ATIF and drawn as Bakeoff's own (trace.tsx), or for a run without one (a craft run, or one
 // from before build 10), its log as a conversation drawn with assistant-ui (output.tsx). A run's files show against a base (compare.ts): the run
 // it started from or last ran its prompt, or the empty repository (files.tsx). A craft run (Craft Anything rebuilding a
 // web address) shows its steps, questions and checks too (craft.tsx), and opens the app it made.
@@ -10,7 +10,7 @@
 // The app's name is manifest.json's (NAME below): the page says nothing else. Its id, bakeoff, stays.
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
-import { cloudTransport } from "appos-statewire/client";
+import { cloudTransport } from "@assistant-ui/appos/statewire";
 import { Button, confirm, ConfirmButton, DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, PANEL, SEGMENT, SEGMENT_ON, SEGMENTS, cn } from "appos-ui";
 import { AppWindow, ArrowUp, Bot, ChevronDown, ChevronLeft, CircleStop, Clock, Cloud, Cpu, FileCode, Gamepad2, Gauge, Globe, Hammer, Laptop, LoaderCircle, MessageSquare, Play as PlayIcon, RotateCcw, ScanSearch, Server, ShieldCheck, Trash2 } from "lucide-react";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
@@ -30,7 +30,7 @@ import { errorText, hostOf, makerOf, plural, size, titleOf, took } from "./words
 
 /** The output's code (assistant-ui and Markdown), loaded when a run's output is first shown. */
 const Output = lazy(() => import("./output").then((m) => ({ default: m.Output })));
-/** A run's trace (its agent's session files, as ATIF) and atif-ui, loaded when a run with one is first shown. */
+/** A run's trace (its agent's session files, as ATIF), loaded when a run with one is first shown. */
 const Trace = lazy(() => import("./trace").then((m) => ({ default: m.Trace })));
 
 const NAME = manifest.name;

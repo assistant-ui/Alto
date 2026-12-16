@@ -5,11 +5,11 @@
   "description": "Slides' LiveWorker (src/), which apps/static-app.vite.ts bundles into the app's backend.js.",
   "type": "module",
   "dependencies": {
-    "@assistant-ui/tap": "0.9.27",
+    "@assistant-ui/appos": "workspace:*",
+    "@assistant-ui/tap": "0.9.28",
     "@modelcontextprotocol/server": "2.5.0",
-    "appos-statewire": "workspace:*",
     "react": "19.3.1",
-    "statewire": "0.37.0"
+    "statewire": "0.38.0"
   },
   "peerDependencies": {
     "@cloudflare/workers-types": ">=4"

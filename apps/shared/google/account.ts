@@ -38,7 +38,6 @@ export class GoogleError extends Error {
 /** What the account reads of env.appos. */
 export type OAuthHost = { oauth?(client: OAuthClient): { token(): Promise<string | undefined> } };
 
-// Plain fields, no parameter properties: Node runs this file as it is (account.test.ts).
 export class GoogleAccount {
   private readonly app: GoogleApp;
   private readonly host: OAuthHost | undefined;

@@ -4,7 +4,7 @@
 // the frame). Drawn with appos-ui, as the Baseline is: quiet, and nothing moves once the deck is in.
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
-import { cloudTransport } from "appos-statewire/client";
+import { cloudTransport } from "@assistant-ui/appos/statewire";
 import { Button, cn } from "appos-ui";
 import { Offline, useCanWrite, Waiting } from "appos-ui/live";
 import { Markdown } from "appos-ui/markdown";

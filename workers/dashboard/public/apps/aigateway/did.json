@@ -10,10 +10,17 @@
       "type": "Multikey",
       "controller": "did:web:appos.assistant-ui.workers.dev:apps:aigateway",
       "publicKeyMultibase": "z6MkmCDz4YJAUsGDgFn1QnhbgyYgiRLud13YfmHpKnkTyF4h"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:aigateway#mint",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:apps:aigateway",
+      "publicKeyMultibase": "z6Mkoa9cDbikbjDY3rXRq3Gzgc7KY7StmWAqw1QtbU6MsoWb"
     }
   ],
   "assertionMethod": [
-    "did:web:appos.assistant-ui.workers.dev:apps:aigateway#appos"
+    "did:web:appos.assistant-ui.workers.dev:apps:aigateway#appos",
+    "did:web:appos.assistant-ui.workers.dev:apps:aigateway#mint"
   ],
   "service": [
     {

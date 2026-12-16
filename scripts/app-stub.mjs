@@ -4,7 +4,7 @@
 //   - The page is served with the app's own Vite config. Its "@assistant-ui/appos" is scripts/app-stub-client.ts: the real
 //     client with the shell's side stood in for (appos.embed and appos.setSelection are kept on window.apposStub).
 //   - The LiveWorker is the class the manifest's appos.actors names, from the app's backend, wrapped as the platform
-//     wraps it (workers/cloud/runtime.ts), over an in-memory SQLite as a Durable Object's storage (scripts/durable-sql.ts).
+//     wraps it (workers/cloud/runtime.ts), over an in-memory SQLite as a Durable Object's storage (packages/host-kit/durable-sql.ts).
 //     "react" in its src/ is tap's react-shim, as in its build.
 //   - <url>/__appos/actor/stub/<path> reaches it. A request comes in as the owner, as from the page, unless it carries
 //     x-appos-* headers of its own (an agent through its host: x-appos-user simon, x-appos-roles owner,host). Answers
@@ -23,10 +23,12 @@
 // An app with no LiveWorker in its manifest gets its page alone, on a local file (appos.liveFile() has no actor).
 //
 // <url>/__appos/shell[?<the page's query>] is the page inside a stand-in for appOS's shell: the page framed, and the
-// shell's real embeds.ts showing what it embeds (appos.embedFile; appos.embed's pages are none here). An address is
-// a file when startStub's `files` ({ address: url }, the CLI's address=url after the app) names a page for it,
-// another stub's, as appOS's cloud would find the file for the person; any other address is refused, as one they
-// can't open. A shown page's hello says it is shown, and its height sizes the slot.
+// shell's real embeds.ts and embed-file.ts showing what it embeds (appos.embedFile; appos.embed's pages are none here).
+// An address is a file when startStub's `files` ({ address: url }, the CLI's address=url after the app) names a page
+// for it, another stub's, as appOS's cloud would find the file for the person; any other address is refused, as one
+// they can't open. The file's app is that stub's (its manifest at <its url>/__appos/manifest): one without
+// appos.embeddableFiles is refused, and one with it runs read-only, its page given ?role=viewer as the shell caps its
+// role. A shown page's hello says it is shown.
 //
 // It listens on the app's dev port, or the next free one, and prints the page's URL. The LiveWorker's env is the app's
 // apps/<app>/.env, if it has one (git ignores it): the secrets `appos secrets` gives it in the cloud, Calendar's
@@ -63,8 +65,7 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
   const cloudflareWorkers = {
     name: "app-stub-cloudflare",
     enforce: "pre",
-    resolveId: (id) => (id === "cloudflare:workers" ? "\0cloudflare:workers" : null),
-    load: (id) => (id === "\0cloudflare:workers" ? "export class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }" : null),
+    resolveId: (id) => (id === "cloudflare:workers" ? join(repo, "packages/host-kit/cloudflare-workers.ts") : null),
   };
 
   let worker;
@@ -206,6 +207,11 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
   const shellDoor = {
     name: "app-stub-shell",
     configureServer(s) {
+      // The app's manifest, for another stub's shell that shows one of its files (embed-file.ts reads its say).
+      s.middlewares.use("/__appos/manifest", (_req, res) => {
+        res.writeHead(200, { "content-type": "application/json", "access-control-allow-origin": "*", "cache-control": "no-store" });
+        res.end(JSON.stringify(manifest));
+      });
       s.middlewares.use("/__appos/shell", (req, res) => {
         const query = new URL(req.originalUrl ?? req.url, "http://stub").search;
         const by = { did: manifest.appos.did ?? "stub", name: manifest.short_name ?? manifest.name ?? app };
@@ -230,7 +236,7 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
     return { url: `http://127.0.0.1:${server.httpServer.address().port}`, close: () => server.close() };
   }
   const { backendModules } = await server.ssrLoadModule(join(repo, "workers/cloud/runtime.ts"));
-  const { durableStorage } = await server.ssrLoadModule(join(repo, "scripts/durable-sql.ts"));
+  const { durableStorage } = await server.ssrLoadModule(join(repo, "packages/host-kit/durable-sql.ts"));
   const { Blobs, BlobError, memoryBlobObjects } = await server.ssrLoadModule(join(repo, "workers/cloud/blobs.ts"));
   oauth = await server.ssrLoadModule(join(repo, "workers/cloud/oauth-signin.ts"));
   modules = backendModules(`export * from ${JSON.stringify(entry)};`, [className]);
@@ -291,6 +297,7 @@ function stubShell(src, by, files) {
 <iframe class="app" src="${src.replace(/"/g, "&quot;")}"></iframe>
 <script type="module">
 import { serveEmbeds } from "/@fs${join(repo, "workers/dashboard/src/lib/embeds.ts")}";
+import { fileToEmbed } from "/@fs${join(repo, "workers/dashboard/src/lib/embed-file.ts")}";
 const by = ${json(by)};
 const files = ${json(files)};
 const frame = document.querySelector("iframe.app");
@@ -303,14 +310,30 @@ const embeds = serveEmbeds(frame, by, post, {
   find: async () => null,
   mount: () => () => {},
   report: (text) => console.warn("[stub shell]", text),
-  openFile(box, address, embed, { loaded, refuse }) {
+  async openFile(box, address, embed, { loaded, refuse }) {
     const url = files[address];
-    if (!url) {
-      refuse("Nothing is at this address, or it isn't shared with you.");
+    let origin = location.origin;
+    try {
+      origin = new URL(address).origin;
+    } catch {}
+    // As appOS's shell finds it (sandbox.ts embedShell): the cloud's file at the address, then the app that opens it.
+    const file = await fileToEmbed(address, {
+      origin,
+      resolve: async () => {
+        if (!url) throw Object.assign(new Error("not-found"), { code: "not-found" });
+        return { app: "stub", id: "stub", role: new URL(url).searchParams.get("role") ?? "owner" };
+      },
+      app: async () => ({ ...(await (await fetch(new URL("/__appos/manifest", url))).json()).appos }),
+    });
+    if ("refused" in file) {
+      refuse(file.refused);
       return () => {};
     }
+    // The role it runs as is the shell's, whatever the person's: the stub's page reads it from ?role.
+    const src = new URL(url);
+    src.searchParams.set("role", file.role);
     const f = document.createElement("iframe");
-    f.src = url;
+    f.src = src.href;
     box.append(f);
     f.addEventListener("load", () => loaded(true), { once: true });
     const page = { f, embed };
@@ -333,7 +356,7 @@ addEventListener("message", (e) => {
   if (d.type === "appos:embed-size" && typeof d.height === "number") return page.embed.onSize(Math.round(d.height));
   if (d.id === undefined) return;
   if (d.type !== "appos:hello") return answer(e.source, d, refusal);
-  answer(e.source, d, { did: "stub", name: "", version: "0", embedded: { app: page.embed.by }, selection: page.embed.selection.get() });
+  answer(e.source, d, { did: "stub", name: "", version: "0", embedded: { app: page.embed.by, ...(page.embed.role && { role: page.embed.role }) }, selection: page.embed.selection.get() });
 });
 </script>
 `;

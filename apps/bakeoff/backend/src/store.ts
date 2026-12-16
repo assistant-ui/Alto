@@ -186,16 +186,14 @@ export const convertPrompt = (from: Run) => `This repository holds what a coding
 
 ${from.prompt.split("\n").map((l) => `> ${l}`).join("\n")}
 
-Make it an appOS app that someone can install and use, with nothing else to set up.
+Make it an appOS app that someone can install and use, with nothing else to set up. /appos/README.md says how, in two steps: a web app manifest, then \`npx vite build\` with \`appos()\` from \`@assistant-ui/appos/vite\` (the SDK, on npm), which builds the page and the LiveWorker and packs them. Install what it names from npm; don't copy appOS's code into the repository.
 
-appOS's docs, its SDK with its guide, and two example apps are in /appos, read-only: start with /appos/README.md. An appOS app is one signed bundle of a static page and, when it needs one, a backend that runs in appOS's cloud as a LiveWorker. Its page runs in a sandboxed frame that reaches only its own origin and its LiveWorker: no server of its own, and no fetch or WebSocket to anywhere else.
+1. The page stays a static site.
+2. What has to be kept or shared on a server (a Node or Statewire server, an API, a database) becomes the app's LiveWorker: name its source in the manifest's appos.actors. A Statewire host moves onto statewireFile from @assistant-ui/appos/statewire, as /appos/examples/baseline does.
+3. Leave appos.network, appos.did and appos.update out of the manifest: Bakeoff signs the app with a key of its own.
+4. Build it with \`npx vite build\`.
 
-1. Build the frontend as a static site.
-2. Port any server logic onto appOS's own state and backend model: what can live in the page stays there; what has to be kept or shared on a server (a Node or Statewire server, an API, a database) becomes the app's LiveWorker, reached through appos-client. A Statewire host moves onto appos-statewire's statewireFile, as /appos/examples/baseline does.
-3. Write its web app manifest with no appos.network, appos.did or appos.update: Bakeoff signs the app with a key of its own.
-4. Leave the built app in /work/dist: index.html, the manifest it links, and the LiveWorker's module if it has one. Check that it packs with \`node /appos/scripts/appos.mjs pack dist --no-build\`.
-
-Don't sign or publish it: when you end, Bakeoff packs /work/dist, signs it with a key made for this run alone and keeps it with the run, where it can be played. The npm registry is reachable; appOS isn't. Commit your work.`;
+Don't sign or publish it: when you end, Bakeoff takes the build, signs it with a key made for this run alone and keeps it with the run, where it can be played. The npm registry is reachable; appOS isn't. Commit your work.`;
 
 type Sql = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 
@@ -251,10 +249,13 @@ export class Store {
       }
     }
     sql(`CREATE TABLE IF NOT EXISTS files (run INTEGER NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL, lines INTEGER NOT NULL, text TEXT, skipped TEXT, PRIMARY KEY (run, path))`);
-    // A file's git blob id and mode.
-    for (const column of ["oid TEXT", "mode TEXT"]) {
+    // A file's git blob id and mode. The id is blob_oid: a column named oid shadows the rowid, which newer SQLite (a
+    // personal host's) refuses to add, so there an insert of oid wrote the id into the rowid ("datatype mismatch").
+    for (const column of ["mode TEXT", "blob_oid TEXT"]) {
       try {
         sql(`ALTER TABLE files ADD COLUMN ${column}`);
+        // Files from before, kept in a real oid column where SQLite added one (appOS cloud).
+        if (column === "blob_oid TEXT" && sql(`SELECT 1 FROM pragma_table_info('files') WHERE name = 'oid'`).length) sql(`UPDATE files SET blob_oid = oid`);
       } catch {
         // Added already.
       }
@@ -412,13 +413,13 @@ export class Store {
         ...(e.error ? { error: true as const } : {}),
         ...(e.title != null && { title: String(e.title) }),
       })),
-      files: this.#sql(`SELECT path, size, lines, text, skipped, oid, mode FROM files WHERE run = ? ORDER BY path`, id).map((f) => ({
+      files: this.#sql(`SELECT path, size, lines, text, skipped, blob_oid, mode FROM files WHERE run = ? ORDER BY path`, id).map((f) => ({
         path: String(f.path),
         size: Number(f.size),
         lines: Number(f.lines),
         ...(f.text != null && { text: String(f.text) }),
         ...(f.skipped != null && { skipped: String(f.skipped) as File["skipped"] }),
-        ...(f.oid != null && { oid: String(f.oid) }),
+        ...(f.blob_oid != null && { oid: String(f.blob_oid) }),
         ...(f.mode != null && { mode: String(f.mode) as File["mode"] }),
       })),
       commits: r ? (JSON.parse(String(r.commits)) as Commit[]) : [],
@@ -538,7 +539,7 @@ export class Store {
     if (removed.length) this.#sql(`DELETE FROM files WHERE run = ? AND path IN (SELECT value FROM json_each(?))`, id, JSON.stringify(removed));
     for (const f of files) {
       this.#sql(
-        `INSERT OR REPLACE INTO files (run, path, size, lines, text, skipped, oid, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR REPLACE INTO files (run, path, size, lines, text, skipped, blob_oid, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         id, f.path, f.size, f.lines, f.text ?? null, f.skipped ?? null, f.oid ?? null, f.mode ?? null,
       );
     }

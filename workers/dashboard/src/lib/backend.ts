@@ -1,15 +1,15 @@
-// The shell's end of an app's port (packages/appos-client). An app's own data never comes here: backend.fetch's data
+// The shell's end of an app's port (packages/appos). An app's own data never comes here: backend.fetch's data
 // calls and backend.connect go straight from the app's origin to the host they reach, with the app's own token
-// (DBAT: appos-client's ownCall, and workers/dashboard/app-direct.ts on the cloud's side). What the port carries:
+// (DBAT: @assistant-ui/appos's ownCall, and workers/dashboard/app-direct.ts on the cloud's side). What the port carries:
 //
-//   - appOS's controls (appos-client's controlCall): /actors and /trash, a file's _info, _members, _profiles,
+//   - appOS's controls (@assistant-ui/appos's controlCall): /actors and /trash, a file's _info, _members, _profiles,
 //     _upgrade, _invite and _join, and what only the shell does (shellOnlyCall). They go to
 //     /api/cloud/app/v1/<path> on this origin with the app's token and its running build, which the shell adds
 //     itself, or to the host a file is on (the LiveWorker router, src/lib/live-workers/hosts.ts, which also picks a
 //     new file's host). The frame never sees that token.
 //   - "seen": what one of the app's own calls answered (its status, the role it says, an AI call refused), for the
 //     shell's notices; an AI refusal is checked with the cloud (aiRefusedSince), never taken on the app's word.
-//   - Data calls and sockets from an app built on appos-client 0.0.34 or older, before the direct calls, relayed as
+//   - Data calls and sockets from an app built on @assistant-ui/appos 0.0.34 or older, before the direct calls, relayed as
 //     before (doSocket, deprecated: removed Jan 14, 2027).
 //
 // The direct calls get only the build they name from the shell (uploadedBuild, sandbox.ts's appos:dbat-build).
@@ -19,7 +19,7 @@ import { bundleHash } from "./swbn/verify";
 import { appBytes, isHosted } from "./hosted";
 import { isRole, parseLiveWorkerId, type Role } from "./live-workers/model";
 import { createLiveWorker, liveWorkerHosts, routeLiveWorker, type LiveWorkerEntry, type CloudSide } from "./live-workers/hosts";
-import { AI_REFUSED_HEADER, AI_SINCE_HEADER, ROLE_HEADER, SHELL_CALL_HEADER } from "./cloud-headers";
+import { AI_REFUSED_HEADER, AI_SINCE_HEADER, ROLE_CAP_HEADER, ROLE_CAP_PARAM, ROLE_HEADER, SHELL_CALL_HEADER } from "./cloud-headers";
 import { innerBundle } from "./swbn/integrity";
 import { shellOnlyCall } from "./shell-calls";
 import { readManifest } from "./swbn/manifest";
@@ -71,11 +71,11 @@ const pathOf = (url: URL) => url.pathname.slice(BASE.length) + url.search;
 type Message =
   | { op: "fetch"; id: number; method: string; path: string; headers: [string, string][]; body?: ArrayBuffer }
   | { op: "abort"; id: number }
-  /** @deprecated The socket relay, for apps on appos-client 0.0.34 and older; removed Jan 14, 2027 (doSocket). */
+  /** @deprecated The socket relay, for apps on @assistant-ui/appos 0.0.34 and older; removed Jan 14, 2027 (doSocket). */
   | { op: "ws"; id: number; path: string; protocols: string[] }
   | { op: "ws-send"; id: number; data: string | ArrayBuffer }
   | { op: "ws-close"; id: number; code?: number; reason?: string }
-  /** One of the app's own calls, made straight to its host (appos-client ownCall): what its answer said. */
+  /** One of the app's own calls, made straight to its host (@assistant-ui/appos ownCall): what its answer said. */
   | { op: "seen"; id?: undefined; path: string; status: number; error?: string; "x-appos-role"?: string; "x-appos-ai-refused"?: string; "x-appos-ai-since"?: string };
 
 async function checkSignedIn() {
@@ -403,18 +403,68 @@ async function joinedByShell(app: BackendApp, path: string, method: string, body
   return (await actorCall(app, decodeURIComponent(id), "_info", "GET").catch(() => undefined))?.ok === true;
 }
 
-/** A JSON call the shell makes to one LiveWorker (`/actor/<id>/<call>`), on the host its id names. */
-async function actorCall(app: BackendApp, id: string, call: string, method: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
+/**
+ * A JSON call the shell makes to one LiveWorker (`/actor/<id>/<call>`), on the host its id names. `accept`: what the
+ * answer may be, for a call whose answer isn't plain JSON (a file's MCP server's).
+ */
+async function actorCall(app: BackendApp, id: string, call: string, method: string, body?: unknown, signal?: AbortSignal, accept?: string): Promise<Response> {
   const path = `/actor/${id}/${call}`;
   const req = {
     method,
     path,
-    headers: new Headers({ [SHELL_CALL_HEADER]: "1", ...(body === undefined ? {} : { "content-type": "application/json" }) }),
+    headers: new Headers({ [SHELL_CALL_HEADER]: "1", ...(body === undefined ? {} : { "content-type": "application/json" }), ...(accept && { accept }) }),
     ...(body === undefined ? {} : { body: new TextEncoder().encode(JSON.stringify(body)).buffer as ArrayBuffer }),
     ...(signal && { signal }),
   };
   const side = cloudSide(app);
   return (await routeLiveWorker(app, req, side)) ?? (await side.fetch(path, req));
+}
+
+/** A tool of a file's MCP server, as its tools/list names it. */
+export interface McpTool {
+  name: string;
+  title?: string;
+  description?: string;
+  inputSchema?: unknown;
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
+}
+
+/** An event of a file's MCP server, as its events/list (statewire's useMcpEvent) names it. */
+export interface McpEvent {
+  name: string;
+  description?: string;
+  inputSchema?: unknown;
+  payloadSchema?: unknown;
+}
+
+/** One JSON-RPC list call on a file's MCP server (appos.mcp, its /mcp): its result, from a JSON or an SSE answer. */
+async function mcpList<T>(app: BackendApp, id: string, method: "tools/list" | "events/list", signal: AbortSignal): Promise<T> {
+  const res = await actorCall(app, id, "mcp", "POST", { jsonrpc: "2.0", id: 1, method, params: {} }, signal, "application/json, text/event-stream");
+  const text = await res.text();
+  // A Streamable HTTP server may answer one message as an SSE stream: its first data line is the answer.
+  const data = res.headers.get("content-type")?.includes("text/event-stream") ? /^data: ?(.*)$/m.exec(text)?.[1] ?? "" : text;
+  type Answer = { result?: T; error?: { message?: string }; message?: string };
+  let out: Answer | null = null;
+  try {
+    out = JSON.parse(data) as Answer;
+  } catch {
+    /* not JSON: refused below */
+  }
+  if (!res.ok || !out?.result) throw new CloudError("mcp", out?.error?.message ?? out?.message ?? `The host answered ${res.status}.`);
+  return out.result;
+}
+
+/**
+ * What a file's MCP server offers agents, for App info: its tools and the events it emits. Read-only: it lists and
+ * calls nothing. Listing starts the file on its host. A server with no events (an older statewire) lists none.
+ */
+export async function mcpListing(app: BackendApp, id: string): Promise<{ tools: McpTool[]; events: McpEvent[] }> {
+  const signal = AbortSignal.timeout(15_000);
+  const [tools, events] = await Promise.all([
+    mcpList<{ tools?: McpTool[] }>(app, id, "tools/list", signal),
+    mcpList<{ events?: McpEvent[] }>(app, id, "events/list", signal).catch(() => ({ events: [] })),
+  ]);
+  return { tools: tools.tools ?? [], events: events.events ?? [] };
 }
 
 /** A host's refusal, as a CloudError: its JSON error, else its status. */
@@ -431,19 +481,20 @@ export async function liveWorkerCall(app: BackendApp, id: string, call: ShellCal
 }
 
 /**
- * Delete now on a cloud file in Trash, by its app's DID alone: deleting for good runs no app code (the cloud's runner
- * answers _purge before it picks a build, workers/cloud/app-runner.ts #trashCall), so it needs no build, no bundle
- * and no app on this device. Throws the cloud's refusal, as a CloudError.
+ * The shell's call to a cloud file by its app's DID alone: Delete now on a file in Trash (_purge), or closing a file to
+ * the web (_openweb { open: false }). Neither runs app code (the cloud's runner answers both before it picks a build,
+ * workers/cloud/app-runner.ts), so they need no build, no bundle and no app on this device: a file whose app was
+ * removed here can still be deleted or closed. Throws the cloud's refusal, as a CloudError.
  */
-export async function purgeByDid(did: string, id: string): Promise<void> {
+export async function callByDid(did: string, id: string, call: "_purge" | "_openweb", body: unknown = {}): Promise<void> {
   dropWarmedInfo(id);
-  const url = backendUrl(`/actor/${id}/_purge`);
+  const url = backendUrl(`/actor/${id}/${call}`);
   if (!url) throw new CloudError("bad-path", "Not a file in the cloud.");
   const go = async (bearer: string) =>
     fetch(url, {
       method: "POST",
       headers: { authorization: `Bearer ${bearer}`, [SHELL_CALL_HEADER]: "1", "content-type": "application/json" },
-      body: "{}",
+      body: JSON.stringify(body),
       credentials: "omit",
       cache: "no-store",
       redirect: "manual",
@@ -571,7 +622,9 @@ async function accessOf(res: Response, path: string): Promise<Access | undefined
 /**
  * Serves one frame's handle port. `current` returns the app as it is now
  * (an update can replace the bundle while it runs). `onAccess` hears what
- * each call found about the person's access. Returns a cleanup.
+ * each call found about the person's access. `cap`: the frame of a file another
+ * app shows (appos.embedFile), whose every call runs as a viewer at most
+ * (ROLE_CAP_HEADER). Returns a cleanup.
  */
 export function serveBackend(
   port: MessagePort,
@@ -579,6 +632,7 @@ export function serveBackend(
   onAiRefused?: (refused: string) => void,
   onAccess?: (access: Access) => void,
   onShareCall?: (liveWorker: string) => void,
+  cap?: "viewer",
 ): () => void {
   const aborts = new Map<number, AbortController>();
   const sockets = new Map<number, WebSocket>();
@@ -594,6 +648,8 @@ export function serveBackend(
       let res: Response;
       if (!url) res = jsonError(400, "bad-path", "Not a backend path.");
       else if (!METHODS.has(method)) res = jsonError(405, "method", `${m.method} is not allowed.`);
+      // A read-only frame (a file another app shows) makes no new file and joins no link either.
+      else if (cap && method !== "GET" && method !== "HEAD" && /^\/actors(?:[/?]|$)|^\/actor\/[^/?]+\/_join(?:[/?]|$)/.test(path)) res = jsonError(403, "read-only", "This file is shown inside another app, read-only.");
       else if (await joinedByShell(await current(), path.split("?")[0]!, method, m.body instanceof ArrayBuffer ? m.body : undefined)) res = Response.json({ joined: true });
       else if (shellOnlyCall(path, method)) {
         const sharing = shareCallOf(path);
@@ -613,7 +669,9 @@ export function serveBackend(
         const body = method === "GET" || method === "HEAD" ? undefined : m.body;
         const targetActor = method !== "GET" && method !== "HEAD" ? liveWorkerOf(path) : undefined;
         if (targetActor) dropWarmedInfo(targetActor);
-        const warmed = method === "GET" && ![...headers.keys()].length ? await takeWarmedInfo(app, path) : undefined;
+        // A warmed answer is the person's own role's: never a capped frame's.
+        const warmed = method === "GET" && ![...headers.keys()].length && !cap ? await takeWarmedInfo(app, path) : undefined;
+        if (cap) headers.set(ROLE_CAP_HEADER, cap);
         abort.signal.throwIfAborted();
         res =
           warmed ??
@@ -659,8 +717,8 @@ export function serveBackend(
   }
 
   /**
-   * @deprecated The shell's relay of backend.connect, for apps built on appos-client 0.0.34 and older, whose sockets
-   * still come here; a newer client opens its socket straight to the host (appos-client directSocket). Removed on
+   * @deprecated The shell's relay of backend.connect, for apps built on @assistant-ui/appos 0.0.34 and older, whose sockets
+   * still come here; a newer client opens its socket straight to the host (@assistant-ui/appos directSocket). Removed on
    * Jan 14, 2027, a release after the direct calls.
    */
   async function doSocket(m: Extract<Message, { op: "ws" }>) {
@@ -686,6 +744,7 @@ export function serveBackend(
       url.searchParams.set("appos_v", encodeURIComponent(app.version ?? "0"));
       if (app.build !== undefined) url.searchParams.set("appos_b", String(app.build));
       url.searchParams.set("appos_h", hash);
+      if (cap) url.searchParams.set(ROLE_CAP_PARAM, cap);
       const own = (Array.isArray(m.protocols) ? m.protocols : []).filter(
         (p) => typeof p === "string" && /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/.test(p) && !p.startsWith("appos"),
       );

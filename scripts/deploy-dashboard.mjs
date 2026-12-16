@@ -74,12 +74,12 @@ if (mode === "promote") {
  * keeps the folder beside its versions, scripts/deploy.mjs's <dir>), and puts the kept ones this build lacks back into
  * the build: the newest first, at most MAX_CARRIED, under Workers' per-version file limit. Their names are content
  * hashes, so none clashes with a new file, and an upload sends only files Cloudflare doesn't have yet.
- * For the shell (dist/assets, kept in `kept` itself) and for each page with a build of its own: the landing page
- * (dist/about/assets, in kept/about) and the explore page (dist/explore/assets, in kept/explore).
+ * For the shell (dist/assets, kept in `kept` itself) and for the landing page, which has a build of its own
+ * (dist/explore/assets, in kept/explore).
  */
 function keepAssets(kept) {
   keepHashed("workers/dashboard/dist/assets", kept);
-  for (const page of ["about", "explore"]) keepHashed(`workers/dashboard/dist/${page}/assets`, join(kept, page));
+  keepHashed("workers/dashboard/dist/explore/assets", join(kept, "explore"));
 }
 
 function keepHashed(assets, kept) {
