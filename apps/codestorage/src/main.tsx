@@ -2493,13 +2493,16 @@ async function cloneView(): Promise<ReactNode> {
                   <span className={META}>{`${p.tokens} ${p.tokens === 1 ? "token" : "tokens"} · ${p.used ? `used ${ago(p.used)}` : "not used yet"}`}</span>
                 </span>
                 <ConfirmButton
-                  label="Revoke all"
                   ask="Revoke all?"
-                  run={async () => {
-                    await server!.revokeTokensOf(p.user);
-                    await render();
-                  }}
-                />
+                  onConfirm={() =>
+                    void (async () => {
+                      await server!.revokeTokensOf(p.user);
+                      await render();
+                    })().catch(fail)
+                  }
+                >
+                  Revoke all
+                </ConfirmButton>
               </li>
             ))}
           </ul>
