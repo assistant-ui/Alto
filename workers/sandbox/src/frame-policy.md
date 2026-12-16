@@ -66,6 +66,7 @@ The label, in the host name of every request for the sandbox's own files (boot p
 
 ## Known limits
 
+- An app's own Content-Security-Policy can't keep the agent from running: each policy header the page sends gets the agent's per-response nonce where scripts are checked (inject.ts withAgent), and a <meta> policy comes after the agent. A page whose agent didn't run anyway is one the SDK talks to no parent from (parent-origin.ts); an app that posts to its parent itself, with an older SDK, gets no such check.
 - A page of an app that isn't HTML or XHTML (an SVG document with a script) gets no agent, so it runs wherever it is framed, and the app's own pages inside it then run too. It is still only the app's signed code on the copy that parent may open anyway; it never takes anything from the pages around it.
 - appOS's prompt names the app the person opened (A), not B: B's calls are A's. Asking about B by name needs appOS to know the chain; not built.
 - At the cut, every copy on an old label is left behind unopened: apps that keep their data only in the browser start empty.

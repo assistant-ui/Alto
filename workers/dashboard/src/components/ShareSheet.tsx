@@ -1,8 +1,8 @@
 // The Share sheet: one for every app's cloud files (Home's file menu, the Files
 // app's Share, or the app's appos.share(id)). Everyone on the file sees who
 // is on it; its owner also invites people by handle or appOS ID, changes their
-// role or removes them, and picks who the file's link lets in. Sharing is per
-// file: there are no shared folders. It also lists the agents (MCP clients,
+// role or removes them, and picks who the file's link lets in; anyone else can
+// leave it. Sharing is per file: there are no shared folders. It also lists the agents (MCP clients,
 // CLIs, git) people let act as them in this file, each with Revoke:
 // the owner sees and revokes all of them, anyone else their own. The cloud
 // enforces all of it (workers/cloud/acl.ts, workers/cloud/agents.ts); this only shows it. Menus are the sheet's own, inside the
@@ -12,12 +12,15 @@ import { getApp } from "../lib/apps";
 import { backendApp, shareCall, type BackendApp } from "../lib/backend";
 import { personByHandle, shareLink } from "../lib/cloud";
 import { appHash } from "../lib/hosted";
-import { liveFilesOf, liveFileTitle } from "../lib/live-files";
+import { deleteLiveWorkerLiveFiles, liveFilesOf, liveFileTitle } from "../lib/live-files";
 import { parseLiveWorkerId, type GrantRole, type Role } from "../lib/live-workers/model";
+import { eraseAppData } from "../lib/sandbox";
 import { accessChange, initials, linkAccess, linkToCopy, type LinkAccess, type ShareLinkRow } from "../lib/share-access";
 import { AGENT_VIA, type AgentVia } from "../lib/agent-scopes";
 import { Avatar } from "./Avatar";
 import { Dialog } from "./Dialog";
+import { ConfirmDialog } from "./HomeSheets";
+import { Icon } from "./Icon";
 import { Menu, MenuItem, MenuSeparator } from "./Menu";
 
 interface Person {
@@ -80,6 +83,7 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
   const [manual, setManual] = useState("");
   // The one open menu, by its id: Escape closes it, not the sheet.
   const [menu, setMenu] = useState<string | null>(null);
+  const [leaving, setLeaving] = useState(false);
   const whoField = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
@@ -204,6 +208,28 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
       return `Withdrew ${name}'s invite.`;
     });
 
+  /**
+   * Leaves someone else's file: their role goes on its host, and the file goes from this device's lists. The sheet
+   * closes, since there is nothing left to show them. Coming back takes the owner adding them again, or a link.
+   */
+  async function leave() {
+    setLeaving(false);
+    if (!state?.me || busy) return;
+    setBusy(true);
+    setError("");
+    setNote("");
+    try {
+      const app = await getApp(appId);
+      if (!app) throw new Error("That app is gone.");
+      await shareCall(backendApp(app), liveWorker, "_members", "DELETE", { user: state.me });
+      await deleteLiveWorkerLiveFiles(liveWorker, eraseAppData);
+      onClose();
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  }
+
   const setAccess = (next: LinkAccess) =>
     void run(async (b) => {
       // Revoke first, so a change that fails halfway leaves less access, not more.
@@ -229,7 +255,7 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
     }
   }
 
-  return (
+  const sheet = (
     <Dialog
       dismissOnBackdrop
       onClose={onClose}
@@ -345,7 +371,16 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
               })}
             </ul>
           )}
-          {!state.isOwner && <p className="sharing-quiet">Only the owner changes who has access.</p>}
+          {!state.isOwner && (
+            <div className="sharing-leave">
+              <p className="sharing-quiet">Only the owner changes who has access.</p>
+              {state.me && (
+                <button type="button" className="sharing-secondary" aria-haspopup="dialog" disabled={busy} onClick={() => setLeaving(true)}>
+                  Leave
+                </button>
+              )}
+            </div>
+          )}
         </section>
       )}
       {state && state.agents.length > 0 && (
@@ -376,7 +411,7 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
           <h3 id="sharing-link-title">Link access</h3>
           <div className="sharing-link">
             <span className="sharing-link-icon" aria-hidden>
-              {access === "none" ? <Glyph kind="lock" /> : <Glyph kind="globe" />}
+              <Icon name={access === "none" ? "square-lock-02" : "globe-02"} />
             </span>
             <span className="sharing-who">
               <MenuButton
@@ -416,6 +451,21 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
         <button>Done</button>
       </form>
     </Dialog>
+  );
+  // The confirm goes beside the sheet, not in it: React passes a dialog's close up to an outer dialog's onClose.
+  return (
+    <>
+      {sheet}
+      {leaving && (
+        <ConfirmDialog
+          title={title ? `Leave ${title}?` : "Leave this file?"}
+          text="You lose access to it. To come back, the owner adds you again or sends you its link."
+          action="Leave"
+          onClose={() => setLeaving(false)}
+          onConfirm={() => void leave()}
+        />
+      )}
+    </>
   );
 }
 
@@ -476,7 +526,7 @@ function MenuButton<T extends string>({
         }}
       >
         <span className="sharing-pick-label">{children}</span>
-        <Glyph kind="chevron" />
+        <Icon name="arrow-down-01" size={14} />
       </button>
       {isOpen && (
         <Menu label={name} anchor={trigger.current} align={align} onClose={() => setOpen(null)}>
@@ -500,27 +550,3 @@ function MenuButton<T extends string>({
   );
 }
 
-
-const GLYPHS = {
-  chevron: <path d="M7 10l5 5 5-5" />,
-  lock: (
-    <>
-      <rect x="5" y="11" width="14" height="9" rx="2" />
-      <path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3" />
-    </>
-  ),
-  globe: (
-    <>
-      <circle cx="12" cy="12" r="8.5" />
-      <path d="M3.5 12h17M12 3.5c2.3 2.4 3.4 5.2 3.4 8.5s-1.1 6.1-3.4 8.5c-2.3-2.4-3.4-5.2-3.4-8.5S9.7 5.9 12 3.5z" />
-    </>
-  ),
-};
-
-function Glyph({ kind }: { kind: keyof typeof GLYPHS }) {
-  return (
-    <svg className={`sharing-glyph ${kind}`} viewBox="0 0 24 24" aria-hidden>
-      {GLYPHS[kind]}
-    </svg>
-  );
-}

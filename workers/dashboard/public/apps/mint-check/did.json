@@ -1,0 +1,18 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/did/v1",
+    "https://w3id.org/security/multikey/v1"
+  ],
+  "id": "did:web:appos.assistant-ui.workers.dev:apps:mint-check",
+  "verificationMethod": [
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:mint-check#appos",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:apps:mint-check",
+      "publicKeyMultibase": "z6MkuTXikTS8PMZMcVCXa6LFFWp9oKbdi3hQU3WtGPessDww"
+    }
+  ],
+  "assertionMethod": [
+    "did:web:appos.assistant-ui.workers.dev:apps:mint-check#appos"
+  ]
+}

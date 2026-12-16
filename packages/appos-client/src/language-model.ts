@@ -27,6 +27,7 @@
 
 // index.ts and this file import each other: each uses the other's exports only when called, never as it loads.
 import { aiCall, appos, CloudError, type StreamPart } from "./index.ts";
+import { runToolLoop } from "./tool-loop.ts";
 
 const inShell = () => typeof window !== "undefined" && window.parent !== window;
 
@@ -159,15 +160,18 @@ const DEFAULT_OUTPUT_TOKENS = 4096;
 /** A runaway tool loop stops here, in a prompt without a stopWhen (one with it ends its own loop). */
 const MAX_STEPS = 32;
 
-/** Whether a model call's finish says the model refused to answer (the AI SDK's "content-filter"; Anthropic's "refusal"). */
-function refused(finish: StreamPart | undefined): boolean {
-  const r = finish?.finishReason as { unified?: unknown; raw?: unknown } | string | undefined;
-  return typeof r === "string" ? r === "content-filter" : r?.unified === "content-filter" || r?.raw === "refusal";
-}
-
-/** Whether a model call's stream ended before the model finished: the AI SDK's "interrupted", or no finish part. */
-function interrupted(finish: StreamPart | undefined): boolean {
-  return finishReasonOf(finish) === "interrupted";
+/** A stream's parts as the tool loop reads them (not every browser iterates a ReadableStream). */
+async function* parts(stream: ReadableStream<StreamPart>): AsyncGenerator<StreamPart> {
+  const reader = stream.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      yield value;
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 const abortError = (reason?: unknown) =>
@@ -464,86 +468,40 @@ export class LanguageModel extends EventTarget {
   async #run(messages: WireMessage[], prefixed: boolean, options: PromptOptions, signal: AbortSignal, onText: (t: string) => void): Promise<number | undefined> {
     const s = this.#s;
     const effort = options.thinkingEffort ?? s.thinkingEffort;
-    const call: Record<string, unknown> = {
-      maxOutputTokens: options.maxOutputTokens ?? s.maxOutputTokens ?? DEFAULT_OUTPUT_TOKENS,
-      ...(s.temperature !== undefined && { temperature: s.temperature }),
-      ...(s.topK !== undefined && { topK: s.topK }),
-      ...(effort && { reasoning: effort }),
-      ...(options.responseConstraint && { responseFormat: { type: "json", schema: options.responseConstraint } }),
-      ...(s.tools.length && {
-        tools: s.tools.map((t) => ({ type: "function", name: t.name, description: t.description, inputSchema: t.inputSchema })),
-      }),
-    };
-    for (let step = 0; options.stopWhen || step < MAX_STEPS; step++) {
-      const calls: { toolCallId: string; toolName: string; input: unknown }[] = [];
-      let text = "";
-      let finish: StreamPart | undefined;
-      let model: string | undefined;
+    let model: string | undefined;
+    let counted: number | undefined;
+    await runToolLoop({
       // An abort ends the stream (aiCall errors it with the signal's reason).
-      const reader = aiCall({ ...call, prompt: messages }, s.model, signal).getReader();
-      try {
-        for (;;) {
-          const { done, value: p } = await reader.read();
-          if (done) break;
-          if (signal.aborted) throw abortError(signal.reason);
-          if (p.type === "text-delta") {
-            text += p.delta as string;
-            onText(p.delta as string);
-          } else if (p.type === "reasoning-delta") this.dispatchEvent(Object.assign(new Event("reasoning"), { delta: p.delta as string }));
-          else if (p.type === "tool-call") {
-            let input: unknown;
-            try {
-              input = JSON.parse((p.input as string) || "{}");
-            } catch {
-              input = {};
-            }
-            calls.push({ toolCallId: p.toolCallId as string, toolName: p.toolName as string, input });
-          } else if (p.type === "response-metadata" && typeof p.modelId === "string") model = p.modelId;
-          else if (p.type === "finish") finish = p;
-          else if (p.type === "error") throw p.error;
-        }
-      } catch (e) {
-        if (signal.aborted) throw abortError(signal.reason);
-        throw e;
-      }
-      if (signal.aborted) throw abortError(signal.reason);
-      const used = usageOf(finish, model);
-      for (const k of Object.keys(NO_USAGE) as (keyof Usage)[]) s.usage[k] += used[k];
-      const counted = used.inputTokens + used.outputTokens > 0 ? used.inputTokens + used.outputTokens : undefined;
-      this.dispatchEvent(Object.assign(new Event("usage"), { usage: used }));
-      if (signal.aborted) throw abortError(signal.reason);
-      if (refused(finish)) throw new CloudError("refused", "The model refused to answer.");
-      if (interrupted(finish)) throw new CloudError("interrupted", "The model's answer was cut off before it finished.");
-
-      const assistant: unknown[] = text ? [{ type: "text", text }] : [];
-      for (const c of calls) assistant.push({ type: "tool-call", ...c });
-      // The assistant prefix the answer went on from becomes one message with it.
-      const last = messages[messages.length - 1];
-      if (prefixed && step === 0 && last?.role === "assistant" && Array.isArray(last.content)) {
-        messages[messages.length - 1] = { role: "assistant", content: [...(last.content as unknown[]), ...assistant] };
-      } else if (assistant.length) messages.push({ role: "assistant", content: assistant });
-      if (!calls.length) return counted;
-
-      const results: unknown[] = [];
-      const ran: Step["calls"] = [];
-      for (const c of calls) {
-        const tool = s.tools.find((t) => t.name === c.toolName);
-        let output: { type: string; value: unknown };
-        if (signal.aborted) throw abortError(signal.reason);
-        try {
-          if (!tool) throw new Error(`There is no tool named ${c.toolName}.`);
-          const value = await tool.execute(c.input);
-          output = typeof value === "string" ? { type: "text", value } : { type: "json", value: value === undefined ? null : JSON.parse(JSON.stringify(value)) };
-        } catch (e) {
-          output = { type: "error-text", value: e instanceof Error ? e.message : String(e) };
-        }
-        if (signal.aborted) throw abortError(signal.reason);
-        results.push({ type: "tool-result", toolCallId: c.toolCallId, toolName: c.toolName, output });
-        ran.push({ name: c.toolName, input: c.input, ...(output.type === "error-text" ? { output: undefined, error: String(output.value) } : { output: output.value }) });
-      }
-      messages.push({ role: "tool", content: results });
-      if (options.stopWhen?.({ index: step, text, calls: ran })) return counted;
-    }
-    throw new DOMException(`The model called tools ${MAX_STEPS} times without answering.`, "OperationError");
+      call: (call, signal) => parts(aiCall(call, s.model, signal)),
+      options: {
+        maxOutputTokens: options.maxOutputTokens ?? s.maxOutputTokens ?? DEFAULT_OUTPUT_TOKENS,
+        ...(s.temperature !== undefined && { temperature: s.temperature }),
+        ...(s.topK !== undefined && { topK: s.topK }),
+        ...(effort && { reasoning: effort }),
+        ...(options.responseConstraint && { responseFormat: { type: "json", schema: options.responseConstraint } }),
+      },
+      messages,
+      tools: s.tools,
+      signal,
+      maxSteps: options.stopWhen ? undefined : MAX_STEPS,
+      prefixed,
+      aborted: abortError,
+      failed: (code, message) => new CloudError(code, message),
+      tooMany: (n) => new DOMException(`The model called tools ${n} times without answering.`, "OperationError"),
+      onText,
+      onPart: (p) => {
+        if (p.type === "reasoning-delta") this.dispatchEvent(Object.assign(new Event("reasoning"), { delta: p.delta as string }));
+        else if (p.type === "response-metadata" && typeof p.modelId === "string") model = p.modelId;
+      },
+      onCall: (finish) => {
+        const used = usageOf(finish as StreamPart | undefined, model);
+        model = undefined;
+        for (const k of Object.keys(NO_USAGE) as (keyof Usage)[]) s.usage[k] += used[k];
+        counted = used.inputTokens + used.outputTokens > 0 ? used.inputTokens + used.outputTokens : undefined;
+        this.dispatchEvent(Object.assign(new Event("usage"), { usage: used }));
+      },
+      stopWhen: options.stopWhen && ((step) => options.stopWhen!({ index: step.index, text: step.text, calls: step.calls as Step["calls"] })),
+    });
+    return counted;
   }
 }

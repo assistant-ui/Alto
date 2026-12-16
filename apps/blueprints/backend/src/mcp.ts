@@ -36,8 +36,7 @@ import { resource } from "@assistant-ui/tap";
 import { useEffect } from "react";
 import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "appos-statewire/server";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
-import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
-import { tool } from "toolport";
+import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { Refusal, STATUSES, byOf, type Change, type Proposal, type Status, type Store } from "./store";
 
 /** The file as the MCP server reads and writes it. Blueprints (index.ts) gives it. */
@@ -140,134 +139,130 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
 
   const id = { type: "integer", description: "The proposal's number." } as const;
   const by = { type: "string", description: "Who you are, in a word or two (gardener, nom): the owner reads it next to the change." } as const;
-  const mcp = useMcpServer(
-    { state, commands },
-    {
-      name: "blueprints",
-      instructions:
-        "Blueprints: the owner's philosophies (how they judge work) and the specs of their software (one Markdown text per system, written as how it is now). A spec keeps goals, shape and the decisions the owner cares about, in short plain sentences; details stay in the code. A spec is not a constraint. The only constraints are the records in a blueprint's constraints list (read_blueprint lists them): hard rules the owner made. Nothing else is one, not even his own words, and you never write one into a text. read_blueprint, then edit with the whole new text and a one-line reason (rewrite it in place: never append a log, and prefer cutting to adding). A spec's edit applies at once and the owner reads it as a diff. A philosophy's change waits for the owner as a proposal, and so do propose_constraint (when a constraint is missing, or one doesn't fit) and remove_blueprint. A comment from the owner sends a change back to you: read_proposal, then revise it or reply (or withdraw a proposal). None of these tools decides. wait_for_events waits for proposed and decided.",
-      tools: {
-        list_blueprints: tool({
-          description: "Every blueprint (its id, title, kind, version, the code it describes, how many changes wait) and the changes still open.",
-          parameters: { type: "object", properties: {} },
-          annotations: { readOnlyHint: true },
-          execute: () => ({ blueprints: file.store.list(), open: file.store.proposals({ status: "open" }).map(({ text: _t, ...p }) => p) }),
-        }),
-        read_blueprint: tool({
-          description: "A blueprint's text as it is now (or an older version), its constraints, its open changes and its history.",
-          parameters: { type: "object", properties: { id: { type: "string", description: "Its id (harvest)." }, version: { type: "integer", description: "An older version." } }, required: ["id"] },
-          annotations: { readOnlyHint: true },
-          execute: ({ id: name, version }) =>
-            run(() => {
-              const bp = file.store.get(name);
-              const open = file.store.proposals({ status: "open", blueprint: name }).map(({ text: _t, ...p }) => p);
-              if (!bp) {
-                if (open.length) return { id: name, version: 0, text: "", open, history: [] };
-                throw new Refusal(404, "not-found", `No blueprint ${name}.`);
-              }
-              const v = version ?? bp.version;
-              const text = file.store.versionText(name, v);
-              if (text === undefined || v < 1) throw new Refusal(404, "no-version", `${name} has versions 1 to ${bp.version}.`);
-              if (version === undefined) file.store.read(name);
-              return { id: name, title: bp.title, kind: bp.kind, version: v, current: bp.version, text, ...(!bp.text && { removed: true }), constraints: file.store.constraints(name).map(({ id: n, text: rule }) => ({ id: n, text: rule })), code: bp.code, open, history: file.store.history(name) };
-            }),
-        }),
-        list_proposals: tool({
-          description: "Changes, newest first: open ones (pending: a proposal waiting for the owner; returned: back with the owner's comment) unless a status is named (applied: edits in effect).",
-          parameters: { type: "object", properties: { status: { type: "string", enum: ["open", "all", ...STATUSES] }, blueprint: { type: "string" } } },
-          annotations: { readOnlyHint: true },
-          execute: ({ status, blueprint }) => ({ proposals: file.store.proposals({ status: (status ?? "open") as Status, blueprint }).map(({ text: _t, ...p }) => p) }),
-        }),
-        read_proposal: tool({
-          description: "One change: its whole text, its conversation (the owner's comments, your replies), and its unified diff (an edit's: what it changed; a proposal's: what acknowledging it now would change).",
-          parameters: { type: "object", properties: { id }, required: ["id"] },
-          annotations: { readOnlyHint: true },
-          execute: ({ id: n }) =>
-            run(() => {
-              const p = file.store.proposal(n);
-              if (!p) throw new Refusal(404, "not-found", `No proposal ${n}.`);
-              return file.view(p) as Record<string, unknown>;
-            }),
-        }),
-        edit: tool({
-          description: "A blueprint's whole new text (or a new blueprint's, starting with its # title) and why, in one line. A spec's applies at once (status applied, its version); a philosophy's waits for the owner (status pending). A text never holds a constraint (propose_constraint). Answers its number.",
-          parameters: {
-            type: "object",
-            properties: {
-              blueprint: { type: "string", description: "The blueprint's id; for a new one, its id (from its title if left out)." },
-              kind: { type: "string", enum: ["philosophy", "spec"], description: "A new blueprint's kind: philosophy (only the owner changes it) or spec (agents edit it)." },
-              text: { type: "string", description: "The whole Markdown text, as how it is now: short, plain sentences." },
-              reason: { type: "string", description: "Why, in one line." },
-              by,
-              base: { type: "integer", description: "The version you wrote it against (default: the one there is now; 0 for a new blueprint)." },
+  const mcp = useMcpServer({
+    name: "blueprints",
+    instructions:
+      "Blueprints: the owner's philosophies (how they judge work) and the specs of their software (one Markdown text per system, written as how it is now). A spec keeps goals, shape and the decisions the owner cares about, in short plain sentences; details stay in the code. A spec is not a constraint. The only constraints are the records in a blueprint's constraints list (read_blueprint lists them): hard rules the owner made. Nothing else is one, not even his own words, and you never write one into a text. read_blueprint, then edit with the whole new text and a one-line reason (rewrite it in place: never append a log, and prefer cutting to adding). A spec's edit applies at once and the owner reads it as a diff. A philosophy's change waits for the owner as a proposal, and so do propose_constraint (when a constraint is missing, or one doesn't fit) and remove_blueprint. A comment from the owner sends a change back to you: read_proposal, then revise it or reply (or withdraw a proposal). None of these tools decides. wait_for_events waits for proposed and decided.",
+    tools: {
+      list_blueprints: tool({
+        description: "Every blueprint (its id, title, kind, version, the code it describes, how many changes wait) and the changes still open.",
+        parameters: { type: "object", properties: {} },
+        annotations: { readOnlyHint: true },
+        execute: () => ({ blueprints: file.store.list(), open: file.store.proposals({ status: "open" }).map(({ text: _t, ...p }) => p) }),
+      }),
+      read_blueprint: tool({
+        description: "A blueprint's text as it is now (or an older version), its constraints, its open changes and its history.",
+        parameters: { type: "object", properties: { id: { type: "string", description: "Its id (harvest)." }, version: { type: "integer", description: "An older version." } }, required: ["id"] },
+        annotations: { readOnlyHint: true },
+        execute: ({ id: name, version }) =>
+          run(() => {
+            const bp = file.store.get(name);
+            const open = file.store.proposals({ status: "open", blueprint: name }).map(({ text: _t, ...p }) => p);
+            if (!bp) {
+              if (open.length) return { id: name, version: 0, text: "", open, history: [] };
+              throw new Refusal(404, "not-found", `No blueprint ${name}.`);
+            }
+            const v = version ?? bp.version;
+            const text = file.store.versionText(name, v);
+            if (text === undefined || v < 1) throw new Refusal(404, "no-version", `${name} has versions 1 to ${bp.version}.`);
+            if (version === undefined) file.store.read(name);
+            return { id: name, title: bp.title, kind: bp.kind, version: v, current: bp.version, text, ...(!bp.text && { removed: true }), constraints: file.store.constraints(name).map(({ id: n, text: rule }) => ({ id: n, text: rule })), code: bp.code, open, history: file.store.history(name) };
+          }),
+      }),
+      list_proposals: tool({
+        description: "Changes, newest first: open ones (pending: a proposal waiting for the owner; returned: back with the owner's comment) unless a status is named (applied: edits in effect).",
+        parameters: { type: "object", properties: { status: { type: "string", enum: ["open", "all", ...STATUSES] }, blueprint: { type: "string" } } },
+        annotations: { readOnlyHint: true },
+        execute: ({ status, blueprint }) => ({ proposals: file.store.proposals({ status: (status ?? "open") as Status, blueprint }).map(({ text: _t, ...p }) => p) }),
+      }),
+      read_proposal: tool({
+        description: "One change: its whole text, its conversation (the owner's comments, your replies), and its unified diff (an edit's: what it changed; a proposal's: what acknowledging it now would change).",
+        parameters: { type: "object", properties: { id }, required: ["id"] },
+        annotations: { readOnlyHint: true },
+        execute: ({ id: n }) =>
+          run(() => {
+            const p = file.store.proposal(n);
+            if (!p) throw new Refusal(404, "not-found", `No proposal ${n}.`);
+            return file.view(p) as Record<string, unknown>;
+          }),
+      }),
+      edit: tool({
+        description: "A blueprint's whole new text (or a new blueprint's, starting with its # title) and why, in one line. A spec's applies at once (status applied, its version); a philosophy's waits for the owner (status pending). A text never holds a constraint (propose_constraint). Answers its number.",
+        parameters: {
+          type: "object",
+          properties: {
+            blueprint: { type: "string", description: "The blueprint's id; for a new one, its id (from its title if left out)." },
+            kind: { type: "string", enum: ["philosophy", "spec"], description: "A new blueprint's kind: philosophy (only the owner changes it) or spec (agents edit it)." },
+            text: { type: "string", description: "The whole Markdown text, as how it is now: short, plain sentences." },
+            reason: { type: "string", description: "Why, in one line." },
+            by,
+            base: { type: "integer", description: "The version you wrote it against (default: the one there is now; 0 for a new blueprint)." },
+          },
+          required: ["text", "reason"],
+        },
+        execute: ({ blueprint, kind, text, reason, by: who, base }, { caller }) => commands.as(caller).edit(blueprint, kind, text, reason, who, base),
+      }),
+      propose_constraint: tool({
+        description: "Proposes one of a blueprint's constraints, a hard rule in a line: a new one (no id), a new wording of one (its id and text), or its removal (its id and remove). It waits for the owner: only an acknowledged proposal, or the owner himself, makes or changes one. Answers its number.",
+        parameters: {
+          type: "object",
+          properties: {
+            blueprint: { type: "string", description: "The blueprint's id (harvest)." },
+            id: { type: "integer", description: "The constraint it changes or removes (read_blueprint lists them); none for a new one." },
+            text: { type: "string", description: "The rule, in one line." },
+            remove: { type: "boolean", description: "Remove the constraint named by id." },
+            reason: { type: "string", description: "Why, in one line." },
+            by,
+          },
+          required: ["blueprint", "reason"],
+        },
+        execute: ({ blueprint, id: n, text, remove, reason, by: who }, { caller }) => commands.as(caller).proposeConstraint(blueprint, n, text, remove, reason, who),
+      }),
+      remove_blueprint: tool({
+        description: "Proposes removing a blueprint (one that describes nothing any more): it waits for the owner, and its versions stay in its history. Answers its number.",
+        parameters: { type: "object", properties: { id: { type: "string", description: "The blueprint's id." }, reason: { type: "string", description: "Why, in one line." }, by }, required: ["id", "reason"] },
+        execute: ({ id: name, reason, by: who }, { caller }) => commands.as(caller).remove(name, reason, who),
+      }),
+      revise: tool({
+        description: "A change's new whole text after the owner's comment: a proposal waits for them again (it may be revised before they get to it, too); a returned edit applies at once as the next version.",
+        parameters: {
+          type: "object",
+          properties: { id, text: { type: "string" }, reason: { type: "string", description: "Why, in one line: what changed since." }, by, base: { type: "integer", description: "The version you wrote it against (default: the proposal's)." } },
+          required: ["id", "text", "reason"],
+        },
+        execute: ({ id: n, text, reason, by: who, base }, { caller }) => commands.as(caller).revise(n, text, reason, who, base),
+      }),
+      reply: tool({
+        description: "Words on a change, for the owner (an answer to their comment); its text stays as it is, and a returned change is answered.",
+        parameters: { type: "object", properties: { id, text: { type: "string" }, by }, required: ["id", "text"] },
+        execute: ({ id: n, text, by: who }, { caller }) => commands.as(caller).reply(n, text, who),
+      }),
+      withdraw: tool({
+        description: "Takes back a proposal that waits (an edit is in effect: revise it or reply instead).",
+        parameters: { type: "object", properties: { id, by }, required: ["id"] },
+        annotations: { idempotentHint: true },
+        execute: ({ id: n, by: who }, { caller }) => commands.as(caller).withdraw(n, who),
+      }),
+      set_code: tool({
+        description: "The code a blueprint describes, which the gardener reads on main: repositories on GitHub and paths in each. Replaces what was set; an empty list unbinds it.",
+        parameters: {
+          type: "object",
+          properties: {
+            id: { type: "string", description: "The blueprint's id (harvest)." },
+            code: {
+              type: "array",
+              items: { type: "object", properties: { repo: { type: "string", description: "owner/name" }, paths: { type: "array", items: { type: "string" } } }, required: ["repo", "paths"] },
             },
-            required: ["text", "reason"],
           },
-          execute: ({ blueprint, kind, text, reason, by: who, base }, { commands }) => commands.edit(blueprint, kind, text, reason, who, base),
-        }),
-        propose_constraint: tool({
-          description: "Proposes one of a blueprint's constraints, a hard rule in a line: a new one (no id), a new wording of one (its id and text), or its removal (its id and remove). It waits for the owner: only an acknowledged proposal, or the owner himself, makes or changes one. Answers its number.",
-          parameters: {
-            type: "object",
-            properties: {
-              blueprint: { type: "string", description: "The blueprint's id (harvest)." },
-              id: { type: "integer", description: "The constraint it changes or removes (read_blueprint lists them); none for a new one." },
-              text: { type: "string", description: "The rule, in one line." },
-              remove: { type: "boolean", description: "Remove the constraint named by id." },
-              reason: { type: "string", description: "Why, in one line." },
-              by,
-            },
-            required: ["blueprint", "reason"],
-          },
-          execute: ({ blueprint, id: n, text, remove, reason, by: who }, { commands }) => commands.proposeConstraint(blueprint, n, text, remove, reason, who),
-        }),
-        remove_blueprint: tool({
-          description: "Proposes removing a blueprint (one that describes nothing any more): it waits for the owner, and its versions stay in its history. Answers its number.",
-          parameters: { type: "object", properties: { id: { type: "string", description: "The blueprint's id." }, reason: { type: "string", description: "Why, in one line." }, by }, required: ["id", "reason"] },
-          execute: ({ id: name, reason, by: who }, { commands }) => commands.remove(name, reason, who),
-        }),
-        revise: tool({
-          description: "A change's new whole text after the owner's comment: a proposal waits for them again (it may be revised before they get to it, too); a returned edit applies at once as the next version.",
-          parameters: {
-            type: "object",
-            properties: { id, text: { type: "string" }, reason: { type: "string", description: "Why, in one line: what changed since." }, by, base: { type: "integer", description: "The version you wrote it against (default: the proposal's)." } },
-            required: ["id", "text", "reason"],
-          },
-          execute: ({ id: n, text, reason, by: who, base }, { commands }) => commands.revise(n, text, reason, who, base),
-        }),
-        reply: tool({
-          description: "Words on a change, for the owner (an answer to their comment); its text stays as it is, and a returned change is answered.",
-          parameters: { type: "object", properties: { id, text: { type: "string" }, by }, required: ["id", "text"] },
-          execute: ({ id: n, text, by: who }, { commands }) => commands.reply(n, text, who),
-        }),
-        withdraw: tool({
-          description: "Takes back a proposal that waits (an edit is in effect: revise it or reply instead).",
-          parameters: { type: "object", properties: { id, by }, required: ["id"] },
-          annotations: { idempotentHint: true },
-          execute: ({ id: n, by: who }, { commands }) => commands.withdraw(n, who),
-        }),
-        set_code: tool({
-          description: "The code a blueprint describes, which the gardener reads on main: repositories on GitHub and paths in each. Replaces what was set; an empty list unbinds it.",
-          parameters: {
-            type: "object",
-            properties: {
-              id: { type: "string", description: "The blueprint's id (harvest)." },
-              code: {
-                type: "array",
-                items: { type: "object", properties: { repo: { type: "string", description: "owner/name" }, paths: { type: "array", items: { type: "string" } } }, required: ["repo", "paths"] },
-              },
-            },
-            required: ["id", "code"],
-          },
-          annotations: { idempotentHint: true },
-          execute: ({ id: name, code }, { commands }) => commands.setCode(name, code),
-        }),
-        wait_for_events: waitForEvents(),
-      },
-      events: { proposed, decided },
-      eventStore: file.events.store,
+          required: ["id", "code"],
+        },
+        annotations: { idempotentHint: true },
+        execute: ({ id: name, code }, { caller }) => commands.as(caller).setCode(name, code),
+      }),
     },
-  );
+    events: { proposed, decided },
+    eventStore: file.events.store,
+  });
   return { state, commands, mcp };
 });
 

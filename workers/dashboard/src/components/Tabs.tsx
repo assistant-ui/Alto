@@ -42,7 +42,13 @@ export function Tabs<T extends string>({ label, items, value, onChange, classNam
                 onChange(target);
               }}
             >
-              {item.label}
+              {/* Over a hidden copy at the selected weight, so a tab is as wide selected as not and its neighbors stay put. */}
+              <span className="tab-label">
+                <span>{item.label}</span>
+                <span className="tab-label-sizer" aria-hidden>
+                  {item.label}
+                </span>
+              </span>
             </button>
           ))}
         </div>

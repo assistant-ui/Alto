@@ -37,8 +37,7 @@ import { resource } from "@assistant-ui/tap";
 import { canWrite, statewireFile, type AppOSClaims, type FileEvents, type Sql as FileSql } from "appos-statewire/server";
 import { ANY, readFilter, StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useEffect, useState } from "react";
-import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
-import { tool, toolResult } from "toolport";
+import { tool, toolResult, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { isOn, isReadOnly, LOG_DETAIL_CHARS, LOG_SHOWN, MAX_CONNECTIONS, parseConnectionUrl, slugFor, type Connection, type LogEntry, type Store } from "./store";
 import { connectionFetch, mcpUpstream, NOT_CONNECTED, UpstreamError, type CallToolResult, type Connections, type Upstream } from "./upstream";
 
@@ -340,7 +339,7 @@ const SwitchboardHost = resource((file: SwitchboardFile) => {
   // request: rebuilt in place whenever the catalog changes, so a tools/list right after a command already has it.
   const [tools] = useState(() => ({}) as Record<string, ReturnType<typeof tool>>);
   rebuild = () => {
-    for (const name of Object.keys(tools)) if (name !== "wait_for_events" && name !== `${RESERVED}.connect`) delete tools[name];
+    for (const name of Object.keys(tools)) if (name !== `${RESERVED}.connect`) delete tools[name];
     const off = store.off();
     for (const c of store.connections()) {
       if (c.status !== "ok" || waiting(c)) continue;
@@ -353,9 +352,9 @@ const SwitchboardHost = resource((file: SwitchboardFile) => {
           parameters: (t.inputSchema?.type === "object" ? t.inputSchema : { type: "object", properties: {} }) as { type: "object" },
           ...(t.outputSchema && { outputSchema: t.outputSchema }),
           ...(t.annotations && { annotations: t.annotations }),
-          // Through the command, which knows who calls (statewire binds an MCP request's commands to its caller).
-          execute: async (args: Record<string, unknown>, ctx) =>
-            passThrough(await (ctx as unknown as { commands: Commands }).commands.call({ connection: c.slug, tool: t.name, arguments: args })),
+          // Through the command, run as the MCP request's caller, so it knows who calls.
+          execute: async (args: Record<string, unknown>, { caller }) =>
+            passThrough(await commands.as(caller).call({ connection: c.slug, tool: t.name, arguments: args })),
         });
       }
     }
@@ -367,26 +366,22 @@ const SwitchboardHost = resource((file: SwitchboardFile) => {
         properties: { name: { type: "string", description: "What to call it, such as Twenty." }, url: { type: "string", description: "The MCP server's https URL." } },
         required: ["name", "url"],
       },
-      execute: async ({ name, url }: { name: string; url: string }, ctx) => {
-        const added = await (ctx as unknown as { commands: Commands }).commands.add({ name, url });
+      execute: async ({ name, url }: { name: string; url: string }, { caller }) => {
+        const added = await commands.as(caller).add({ name, url });
         return { ...added, next: "The file's owner connects it on Switchboard's page in appOS, where they sign in at the server or give its key. Keys and sign-ins never go through agents." };
       },
     });
-    tools.wait_for_events ??= waitForEvents();
   };
   if (Object.keys(tools).length === 0) rebuild();
 
-  const mcp = useMcpServer(
-    { state, commands },
-    {
-      name: "switchboard",
-      instructions:
-        "Switchboard: every tool of the connections in this file, named <connection>.<tool>. Each description starts with [<connection>] and speaks for that connection alone. wait_for_events waits for `called`, each call made through this file.",
-      tools,
-      events: { called },
-      eventStore: file.events.store,
-    },
-  );
+  const mcp = useMcpServer({
+    name: "switchboard",
+    instructions:
+      "Switchboard: every tool of the connections in this file, named <connection>.<tool>. Each description starts with [<connection>] and speaks for that connection alone. wait_for_events waits for `called`, each call made through this file.",
+    tools,
+    events: { called },
+    eventStore: file.events.store,
+  });
   const filter: StatewireHost.FilterDecider = (_protocol, _key, attach) => (isOwner(attach.caller.claims) ? null : WITHOUT_ADDRESS);
   return { state, commands, mcp, filter };
 });

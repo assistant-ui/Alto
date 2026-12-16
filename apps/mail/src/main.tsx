@@ -93,12 +93,12 @@ function useMessage(worker: LiveWorker, id: string | undefined) {
     if (!id) return;
     let live = true;
     setProblem(undefined);
-    void keptGet<{ message: MailMessage; at: number }>(`message:${id}`).then((k) => live && k && setShown((s) => (s?.id === id ? s : { id, ...k })));
+    void keptGet<{ message: MailMessage; at: number }>(worker.id, `message:${id}`).then((k) => live && k && setShown((s) => (s?.id === id ? s : { id, ...k })));
     callDirect<Kept<{ message: MailMessage }>>(worker, "message", id)
       .then((r) => {
         if (!live) return;
         setShown({ id, message: r.message, at: r.at, ...(r.stale && { stale: r.stale }) });
-        void keptPut(`message:${id}`, { message: r.message, at: r.at });
+        void keptPut(worker.id, `message:${id}`, { message: r.message, at: r.at });
       })
       .catch((e) => live && setProblem(errorText(e)));
     return () => {
@@ -197,11 +197,11 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    void keptGet<MailFolder[]>("folders").then((f) => f && setFolders((now) => (now.length ? now : f)));
+    void keptGet<MailFolder[]>(worker.id, "folders").then((f) => f && setFolders((now) => (now.length ? now : f)));
     callDirect<MailFolder[]>(worker, "folders").then(
       (f) => {
         setFolders(f);
-        void keptPut("folders", f);
+        void keptPut(worker.id, "folders", f);
       },
       () => undefined,
     );
@@ -212,12 +212,12 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
       let live = true;
       setLoading(true);
       setProblem(undefined);
-      void keptGet<Kept<MailList>>(`list:${q}`).then((k) => live && k && setList((now) => (now?.query === q ? now : { ...k, query: q })));
+      void keptGet<Kept<MailList>>(worker.id, `list:${q}`).then((k) => live && k && setList((now) => (now?.query === q ? now : { ...k, query: q })));
       callDirect<Kept<MailList>>(worker, "list", q, { limit: n })
         .then((r) => {
           if (!live) return;
           setList({ ...r, query: q });
-          void keptPut(`list:${q}`, r);
+          void keptPut(worker.id, `list:${q}`, r);
         })
         .catch((e) => live && setProblem(errorText(e)))
         .finally(() => live && setLoading(false));
@@ -335,13 +335,13 @@ function App({ worker }: { worker: LiveWorker }) {
       (s) => {
         setStatus(s);
         setProblem(undefined);
-        void keptPut("status", s);
+        void keptPut(worker.id, "status", s);
       },
       (e) => setProblem(errorText(e)),
     );
   }, [worker]);
   useEffect(() => {
-    void keptGet<Status>("status").then((s) => s && setStatus((now) => now ?? s));
+    void keptGet<Status>(worker.id, "status").then((s) => s && setStatus((now) => now ?? s));
     refresh();
   }, [refresh]);
 

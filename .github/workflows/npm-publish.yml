@@ -39,6 +39,7 @@ jobs:
       - uses: ./.github/actions/setup
       - run: node scripts/check-exports.mjs --publish=packages/${{ matrix.package }}
       - run: pnpm ${{ matrix.package == 'appos-client' && 'client' || 'host' }}:build
+      - run: node scripts/check-dist-imports.mjs packages/${{ matrix.package }}
       # A version npm has staged but not yet released is invisible to npm view; the publish step skips it on npm's 409.
       - name: Is this version on npm yet?
         working-directory: packages/${{ matrix.package }}

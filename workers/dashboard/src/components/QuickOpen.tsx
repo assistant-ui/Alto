@@ -19,7 +19,7 @@ const SHOWN = 50;
 const SHELL_ICON = { name: PRODUCT_NAME, icon: "/icons/icon.svg", appKey: "appos" };
 
 /** Home's Store tab (src/pages/Dashboard.tsx): a place only for the store's members. */
-const STORE = { name: "App Store", path: "/home?tab=store", meta: PRODUCT_NAME };
+const STORE = { name: "App Store", path: "/?tab=store", meta: PRODUCT_NAME };
 
 /** appOS's own places, as its menus reach them: the store, Settings at each of its panes (components/Settings.tsx), and Dev. */
 const PLACES: ({ name: string; meta: string } & Where)[] = [

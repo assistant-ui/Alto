@@ -46,4 +46,4 @@ The holder serves every app's AI calls: `appos.LanguageModel` on a page, and the
 - With no holder, appOS's own gateway serves the call with the key in Settings, as before.
 - Coming next: a `trustedAI` call, where the caller sets a destination rule, like "only Anthropic, with zero retention". The holder must keep to it or refuse. The `/v1/` path leaves room for it.
 
-[AI Gateway](https://appos.assistant-ui.workers.dev/home?install=/apps/aigateway/aigateway.swbn) is appOS's own: the person's Anthropic, OpenAI and Google keys, each shown only by its last four, and which apps called it each day. A call that names a provider with no key goes to the first provider that has one.
+[AI Gateway](https://appos.assistant-ui.workers.dev/?install=/apps/aigateway/aigateway.swbn) is appOS's own: the person's Anthropic, OpenAI and Google keys, each shown only by its last four, and which apps called it each day. A call that names a provider with no key goes to the first provider that has one.

@@ -118,3 +118,70 @@ test("a CLI with no proof (aui-auth 0.3.0) still gets an unbound login, as a bea
   const again = (await (await auth.handle(form({ grant_type: "refresh_token", refresh_token: got.refresh_token })))!.json()) as { token_type: string };
   assert.equal(again.token_type, "Bearer");
 });
+
+/**
+ * A host whose store answers late when asked to: `hold` gives the next `get` of a key (after `skip` of them) a value
+ * read when it is called, and lets it answer only at `release`, as a slow disk does.
+ */
+function slowHost() {
+  const kv = new Map<string, unknown>();
+  let held: { key: string; skip: number; arrive: () => void; gate: Promise<void> } | undefined;
+  const store = {
+    async get<T>(k: string) {
+      const v = structuredClone(kv.get(k)) as T | undefined;
+      if (held?.key === k && held.skip-- === 0) {
+        const { arrive, gate } = held;
+        held = undefined;
+        arrive();
+        await gate;
+      }
+      return v;
+    },
+    async put(k: string, v: unknown) {
+      kv.set(k, structuredClone(v));
+    },
+  };
+  const hold = (key: string, skip = 0) => {
+    let arrive!: () => void;
+    let release!: () => void;
+    const reached = new Promise<void>((r) => (arrive = r));
+    held = { key, skip, arrive, gate: new Promise<void>((r) => (release = r)) };
+    return { reached, release };
+  };
+  return { auth: singleUserAuth({ origin: HOST, user: { id: "simon", name: "Simon" }, store }), hold };
+}
+
+test("a CLI refreshing as the owner revokes its login can't bring the login back", async () => {
+  // Where the refresh's read of the logins answers late: the one that finds its login, or the one it writes back over.
+  for (const [skip, expected] of [
+    [0, 400],
+    [1, 200],
+  ] as const) {
+    const { auth, hold } = slowHost();
+    const code = (await (await auth.handle(new Request(`${HOST}/api/auth/device/code`, { method: "POST", body: new URLSearchParams({ resource: APP }) })))!.json()) as { device_code: string; user_code: string };
+    await auth.approve(code.user_code, { agent: "nom", app: APP });
+    const got = (await (await auth.handle(form({ grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: code.device_code })))!.json()) as { refresh_token: string };
+    const [login] = await auth.logins();
+    const refresh = async (refresh_token: string) => {
+      const answer = (await auth.handle(form({ grant_type: "refresh_token", refresh_token })))!;
+      return { status: answer.status, body: (await answer.json()) as { error?: string; refresh_token?: string; access_token?: string } };
+    };
+
+    // The refresh reads the logins; the owner's revoke runs before that read answers.
+    const read = hold("auth:logins", skip);
+    const refreshing = refresh(got.refresh_token);
+    await read.reached;
+    const revoking = auth.revoke(login!.id);
+    read.release();
+    const [refreshed, revoked] = await Promise.all([refreshing, revoking]);
+
+    assert.equal(revoked, true);
+    assert.equal(refreshed.status, expected, `skip ${skip}: ${JSON.stringify(refreshed.body)}`);
+    if (expected === 400) assert.equal(refreshed.body.error, "invalid_grant");
+    // The login is gone, and so is every token it had: the old refresh token, and any the refresh got.
+    assert.deepEqual(await auth.logins(), []);
+    assert.equal((await refresh(got.refresh_token)).body.error, "invalid_grant");
+    if (refreshed.body.refresh_token) assert.equal((await refresh(refreshed.body.refresh_token)).body.error, "invalid_grant");
+    if (refreshed.body.access_token) assert.equal(await auth.verify(refreshed.body.access_token), null);
+  }
+});

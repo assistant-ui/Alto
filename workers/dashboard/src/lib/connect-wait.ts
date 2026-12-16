@@ -1,4 +1,6 @@
 // "Connect <host>" for a host the browser kept out (dbat.ts reachHost): how long the shell waits for its broker after.
+// And the trip to a host's DBAT sign-in and back (dbat.ts connectHost, connectAddedHost): what the tab keeps for it.
+import { webOrigin } from "./web-origin.ts";
 
 /**
  * What the broker said once Continue's step is done: `signedIn` resolves when it went (true: the broker is framed
@@ -19,8 +21,44 @@ export async function wordAfterSignIn<W>(signedIn: Promise<boolean>, listen: (sa
 /** How long a page kept for the return from a host's sign-in (dbat.ts connectHost) stays good. */
 export const RETURN_MS = 15 * 60_000;
 
-/** What connectHost keeps for the return: the page it left, and when. */
-export const returnNote = (path: string, now = Date.now()) => JSON.stringify({ path, at: now });
+/**
+ * What a trip to a host's sign-in keeps for the return: the page to go back to (none: Settings' Accounts, where Add
+ * account started), when, and the host (its origin), whose broker the shell frames as soon as it is back, so the
+ * browser's OK for it (storage access) is asked then, not when an app first needs the host.
+ */
+export const returnNote = (path: string | undefined, now = Date.now(), host?: string) =>
+  JSON.stringify({ ...(path !== undefined && { path }), at: now, ...(host && { host }) });
+
+/** The host a return note names (an https origin, http on this machine), written within RETURN_MS; else undefined. */
+export function hostFrom(raw: string | null, now = Date.now()): string | undefined {
+  let note: { host?: unknown; at?: unknown };
+  try {
+    note = JSON.parse(raw ?? "null") ?? {};
+  } catch {
+    return undefined;
+  }
+  const { host, at } = note;
+  return typeof at === "number" && now - at >= 0 && now - at < RETURN_MS ? webOrigin(host) : undefined;
+}
+
+/**
+ * A host's DBAT sign-in (dbat_signin_endpoint), from its /.well-known/openid-configuration, for this shell: undefined when
+ * the host has none, names another issuer, or puts it on another origin.
+ */
+export function dbatSignInUrl(meta: unknown, host: string, clientId: string, redirectUri: string): string | undefined {
+  const m = meta as { issuer?: unknown; dbat_signin_endpoint?: unknown } | null;
+  if (!m || typeof m !== "object" || m.issuer !== host || typeof m.dbat_signin_endpoint !== "string") return undefined;
+  let u: URL;
+  try {
+    u = new URL(m.dbat_signin_endpoint);
+  } catch {
+    return undefined;
+  }
+  if (u.origin !== host || u.username || u.password) return undefined;
+  u.searchParams.set("client_id", clientId);
+  u.searchParams.set("redirect_uri", redirectUri);
+  return u.href;
+}
 
 /** The page to go back to, from what connectHost kept: a path here, written within RETURN_MS; else undefined. */
 export function returnFrom(raw: string | null, now = Date.now()): string | undefined {

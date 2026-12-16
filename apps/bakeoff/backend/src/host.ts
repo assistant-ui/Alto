@@ -50,8 +50,7 @@ import { resource } from "@assistant-ui/tap";
 import { canWrite, statewireFile, type AppOSClaims, type FileEvents, type Sql as FileSql } from "appos-statewire/server";
 import { StatewireReject, getStateHost, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useEffect, useState } from "react";
-import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
-import { tool } from "toolport";
+import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { CRAFT_LIMITS, IMAGE_NAME, MODES, OFFERED, PLACES, STEPS, imageKey, imageType, isPlace, merge, refusal, type Answer, type Check, type Craft, type Mode, type Place, type Report } from "./craft";
 import { AGENTS, EFFORTS, KINDS, KINDS_OF_RUN, LIMITS, MODELS, appKey, convertPrompt, defaultModel, isAgent, isEffort, isModel, type Agent, type Commit, type Detail, type Entry, type File, type Kind, type Run, type Store, type TraceChunk, type TracePart } from "./store";
 
@@ -559,242 +558,238 @@ const BakeoffHost = resource((file: BakeoffFile) => {
     },
   });
 
-  const mcp = useMcpServer(
-    { state, commands },
-    {
-      name: "bakeoff",
-      instructions:
-        "Bakeoff runs coding agents on prompts, each in a fresh empty repository, and keeps what each built. start queues a run; craft queues Craft Anything on a request (rebuilding a web address, or from the request alone), and answer answers its questions; list and get read them; play makes a finished run's output an appOS app (a convert run). A runner waits for queued (wait_for_events), takes a run with claim, reports the agent's output with log, sends the repository's files with add_files, the agent's own session files with add_trace, a craft run's progress with progress and its check pictures with add_image, a convert or craft run's signed app with add_app, and ends the run with finish.",
-      tools: {
-        list: tool({
-          description: "Every run, newest first, without output or files; and agents, the agents the file's runners run.",
-          parameters: { type: "object", properties: {} },
-          annotations: { readOnlyHint: true },
-          execute: () => ({ runs: state.runs, agents: state.agents }),
-        }),
-        get: tool({
-          description: "One run, with the agent's output, the repository's files at its end, its commits and its trace (the agent's own session files, in pieces: a file's text is its pieces in order).",
-          parameters: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
-          annotations: { readOnlyHint: true },
-          execute: ({ id }) => ({ run: runOf(id), ...file.runs.detail(id) }),
-        }),
-        start: tool({
-          description: `Queues a run: the agent (claude-code if none) gets exactly this prompt (up to ${LIMITS.prompt} characters) in an empty repository, on the model and effort asked for (${(Object.keys(AGENTS) as Agent[]).map((a) => `${AGENTS[a]}: ${Object.keys(MODELS[a]).join(", ")}, ${defaultModel(a)} if none; effort ${EFFORTS[a].levels.join(", ")}, ${EFFORTS[a].default} if none`).join(". ")}). A runner takes it only if it runs that agent: list's agents says which do. Answers its id.`,
-          parameters: {
-            type: "object",
-            properties: {
-              prompt: { type: "string" },
-              agent: { type: "string", enum: Object.keys(AGENTS) },
-              model: { type: "string", enum: [...new Set(Object.values(MODELS).flatMap(Object.keys))] },
-              effort: { type: "string", enum: [...new Set(Object.values(EFFORTS).flatMap((e) => e.levels))] },
-            },
-            required: ["prompt"],
+  const mcp = useMcpServer({
+    name: "bakeoff",
+    instructions:
+      "Bakeoff runs coding agents on prompts, each in a fresh empty repository, and keeps what each built. start queues a run; craft queues Craft Anything on a request (rebuilding a web address, or from the request alone), and answer answers its questions; list and get read them; play makes a finished run's output an appOS app (a convert run). A runner waits for queued (wait_for_events), takes a run with claim, reports the agent's output with log, sends the repository's files with add_files, the agent's own session files with add_trace, a craft run's progress with progress and its check pictures with add_image, a convert or craft run's signed app with add_app, and ends the run with finish.",
+    tools: {
+      list: tool({
+        description: "Every run, newest first, without output or files; and agents, the agents the file's runners run.",
+        parameters: { type: "object", properties: {} },
+        annotations: { readOnlyHint: true },
+        execute: () => ({ runs: state.runs, agents: state.agents }),
+      }),
+      get: tool({
+        description: "One run, with the agent's output, the repository's files at its end, its commits and its trace (the agent's own session files, in pieces: a file's text is its pieces in order).",
+        parameters: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
+        annotations: { readOnlyHint: true },
+        execute: ({ id }) => ({ run: runOf(id), ...file.runs.detail(id) }),
+      }),
+      start: tool({
+        description: `Queues a run: the agent (claude-code if none) gets exactly this prompt (up to ${LIMITS.prompt} characters) in an empty repository, on the model and effort asked for (${(Object.keys(AGENTS) as Agent[]).map((a) => `${AGENTS[a]}: ${Object.keys(MODELS[a]).join(", ")}, ${defaultModel(a)} if none; effort ${EFFORTS[a].levels.join(", ")}, ${EFFORTS[a].default} if none`).join(". ")}). A runner takes it only if it runs that agent: list's agents says which do. Answers its id.`,
+        parameters: {
+          type: "object",
+          properties: {
+            prompt: { type: "string" },
+            agent: { type: "string", enum: Object.keys(AGENTS) },
+            model: { type: "string", enum: [...new Set(Object.values(MODELS).flatMap(Object.keys))] },
+            effort: { type: "string", enum: [...new Set(Object.values(EFFORTS).flatMap((e) => e.levels))] },
           },
-          execute: ({ prompt, agent, model, effort }, { commands }) => commands.start(prompt, agent as Agent | undefined, model, effort),
-        }),
-        play: tool({
-          description: "Makes a finished build run's output an app you can play (a convert or craft run made one already): queues a convert run, in which an agent turns the output into an appOS app and the runner packs and signs it. Answers the convert run's id; a run that has one already (not failed) answers that one.",
-          parameters: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
-          execute: ({ id }, { commands }) => commands.play(id),
-        }),
-        craft: tool({
-          description: `Queues a craft run: Craft Anything studies target (a web address; none: it builds from the request alone) and has Claude Code rebuild it from request. mode clean (the default, Clean room: only what a visitor sees) or deep (it reads the target's own code; only on: local). on local (the default, and for now the only place: a runner on the owner's computer). Answers its id; follow it with get, and answer its questions with answer.`,
-          parameters: {
-            type: "object",
-            properties: {
-              request: { type: "string" },
-              target: { type: "string" },
-              mode: { type: "string", enum: Object.keys(MODES) },
-              on: { type: "string", enum: [...OFFERED] },
-            },
-            required: ["request"],
+          required: ["prompt"],
+        },
+        execute: ({ prompt, agent, model, effort }, { caller }) => commands.as(caller).start(prompt, agent as Agent | undefined, model, effort),
+      }),
+      play: tool({
+        description: "Makes a finished build run's output an app you can play (a convert or craft run made one already): queues a convert run, in which an agent turns the output into an appOS app and the runner packs and signs it. Answers the convert run's id; a run that has one already (not failed) answers that one.",
+        parameters: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
+        execute: ({ id }, { caller }) => commands.as(caller).play(id),
+      }),
+      craft: tool({
+        description: `Queues a craft run: Craft Anything studies target (a web address; none: it builds from the request alone) and has Claude Code rebuild it from request. mode clean (the default, Clean room: only what a visitor sees) or deep (it reads the target's own code; only on: local). on local (the default, and for now the only place: a runner on the owner's computer). Answers its id; follow it with get, and answer its questions with answer.`,
+        parameters: {
+          type: "object",
+          properties: {
+            request: { type: "string" },
+            target: { type: "string" },
+            mode: { type: "string", enum: Object.keys(MODES) },
+            on: { type: "string", enum: [...OFFERED] },
           },
-          execute: ({ request, target, mode, on }, { commands }) => commands.craft(request, target, mode as Mode | undefined, on as Place | undefined),
-        }),
-        answer: tool({
-          description: "Answers a card a running craft run waits on (get's craft.cards, the open ones without an answer): a question with choice (one of its choices) or text (if it takes text), an approval with allow (and always, for the rest of the run's project).",
-          parameters: {
-            type: "object",
-            properties: { id: { type: "integer" }, card: { type: "string" }, choice: { type: "string" }, text: { type: "string" }, allow: { type: "boolean" }, always: { type: "boolean" } },
-            required: ["id", "card"],
+          required: ["request"],
+        },
+        execute: ({ request, target, mode, on }, { caller }) => commands.as(caller).craft(request, target, mode as Mode | undefined, on as Place | undefined),
+      }),
+      answer: tool({
+        description: "Answers a card a running craft run waits on (get's craft.cards, the open ones without an answer): a question with choice (one of its choices) or text (if it takes text), an approval with allow (and always, for the rest of the run's project).",
+        parameters: {
+          type: "object",
+          properties: { id: { type: "integer" }, card: { type: "string" }, choice: { type: "string" }, text: { type: "string" }, allow: { type: "boolean" }, always: { type: "boolean" } },
+          required: ["id", "card"],
+        },
+        execute: ({ id, card, ...answer }, { caller }) => commands.as(caller).answer(id, card, answer as Answer),
+      }),
+      claim: tool({
+        description: "For a runner: takes the oldest queued run for one of its agents and kinds that runs where it does, now running there, or answers run: null. The runs this runner left running fail first.",
+        parameters: {
+          type: "object",
+          properties: {
+            runner: { type: "string", description: "This runner's name, the same at every start." },
+            agents: { type: "array", items: { type: "string", enum: Object.keys(AGENTS) } },
+            kinds: { type: "array", items: { type: "string", enum: [...KINDS_OF_RUN] }, description: "The kinds of run it runs: build (the default), convert (a run with from: make that run's output an appOS app) and craft (Craft Anything on a request)." },
+            on: { type: "string", enum: Object.keys(PLACES), description: "Where it runs: local, a runner on the owner's computer, or cloud, appOS's." },
+            ticket: { type: "string", description: "New for each claim, the same when it is sent again after a lost answer: the run that claim took comes back, not failed." },
           },
-          execute: ({ id, card, ...answer }, { commands }) => commands.answer(id, card, answer as Answer),
-        }),
-        claim: tool({
-          description: "For a runner: takes the oldest queued run for one of its agents and kinds that runs where it does, now running there, or answers run: null. The runs this runner left running fail first.",
-          parameters: {
-            type: "object",
-            properties: {
-              runner: { type: "string", description: "This runner's name, the same at every start." },
-              agents: { type: "array", items: { type: "string", enum: Object.keys(AGENTS) } },
-              kinds: { type: "array", items: { type: "string", enum: [...KINDS_OF_RUN] }, description: "The kinds of run it runs: build (the default), convert (a run with from: make that run's output an appOS app) and craft (Craft Anything on a request)." },
-              on: { type: "string", enum: Object.keys(PLACES), description: "Where it runs: local, a runner on the owner's computer, or cloud, appOS's." },
-              ticket: { type: "string", description: "New for each claim, the same when it is sent again after a lost answer: the run that claim took comes back, not failed." },
-            },
-            required: ["runner", "agents"],
-          },
-          execute: ({ runner, agents, kinds, on, ticket }, { commands }) => commands.claim(runner, agents as Agent[], kinds as Kind[] | undefined, on as Place | undefined, ticket as string | undefined),
-        }),
-        progress: tool({
-          description: `For a runner, at each look at a running craft run: Craft Anything's status and its label, its step (${Object.keys(STEPS).join(", ")}), its note, the questions it waits on and its checks (each with the names of its pictures, sent with add_image). Answers the answers given to its cards since, to hand Craft Anything.`,
-          parameters: {
-            type: "object",
-            properties: {
-              id: { type: "integer" },
-              status: { type: "string" },
-              label: { type: "string" },
-              step: { type: "string", enum: Object.keys(STEPS) },
-              note: { type: "string" },
-              questions: {
-                type: "array",
-                items: {
-                  type: "object",
-                  properties: { id: { type: "string" }, kind: { type: "string", enum: ["question", "approval"] }, title: { type: "string" }, detail: { type: "string" }, choices: { type: "array", items: { type: "string" } }, text: { type: "boolean" } },
-                  required: ["id", "kind", "title", "choices", "text"],
-                },
-              },
-              delivered: { type: "array", items: { type: "string" }, description: "The cards whose answers this runner handed Craft Anything. With it, an answer not among them comes back at every look until it is." },
-              checks: {
-                type: "array",
-                items: {
-                  type: "object",
-                  properties: {
-                    round: { type: "integer" },
-                    check: { type: "string" },
-                    passed: { type: "boolean" },
-                    similarity: { type: "number" },
-                    note: { type: "string" },
-                    images: { type: "array", items: { type: "string" } },
-                    claims: { type: "array", items: { type: "object", properties: { title: { type: "string" }, passed: { type: "boolean" }, detail: { type: "string" } }, required: ["title", "passed"] } },
-                  },
-                  required: ["round", "check", "passed", "note", "images", "claims"],
-                },
+          required: ["runner", "agents"],
+        },
+        execute: ({ runner, agents, kinds, on, ticket }, { caller }) => commands.as(caller).claim(runner, agents as Agent[], kinds as Kind[] | undefined, on as Place | undefined, ticket as string | undefined),
+      }),
+      progress: tool({
+        description: `For a runner, at each look at a running craft run: Craft Anything's status and its label, its step (${Object.keys(STEPS).join(", ")}), its note, the questions it waits on and its checks (each with the names of its pictures, sent with add_image). Answers the answers given to its cards since, to hand Craft Anything.`,
+        parameters: {
+          type: "object",
+          properties: {
+            id: { type: "integer" },
+            status: { type: "string" },
+            label: { type: "string" },
+            step: { type: "string", enum: Object.keys(STEPS) },
+            note: { type: "string" },
+            questions: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: { id: { type: "string" }, kind: { type: "string", enum: ["question", "approval"] }, title: { type: "string" }, detail: { type: "string" }, choices: { type: "array", items: { type: "string" } }, text: { type: "boolean" } },
+                required: ["id", "kind", "title", "choices", "text"],
               },
             },
-            required: ["id", "status", "label", "questions", "checks"],
-          },
-          execute: ({ id, delivered, ...report }, { commands }) => commands.progress(id, report as Report, delivered),
-        }),
-        add_image: tool({
-          description: `For a runner: a picture a running craft run's check took (.png, .jpg or .webp, up to ${CRAFT_LIMITS.image} bytes), base64 in parts of at most ${LIMITS.appPart} characters from part 0 (which replaces any before it).`,
-          parameters: {
-            type: "object",
-            properties: { id: { type: "integer" }, name: { type: "string" }, part: { type: "integer" }, data: { type: "string" } },
-            required: ["id", "name", "part", "data"],
-          },
-          execute: ({ id, name, part, data }, { commands }) => commands.addImage(id, name, part, data),
-        }),
-        add_app: tool({
-          description: `For a runner: a running convert or craft run's signed app bundle (.swbn), base64, in parts of at most ${LIMITS.appPart} characters, in order from part 0 (which replaces any before it). With the last part, app { name, did }.`,
-          parameters: {
-            type: "object",
-            properties: {
-              id: { type: "integer" },
-              part: { type: "integer" },
-              data: { type: "string" },
-              app: { type: "object", properties: { name: { type: "string" }, did: { type: "string" } }, required: ["name", "did"] },
-            },
-            required: ["id", "part", "data"],
-          },
-          execute: ({ id, part, data, app }, { commands }) => commands.addApp(id, part, data, app as { name: string; did: string } | undefined),
-        }),
-        log: tool({
-          description: `For a runner: appends the agent's output to a running run (each entry up to ${LIMITS.entry} characters), and with model, the model the agent says it runs on.`,
-          parameters: {
-            type: "object",
-            properties: {
-              id: { type: "integer" },
-              entries: {
-                type: "array",
-                items: {
-                  type: "object",
-                  properties: {
-                    kind: { type: "string", enum: [...KINDS] },
-                    text: { type: "string", description: "What the agent said; a tool's name, a space and its main argument; what a tool answered; or a note." },
-                    call: { type: "string", description: "The agent's id for a tool call, on the call and on its result." },
-                    error: { type: "boolean", description: "On a result: the tool failed." },
-                    title: { type: "string", description: "On a tool call: its own summary of itself, such as Bash's description." },
-                  },
-                  required: ["kind", "text"],
+            delivered: { type: "array", items: { type: "string" }, description: "The cards whose answers this runner handed Craft Anything. With it, an answer not among them comes back at every look until it is." },
+            checks: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  round: { type: "integer" },
+                  check: { type: "string" },
+                  passed: { type: "boolean" },
+                  similarity: { type: "number" },
+                  note: { type: "string" },
+                  images: { type: "array", items: { type: "string" } },
+                  claims: { type: "array", items: { type: "object", properties: { title: { type: "string" }, passed: { type: "boolean" }, detail: { type: "string" } }, required: ["title", "passed"] } },
                 },
+                required: ["round", "check", "passed", "note", "images", "claims"],
               },
-              model: { type: "string" },
-              ticket: { type: "string", description: "New for each call, the same when it is sent again after a lost answer: the entries aren't added twice." },
             },
-            required: ["id", "entries"],
           },
-          execute: ({ id, entries, model, ticket }, { commands }) => commands.log(id, entries as Omit<Entry, "at">[], model, ticket as string | undefined),
-        }),
-        add_files: tool({
-          description: `For a runner: adds or replaces files of a running run's repository, and removes the paths in removed: while the agent works, its working tree so far; at its end, the repository at its last commit. A file has its text, or skipped (binary, or past ${LIMITS.fileText} characters). Send them in batches under 1 MB.`,
-          parameters: {
-            type: "object",
-            properties: {
-              id: { type: "integer" },
-              files: {
-                type: "array",
-                items: {
-                  type: "object",
-                  properties: { path: { type: "string" }, size: { type: "integer" }, lines: { type: "integer" }, text: { type: "string" }, skipped: { type: "string", enum: ["binary", "too-large"] }, oid: { type: "string", description: "Its git blob id." }, mode: { type: "string", enum: ["100755", "120000"], description: "An executable's or a link's git mode." } },
-                  required: ["path", "size", "lines"],
+          required: ["id", "status", "label", "questions", "checks"],
+        },
+        execute: ({ id, delivered, ...report }, { caller }) => commands.as(caller).progress(id, report as Report, delivered),
+      }),
+      add_image: tool({
+        description: `For a runner: a picture a running craft run's check took (.png, .jpg or .webp, up to ${CRAFT_LIMITS.image} bytes), base64 in parts of at most ${LIMITS.appPart} characters from part 0 (which replaces any before it).`,
+        parameters: {
+          type: "object",
+          properties: { id: { type: "integer" }, name: { type: "string" }, part: { type: "integer" }, data: { type: "string" } },
+          required: ["id", "name", "part", "data"],
+        },
+        execute: ({ id, name, part, data }, { caller }) => commands.as(caller).addImage(id, name, part, data),
+      }),
+      add_app: tool({
+        description: `For a runner: a running convert or craft run's signed app bundle (.swbn), base64, in parts of at most ${LIMITS.appPart} characters, in order from part 0 (which replaces any before it). With the last part, app { name, did }.`,
+        parameters: {
+          type: "object",
+          properties: {
+            id: { type: "integer" },
+            part: { type: "integer" },
+            data: { type: "string" },
+            app: { type: "object", properties: { name: { type: "string" }, did: { type: "string" } }, required: ["name", "did"] },
+          },
+          required: ["id", "part", "data"],
+        },
+        execute: ({ id, part, data, app }, { caller }) => commands.as(caller).addApp(id, part, data, app as { name: string; did: string } | undefined),
+      }),
+      log: tool({
+        description: `For a runner: appends the agent's output to a running run (each entry up to ${LIMITS.entry} characters), and with model, the model the agent says it runs on.`,
+        parameters: {
+          type: "object",
+          properties: {
+            id: { type: "integer" },
+            entries: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  kind: { type: "string", enum: [...KINDS] },
+                  text: { type: "string", description: "What the agent said; a tool's name, a space and its main argument; what a tool answered; or a note." },
+                  call: { type: "string", description: "The agent's id for a tool call, on the call and on its result." },
+                  error: { type: "boolean", description: "On a result: the tool failed." },
+                  title: { type: "string", description: "On a tool call: its own summary of itself, such as Bash's description." },
                 },
+                required: ["kind", "text"],
               },
-              removed: { type: "array", items: { type: "string" }, description: "Paths gone since the last send." },
             },
-            required: ["id", "files"],
+            model: { type: "string" },
+            ticket: { type: "string", description: "New for each call, the same when it is sent again after a lost answer: the entries aren't added twice." },
           },
-          execute: ({ id, files, removed }, { commands }) => commands.addFiles(id, files as File[], removed as string[] | undefined),
-        }),
-        add_trace: tool({
-          description: `For a runner: the agent's own session files as they grow (Claude Code's, by their path under ~/.claude/projects; Antigravity's, under ~/.gemini/antigravity-cli). Each part is text at character at of its file: at is what the file holds so far, to append, or 0 to start the file over; a part the file has already is skipped. Each part up to ${LIMITS.traceChunk} characters, ${LIMITS.trace} for the whole trace; send them in batches under 1 MB.`,
-          parameters: {
-            type: "object",
-            properties: {
-              id: { type: "integer" },
-              parts: { type: "array", items: { type: "object", properties: { path: { type: "string" }, at: { type: "integer" }, text: { type: "string" } }, required: ["path", "at", "text"] } },
+          required: ["id", "entries"],
+        },
+        execute: ({ id, entries, model, ticket }, { caller }) => commands.as(caller).log(id, entries as Omit<Entry, "at">[], model, ticket as string | undefined),
+      }),
+      add_files: tool({
+        description: `For a runner: adds or replaces files of a running run's repository, and removes the paths in removed: while the agent works, its working tree so far; at its end, the repository at its last commit. A file has its text, or skipped (binary, or past ${LIMITS.fileText} characters). Send them in batches under 1 MB.`,
+        parameters: {
+          type: "object",
+          properties: {
+            id: { type: "integer" },
+            files: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: { path: { type: "string" }, size: { type: "integer" }, lines: { type: "integer" }, text: { type: "string" }, skipped: { type: "string", enum: ["binary", "too-large"] }, oid: { type: "string", description: "Its git blob id." }, mode: { type: "string", enum: ["100755", "120000"], description: "An executable's or a link's git mode." } },
+                required: ["path", "size", "lines"],
+              },
             },
-            required: ["id", "parts"],
+            removed: { type: "array", items: { type: "string" }, description: "Paths gone since the last send." },
           },
-          execute: ({ id, parts }, { commands }) => commands.addTrace(id, parts as TracePart[]),
-        }),
-        finish: tool({
-          description: "For a runner: ends a running run, done or failed, with the repository's commits (the agent's, then the runner's of what was left uncommitted).",
-          parameters: {
-            type: "object",
-            properties: {
-              id: { type: "integer" },
-              status: { type: "string", enum: ["done", "failed"] },
-              commits: { type: "array", items: { type: "object", properties: { sha: { type: "string" }, subject: { type: "string" }, by: { type: "string", enum: ["agent", "runner"] } }, required: ["sha", "subject", "by"] } },
-              error: { type: "string" },
-            },
-            required: ["id", "status", "commits"],
+          required: ["id", "files"],
+        },
+        execute: ({ id, files, removed }, { caller }) => commands.as(caller).addFiles(id, files as File[], removed as string[] | undefined),
+      }),
+      add_trace: tool({
+        description: `For a runner: the agent's own session files as they grow (Claude Code's, by their path under ~/.claude/projects; Antigravity's, under ~/.gemini/antigravity-cli). Each part is text at character at of its file: at is what the file holds so far, to append, or 0 to start the file over; a part the file has already is skipped. Each part up to ${LIMITS.traceChunk} characters, ${LIMITS.trace} for the whole trace; send them in batches under 1 MB.`,
+        parameters: {
+          type: "object",
+          properties: {
+            id: { type: "integer" },
+            parts: { type: "array", items: { type: "object", properties: { path: { type: "string" }, at: { type: "integer" }, text: { type: "string" } }, required: ["path", "at", "text"] } },
           },
-          execute: ({ id, status, commits, error }, { commands }) => commands.finish(id, status as "done" | "failed", commits as Commit[], error),
-        }),
-        copy: tool({
-          description: `For the file's owner, moving runs from another file of theirs (on another host, say): copies one ended run in as it was there, in pieces under 1 MB each. First { id, run, commits }, the run and its commits as get answers them there (its id, times, runner and app kept); then any number of { id, log } (entries with their at), { id, files }, { id, trace } (its pieces in order) and { id, app: { part, data } } (the app's bundle, base64 in parts of at most ${LIMITS.appPart} characters from part 0); then { id, end: true }. A run of that id here already is refused.`,
-          parameters: {
-            type: "object",
-            properties: {
-              id: { type: "integer" },
-              run: RUN,
-              commits: { type: "array", items: { type: "object", properties: { sha: { type: "string" }, subject: { type: "string" }, by: { type: "string", enum: ["agent", "runner"] } }, required: ["sha", "subject", "by"] } },
-              log: { type: "array", items: { type: "object", properties: { kind: { type: "string", enum: [...KINDS] }, text: { type: "string" }, at: { type: "integer" }, call: { type: "string" }, error: { type: "boolean" }, title: { type: "string" } }, required: ["kind", "text", "at"] } },
-              files: { type: "array", items: { type: "object", properties: { path: { type: "string" }, size: { type: "integer" }, lines: { type: "integer" }, text: { type: "string" }, skipped: { type: "string", enum: ["binary", "too-large"] }, oid: { type: "string", description: "Its git blob id." }, mode: { type: "string", enum: ["100755", "120000"], description: "An executable's or a link's git mode." } }, required: ["path", "size", "lines"] } },
-              trace: { type: "array", items: { type: "object", properties: { path: { type: "string" }, text: { type: "string" } }, required: ["path", "text"] } },
-              app: { type: "object", properties: { part: { type: "integer" }, data: { type: "string" } }, required: ["part", "data"] },
-              end: { type: "boolean" },
-            },
-            required: ["id"],
+          required: ["id", "parts"],
+        },
+        execute: ({ id, parts }, { caller }) => commands.as(caller).addTrace(id, parts as TracePart[]),
+      }),
+      finish: tool({
+        description: "For a runner: ends a running run, done or failed, with the repository's commits (the agent's, then the runner's of what was left uncommitted).",
+        parameters: {
+          type: "object",
+          properties: {
+            id: { type: "integer" },
+            status: { type: "string", enum: ["done", "failed"] },
+            commits: { type: "array", items: { type: "object", properties: { sha: { type: "string" }, subject: { type: "string" }, by: { type: "string", enum: ["agent", "runner"] } }, required: ["sha", "subject", "by"] } },
+            error: { type: "string" },
           },
-          execute: ({ id, ...piece }, { commands }) => commands.copy(id, piece as Piece),
-        }),
-        wait_for_events: waitForEvents(),
-      },
-      events: { queued },
-      eventStore: file.events.store,
+          required: ["id", "status", "commits"],
+        },
+        execute: ({ id, status, commits, error }, { caller }) => commands.as(caller).finish(id, status as "done" | "failed", commits as Commit[], error),
+      }),
+      copy: tool({
+        description: `For the file's owner, moving runs from another file of theirs (on another host, say): copies one ended run in as it was there, in pieces under 1 MB each. First { id, run, commits }, the run and its commits as get answers them there (its id, times, runner and app kept); then any number of { id, log } (entries with their at), { id, files }, { id, trace } (its pieces in order) and { id, app: { part, data } } (the app's bundle, base64 in parts of at most ${LIMITS.appPart} characters from part 0); then { id, end: true }. A run of that id here already is refused.`,
+        parameters: {
+          type: "object",
+          properties: {
+            id: { type: "integer" },
+            run: RUN,
+            commits: { type: "array", items: { type: "object", properties: { sha: { type: "string" }, subject: { type: "string" }, by: { type: "string", enum: ["agent", "runner"] } }, required: ["sha", "subject", "by"] } },
+            log: { type: "array", items: { type: "object", properties: { kind: { type: "string", enum: [...KINDS] }, text: { type: "string" }, at: { type: "integer" }, call: { type: "string" }, error: { type: "boolean" }, title: { type: "string" } }, required: ["kind", "text", "at"] } },
+            files: { type: "array", items: { type: "object", properties: { path: { type: "string" }, size: { type: "integer" }, lines: { type: "integer" }, text: { type: "string" }, skipped: { type: "string", enum: ["binary", "too-large"] }, oid: { type: "string", description: "Its git blob id." }, mode: { type: "string", enum: ["100755", "120000"], description: "An executable's or a link's git mode." } }, required: ["path", "size", "lines"] } },
+            trace: { type: "array", items: { type: "object", properties: { path: { type: "string" }, text: { type: "string" } }, required: ["path", "text"] } },
+            app: { type: "object", properties: { part: { type: "integer" }, data: { type: "string" } }, required: ["part", "data"] },
+            end: { type: "boolean" },
+          },
+          required: ["id"],
+        },
+        execute: ({ id, ...piece }, { caller }) => commands.as(caller).copy(id, piece as Piece),
+      }),
     },
-  );
+    events: { queued },
+    eventStore: file.events.store,
+  });
   return { state, commands, mcp };
 });
 

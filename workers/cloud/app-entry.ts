@@ -7,7 +7,7 @@ import { shellOnlyCall } from "../dashboard/src/lib/shell-calls";
 import { DBAT_TOKEN_TYPE, dbatVerifyingKey, verifyDbatToken } from "./dbat";
 import { type Deployed } from "./deploy";
 import { sha256Hex } from "../dashboard/src/lib/swbn/digest";
-import { AI_REFUSED_HEADER, AI_SINCE_HEADER, SHELL_CALL_HEADER } from "../dashboard/src/lib/cloud-headers";
+import { AI_REFUSED_HEADER, AI_SINCE_HEADER, ROLE_CAP_HEADER, ROLE_CAP_PARAM, SHELL_CALL_HEADER } from "../dashboard/src/lib/cloud-headers";
 import { isDisplayVersion, parseBuild } from "../dashboard/src/lib/swbn/release";
 import { hostsText } from "../dashboard/src/lib/swbn/network";
 import { APP_PROTOCOL, API_PREFIX, BEARER_PROTOCOL, OriginError, bearerOf, checkShell, instanceName, parseTarget, type InstanceTarget } from "./routing";
@@ -135,7 +135,7 @@ function forwardedHeaders(request: Request): Headers {
 }
 
 /** The shell's own query parameters on an app's WebSocket dial (src/lib/backend.ts), as the x-appos-client-* headers. */
-const CLIENT_PARAMS = new Set(["appos_v", "appos_b", "appos_h"]);
+const CLIENT_PARAMS = new Set(["appos_v", "appos_b", "appos_h", ROLE_CAP_PARAM]);
 
 export class AppEntry extends WorkerEntrypoint<Env> {
   async fetch(request: Request): Promise<Response> {
@@ -203,6 +203,8 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     const version = clientVersion(request.headers.get("x-appos-client-version") ?? url.searchParams.get("appos_v") ?? "");
     const build = clientBuild(request.headers.get("x-appos-client-build") ?? url.searchParams.get("appos_b") ?? "");
     const hash = request.headers.get("x-appos-client-hash") ?? url.searchParams.get("appos_h") ?? "";
+    // A file another app shows (appos.embedFile) runs as a viewer at most: the cap only lowers, so any caller may send it.
+    const viewerOnly = (request.headers.get(ROLE_CAP_HEADER) ?? url.searchParams.get(ROLE_CAP_PARAM)) === "viewer";
     // The platform's, as the x-appos-client-* headers are (forwardedHeaders): app code never sees them in its URL.
     url.search = withoutParams(url.search, CLIENT_PARAMS);
     if (target.kind === "server") return this.#server(request, url, claims, hash, target.path, !direct && claims.via !== "cli");
@@ -255,6 +257,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       ...(claims.via === "cli" ? { via: "cli" as const } : {}),
       ...(!direct && claims.via !== "cli" && request.headers.get(SHELL_CALL_HEADER) === "1" ? { shell: true as const } : {}),
       ...(direct ? { direct: true as const } : {}),
+      ...(viewerOnly ? { cap: "viewer" as const } : {}),
     };
     // Nothing the frame sent about identity reaches the app.
     const headers = forwardedHeaders(request);

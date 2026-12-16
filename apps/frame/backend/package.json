@@ -16,6 +16,6 @@
     "@assistant-ui/tap": "0.9.27",
     "appos-statewire": "workspace:*",
     "frame": "link:..",
-    "statewire": "0.34.2"
+    "statewire": "0.37.0"
   }
 }

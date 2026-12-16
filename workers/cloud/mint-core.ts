@@ -12,6 +12,9 @@
 //   promote   the production feed lists that build; every installed copy takes it on its next update check.
 //   rollback  promoting an older build: appOS never installs a lower build than one it ran, so Mint restamps the older
 //             build's contents as a new, higher build ("rollback of …") and promotes that.
+//   unlist    the store's catalog drops the app and its feed lists nothing, so nobody new gets it. Its key and DID
+//             document stay: installed copies keep running and verifying, on the build they have.
+//   relist    the catalog and the feed offer it again, at production as it is then.
 import { BundleBuilder, Bundle } from "wbn";
 import { mintDid, SLUG } from "./mint-did";
 import { chunkTable, CHUNKS_PREFIX } from "../dashboard/src/lib/swbn/chunks";
@@ -92,7 +95,7 @@ export const catalogUrl = (origin: string, store: string) => `${origin}/mint/${s
 
 
 /** The link that opens a build in appOS: an install link (workers/dashboard/src/pages/Dashboard.tsx, ?install=). */
-export const openLink = (page: string, bundle: string) => `${page}/home?install=${encodeURIComponent(bundle)}`;
+export const openLink = (page: string, bundle: string) => `${page}/?install=${encodeURIComponent(bundle)}`;
 
 /** A Mint path on its origin: /mint/<store>/<app>/did.json and the rest. */
 export function parseMintPath(pathname: string): { store: string; app?: string; file: string } | undefined {

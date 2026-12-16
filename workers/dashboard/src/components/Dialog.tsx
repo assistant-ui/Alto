@@ -34,7 +34,15 @@ export function Dialog({
   const descriptionId = useId();
   useEffect(() => {
     const el = dialog.current;
+    // What had focus before: an app's frame, mostly. A dialog React removes while open skips the browser's own return
+    // of focus, and on iOS a tap on a button in the frame doesn't focus the frame again, so the shell never saw the
+    // app's next tap (a sign-in asked again after Cancel was refused as not the person's).
+    const before = document.activeElement;
     if (el && !el.open) el.showModal();
+    return () => {
+      const now = document.activeElement;
+      if ((!now || now === document.body) && before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true });
+    };
   }, [dialog]);
 
   const content = (

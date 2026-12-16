@@ -1,7 +1,24 @@
 # @assistant-ui/appos
 
-## Unreleased
+## 0.0.35
 
+- `appos.embedFile(slot, address)`: a file shown in this page, in the app that opens it, live and read-only. appOS,
+  not the app, finds the file at the address, checks the person may open it and that its app allows it (the file's
+  app's manifest says `"appos": { "embeddableFiles": true }`), and runs that app's frame on it over the slot as a
+  viewer, whatever the person's role, so nothing clicked in the slot changes the file. The app gets `{ remove() }`, as
+  from `appos.embed`, and never the file's data, its app or a token. A file that won't show (can't be opened, or its
+  app doesn't allow it) shows "Can't open this file" and why in the slot. The slot keeps the size the app gives it.
+  `appos.setSelection` reaches it as it reaches an embedded page.
+- A file shown in another app (its hello's `embedded.role` is `"viewer"`) sends `x-appos-role-cap: viewer` on its own
+  calls to its host (`appos_cap=viewer` on a socket): the host runs them as a viewer.
+- Fixed: importing `@assistant-ui/appos/next` (0.0.33, 0.0.34) threw ERR_INVALID_URL_SCHEME, and so did
+  `@assistant-ui/appos/vite`. Publishing now checks that every built entry imports in plain Node.
+- Fixed: a sign-in (`liveWorker.oauth`'s `signIn()`) rejected with `timeout` ("appOS did not answer") after 20
+  seconds while appOS's "wants to sign you in" dialog still waited on the person. Requests that wait on the person
+  (sign-in, `permissions.request`, `connections.add`, `install`, connecting another host) no longer time out while
+  they decide; Cancel rejects with `declined` as before.
+- Fixed: on a page appOS served whose sandbox agent didn't run (a policy or browser refused it), the SDK took the page
+  framing the app for appOS. It now talks to no parent there: calls reject with `no-shell`.
 - Notifications reach people's devices. An app that lists `"notifications"` in `appos.apis` has its LiveWorkers'
   `env.appos.notify()` notices pushed to the devices where the person turned notifications on, even with appOS
   closed, once they allow the app (appOS asks as it opens; the frame can't ask). A manifest without `appos.apis`

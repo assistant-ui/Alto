@@ -3,7 +3,9 @@
     {
       "id": "did:web:simonfarshid.com:apps:draw",
       "name": "Draw",
-      "description": "Shared whiteboards. Needs sign-in.",
+      "category": "create",
+      "description": "Shared whiteboards.",
+      "needs": "sign-in",
       "icon": "draw/icon.svg",
       "publisher": "simonfarshid.com",
       "feed": "draw/updates.json",
@@ -12,7 +14,9 @@
     {
       "id": "did:key:z6MkvtRyWNF8kyho8pikh4n4vaAnPxyFMHjymGKNYgdYjXFx",
       "name": "Riff",
-      "description": "Maps your conversation as you talk. Add your Anthropic key in Settings \u2192 AI & voice.",
+      "category": "voice",
+      "description": "Maps your conversation as you talk.",
+      "needs": "your Anthropic key, in Settings \u2192 AI & voice",
       "icon": "riff/icon.svg",
       "publisher": "assistant-ui",
       "feed": "riff/updates.json",
@@ -21,6 +25,7 @@
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:markdown",
       "name": "Markdown",
+      "category": "create",
       "description": "Markdown documents, one per file. Edit, import, share by link.",
       "icon": "markdown/icon.svg",
       "publisher": "appos.assistant-ui.workers.dev",
@@ -30,6 +35,7 @@
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:files",
       "name": "Files",
+      "category": "system",
       "description": "Every app's files, by host: where your data lives.",
       "icon": "files/icon.svg",
       "publisher": "appos.assistant-ui.workers.dev",
@@ -39,6 +45,7 @@
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:lightbox",
       "name": "Lightbox",
+      "category": "create",
       "description": "Every screen of an app as live frames on one canvas. Pin feedback anywhere.",
       "icon": "lightbox/icon.svg",
       "publisher": "appos.assistant-ui.workers.dev",
@@ -48,6 +55,7 @@
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:codestorage",
       "name": "CodeStorage",
+      "category": "developer",
       "description": "Git repositories, one per file: browse, commit and branch here; clone and push with git.",
       "icon": "codestorage/icon.svg",
       "publisher": "appos.assistant-ui.workers.dev",
@@ -57,6 +65,7 @@
     {
       "id": "did:key:z6Mkpf32SCiwGcm3jps55iAJf6Ta7yrNLcPX8ZUvDe39gYmG",
       "name": "Indexical",
+      "category": "agents",
       "description": "Which AI coding account to use now: limits, resets and what you pay.",
       "icon": "indexical/icon.png",
       "publisher": "assistant-ui",
@@ -66,6 +75,7 @@
     {
       "id": "did:web:assistant-ui.com:apps:board",
       "name": "Board",
+      "category": "agents",
       "description": "Tasks your coding agents file and work, alone or with your team. Create a board, connect an agent.",
       "icon": "board/did-web/icon.svg",
       "publisher": "assistant-ui",
@@ -75,6 +85,7 @@
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:harvest",
       "name": "Harvest",
+      "category": "agents",
       "description": "Ideas and feedback your coding agents post, for you to triage.",
       "icon": "harvest/icon.svg",
       "publisher": "appos.assistant-ui.workers.dev",
@@ -84,7 +95,9 @@
     {
       "id": "did:key:z6MkphCSiNbuFPvgykkCGAQa2tnw7MqWx3P9y7Y2h7dWER6E",
       "name": "PR Summaries",
-      "description": "One-page summaries of GitHub pull requests, written by Claude. Needs a GitHub token and your Anthropic key in Settings \u2192 AI & voice.",
+      "category": "developer",
+      "description": "One-page summaries of GitHub pull requests, written by Claude.",
+      "needs": "a GitHub token and your Anthropic key in Settings \u2192 AI & voice",
       "icon": "prsummary/icon.svg",
       "publisher": "assistant-ui",
       "feed": "prsummary/updates.json",
@@ -93,6 +106,7 @@
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:bakeoff",
       "name": "Bakeoff",
+      "category": "agents",
       "description": "Runs a coding agent on a prompt in an empty repository, and shows what it built.",
       "icon": "bakeoff/icon.svg",
       "publisher": "appos.assistant-ui.workers.dev",
@@ -102,6 +116,7 @@
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:switchboard",
       "name": "Switchboard",
+      "category": "agents",
       "description": "One address for every tool your agents use: add MCP servers once, every call is logged.",
       "icon": "switchboard/icon.svg",
       "publisher": "appos.assistant-ui.workers.dev",
@@ -111,6 +126,7 @@
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:tracehub",
       "name": "TraceHub",
+      "category": "agents",
       "description": "Your own TraceHub host: the agent conversations behind your commits, from the tracehub CLI.",
       "icon": "tracehub/icon.svg",
       "publisher": "appos.assistant-ui.workers.dev",
@@ -120,6 +136,7 @@
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:tracelake",
       "name": "Tracelake",
+      "category": "agents",
       "description": "Your coding agents' sessions (Claude Code, Antigravity), kept raw and read as ATIF trajectories.",
       "icon": "tracelake/icon.svg",
       "publisher": "appos.assistant-ui.workers.dev",
@@ -129,6 +146,7 @@
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:mint",
       "name": "Mint",
+      "category": "system",
       "description": "Your own app store: deploy appOS apps, share each build by link, promote to production, roll back.",
       "icon": "mint/icon.svg",
       "publisher": "appos.assistant-ui.workers.dev",
@@ -138,6 +156,7 @@
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:code",
       "name": "Code",
+      "category": "developer",
       "description": "Code-OSS, the open source core of VS Code, on files kept on this device, with a Linux terminal (git, Node.js) in Chrome and Edge.",
       "icon": "code/icon.svg",
       "publisher": "appos.assistant-ui.workers.dev",
@@ -147,6 +166,7 @@
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:aigateway",
       "name": "AI Gateway",
+      "category": "system",
       "description": "Your AI provider keys in one place: Anthropic, OpenAI and Google. Make it your AI gateway in appOS Settings, under Roles, and every app's AI calls go through it. Apps never see a key.",
       "icon": "aigateway/icon.svg",
       "publisher": "appos.assistant-ui.workers.dev",
@@ -156,6 +176,7 @@
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:blueprints",
       "name": "Blueprints",
+      "category": "agents",
       "description": "Your philosophies, and your software as it is now, one short blueprint per system. You look at every change agents make, one at a time.",
       "icon": "blueprints/icon.svg",
       "publisher": "appos.assistant-ui.workers.dev",
@@ -165,6 +186,7 @@
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:calendar",
       "name": "Calendar",
+      "category": "accounts",
       "description": "Today's and upcoming events from your Google Calendar, read-only. You sign in to Google once in Calendar; your events go from Google to your file and nowhere else.",
       "icon": "calendar/icon.svg",
       "publisher": "appos.assistant-ui.workers.dev",
@@ -174,6 +196,7 @@
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:braindump",
       "name": "Brain Dump",
+      "category": "voice",
       "description": "Say or type everything on your mind, then turn it into stickies, a few bullets or a write-up.",
       "icon": "braindump/icon.svg",
       "publisher": "appos.assistant-ui.workers.dev",
@@ -183,6 +206,7 @@
     {
       "id": "did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples",
       "name": "appOS examples",
+      "category": "developer",
       "description": "Every appOS example, each running as an app inside this one, with its source beside it.",
       "publisher": "assistant-ui",
       "feed": "https://appos.assistant-ui.workers.dev/mint/assistant-ui/examples/updates.json",
@@ -191,7 +215,9 @@
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:shiplog",
       "name": "Shiplog",
-      "description": "A repository's commits, newest or oldest first, everyone's or one person's. Needs GitHub connected.",
+      "category": "developer",
+      "description": "A repository's commits, newest or oldest first, everyone's or one person's.",
+      "needs": "GitHub connected",
       "icon": "shiplog/icon.svg",
       "publisher": "appos.assistant-ui.workers.dev",
       "feed": "shiplog/updates.json",

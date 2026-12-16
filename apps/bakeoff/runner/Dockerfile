@@ -3,7 +3,10 @@
 # Chromium it studies websites in (a craft run, craft.sh), and a web bundle packer. The agent runs as `node`
 # (uid 1000) with no capabilities; it sees only its run's folder, mounted at /work (and a convert run appOS's kit,
 # read-only at /appos), and the internet.
-FROM node:24-bookworm
+#
+# Its cloud stage is appOS Cloud's runner (cloud.ts): the same sandbox with the runner in it, which a container host
+# runs as one long-lived container (README, "appOS Cloud's runner"). The runner on a Mac builds only the sandbox.
+FROM node:24-bookworm AS sandbox
 RUN apt-get update \
   && apt-get install -y --no-install-recommends iptables chromium fonts-liberation fonts-noto-color-emoji \
   && rm -rf /var/lib/apt/lists/*
@@ -11,6 +14,8 @@ RUN apt-get update \
 # it: the container is its sandbox (no capabilities, the run's firewall, only the run's folder). Debian's chromium
 # reads its flags from /etc/chromium.d.
 RUN echo 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-sandbox"' > /etc/chromium.d/bakeoff-no-sandbox
+# A craft run's settings for Claude Code (craft.ts, proxyEnv) and the key proxy's request checks (keyproxy.ts) were
+# measured on this version: check both again when it changes.
 RUN npm install -g @anthropic-ai/claude-code@2.1.337 && npm cache clean --force
 # Antigravity's CLI (agy), its Linux build of one version, checked against the sha512 its release manifest gives
 # (antigravity.google/cli/install.sh reads the same manifests). No sign-in in the image: a run of it gets one read-only
@@ -50,3 +55,24 @@ RUN git config --system user.name "Bakeoff agent" \
 # of a compromised renderer rather than closing it; Chromium's own sandbox would.
 RUN echo 'unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL' > /etc/chromium.d/bakeoff-no-secrets
 WORKDIR /work
+
+# appOS Cloud's runner, built from this folder after the runner's own build (vite.config.ts). Its firewall is set once,
+# as it starts, for the whole container; then the runner runs as root, keeping its appOS sign-in in /data (a volume
+# only root can read), and each run's Craft Anything, one at a time, as the run user bakeoff in a folder under
+# /var/lib/bakeoff. bakeoff's uid here, 1999, is a placeholder below the uids the runner takes: firewall.sh gives it
+# the container's own, BAKEOFF_RUN_UID, and a runner started without firewall.sh finds it unchanged and won't start.
+FROM sandbox AS cloud
+COPY dist/bakeoff-runner.mjs firewall.sh /opt/bakeoff/
+# The run shares /dev/shm with the runner, and its pages count against the container's memory (README keeps it small):
+# Chromium keeps its shared memory in the run's own temporary folder instead.
+RUN echo 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --disable-dev-shm-usage"' > /etc/chromium.d/bakeoff-no-dev-shm
+ENV XDG_CONFIG_HOME=/data/config BAKEOFF_HOME=/var/lib/bakeoff
+# tini is the container's first process: it reaps what a run leaves behind when its processes are killed, which
+# the runner (a child of it) can't, so they don't pile up as zombies. /run/lock is on the container's writable layer,
+# the host's disk, so the run can't write there: the folders it shares with the runner are tmpfs the README caps, and
+# its own folder is on the volume at /var/lib/bakeoff, under the runner's disk floor.
+RUN apt-get update && apt-get install -y --no-install-recommends tini && rm -rf /var/lib/apt/lists/* \
+  && mkdir -m 700 /data && mkdir -p /var/lib/bakeoff && chmod 755 /run/lock \
+  && useradd --no-create-home --shell /usr/sbin/nologin --uid 1999 bakeoff
+VOLUME /data
+ENTRYPOINT ["/usr/bin/tini", "--", "/bin/bash", "-c", "bash /opt/bakeoff/firewall.sh && exec node /opt/bakeoff/bakeoff-runner.mjs \"$@\"", "bakeoff-runner"]

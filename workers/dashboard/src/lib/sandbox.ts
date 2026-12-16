@@ -1,4 +1,5 @@
 import { getApp, listApps, onAppsChanged, sandboxTrust, updateApp, type InstalledApp, type VerifiedSummary } from "./apps";
+import { authorLine } from "./publisher";
 import { asTrust, canOpenCached, PUBLISHER_REQUIRED, type Trust } from "./swbn/identity";
 import { backendApp, serveBackend, uploadedBuild, warmBackend } from "./backend";
 import { appHash, hasSeed, isHosted, prefetchColdSeed, readHosted, saveHosted, takeSeed } from "./hosted";
@@ -9,6 +10,7 @@ import {
   createLiveText,
   driveChange,
   loadAccount,
+  resolvePath,
   shareLink,
   signIn,
 } from "./cloud";
@@ -45,6 +47,7 @@ import { bootTarget, runsOn } from "./origins";
 import { ERASE_PATH, KEEP_LABEL } from "../../../sandbox/src/config";
 import { SDK_REQUESTS } from "./sdk-requests";
 import { serveEmbeds, type EmbedOf, type EmbedShell } from "./embeds";
+import { fileToEmbed } from "./embed-file";
 import { addShellPart, askToLeave } from "./dbcr";
 import { brokerHello, brokerHelloFor, connectHost, hostOffline } from "./dbat";
 import { onShellHost } from "../../../../packages/appos-client/src/dbat";
@@ -120,6 +123,19 @@ function mustDeclare<E extends Error>(app: Pick<InstalledApp, "apis">, api: Api 
 /** How long an app's hello waits for its file to move to a host; the SDK gives the whole hello 20 s. */
 const MOVE_WAIT_MS = 10_000;
 
+/** What a read-only frame (a file another app shows, appos.embedFile) may ask its shell: to start, its tokens, and reads. */
+const READ_ONLY_ASKS = new Set([
+  "appos:hello",
+  "appos:removed-done",
+  "appos:dbat-broker",
+  "appos:dbat-connect",
+  "appos:dbat-build",
+  "appos:files-list",
+  "appos:files-recent",
+  "appos:check-update",
+]);
+const READ_ONLY = "This file is shown inside another app, read-only. Open it to change it.";
+
 /** What the appos-client SDK in an app's frame asks its shell. `embed`: the frame is a page another app shows. */
 async function cloudRequest(
   app: InstalledApp,
@@ -129,6 +145,12 @@ async function cloudRequest(
   loadCurrent?: () => Promise<InstalledApp>,
 ): Promise<Record<string, unknown>> {
   if (SHELL_ACTIONS.has(String(msg.type)) && !mayAct(app.id)) throw new CloudError("rate-limited", RATE_LIMITED);
+  // A file another app shows (appos.embedFile) is read-only: its frame starts and reads, and changes nothing through
+  // the shell either (no rename, no share, no new file). Its title is the file's own, so a set-title is let go quietly.
+  if (embed?.role === "viewer" && !READ_ONLY_ASKS.has(String(msg.type))) {
+    if (msg.type === "appos:set-title") return {};
+    throw new CloudError("read-only", READ_ONLY);
+  }
   const readCurrent = () => (loadCurrent ? loadCurrent() : getApp(app.id).then((a) => a ?? app));
   if (msg.type === "appos:hello") {
     const preflight = msg.preflight === true;
@@ -172,7 +194,8 @@ async function cloudRequest(
         : {}),
       removed,
       // A page another app shows (src/lib/embeds.ts): which app, and what is selected there now.
-      ...(embed ? { embedded: { app: embed.by }, selection: embed.selection.get() } : {}),
+      // A file's (appos.embedFile) runs as a viewer at most (`role`): appos-client caps its own calls with it too.
+      ...(embed ? { embedded: { app: embed.by, ...(embed.role ? { role: embed.role } : {}) }, selection: embed.selection.get() } : {}),
       // DBAT: where this host's broker is (src/lib/dbat.ts), for the app's own token (backend.token()). A file on
       // another host gets its host's broker only when the app first needs it (appos:dbat-broker): looking it up costs
       // that host a request, and most apps never make a direct call.
@@ -278,7 +301,7 @@ async function cloudRequest(
         erase: eraseAppData,
         share: (appId, liveWorker, title) => window.dispatchEvent(new CustomEvent(OPEN_SHARE, { detail: { appId, liveWorker, title } })),
         open: (id) => window.dispatchEvent(new CustomEvent(OPEN_LIVE_FILE, { detail: id })),
-        askFork: (fork, fileName) => askOwner({ appName: fork.name, icon: fork.icon, appKey: fork.key, fileName, fork: true }),
+        askFork: (fork, fileName) => askOwner({ appName: fork.name, icon: fork.icon, appKey: fork.key, publisher: authorLine(fork), fileName, fork: true }),
       });
     }
     case "appos:files-all":
@@ -558,23 +581,48 @@ function takeOpenStart() {
 /**
  * How appOS shows another app's page in `app`'s frame (embeds.ts): an app installed here, launched in a frame of its
  * own with its grants, on the app's file the person opened last here (none: the page runs without one; never a new
- * one). A page that didn't show goes to `app`'s log.
+ * one). A file (appos.embedFile) is the cloud's file at its address, for the person here (embed-file.ts), in the app
+ * that opens it, as opening the address gets that app (ShareOpen's appForLink); it runs on this device's live file for
+ * it, else on one made for this frame alone, kept nowhere: shown in another app, it isn't opened, so it isn't in Recent.
+ * A page that didn't show goes to `app`'s log.
  */
 function embedShell(app: InstalledApp, hold?: () => () => void): EmbedShell<InstalledApp> {
+  const frameIn = async (box: HTMLDivElement, target: InstalledApp, embed: EmbedOf, on: { loaded(on: boolean): void; fail(why: string): void }, opts: { startPath?: string; liveFile?: LiveFile }) => {
+    const grants = await grantsOf(target.bundleId);
+    const frame = document.createElement("iframe");
+    frame.referrerPolicy = "no-referrer";
+    frame.title = target.name;
+    // Without the clipboard: a shown page can't ask for it, and nothing restarts it.
+    frame.allow = frameAllowFor(target.permissions, { ...grants, clipboard: undefined }, target.apis);
+    box.append(frame);
+    return launch(frame, target, { onError: on.fail, onAppLoaded: () => on.loaded(true), onHide: () => on.loaded(false) }, { ...opts, embed, hold });
+  };
   return {
     async find(did) {
       const listed = (await listApps()).find((a) => a.bundleId === did);
       return (listed && (await appForLaunch(listed.id))) ?? null;
     },
-    async mount(box, target, path, embed, { loaded, fail }) {
-      const [grants, files] = await Promise.all([grantsOf(target.bundleId), liveFilesOf(target.id)]);
-      const frame = document.createElement("iframe");
-      frame.referrerPolicy = "no-referrer";
-      frame.title = target.name;
-      // Without the clipboard: a shown page can't ask for it, and nothing restarts it.
-      frame.allow = frameAllowFor(target.permissions, { ...grants, clipboard: undefined }, target.apis);
-      box.append(frame);
-      return launch(frame, target, { onError: fail, onAppLoaded: () => loaded(true), onHide: () => loaded(false) }, { startPath: path, liveFile: files[0], embed, hold });
+    async mount(box, target, path, embed, on) {
+      return frameIn(box, target, embed, on, { startPath: path, liveFile: (await liveFilesOf(target.id))[0] });
+    },
+    async openFile(box, address, embed, on) {
+      const file = await fileToEmbed(address, {
+        origin: location.origin,
+        resolve: resolvePath,
+        app: async (did, hash) => {
+          const { appForLink } = await import("../pages/ShareOpen");
+          const got = await appForLink(did, hash, address);
+          return (await appForLaunch(got.id)) ?? null;
+        },
+      });
+      if ("refused" in file) {
+        on.refuse(file.refused);
+        return () => {};
+      }
+      const target = file.app;
+      const kept = (await liveFilesOf(target.id)).find((g) => g.actor === file.actor);
+      const liveFile: LiveFile = kept ?? { id: crypto.randomUUID(), app: target.id, did: target.bundleId, kind: "cloud", actor: file.actor, from: "file", createdAt: Date.now() };
+      return frameIn(box, target, embed, on, { liveFile });
     },
     report: (text) => pushLog(app.id, { level: "error", text, time: Date.now() }),
   };
@@ -649,7 +697,9 @@ export function launch(
   // The person's role in each LiveWorker this frame's calls reached, as the last answer said (null: not on it). The
   // first role heard is no change; a role after none (granted) is, and so is none after anything.
   const roles = new Map<string, Role | null>();
-  const heard = (liveWorker: string, role: Role | null) => {
+  const heard = (liveWorker: string, heardRole: Role | null) => {
+    // A file another app shows hears itself a viewer at most, as the cloud caps its calls (embed.role).
+    const role = heardRole && embed?.role ? "viewer" : heardRole;
     const was = roles.get(liveWorker);
     roles.set(liveWorker, role);
     if (role !== was && (role === null || was !== undefined)) iframe.contentWindow?.postMessage({ type: "appos:access", actor: liveWorker, role }, origin);
@@ -1070,6 +1120,7 @@ export function launch(
                 pushLog(app.id, { level: "warn", text: `The Share sheet didn't open: ${e instanceof Error ? e.message : String(e)}`, time: Date.now() }),
               );
             },
+            embed?.role,
           ),
         );
         post({ type: "appos:backend:reply", id: typeof id === "string" ? id : "" });
@@ -1082,7 +1133,8 @@ export function launch(
         const id = (event.data as { id?: unknown }).id;
         const reply = (body: Record<string, unknown>) =>
           post({ type: "appos:live-file:reply", id: typeof id === "string" ? id : "", ...body });
-        const g = liveFile && !app.remote ? await getLiveFile(liveFile.id) : undefined;
+        // A file another app shows (embed.role) holds no key: it is read-only, and a link's key writes.
+        const g = liveFile && !app.remote && !embed?.role ? await getLiveFile(liveFile.id) : undefined;
         if (!port || !g?.live) {
           port?.close();
           reply({ error: "not-live", message: "This file is not a live file." });
@@ -1351,6 +1403,7 @@ export function launch(
           appName: app.name,
           icon: app.icon,
           appKey: app.key,
+          publisher: authorLine(app),
           ...(file ? { file } : {}),
           go: () => {
             // Back to this very address: the app's window on the same file.

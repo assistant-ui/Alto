@@ -35,6 +35,17 @@ export interface PushDevice {
   p256dh: string;
   auth: string;
   at: number;
+  /** What the device is (deviceLabel); none for one turned on before labels, or whose browser it doesn't know. */
+  label?: string;
+}
+
+/** A device as Settings lists it (GET /push/devices): never its endpoint or keys, which only the account sends to. */
+export interface PushDeviceSummary {
+  /** pushDeviceId: what DELETE /push/devices/<id> takes. */
+  id: string;
+  /** When it was turned on. */
+  at: number;
+  label?: string;
 }
 
 /** An app's notifications grant, in the account: with the app's name as the person saw it, every push's title. */
@@ -125,9 +136,12 @@ export function pushEndpoint(v: unknown): string | undefined {
   return PUSH_HOSTS.some((h) => url.hostname === h || url.hostname.endsWith(`.${h}`)) ? url.href : undefined;
 }
 
-/** A subscription as the shell sends it (PushSubscription.toJSON()), checked; undefined for anything else. */
+/**
+ * A subscription as the shell sends it (PushSubscription.toJSON(), with its browser's userAgent for deviceLabel),
+ * checked; undefined for anything else.
+ */
 export function parseDevice(v: unknown, at: number): PushDevice | undefined {
-  const s = v as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | null;
+  const s = v as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown }; userAgent?: unknown } | null;
   const endpoint = pushEndpoint(s?.endpoint);
   const p256dh = s?.keys?.p256dh;
   const auth = s?.keys?.auth;
@@ -138,7 +152,50 @@ export function parseDevice(v: unknown, at: number): PushDevice | undefined {
   } catch {
     return undefined;
   }
-  return { endpoint, p256dh, auth, at };
+  const label = deviceLabel(s?.userAgent);
+  return { endpoint, p256dh, auth, at, ...(label ? { label } : {}) };
+}
+
+/** The systems and browsers a device's label names, the first that matches: Android's before Linux, Edge's before Chrome. */
+const SYSTEMS: [RegExp, string][] = [
+  [/iPhone/, "iPhone"],
+  [/iPad/, "iPad"],
+  [/Android/, "Android"],
+  [/CrOS/, "ChromeOS"],
+  [/Windows/, "Windows"],
+  [/Macintosh/, "Mac"],
+  [/Linux/, "Linux"],
+];
+const BROWSERS: [RegExp, string][] = [
+  [/Edg(e|A|iOS)?\//, "Edge"],
+  [/Firefox\/|FxiOS\//, "Firefox"],
+  [/Chrome\/|CriOS\//, "Chrome"],
+  [/Version\/[\d.]+.*Safari\//, "Safari"],
+];
+
+/**
+ * A device's short label from its browser's user agent, "Chrome on Mac": made of SYSTEMS' and BROWSERS' names only, so
+ * the account keeps nothing else the user agent says. Undefined when it names neither. An iPhone's Home Screen app
+ * names no browser: "iPhone".
+ */
+export function deviceLabel(ua: unknown): string | undefined {
+  if (typeof ua !== "string") return undefined;
+  const os = SYSTEMS.find(([re]) => re.test(ua))?.[1];
+  const browser = BROWSERS.find(([re]) => re.test(ua))?.[1];
+  return browser && os ? `${browser} on ${os}` : (os ?? browser);
+}
+
+/**
+ * A device's id in the account's list: its endpoint's SHA-256, as 16 base64url characters. The page names a device by
+ * it without holding its endpoint, and a device's own page finds itself by the endpoint it holds.
+ */
+export async function pushDeviceId(endpoint: string): Promise<string> {
+  return toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(endpoint)))).slice(0, 16);
+}
+
+/** A device as the page sees it: its id, when it was turned on, and what it is. */
+export async function deviceSummary(d: PushDevice): Promise<PushDeviceSummary> {
+  return { id: await pushDeviceId(d.endpoint), at: d.at, ...(d.label ? { label: d.label } : {}) };
 }
 
 const enc = new TextEncoder();

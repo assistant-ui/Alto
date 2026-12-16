@@ -3,7 +3,7 @@ import { normalizePath, packFiles } from "./pack";
 import { reactSource } from "./react-runtime";
 import { createSigningKey, deleteKey, signBuild } from "./signing";
 import { labelForId } from "./swbn/identity";
-import { notify, store, type DevApp } from "./dev-store";
+import { DEV_ICON, newDevAppId, notify, store, type DevApp } from "./dev-store";
 
 export type Template = "html" | "react" | "empty";
 
@@ -95,21 +95,23 @@ body {
 }
 `;
 
+/** `icon` is an SVG, saved as the app's icon file; without one the app shows its letter. */
 export async function createDevApp(
   name: string,
   template: Template = "html",
+  { id = newDevAppId(), icon }: { id?: string; icon?: string } = {},
 ): Promise<DevApp> {
   const clean = name.trim();
   if (!clean) throw new Error("A dev app needs a name");
   const now = Date.now();
   const signingKey = await createSigningKey();
   const app: DevApp = {
-    id: `dev-${crypto.randomUUID()}`,
+    id,
     signingKey,
     name: clean,
     createdAt: now,
     updatedAt: now,
-    files: await templateFiles(clean, template),
+    files: { ...(await templateFiles(clean, template)), ...(icon && { [DEV_ICON]: icon }) },
   };
   await committed((await store("readwrite")).put(app));
   notify({ id: app.id, kind: "created" });
@@ -237,6 +239,22 @@ export async function deleteFile(id: string, path: string) {
     app.updatedAt = Date.now();
   });
   notify({ id, path: p, kind: "file" });
+}
+
+/** Moves a file to another path, which no file may have yet. The path it has now. */
+export async function renameFile(id: string, from: string, to: string): Promise<string> {
+  const a = normalizePath(from);
+  const b = normalizePath(to);
+  if (a === b) return b;
+  await change(id, (app) => {
+    if (!(a in app.files)) throw new Error(`No file ${a} in ${app.name}`);
+    if (b in app.files) throw new Error(`There is already a file at ${b}`);
+    const { [a]: content, ...rest } = app.files;
+    app.files = { ...rest, [b]: content };
+    app.updatedAt = Date.now();
+  });
+  notify({ id, path: b, kind: "file" });
+  return b;
 }
 
 export async function updateDevApp(

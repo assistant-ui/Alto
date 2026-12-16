@@ -18,7 +18,8 @@ import { Icon, IconSwap } from "../components/Icon";
 import { Menu, MenuItem, MenuSeparator } from "../components/Menu";
 import { SkeletonReveal } from "../components/SkeletonReveal";
 import { Tabs } from "../components/Tabs";
-import { downloadApp, getApp, listApps, madeHere, onAppsChanged, publisherLabel, type AppSummary } from "../lib/apps";
+import { downloadApp, getApp, listApps, madeHere, onAppsChanged, type AppSummary } from "../lib/apps";
+import { publisherLabel } from "../lib/publisher";
 import { filesForkConfirm, forkApp, forkConfirm, forkFiles, forkRefusal, ownedFiles } from "../lib/fork";
 import { loadCatalog, openStoreApp, useStoreAccess, type CatalogApp } from "../lib/catalog";
 import { FILES_APP_DID } from "../lib/files-app";
@@ -42,7 +43,7 @@ import {
   type TrashFile,
 } from "../lib/files";
 import { hiddenLiveWorkers, listLiveFiles, onLiveFilesChanged, removeAppConfirm, removeAppWithFiles, type LiveFile } from "../lib/live-files";
-import { eraseAppData, markOpenStart, openSettings } from "../lib/sandbox";
+import { eraseAppData, markOpenStart } from "../lib/sandbox";
 import { getSalt } from "../lib/origins";
 import { hover, openWhenReady, press, unhover, unpress } from "../lib/opening";
 import { releaseLabel } from "../lib/swbn/release";
@@ -75,7 +76,7 @@ const passes = (on: ReadonlySet<Filter>, made: boolean, hasUpdate: boolean) =>
 
 /** Home's apps as list rows or as the icon grid: kept on this device. */
 type View = "list" | "grid";
-/** Home's tabs. The address names any but All (/home?tab=store), so a link or a reload shows it. */
+/** Home's tabs. The address names any but All (/?tab=store), so a link or a reload shows it. */
 const APP_TABS = [
   { value: "all", label: "All" },
   { value: "drafts", label: "Drafts" },
@@ -91,11 +92,12 @@ const savedView = (): View => {
 };
 
 const AppInfo = lazy(() => import("../components/AppInfo").then((m) => ({ default: m.AppInfo })));
+const CreateAppDialog = lazy(() => import("../components/CreateAppDialog"));
 
 /**
  * Home: the user's apps, their drafts and, for its members (workers/dashboard/store.ts), the App Store, each under its
  * tab. Their files are in each app's App info and in the Files app (src/lib/files.ts). At the bottom, the dock: the
- * Files app, Settings and Trash.
+ * Files app and Trash (Settings is in the avatar's menu).
  */
 export function Dashboard() {
   const [apps, setApps] = useState<Map<string, AppSummary> | null>(null);
@@ -395,6 +397,7 @@ export function Dashboard() {
     key: draft.id,
     appKey: draft.id,
     name: draft.name,
+    icon: draft.icon,
     status: adding.includes(draft.id) ? "Adding…" : "Draft",
     open: () => editDraft(draft.id),
     ...(!adding.includes(draft.id) && itemMenu(draft.id)),
@@ -410,7 +413,7 @@ export function Dashboard() {
       icon: c.icon,
       status: opening.includes(c.id) ? "Opening…" : undefined,
       added: Boolean(here),
-      description: snippet(c.description),
+      description: snippet(c.needs ? `${c.description} Needs ${c.needs}.` : c.description),
       open: () => (here ? void launch(here.id) : openFromStore(c)),
     };
   });
@@ -420,9 +423,9 @@ export function Dashboard() {
       ? (unpromoted?.length ? "No drafts match." : "No drafts yet. Choose Add → Create to start one.")
       : (installed.length || unpromoted?.length ? "No apps match." : "No apps yet. Drag an app file here.");
 
-  async function createDraft(name: string) {
+  async function createDraft(name: string, made: { id: string; icon?: string }) {
     const { createDevApp } = await import("../lib/dev-apps");
-    const app = await createDevApp(name);
+    const app = await createDevApp(name, "html", made);
     setTab("drafts");
     if (!matches(app)) setQuery("");
     if (!showDrafts) setFilters(new Set());
@@ -442,7 +445,6 @@ export function Dashboard() {
       : store && storeFiles
         ? [{ key: "files", name: storeFiles.name, icon: storeFiles.icon, appKey: storeFiles.id, open: () => openFromStore(storeFiles) }]
         : []),
-    { key: "settings", name: "Settings", icon: "/icons/settings.svg", appKey: "settings", open: () => openSettings() },
     { key: "trash", name: "Trash", icon: "/icons/trash.svg", appKey: "trash", open: () => setSheet({ kind: "trash" }) },
   ];
 
@@ -620,13 +622,12 @@ export function Dashboard() {
           />
         </Suspense>
       )}
-      {(sheet?.kind === "create" || sheet?.kind === "url") && (
-        <AddAppSheet
-          kind={sheet.kind}
-          onClose={() => setSheet(null)}
-          onSubmit={sheet.kind === "create" ? createDraft : async (url) => go((await openRemoteApp(url)).id)}
-        />
+      {sheet?.kind === "create" && (
+        <Suspense>
+          <CreateAppDialog onClose={() => setSheet(null)} onSubmit={createDraft} />
+        </Suspense>
       )}
+      {sheet?.kind === "url" && <AddAppSheet onClose={() => setSheet(null)} onSubmit={async (url) => go((await openRemoteApp(url)).id)} />}
       {sheet?.kind === "trash" && (
         <TrashSheet
           files={trashed}

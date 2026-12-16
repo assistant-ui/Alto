@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { AppIcon } from "../components/AppIcon";
+import { Button } from "../components/Button";
 import { ago } from "appos-ui/ago";
 import { getApp, onAppsChanged, type InstalledApp } from "../lib/apps";
 import { loadOwnFiles, startLists, type Own } from "../lib/app-files";
@@ -162,7 +163,7 @@ export function StartPane({ id, active, side }: { id: string; active: boolean; s
       {app === null ? (
         <div className="app-message">
           <p>This app is no longer here.</p>
-          <Link className="ghost" to="/home" onClick={() => closeTab(id)}>
+          <Link className="ghost" to="/" onClick={() => closeTab(id)}>
             Close tab
           </Link>
         </div>
@@ -175,17 +176,17 @@ export function StartPane({ id, active, side }: { id: string; active: boolean; s
                 <h1>{app.name}</h1>
                 {description && <p className="start-desc">{description}</p>}
               </div>
+              <div className="start-actions">
+                {!!own?.length && !app.remote && classesOf(app).length > 0 && (
+                  <Button className="secondary" disabled={busy} onClick={() => openOne(app)}>
+                    Open…
+                  </Button>
+                )}
+                <Button icon="add-01" disabled={busy} onClick={() => newOne(app)}>
+                  New file
+                </Button>
+              </div>
             </header>
-            <div className="start-actions">
-              <button type="button" disabled={busy} onClick={() => newOne(app)}>
-                New file
-              </button>
-              {!!own?.length && !app.remote && classesOf(app).length > 0 && (
-                <button type="button" className="start-secondary" disabled={busy} onClick={() => openOne(app)}>
-                  Open…
-                </button>
-              )}
-            </div>
             {failed && (
               <p className="error start-error" role="alert">
                 {failed}

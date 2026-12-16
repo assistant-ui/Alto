@@ -30,7 +30,7 @@ export function Menu({ label, width, children, anchor, x = 0, y = 0, align = "st
   close.current = onClose;
   const rows = () => [...(ref.current?.querySelectorAll<HTMLButtonElement>("button[role^=menuitem]:not(:disabled)") ?? [])];
 
-  // Placed before it shows; the checked item, or the first, takes focus.
+  // Placed before it shows; in a picker (its first item a choice) the checked item, else the first, takes focus.
   useLayoutEffect(() => {
     const el = ref.current!;
     const m = el.getBoundingClientRect();
@@ -42,7 +42,8 @@ export function Menu({ label, width, children, anchor, x = 0, y = 0, align = "st
     el.style.top = `${Math.max(8, Math.min(top, innerHeight - m.height - 8))}px`;
     el.dataset.placed = "";
     const enabled = rows();
-    (enabled.find((row) => row.getAttribute("aria-checked") === "true") ?? enabled[0] ?? el).focus();
+    const picker = enabled[0]?.getAttribute("role") !== "menuitem";
+    ((picker && enabled.find((row) => row.getAttribute("aria-checked") === "true")) || enabled[0] || el).focus();
   }, [anchor, x, y, align]);
 
   useEffect(() => {

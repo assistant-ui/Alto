@@ -3,7 +3,7 @@ import { Icon, type IconName } from "./Icon";
 
 type ButtonProps = ComponentProps<"button"> & { icon?: IconName };
 
-/** The ink pill (Home's Add); dialog footers' native buttons share its look (styles.css). */
+/** The ink pill (Home's Add), or with className "secondary" the quiet one; dialog footers' native buttons share its look (styles.css). */
 export function Button({ icon, className = "", children, ...props }: ButtonProps) {
   return (
     <button type="button" {...props} className={`button ${className}`.trim()}>

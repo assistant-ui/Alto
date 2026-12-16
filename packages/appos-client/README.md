@@ -115,7 +115,7 @@ sharing their files), `appos.server`, `appos.connections`, `appos.storage`,
 `appos.openWeb`, `appos.mcp`, and `appos.permissions` (`clipboard-read`,
 `local-network`). What every app has needs no entry: the file it runs
 (`liveFile`, `liveText`), `setTitle`, `reportError`, updates, `restart`,
-`openSettings`, `openExternal` and `embed`.
+`openSettings`, `openExternal`, `embed` and `embedFile`.
 
 A manifest without `appos.apis` is from before it: appOS leaves every API open
 to it except `"notifications"`, which an app gets only by listing it. `appos()` and `withAppOS` fill the list in the built manifest: they add

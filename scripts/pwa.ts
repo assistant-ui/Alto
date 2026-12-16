@@ -32,7 +32,7 @@ function serviceWorker(bundle: OutputBundle, publicDir: string): string {
   const index = bundle["index.html"]?.source;
   if (!index) throw new Error("Missing dashboard index.html");
   const html = typeof index === "string" ? index : new TextDecoder().decode(index);
-  const precache = ["/home"];
+  const precache = ["/"];
   const lazy: string[] = [];
   for (const f of [...publicFiles, ...built].sort()) {
     const path = "/" + f;

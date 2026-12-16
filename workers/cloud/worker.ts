@@ -15,7 +15,8 @@
 //   KeyStore        one: the platform key that signs app tokens
 //   Inbox           one per user: notifications apps sent them, the apps they have files of, their profile
 //   Drive           one per user: their folders, and the name and folder of each file they own (drive.ts)
-//   Directory       one: handles, each person's unique name here (handles.ts)
+//   Directory       one: handles, each person's unique name here, and their latest sign-in's membership, email
+//                   included, for members-only checks (handles.ts)
 //   Workspace       one per user: their webhook relays' count, which files they let an agent into, and which app
 //                   holds each of their OS roles (roles.ts)
 //   AiAccount       one per user: their AI key (encrypted) and each app's spend limit (ai-account.ts)
@@ -430,21 +431,22 @@ export class Inbox extends DurableObject<Env> {
     this.ctx.storage.kv.put("push-decided", next.decided);
     return stands;
   }
-  #devices(): PushDevice[] {
+  /** The devices the person turned notifications on for, newest first: ShellEntry lists them by id (GET /push/devices), never by endpoint. */
+  devices(): PushDevice[] {
     return this.ctx.storage.kv.get<PushDevice[]>("push-devices") ?? [];
   }
   /** A device turned on, in place of its subscription before; past MAX_DEVICES the oldest goes. */
   addDevice(d: PushDevice) {
-    this.ctx.storage.kv.put("push-devices", [d, ...this.#devices().filter((x) => x.endpoint !== d.endpoint)].slice(0, MAX_DEVICES));
+    this.ctx.storage.kv.put("push-devices", [d, ...this.devices().filter((x) => x.endpoint !== d.endpoint)].slice(0, MAX_DEVICES));
   }
   /** A device turned off or signed out of, or one its push service says is gone. */
   removeDevices(endpoints: string[]) {
-    const all = this.#devices();
+    const all = this.devices();
     const rest = all.filter((x) => !endpoints.includes(x.endpoint));
     if (rest.length !== all.length) this.ctx.storage.kv.put("push-devices", rest);
   }
   async #push(n: Notice, name: string) {
-    const devices = this.#devices();
+    const devices = this.devices();
     if (!devices.length) return;
     let key;
     try {
@@ -472,7 +474,7 @@ export class Inbox extends DurableObject<Env> {
   apps(): string[] {
     return this.ctx.storage.kv.get<string[]>("apps") ?? [];
   }
-  /** The person's name and avatar as accounts last gave them (ShellEntry, on each app token). No email is kept. */
+  /** The person's name and avatar as accounts last gave them (ShellEntry, on each app token). No email: only the Directory keeps one (handles.ts). */
   setProfile(p: Profile) {
     const prev = this.ctx.storage.kv.get<Profile>("profile");
     if (prev?.name !== p.name || prev?.image !== p.image) this.ctx.storage.kv.put("profile", p);
@@ -658,7 +660,7 @@ export class Workspace extends DurableObject<Env> {
   }
 }
 
-/** What appOS knows of a person besides their id: a display name and an avatar URL. Never an email. */
+/** What appOS shows of a person besides their id: a display name and an avatar URL. Never an email. */
 export interface Profile {
   name?: string;
   image?: string;
@@ -866,6 +868,11 @@ export interface Call {
   direct?: true;
   /** A request from the open web: no user, no token (AppEntry #atAddress). */
   open?: true;
+  /**
+   * The highest role the call runs with (ROLE_CAP_HEADER): a file another app shows (appos.embedFile) is a viewer's,
+   * whatever the person's role. Only lowers: the app, _info and the shell all see the capped role.
+   */
+  cap?: "viewer";
   /**
    * A GET or HEAD at a signed URL (AppEntry #atAddress): no user, no token; the
    * signature the LiveWorker asked for lets it in. `exp` is its expiry (epoch seconds), when an event stream ends;

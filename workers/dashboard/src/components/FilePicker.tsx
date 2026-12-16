@@ -2,6 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type K
 import { Dialog } from "./Dialog";
 import { composing } from "appos-ui/keys";
 import { AppIcon } from "./AppIcon";
+import { Icon } from "./Icon";
 import type { InstalledApp } from "../lib/apps";
 import type { CloudFolder } from "../lib/cloud";
 import { isServerHost, type LiveWorkerEntry } from "../lib/live-workers/hosts";
@@ -29,22 +30,6 @@ const roleWords = (role: string) => (role === "editor" ? "Can edit" : role === "
 const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const fileCount = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
-
-/** Line glyphs on a 24 grid. */
-const GLYPHS = {
-  folder: "M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z",
-  file: "M6.5 3h7.5l4.5 4.5v12a1.5 1.5 0 0 1-1.5 1.5h-10.5a1.5 1.5 0 0 1-1.5-1.5v-15a1.5 1.5 0 0 1 1.5-1.5zM13.5 3v5h5",
-  cloud: "M7 18a5 5 0 0 1-.6-9.96A6 6 0 0 1 18 8.5a4.5 4.5 0 0 1-.5 9.5z",
-  host: "M5 3h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM5 13h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2zM7 7h.01M7 17h.01",
-  chevron: "M9.5 6l6 6-6 6",
-  info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01",
-};
-
-const Glyph = ({ d, kind = "" }: { d: string; kind?: string }) => (
-  <svg className={`picker-glyph ${kind}`} viewBox="0 0 24 24" aria-hidden>
-    <path d={d} />
-  </svg>
-);
 
 /** A name with its app's extension after it, dimmed: for show, never part of the name. */
 const Named = ({ name, ext }: { name: string; ext?: string }) => (
@@ -344,10 +329,10 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
       const n = files?.filter((f) => hostOf(f) === r.host).length;
       return (
         <button type="button" className="picker-row" data-row={r.key} tabIndex={tabIndexOf(r)} aria-label={`Host ${hostLabel(r.host)}`} onClick={() => go({ host: r.host, folder: "" })}>
-          <Glyph d={r.host === CLOUD ? GLYPHS.cloud : GLYPHS.host} />
+          {r.host === CLOUD ? <Icon name="cloud" /> : <Icon name="server-stack-01" />}
           <span className="picker-row-name">{hostLabel(r.host)}</span>
           {n !== undefined && <span className="picker-row-meta">{fileCount(n)}</span>}
-          <Glyph d={GLYPHS.chevron} kind="chevron" />
+          <Icon name="arrow-right-01" size={14} />
         </button>
       );
     }
@@ -361,9 +346,9 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
           aria-label={`Folder ${r.folder.name}`}
           onClick={() => go({ host: place!.host, folder: r.folder.id })}
         >
-          <Glyph d={GLYPHS.folder} kind="folder" />
+          <Icon name="folder-01" />
           <span className="picker-row-name">{r.folder.name}</span>
-          <Glyph d={GLYPHS.chevron} kind="chevron" />
+          <Icon name="arrow-right-01" size={14} />
         </button>
       );
     }
@@ -374,7 +359,7 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
     if (mode === "new") {
       return (
         <div className="picker-row dim" aria-disabled="true">
-          <Glyph d={GLYPHS.file} />
+          <Icon name="file-01" />
           <Named name={title} ext={app?.extension} />
         </div>
       );
@@ -390,7 +375,7 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
     }
     return (
       <button type="button" className="picker-row" data-row={r.key} tabIndex={tabIndexOf(r)} aria-label={label} onClick={() => open([f.id])}>
-        <Glyph d={GLYPHS.file} />
+        <Icon name="file-01" />
         <Named name={title} ext={app?.extension} />
         {role && <span className="picker-row-meta">{role}</span>}
       </button>
@@ -453,7 +438,7 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
           <label className="picker-label" htmlFor="picker-name">
             Name
           </label>
-          <div className="picker-name">
+          <div className="app-field picker-name">
             <input
               id="picker-name"
               ref={nameField}
@@ -501,7 +486,7 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
               {making && (
                 <li>
                   <div className="picker-row making">
-                    <Glyph d={GLYPHS.folder} kind="folder" />
+                    <Icon name="folder-01" />
                     <input
                       className="picker-folder-name"
                       aria-label="New folder name"
@@ -534,7 +519,7 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
 
       {warn && (
         <div className="picker-warning" role="note">
-          <Glyph d={GLYPHS.info} />
+          <Icon name="information-circle" />
           <div>
             <p>
               {appName} works best on a server. Agents can only reach it while <span className="picker-nowrap">{device}</span> is awake, and services like ChatGPT can't reach it at all.
@@ -554,42 +539,40 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
         </p>
       )}
 
-      <footer className="picker-foot">
+      <footer className="dialog-actions picker-foot">
         {mode === "open" ? (
-          <button type="button" className="ghost" onClick={() => setMode("new")}>
+          <button type="button" className="ghost picker-foot-start" onClick={() => setMode("new")}>
             New…
           </button>
         ) : (
           place &&
           keepsFolders(place.host) && (
-            <button type="button" className="ghost" disabled={making || busy} onClick={() => setMaking(true)}>
+            <button type="button" className="ghost picker-foot-start" disabled={making || busy} onClick={() => setMaking(true)}>
               New folder
             </button>
           )
         )}
-        <div className="dialog-actions picker-foot-end">
-          <button
-            type="button"
-            className="ghost"
-            // Cancel while New folder's row is open drops the row: no folder.
-            onPointerDown={() => (closing.current = true)}
-            onPointerLeave={() => (closing.current = false)}
-            onClick={() => ref.current?.close()}
-          >
-            Cancel
+        <button
+          type="button"
+          className="ghost"
+          // Cancel while New folder's row is open drops the row: no folder.
+          onPointerDown={() => (closing.current = true)}
+          onPointerLeave={() => (closing.current = false)}
+          onClick={() => ref.current?.close()}
+        >
+          Cancel
+        </button>
+        {mode === "new" ? (
+          <button type="button" disabled={busy || !app || !place || pending} onClick={() => (server ? createOnServer() : void create())}>
+            {busy && !making ? "Creating…" : server || pending ? "Create on server" : "Create"}
           </button>
-          {mode === "new" ? (
-            <button type="button" disabled={busy || !app || !place || pending} onClick={() => (server ? createOnServer() : void create())}>
-              {busy && !making ? "Creating…" : server || pending ? "Create on server" : "Create"}
+        ) : (
+          multiple && (
+            <button type="button" disabled={chosen.length === 0} onClick={() => open(chosen)}>
+              {chosen.length > 1 ? `Open ${chosen.length} files` : "Open"}
             </button>
-          ) : (
-            multiple && (
-              <button type="button" disabled={chosen.length === 0} onClick={() => open(chosen)}>
-                {chosen.length > 1 ? `Open ${chosen.length} files` : "Open"}
-              </button>
-            )
-          )}
-        </div>
+          )
+        )}
       </footer>
     </Dialog>
   );

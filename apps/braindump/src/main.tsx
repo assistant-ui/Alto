@@ -9,13 +9,24 @@ import { Button, cn } from "appos-ui";
 import { Copy, Mic, Square, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { useStatewire } from "statewire";
+import { StatewireSendError, useStatewire } from "statewire";
 import type { Commands, Kind, Output, State } from "../backend/src/host";
 import { format } from "./format";
 import { evaluationOf, type NoteType, untagged } from "./prompt";
 
+/**
+ * A command that failed because the page's stream to the file stopped: statewire held it through a refusal for a
+ * moment (cloudTransport's refusalGraceMs), so the file stayed out of reach past that. The next command attaches again.
+ */
+const streamGone = (e: unknown) =>
+  e instanceof StatewireSendError && (e.failure.fate === "aborted" || e.failure.fate === "lost") && e.failure.cause === "stream-gone";
+
 const errorText = (e: unknown) =>
-  e instanceof CloudError || e instanceof Error ? e.message : String(e);
+  streamGone(e)
+    ? "Couldn't reach this file, so that wasn't saved. Try again."
+    : e instanceof CloudError || e instanceof Error
+      ? e.message
+      : String(e);
 
 /** How long after the last change the dump is saved. */
 const SAVE_AFTER_MS = 500;
@@ -282,9 +293,7 @@ type Source = {
 /** The file's own dump, live for everyone on it. `moveIn`: dumps this browser kept (moveKept), to move into it. */
 function LiveDump({ worker, moveIn = [] }: { worker: LiveWorker; moveIn?: string[] }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
-  const { state, commands } = useStatewire<State | undefined, Commands>({
-    transport,
-  });
+  const { state, commands } = useStatewire<State | undefined, Commands>({ transport });
   const moving = useRef(false);
   // Dumps that didn't fit in the file: they stay in this browser, and the person can copy them out.
   const [left, setLeft] = useState<string[]>([]);
@@ -432,6 +441,8 @@ function Dump({ state, commands }: Source) {
   const [listening, setListening] = useState(false);
   const [partial, setPartial] = useState("");
   const [level, setLevel] = useState(0);
+  /** The last result Format made and couldn't keep: Format again with the same text and shape keeps it, no new AI call. */
+  const unkept = useRef<{ kind: Kind; text: string; made: Awaited<ReturnType<typeof format>> }>(undefined);
 
   // The file's dump, when it isn't what the box has: first load, or a save from someone else.
   useEffect(() => {
@@ -502,6 +513,9 @@ function Dump({ state, commands }: Source) {
   }
 
   function listen() {
+    // A session is still starting (the shell asks for the mic and picks a recognizer first): a second one would hear
+    // the same words and add each phrase twice.
+    if (stopVoice.current) return;
     setProblem(undefined);
     let failed: string | undefined;
     const session = appos.voice.transcribe(
@@ -544,9 +558,13 @@ function Dump({ state, commands }: Source) {
     setProblem(undefined);
     setNote(undefined);
     try {
-      const made = await format(kind, latest.current.trim());
+      const text = latest.current.trim();
+      const kept = unkept.current;
+      const made = kept && kept.kind === kind && kept.text === text ? kept.made : await format(kind, text);
+      unkept.current = { kind, text, made };
       const old = state?.outputs.map((o) => o.id) ?? [];
       await commands.add(kind, made.title, made.items);
+      unkept.current = undefined;
       // One result at a time: the new one takes the old one's place.
       for (const id of old) await commands.remove(id).catch(() => {});
       setNote(made.note);

@@ -10,8 +10,9 @@
 //   files     one row per file: where it came from (machine, agent, path in the agent's store), the session the
 //             agent's converter says it belongs to, the raw bytes held (size), the blob's bytes and frames, the last 4 KB of raw bytes (so the CLI can tell an
 //             append from a rewrite), and for a log, its summary (the converter's FileSummary) of the lines its
-//             frames held whole. carry (an unfinished line once kept for the next frame) is no longer written; one kept
-//             before only says the next frame starts inside a line.
+//             frames held whole. carry (an unfinished line kept for the next frame by an earlier version) is cleared
+//             when the store opens; a non-empty one sets skip (the next frame starts inside a line), an empty one
+//             only goes.
 //   sessions  one row per session: the sums and picks of its files' summaries.
 //
 // An append at offset 0 replaces the file (a new file, or one rewritten in place, such as a SQLite store). An append
@@ -141,6 +142,10 @@ export class Store {
     } catch {
       sql(`ALTER TABLE files ADD COLUMN importer TEXT`);
     }
+    // An unfinished line an earlier version kept for the next frame: dropped, and the next frame's rest of it left out.
+    // An empty carry (the frame ended on a line end) only goes: the next frame starts on a line. The column stays
+    // (empty) so that version, run again, still writes its rows.
+    sql(`UPDATE files SET skip = CASE WHEN length(carry) > 0 THEN 1 ELSE skip END, carry = NULL WHERE carry IS NOT NULL`);
     sql(`CREATE TABLE IF NOT EXISTS machines (machine TEXT PRIMARY KEY, importer TEXT NOT NULL)`);
     sql(`CREATE INDEX IF NOT EXISTS files_session ON files (machine, agent, session)`);
     sql(`CREATE TABLE IF NOT EXISTS sessions (
@@ -234,10 +239,10 @@ export class Store {
       // Only the lines a frame holds whole are summarized; nothing of a line is kept in the row for the next frame. The
       // importer cuts frames at line ends, and cuts a line only when it alone doesn't fit in one (tool results and
       // pasted images, which give the summary only a time and a folder). A frame that ends inside a line leaves the
-      // rest of that line, up to the next frame's first line end, out (skip). So does a carry kept before.
+      // rest of that line, up to the next frame's first line end, out (skip).
       summary = fresh || !row!.summary ? emptySummary() : (JSON.parse(String(row!.summary)) as FileSummary);
       let bytes = raw;
-      if (!fresh && (Number(row!.skip) === 1 || asBytes(row!.carry).length > 0)) {
+      if (!fresh && Number(row!.skip) === 1) {
         const nl = bytes.indexOf(10);
         bytes = nl === -1 ? new Uint8Array() : bytes.subarray(nl + 1);
         skip = nl === -1;
@@ -258,11 +263,11 @@ export class Store {
       throw error;
     }
     this.#sql(
-      `INSERT INTO files (key, machine, agent, path, session, role, size, stored, frames, tail, tail_hash, summary, carry, skip, updated)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO files (key, machine, agent, path, session, role, size, stored, frames, tail, tail_hash, summary, skip, updated)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (key) DO UPDATE SET size = excluded.size, stored = excluded.stored, frames = excluded.frames, tail = excluded.tail,
-         tail_hash = excluded.tail_hash, summary = excluded.summary, carry = excluded.carry, skip = excluded.skip, updated = excluded.updated`,
-      key, machine, agent, p, role.session, role.role, size, put.size, put.parts, tail, await sha256(tail), summary ? JSON.stringify(summary) : null, null, skip ? 1 : 0, now,
+         tail_hash = excluded.tail_hash, summary = excluded.summary, skip = excluded.skip, updated = excluded.updated`,
+      key, machine, agent, p, role.session, role.role, size, put.size, put.parts, tail, await sha256(tail), summary ? JSON.stringify(summary) : null, skip ? 1 : 0, now,
     );
     this.#sql(`INSERT OR IGNORE INTO machines (machine, importer) VALUES (?, ?)`, machine, importer);
     this.#refresh(machine, agent as string, role.session);

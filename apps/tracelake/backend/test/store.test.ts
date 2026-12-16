@@ -190,18 +190,34 @@ test("a frame's unfinished last line isn't kept, and its rest is left out of the
   assert.equal(store.sessions()[0]?.output, 7);
 });
 
-test("a carry kept before is dropped: the next frame's rest of that line is left out", async () => {
+test("a carry an earlier version kept is cleared when the store opens, and the rest of that line left out", async () => {
   const db = new DatabaseSync(":memory:");
-  const store = new Store(sqlOver(db));
   const blobs = memoryBlobs();
   const a = assistant("msg_1", 7);
   const cut = assistant("msg_2", 100);
   const b = assistant("msg_3", 5);
   const half = Math.floor(cut.length / 2);
-  await store.append(blobs, at(0), frame(a + cut.slice(0, half)), alice);
+  await new Store(sqlOver(db)).append(blobs, at(0), frame(a + cut.slice(0, half)), alice);
   // As an earlier version left it: the unfinished line in carry, skip off.
   db.prepare(`UPDATE files SET carry = ?, skip = 0`).run(Buffer.from(cut.slice(0, half)));
-  await store.append(blobs, at(a.length + half), frame(cut.slice(half) + b), alice);
+  const store = new Store(sqlOver(db));
   assert.equal(carryOf(db), 0);
+  assert.equal(db.prepare(`SELECT skip FROM files`).get()?.skip, 1);
+  await store.append(blobs, at(a.length + half), frame(cut.slice(half) + b), alice);
+  assert.equal(store.sessions()[0]?.output, 12);
+});
+
+test("an empty carry an earlier version kept is cleared when the store opens, and the next frame's first line kept", async () => {
+  const db = new DatabaseSync(":memory:");
+  const blobs = memoryBlobs();
+  const a = assistant("msg_1", 7);
+  const b = assistant("msg_2", 5);
+  await new Store(sqlOver(db)).append(blobs, at(0), frame(a), alice);
+  // As an earlier version left a frame that ended on a line end: an empty carry, skip off.
+  db.prepare(`UPDATE files SET carry = ?, skip = 0`).run(Buffer.alloc(0));
+  const store = new Store(sqlOver(db));
+  assert.equal(db.prepare(`SELECT carry IS NULL AS gone FROM files`).get()?.gone, 1);
+  assert.equal(db.prepare(`SELECT skip FROM files`).get()?.skip, 0);
+  await store.append(blobs, at(a.length), frame(b), alice);
   assert.equal(store.sessions()[0]?.output, 12);
 });

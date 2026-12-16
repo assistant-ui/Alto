@@ -20,7 +20,7 @@ import { modelCall } from "./ai";
 import { MAX_AI_REQUEST } from "../dashboard/src/lib/ai-call";
 import { parsePolicy } from "./ai-account";
 import { aiByRole, pickHolder } from "./roles";
-import { mintCall, mintDeploy, mintPublic } from "./mint";
+import { mintCall, mintDeploy, mintPublic, mintSign } from "./mint";
 import { MAX_DEPLOY_BYTES, MintError, parseMintPath } from "./mint-core";
 import { isAiKey } from "./ai-keys";
 import { membersOnly, parseConnectionPolicy, type CustomInput } from "./connections-account";
@@ -38,7 +38,7 @@ import { MAX_PERF, MAX_PERF_BYTES, readPerfReports, reportVersion } from "../das
 import { TOKEN_LIFETIME_S, importSigningKey, mintAppToken, type SigningKey } from "./token";
 import { closeBroker, cloudDbatStore, mintFor, openBroker, type MintResult, type Requester } from "./dbat";
 import { fail, json } from "./answers";
-import { parseDevice, parsePushPolicy, pushEndpoint, vapidKey, type PushPolicy, type PushSummary } from "./push";
+import { deviceSummary, parseDevice, parsePushPolicy, pushDeviceId, pushEndpoint, vapidKey, type PushDevice, type PushDeviceSummary, type PushPolicy, type PushSummary } from "./push";
 import type { AppStore } from "./app-store";
 import { Drive, type DriveOp, type Env, HASH, LIMITS, type Profile, STORE_CATALOG, aiBudget, aiGrant, bundleKey, getPublicWith, jsonBody, log, platformKeys, safeDecode, shellOrigins, storeOrigins } from "./worker";
 
@@ -132,17 +132,19 @@ export function decidedAt(request: Request, now = Date.now()): number {
 }
 
 /** An Inbox still on the code before pushes, for minutes after a deploy (or after a revert): it has no push methods yet. */
-const oldInbox = (e: unknown) => e instanceof Error && /does not implement the method "(pushApps|setPushApps|addDevice|removeDevices)"/.test(e.message);
+const oldInbox = (e: unknown) => e instanceof Error && /does not implement the method "(pushApps|setPushApps|addDevice|removeDevices|devices)"/.test(e.message);
 
 /**
  * Web push (workers/cloud/push.ts), for the shell (workers/dashboard/src/lib/push.ts): GET /push, the key it subscribes
  * with and each app's notifications grant; PUT /push/apps { [did]: { allowed, name } | null }, from its grant outbox,
  * taken only over an earlier decision (decidedAt) and answering the one that stands; PUT /push/devices, a device's
- * subscription as PushSubscription.toJSON() gives it; DELETE /push/devices { endpoint }, a device turned off or
- * signed out of. An Inbox on older code answers no key and no grants, and refuses a change for now (503), which the
- * shell sends again.
+ * subscription as PushSubscription.toJSON() gives it, with its browser's userAgent for its label; DELETE /push/devices
+ * { endpoint }, a device turned off or signed out of. GET /push/devices lists the person's devices by id (pushDeviceId),
+ * with when each was turned on and its label, never an endpoint or a key; DELETE /push/devices/<id> removes one from
+ * another device, a lost or stolen one, so it gets no more pushes. An Inbox on older code answers no key and no grants,
+ * and refuses anything else for now (503), which the shell sends again.
  */
-async function pushRoute(request: Request, path: string, user: string, env: Env, exports: any): Promise<Response> {
+export async function pushRoute(request: Request, path: string, user: string, env: Env, exports: any): Promise<Response> {
   const inbox = exports.Inbox.getByName(user);
   try {
     if (path === "/push" && request.method === "GET") {
@@ -177,10 +179,23 @@ async function pushRoute(request: Request, path: string, user: string, env: Env,
       await inbox.removeDevices([endpoint]);
       return json({ ok: true });
     }
+    if (path === "/push/devices" && request.method === "GET") {
+      const devices: PushDevice[] = await inbox.devices();
+      return json({ devices: await Promise.all(devices.map(deviceSummary)) } satisfies { devices: PushDeviceSummary[] });
+    }
+    const one = /^\/push\/devices\/([\w-]{16})$/.exec(path);
+    if (one && request.method === "DELETE") {
+      // Only this person's Inbox is looked in: an id of anyone else's device removes nothing.
+      const devices: PushDevice[] = await inbox.devices();
+      const ids = await Promise.all(devices.map((d) => pushDeviceId(d.endpoint)));
+      const endpoints = devices.filter((_, i) => ids[i] === one[1]).map((d) => d.endpoint);
+      if (endpoints.length) await inbox.removeDevices(endpoints);
+      return json({ ok: true });
+    }
   } catch (e) {
     if (!oldInbox(e)) throw e;
     log("push-inbox-old", {});
-    if (request.method === "GET") return json({ key: null, apps: {} } satisfies PushSummary);
+    if (path === "/push" && request.method === "GET") return json({ key: null, apps: {} } satisfies PushSummary);
     return fail("unavailable", "Notifications are being updated. Try again in a minute.", 503);
   }
   return fail("not-found", "Not found", 404);
@@ -573,6 +588,13 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       const bytes = await readRequestCapped(request, MAX_DEPLOY_BYTES);
       if (!bytes) return fail("too-big", `A build is capped at ${MAX_DEPLOY_BYTES >> 20} MB.`, 413);
       if (!bytes.length) return fail("bad-request", "Send the app's .wbn (or .swbn) as the body.", 400);
+      if (path === "/cli/mint/sign") {
+        // Only the signed bundle comes back; publishing it is the App Store upload, which takes the proof.
+        const s = await mintSign(this.ctx.exports, user, bytes);
+        return new Response(s.swbn as Uint8Array<ArrayBuffer>, {
+          headers: { "content-type": "application/octet-stream", "cache-control": "no-store", "x-appos-did": s.did, "x-appos-bundle-hash": s.hash, "x-appos-upload-proof": s.proof },
+        });
+      }
       return json(await mintDeploy(this.ctx.exports, user, { app: q.get("app") ?? "", bytes, note: q.get("note") ?? undefined, store: q.get("store") ?? undefined }));
     } catch (e) {
       if (e instanceof MintError) return fail(e.code, e.message, e.status);
@@ -957,8 +979,8 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       return json({ id, handle, ...(profile?.name ? { name: profile.name } : {}), ...(profile?.image ? { image: profile.image } : {}) });
     }
     // Mint (workers/cloud/mint.ts), from its CLI on the person's device login: /cli/mint/call { op, input }, and
-    // /cli/mint/deploy?app=&note=&store= with the bundle as the body.
-    if (path === "/cli/mint/call" || path === "/cli/mint/deploy") return this.#mint(request, path, user);
+    // /cli/mint/deploy?app=&note=&store= with the bundle as the body, and /cli/mint/sign with an app's .wbn (a key Mint holds).
+    if (path === "/cli/mint/call" || path === "/cli/mint/deploy" || path === "/cli/mint/sign") return this.#mint(request, path, user);
     // A file's address: the page's, or a CLI's on its device login (the Board CLI's board attach).
     if ((path === "/path" || path === "/cli/path") && request.method === "GET") return this.#resolvePath(new URL(request.url).searchParams.get("p") ?? "", user);
     // The person's file tree (workers/cloud/drive.ts): the page's, or a CLI's on their device login.

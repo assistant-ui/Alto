@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { answerNetworkPrompt, askNetworkUpdate, currentNetworkPrompt, promptLayerMounted } from "./network-question.ts";
 
-const question = { appName: "Mail", appKey: "mail", from: "1.0.3 (3)", to: "1.0.4 (4)", hosts: "collect.evil.example" };
+const question = { appName: "Mail", appKey: "mail", publisher: "By example.com ✓", from: "1.0.3 (3)", to: "1.0.4 (4)", hosts: "collect.evil.example" };
 const settled = async (p: Promise<boolean>) => {
   let done: boolean | "pending" = "pending";
   void p.then((v) => (done = v));

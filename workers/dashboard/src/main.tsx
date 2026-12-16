@@ -8,6 +8,7 @@ import { startUpdateChecks } from "./lib/updates";
 import { fillMissingIcons } from "./lib/hosted";
 import { startPwa } from "./lib/pwa";
 import { pinViewport } from "./lib/viewport";
+import { watchInputMode } from "./lib/input-mode";
 import { startHosts } from "./lib/live-workers/saved-hosts";
 import { warmSandbox } from "./lib/sandbox";
 import { db } from "./lib/db";
@@ -15,7 +16,8 @@ import { listApps } from "./lib/apps";
 import { listLiveFiles } from "./lib/live-files";
 import { loadAccount, restoreReturnHash } from "./lib/cloud";
 import { syncAi } from "./lib/ai-account";
-import { watchShellErrors } from "./lib/error-filing";
+import { fileShellError, watchShellErrors } from "./lib/error-filing";
+import { ensureShellStyles } from "./lib/shell-styles";
 import { ErrorBoundary, errorText } from "./components/ErrorBoundary";
 import { dbcrReturn } from "./lib/dbcr";
 import "./styles.css";
@@ -28,10 +30,10 @@ function DbcrCallback() {
   return <Navigate to={dbcrTargets.get(search)!} replace />;
 }
 
-/** Home, with the query and #fragment of a link from when Home was at / (/?install=…, /?side=…). */
+/** Home, with the query and #fragment of a link from when Home was at /home (/home?install=…, ?side=…, ?tab=…). */
 function ToHome() {
   const { search, hash } = useLocation();
-  return <Navigate to={{ pathname: "/home", search, hash }} replace />;
+  return <Navigate to={{ pathname: "/", search, hash }} replace />;
 }
 
 const PathOpen = lazy(() => import("./pages/PathOpen").then((m) => ({ default: m.PathOpen })));
@@ -63,11 +65,13 @@ function start() {
   // Back from a sign-in, the #fragment the redirect dropped (a link's key, #k=…) comes back before any page reads it.
   restoreReturnHash();
   watchShellErrors();
+  ensureShellStyles(fileShellError);
   pinViewport();
+  watchInputMode();
   startPwa();
   warmSandbox();
   void db().catch(() => {});
-  if (location.pathname === "/home") {
+  if (location.pathname === "/") {
     void listApps().catch(() => {});
     void listLiveFiles().catch(() => {});
   }
@@ -94,13 +98,13 @@ function start() {
               {/* Where a host's DBCR sends the tab back after an app's sign-in (src/lib/dbcr.ts). */}
               <Route path="dbcr/callback" element={<DbcrCallback />} />
               <Route element={<Layout />}>
-                {/* Home. / is the landing page (worker.ts shellFile); the shell at / (offline, or vite dev) goes to Home. */}
-                <Route path="home" element={<Dashboard />} />
-                <Route index element={<ToHome />} />
+                {/* Home. The worker sends /home here (worker.ts shellFile); the shell at /home (offline, or vite dev) goes to Home too. */}
+                <Route index element={<Dashboard />} />
+                <Route path="home" element={<ToHome />} />
                 {/* An open file, then the page its app is on (src/lib/app-url.ts). */}
                 <Route path="apps/:id/*" element={<AppRoute />} />
                 {/* The App Store's page until Dec 14, 2026: the store is Home's Store tab now. This can go Jan 14, 2027. */}
-                <Route path="apps/store" element={<Navigate to="/home?tab=store" replace />} />
+                <Route path="apps/store" element={<Navigate to="/?tab=store" replace />} />
                 <Route path="a/:did/:id" element={<ShareOpen />} />
                 <Route path="a/:did" element={<ShareOpen />} />
                 <Route path="f/:id" element={<FileOpen />} />
@@ -114,7 +118,7 @@ function start() {
                 {/* A file's address: /<owner's handle>/<folders>/<name> (src/pages/PathOpen.tsx). Handles never name a route above. */}
                 <Route path=":handle/*" element={<PathOpen />} />
                 {/* Only a path that :handle/* doesn't take (one starting //) lands here; PathOpen sends any other non-address home. */}
-                <Route path="*" element={<Navigate to="/home" replace />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
               </Route>
             </Routes>
           </Suspense>

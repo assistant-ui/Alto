@@ -8,6 +8,7 @@
 //   and the app's LiveWorkers follow it.
 // - Custom connections: a server the person chose, added in appOS's own dialog (ConnectionDialog) when an app asks
 //   (appos.connections.add), removed in Settings.
+import { authorLine, type PublisherOf } from "./publisher";
 import { shownName } from "./shown-name";
 import { accountResource, signedIn } from "./account-resource";
 import { type ProviderCapability } from "./permissions";
@@ -142,6 +143,8 @@ export interface ConnectionPrompt {
   appName: string;
   icon?: string;
   appKey: string;
+  /** Who the app is by, as appOS checked it (publisher.ts authorLine). */
+  publisher: string;
   /** The server's host, from the address as the cloud will bind it (parseCustomUrl): where the key or sign-in goes. */
   host: string;
   /** The file whose LiveWorker will use it, for the file's owner and editors; absent when only the app's page will. */
@@ -170,7 +173,7 @@ export function answerConnectionPrompt(id: number, added: { id: string } | undef
  * key they type, or the sign-in they make at the server, goes to the cloud from the dialog; the app gets the new
  * connection's id, or "denied". Null: not asked, as `mayAsk` said, or refused unseen (shell-actions.ts answerAddPrompt).
  */
-export async function requestConnection(app: { bundleId: string; name: string; icon?: string; key: string }, target: Omit<AddTarget, "app">, fileName: string | undefined, mayAsk: () => boolean): Promise<{ id: string } | undefined | null> {
+export async function requestConnection(app: PublisherOf & { name: string; icon?: string; key: string }, target: Omit<AddTarget, "app">, fileName: string | undefined, mayAsk: () => boolean): Promise<{ id: string } | undefined | null> {
   if (!(await signedIn())) throw new ConnectionError("not-connected", "Sign in to appOS to add connections.");
   const url = parseCustomUrl(target.url);
   if (!url) throw new ConnectionError("bad-request", "A connection's address is an https URL, such as https://mcp.example.com/mcp.");
@@ -179,7 +182,7 @@ export async function requestConnection(app: { bundleId: string; name: string; i
   const { oauth, signIn } = await post<{ oauth: boolean; signIn?: string }>("/custom/probe", full);
   // The person cancelled another of the app's dialogs while this one's probe ran.
   if (!mayAsk()) return null;
-  const [added] = await prompts.ask({ appName: shownName(app.name), icon: app.icon, appKey: app.key, host: url.hostname, ...(target.liveWorker && fileName ? { fileName } : {}), oauth, ...(signIn ? { signIn } : {}), target: full });
+  const [added] = await prompts.ask({ appName: shownName(app.name), icon: app.icon, appKey: app.key, publisher: authorLine(app), host: url.hostname, ...(target.liveWorker && fileName ? { fileName } : {}), oauth, ...(signIn ? { signIn } : {}), target: full });
   return added;
 }
 
