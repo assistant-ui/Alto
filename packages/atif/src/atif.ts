@@ -173,8 +173,7 @@ export interface FileRole {
 
 /**
  * What a converter knows of an agent's files without converting any: how they group into sessions, and the summary of
- * a log. Apart from Converter so a program that only sorts and indexes files (Tracelake's CLI and backend) carries no
- * converter.
+ * a log. Apart from Converter so a program that only sorts and indexes files (Tracelake's CLI) carries no converter.
  */
 export interface AgentFiles {
   /** The agent's name in ATIF (agent.name) and in Tracelake. */

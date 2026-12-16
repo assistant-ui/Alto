@@ -155,6 +155,10 @@ export interface Detail {
   craft?: Progress;
 }
 
+/** A Detail's parts, as get's include names them. */
+export const PARTS = ["log", "files", "commits", "trace", "craft"] as const satisfies readonly (keyof Detail)[];
+export type Part = (typeof PARTS)[number];
+
 /** What a run may hold. A runner cuts to these before it sends, and the file refuses past them. */
 export const LIMITS = {
   prompt: 20_000,
@@ -425,29 +429,37 @@ export class Store {
     return r?.claimant == null ? undefined : String(r.claimant);
   }
 
-  detail(id: number): Detail {
-    const [r] = this.#sql(`SELECT commits FROM runs WHERE id = ?`, id);
-    const progress = this.progress(id);
+  /** The run's Detail, or only the parts asked for (get's include, so a big trace isn't read for nothing); `path` keeps one file. */
+  detail(id: number): Detail;
+  detail(id: number, parts: readonly Part[], path?: string): Partial<Detail>;
+  detail(id: number, parts: readonly Part[] = PARTS, path?: string): Partial<Detail> {
+    const has = (part: Part) => parts.includes(part);
+    const [r] = has("commits") ? this.#sql(`SELECT commits FROM runs WHERE id = ?`, id) : [];
+    const progress = has("craft") ? this.progress(id) : undefined;
     return {
-      log: this.#sql(`SELECT kind, text, at, call, error, title FROM log WHERE run = ? ORDER BY seq`, id).map((e) => ({
-        kind: String(e.kind) as Entry["kind"],
-        text: String(e.text),
-        at: Number(e.at),
-        ...(e.call != null && { call: String(e.call) }),
-        ...(e.error ? { error: true as const } : {}),
-        ...(e.title != null && { title: String(e.title) }),
-      })),
-      files: this.#sql(`SELECT path, size, lines, text, skipped, blob_oid, mode FROM files WHERE run = ? ORDER BY path`, id).map((f) => ({
-        path: String(f.path),
-        size: Number(f.size),
-        lines: Number(f.lines),
-        ...(f.text != null && { text: String(f.text) }),
-        ...(f.skipped != null && { skipped: String(f.skipped) as File["skipped"] }),
-        ...(f.blob_oid != null && { oid: String(f.blob_oid) }),
-        ...(f.mode != null && { mode: String(f.mode) as File["mode"] }),
-      })),
-      commits: r ? (JSON.parse(String(r.commits)) as Commit[]) : [],
-      trace: this.trace(id),
+      ...(has("log") && {
+        log: this.#sql(`SELECT kind, text, at, call, error, title FROM log WHERE run = ? ORDER BY seq`, id).map((e) => ({
+          kind: String(e.kind) as Entry["kind"],
+          text: String(e.text),
+          at: Number(e.at),
+          ...(e.call != null && { call: String(e.call) }),
+          ...(e.error ? { error: true as const } : {}),
+          ...(e.title != null && { title: String(e.title) }),
+        })),
+      }),
+      ...(has("files") && {
+        files: this.#sql(`SELECT path, size, lines, text, skipped, blob_oid, mode FROM files WHERE run = ? AND (? IS NULL OR path = ?) ORDER BY path`, id, path ?? null, path ?? null).map((f) => ({
+          path: String(f.path),
+          size: Number(f.size),
+          lines: Number(f.lines),
+          ...(f.text != null && { text: String(f.text) }),
+          ...(f.skipped != null && { skipped: String(f.skipped) as File["skipped"] }),
+          ...(f.blob_oid != null && { oid: String(f.blob_oid) }),
+          ...(f.mode != null && { mode: String(f.mode) as File["mode"] }),
+        })),
+      }),
+      ...(has("commits") && { commits: r ? (JSON.parse(String(r.commits)) as Commit[]) : [] }),
+      ...(has("trace") && { trace: this.trace(id) }),
       ...(progress && { craft: progress }),
     };
   }

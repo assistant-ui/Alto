@@ -12,7 +12,8 @@ agent that signs in at the file's address plus `/mcp` (appOS's OAuth) sees every
   connection's address, which can carry its server's key; editors and viewers see its host. Likewise only the owner's
   page shows a call's arguments and error, and `called` events carry neither.
   `switchboard.connect { name, url }` lets the owner's agent add a connection, which waits until the owner connects it
-  on the page.
+  on the page. `switchboard.connections` tells agents why a tool is missing (not connected, failed, limited, turned
+  off), and `switchboard.refresh { slug }` reads a connection's tools again.
 - **Which tools agents get** is the owner's choice on the page. Each tool has a switch, and a connection can be
   limited to the tools its server marks read-only (MCP's `readOnlyHint`; a tool with no hint counts as one that
   writes). A tool that's off leaves `tools/list`, and a call to it is refused. The hint only ever takes tools away,

@@ -22,7 +22,7 @@ There are two kinds:
 }
 ```
 
-- `github`: the person's GitHub, with these scopes ([GitHub](09-github.md)). `appos.github` is an older spelling of the same thing and still works.
+- `github`: the person's GitHub, with these scopes ([GitHub](09-github.md)).
 - `atproto`: the person's Atmosphere account, to publish records of the collections its scopes name ([Atmosphere accounts](11-atproto.md)).
 - `custom`: the app may ask the person to add connections to servers they choose.
 - An app that declares neither gets nothing: its calls fail with `not-declared`.
@@ -63,8 +63,8 @@ const res = await appos.connections.fetch(id, "https://mcp.example.com/mcp", {
 });
 ```
 
-- `fetch(id, url, { method, headers, body })` takes a full https URL on the connection's own host and answers a `Response`.
-- A key or sign-in is bound to the host, not to a path: the app may call any endpoint on that host, and each call carries it. A connection added as `https://api.example.com/mcp` also reaches `https://api.example.com/admin`. Connect only a host whose every endpoint the app may use with that key.
+- `fetch(id, url, { method, headers, body })` takes a full https URL under the folder of the connection's address and answers a `Response`.
+- A key or sign-in is bound to that folder: the app may call any endpoint under it, and each call carries it. A connection added as `https://api.example.com/team/mcp` reaches `https://api.example.com/team/admin`, never `https://api.example.com/other/` (`host`). A path with an encoded `.`, `/` or `\` is refused too. Connect only a server whose every endpoint there the app may use with that key.
 - appOS sets `authorization` itself: `Bearer` and the key or token. An app's own `authorization`, `cookie` and `proxy-authorization` are dropped. A custom connection added with no key goes out with none.
 - The answer's headers come back, except `set-cookie`. Bodies are text, up to 8 MB out of the server and 1 MB in. An answer is read to its end before it comes back (two minutes at most), so a stream that never ends is not for `fetch`.
 - Redirects come back as they are. appOS follows none, so a key never goes where a server points.
@@ -92,7 +92,7 @@ export class Switchboard extends DurableObject {
 Calls that appOS won't make throw with a `code`:
 
 - `not-found`: no such connection for this app here. It was never added for it, it is another app's or another file's, or the person removed it.
-- `host`: the URL isn't on the connection's own server.
+- `host`: the URL isn't under the folder of the connection's address.
 - `not-declared`, `no-caller`, `bad-request`, `too-large`, `unavailable`.
 - `reconnect`: the server no longer accepts the sign-in. The person adds the connection again.
 - A provider's own: `not-connected`, `ask`, `denied`, `scope` ([GitHub](09-github.md), [Atmosphere accounts](11-atproto.md)).

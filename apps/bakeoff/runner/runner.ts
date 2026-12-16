@@ -700,7 +700,8 @@ export async function copyRuns(
       left.push(listed.id);
       continue;
     }
-    const { run, log, files, commits, trace = [] } = await from.call<{ run: Run } & Partial<Detail> & Omit<Detail, "trace">>("get", { id: listed.id });
+    // trace isn't in get's default; a file from before traces answers none, and one from before include answers all.
+    const { run, log, files, commits, trace = [] } = await from.call<{ run: Run } & Partial<Detail> & Omit<Detail, "trace">>("get", { id: listed.id, include: ["log", "files", "commits", "trace"] });
     await to.call("copy", { id: run.id, run, commits });
     await inBatches(log, (batch) => to.call("copy", { id: run.id, log: batch }));
     await inBatches(files, (batch) => to.call("copy", { id: run.id, files: batch }));
@@ -814,7 +815,7 @@ export async function runOne(file: Bakeoff, run: Run, token: string): Promise<vo
     say(`Run ${run.id}: started.`);
     if (run.from !== undefined) {
       // It starts from the run it converts: that run's files, as the file keeps them, in the repository's first commit.
-      const source = await file.call<{ files: File[] }>("get", { id: run.from });
+      const source = await file.call<{ files: File[] }>("get", { id: run.from, include: ["files"] });
       const { missing } = JSON.parse(await inContainer([seed], JSON.stringify({ from: run.from, files: source.files }))) as { missing: string[] };
       pending.push({ kind: "note", text: cut(`Started from run ${run.from}'s ${plural(source.files.length - missing.length, "file")}, with appOS's docs and SDK at /appos.${missing.length ? ` Not in it, kept without their text: ${missing.join(", ")}.` : ""}`, LIMITS.entry) });
       snapshot();

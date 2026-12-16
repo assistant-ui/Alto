@@ -17,3 +17,21 @@ on appOS (`https://appos.assistant-ui.workers.dev/apps/prsummary/updates.json`),
 which members fetch signed in. Release: `pnpm app publish prsummary` (key
 `~/.config/appos/keys/appos-prsummary.pem`, nomOS secret
 `APPOS_PRSUMMARY_KEY`) uploads it to the App Store.
+
+Each summary is kept as a `Saved` (`src/saved.ts`):
+
+```ts
+{ key, ref, title, url, headSha, markdown, at, read? }
+```
+
+`ref` is `owner/repo#123` (the same PR in other capitals is the same
+summary), `url` the PR's link, `headSha` the commit it read, `markdown` the
+page Claude wrote, `at` when it was written and `read` when that read started
+(ms). `key` is `<ref>@<headSha>`.
+
+Agents read them through the file's MCP server, at its address + `/mcp`:
+`list_summaries` (every summary, newest first, without `markdown`) and
+`get_summary { ref }` (one PR's, whole; `ref` is `owner/repo#123` or the PR's
+link). Writing a summary needs the page, which reads the PR and runs Claude.
+The app's DID is a did:key, so the CLI needs a name for it: `appos attach
+<the file's link> --as prsummary`, then `appos prsummary list_summaries`.

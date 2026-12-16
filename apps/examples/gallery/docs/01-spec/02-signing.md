@@ -65,17 +65,16 @@ label  = base32(SHA-256(UTF-8 JSON [id, parent origin]))   lowercase, no padding
 origin = https://<label>.apps.auiusercontent.com
 ```
 
-A page that brings a secret salt (32 random bytes; appOS keeps one per install, and any site may) runs a signed app on:
+A page that brings a secret salt (32 random bytes; appOS keeps one per install, and any site may) runs a signed app, one named by its DID, on a label from the app's key in that salt. An unsigned bundle or URL app keeps the label above.
 
 ```
-key    = base64url(HMAC-SHA-256(key: UTF-8 salt, UTF-8 "appos:copy-key\n" + id))
+key    = base64url(HMAC-SHA-256(UTF-8 salt, UTF-8 "appos:copy-key\n" + id))
 chain  = base64url(SHA-256(UTF-8 JSON ["appos:chain", parent origin, key]))
 label  = base32(SHA-256(UTF-8 JSON ["appos:chained", chain, id]))   all 52 characters
 ```
 
-An app from a URL or an unsigned bundle runs on the unsalted label even then.
+The sandbox checks the label against the page's origin either way, so every page has its own copy of every app, with its own data, and can open, update or erase only that one. The salt only keeps the label from naming the app, or the page, to anyone without it. It never reaches an app's origin: the boot page gets the app's key, in its fragment (`#appos=`, `workers/dashboard/src/lib/fragment.ts`), and removes it before anything else runs on the origin. The sandbox's keep origin holds a copy of the salt (appOS always, a site when it calls `keepSalt()`), so a page that loses its own storage can still find its apps' data. App info shows the origin in appOS; `appos origin <did> --parent <origin>` prints an unsalted one. Labels that don't belong to an app always contain a hyphen, so they can never match one.
 
-The sandbox checks the label against the page's origin either way, so every page has its own copy of every app, with its own data, and can open, update or erase only that one. The salt only keeps the label from naming the app, or the page, to anyone without it. The salt never reaches an app's origin: the boot page's fragment (`#appos=`) carries only the app's own key, derived from the salt, which is enough to check the label and tells the app nothing about other apps. The sandbox's keep origin holds a copy of the salt (appOS always, a site when it calls `keepSalt()`), so a page that loses its own storage can still find its apps' data. App info shows the origin in appOS; `appos origin <did> --parent <origin>` prints an unsalted one. Labels that don't belong to an app always contain a hyphen, so they can never match one.
 
 ## The manifest
 

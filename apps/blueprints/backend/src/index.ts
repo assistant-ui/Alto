@@ -136,6 +136,8 @@ export class Blueprints extends DurableObject<Env> {
           return () => void this.#changed.delete(listener);
         },
         view: (p) => this.#view(p),
+        reviews: this.#reviews,
+        review: (id) => this.#review(id),
       },
       this.env,
       this.ctx.storage.sql,
@@ -212,9 +214,8 @@ export class Blueprints extends DurableObject<Env> {
       const id = Number(rp[1]);
       if (!rp[2] && !rp[3]) {
         if (method !== "GET") return fail(405, "method", "GET.");
-        const review = this.#reviews.get(id);
-        if (!review) return fail(404, "not-found", "No such review.");
-        return json({ review, answers: this.#reviews.answers(id), misses: this.#reviews.misses(id), principles: this.#principles(review.philosophy.blueprint, review.philosophy.proposal, review.hunches.map((h) => h.restsOn ?? h.principle).filter((p) => principleKey(p) !== UNWRITTEN)) });
+        const review = this.#review(id);
+        return review ? json(review) : fail(404, "not-found", "No such review.");
       }
       if (method !== "POST") return fail(405, "method", "POST.");
       simon();
@@ -343,6 +344,13 @@ export class Blueprints extends DurableObject<Env> {
   #summary({ text, ...p }: Proposal) {
     const title = (p.kind !== "constraint" && titleOf(text)) || this.#store.get(p.blueprint)?.title || p.blueprint;
     return { ...p, title, ...(p.kind === "constraint" && text && { rule: text }), ...(!text && { removal: true as const }) };
+  }
+
+  /** A review with the owner's answers and misses, and the principles a miss can name (GET /reviews/<id>, read_review). */
+  #review(id: number) {
+    const review = this.#reviews.get(id);
+    if (!review) return undefined;
+    return { review, answers: this.#reviews.answers(id), misses: this.#reviews.misses(id), principles: this.#principles(review.philosophy.blueprint, review.philosophy.proposal, review.hunches.map((h) => h.restsOn ?? h.principle).filter((p) => principleKey(p) !== UNWRITTEN)) };
   }
 
   /**

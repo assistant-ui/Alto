@@ -32,7 +32,15 @@ claude mcp add --transport http appos "$APPOS_URL/__appos/mcp" \
 
 ## A file over MCP
 
-Each file with `"mcp": true` is its own MCP server at its address plus `/mcp` ([MCP](08-live-workers.md#mcp)). Add it to an agent with `claude mcp add --transport http <name> <file address>/mcp`.
+A file of an app that declares `"mcp": true` is an MCP server of its own, at the file's address plus `/mcp` ([LiveWorkers](08-live-workers.md#mcp)):
+
+```sh
+claude mcp add --transport http friction "<file address>/mcp"   # https://appos.assistant-ui.workers.dev/<handle>/<file>/mcp
+```
+
+- The agent signs in through appOS the first time, and you allow it for that one file. It reaches no other file.
+- Every call runs in that file as you, with your role there when you allowed the agent, or your role now if that's lower. The file's Share sheet lists the agent; revoke it there.
+- `GET <file address>/agent`, with a token for the file, tells a CLI where the server is: `{ "surface": "mcp", "mcp": "<file address>/mcp" }`, without `mcp` when the file has no address.
 
 ## Push a folder or bundle
 
@@ -100,4 +108,4 @@ on the home screen. The appOS page must be open in a browser for tools to run.
 - `open_app` Shows an app in appOS. Dev apps open in the Dev viewer with their files and logs; installed apps open full screen. Logs are collected only while an app is open.
 - `get_app_logs` Console output, uncaught errors and failed loads from an app running in this tab, oldest first. Pass `since` (the last seq you saw) to get only new entries.
 - `promote_dev_app` Bundles a dev app into a Web Bundle (.wbn) and installs it on the home screen. Promoting again updates the same installed app.
-- `install_app_from_url` Downloads a Web Bundle (.wbn) and installs it. The URL must allow cross-origin requests.
+- `install_app_from_url` Downloads a Web Bundle (.wbn) and installs it, once the person says yes in appOS. The URL must be https (or http on localhost) and allow cross-origin requests; any other address is refused without asking.

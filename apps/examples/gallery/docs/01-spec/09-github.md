@@ -16,8 +16,6 @@ GitHub is the first provider of [Connections](10-connections.md): everything her
 }
 ```
 
-`"github": { "scopes": ["read"] }` directly under `appos` is the older spelling of the same thing, and still works.
-
 - `scopes`: `"read"` (GET, HEAD and GraphQL queries) and `"write"` (every other call). `"write"` includes `"read"`. Unknown scopes are ignored.
 - An app that doesn't declare it gets nothing: its calls fail with `not-declared`, and its permission request answers `denied`.
 - The scopes are a ceiling. GitHub still decides each call by what the user may do, and by what appOS's GitHub App may do (read-only today, so a write fails at GitHub even when appOS allows it).

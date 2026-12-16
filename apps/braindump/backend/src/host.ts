@@ -5,8 +5,9 @@
 //                                                                 it, newest first
 //   Tools   read {}                              anyone on the file: the dump and its outputs
 //           write { text }                       owner, editor: replaces the dump
-//           add { kind, title?, items }          owner, editor: keeps a formatted version; answers its id
-//           remove { id }                        owner, editor
+//           add { kind, title?, items }          owner, editor: keeps a formatted version; answers its id. The
+//                                                page's Format removes every version but the one it makes
+//           remove { id }                        owner, editor; one already gone answers as removed
 //           wait_for_events { names?, cursor? }  statewire's: waits for `changed`
 //   Events  changed   the dump or its outputs changed, from the page or an agent
 //
@@ -117,7 +118,9 @@ const BrainDumpHost = resource((file: BrainDumpFile) => {
     },
     remove(id: number) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors remove from it.", { code: "forbidden" });
-      if (!Number.isSafeInteger(id) || !file.store.remove(id)) throw new StatewireReject("No such formatted version.", { code: "not-found" });
+      if (!Number.isSafeInteger(id)) throw new StatewireReject("No such formatted version.", { code: "not-found" });
+      // One already gone answers as removed: the tool is idempotent, so a retry after a lost answer isn't an error.
+      if (!file.store.remove(id)) return { removed: id };
       state.outputs = state.outputs.filter((o) => o.id !== id);
       file.events.emit("changed", { what: "outputs" }, this.caller);
       return { removed: id };
@@ -127,7 +130,7 @@ const BrainDumpHost = resource((file: BrainDumpFile) => {
   const mcp = useMcpServer({
     name: "braindump",
     instructions:
-      "A brain dump: raw text someone said or typed, and formatted versions made of it (stickies, bullets, a write-up or an evaluation). read reads both, write replaces the dump's text, add keeps a formatted version, remove removes one by its id. The page shows the newest version. wait_for_events waits for changed.",
+      "A brain dump: raw text someone said or typed, and formatted versions made of it (stickies, bullets, a write-up or an evaluation). read reads both, write replaces the dump's text, add keeps a formatted version, remove removes one by its id. The page shows the newest version, and its next Format replaces every version, yours too. wait_for_events waits for changed.",
     tools: {
       read: tool({
         description: "The dump's text and its formatted versions, newest first.",
@@ -143,7 +146,7 @@ const BrainDumpHost = resource((file: BrainDumpFile) => {
       }),
       add: tool({
         description:
-          'Keeps a formatted version of the dump: stickies (items are short notes, each with its type in front: "[want] …", "[concern] …", "[question] …", "[todo] …" or "[idea] …"), bullets (items are bullets), writeup (a title, and items are its paragraphs) or evaluate (a title, and items are its parts in order, each with what it is in front: "[summary] …", "[thought] …" then its "[take] …", "[option] …", "[question] …" then its "[guess] …"). Answers its id.',
+          'Keeps a formatted version of the dump: stickies (items are short notes, each with its type in front: "[want] …", "[concern] …", "[question] …", "[todo] …" or "[idea] …"), bullets (items are bullets), writeup (a title, and items are its paragraphs) or evaluate (a title, and items are its parts in order, each with what it is in front: "[summary] …", "[thought] …" then its "[take] …", "[option] …", "[question] …" then its "[guess] …"). Answers its id. The next Format on the page replaces every version, this one too.',
         parameters: {
           type: "object",
           properties: { kind: { type: "string", enum: [...KINDS] }, title: { type: "string" }, items: { type: "array", items: { type: "string" } } },

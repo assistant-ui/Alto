@@ -7,12 +7,16 @@
   "dependencies": {
     "@ai-sdk/anthropic": "4.0.118",
     "@ai-sdk/google": "4.0.136",
-    "@ai-sdk/openai": "4.0.132"
+    "@ai-sdk/openai": "4.0.132",
+    "@modelcontextprotocol/server": "2.5.0",
+    "statewire": "0.38.0"
   },
   "peerDependencies": {
     "@cloudflare/workers-types": ">=4"
   },
   "peerDependenciesMeta": {
-    "@cloudflare/workers-types": { "optional": true }
+    "@cloudflare/workers-types": {
+      "optional": true
+    }
   }
 }

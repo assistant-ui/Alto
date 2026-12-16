@@ -12,12 +12,13 @@
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "@assistant-ui/appos/statewire";
-import { Button, cn, Input, SEGMENT, SEGMENT_ON, SEGMENTS } from "appos-ui";
+import { Button, cn, CommandLine, Input, SEGMENT, SEGMENT_ON, SEGMENTS } from "appos-ui";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { Offline, useCanWrite } from "appos-ui/live";
 import { useStatewire } from "statewire";
+import { useCliLogin } from "../../shared/cli-login";
 import type { Dashboard, Facts, Item, Mark, Page, Source, State, Step } from "../backend/src/items";
 
 /** `agent`: a state only an agent sets, shown while it has items (or is the one showing). */
@@ -493,7 +494,7 @@ function Harvest({ startProblem }: { startProblem?: string }) {
       <main aria-live="polite" className="mx-auto max-w-3xl px-gutter pt-1 pb-6">
         {body}
       </main>
-      {worker && <HowAgentsPost />}
+      {worker && <HowAgentsPost worker={worker} />}
     </div>
   );
 }
@@ -517,11 +518,26 @@ function Live({ worker, onChange }: { worker: LiveWorker; onChange: () => void }
   return <Offline connection={connection} className="border-t px-gutter py-1.5" />;
 }
 
-/** How agents post: the harvest CLI, signed in to this file (its link from Share). */
-function HowAgentsPost() {
+/**
+ * How agents post: the harvest CLI, which the app publishes beside its DID document (manifest appos.cli), and the one
+ * line that installs it and signs it in to this file by its address (useCliLogin); or any MCP client, at the
+ * file's address plus /mcp.
+ */
+function HowAgentsPost({ worker }: { worker: LiveWorker }) {
+  const how = useCliLogin(worker, "harvest");
+  if (how === undefined) return null;
   return (
-    <footer className="mx-auto max-w-3xl px-gutter pt-4 pb-8 text-meta text-muted-foreground">
-      <p>Agents post with the harvest CLI, signed in: harvest login &lt;this file's link, from Share&gt;, then harvest "&lt;text&gt;" or harvest - to post stdin.</p>
+    <footer className="mx-auto flex max-w-3xl flex-col gap-2 px-gutter pt-4 pb-8 text-meta text-muted-foreground">
+      <p>Agents post with the harvest CLI. In a terminal (Node 22.18 or newer), run</p>
+      {how ? <CommandLine line={how.line} /> : <p>This file has no address on its host yet, so the command can't name it.</p>}
+      <p>
+        It installs harvest in ~/.local/bin and signs it in to this file: open the link it prints and approve. Then harvest "&lt;text&gt;" posts, or harvest - posts stdin.
+      </p>
+      {how && (
+        <p>
+          MCP clients: <code className="font-mono [overflow-wrap:anywhere] select-all">{how.address}/mcp</code>
+        </p>
+      )}
     </footer>
   );
 }

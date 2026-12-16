@@ -180,6 +180,12 @@ importers:
       '@cloudflare/workers-types':
         specifier: '>=4'
         version: 5.20261207.1
+      '@modelcontextprotocol/server':
+        specifier: 2.5.0
+        version: 2.5.0
+      statewire:
+        specifier: 0.38.0
+        version: 0.38.0(@modelcontextprotocol/server@2.5.0)(@types/react@19.3.3)(react@19.3.1)(ws@8.23.1)
 
   apps/bakeoff/backend:
     dependencies:
