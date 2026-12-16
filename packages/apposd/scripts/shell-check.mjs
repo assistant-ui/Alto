@@ -70,7 +70,7 @@ try {
   const host = new URL(HOST).host;
   await page.getByText(host).first().waitFor();
   await page.getByRole("button", { name: "Make default" }).first().click();
-  await page.getByText("New files go here").first().waitFor();
+  await page.getByTitle("New files go here").first().waitFor();
   await shot("2-account");
 
   step(`install Markdown ${feed.versions[0].version}`);
