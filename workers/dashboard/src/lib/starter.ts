@@ -2,6 +2,17 @@
 // works and what the Developer page does with it, written so that every part is something to read, try or delete.
 // What it claims is what the workspace does (pages/DevWorkspace.tsx, pages/Dev.tsx): change one, change the other.
 
+import design from "./skills/design.md?raw";
+
+/**
+ * The tokens every dev app's style.css starts with (the html and React templates write them): the design skill's css
+ * block (skills/design.md, "In a dev app"), so what the skill tells the assistant to keep is what the app has.
+ */
+export const STARTER_TOKENS = /```css\n([\s\S]*?)```/.exec(design)![1]!;
+
+/** Whether an app's page is still the welcome page, or not written yet: nothing of the app's own to show. */
+export const isStarter = (index: string | undefined) => !index || index.includes("This page is a starting point.");
+
 /** The welcome page's files. `title` is the app's name, already safe to put in HTML. */
 export function starterFiles(title: string): Record<string, string> {
   return {
@@ -158,48 +169,7 @@ button.addEventListener("click", () => {
 
 console.log(${JSON.stringify(`${title} started`)});
 `,
-    "/style.css": `/* A small copy of appOS's own look: its colours, corners, type and button. Change any of it. */
-:root {
-  color-scheme: light dark;
-
-  /* Colours. The second set, below, is for dark. */
-  --bg: #ffffff;
-  --fg: #171717;
-  --muted: #686868;
-  --ink-subtle: #737373;
-  --border: #e6e6e6;
-  --fill: #f5f5f5;
-  --solid: #303030;
-
-  /* Corners. */
-  --radius-xs: 5px;
-  --radius-lg: 16px;
-  --radius-full: 9999px;
-
-  /* Type: two families, three weights, four sizes. */
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --weight-medium: 400;
-  --weight-bold: 450;
-  --weight-extra-bold: 500;
-  --text-caption: 12px;
-  --text-ui: 13px;
-  --text-body: 14px;
-  --text-title: 24px;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0a0a0a;
-    --fg: #ededed;
-    --muted: #8f8f8f;
-    --ink-subtle: #a3a3a3;
-    --border: #262626;
-    --fill: #1a1a1a;
-    --solid: #ededed;
-  }
-}
-
+    "/style.css": `${STARTER_TOKENS}
 * {
   box-sizing: border-box;
 }

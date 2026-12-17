@@ -93,5 +93,5 @@ if (process.argv[2] === "--kind" && process.argv[3] === "cloud") {
   const claude = proxy && { proxy, base: `http://host.docker.internal:${proxy.port}`, key, tokens };
   say(claude ? `Craft runs reach Claude through the key proxy on port ${claude.proxy.port}.` : "ANTHROPIC_API_KEY isn't set: craft runs fail at once.");
   watchDisk();
-  await serve(file, runner, { agents, kinds: ["build", "convert", "craft"] }, (run) => (run.craft ? runCraft(file, run, claude) : runOne(file, run, token))).catch(fail);
+  await serve(file, runner, { agents, kinds: ["build", "base", "convert", "craft"] }, (run) => (run.craft ? runCraft(file, run, claude) : runOne(file, run, token))).catch(fail);
 }

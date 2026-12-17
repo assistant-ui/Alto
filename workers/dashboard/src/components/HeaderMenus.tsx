@@ -7,7 +7,9 @@ import { appWithBundleId, type InstalledApp } from "../lib/apps";
 import { grantsOf, requestPermission } from "../lib/permissions";
 import { shownName } from "../lib/shown-name";
 import { isIosSafari, isStandalone, promptInstall, usePwa } from "../lib/pwa";
-import { openSettings } from "../lib/sandbox";
+import { openQuickOpen, openSettings } from "../lib/sandbox";
+import { IconButton } from "./Button";
+import { Tooltip } from "./Tooltip";
 import { onThemeChanged, setTheme, theme, type Theme } from "../lib/theme";
 import { PRODUCT_NAME, PRODUCT_VERSION } from "../name";
 import { Avatar } from "./Avatar";
@@ -32,7 +34,11 @@ export function HeaderMenus() {
   const shown = useSyncExternalStore(onThemeChanged, theme);
 
   return (
-    <div className="header-menus">
+    <div className="float-bar" role="toolbar" aria-label={PRODUCT_NAME}>
+      {/* Named beside it, toward the page: under it is the account. */}
+      <Tooltip side="left" shortcut="mod+k" trigger={<IconButton label="Search" icon="search-01" onClick={openQuickOpen} />}>
+        Search
+      </Tooltip>
       <button
         ref={button}
         className="header-avatar"
@@ -44,7 +50,7 @@ export function HeaderMenus() {
         {first ? (
           <Avatar label={first.label} image={first.image} />
         ) : (
-          <span className="avatar avatar-blank" aria-hidden>
+          <span className="avatar" aria-hidden>
             <Icon name="user" />
           </span>
         )}

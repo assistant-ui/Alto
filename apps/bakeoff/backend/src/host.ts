@@ -8,7 +8,10 @@
 //   Tools      list {}                               anyone on the file: the runs
 //              get { id, include?, path? }           anyone: one run with the parts include names (log, files, commits,
 //                                                    trace, craft; all but trace if none), path: files holds only it
-//              start { prompt, agent?, model?, effort? }   owner, editor: queues a run; answers its id. start, craft
+//              start { prompt, agent?, model?, effort?, base? }   owner, editor: queues a run, from an empty repository
+//                                                    or from base (store.ts RunBase: { url, ref?, path? }, a public
+//                                                    git repository over https, or { run }, an ended run's files);
+//                                                    answers its id. start, craft
 //                                                    and play refuse past LIMITS.queued of the caller's runs waiting,
 //                                                    or LIMITS.runs queued or running in the file
 //              craft { request, target?, mode?, on? }   owner, editor: queues a craft run (craft.ts): Craft Anything
@@ -25,13 +28,14 @@
 //              remove { id }                         owner, editor: an ended run goes, with its output, files, app
 //                                                    and pictures; a build run with its convert runs
 //              claim { runner, agents, kinds?, on? }   owner, editor (a runner): the oldest queued run for its agents
-//                                                    and kinds (build unless it says convert or craft too) that runs
+//                                                    and kinds (build unless it says base, convert or craft too) that runs
 //                                                    where it does (on: local unless it says cloud), now running
 //                                                    there, or none; the runs it left running fail first. The
 //                                                    tools below, for the runner, take only runs its caller claimed
-//              log { id, entries, model? }           the runner: the agent's output, as it comes: what it said, its
-//                                                    tool calls and their results, and notes; and the model the
-//                                                    agent says it runs on. Answers stop: true once it's cancelled
+//              log { id, entries, model?, commit? }   the runner: the agent's output, as it comes: what it said, its
+//                                                    tool calls and their results, and notes; the model the agent
+//                                                    says it runs on; and the commit it fetched of the run's base
+//                                                    repository. Answers stop: true once it's cancelled
 //              add_files { id, files, removed? }     the runner: the run's files that are new or changed, and the
 //                                                    paths gone, since its last send, in batches under 1 MB: while
 //                                                    it runs, the working tree so far; at its end, its last commit
@@ -62,12 +66,12 @@ import { StatewireReject, getStateHost, useStatewireCommands, useStatewireState,
 import { useEffect, useState } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { CRAFT_LIMITS, IMAGE_NAME, MODES, OFFERED, PLACES, STEPS, imageKey, imageType, isPlace, merge, refusal, type Answer, type Check, type Craft, type Mode, type Place, type Report } from "./craft";
-import { AGENTS, EFFORTS, KINDS, KINDS_OF_RUN, LIMITS, MODELS, PARTS, appKey, convertPrompt, defaultModel, isAgent, isEffort, isModel, type Agent, type Commit, type Detail, type Entry, type File, type Kind, type Run, type Store, type TraceChunk, type TracePart } from "./store";
+import { AGENTS, EFFORTS, KINDS, KINDS_OF_RUN, LIMITS, MODELS, PARTS, TRACE_RECORD, appKey, convertPrompt, defaultModel, isAgent, isEffort, isModel, type Agent, type Commit, type Detail, type Entry, type File, type Kind, type Run, type RunBase, type Store, type TraceChunk, type TracePart } from "./store";
 
 /** runs: newest first. agents: what the runners heard from lately run (the page offers only those). */
 export type State = { runs: Run[]; agents: Agent[] };
 export type Commands = {
-  start(prompt: string, agent?: Agent, model?: string, effort?: string): { id: number };
+  start(prompt: string, agent?: Agent, model?: string, effort?: string, base?: RunBase): { id: number };
   open(id: number): Record<string, never>;
   play(id: number): { id: number };
   cancel(id: number): Run;
@@ -78,7 +82,7 @@ export type Commands = {
   progress(id: number, report: Report): { answers: (Answer & { id: string })[]; stop?: true };
   addImage(id: number, name: string, part: number, data: string): { size: number };
   addApp(id: number, part: number, data: string, app?: { name: string; did: string }): { size: number };
-  log(id: number, entries: Omit<Entry, "at">[], model?: string, ticket?: string): { entries: number; stop?: true };
+  log(id: number, entries: Omit<Entry, "at">[], model?: string, ticket?: string, commit?: string): { entries: number; stop?: true };
   addFiles(id: number, files: File[], removed?: string[]): { files: number };
   addTrace(id: number, parts: TracePart[]): { chars: number };
   finish(id: number, status: "done" | "failed", commits: Commit[], error?: string): Run;
@@ -117,6 +121,9 @@ const writer = (ctx: StatewireHost.Ctx, what: string) => canWrite(ctx) || reject
 const owner = (ctx: StatewireHost.Ctx, what: string) => (ctx.caller.claims as AppOSClaims).roles.includes("owner") || reject(`Only the file's owner ${what}.`, "forbidden");
 const whole = (value: unknown, what: string) => (Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : reject(`${what} is a whole number.`, "bad-run"));
 const DID_KEY = /^did:key:z[1-9A-HJ-NP-Za-km-z]{1,100}$/;
+/** A base's ref: a branch, a tag or a commit, as git fetch takes it (no option, no range, no refspec). */
+const REF = /^(?![-/])(?!.*\.\.)[\w./-]{1,200}$/;
+const COMMIT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 const text = (value: unknown, max: number, what: string) =>
   typeof value === "string" && [...value].length <= max ? value : reject(`${what} is text of at most ${max} characters.`, "bad-text");
 /** A relative path with no way out of where it is. */
@@ -125,6 +132,12 @@ const relativePath = (p: unknown, where: string, code: string) => {
   if (!p || (p as string).startsWith("/") || (p as string).split("/").includes("..")) reject(`${JSON.stringify(p)} isn't a path in ${where}.`, code);
   return p as string;
 };
+
+const BASE = {
+  type: "object",
+  description: "What the run starts from instead of an empty repository: { url, ref?, path? }, a public git repository's https address, a branch, tag or commit in it (its default branch if none) and one folder of it (all of it if none); or { run }, an ended run of this file, its files.",
+  properties: { url: { type: "string" }, ref: { type: "string" }, path: { type: "string" }, run: { type: "integer" } },
+} as const;
 
 const RUN = {
   type: "object",
@@ -146,6 +159,7 @@ const RUN = {
     app: { type: "object", properties: { name: { type: "string" }, did: { type: "string" }, size: { type: "integer" } } },
     craft: { type: "object", properties: { target: { type: "string" }, mode: { type: "string", enum: Object.keys(MODES) } } },
     on: { type: "string", enum: Object.keys(PLACES) },
+    base: { ...BASE, properties: { ...BASE.properties, commit: { type: "string" } } },
   },
   required: ["id", "prompt", "agent", "status", "created", "files", "lines"],
 } as const;
@@ -237,8 +251,14 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       return { path: relativePath(c.path, "the agent's store", "bad-trace"), text: text(c.text, LIMITS.traceChunk, "A trace part") };
     });
   };
-  /** Room for `more` characters of trace in run `id`, past `held` of it (what stays). */
-  const traceRoom = (held: number, more: number) => held + more <= LIMITS.trace || reject(`A run keeps at most ${LIMITS.trace} characters of trace.`, "full");
+  /**
+   * Room for `more` characters of trace past `held` of it (what stays), in the agent's files' room or in Bakeoff's
+   * record's (TRACE_RECORD), each its own.
+   */
+  const traceRoom = (held: number, more: number, record = false) =>
+    held + more <= (record ? LIMITS.traceRecord : LIMITS.trace) ||
+    reject(record ? `A run keeps at most ${LIMITS.traceRecord} characters of its command record.` : `A run keeps at most ${LIMITS.trace} characters of trace.`, "full");
+  const isRecord = (path: string) => path.startsWith(TRACE_RECORD);
 
   /**
    * Parts of run `id`'s trace files: each at the character its file holds (appended), at 0 (the file starts over), or
@@ -249,21 +269,24 @@ const BakeoffHost = resource((file: BakeoffFile) => {
     const held = new Map<string, number>();
     const added: TraceChunk[] = [];
     const replaced: string[] = [];
-    let total = file.runs.traceChars(id);
+    const recorded = file.runs.traceRecordChars(id);
+    /** What each room holds: the agent's files', and the record's. */
+    const total = { agent: file.runs.traceChars(id) - recorded, record: recorded };
     for (const [i, part] of chunks.entries()) {
       let c = part;
       const at = whole((parts as TracePart[])[i]!.at, "A trace part's at");
       const has = held.get(c.path) ?? file.runs.traceChars(id, c.path);
+      const room = isRecord(c.path) ? "record" : "agent";
       if (at === 0) {
         if (has) replaced.push(c.path);
-        total -= has;
+        total[room] -= has;
         added.splice(0, added.length, ...added.filter((a) => a.path !== c.path));
       } else if (at + c.text.length <= has) continue;
       // Partly held already (a send whose answer was lost, then read again with more): only the rest is new.
       else if (at < has) c = { ...c, text: c.text.slice(has - at) };
       else if (at !== has) reject(`${c.path} holds ${has} characters, so a part goes at ${has}, not ${at}.`, "bad-offset");
-      traceRoom(total, c.text.length);
-      total += c.text.length;
+      traceRoom(total[room], c.text.length, room === "record");
+      total[room] += c.text.length;
       held.set(c.path, (at === 0 ? 0 : has) + c.text.length);
       added.push(c);
     }
@@ -378,7 +401,34 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       ...(app !== undefined && { app: { name: text(app.name, 100, "An app's name"), did: app.did, size: whole(app.size, "An app's size") } }),
       ...(run.craft !== undefined && { craft: cleanCraft(run.craft, run.on ?? "local") }),
       ...(run.on !== undefined && { on: isPlace(run.on) ? run.on : reject(`A run runs on ${Object.keys(PLACES).join(" or ")}.`, "bad-place") }),
+      ...(run.base !== undefined && { base: cleanBase(run.base, true) }),
     };
+  };
+
+  /**
+   * A run's base, checked: a git repository's https address with no sign-in in it, a ref and a folder in it; or an
+   * ended run of this file. `copied`: a run copied from another file, whose base run is that file's, with its commit.
+   */
+  const cleanBase = (base: unknown, copied = false): RunBase => {
+    if (!base || typeof base !== "object") return reject("A base is { url, ref?, path? } or { run }.", "bad-base");
+    const b = base as Record<string, unknown>;
+    if (b.run != null) {
+      if (b.url != null) reject("A base is a repository's url or a run, not both.", "bad-base");
+      if (copied) return { run: whole(b.run, "A base's run") };
+      const from = runOf(b.run);
+      if (from.status !== "done" && from.status !== "failed") reject(`Run ${from.id} is ${from.status}; a run starts from an ended run's files.`, "bad-base");
+      if (from.copying) reject(`Run ${from.id} is still being copied in.`, "bad-base");
+      return { run: from.id };
+    }
+    const url = text(b.url, 2000, "A base's url").trim();
+    const parsed = URL.canParse(url) ? new URL(url) : undefined;
+    if (parsed?.protocol !== "https:" || parsed.username || parsed.password) reject("A base's url is a git repository's https address, with no sign-in in it.", "bad-base");
+    const ref = b.ref == null ? "" : text(b.ref, 200, "A base's ref").trim();
+    if (ref && !REF.test(ref)) reject(`${JSON.stringify(ref)} isn't a branch, tag or commit.`, "bad-base");
+    const path = b.path == null ? "" : text(b.path, LIMITS.path, "A base's path").trim().replace(/^\/+|\/+$/g, "");
+    if (path) relativePath(path, "the base repository", "bad-base");
+    if (copied && b.commit != null && !(typeof b.commit === "string" && COMMIT.test(b.commit))) reject("A base's commit is a git commit id.", "bad-base");
+    return { url, ...(ref && { ref }), ...(path && { path }), ...(copied && b.commit != null && { commit: b.commit as string }) };
   };
 
   /** A craft job, checked (craft.ts, refusal). */
@@ -389,14 +439,15 @@ const BakeoffHost = resource((file: BakeoffFile) => {
   };
 
   const commands = useStatewireCommands({
-    start(prompt: string, agent: Agent = "claude-code", model?: string, effort?: string) {
+    start(prompt: string, agent: Agent = "claude-code", model?: string, effort?: string, base?: RunBase | null) {
       writer(this, "start runs");
       text(prompt, LIMITS.prompt, "A prompt");
       if (!prompt.trim()) reject("Write a prompt.", "empty");
       if (!isAgent(agent)) reject(`No agent ${String(agent)}. Bakeoff runs ${Object.keys(AGENTS).join(", ")}.`, "bad-agent");
       if (model !== undefined && !isModel(agent, model)) reject(`No model ${String(model)} for ${AGENTS[agent]}: ${Object.keys(MODELS[agent]).join(", ")}.`, "bad-model");
       if (effort !== undefined && !isEffort(agent, effort)) reject(`No effort ${String(effort)} for ${AGENTS[agent]}: ${EFFORTS[agent].levels.join(", ")}.`, "bad-effort");
-      const run = file.runs.add(prompt, agent, model ?? defaultModel(agent), effort ?? EFFORTS[agent].default, author(this));
+      const from = base == null ? undefined : cleanBase(base);
+      const run = file.runs.add(prompt, agent, model ?? defaultModel(agent), effort ?? EFFORTS[agent].default, author(this), undefined, from);
       show(run);
       file.events.emit("queued", { ...run }, this.caller);
       return { id: run.id };
@@ -533,13 +584,18 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       if (run) show(run);
       return { run: run ?? null };
     },
-    log(id: number, entries: Omit<Entry, "at">[], model?: string, ticket?: string) {
+    log(id: number, entries: Omit<Entry, "at">[], model?: string, ticket?: string, commit?: string) {
       let run = claimed(this, id);
       // Sent again after a lost answer: it added its entries already, so it answers as it did, before they are counted.
       const stop = run.stopping && { stop: true as const };
       if (ticket !== undefined && file.runs.logged(run.id, text(ticket, 100, "A log call's ticket"))) return { entries: mounted.get(run.id)?.log.length ?? file.runs.entries(run.id), ...stop };
       const clean = cleanEntries(run.id, entries);
       if (model !== undefined && text(model, 100, "A model").trim() && model !== run.model) show((run = file.runs.setModel(run.id, model)));
+      if (commit !== undefined) {
+        if (!(typeof commit === "string" && COMMIT.test(commit))) reject("commit is a git commit id.", "bad-commit");
+        const base = run.base && "url" in run.base ? run.base : reject(`Run ${run.id} starts from no repository.`, "no-base");
+        if (base.commit !== commit) show((run = file.runs.setBase(run.id, { ...base, commit })));
+      }
       const added = file.runs.log(run.id, clean, ticket);
       const detail = mounted.get(run.id);
       if (detail) remount(run.id, { ...detail, log: [...detail.log, ...added] });
@@ -601,7 +657,10 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       if (piece.files !== undefined) putFiles(run.id, piece.files);
       if (piece.trace !== undefined) {
         const chunks = cleanChunks(piece.trace);
-        traceRoom(file.runs.traceChars(run.id), chunks.reduce((n, c) => n + c.text.length, 0));
+        const recorded = file.runs.traceRecordChars(run.id);
+        const size = (record: boolean) => chunks.reduce((n, c) => n + (isRecord(c.path) === record ? c.text.length : 0), 0);
+        traceRoom(file.runs.traceChars(run.id) - recorded, size(false));
+        traceRoom(recorded, size(true), true);
         file.runs.addTrace(run.id, chunks);
       }
       if (piece.app !== undefined) {
@@ -617,7 +676,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
   const mcp = useMcpServer({
     name: "bakeoff",
     instructions:
-      "Bakeoff runs coding agents on prompts, each in a fresh empty repository, and keeps what each built. start queues a run; craft queues Craft Anything on a request (rebuilding a web address, or from the request alone), and answer answers its questions; list and get read them; play makes a finished run's output an appOS app (a convert run). A runner waits for queued (wait_for_events), takes a run with claim, reports the agent's output with log, sends the repository's files with add_files, the agent's own session files with add_trace, a craft run's progress with progress and its check pictures with add_image, a convert or craft run's signed app with add_app, and ends the run with finish.",
+      "Bakeoff runs coding agents on prompts, each in a fresh empty repository or on a base (a public git repository, or another run's files), and keeps what each built. start queues a run; craft queues Craft Anything on a request (rebuilding a web address, or from the request alone), and answer answers its questions; list and get read them; play makes a finished run's output an appOS app (a convert run). A runner waits for queued (wait_for_events), takes a run with claim, reports the agent's output with log, sends the repository's files with add_files, the agent's own session files with add_trace, a craft run's progress with progress and its check pictures with add_image, a convert or craft run's signed app with add_app, and ends the run with finish.",
     tools: {
       list: tool({
         description: "Every run, newest first, without output or files; and agents, the agents the file's runners run.",
@@ -640,7 +699,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
         execute: ({ id, include = PARTS.filter((p) => p !== "trace"), path }) => ({ run: runOf(id), ...file.runs.detail(id, path === undefined ? include : [...include, "files"], path) }),
       }),
       start: tool({
-        description: `Queues a run: the agent (claude-code if none) gets exactly this prompt (up to ${LIMITS.prompt} characters) in an empty repository, on the model and effort asked for (${(Object.keys(AGENTS) as Agent[]).map((a) => `${AGENTS[a]}: ${Object.keys(MODELS[a]).join(", ")}, ${defaultModel(a)} if none; effort ${EFFORTS[a].levels.join(", ")}, ${EFFORTS[a].default} if none`).join(". ")}). A runner takes it only if it runs that agent: list's agents says which do. Answers its id.`,
+        description: `Queues a run: the agent (claude-code if none) gets exactly this prompt (up to ${LIMITS.prompt} characters) in an empty repository, or with base, in a repository whose first commit holds the base's files (a public git repository over https: url, then ref and path; or an ended run's: run), on the model and effort asked for (${(Object.keys(AGENTS) as Agent[]).map((a) => `${AGENTS[a]}: ${Object.keys(MODELS[a]).join(", ")}, ${defaultModel(a)} if none; effort ${EFFORTS[a].levels.join(", ")}, ${EFFORTS[a].default} if none`).join(". ")}). A runner takes it only if it runs that agent: list's agents says which do. Answers its id.`,
         parameters: {
           type: "object",
           properties: {
@@ -648,10 +707,11 @@ const BakeoffHost = resource((file: BakeoffFile) => {
             agent: { type: "string", enum: Object.keys(AGENTS) },
             model: { type: "string", enum: [...new Set(Object.values(MODELS).flatMap(Object.keys))] },
             effort: { type: "string", enum: [...new Set(Object.values(EFFORTS).flatMap((e) => e.levels))] },
+            base: BASE,
           },
           required: ["prompt"],
         },
-        execute: ({ prompt, agent, model, effort }, { caller }) => commands.as(caller).start(prompt, agent as Agent | undefined, model, effort),
+        execute: ({ prompt, agent, model, effort, base }, { caller }) => commands.as(caller).start(prompt, agent as Agent | undefined, model, effort, base as RunBase | undefined),
       }),
       play: tool({
         description: "Makes a finished build run's output an app you can play (a convert or craft run made one already): queues a convert run, in which an agent turns the output into an appOS app and the runner packs and signs it. Answers the convert run's id; a run that has one already (not failed) answers that one.",
@@ -699,7 +759,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
           properties: {
             runner: { type: "string", description: "This runner's name, the same at every start." },
             agents: { type: "array", items: { type: "string", enum: Object.keys(AGENTS) } },
-            kinds: { type: "array", items: { type: "string", enum: [...KINDS_OF_RUN] }, description: "The kinds of run it runs: build (the default), convert (a run with from: make that run's output an appOS app) and craft (Craft Anything on a request)." },
+            kinds: { type: "array", items: { type: "string", enum: [...KINDS_OF_RUN] }, description: "The kinds of run it runs: build (the default), base (a build run with base: it starts from that repository or run's files), convert (a run with from: make that run's output an appOS app) and craft (Craft Anything on a request)." },
             on: { type: "string", enum: Object.keys(PLACES), description: "Where it runs: local, a runner on the owner's computer, or cloud, appOS's." },
             ticket: { type: "string", description: "New for each claim, the same when it is sent again after a lost answer: the run that claim took comes back, not failed." },
           },
@@ -792,10 +852,11 @@ const BakeoffHost = resource((file: BakeoffFile) => {
             },
             model: { type: "string" },
             ticket: { type: "string", description: "New for each call, the same when it is sent again after a lost answer: the entries aren't added twice." },
+            commit: { type: "string", description: "The commit of the run's base repository the runner fetched." },
           },
           required: ["id", "entries"],
         },
-        execute: ({ id, entries, model, ticket }, { caller }) => commands.as(caller).log(id, entries as Omit<Entry, "at">[], model, ticket as string | undefined),
+        execute: ({ id, entries, model, ticket, commit }, { caller }) => commands.as(caller).log(id, entries as Omit<Entry, "at">[], model, ticket as string | undefined, commit as string | undefined),
       }),
       add_files: tool({
         description: `For a runner: adds or replaces files of a running run's repository, and removes the paths in removed: while the agent works, its working tree so far; at its end, the repository at its last commit. A file has its text, or skipped (binary, or past ${LIMITS.fileText} characters). Send them in batches under 1 MB.`,
@@ -818,7 +879,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
         execute: ({ id, files, removed }, { caller }) => commands.as(caller).addFiles(id, files as File[], removed as string[] | undefined),
       }),
       add_trace: tool({
-        description: `For a runner: the agent's own session files as they grow (Claude Code's, by their path under ~/.claude/projects; Antigravity's, under ~/.gemini/antigravity-cli). Each part is text at character at of its file: at is what the file holds so far, to append, or 0 to start the file over; a part the file has already is skipped. Each part up to ${LIMITS.traceChunk} characters, ${LIMITS.trace} for the whole trace; send them in batches under 1 MB.`,
+        description: `For a runner: the agent's own session files as they grow (Claude Code's, by their path under ~/.claude/projects; Antigravity's, under ~/.gemini/antigravity-cli). Each part is text at character at of its file: at is what the file holds so far, to append, or 0 to start the file over; a part the file has already is skipped. Each part up to ${LIMITS.traceChunk} characters, ${LIMITS.trace} for the agent's files together and ${LIMITS.traceRecord} for Bakeoff's record of the run's commands (paths under ${TRACE_RECORD}); send them in batches under 1 MB.`,
         parameters: {
           type: "object",
           properties: {

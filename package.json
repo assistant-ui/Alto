@@ -40,7 +40,7 @@
     "atif": "workspace:*",
     "atif-ui": "workspace:*",
     "aui-auth": "0.5.2",
-    "cmdfold": "0.1.0",
+    "cmdfold": "0.1.1",
     "fzstd": "0.1.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -61,7 +61,7 @@
     "@ai-sdk/provider": "4.0.40",
     "@modelcontextprotocol/client": "2.5.0",
     "@tailwindcss/vite": "4.3.5",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@types/shell-quote": "1.7.5",
@@ -82,7 +82,7 @@
     "tailwindcss": "4.3.5",
     "typescript": "7.0.2",
     "unkernel": "0.3.0-261130-3ef745b",
-    "vite": "8.4.2",
+    "vite": "8.4.3",
     "wrangler": "4.172.1"
   }
 }

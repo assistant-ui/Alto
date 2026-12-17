@@ -350,6 +350,313 @@ code {
 .empty-pane p {
   margin: 0;
 }
+/* Source: a chat. The prompt is the person's bubble, on the right; the agent's turns follow, its words and its tool
+   calls, each call a row that opens to what it ran and what came back. */
+.transcript-pane {
+  background: var(--surface);
+}
+/* The tab scrolls inside its pane, and fades out (a mask, so in either theme) at an edge it can scroll past. */
+.transcript-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  --fade-above: 0px;
+  --fade-below: 0px;
+  mask-image: linear-gradient(to bottom, transparent, black var(--fade-above), black calc(100% - var(--fade-below)), transparent);
+}
+.transcript-scroll[data-above="true"] {
+  --fade-above: 40px;
+}
+.transcript-scroll[data-below="true"] {
+  --fade-below: 40px;
+}
+.transcript {
+  list-style: none;
+  width: 100%;
+  max-width: 600px;
+  margin: 0 auto;
+  /* Room on the left for the header's avatar, which hangs 32px left of the column: a narrow pane shrinks the column
+     rather than clip it. */
+  padding: 56px 16px 56px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.turn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.turn .doc {
+  max-width: 720px;
+}
+.turn .doc > :last-child {
+  margin-bottom: 0;
+}
+.user-turn {
+  align-self: flex-end;
+  max-width: 85%;
+  padding: 10px 14px;
+  border-radius: 16px;
+  background: var(--hover);
+}
+/* The header's name starts where the timeline's icons do; its avatar hangs to the left of them, as a chat's does. */
+.agent-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0 0 0 -32px;
+}
+.agent-name {
+  font-weight: 500;
+}
+.agent-effort {
+  margin-left: -4px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.avatar {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--hover);
+  color: light-dark(#c2410c, #f0a070);
+  font-size: 14px;
+}
+.totals {
+  color: var(--muted);
+  font-size: 12px;
+}
+.end-mark {
+  display: flex;
+}
+.end-mark[data-state="done"] {
+  color: color-mix(in srgb, light-dark(#1a7f37, #3fb950) 70%, var(--muted));
+}
+.end-mark[data-state="failed"] {
+  color: light-dark(#cf222e, #f85149);
+}
+.call {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  min-width: 0;
+}
+.call-head {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 13px;
+}
+.call-name {
+  flex: none;
+  font-weight: 600;
+}
+.call-line {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.call[data-failed] .call-name {
+  color: var(--danger);
+}
+.call-one + .call-one {
+  border-top: 1px solid var(--border);
+}
+/* What the agent thought (a summary): faint, two lines until a click shows the rest. */
+.thought {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.92em;
+  font-style: italic;
+  text-align: left;
+  white-space: pre-wrap;
+  cursor: pointer;
+}
+.thought[data-open] {
+  display: block;
+}
+/* Shell commands: lines after a terminal icon in the conversation, no box. The icon says how the call ended. */
+.shell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.shell-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  /* The hover tint reaches 6px past the column, so the icon sits in the gutter with every block's (.block). */
+  width: calc(100% + 12px);
+  margin: 0 -6px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+/* The agent's turn as a timeline: each block an icon in a narrow gutter, centered on its first line, and its content
+   in one text column. Icons are muted; a shell command's says how it ended. */
+.block {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.block-icon {
+  display: flex;
+  align-items: center;
+  height: 1lh;
+  color: var(--muted);
+}
+.block-body {
+  min-width: 0;
+}
+/* The agent's words along the way read quieter than its last, which is what it has to say. */
+.block:not([data-final]) .doc {
+  color: var(--muted);
+}
+.shell-piece {
+  display: block;
+}
+/* Indent guides (Transcript.tsx useGuides): VS Code's, a faint 1px line at each indent column of a command. */
+.indent-guide {
+  position: absolute;
+  width: 1px;
+  background: color-mix(in srgb, var(--muted) 22%, transparent);
+  pointer-events: none;
+}
+.shell-command {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.shell-mark {
+  display: flex;
+  align-items: center;
+  height: 20px;
+  color: var(--muted);
+}
+.shell-mark[data-state="done"] {
+  color: light-dark(#1a7f37, #3fb950);
+}
+.shell-mark[data-state="failed"] {
+  color: light-dark(#cf222e, #f85149);
+}
+.shell-row:hover,
+.call-open:hover {
+  background: var(--hover);
+}
+.shell-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+/* Another tool's call: clickable, a tint on hover, a ring on keyboard focus. */
+.call-open {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.call-open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.call-open > .call-line {
+  display: block;
+  padding: 6px 10px 0;
+  font-size: 12.5px;
+  white-space: normal;
+}
+.call-one[data-failed] .call-line {
+  color: var(--danger);
+}
+/* A call's response: a dialog over the page, its output scrolling inside. */
+.response {
+  width: min(900px, calc(100vw - 32px));
+  max-height: 80vh;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--fg);
+  flex-direction: column;
+}
+.response[open] {
+  display: flex;
+}
+.response::backdrop {
+  background: rgb(0 0 0 / 40%);
+}
+.response-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 13px;
+}
+.response-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.response-close {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  border-radius: 6px;
+  padding: 2px 6px;
+}
+.response-close:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+.response-body {
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
 /* Code: a narrow file-tree column, the open file's code beside it. */
 .source-pane {
   flex-direction: row;
@@ -405,6 +712,14 @@ code {
   flex: 1;
   overflow: auto;
   min-height: 0;
+}
+.code .image {
+  display: block;
+  max-width: 100%;
+}
+.starts-from {
+  margin: 0;
+  max-width: 760px;
 }
 /* Phone: the example list and the file tree each as a select, code wrapped instead of scrolled sideways. */
 @media (max-width: 760px) {

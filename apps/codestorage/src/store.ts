@@ -19,9 +19,11 @@ export interface RepoMeta {
   moveAsked?: number;
 }
 
-interface Draft {
+export interface Draft {
   id: string;
   changes: [string, Uint8Array | null][];
+  /** Each changed path's blob id when it was first changed (null: none there). A draft from before them has none. */
+  bases?: [string, string | null][];
   message: string;
 }
 

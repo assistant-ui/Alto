@@ -26,6 +26,12 @@
 import type { Action, AtifTrajectoriesDocument, Step, TrajectoryWithSteps } from "atif-ui/atif";
 import { NAMESPACE, documentMeta, finish, link, sessionOf, type AgentFiles, type Converter, type FileRole, type FileSummary, stretchTimes } from "./atif.ts";
 
+/** agy names a model with its effort level: "gemini-4-neon-medium" is gemini-4-neon at medium effort. */
+function modelOf(id: string): { name: string; provider: string; reasoning_effort?: string } {
+  const m = /^(.+)-(low|medium|high)$/.exec(id);
+  return m ? { name: m[1]!, provider: "google", reasoning_effort: m[2]! } : { name: id, provider: "google" };
+}
+
 const CONVERTER = "antigravity-cli@1";
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LOG = ".system_generated/logs/transcript_full.jsonl";
@@ -124,7 +130,7 @@ export function convert(files: ReadonlyMap<string, string>): AtifTrajectoriesDoc
           extensions: ext,
         };
         const model = str(o.model);
-        if (model) step.model = { name: model, provider: "google" };
+        if (model) step.model = modelOf(model);
         const input = num(o.input_tokens);
         const output = num(o.output_tokens);
         if (input !== undefined || output !== undefined) step.metrics = { ...(input !== undefined && { input_tokens: input }), ...(output !== undefined && { output_tokens: output }), ...(num(o.cache_read_tokens) !== undefined && { cache_read_tokens: o.cache_read_tokens }) };
@@ -146,16 +152,20 @@ export function convert(files: ReadonlyMap<string, string>): AtifTrajectoriesDoc
       const user = source === "USER_EXPLICIT";
       steps.push({ step_id: 0, source: user ? "user" : "system", ...times, content: content ? [{ type: "text", text: content }] : [], extensions: ext });
     }
+    // The trajectory's model is the one (with its effort) most of its output came from; a step keeps its own only when
+    // it differs.
+    const key = (m: { name: string; reasoning_effort?: string }) => `${m.name} ${m.reasoning_effort ?? ""}`;
     const models: Record<string, number> = {};
-    for (const s of steps) if (s.model?.name) models[s.model.name] = (models[s.model.name] ?? 0) + (s.metrics?.output_tokens ?? 0);
-    const top = Object.entries(models).sort((a, b) => b[1] - a[1])[0]?.[0];
-    for (const s of steps) if (s.model?.name === top) delete s.model;
+    for (const s of steps) if (s.model?.name) models[key(s.model as { name: string })] = (models[key(s.model as { name: string })] ?? 0) + (s.metrics?.output_tokens ?? 0);
+    const topKey = Object.entries(models).sort((a, b) => b[1] - a[1])[0]?.[0];
+    const topModel = steps.find((s) => s.model?.name && key(s.model as { name: string }) === topKey)?.model;
+    for (const s of steps) if (s.model?.name && key(s.model as { name: string }) === topKey) delete s.model;
     trajectories.push(
       finish({
         type: "trajectory",
         session_id: role.session,
         trajectory_id: role.session,
-        trajectory: { agent: { name: "antigravity-cli", ...(top && { model: { name: top, provider: "google" } }) }, extensions: { [NAMESPACE]: { raw: path } } },
+        trajectory: { agent: { name: "antigravity-cli", ...(topModel && { model: topModel }) }, extensions: { [NAMESPACE]: { raw: path } } },
         steps,
       }),
     );

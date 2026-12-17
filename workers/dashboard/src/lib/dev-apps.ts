@@ -11,7 +11,7 @@ import { forgetKept } from "./use-kept";
 
 /** The most a .zip may unpack to: an app file's limit (swbn/updates.ts BUNDLE_MAX_BYTES). */
 const ZIP_MAX_BYTES = 32 * 1024 * 1024;
-import { starterFiles } from "./starter";
+import { STARTER_TOKENS, starterFiles } from "./starter";
 
 export type Template = "html" | "react" | "empty";
 
@@ -69,14 +69,17 @@ createRoot(document.getElementById("root")).render(h(App));
   return starterFiles(title);
 }
 
-/** The React template's style sheet. */
-const STARTER_CSS = `:root {
-  color-scheme: light dark;
-  font-family: ui-sans-serif, system-ui, sans-serif;
-}
+/** The React template's style sheet: the dev app tokens, then the page. */
+const STARTER_CSS = `${STARTER_TOKENS}
 body {
   margin: 0;
   padding: 24px;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
 }
 `;
 

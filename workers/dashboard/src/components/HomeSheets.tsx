@@ -1,9 +1,10 @@
-// Home's app grid, list and sheets. Shared dialogs live in Dialog.tsx.
+// Home's app grid, the App Store's list (src/store) and Home's sheets. Shared dialogs live in Dialog.tsx.
 import { useEffect, useRef, useState } from "react";
 import { Dialog } from "./Dialog";
 import { AppIcon } from "./AppIcon";
 import { Icon } from "./Icon";
 import { Skeleton } from "./SkeletonReveal";
+import type { HomeDrag } from "./useHomeDrag";
 import { listApps } from "../lib/apps";
 import { listAllLiveWorkers, purgeFile, restoreFile, trashFiles, type TrashFile } from "../lib/files";
 import { daysLeft, TRASH_DAYS } from "../lib/live-workers/model";
@@ -14,13 +15,15 @@ export interface AppsItem {
   name: string;
   icon?: string;
   appKey: string;
-  /** Its state in a word, as a badge on its icon and before its line in the list: "Draft", "Opening…". */
+  /** Its state in a word, as a badge on its icon and before its line in the list: "Opening…". */
   status?: string;
   /** A store app: in your apps already (a check) or not yet (a plus). */
   added?: boolean;
   /** "Update available", with a badge. */
   update?: string;
-  /** One line under the name, in Home's list (AppList). */
+  /** Picked on Home (a drag over the ground): ringed. */
+  selected?: boolean;
+  /** One line under the name, in the App Store's list (AppList). */
   description?: string;
   open: () => void;
   /** A press that may become a click: starts what opening takes (src/lib/opening.ts). */
@@ -31,10 +34,8 @@ export interface AppsItem {
   hover?: () => void;
   /** Mouse left the tile without pressing. */
   unhover?: () => void;
-  /** The app's menu at (x, y), or under `anchor` (its More button). */
-  menu?: (x: number, y: number, anchor?: HTMLElement) => void;
-  /** Its menu is open (More's aria-expanded). */
-  menuOpen?: boolean;
+  /** The app's menu at (x, y). */
+  menu?: (x: number, y: number) => void;
 }
 
 /** What a screen reader hears after an app's name: its waiting update, or whether a store app is in your apps. */
@@ -88,30 +89,53 @@ export function useLongPress() {
 
 /**
  * Home's apps, and its dock (`label` "Dock"). Opening an app goes into it, or to its start page for a file-based
- * app (src/lib/files.ts, openApp).
+ * app (src/lib/files.ts, openApp). With `drag` (useHomeDrag), a drag moves an icon, and a touch held still opens
+ * its menu through it (its onLift) in place of the long press here. `listRef`: the list, which the drag measures.
  */
-export function AppGrid({ items, className = "", label = "Apps" }: { items: AppsItem[]; className?: string; label?: string }) {
+export function AppGrid({ items, className = "", label = "Apps", drag, listRef }: {
+  items: AppsItem[];
+  className?: string;
+  label?: string;
+  drag?: HomeDrag;
+  listRef?: React.Ref<HTMLUListElement>;
+}) {
   const longPress = useLongPress();
   return (
-    <ul className={`app-grid ${className}`.trim()} aria-label={label}>
-      {items.map((a) => (
-        <li key={a.key}>
-          <button type="button" className="app-icon" aria-description={note(a)} {...openHandlers(a, longPress)}>
-            <AppIcon name={a.name} icon={a.icon} appKey={a.appKey} />
-            <AddedMark added={a.added} size={12} />
-            {a.update && <span className="update-badge" aria-hidden="true" title={`Update available: ${a.update}`} />}
-            <span className="app-label">{a.name}</span>
-            {a.status && <span className="status-badge">{a.status}</span>}
-          </button>
-        </li>
-      ))}
+    // --n: how many icons, for a list that sizes them to fit (the dock on a phone).
+    <ul className={`app-grid ${className}`.trim()} aria-label={label} ref={listRef} style={{ "--n": items.length } as React.CSSProperties}>
+      {items.map((a) => {
+        const handlers = openHandlers(drag ? { ...a, menu: undefined } : a, longPress);
+        return (
+          <li key={a.key} data-id={a.key} className={a.selected ? "is-selected" : undefined}>
+            <button
+              type="button"
+              className="app-icon"
+              aria-description={note(a)}
+              aria-pressed={a.selected || undefined}
+              {...handlers}
+              onClick={(e) => (drag?.consumeClick(e.detail) ? e.preventDefault() : handlers.onClick(e))}
+              onPointerDown={(e) => {
+                handlers.onPointerDown(e);
+                drag?.onPointerDown(a.key, e);
+              }}
+              onContextMenu={openHandlers(a, longPress).onContextMenu}
+            >
+              <AppIcon name={a.name} icon={a.icon} appKey={a.appKey} />
+              <AddedMark added={a.added} size={12} />
+              {a.update && <span className="update-badge" aria-hidden="true" title={`Update available: ${a.update}`} />}
+              <span className="app-label">{a.name}</span>
+              {a.status && <span className="status-badge">{a.status}</span>}
+            </button>
+          </li>
+        );
+      })}
     </ul>
   );
 }
 
 /**
- * Home's apps as list rows (the design system's ListRow): the icon in a 36px outlined tile, the name, one line under
- * it, and More for the app's menu. Two columns where there is room.
+ * Apps as list rows (the design system's ListRow), in the App Store: the icon in a 36px outlined tile, the name, one
+ * line under it, and whether it is added. Two columns where there is room.
  */
 export function AppList({ items, label = "Apps" }: { items: AppsItem[]; label?: string }) {
   const longPress = useLongPress();
@@ -133,52 +157,13 @@ export function AppList({ items, label = "Apps" }: { items: AppsItem[]; label?: 
             </span>
             <AddedMark added={a.added} size={18} />
           </button>
-          {a.menu && (
-            <button
-              type="button"
-              className="app-row-more"
-              aria-label={`More for ${a.name}`}
-              aria-haspopup="menu"
-              aria-expanded={Boolean(a.menuOpen)}
-              onClick={(e) => a.menu!(0, 0, e.currentTarget)}
-            >
-              <Icon name="more-horizontal" size={18} />
-            </button>
-          )}
         </li>
       ))}
     </ul>
   );
 }
 
-/** The All tab groups apps under collapsible headings. A dedicated tab already names its list. */
-export function AppSection({ label, heading = true, items, view }: {
-  label: string;
-  heading?: boolean;
-  items: AppsItem[];
-  view: "list" | "grid";
-}) {
-  const [collapsed, setCollapsed] = useState(false);
-  return (
-    <section className="app-section">
-      {heading && (
-        <h3>
-          <button type="button" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
-            {label}
-            <Icon name="arrow-down-01" />
-          </button>
-        </h3>
-      )}
-      {(!heading || !collapsed) && (
-        <div key={view} className="view-in">
-          {view === "grid" ? <AppGrid items={items} label={label} className="home-grid" /> : <AppList items={items} label={label} />}
-        </div>
-      )}
-    </section>
-  );
-}
-
-/** Home's apps while they load: placeholders in the shape of the list's rows, or of the grid's icons and names. */
+/** Apps while they load: placeholders in the shape of the list's rows (the App Store), or of the grid's icons and names (Home). */
 export function AppsSkeleton({ view }: { view: "list" | "grid" }) {
   const widths = [72, 96, 64, 88, 80, 104];
   return view === "grid" ? (

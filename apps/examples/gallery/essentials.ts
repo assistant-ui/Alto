@@ -1,18 +1,17 @@
-// The lines each example is about, highlighted in its Code tabs. Files are paths in the example's folder; lines are
-// named by their text, not their number, so an edit can't move a highlight onto another line.
+// The lines each example is about, highlighted in its Code tabs. An example an agent made from a base (base.json,
+// scripts/base.ts) highlights exactly what it changed: changedLines. The others name theirs here: files are paths in
+// the example's folder; lines are named by their text, not their number, so an edit can't move a highlight onto
+// another line.
 //
 //   "*"            the whole file
 //   "text"         the one line that contains text
 //   ["from", "to"] the line containing from, through the first line at or after it containing to
 
+import { diffLines } from "diff";
+
 export type Essential = "*" | string | readonly [from: string, to: string];
 
 export const ESSENTIALS: Record<string, Record<string, readonly Essential[]>> = {
-  "01-packing/01-hello": {
-    "app/main.tsx": ["*"],
-    "app/vite.config.ts": ['import { appos } from "@assistant-ui/appos/vite";', "appos()"],
-    "app/package.json": ['"@assistant-ui/appos"'],
-  },
   "03-look-and-feel/01-color-scheme": {
     "host/src/host.tsx": ["useState<ColorSchemePreference>", "colorScheme={scheme}"],
     "app/use-match-media.ts": ["*"],
@@ -69,6 +68,18 @@ export const ESSENTIALS: Record<string, Record<string, readonly Essential[]>> = 
     "app/site/index.html": ['<link rel="manifest"'],
   },
 };
+
+/** The 1-based numbers of the lines of `text` that aren't in `base`: those an agent added or changed. */
+export function changedLines(base: string, text: string): number[] {
+  const out: number[] = [];
+  let line = 1;
+  for (const part of diffLines(base, text)) {
+    if (part.removed) continue;
+    if (part.added) for (let i = 0; i < part.count; i++) out.push(line + i);
+    line += part.count;
+  }
+  return out;
+}
 
 /** The 1-based numbers of the lines `essentials` names in `text`; throws when one names no line, or two. */
 export function essentialLines(text: string, essentials: readonly Essential[]): number[] {

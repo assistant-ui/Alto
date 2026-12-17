@@ -2,7 +2,9 @@
 //
 //   POST /__appos/push          `appos push` uploads an app (token required);
 //                               ?dev=1 (`appos dev`) also tells every open
-//                               dashboard, so open views of it reload
+//                               dashboard, so open views of it reload, and a
+//                               dashboard opened later (another browser) gets
+//                               the slot's latest build
 //   POST /__appos/mcp           MCP (streamable HTTP) with the appOS tools (token required)
 //   GET  /__appos/cli.mjs       the zero-dependency `appos` CLI, for other machines
 //   GET  /__appos/relay/token   the token, for the dashboard page itself only
@@ -107,6 +109,11 @@ function createRelay(
   const bundles = new Map<string, StoredPush>();
   /** Pushes that arrived with no dashboard open; delivered on connect. */
   const queued: StoredPush[] = [];
+  /**
+   * Each `appos dev` slot's latest build, for a dashboard that connects after it: apps live in the browser, so another
+   * browser has none of what the newest tab of the first installed.
+   */
+  const devSlots = new Map<string, StoredPush>();
   const expected = Buffer.from(token);
 
   const tokenOk = (given: string | null | undefined) => {
@@ -153,6 +160,8 @@ function createRelay(
     if (!slot) throw new Error("slot missing: name the app with ?slot=<name>");
     const push: StoredPush = { id: randomUUID(), slot: slot.slice(0, 200), bundle };
     keep(push);
+    const dev = url.searchParams.get("dev") === "1";
+    if (dev) devSlots.set(push.slot, push);
     if (!newest()) {
       queued.push(push);
       json(res, 202, {
@@ -164,7 +173,7 @@ function createRelay(
     const reply = await ask("push", { id: push.id, slot: push.slot } as never, PUSH_TIMEOUT_MS);
     // A dev push: every dashboard tab re-reads its apps, and a view of this
     // app in any of them reloads with the new bundle (AppPane, by hash).
-    if (reply.ok && url.searchParams.get("dev") === "1") {
+    if (reply.ok && dev) {
       for (const client of clients) send(client, "changed", reply.result);
     }
     if (reply.ok) json(res, 200, reply.result);
@@ -295,8 +304,11 @@ function createRelay(
           if (i >= 0) clients.splice(i, 1);
         });
         // Deliver pushes that came in while no dashboard was open.
-        while (queued.length) {
-          const push = queued.shift()!;
+        const waiting = new Set(queued.splice(0));
+        // And the dev slots' latest builds: this dashboard may be another browser's, with none of them.
+        for (const push of devSlots.values()) waiting.add(push);
+        for (const push of waiting) {
+          keep(push);
           void ask("push", { id: push.id, slot: push.slot } as never, PUSH_TIMEOUT_MS);
         }
         return;

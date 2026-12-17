@@ -21,7 +21,7 @@ import { createAuth, resolveEnvironment, tokenCookieNames, type AuiJson } from "
 import aui from "./aui.json";
 import { csp } from "./csp";
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { isStoreMember, isStorePath, normalize } from "./store";
+import { isStoreMember, isStorePath, normalize, STORE_PAGE } from "./store";
 import { EXPLORE, isLandingFile, isProgramFile, refusal } from "./members-only";
 import { parseMintPath } from "../cloud/mint-core";
 import { appFileAt, feedPath, storeCatalog, uploadsFeed, type Upload } from "./store-uploads";
@@ -367,6 +367,7 @@ async function appFile(request: Request, env: Env): Promise<Response> {
     (request.method === "GET" || request.method === "HEAD") &&
     (clean === "/" ||
       KNOWN_SPA_ROUTE.test(clean) ||
+      STORE_PAGE.test(clean) ||
       APP_TAB_SPA_ROUTE.test(clean) ||
       (isPageLoad(request) && Boolean(parseResourcePath(clean, ""))))
   ) {
@@ -518,7 +519,8 @@ async function storeUpload(request: Request, env: Env): Promise<Response> {
 /**
  * The headers an answer app code wrote keeps at appOS's origin: what describes the body and its caching, a redirect,
  * a WebSocket's handshake, MCP's own (a file's /mcp at its address: a session server's Mcp-Session-Id, the protocol
- * version), and the app's own x- headers. The rest go: a browser acts on some for the whole origin
+ * version), Statewire's attach lease (Statewire-Lease, which an app's page sends its commands on), and the app's own
+ * x- headers. The rest go: a browser acts on some for the whole origin
  * (NEL and Report-To send the shell's errors to the app's publisher, Set-Login, Alt-Svc, Refresh, Link), and cookies
  * (withoutCookies) are the shell's.
  */
@@ -526,7 +528,7 @@ const APP_ANSWER_HEADERS = new Set([
   "content-type", "content-length", "content-encoding", "content-language", "content-disposition", "content-range",
   "accept-ranges", "cache-control", "expires", "etag", "last-modified", "vary", "location", "retry-after",
   "www-authenticate", "date", "age", "upgrade", "connection", "sec-websocket-accept", "sec-websocket-protocol",
-  "sec-websocket-extensions", "mcp-session-id", "mcp-protocol-version",
+  "sec-websocket-extensions", "mcp-session-id", "mcp-protocol-version", "statewire-lease",
 ]);
 
 function appAnswer(answer: Response): Response {

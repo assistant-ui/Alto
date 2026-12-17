@@ -102,7 +102,8 @@ export function HistoryButtons() {
   );
 }
 
-export function Toolbar({ sheet, onSheet, isPhone }: { sheet: Sheet; onSheet: (sheet: Sheet) => void; isPhone: boolean }) {
+/** `saveError`: the last change isn't saved on this device; the next one tries again. */
+export function Toolbar({ sheet, onSheet, isPhone, saveError }: { sheet: Sheet; onSheet: (sheet: Sheet) => void; isPhone: boolean; saveError: boolean }) {
   const editor = useEditor();
   const tool = useEditorState((s) => s.tool);
   return (
@@ -116,6 +117,11 @@ export function Toolbar({ sheet, onSheet, isPhone }: { sheet: Sheet; onSheet: (s
           <IconButton key={t.tool} icon={t.icon} label={t.label} pressed={tool === t.tool} onClick={() => selectTool(editor, t.tool)} />
         ))}
       </nav>
+      {saveError && (
+        <span role="alert" className="shrink-0 px-1 text-[11px] text-destructive">
+          Couldn't save
+        </span>
+      )}
       {!isPhone && <HistoryButtons />}
       <ZoomMenu />
       {isPhone && (

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { isStartId, isRetiredId } from "./tab-ids";
+import { isBuiltinId, isRetiredId } from "./tab-ids";
 import { noteActivity, startWork } from "./work";
 
 // Open app tabs, in the order they were opened. Kept in localStorage so the
@@ -152,11 +152,11 @@ export function useAwakeTabs(): string[] {
 }
 
 export function useIsAwake(id: string): boolean {
-  return useSyncExternalStore(subscribeAwake, () => isStartId(id) || awake.has(id), () => isStartId(id) || awake.has(id));
+  return useSyncExternalStore(subscribeAwake, () => isBuiltinId(id) || awake.has(id), () => isBuiltinId(id) || awake.has(id));
 }
 
 export function isAwake(id: string): boolean {
-  return isStartId(id) || awake.has(id);
+  return isBuiltinId(id) || awake.has(id);
 }
 
 const isProtected = (id: string) => visiblePinned.has(id) || openingPinned.has(id) || (awakeHolds.get(id)?.size ?? 0) > 0;
@@ -189,7 +189,7 @@ function scheduleIdleTrim(now = Date.now()) {
 function trimAwake(now = Date.now()) {
   const openSet = new Set(state.ids);
   for (const id of [...awake]) {
-    if (!openSet.has(id) || isStartId(id)) {
+    if (!openSet.has(id) || isBuiltinId(id)) {
       awake.delete(id);
       continue;
     }
@@ -216,7 +216,7 @@ function trimAwake(now = Date.now()) {
 }
 
 function wakeInternal(id: string, now = Date.now()) {
-  if (isStartId(id)) return;
+  if (isBuiltinId(id)) return;
   if (!awake.has(id)) noteActivity();
   awake.add(id);
   trimAwake(now);
@@ -238,7 +238,7 @@ export function syncVisibleTabs(visible: Iterable<string>, openings: Iterable<st
   if (left.length) touchUsed(left, now);
   const before = awake.size;
   for (const id of nextVisible) {
-    if (state.ids.includes(id) && !isStartId(id)) awake.add(id);
+    if (state.ids.includes(id) && !isBuiltinId(id)) awake.add(id);
   }
   // An app's frame waking or opening, by a click or not (Back or Forward, a restore, a file opened with appOS).
   if (awake.size > before || openingPinned.size) noteActivity();
@@ -256,7 +256,7 @@ export function appsInUse(): boolean {
  * Releasing stamps `used` so the tab gets a normal idle window afterward.
  */
 export function holdAwake(id: string): () => void {
-  if (!id || isStartId(id)) return () => {};
+  if (!id || isBuiltinId(id)) return () => {};
   // A hold from a frame of a tab since closed (and maybe reopened) ends only itself: closing forgets the tab's set.
   const token = {};
   const holds = awakeHolds.get(id) ?? new Set<object>();
@@ -399,6 +399,8 @@ export interface TabInfo {
   appKey: string;
   title: string;
   error?: string;
+  /** A build made on this machine (`appos push` or `appos dev`, the Dev page): its tab says "dev". */
+  dev?: boolean;
 }
 
 /** Where a tab's next launch lands instead of the app's start page (share links). */

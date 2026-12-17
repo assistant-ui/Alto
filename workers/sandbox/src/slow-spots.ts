@@ -36,7 +36,9 @@ export function watchSlowSpots(emit: (report: Record<string, unknown>) => void):
   // string, no screen size.
   const nav = navigator as Navigator & { deviceMemory?: number; userAgentData?: { mobile?: boolean; brands?: { brand: string }[] }; connection?: { saveData?: boolean }; getBattery?: () => Promise<{ charging: boolean; level: number }> };
   const ua = nav.userAgent;
-  const engine = nav.userAgentData?.brands?.some((b) => b.brand === "Chromium") || /Chrome\/|Chromium\/|CriOS\//.test(ua) ? "chromium" : /Firefox\/|FxiOS\//.test(ua) ? "gecko" : /AppleWebKit\//.test(ua) ? "webkit" : "other";
+  // Every iOS browser (Chrome's CriOS, Firefox's FxiOS, Edge's EdgiOS) is WebKit underneath.
+  const ios = /\b(iPhone|iPad|iPod)\b|CriOS\/|FxiOS\/|EdgiOS\//.test(ua);
+  const engine = ios ? "webkit" : nav.userAgentData?.brands?.some((b) => b.brand === "Chromium") || /Chrome\/|Chromium\//.test(ua) ? "chromium" : /Firefox\//.test(ua) ? "gecko" : /AppleWebKit\//.test(ua) ? "webkit" : "other";
   const form = nav.userAgentData?.mobile ?? /Mobi|iPhone|iPad|Android/.test(ua) ? "phone" : "desktop";
   let power = "";
   try {
@@ -49,10 +51,22 @@ export function watchSlowSpots(emit: (report: Record<string, unknown>) => void):
   } catch {
     // No battery to read.
   }
-  // When the page last changed between hidden and shown: a frame near it ran the catch-up work of a background tab.
-  let flippedAt = -Infinity;
-  addEventListener("visibilitychange", () => void (flippedAt = performance.now()), { capture: true });
-  const deviceOf = (start: number, end: number) =>
+  // When the page was last shown again after being hidden (not its first load): a frame near it ran the catch-up work
+  // of a background tab. Only frames (loaf, longtask) are checked against it, by their own start: a vital's time isn't a frame's.
+  let shownAt = -Infinity;
+  let hidden = document.visibilityState === "hidden";
+  addEventListener(
+    "visibilitychange",
+    () => {
+      if (document.visibilityState === "hidden") hidden = true;
+      else if (hidden) {
+        hidden = false;
+        shownAt = performance.now();
+      }
+    },
+    { capture: true },
+  );
+  const deviceOf = (start?: number, end?: number) =>
     [
       form,
       engine,
@@ -60,13 +74,13 @@ export function watchSlowSpots(emit: (report: Record<string, unknown>) => void):
       typeof nav.deviceMemory === "number" && `${nav.deviceMemory} GB`,
       power,
       nav.connection?.saveData && "save-data",
-      flippedAt >= start - 1000 && flippedAt <= end && "after hidden",
+      start !== undefined && end !== undefined && shownAt >= start - 1000 && shownAt <= end && "after hidden",
     ]
       .filter(Boolean)
       .join(" ");
-  const addPerf = (source: string, ms: number, interaction: string, more: { target?: string; scripts?: { url: string; ms: number; invoker?: string }[]; blockingMs?: number } = {}, start = performance.now() - ms) => {
+  const addPerf = (source: string, ms: number, interaction: string, more: { target?: string; scripts?: { url: string; ms: number; invoker?: string }[]; blockingMs?: number } = {}, start?: number) => {
     if (!(ms >= 50)) return;
-    const extra = { ...more, device: deviceOf(start, start + ms) };
+    const extra = { ...more, device: start === undefined ? deviceOf() : deviceOf(start, start + ms) };
     const route = location.pathname;
     const key = [source, route, interaction, extra.target ?? "", extra.scripts?.[0]?.url ?? "", extra.scripts?.[0]?.invoker ?? ""].join("|");
     const g = groups.get(key);

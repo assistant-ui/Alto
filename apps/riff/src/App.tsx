@@ -1,5 +1,5 @@
 import { Mic, Sparkles } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { appos, type LiveWorker } from "@assistant-ui/appos";
 import { useCanWrite } from "appos-ui/live";
 import { DEFAULT_SPEAKER_NAME, type Utterance } from "@shared/protocol";
@@ -12,6 +12,7 @@ import { ModelPicker } from "@/components/model-picker";
 import { RecordButton } from "@/components/record-button";
 import { RecordingAlert } from "@/components/recording-alert";
 import { RecordingMenu, UpdaterAlert } from "@/components/recording-menu";
+import { SaveAlert } from "@/components/save-alert";
 import { SubjectTimeline } from "@/components/timeline/subject-timeline";
 import { VocabularyDialog } from "@/components/vocabulary-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -73,6 +74,7 @@ const exportDate = new Intl.DateTimeFormat([], { month: "short", day: "numeric" 
 
 function SessionView({ recording, writer }: { recording: Recording; writer: boolean }) {
   const state = useRecordingState(recording);
+  const saveError = useSyncExternalStore(recording.subscribe, () => recording.saveError);
   const session = recording.session;
   const readOnly = recording.readOnly;
   const { runs, transcript, partial, processed, updaterModel, subjectsText, failing } = state;
@@ -166,6 +168,11 @@ function SessionView({ recording, writer }: { recording: Recording; writer: bool
                 {writer ? "This recording is open in another tab. This tab follows it, and takes over when that one closes." : "View only"}
               </p>
             )}
+            {recording.replacedOlder && (
+              <p role="status" className="flex basis-full justify-end text-xs text-muted-foreground">
+                Another device saved this recording. Your new lines were added to it.
+              </p>
+            )}
             {/* Under the record button, so it is never hidden behind the controls floating over the timeline. */}
             {notice && !error && (
               <p role="status" className="flex basis-full justify-end text-xs text-muted-foreground">
@@ -175,6 +182,11 @@ function SessionView({ recording, writer }: { recording: Recording; writer: bool
             {failing && !error && !readOnly && (
               <div className="pointer-events-auto flex basis-full justify-end">
                 <UpdaterAlert failing={failing} onRetry={() => session.retry()} />
+              </div>
+            )}
+            {saveError && (
+              <div className="pointer-events-auto flex basis-full justify-end">
+                <SaveAlert error={saveError} />
               </div>
             )}
             {error && (

@@ -1,11 +1,11 @@
+/// <reference lib="es2025.iterator" />
 // node:sqlite as a Durable Object's SQLite (ctx.storage.sql), for the code that runs Durable Object code off workerd: a
 // host's box (box-entry.ts, which loads this file as it is, so it stays TypeScript Node can strip), the app stub
 // (scripts/app-stub.mjs) and the bench. Where a Durable Object differs, so must this: it refuses a statement of more than
 // 100 bound parameters ("too many SQL variables"; a query of 200 passed on plain node:sqlite and was a 500 on clone in
 // workerd, AUI-449), it runs every statement in a query where node:sqlite runs the first alone, it hands back BLOBs as
 // ArrayBuffer where node:sqlite hands back Uint8Array, and its cursor is read once, by next(), iteration, raw(),
-// toArray() or one(), and says how many rows a statement read and wrote. durableStorage is a whole ctx.storage: that
-// sql, a kv and transactionSync.
+// toArray() or one(). durableStorage is a whole ctx.storage: that sql, a kv and transactionSync.
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { Deserializer, Serializer } from "node:v8";
 
@@ -23,6 +23,15 @@ interface Cursor extends Iterator<Row>, Iterable<Row> {
 }
 interface DurableSql {
   exec(query: string, ...bindings: unknown[]): Cursor;
+}
+
+interface KvListOptions {
+  start?: string;
+  startAfter?: string;
+  end?: string;
+  prefix?: string;
+  reverse?: boolean;
+  limit?: number;
 }
 
 /** A Durable Object's cursor over `rows` (each in `columnNames`' order): each row is read once, whichever way. */
@@ -51,6 +60,7 @@ function cursor(columnNames: string[], rows: unknown[][], rowsWritten: number): 
     },
     raw: () => raw,
     columnNames,
+    // Node's SQLite has no counter for rows visited. The numeric fallback counts result rows.
     rowsRead: rows.length,
     rowsWritten,
   };
@@ -59,6 +69,9 @@ function cursor(columnNames: string[], rows: unknown[][], rowsWritten: number): 
 
 /** `db` as a Durable Object's `ctx.storage.sql`. `cache`: each query prepared once (the bench's statements are many). */
 export function durableSql(db: DatabaseSync, opts: { cache?: boolean } = {}): DurableSql {
+  const changes = db.prepare("SELECT total_changes() AS n");
+  changes.setReadBigInts(true);
+  const totalChanges = () => changes.get()!.n as bigint;
   const prepared = new Map<string, StatementSync>();
   const prepare = (query: string) => {
     if (!opts.cache) return db.prepare(query);
@@ -79,14 +92,66 @@ export function durableSql(db: DatabaseSync, opts: { cache?: boolean } = {}): Du
       }
       st.setReturnArrays(true);
       const columnNames = st.columns().map((c) => c.name);
-      let rows: unknown[][] = [];
-      let rowsWritten = 0;
-      if (columnNames.length) rows = st.all(...(bindings as never[])) as unknown as unknown[][];
-      else rowsWritten = Number(st.run(...(bindings as never[])).changes);
+      // Only the final statement belongs to the cursor. Its change in total_changes() includes writes with RETURNING.
+      const before = totalChanges();
+      const rows = st.all(...(bindings as never[])) as unknown as unknown[][];
+      const rowsWritten = Number(totalChanges() - before);
       for (const row of rows) for (let i = 0; i < row.length; i++) if (row[i] instanceof Uint8Array) row[i] = (row[i] as Uint8Array).slice().buffer;
       return cursor(columnNames, rows, rowsWritten);
     },
   };
+}
+
+function decode<T>(bytes: Uint8Array): T {
+  const d = new Deserializer(bytes);
+  d.readHeader();
+  return d.readValue() as T;
+}
+
+type KvRows = ReturnType<StatementSync["iterate"]>;
+// This byte sorts after every UTF-8 key, including when appended to a prefix.
+const KV_END = Buffer.from([0xff]);
+
+class ListIterator<T> extends Iterator<[string, T]> {
+  #rows: KvRows | undefined;
+  #first: ReturnType<KvRows["next"]> | undefined;
+  #invalidated = false;
+
+  constructor(rows?: KvRows) {
+    super();
+    this.#rows = rows;
+    // workerd positions the cursor at list() time. Later rows can reflect writes between calls to next().
+    this.#first = rows?.next();
+  }
+
+  get [Symbol.toStringTag]() {
+    return "ListIterator";
+  }
+
+  invalidate() {
+    if (!this.#rows) return;
+    this.#rows.return?.();
+    this.#rows = undefined;
+    this.#first = undefined;
+    this.#invalidated = true;
+  }
+
+  next(): IteratorResult<[string, T]> {
+    if (this.#invalidated)
+      throw new Error(
+        "kv.list() iterator was invalidated because a new call to kv.list() was started. Only one kv.list() iterator can exist at a time.",
+      );
+    const row = this.#first ?? this.#rows?.next();
+    this.#first = undefined;
+    if (!row || row.done) {
+      this.#rows = undefined;
+      return { done: true, value: undefined };
+    }
+    return {
+      done: false,
+      value: [row.value.key as string, decode<T>(row.value.value as Uint8Array)],
+    };
+  }
 }
 
 /**
@@ -102,21 +167,54 @@ export function durableStorage(db: DatabaseSync) {
     s.writeValue(value);
     return s.releaseBuffer();
   };
-  const decode = (bytes: Uint8Array) => {
-    const d = new Deserializer(bytes);
-    d.readHeader();
-    return d.readValue() as unknown;
-  };
   db.exec("CREATE TABLE IF NOT EXISTS _cf_KV (key TEXT PRIMARY KEY, value BLOB) WITHOUT ROWID");
   const get = db.prepare("SELECT value FROM _cf_KV WHERE key = ?");
   const put = db.prepare("INSERT INTO _cf_KV VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value");
   const remove = db.prepare("DELETE FROM _cf_KV WHERE key = ?");
+  let activeList: WeakRef<ListIterator<unknown>> | undefined;
   return {
     sql: durableSql(db),
     kv: {
       get: <T>(k: string) => {
         const row = get.get(k) as { value: Uint8Array } | undefined;
-        return row ? (decode(row.value) as T) : undefined;
+        return row ? decode<T>(row.value) : undefined;
+      },
+      list<T = unknown>(options?: KvListOptions): Iterable<[string, T]> {
+        if (options != null && typeof options !== "object" && typeof options !== "function") {
+          throw new TypeError(
+            "Failed to execute 'list' on 'SyncKvStorage': parameter 1 is not of type 'ListOptions'.",
+          );
+        }
+        const { start, startAfter, end, prefix, reverse, limit } = options ?? {};
+        const numericLimit = limit === undefined ? -1 : +limit;
+        const count = Number.isFinite(numericLimit) ? Math.trunc(numericLimit) : 0;
+        if (count < -2147483648 || count > 2147483647)
+          throw new TypeError(
+            "Value out of range. Must be between -2147483648 and 2147483647 (inclusive).",
+          );
+        if (start !== undefined && startAfter !== undefined)
+          throw new TypeError("list() cannot be called with both start and startAfter values.");
+        if (limit !== undefined && count <= 0) throw new TypeError("List limit must be positive.");
+
+        // Intersect the ranges in SQLite's UTF-8 byte order. Appending NUL steps past exactly one key.
+        let lower = Buffer.from(start === undefined ? "" : `${start}`);
+        if (startAfter !== undefined) lower = Buffer.from(`${startAfter}\0`);
+        let upper = end === undefined ? KV_END : Buffer.from(`${end}`);
+        if (prefix !== undefined && prefix !== "") {
+          const bytes = Buffer.from(`${prefix}`);
+          if (bytes.compare(lower) > 0) lower = bytes;
+          const after = Buffer.concat([bytes, KV_END]);
+          if (after.compare(upper) < 0) upper = after;
+        }
+        if (lower.compare(upper) >= 0) return new ListIterator<T>();
+
+        activeList?.deref()?.invalidate();
+        const query = db.prepare(
+          `SELECT key, value FROM _cf_KV WHERE key >= CAST(? AS TEXT) AND key < CAST(? AS TEXT) ORDER BY key ${reverse ? "DESC" : "ASC"} LIMIT ?`,
+        );
+        const result = new ListIterator<T>(query.iterate(lower, upper, count));
+        activeList = new WeakRef(result);
+        return result;
       },
       put: (k: string, v: unknown) => void put.run(k, encode(v)),
       delete: (k: string) => Number(remove.run(k).changes) > 0,

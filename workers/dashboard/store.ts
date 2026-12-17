@@ -10,6 +10,9 @@
 // names its hash to members alone (worker.ts storeOnlyLatest).
 import type { Session } from "aui-auth";
 
+/** The App Store's tab (src/store/StorePane.tsx): a page of the shell. */
+export const STORE_PAGE = /^\/apps\/store\/?$/;
+
 /** The email domain whose accounts see the App Store. */
 const STORE_EMAIL_DOMAIN = "assistant-ui.com";
 

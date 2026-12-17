@@ -161,10 +161,11 @@ export function Layout() {
   return (
     <div className="shell">
       <header className="header">
+        {/* One row: Home, then the open apps' tabs. Search and the account float over the page (HeaderMenus). */}
         <HomeTab />
         <AppTabs />
-        <HeaderMenus />
       </header>
+      <HeaderMenus />
       <main className={`main${inApp ? " in-app" : ""}`}>
         {/* A page that fails (a lazy page whose download failed) stops alone: the open apps beside it stay. Going elsewhere clears it. */}
         <ErrorBoundary
@@ -337,6 +338,7 @@ function AppTab({ id, active, reorder }: { id: string; active: boolean; reorder:
       >
         <AppIcon name={name} icon={info?.icon} appKey={info?.appKey ?? id} />
         <span className="app-tab-name">{name}</span>
+        {info?.dev && <span className="dev-tag">dev</span>}
       </NavLink>
       <button
         className="app-tab-close"

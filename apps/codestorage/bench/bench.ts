@@ -44,8 +44,8 @@ function sqlite(): { sql: Sql; transaction<T>(fn: () => T): T } {
       const t = performance.now();
       const cursor = durable.exec(query, ...bindings);
       counts.rowsRead += cursor.rowsRead;
+      counts.rowsWritten += cursor.rowsWritten;
       if (/^\s*(INSERT|UPDATE|REPLACE)/i.test(query)) {
-        counts.rowsWritten += cursor.rowsWritten;
         for (const b of bindings) if (b instanceof Uint8Array) counts.bytesWritten += b.byteLength;
       }
       counts.statements++;
@@ -224,7 +224,7 @@ async function main(argv: string[]) {
     );
   }
 
-  console.log("| step | ms | SQL statements | rows read | rows written | MB written | answer |");
+  console.log("| step | ms | SQL statements | rows returned | SQLite rows changed | MB written | answer |");
   console.log("|---|---:|---:|---:|---:|---:|---|");
   for (const r of rows) console.log(`| ${r.step} | ${fmt(r.ms)} | ${fmt(r.statements)} | ${fmt(r.rowsRead)} | ${fmt(r.rowsWritten)} | ${r.mbWritten} | ${r.out ?? ""} |`);
 }
