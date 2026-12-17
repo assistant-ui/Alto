@@ -49,12 +49,14 @@ export default function Source({ slug, codebase, file }: { slug: string; codebas
     };
   }, [file]);
   const wrap = useSyncExternalStore(subscribe, () => phone.matches);
-  const shown = text?.file === file ? text : undefined;
-  const ext = file.path.slice(file.path.lastIndexOf(".") + 1);
+  // The file shown until the next one is read (a moment, from the bundle): never a loader between files.
+  const shown = text;
+  const showing = shown?.file ?? file;
+  const ext = showing.path.slice(showing.path.lastIndexOf(".") + 1);
   const contents = shown && "contents" in shown ? shown.contents : undefined;
   const css = useMemo(
-    () => (contents !== undefined && file.highlight ? highlightCSS(file.highlight(contents)) : undefined),
-    [contents, file],
+    () => (contents !== undefined && showing.highlight ? highlightCSS(showing.highlight(contents)) : undefined),
+    [contents, showing],
   );
   return (
     <section className="pane source-pane" id="panel-source" role="tabpanel" aria-labelledby={`tab-source-${codebase.dir}`}>
@@ -79,15 +81,13 @@ export default function Source({ slug, codebase, file }: { slug: string; codebas
           </select>
         </div>
         <div className="code">
-          {!shown ? (
-            <p className="muted pad">Loading…</p>
-          ) : "error" in shown ? (
+          {!shown ? null : "error" in shown ? (
             <p className="error pad">{shown.error}</p>
-          ) : file.image ? (
-            <img className="image pad" src={shown.contents} alt={file.path} />
+          ) : showing.image ? (
+            <img className="image pad" src={shown.contents} alt={showing.path} />
           ) : (
             <File
-              file={{ name: file.path, contents: shown.contents, lang: LANGS[ext] }}
+              file={{ name: showing.path, contents: shown.contents, lang: LANGS[ext] }}
               options={{ theme: THEMES, disableFileHeader: true, overflow: wrap ? "wrap" : "scroll", unsafeCSS: `${PAGE_BACKGROUND} ${css ?? ""}` }}
             />
           )}
