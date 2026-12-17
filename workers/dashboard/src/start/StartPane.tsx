@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router";
 import { AppIcon } from "../components/AppIcon";
 import { Button } from "../components/Button";
 import { ago } from "appos-ui/ago";
-import { getApp, onAppsChanged, type InstalledApp } from "../lib/apps";
+import { getApp, isDevBuild, onAppsChanged, type InstalledApp } from "../lib/apps";
 import { loadOwnFiles, startLists, type Own } from "../lib/app-files";
 import { useAccount } from "../lib/cloud";
 import { DEVICE, hostLabel, liveFileForLiveWorker, newFromDialog, openHomeFile } from "../lib/files";
@@ -61,6 +61,7 @@ export function StartPane({ id, active, side }: { id: string; active: boolean; s
       name: app.name,
       icon: app.icon,
       appKey: app.key,
+      dev: isDevBuild(app),
       title: `${app.name}\nPick a file, or make one`,
     });
   }, [id, app]);

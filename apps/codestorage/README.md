@@ -68,7 +68,8 @@ in 1 MB parts (`backend/sqlfs.ts`), written through isomorphic-git
   through an allowlist), and About (description, languages by bytes,
   contributors); folders with breadcrumbs; files with line numbers,
   highlighting, Raw, Copy and their history; edits, uploads and deletes
-  collected as changes, one commit. Commits by day, with diffs. Branches.
+  collected as changes, one commit (kept on this device; a commit stops once, naming them,
+  if a commit since changed a path under them). Commits by day, with diffs. Branches.
   Insights: commits over time, contributors, languages (`src/insights.tsx`).
   Clone (the URL with Copy, Make clonable, tokens), Repositories. The read
   queries behind these (each row's last commit, a path's history, activity,

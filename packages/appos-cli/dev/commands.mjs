@@ -28,7 +28,7 @@ import { ReadStream, isatty } from "node:tty";
 import { basename, delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { packFiles, withBuild } from "../../../workers/dashboard/src/lib/pack.ts";
+import { manifestRewriter, packFiles, withBuild } from "../../../workers/dashboard/src/lib/pack.ts";
 import { isBuildOutput, packPath, packWalk } from "../../appos/src/pack-walk.ts";
 import { manifestPath } from "../../../workers/dashboard/src/lib/swbn/boot-manifest.ts";
 import { readWbn, wbnText } from "../../../workers/dashboard/src/lib/swbn/wbn.ts";
@@ -65,7 +65,8 @@ const USAGE =
   "  appos push <dir|file.wbn|file.swbn> [--name <slot>] [--key <keyfile>] [--did <did>]\n" +
   "             [--url <appos-url>] [--token <token>] [--no-build]\n" +
   "  appos dev <dir> [--name <slot>] [--url <appos-url>] [--token <token>] [--no-build] [--no-open]\n" +
-  "             push, open it in appOS, then rebuild and push again on every change\n" +
+  "             push, open it in appOS, then rebuild and push again on every change; a manifest's did:web or\n" +
+  "             did:plc runs there as the dev key's did:key\n" +
   "  appos sign <dir|file.wbn> --key <keyfile> [--did <did>] [--out <file.wbn>] [--build <n>] [--no-build]\n" +
   "             --build: the build, for a manifest with no appos.build and no update feed\n" +
   "  appos resign <file.swbn> --key <keyfile> [--out <file.swbn>]\n" +
@@ -1083,11 +1084,21 @@ async function dev(target, opts) {
     try {
       if (!first) console.error(`\nChange in ${relative(typedIn, dir) || "."}: rebuilding…`);
       first = false;
-      const { bytes: wbn, declared } = await load(dir, opts);
+      let { bytes: wbn, declared } = await load(dir, opts);
       const hash = crypto.createHash("sha256").update(wbn).digest("hex");
       if (hash === lastHash) {
         console.error("No change in the built app; not pushed.");
         return;
+      }
+      // The dev slot is an app of its own under the dev key, which no published DID's document lists: a manifest that
+      // names one (did:web, did:plc) runs here as the key's did:key.
+      if (!opts.key && !opts.did && declared && !declared.startsWith("did:key:")) {
+        const did = didKeyFor(rawPublicKey(devKey(dir, "-dev")));
+        const rewrite = manifestRewriter(wbn);
+        if (!rewrite) die(`The manifest names ${declared}, which the dev key can't sign as, and it can't be changed in this bundle.`);
+        wbn = Buffer.from(rewrite((manifest) => ({ ...manifest, appos: { ...manifest.appos, did } })));
+        console.error(`${declared} runs in the dev slot as ${did}.`);
+        declared = did;
       }
       const bytes = await signFor(dir, wbn, declared, opts, "-dev");
       let { status, out } = await upload(bytes, slot, opts, { dev: true });

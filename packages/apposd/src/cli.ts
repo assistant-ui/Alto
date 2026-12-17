@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // apposd init | start | passwd | devices | revoke: an appOS host on this machine. See README.md.
 import { randomBytes } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -70,11 +70,15 @@ async function main(argv: string[]): Promise<number> {
     return command ? 0 : 2;
   }
   const dataDir = values.data ?? defaultData();
+  const db = join(dataDir, "apposd.sqlite");
+  const noOwner = `This host has no owner yet. Run: apposd init${values.data ? ` --data ${dataDir}` : ""}`;
+  // Only init makes a host: the commands for its owner leave a machine without one as they found it.
+  if (["start", "passwd", "devices", "revoke"].includes(command) && !statSync(db, { throwIfNoEntry: false })) throw new Usage(noOwner);
 
   if (command === "devices" || command === "revoke") {
-    const store = openStore(join(dataDir, "apposd.sqlite"));
+    const store = openStore(db);
     try {
-      if (!store.owner()) throw new Usage("This host has no owner yet. Run: apposd init");
+      if (!store.owner()) throw new Usage(noOwner);
       const devices = store.tokens();
       if (command === "devices") {
         if (devices.length === 0) console.log("No appOS shell is signed in to this host.");
@@ -100,11 +104,11 @@ async function main(argv: string[]): Promise<number> {
 
   if (command === "init" || command === "passwd") {
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    const store = openStore(join(dataDir, "apposd.sqlite"));
+    const store = openStore(db);
     try {
       const existing = store.owner();
       if (command === "init" && existing) throw new Usage(`This host already has an owner (${existing.name}). To change the password: apposd passwd`);
-      if (command === "passwd" && !existing) throw new Usage("This host has no owner yet. Run: apposd init");
+      if (command === "passwd" && !existing) throw new Usage(noOwner);
       const fromStdin = values["password-stdin"] === true;
       const suppliedName = values.name?.trim();
       if (command === "init" && fromStdin && !suppliedName)

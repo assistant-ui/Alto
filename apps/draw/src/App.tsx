@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStatewire } from "statewire";
-import { appos, CloudError, type AppFile, type LiveWorker } from "@assistant-ui/appos";
+import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "@assistant-ui/appos/statewire";
-import { ago } from "appos-ui/ago";
 import { useCanWrite } from "appos-ui/live";
 import { COLORS, EDGE, MAX_POINTS, SIZES, type BoardCommands, type BoardState, type Stroke } from "./board";
 import { moveBoard } from "./move";
@@ -131,7 +130,6 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
   const writer = useCanWrite(board);
   // Clear takes every stroke, everyone's, and Undo can't bring them back: it asks once more in place first.
   const [clearing, setClearing] = useState(false);
-  const [boards, setBoards] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const drawing = useRef<Stroke | null>(null);
   const lastSent = useRef(0);
@@ -246,9 +244,6 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
   return (
     <main className="board">
       <header className="bar">
-        <button aria-pressed={boards} onClick={() => setBoards((b) => !b)}>
-          Boards
-        </button>
         <div className="swatches" role="radiogroup" aria-label="Colour">
           {COLORS.map((c) => (
             <button
@@ -279,7 +274,6 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
             </button>
             <button
               className="danger"
-              disabled={boards}
               onClick={() => {
                 setClearing(false);
                 void commands.clear().catch((e: Error) => flash(e.message));
@@ -290,11 +284,11 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
           </>
         ) : writer ? (
           <>
-            {/* Only over a board that shows: one still connecting, or hidden behind Boards, isn't what they'd undo or clear. */}
-            <button disabled={!state || boards} onClick={() => void commands.undo().catch((e: Error) => flash(e.message))}>
+            {/* Only over a board that shows: one still connecting isn't what they'd undo or clear. */}
+            <button disabled={!state} onClick={() => void commands.undo().catch((e: Error) => flash(e.message))}>
               Undo
             </button>
-            <button disabled={!state || boards} onClick={() => setClearing(true)}>
+            <button disabled={!state} onClick={() => setClearing(true)}>
               Clear
             </button>
           </>
@@ -305,11 +299,9 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
           Share
         </button>
       </header>
-      {boards && <Boards onOpened={() => setBoards(false)} />}
       <canvas
         ref={canvas}
         className="canvas"
-        hidden={boards}
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
@@ -321,74 +313,5 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
         </div>
       )}
     </main>
-  );
-}
-
-/** Your boards (each one you own or someone shared with you) and the ones opened here lately. One opens in its own tab. */
-function Boards({ onOpened }: { onOpened: () => void }) {
-  const [lists, setLists] = useState<{ yours: AppFile[]; recent: AppFile[] } | { error: string } | null>(null);
-  const [note, setNote] = useState<string | null>(null);
-  useEffect(() => {
-    let dead = false;
-    Promise.all([appos.files.list(), appos.files.recent({ limit: 5 })]).then(
-      ([all, recent]) => !dead && setLists({ yours: [...all].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.name.localeCompare(b.name)), recent }),
-      () => !dead && setLists({ error: "Open Draw from appOS to see your boards." }),
-    );
-    return () => {
-      dead = true;
-    };
-  }, []);
-  const open = (f: AppFile) =>
-    appos.files.open(f.address).then(onOpened, () => setNote(`${f.name} isn't there any more, or isn't shared with you now.`));
-  const row = (f: AppFile, kind: "changed" | "opened") => {
-    const at = kind === "changed" ? f.updatedAt : f.openedAt;
-    return (
-      <li key={f.address}>
-        <button className="board-row" onClick={() => void open(f)}>
-          <span className="board-name">{f.name}</span>
-          {f.shared && <span className="chip">Shared</span>}
-          <span className="board-meta">
-            {[f.host, f.folder, at !== undefined && `${kind === "changed" ? "Changed" : "Opened"} ${ago(at)}`].filter(Boolean).join(" · ")}
-          </span>
-        </button>
-      </li>
-    );
-  };
-  return (
-    <section className="boards" aria-label="Boards">
-      <div className="boards-head">
-        <h2>Boards</h2>
-        <span className="spacer" />
-        <button className="primary" onClick={() => void appos.newLiveFile().catch((e: Error) => setNote(e.message))}>
-          New board
-        </button>
-      </div>
-      {note && (
-        <p className="muted small" role="status">
-          {note}
-        </p>
-      )}
-      {lists && "error" in lists && <p className="muted">{lists.error}</p>}
-      {lists && "yours" in lists && (
-        <>
-          {lists.recent.length > 0 && (
-            <>
-              <h3>Recent</h3>
-              <ul className="board-list" aria-label="Recent">
-                {lists.recent.map((f) => row(f, "opened"))}
-              </ul>
-            </>
-          )}
-          <h3>Your boards</h3>
-          {lists.yours.length ? (
-            <ul className="board-list" aria-label="Your boards">
-              {lists.yours.map((f) => row(f, "changed"))}
-            </ul>
-          ) : (
-            <p className="muted">No boards yet.</p>
-          )}
-        </>
-      )}
-    </section>
   );
 }

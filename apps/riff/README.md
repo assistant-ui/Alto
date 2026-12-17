@@ -3,7 +3,8 @@
 `apps/riff` is Riff (live conversation map) as an appOS app: each recording
 is a file, kept in its LiveWorker on the person's host (`backend/index.ts`,
 appos.actors.Recording: each transcript line, run and the map as its own item, a save sending only what changed,
-refused once another device or editor saved since the page read it, and the page then shows that newer copy; the words
+refused once another device or editor saved since the page read it, and the page then shows that newer copy with the
+lines it heard since added; a save that fails shows, and one that may still go through is tried again; the words
 to listen for), Riff's
 engine runs in the page, AI and voice come from the shell. Signed out, a
 recording lives on this device in the page's IndexedDB, only a cache (Safari

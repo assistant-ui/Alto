@@ -3,6 +3,7 @@
 // token are kept in the person's file on their host (src/store.ts); Claude runs through appOS (src/agent.ts).
 import "./styles.css";
 import { appos } from "@assistant-ui/appos";
+import { isRetryable } from "appos-ui/retry";
 import { confirm } from "appos-ui";
 import { useCanWrite } from "appos-ui/live";
 import { ArrowUpRight, GitPullRequest, KeyRound, Trash2 } from "lucide-react";
@@ -93,8 +94,11 @@ function TokenForm({ store, onSaved, onCancel, why }: { store: Store; onSaved: (
   );
 }
 
+/** A summary the file didn't take: why, and a way to save it again when that may work. */
+type Unsaved = { entry: Saved; replacing?: Saved; why: string; retry: boolean };
+
 /** `onAgain`: none for a viewer, who can't keep a new one. */
-function SummaryView({ s, onAgain, busy }: { s: Saved; onAgain?: () => void; busy: boolean }) {
+function SummaryView({ s, onAgain, busy, unsaved, onSave }: { s: Saved; onAgain?: () => void; busy: boolean; unsaved?: Unsaved; onSave: () => void }) {
   return (
     <article className="mx-auto mt-8 max-w-3xl overflow-hidden rounded-xl border border-border bg-card" data-summary>
       <header className="border-b border-border px-5 py-4 sm:px-6">
@@ -114,7 +118,18 @@ function SummaryView({ s, onAgain, busy }: { s: Saved; onAgain?: () => void; bus
         <Markdown text={s.markdown} />
       </div>
       <footer className="flex items-center gap-3 border-t border-border px-5 py-3 text-[12.5px] text-muted-foreground sm:px-6">
-        <span>Written {new Date(s.at).toLocaleString()}</span>
+        {unsaved ? (
+          <span className="text-rose-600 dark:text-rose-400">
+            Not saved: {unsaved.why.replace(/\.$/, "")}.{" "}
+            {unsaved.retry && (
+              <button type="button" onClick={onSave} className="underline underline-offset-2 hover:text-foreground">
+                Save again
+              </button>
+            )}
+          </span>
+        ) : (
+          <span>Written {new Date(s.at).toLocaleString()}</span>
+        )}
         {onAgain && (
           <button type="button" onClick={onAgain} disabled={busy} className="ml-auto hover:text-foreground disabled:opacity-40">
             Summarize again
@@ -138,6 +153,7 @@ function App({ store }: { store: Store }) {
   const [log, setLog] = useState<string[]>([]);
   const [busy, setBusy] = useState<string>();
   const [problem, setProblem] = useState<string>();
+  const [unsaved, setUnsaved] = useState<Unsaved>();
   const abort = useRef<AbortController>(undefined);
 
   useEffect(() => {
@@ -148,6 +164,19 @@ function App({ store }: { store: Store }) {
   useEffect(() => {
     void appos.setTitle(saved.find((s) => s.key === shown)?.ref ?? "PR Summaries").catch(() => {});
   }, [shown, saved]);
+
+  // A summary the file refused or never got is still shown, so the run isn't lost; one that may save later can be sent again.
+  async function save(entry: Saved, replacing?: Saved) {
+    try {
+      const list = await store.put(entry, replacing);
+      setUnsaved(undefined);
+      setSaved(list);
+      setShown(list.find((p) => sameRef(p.ref, entry.ref))?.key);
+    } catch (e) {
+      setUnsaved({ entry, replacing, why: message(e), retry: isRetryable(e) });
+      setShown(entry.key);
+    }
+  }
 
   async function run(ref: PrRef, again = false) {
     const name = label(ref);
@@ -198,9 +227,7 @@ function App({ store }: { store: Store }) {
       const entry: Saved = { key: `${name}@${pr.meta.headSha}`, ref: name, ...pr.meta, markdown, at: Date.now(), read: pr.read };
       // A summary of this PR from a read that started later (another window's) is newer than this one: it stays. The
       // one there before this run began never is, whatever the clock said then (store.put).
-      const list = await store.put(entry, existing);
-      setSaved(list);
-      setShown(list.find((p) => sameRef(p.ref, name))?.key);
+      await save(entry, existing);
     } catch (e) {
       if (!signal.aborted) setProblem(githubProblem(e, ref, viaAppos));
       else if (signal.reason?.name !== "AbortError") setProblem(message(signal.reason));
@@ -222,7 +249,7 @@ function App({ store }: { store: Store }) {
     void run(ref);
   }
 
-  const current = saved.find((s) => s.key === shown);
+  const current = unsaved && unsaved.entry.key === shown ? unsaved.entry : saved.find((s) => s.key === shown);
 
   let body: ReactNode;
   // The token form only when appOS has no GitHub for this app and no token is pasted yet, or to change the token.
@@ -266,7 +293,15 @@ function App({ store }: { store: Store }) {
             <pre className="mt-2 max-h-48 overflow-auto font-mono text-[12px] leading-relaxed text-muted-foreground">{log.slice(-12).join("\n")}</pre>
           </section>
         )}
-        {current && <SummaryView s={current} busy={!!busy} onAgain={canWrite ? () => void run(parsePrRef(current.ref), true) : undefined} />}
+        {current && (
+          <SummaryView
+            s={current}
+            busy={!!busy}
+            onAgain={canWrite ? () => void run(parsePrRef(current.ref), true) : undefined}
+            unsaved={current === unsaved?.entry ? unsaved : undefined}
+            onSave={() => unsaved && void save(unsaved.entry, unsaved.replacing)}
+          />
+        )}
         {!busy && !current && saved.length > 0 && (
           <section className="mx-auto mt-8 max-w-3xl" aria-label="Summaries">
             <h2 className="mb-2 text-[12.5px] font-medium text-muted-foreground">Summaries</h2>

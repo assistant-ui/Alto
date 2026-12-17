@@ -200,7 +200,12 @@ const removed = [...known.keys()].filter((path) => !now.has(path));
 const TRACE = "/trace";
 const traced = new Map(Object.entries(input.trace ?? {}));
 const trace = [];
-let traceBytes = [...traced.values()].reduce((n, [bytes]) => n + bytes, 0);
+// Two rooms: the agent's own files', and Bakeoff's record of its commands' (bakeoff/, commands.bash), which never
+// takes the agent's.
+const RECORD = "bakeoff/";
+const isRecord = (path) => path.startsWith(RECORD);
+let traceBytes = [...traced.entries()].reduce((n, [path, [bytes]]) => n + (isRecord(path) ? 0 : bytes), 0);
+let recordBytes = [...traced.entries()].reduce((n, [path, [bytes]]) => n + (isRecord(path) ? bytes : 0), 0);
 const walk = (dir, at) =>
   readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? walk(`${dir}/${d.name}`, `${at}${d.name}/`) : d.isFile() ? [`${at}${d.name}`] : []));
 for (const path of existsSync(TRACE) ? walk(TRACE, "").sort() : []) {
@@ -225,9 +230,13 @@ for (const path of existsSync(TRACE) ? walk(TRACE, "").sort() : []) {
     if (hash === hadHash) continue;
   }
   if (!bytes.length) continue;
-  // The trace's room: a file that would pass it waits, and the rest of the trace with it.
   const grows = bytes.length - (from === 0 ? had : 0);
-  if (traceBytes + grows > limits.traceText) break;
+  const record = isRecord(path);
+  // The record's room: what doesn't fit is left out (it waits, and may fit no more). The command log keeps a quarter
+  // of it from the output copies, so a run's later commands are still listed once their output no longer fits.
+  if (record && recordBytes + grows > (path.startsWith(`${RECORD}out/`) ? limits.traceRecord * 0.75 : limits.traceRecord)) continue;
+  // The agent's room: a file that would pass it waits, and the rest of the agent's files with it.
+  if (!record && traceBytes + grows > limits.traceText) break;
   let text;
   try {
     text = decoder.decode(bytes);
@@ -235,7 +244,8 @@ for (const path of existsSync(TRACE) ? walk(TRACE, "").sort() : []) {
     trace.push({ path, from: 0, to: size, hash: "binary" });
     continue;
   }
-  traceBytes += grows;
+  if (record) recordBytes += grows;
+  else traceBytes += grows;
   trace.push({ path, from, to: from + bytes.length, hash, text });
 }
 process.stdout.write(`${JSON.stringify({ files, removed, tree: Object.fromEntries(now), commits, more, trace })}\n`);

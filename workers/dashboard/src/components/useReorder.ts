@@ -1,14 +1,8 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-
-/** How long a touch must hold still to pick an icon up. */
-const LIFT_MS = 400;
-const MOUSE_SLOP = 4;
-const TOUCH_SLOP = 10;
+import { pressDrag, type Press } from "./press-drag";
 /** Time for a dropped tab to glide into its place. */
 const SETTLE_MS = 180;
-
-type Phase = "pending" | "lifted" | "dragging";
 
 interface Slot {
   x: number;
@@ -17,16 +11,7 @@ interface Slot {
   h: number;
 }
 
-interface Gesture {
-  id: string;
-  pointerId: number;
-  touch: boolean;
-  phase: Phase;
-  startX: number;
-  startY: number;
-  x: number;
-  y: number;
-  timer?: number;
+interface Gesture extends Press {
   /** Grid children, in DOM order, captured when the drag starts. */
   lis: HTMLElement[];
   /** Their positions relative to the grid, untransformed. */
@@ -71,28 +56,21 @@ const SCROLL_PX = 12;
  * Drag-to-reorder for a one-row strip of `<li data-id>` items with different widths (the tab strip). An item moves only
  * sideways and stays inside the strip, the strip auto-scrolls near its edges, and the drop glides into place (FLIP).
  *
- * Mouse drags start after a few pixels of movement. Touch has to hold still
- * for LIFT_MS first, so a swipe still scrolls and a tap still opens. During
- * a drag the DOM order never changes: every item is moved with a transform
+ * The press itself (a mouse's few pixels, a touch's hold) is pressDrag's, as
+ * Home's icons'. During a drag the DOM order never changes: every item is moved with a transform
  * into its preview slot, and the new order is committed on drop.
  */
 export function useReorder<T>(options: ReorderOptions<T>) {
   const opts = useRef(options);
   opts.current = options;
   const gridRef = useRef<HTMLUListElement>(null);
-  const gesture = useRef<Gesture | null>(null);
-  const suppressClick = useRef(false);
 
   const [api] = useState(() => {
     const item = (id: string) => opts.current.items.find((i) => opts.current.getId(i) === id);
     /** The item in grid cell `i`. Cells and items differ when an item renders nothing. */
     const itemAt = (s: Gesture, i: number) => item(s.lis[i]?.dataset.id ?? "");
 
-    function lift() {
-      const s = gesture.current;
-      if (!s || s.phase !== "pending") return;
-      s.phase = "lifted";
-      suppressClick.current = true;
+    function lift(s: Gesture) {
       liOf(s.id)?.classList.add("is-lifted");
       const found = item(s.id);
       if (found) opts.current.onLift(found, s.x, s.y);
@@ -104,7 +82,7 @@ export function useReorder<T>(options: ReorderOptions<T>) {
 
     function begin(s: Gesture) {
       const grid = gridRef.current;
-      if (!grid) return end(false);
+      if (!grid) return false;
       const g = grid.getBoundingClientRect();
       // Only this grid's items: pinned tiles (Home's built-in apps) stay put.
       s.lis = ([...grid.children] as HTMLElement[]).filter((li) => li.dataset.id && item(li.dataset.id));
@@ -113,13 +91,11 @@ export function useReorder<T>(options: ReorderOptions<T>) {
         return { x: r.left - g.left, y: r.top - g.top, w: r.width, h: r.height };
       });
       s.from = s.to = s.lis.findIndex((li) => li.dataset.id === s.id);
-      if (s.from < 0) return end(false);
+      if (s.from < 0) return false;
       s.grabX = s.startX - g.left - s.slots[s.from].x;
       s.grabY = s.startY - g.top - s.slots[s.from].y;
       s.scroll0 = grid.scrollLeft;
       s.scale = (grid.offsetWidth && g.width / grid.offsetWidth) || 1;
-      s.phase = "dragging";
-      suppressClick.current = true;
       // Keep getting moves when the pointer crosses an iframe (an open app).
       try {
         s.lis[s.from].setPointerCapture(s.pointerId);
@@ -133,13 +109,14 @@ export function useReorder<T>(options: ReorderOptions<T>) {
       opts.current.onDragStart();
       update(s);
       autoScroll(s);
+      return true;
     }
 
     /** Scrolls the strip while the pointer is near an edge. */
     function autoScroll(s: Gesture) {
       const step = () => {
         const grid = gridRef.current;
-        if (!grid || gesture.current !== s || s.phase !== "dragging") return;
+        if (!grid || press.current() !== s || s.phase !== "dragging") return;
         const g = grid.getBoundingClientRect();
         const left = s.x - g.left;
         const right = g.right - s.x;
@@ -211,53 +188,11 @@ export function useReorder<T>(options: ReorderOptions<T>) {
       }
     }
 
-    function onMove(e: PointerEvent) {
-      const s = gesture.current;
-      if (!s || e.pointerId !== s.pointerId) return;
-      s.x = e.clientX;
-      s.y = e.clientY;
-      const dist = Math.hypot(s.x - s.startX, s.y - s.startY);
-      if (s.phase === "pending") {
-        // A touch that moves before the hold is a scroll; leave it alone.
-        if (s.touch) {
-          if (dist > TOUCH_SLOP) end(false);
-        } else if (dist > MOUSE_SLOP) {
-          begin(s);
-        }
-      } else if (s.phase === "lifted") {
-        if (dist > TOUCH_SLOP / 2) begin(s);
-      } else if (s.phase === "dragging") {
-        update(s);
-      }
-    }
-
-    function onUp(e: PointerEvent) {
-      const s = gesture.current;
-      if (s && e.pointerId === s.pointerId) end(true);
-    }
-
-    function listen(on: boolean) {
-      if (on) {
-        window.addEventListener("pointermove", onMove);
-        window.addEventListener("pointerup", onUp);
-        window.addEventListener("pointercancel", onUp);
-      } else {
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-        window.removeEventListener("pointercancel", onUp);
-      }
-    }
-
-    function end(drop: boolean) {
-      const s = gesture.current;
-      if (!s) return;
-      listen(false);
-      clearTimeout(s.timer);
+    function end(s: Gesture, drop: boolean) {
       if (s.raf) cancelAnimationFrame(s.raf);
       if (s.phase === "dragging" && drop) return flipDrop(s);
       if (s.phase === "dragging") reset(s);
       liOf(s.id)?.classList.remove("is-lifted");
-      gesture.current = null;
     }
 
     /**
@@ -309,61 +244,25 @@ export function useReorder<T>(options: ReorderOptions<T>) {
       const cells = new Set(s.lis.map((li) => li.dataset.id));
       // Transforms and DOM order change in one task, so nothing flashes.
       reset(s);
-      gesture.current = null;
       if (s.from === s.to || order.some((i) => i === undefined)) return;
       let k = 0;
       const next = items.map((i) => (cells.has(getId(i)) ? order[k++]! : i));
       flushSync(() => opts.current.onReorder(next));
     }
 
+    const press = pressDrag<Gesture>({ lift, begin, drag: update, end }, (p) => ({ ...p, lis: [], slots: [], from: -1, to: -1, grabX: 0, grabY: 0, scroll0: 0, scale: 1 }));
+
     return {
       gridRef,
       /** Attach to each item's pointerdown. */
-      onPointerDown(id: string, e: ReactPointerEvent) {
-        suppressClick.current = false;
-        if (gesture.current) return;
-        if (e.pointerType === "mouse" && e.button !== 0) return;
-        const touch = e.pointerType !== "mouse";
-        gesture.current = {
-          id,
-          pointerId: e.pointerId,
-          touch,
-          phase: "pending",
-          startX: e.clientX,
-          startY: e.clientY,
-          x: e.clientX,
-          y: e.clientY,
-          lis: [],
-          slots: [],
-          from: -1,
-          to: -1,
-          grabX: 0,
-          grabY: 0,
-          scroll0: 0,
-          scale: 1,
-        };
-        if (touch) gesture.current.timer = window.setTimeout(lift, LIFT_MS);
-        listen(true);
-      },
-      /** True once for a click that ends a lift or a drag; skip opening. A keyboard click (`detail` 0) never ends one. */
-      consumeClick(detail = 1) {
-        const v = suppressClick.current && detail !== 0;
-        suppressClick.current = false;
-        return v;
-      },
+      onPointerDown: press.onPointerDown,
+      consumeClick: press.consumeClick,
+      onTouchMove: press.onTouchMove,
       /** A touch is down on an icon, so the native long-press menu is ours. */
       touchActive() {
-        return !!gesture.current?.touch;
+        return !!press.current()?.touch;
       },
-      dispose() {
-        const s = gesture.current;
-        if (!s) return;
-        listen(false);
-        clearTimeout(s.timer);
-        if (s.raf) cancelAnimationFrame(s.raf);
-        reset(s);
-        gesture.current = null;
-      },
+      dispose: () => press.finish(false),
     };
   });
 
@@ -373,10 +272,7 @@ export function useReorder<T>(options: ReorderOptions<T>) {
   useEffect(() => {
     const grid = gridRef.current;
     if (!grid) return;
-    const onTouchMove = (e: TouchEvent) => {
-      const p = gesture.current?.phase;
-      if (p === "lifted" || p === "dragging") e.preventDefault();
-    };
+    const onTouchMove = api.onTouchMove;
     grid.addEventListener("touchmove", onTouchMove, { passive: false });
     return () => grid.removeEventListener("touchmove", onTouchMove);
   });

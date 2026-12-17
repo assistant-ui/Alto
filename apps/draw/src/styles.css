@@ -65,9 +65,6 @@ button.danger {
 .muted {
   color: var(--muted);
 }
-.small {
-  font-size: 12px;
-}
 .error {
   color: #e5484d;
 }
@@ -133,86 +130,6 @@ button.danger {
   background: var(--paper);
   touch-action: none;
   cursor: crosshair;
-}
-.canvas[hidden] {
-  display: none;
-}
-
-/* Boards: yours and the recent ones, in place of the canvas */
-.boards {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 20px 16px 32px;
-  background: var(--paper);
-}
-.boards > * {
-  max-width: 720px;
-  margin-left: auto;
-  margin-right: auto;
-}
-.boards-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.boards h2 {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-}
-.boards h3 {
-  margin-top: 22px;
-  margin-bottom: 8px;
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 600;
-}
-.board-list {
-  list-style: none;
-  padding: 0;
-  margin-top: 0;
-  margin-bottom: 0;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--bg);
-  overflow: hidden;
-}
-.board-list li + li {
-  border-top: 1px solid var(--line);
-}
-.board-row {
-  display: grid;
-  grid-template-columns: minmax(0, auto) 1fr;
-  align-items: center;
-  gap: 2px 8px;
-  width: 100%;
-  padding: 10px 14px;
-  border: 0;
-  border-radius: 0;
-  text-align: left;
-}
-.board-row:hover {
-  background: var(--paper);
-}
-.board-name {
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.board-meta {
-  grid-column: 1 / -1;
-  color: var(--muted);
-  font-size: 12px;
-}
-.chip {
-  justify-self: start;
-  padding: 1px 8px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  color: var(--muted);
-  font-size: 12px;
 }
 .toast {
   position: fixed;

@@ -19,7 +19,6 @@
   --text-heading: 16px; /* Headings in a dialog or a page's section, the sidebar's title, quick open's field. */
   --leading-heading: 22px;
   --text-title-lg: 24px; /* A page's title: Developer, Settings, an app's About. */
-  --text-display: 28px; /* Home's title. */
   font-family: var(--font-sans);
   font-size: var(--text-body);
   line-height: 1.5;

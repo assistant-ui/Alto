@@ -96,7 +96,7 @@ import { CommitsChart, ContributorsList, LanguageBar } from "./insights";
 import { renderMarkdown, scrollToSection } from "./markdown";
 import { bringIn, MoveFailed } from "./move";
 import { ServerRepo, type GitToken } from "./server";
-import { channel, deleteRepo, getMeta, hasRepo, loadDraft, loadFiles, openFs, putMeta, saveDraft, type RepoMeta } from "./store";
+import { channel, deleteRepo, getMeta, hasRepo, loadDraft, loadFiles, openFs, putMeta, saveDraft, type Draft, type RepoMeta } from "./store";
 import { ago } from "appos-ui/ago";
 import { Avatar, fullDate, plural, When } from "./ui";
 
@@ -142,6 +142,8 @@ let head: string | undefined;
 let canWrite = true;
 let view: View = "code";
 let changes: Staged = new Map();
+/** What each changed path was (its blob id, or null: none) on the head it was first changed on: put() notes it. */
+let bases = new Map<string, string | null>();
 let message = "";
 /** Where Code is: a folder ("" is the top), or a file. */
 let path = "";
@@ -197,17 +199,22 @@ const fail = (e: unknown) => say(e instanceof Error ? e.message : String(e), 0);
 
 // --- The committed tree, by folder, for the head being shown
 
+const treeAt = (commit: string | undefined, dir: string): Promise<Map<string, Entry>> =>
+  commit ? repo.list(commit, dir).then((es) => new Map(es.map((e) => [e.name, e]))) : Promise.resolve(new Map());
+
 let folders = new Map<string, Promise<Map<string, Entry>>>();
 function committed(dir: string): Promise<Map<string, Entry>> {
   let got = folders.get(dir);
   if (!got) {
-    got = head ? repo.list(head, dir).then((es) => new Map(es.map((e) => [e.name, e]))) : Promise.resolve(new Map());
+    got = treeAt(head, dir);
     folders.set(dir, got);
   }
   return got;
 }
 const parentDir = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf("/")));
 const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+/** What the head shown has at `p`: its id, or null. */
+const oidAt = async (p: string) => (await committed(parentDir(p))).get(baseName(p))?.oid ?? null;
 
 async function isCommitted(p: string) {
   return (await committed(parentDir(p))).get(baseName(p))?.type === "blob";
@@ -314,9 +321,36 @@ function draftSoon() {
   draftDue = true;
   draftTimer = setTimeout(() => {
     draftDue = false;
-    void saveDraft({ id, changes: [...changes], message }).catch(fail);
+    void saveDraft({ id, changes: [...changes], bases: [...bases].filter(([p]) => changes.has(p)), message }).catch(fail);
   }, 300);
 }
+
+/** Changes `p` to `data`; `was`, what the head shown has there (oidAt), is its base if this is its first change. */
+function put(p: string, data: Uint8Array | null, was: string | null) {
+  if (!changes.has(p)) bases.set(p, was);
+  changes.set(p, data);
+}
+
+/** Takes a kept draft as the changes. One kept before bases were: its changes count as made on the head shown now. */
+async function takeDraft(draft: Draft | undefined) {
+  changes = new Map(draft?.changes ?? []);
+  message = draft?.message ?? "";
+  bases = new Map(draft?.bases ?? []);
+  for (const p of changes.keys()) if (!bases.has(p)) bases.set(p, await oidAt(p));
+}
+
+/** Changed paths that `tip` has other than as they were when first changed: each one's id there now (or null). */
+async function movedUnder(tip: string | undefined): Promise<Map<string, string | null>> {
+  const trees = new Map<string, Promise<Map<string, Entry>>>();
+  const tree = (dir: string) => {
+    if (!trees.has(dir)) trees.set(dir, tip === head ? committed(dir) : treeAt(tip, dir));
+    return trees.get(dir)!;
+  };
+  const now = await Promise.all([...changes.keys()].map(async (p) => [p, (await tree(parentDir(p))).get(baseName(p))?.oid ?? null] as const));
+  return new Map(now.filter(([p, oid]) => oid !== bases.get(p)));
+}
+
+const named = (paths: string[]) => (paths.length > 3 ? `${paths.slice(0, 3).join(", ")} and ${paths.length - 3} more` : paths.join(", "));
 
 /** Counts edits kept, undone or dropped: one finishing after a later one (a slow ⌘S, then another) stages nothing. */
 let edits = 0;
@@ -324,7 +358,7 @@ let edits = 0;
 async function stage(p: string, data: Uint8Array | null) {
   const committedFile = await isCommitted(p);
   if (data === null && !committedFile) changes.delete(p);
-  else changes.set(p, data);
+  else put(p, data, await oidAt(p));
   draftSoon();
 }
 
@@ -339,9 +373,10 @@ async function stageText(p: string, text: string, from: Uint8Array): Promise<boo
   const bom = from[0] === 0xef && from[1] === 0xbb && from[2] === 0xbf;
   const bytes = enc((bom ? "\uFEFF" : "") + (crlf ? text.replace(/\r?\n/g, "\r\n") : text));
   const base = head && (await isCommitted(p)) ? await repo.read(head, p) : undefined;
+  const baseOid = await oidAt(p);
   if (mine !== edits) return false;
   if (base && base.byteLength === bytes.byteLength && base.every((b, i) => b === bytes[i])) changes.delete(p);
-  else changes.set(p, bytes);
+  else put(p, bytes, baseOid);
   draftSoon();
   return true;
 }
@@ -401,7 +436,18 @@ async function commit(typed?: { name: HTMLInputElement; email: HTMLInputElement 
   committing = true;
   say(`Committing ${plural(changes.size, "change")}…`, 0);
   try {
-    const oid = await repo.commit({ branch, message, author, changes });
+    // The changes go on `tip` only (expect): a path a commit since changed under them stops the commit, once. It then
+    // counts as changed on `tip`, so committing again puts this version over theirs.
+    const tip = await repo.head(branch);
+    const moved = await movedUnder(tip);
+    if (moved.size) {
+      for (const [p, oid] of moved) bases.set(p, oid);
+      draftSoon();
+      moveTo(tip);
+      say(`${named([...moved.keys()])} changed on ${branch} since your edit. Commit again to keep your version.`, 0);
+      return void (await render());
+    }
+    const oid = await repo.commit({ branch, message, author, changes, expect: tip ?? null });
     writeAuthor(author);
     editingAuthor = false;
     changes = new Map();
@@ -495,7 +541,7 @@ async function stageFiles(files: Map<string, Uint8Array>, into: string, label: s
         at.set(await copyPath(p, at), data);
       }
   }
-  for (const [p, data] of at) changes.set(p, data);
+  for (const [p, data] of at) put(p, data, await oidAt(p));
   if (!message) message = label;
   draftSoon();
   say(`${files.size} ${files.size === 1 ? "file" : "files"} ready to commit.`);
@@ -1139,8 +1185,8 @@ async function readmeBox(p: string): Promise<ReactNode> {
   );
 }
 
-function startWithReadme() {
-  changes.set("README.md", enc(`# ${meta.name}\n`));
+async function startWithReadme() {
+  put("README.md", enc(`# ${meta.name}\n`), await oidAt("README.md"));
   draftSoon();
   void go(() => {
     path = "README.md";
@@ -1152,7 +1198,7 @@ function startWithReadme() {
 const AddReadme = () => (
   <Box className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 text-muted-foreground">
     <p>Add a README to say what this repository is for and how to use it.</p>
-    <Button variant="outline" size="sm" onClick={startWithReadme}>
+    <Button variant="outline" size="sm" onClick={() => void startWithReadme()}>
       Add a README
     </Button>
   </Box>
@@ -1539,7 +1585,7 @@ function NewFile({ dir }: { dir: string }) {
     }
     // Anything committed there counts, a folder or a submodule (not shown) as much as a file.
     if ((changes.has(p) && changes.get(p) !== null) || (await committed(parentDir(p))).has(baseName(p))) return say(`${p} is there already.`);
-    changes.set(p, enc(text));
+    put(p, enc(text), null);
     draftSoon();
     await go(() => {
       creating = undefined;
@@ -1605,7 +1651,7 @@ function Start() {
       <p className="text-muted-foreground">{head === undefined && branch !== DEFAULT_BRANCH ? `${branch} has no commits yet.` : "Start it with files. They're ready to commit once you add them."}</p>
       {canWrite && (
         <div className="flex flex-wrap gap-2">
-          <Button onClick={startWithReadme}>Start with a README</Button>
+          <Button onClick={() => void startWithReadme()}>Start with a README</Button>
           <Button variant="outline" onClick={() => void imports.zip()}>
             Import a .zip
           </Button>
@@ -2725,9 +2771,7 @@ channel.addEventListener("message", async (e: MessageEvent<{ type: string; id: s
     await render();
   } else if (e.data?.id === id && e.data.type === "draft" && !draftDue) {
     // Another window kept or committed this repository's changes: take them, so a save here doesn't put back an older draft.
-    const draft = await loadDraft(id);
-    changes = new Map(draft?.changes ?? []);
-    message = draft?.message ?? "";
+    await takeDraft(await loadDraft(id));
     await render();
   } else if (e.data?.id === id && e.data.type === "meta") {
     meta = (await getMeta(id)) ?? meta;
@@ -2743,6 +2787,8 @@ document.addEventListener("visibilitychange", () => {
   server.reset();
   void (async () => {
     moveTo(await server!.head(branch));
+    const moved = await movedUnder(head);
+    if (moved.size) say(`${named([...moved.keys()])} changed on ${branch} since your edit.`, 0);
     await render();
   })().catch(() => {});
 });
@@ -2798,11 +2844,7 @@ async function start() {
   }
   branch = remembered && names.includes(remembered) ? remembered : await repo.defaultBranch();
   moveTo(await repo.head(branch));
-  const draft = await loadDraft(id);
-  if (draft) {
-    changes = new Map(draft.changes);
-    message = draft.message;
-  }
+  await takeDraft(await loadDraft(id));
   void nameFile();
   started = true;
   const left = keptEdit();

@@ -1,6 +1,6 @@
 import { sha256Hex } from "./swbn/digest";
 import { readBundleMeta } from "./bundle-meta";
-import { APPS, committed, db, META, req, store } from "./db";
+import { APPS, committed, db, done, META, req, store } from "./db";
 import { listDevApps } from "./dev-store";
 import { createSigningKey, deleteKey, hasKey, signBuild } from "./signing";
 import { labelForId, parseDid, type Trust } from "./swbn/identity";
@@ -216,10 +216,15 @@ export function sourceLabel(app: Pick<InstalledApp, "name" | "source">): string 
   return app.source?.value || app.name;
 }
 
+/** A build made on this machine: an `appos push` or `appos dev` slot, or a Dev page app. Its tab says "dev". */
+export function isDevBuild(app: Pick<InstalledApp, "source">): boolean {
+  return app.source?.kind === "push" || app.source?.kind === "dev";
+}
+
 type Provenance = "created" | "imported";
 
-/** Pushes, dev apps and forks are made here; files and URLs come from elsewhere (Home's Made here filter too). */
-export function madeHere(source: AppSource | undefined): boolean {
+/** Pushes, dev apps and forks are made here; files and URLs come from elsewhere. */
+function madeHere(source: AppSource | undefined): boolean {
   return source?.kind === "push" || source?.kind === "dev" || source?.kind === "fork";
 }
 
@@ -592,6 +597,42 @@ function sortApps<T extends Pick<AppSummary, "id" | "addedAt">>(
 }
 
 const ORDER_KEY = "home-order";
+
+const DOCK_KEY = "home-dock";
+const NO_DRAW_KEY = "home-no-draw";
+
+/**
+ * Home's saved layout: the ids of its icons (an app's id, or one of the shell's own: "files", "store", "developer",
+ * "trash") in the grid's order, and the ones in the dock in its order. `dock` is missing until the person has moved
+ * an icon: Home then puts its own there.
+ */
+export interface SavedHome {
+  order: string[];
+  dock?: string[];
+  /** The person removed the Draw that an empty Home starts with. */
+  noDraw?: boolean;
+}
+
+export async function getHomeLayout(): Promise<SavedHome> {
+  const meta = (await db()).transaction(META, "readonly").objectStore(META);
+  const [order, dock, noDraw] = await Promise.all([req(meta.get(ORDER_KEY)), req(meta.get(DOCK_KEY)), req(meta.get(NO_DRAW_KEY))]);
+  return { order: Array.isArray(order) ? (order as string[]) : [], ...(Array.isArray(dock) ? { dock: dock as string[] } : {}), ...(noDraw ? { noDraw: true } : {}) };
+}
+
+/** Removes the Draw that an empty Home starts with, for good. */
+export async function removeHomeDraw(): Promise<void> {
+  await committed((await store("readwrite", META)).put(true, NO_DRAW_KEY));
+  notifyAppsChanged();
+}
+
+/** Saves Home's layout after a drag there. */
+export async function setHomeLayout(layout: { order: string[]; dock: string[] }): Promise<void> {
+  const tx = (await db()).transaction(META, "readwrite");
+  tx.objectStore(META).put([...layout.order], ORDER_KEY);
+  tx.objectStore(META).put([...layout.dock], DOCK_KEY);
+  await done(tx);
+  notifyAppsChanged();
+}
 
 export async function getApp(id: string): Promise<InstalledApp | undefined> {
   const app = (await req((await store("readonly")).get(id))) as InstalledApp | undefined;

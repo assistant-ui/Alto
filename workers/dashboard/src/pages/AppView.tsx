@@ -7,6 +7,7 @@ import { lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import {
   getApp,
+  isDevBuild,
   listApps,
   onAppsChanged,
   sourceLabel,
@@ -48,12 +49,13 @@ import { allowedKeys, parseDid } from "../lib/swbn/identity";
 import { takeStoreBoot } from "../lib/store-boot";
 import { opened, ready, useOpenings } from "../lib/opening";
 import { getLiveFile, liveFileTitle, listLiveFiles, onLiveFilesChanged, removeAppConfirm, updateLiveFile, type LiveFile } from "../lib/live-files";
-import { isStartId } from "../lib/tab-ids";
+import { isBuiltinId, isStartId, isStoreId } from "../lib/tab-ids";
 import { forgetAiNotNow, frameAllowFor, grantsOf, onPermissionsChanged, requestPermission, withFileNetwork, type Grants } from "../lib/permissions";
 import { fileOnLocalNetwork } from "../lib/live-workers/saved-hosts";
 import { appUrl, cleanAppPath, moveFor, pageAt, pageStep } from "../lib/app-url";
 import { ErrorBoundary, errorText } from "../components/ErrorBoundary";
 import { StartPane } from "../start/StartPane";
+import { StorePane } from "../store/StorePane";
 import { ConfirmDialog } from "../components/HomeSheets";
 import { ForkButton } from "../components/ForkButton";
 
@@ -132,8 +134,8 @@ function TabRoute({ id }: { id?: string }) {
 
 /** File `id` showed (its tab selected, or beside in the side window): Home's recent files and opening its app come back to it. */
 export function markOpened(id: string) {
-  // Start pages are not live files.
-  if (isStartId(id)) return;
+  // Built-in tabs (the App Store, start pages) are not live files.
+  if (isBuiltinId(id)) return;
   void getLiveFile(id).then((g) => {
     if (g) void updateLiveFile(g.id, { openedAt: Date.now() });
   });
@@ -159,6 +161,7 @@ function tabInfoOf(
     icon: shown.icon,
     appKey: shown.key,
     error: extra?.error ?? undefined,
+    dev: isDevBuild(shown),
     title: [
       name,
       publisher,
@@ -204,7 +207,7 @@ export function AppHost({ side }: { side?: string }) {
         const byFile = new Map(liveFiles.map((g) => [g.id, g]));
         const byApp = new Map(apps.map((a) => [a.id, a]));
         for (const t of tabs) {
-          if (isStartId(t)) continue;
+          if (isBuiltinId(t)) continue;
           const g = byFile.get(t);
           if (!g) {
             closeTab(t);
@@ -235,7 +238,7 @@ export function AppHost({ side }: { side?: string }) {
   // until AppRoute's layout effect moves an opening file into `tabs` and clears `opened(id)`.
   const wanted = new Set<string>();
   for (const id of tabs) {
-    if (isStartId(id) || id === active || id === side || awakeSet.has(id) || openingSet.has(id)) wanted.add(id);
+    if (isBuiltinId(id) || id === active || id === side || awakeSet.has(id) || openingSet.has(id)) wanted.add(id);
   }
   for (const id of rawOpenings) wanted.add(id);
   const orderRef = useRef<string[]>([]);
@@ -336,7 +339,13 @@ export function TabPane(props: PaneProps) {
 }
 
 function Pane({ id, active, side, behind }: PaneProps) {
-  return isStartId(id) ? <StartPane id={id} active={active} side={side} /> : <AppPane id={id} active={active} side={side} behind={behind} />;
+  return isStoreId(id) ? (
+    <StorePane id={id} active={active} side={side} />
+  ) : isStartId(id) ? (
+    <StartPane id={id} active={active} side={side} />
+  ) : (
+    <AppPane id={id} active={active} side={side} behind={behind} />
+  );
 }
 
 function AppPane({ id, active, side, behind }: PaneProps) {
