@@ -306,15 +306,26 @@ code {
   font-size: 12.5px;
 }
 
-/* App | Code | Trajectory | Prompt, as tabs under the README. */
+/* App | Code | Source: tabs at the top of one panel with what they show, a hairline under them. */
+.view {
+  margin-top: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  height: min(82vh, 800px);
+  min-width: 0;
+}
 .tabs {
+  flex: none;
   display: flex;
   gap: 4px;
-  margin: 16px 0 10px;
+  padding: 0 8px;
   border-bottom: 1px solid var(--border);
 }
 .tabs a {
-  padding: 6px 12px;
+  padding: 8px 10px;
   margin-bottom: -1px;
   color: var(--muted);
   text-decoration: none;
@@ -328,22 +339,22 @@ code {
   color: var(--fg);
   border-bottom-color: var(--fg);
 }
-.pane {
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  overflow: hidden;
+.pane,
+.pane-slot {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  height: min(78vh, 760px);
-  min-width: 0;
 }
+.pane-slot[hidden],
 .pane[hidden] {
   display: none;
 }
 /* A tab with nothing to show yet: one line, centered. */
 .empty-pane {
-  height: auto;
   align-items: center;
+  justify-content: center;
   padding: 48px 16px;
   text-align: center;
 }
@@ -752,8 +763,8 @@ code {
     padding: 6px;
     white-space: nowrap;
   }
-  .app-pane {
-    height: 560px;
+  .view {
+    height: min(82vh, 640px);
   }
   .source-pane {
     height: auto;

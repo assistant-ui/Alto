@@ -1,12 +1,13 @@
 import { AppOSApp } from "@assistant-ui/appos-host/react";
-import { Component, Fragment, lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Component, Fragment, lazy, memo, Suspense, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Base } from "../scripts/base.ts";
-import { examples, linkHref, type Example, type HostModule } from "./examples.ts";
+import { examples, linkHref, type Example, type HostModule, type SourceFile } from "./examples.ts";
 import { DOCS, DOCS_AREA } from "./Docs.tsx";
 import { docPathOf, pathOf, Sidebar } from "./Sidebar.tsx";
 
-const Source = lazy(() => import("./Source.tsx"));
-const Transcript = lazy(() => import("./Transcript.tsx"));
+// Memoized: switching tabs re-renders the page, and a hidden tab's content must not draw again for it.
+const Source = memo(lazy(() => import("./Source.tsx")));
+const Transcript = memo(lazy(() => import("./Transcript.tsx")));
 
 // The route is the hash: #/<slug>, #/<slug>/<file path> to open one file ("#/hello/app/vite.config.ts",
 // "#/ai/host/src/host.tsx"), or #/<slug>/source for the Source tab. A Docs page is #/<its slug>, or #/<its slug>/<a heading's id>: #/what-is-appos, #/signing/keys (gallery/Docs.tsx).
@@ -35,6 +36,10 @@ export function App() {
   const current = files.find((f) => f.path === route.file) ?? example.codebases[0].main;
   const open = example.codebases.find((c) => c.files.includes(current))!;
   const tab: Tab = route.file === "source" ? "source" : route.file ? "code" : "app";
+  // The tabs open so far, by example, and each codebase's file last open, which its hidden Code tab keeps showing.
+  const opened = useMounted(`${example.slug}:${tab === "code" ? `code:${open.dir}` : tab}`, example);
+  const lastFile = useRef(new Map<string, SourceFile>());
+  if (tab === "code") lastFile.current.set(`${example.slug}:${open.dir}`, current);
   useEffect(() => {
     document.title = `${doc ? doc.title : example.title} · appOS examples`;
   }, [doc, example]);
@@ -84,51 +89,59 @@ export function App() {
           <h1>{example.title}</h1>
           <Prose example={example} />
           {example.base && <StartsFrom base={example.base} />}
-          <div className="tabs" role="tablist" aria-label="View">
-            <a role="tab" id="tab-app" aria-selected={tab === "app"} aria-controls="panel-app" href={`#/${example.slug}`}>
-              App
-            </a>
-            {example.codebases.map((c) => (
-              <a
-                key={c.dir}
-                role="tab"
-                id={`tab-source-${c.dir}`}
-                aria-selected={tab === "code" && c === open}
-                aria-controls="panel-source"
-                href={`#/${example.slug}/${(c === open && route.file ? current : c.main).path}`}
-              >
-                {example.codebases.length > 1 ? `${c.label} Code` : "Code"}
+          {/* The tabs and what they show are one panel. Each tab stays mounted once it has been open, hidden under the
+              others, so switching back is instant and the app keeps its state; Code and Source are drawn ahead, hidden
+              (useMounted), so the first switch shows them at once. */}
+          <div className="view">
+            <div className="tabs" role="tablist" aria-label="View">
+              <a role="tab" id="tab-app" aria-selected={tab === "app"} aria-controls="panel-app" href={`#/${example.slug}`}>
+                App
               </a>
-            ))}
-            <a role="tab" id="tab-transcript" aria-selected={tab === "source"} aria-controls="panel-transcript" href={`#/${example.slug}/source`}>
-              Source
-            </a>
-          </div>
-          {/* The app stays mounted under the other tabs, so it keeps its state while you read its code. */}
-          <section className="pane app-pane" id="panel-app" role="tabpanel" aria-labelledby="tab-app" hidden={tab !== "app"}>
-            <div className="app-body">
-              <HostBoundary>
-                <Host example={example} />
-              </HostBoundary>
+              {example.codebases.map((c) => (
+                <a
+                  key={c.dir}
+                  role="tab"
+                  id={`tab-source-${c.dir}`}
+                  aria-selected={tab === "code" && c === open}
+                  aria-controls={`panel-source-${c.dir}`}
+                  href={`#/${example.slug}/${(c === open && route.file ? current : c.main).path}`}
+                >
+                  {example.codebases.length > 1 ? `${c.label} Code` : "Code"}
+                </a>
+              ))}
+              <a role="tab" id="tab-transcript" aria-selected={tab === "source"} aria-controls="panel-transcript" href={`#/${example.slug}/source`}>
+                Source
+              </a>
             </div>
-          </section>
-          {tab === "code" && (
-            <Suspense fallback={<p className="muted pad">Loading…</p>}>
-              <Source key={open.dir} slug={example.slug} codebase={open} file={current} />
-            </Suspense>
-          )}
-          {tab === "source" &&
-            (example.prompt || example.trajectory ? (
-              <section className="pane transcript-pane" id="panel-transcript" role="tabpanel" aria-labelledby="tab-transcript">
-                <Suspense fallback={<p className="muted pad">Loading…</p>}>
-                  <Transcript prompt={example.prompt} trajectory={example.trajectory} />
-                </Suspense>
-              </section>
-            ) : (
-              <section className="pane empty-pane" id="panel-transcript" role="tabpanel" aria-labelledby="tab-transcript">
-                <p className="muted">No source for this example yet: the prompt it was made from and the agent's run aren't kept with it.</p>
-              </section>
-            ))}
+            <section className="pane app-pane" id="panel-app" role="tabpanel" aria-labelledby="tab-app" hidden={tab !== "app"}>
+              <div className="app-body">
+                <HostBoundary>
+                  <Host example={example} />
+                </HostBoundary>
+              </div>
+            </section>
+            {example.codebases
+              .filter((c) => opened.has(`${example.slug}:code:${c.dir}`))
+              .map((c) => (
+                <div key={c.dir} className="pane-slot" hidden={!(tab === "code" && c === open)}>
+                  <Suspense fallback={<section className="pane source-pane" />}>
+                    <Source slug={example.slug} codebase={c} file={c === open ? current : (lastFile.current.get(`${example.slug}:${c.dir}`) ?? c.main)} />
+                  </Suspense>
+                </div>
+              ))}
+            {opened.has(`${example.slug}:source`) &&
+              (example.prompt || example.trajectory ? (
+                <section className="pane transcript-pane" id="panel-transcript" role="tabpanel" aria-labelledby="tab-transcript" hidden={tab !== "source"}>
+                  <Suspense fallback={<div className="transcript-scroll" />}>
+                    <Transcript prompt={example.prompt} trajectory={example.trajectory} />
+                  </Suspense>
+                </section>
+              ) : (
+                <section className="pane empty-pane" id="panel-transcript" role="tabpanel" aria-labelledby="tab-transcript" hidden={tab !== "source"}>
+                  <p className="muted">No source for this example yet: the prompt it was made from and the agent's run aren't kept with it.</p>
+                </section>
+              ))}
+          </div>
         </main>
       )}
     </div>
@@ -136,6 +149,24 @@ export function App() {
 }
 
 type Tab = "app" | "code" | "source";
+
+/**
+ * The tabs mounted so far, by example: the one open now, and the Code and Source tabs of an example once the page has
+ * painted and the browser is idle, drawn hidden then, so even the first switch to them shows them at once. A tab
+ * once mounted stays mounted.
+ */
+function useMounted(now: string, example: Example): Set<string> {
+  const [mounted, setMounted] = useState(() => new Set([now]));
+  const add = (keys: string[]) => setMounted((before) => (keys.every((k) => before.has(k)) ? before : new Set([...before, ...keys])));
+  if (!mounted.has(now)) add([now]);
+  useEffect(() => {
+    const idle = window.requestIdleCallback ?? ((fn: () => void) => window.setTimeout(fn, 200));
+    const cancel = window.cancelIdleCallback ?? window.clearTimeout;
+    const id = idle(() => add([`${example.slug}:code:${example.codebases[0].dir}`, `${example.slug}:source`]));
+    return () => cancel(id);
+  }, [example]);
+  return mounted.has(now) ? mounted : new Set([...mounted, now]);
+}
 
 /** What an agent made the example from: one of the gallery's own bases, or a repository folder at a commit, linked. */
 function StartsFrom({ base }: { base: Base }) {
