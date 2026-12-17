@@ -38,6 +38,7 @@ import {
   withCredential,
   type ConnectionInfo,
   type ConnectionResult,
+  type GoogleOptions,
   type Provider,
   type ProviderSession,
   type RefusalCode,
@@ -52,6 +53,7 @@ import {
   type SharedSummary,
 } from "./connections";
 import { checkEgress } from "./egress";
+import { googleScope } from "../dashboard/src/lib/swbn/manifest";
 import { PROVIDERS, providerOf } from "./providers";
 import type { ConnectionsInfo } from "../dashboard/src/lib/swbn/manifest";
 
@@ -181,7 +183,11 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
         if (typeof sealed?.iv !== "string" || typeof sealed.ct !== "string" || !this.#kv.get<string>("user")) return undefined;
         return this.#open(bound(name), sealed);
       },
-      put: async (name, plain) => this.#kv.put(this.#key(p.id, name), await this.#seal(bound(name), plain)),
+      put: async (name, plain, current) => {
+        const sealed = await this.#seal(bound(name), plain);
+        if (current && !current()) throw new Refusal("denied", "This sign-in changed. Try again.");
+        this.#kv.put(this.#key(p.id, name), sealed);
+      },
       delete: (name) => void this.#kv.delete(this.#key(p.id, name)),
     };
     s = p.session(store, this.env, async (input, init) => {
@@ -251,13 +257,13 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
    * Starts a sign-in: the provider's authorize URL, with a state only this user's finishConnect() accepts, once, for
    * 10 minutes. `account` is who to sign in as, where the provider must be told (atproto: the person's handle).
    */
-  async startConnect(user: string, provider: string, redirectUri: string, account?: string): Promise<{ url: string } | Refused> {
+  async startConnect(user: string, provider: string, redirectUri: string, account?: string, options?: GoogleOptions): Promise<{ url: string } | Refused> {
     this.#bind(user);
     const p = providerOf(provider);
     if (!p) return { refused: "not-found", message: "No such provider." };
     const session = this.#session(p);
     if (!session) return { refused: "not-configured", message: p.refusals["not-configured"] };
-    return session.start(redirectUri, account ?? "").then((url) => ({ url }), asRefused);
+    return session.start(redirectUri, account ?? "", options).then((url) => ({ url }), asRefused);
   }
 
   /** Finishes a sign-in with the code and state (and iss, when it names itself) the provider sent the browser back with. */
@@ -269,6 +275,7 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     if (!session) return { refused: "not-configured", message: p.refusals["not-configured"] };
     try {
       const who = await session.finish(new URLSearchParams({ code, state, ...(iss ? { iss } : {}) }));
+      if (p.id === "google") this.#kv.delete("google:policies");
       this.#kv.put(this.#key(p.id, "who"), { ...who, at: Date.now() });
       return { login: who.login };
     } catch (e) {
@@ -280,8 +287,14 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
   async disconnect(provider: string): Promise<{ revoked: boolean }> {
     const p = providerOf(provider);
     if (!p) return { revoked: false };
-    const revoked = (await this.#session(p)?.end().catch(() => false)) ?? false;
-    this.#forget(p);
+    const ending = this.#session(p)?.end();
+    if (p.id === "google") {
+      this.#forget(p);
+      this.#kv.delete("google:states");
+      this.#kv.delete("google:policies");
+    }
+    const revoked = (await ending?.catch(() => false)) ?? false;
+    if (p.id !== "google") this.#forget(p);
     return { revoked };
   }
 
@@ -296,8 +309,13 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     const all = this.#policies(p);
     const decided = this.#kv.get<Record<string, number>>(this.#key(p.id, "decided")) ?? {};
     const out: Record<string, ConnectionPolicy | null> = {};
+    const who = p.id === "google" ? this.#kv.get<Who & { at: number }>("google:who") : undefined;
     for (const [did, policy] of Object.entries(patch)) {
-      const applied = at > (decided[did] ?? 0);
+      // An old tab or offline outbox must never grant access to a replacement account.
+      const scope = googleScope(did);
+      const valid = p.id !== "google" || !policy?.allowed ||
+        (who && policy.connectedAt === who.at && policy.scopes.length === 1 && policy.scopes[0] === scope && who.scopes?.includes(scope));
+      const applied = valid && at > (decided[did] ?? 0);
       if (applied) {
         if (policy) all[did] = { allowed: policy.allowed, scopes: p.scopesOf(policy.scopes) };
         else delete all[did];
@@ -321,9 +339,14 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     if (!who || !this.#kv.get(this.#key(p.id, "token"))) throw refuse("not-connected");
     if (!policy) throw refuse("ask");
     if (!policy.allowed) throw refuse("denied");
-    const res = await session.send(p.check(request, grantedScopes(declared, policy.scopes), who)).catch((e) => {
+    const scopes = grantedScopes(declared, policy.scopes);
+    if (p.id === "google" && (!caller.liveWorker || !scopes.includes(googleScope(caller.app)))) throw refuse("no-caller");
+    const res = await session.send(p.check(request, scopes, who)).catch((e) => {
       // The provider no longer takes the sign-in: it is gone here too, and the user connects again.
-      if (e instanceof Refusal && e.code === "reconnect") this.#forget(p);
+      if (e instanceof Refusal && e.code === "reconnect") {
+        this.#forget(p);
+        if (p.id === "google") this.#kv.delete("google:policies");
+      }
       throw e;
     });
     return { ok: await answerOf(res, p.answerHeader, () => refuse("too-large")) };
@@ -700,6 +723,7 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
         const policy = this.#policies(p)[caller.app];
         const who = this.#kv.get<Who>(this.#key(p.id, "who"));
         if (!declared?.length || !policy?.allowed || !who || !this.#kv.get(this.#key(p.id, "token"))) continue;
+        if (p.id === "google" && (!caller.liveWorker || !grantedScopes(declared, policy.scopes).includes(googleScope(caller.app)))) continue;
         out.push({ id: p.id, provider: p.id, label: who.login, scopes: grantedScopes(declared, policy.scopes), ...(who.url ? { url: who.url } : {}) });
       }
     }
@@ -725,9 +749,9 @@ function tokensOf(t: { access_token: string; expires_in?: number; refresh_token?
 /** A policy as the shell sends it, or undefined. */
 export function parseConnectionPolicy(v: unknown): ConnectionPolicy | null | undefined {
   if (v === null) return null;
-  const p = v as { allowed?: unknown; scopes?: unknown } | undefined;
+  const p = v as { allowed?: unknown; scopes?: unknown; connectedAt?: unknown } | undefined;
   if (typeof p?.allowed !== "boolean" || !Array.isArray(p.scopes)) return undefined;
-  return { allowed: p.allowed, scopes: p.scopes.filter((s): s is string => typeof s === "string").slice(0, 32) };
+  return { allowed: p.allowed, ...(typeof p.connectedAt === "number" ? { connectedAt: p.connectedAt } : {}), scopes: p.scopes.filter((s): s is string => typeof s === "string").slice(0, 32) };
 }
 
 /**

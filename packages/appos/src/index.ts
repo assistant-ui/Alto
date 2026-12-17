@@ -1508,7 +1508,7 @@ async function shareFile(data: string): Promise<{ url: string; created: boolean 
  * "clipboard" is reading the clipboard, for an app whose manifest declares "clipboard-read" (appos.permissions): once
  * granted, the app's frame may read it from its next launch, which appos.restart() brings on.
  */
-export type Capability = "ai" | "microphone" | "github" | "atproto" | "clipboard" | "local-network";
+export type Capability = "ai" | "microphone" | "github" | "atproto" | "google" | "clipboard" | "local-network";
 export type PermissionState = "granted" | "denied" | "prompt";
 
 /** A port to the shell for one AI call or voice session. */

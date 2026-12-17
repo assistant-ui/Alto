@@ -59,7 +59,7 @@ export interface Deployed {
    * scopes; their Atmosphere account, to publish records of these collections; servers they choose). A host without
    * the service ignores it.
    */
-  connections?: { github?: { scopes: ("read" | "write")[] }; atproto?: { scopes: string[] }; custom?: true };
+  connections?: { google?: { scopes: string[] }; github?: { scopes: ("read" | "write")[] }; atproto?: { scopes: string[] }; custom?: true };
   /** appos.apis: the appOS APIs the build may use; absent means every API. */
   apis?: ("ai" | "microphone" | "notifications" | "files" | "install" | "sign-in")[];
   /** appos.roles: the OS roles the build can fill. */

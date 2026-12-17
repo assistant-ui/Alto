@@ -97,30 +97,30 @@ function MessageBody({ message }: { message: MailMessage }) {
 
 // ---- One message and its thread
 
-function useMessage(worker: LiveWorker, id: string | undefined) {
+function useMessage(worker: LiveWorker, id: string | undefined, viaAccount: boolean) {
   const [shown, setShown] = useState<{ id: string; message: MailMessage; at: number; stale?: string }>();
   const [problem, setProblem] = useState<string>();
   useEffect(() => {
     if (!id) return;
     let live = true;
     setProblem(undefined);
-    void keptGet<{ message: MailMessage; at: number }>(worker.id, `message:${id}`).then((k) => live && k && setShown((s) => (s?.id === id ? s : { id, ...k })));
-    callDirect<Kept<{ message: MailMessage }>>(worker, "message", id)
+    if (!viaAccount) void keptGet<{ message: MailMessage; at: number }>(worker.id, `message:${id}`).then((k) => live && k && setShown((s) => (s?.id === id ? s : { id, ...k })));
+    callDirect<Kept<{ message: MailMessage }>>(worker, "message", id, {}, viaAccount)
       .then((r) => {
         if (!live) return;
         setShown({ id, message: r.message, at: r.at, ...(r.stale && { stale: r.stale }) });
-        void keptPut(worker.id, `message:${id}`, { message: r.message, at: r.at });
+        if (!viaAccount) void keptPut(worker.id, `message:${id}`, { message: r.message, at: r.at });
       })
       .catch((e) => live && setProblem(errorText(e)));
     return () => {
       live = false;
     };
-  }, [worker, id]);
+  }, [worker, id, viaAccount]);
   return { message: shown?.id === id ? shown : undefined, problem };
 }
 
-function Reader({ worker, id, onOpen, onBack }: { worker: LiveWorker; id: string; onOpen: (id: string) => void; onBack: () => void }) {
-  const { message: shown, problem } = useMessage(worker, id);
+function Reader({ worker, id, onOpen, onBack, viaAccount }: { viaAccount: boolean; worker: LiveWorker; id: string; onOpen: (id: string) => void; onBack: () => void }) {
+  const { message: shown, problem } = useMessage(worker, id, viaAccount);
   const m = shown?.message;
   return (
     <article className="min-w-0 flex-1 overflow-y-auto px-gutter pb-10">
@@ -198,6 +198,7 @@ function Row({ m, open, onOpen }: { m: MailSummary; open: boolean; onOpen: () =>
 }
 
 function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: Status; onSettings: () => void }) {
+  const viaAccount = !!status.viaAccount;
   const [folders, setFolders] = useState<MailFolder[]>([]);
   const [query, setQuery] = useState("in:inbox");
   const [typed, setTyped] = useState("");
@@ -212,15 +213,15 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
   const moreRead = useRef(0);
 
   useEffect(() => {
-    void keptGet<MailFolder[]>(worker.id, "folders").then((f) => f && setFolders((now) => (now.length ? now : f)));
-    callDirect<MailFolder[]>(worker, "folders").then(
+    if (!viaAccount) void keptGet<MailFolder[]>(worker.id, "folders").then((f) => f && setFolders((now) => (now.length ? now : f)));
+    callDirect<MailFolder[]>(worker, "folders", viaAccount).then(
       (f) => {
         setFolders(f);
-        void keptPut(worker.id, "folders", f);
+        if (!viaAccount) void keptPut(worker.id, "folders", f);
       },
       () => undefined,
     );
-  }, [worker]);
+  }, [worker, viaAccount]);
 
   const load = useCallback(
     (q: string) => {
@@ -229,12 +230,12 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
       setProblem(undefined);
       moreRead.current++;
       setMoreLoading(false);
-      void keptGet<Kept<MailList>>(worker.id, `list:${q}`).then((k) => live && k && setList((now) => (now?.query === q ? now : { ...k, query: q })));
-      callDirect<Kept<MailList>>(worker, "list", q, { limit: PAGE })
+      if (!viaAccount) void keptGet<Kept<MailList>>(worker.id, `list:${q}`).then((k) => live && k && setList((now) => (now?.query === q ? now : { ...k, query: q })));
+      callDirect<Kept<MailList>>(worker, "list", q, { limit: PAGE }, viaAccount)
         .then((r) => {
           if (!live) return;
           setList({ ...r, query: q });
-          void keptPut(worker.id, `list:${q}`, r);
+          if (!viaAccount) void keptPut(worker.id, `list:${q}`, r);
         })
         .catch((e) => live && setProblem(problemOf(e)))
         .finally(() => live && setLoading(false));
@@ -242,7 +243,7 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
         live = false;
       };
     },
-    [worker],
+    [worker, viaAccount],
   );
   useEffect(() => load(query), [load, query, again]);
 
@@ -250,7 +251,7 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
   function showMore(q: string, after: string) {
     const mine = ++moreRead.current;
     setMoreLoading(true);
-    callDirect<Kept<MailList>>(worker, "list", q, { limit: MORE, after })
+    callDirect<Kept<MailList>>(worker, "list", q, { limit: MORE, after }, viaAccount)
       .then((r) => mine === moreRead.current && setList((now) => (now?.query === q && now.after === after ? { ...r, query: q, messages: [...now.messages, ...r.messages] } : now)))
       .catch((e) => mine === moreRead.current && setProblem(problemOf(e)))
       .finally(() => mine === moreRead.current && setMoreLoading(false));
@@ -328,7 +329,7 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
             {`${status.accounts?.[0]?.account ?? "Gmail"}, read-only.`}
           </p>
         </section>
-        {open ? <Reader worker={worker} id={open} onOpen={setOpen} onBack={() => setOpen(undefined)} /> : <div className="hidden flex-1 items-center justify-center text-muted-foreground md:flex">Pick a message.</div>}
+        {open ? <Reader viaAccount={viaAccount} worker={worker} id={open} onOpen={setOpen} onBack={() => setOpen(undefined)} /> : <div className="hidden flex-1 items-center justify-center text-muted-foreground md:flex">Pick a message.</div>}
       </div>
     </div>
   );
@@ -351,7 +352,7 @@ function Accounts({ worker, status, problem, onChange, onDone }: { worker: LiveW
       </header>
       <main className="mx-auto max-w-2xl px-gutter py-4">
         <p>Mail has read-only access to Gmail.</p>
-        <GoogleSetup worker={worker} client={gmail} {...(status.accounts?.[0] && { account: status.accounts[0].account })} {...(problem && { problem })} words={WORDS} onChange={onChange} onSignedOut={() => Promise.all([keptClear(), callDirect(worker, "forgetKept")])} />
+        <GoogleSetup viaAccount={status.viaAccount} worker={worker} client={gmail} {...(status.accounts?.[0] && { account: status.accounts[0].account })} {...(problem && { problem })} words={WORDS} onChange={onChange} onSignedOut={() => Promise.all([keptClear(), callDirect(worker, "forgetKept")])} />
       </main>
     </div>
   );
@@ -368,7 +369,7 @@ function App({ worker }: { worker: LiveWorker }) {
       (s) => {
         setStatus(s);
         setProblem(undefined);
-        void keptPut(worker.id, "status", s);
+        void keptPut(worker.id, "status", s.viaAccount ? { source: "none" } : s);
       },
       (e) => setProblem(problemOf(e)),
     );
@@ -384,7 +385,7 @@ function App({ worker }: { worker: LiveWorker }) {
   // A status that failed (a refresh refused, say) still offers Disconnect, Use another and Try again.
   if (!status || status.source === "none" || settings)
     return <Accounts worker={worker} status={status ?? { source: "none" }} {...(problem && { problem: problem.text })} onChange={refresh} {...(status && status.source !== "none" && { onDone: () => setSettings(false) })} />;
-  return <Mailbox worker={worker} status={status} onSettings={() => setSettings(true)} />;
+  return <Mailbox key={JSON.stringify([status.viaAccount, status.accounts?.[0]?.account])} worker={worker} status={status} onSettings={() => setSettings(true)} />;
 }
 
 /** A page of words, with its way on when it's a problem (`action`). */

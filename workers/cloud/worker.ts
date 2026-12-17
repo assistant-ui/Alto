@@ -91,6 +91,9 @@ export interface Env {
   /** appOS's GitHub App (workers/cloud/github.ts): client id and secret, Worker secrets. Without them GitHub is off. */
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
+  /** Account Google OAuth client. Without it, Settings offers a personal Web client. */
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
   /** appOS's GitHub App's slug, for Settings' install link: a Worker secret, so a deploy's vars block leaves it. */
   GITHUB_APP_SLUG?: string;
   /**

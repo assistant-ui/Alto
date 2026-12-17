@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
+import { GOOGLE_SCOPES, googleScope } from "../lib/swbn/manifest";
 import { Accounts } from "./Accounts";
 import { Dialog } from "./Dialog";
 import { AiSpendRow } from "./SpendLimit";
@@ -89,6 +90,7 @@ export function SettingsDialog({ pane, onPane, onClose }: { pane: SettingsPane; 
               <h2 id="connections-pane">Connections</h2>
               <p className="settings-hint">Connect once. Apps ask before using it, and appOS acts for them as you; they never see your sign-in.</p>
             </header>
+            <ProviderSection id="google" title="Google" hint="Choose what appOS can read. Mail and Calendar each need your permission." />
             <ProviderSection id="github" title="GitHub" hint="Read-only unless you allow an app more." />
             <ProviderSection
               id="atproto"
@@ -311,6 +313,56 @@ function RolesSection() {
   );
 }
 
+function GoogleConnection({ provider, busy, act }: { provider: CloudProvider; busy: boolean; act: (fn: () => Promise<void>) => void }) {
+  const { connected, managed } = provider;
+  const [scopes, setScopes] = useState<string[]>(connected?.scopes ?? []);
+  const [clientId, setClientId] = useState("");
+  const [secret, setSecret] = useState("");
+  const connect = (own: boolean) => {
+    const client = own ? { id: clientId.trim(), secret: secret.trim() } : undefined;
+    setSecret("");
+    act(() => startConnect("google", undefined, { scopes, client }));
+  };
+  const action = connected ? "Reconnect" : "Connect Google";
+  return (
+    <div className="google-connection">
+      <div className="settings-row">
+        <span>
+          {connected ? connected.login : "Not connected"}
+          {connected && <span className="settings-hint">Connected · {connected.ownClient ? "Your OAuth client" : "Managed by appOS"}</span>}
+        </span>
+        {connected && <button className="ghost" disabled={busy} onClick={() => act(() => disconnect("google"))}>Disconnect</button>}
+      </div>
+      <div className="settings-row">
+        <div className="google-scopes">
+          {GOOGLE_SCOPES.map((scope) => (
+            <label key={scope}>
+              <input type="checkbox" checked={scopes.includes(scope)} disabled={busy}
+                onChange={(e) => setScopes(e.target.checked ? [...scopes, scope] : scopes.filter((s) => s !== scope))} />
+              {scope === "gmail.readonly" ? "Gmail" : "Calendar"} · Read only
+            </label>
+          ))}
+        </div>
+        {managed && <button disabled={busy || !scopes.length} onClick={() => connect(false)}>{action}</button>}
+      </div>
+      {connected && <p className="settings-hint">Reconnect to apply changes. Apps will ask again. Manage access in App permissions.</p>}
+      {!managed && <p className="settings-hint">Managed sign-in isn’t set up. Use your own Google OAuth client below.</p>}
+      <details open={!managed || connected?.ownClient}>
+        <summary>Advanced</summary>
+        <form onSubmit={(e) => { e.preventDefault(); connect(true); }}>
+          <p className="settings-hint">
+            In <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noreferrer">Google Cloud</a>, enable the Gmail or Google Calendar API for each selection. Configure consent, add yourself as a test user and create a Web application client with this redirect URI.
+          </p>
+          <code>{window.location.origin}/settings/google</code>
+          <input aria-label="Client ID" placeholder="Client ID" autoComplete="off" value={clientId} onChange={(e) => setClientId(e.target.value)} />
+          <input aria-label="Client secret" placeholder="Client secret" autoComplete="off" type="password" value={secret} onChange={(e) => setSecret(e.target.value)} />
+          <button disabled={busy || !scopes.length || !clientId.trim() || !secret.trim()}>{connected ? "Reconnect" : "Connect"} with my client</button>
+        </form>
+      </details>
+    </div>
+  );
+}
+
 /**
  * A provider's connection (apps/examples/gallery/docs/01-spec/10-connections.md): connected once, in the appOS account. Apps that declare it then
  * ask to use it; appOS makes their calls and they never see the sign-in. The provider sends the browser back to
@@ -320,7 +372,7 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
   const { name } = PROVIDERS[id];
   const account = useAccount();
   const signedIn = account.status === "signed-in";
-  const [p, setP] = useState<CloudProvider | null>(null);
+  const [p, setP] = useState<CloudProvider | null>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [as, setAs] = useState("");
@@ -329,10 +381,13 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
   const finishing = useRef(false);
   useEffect(() => {
     if (!signedIn) return setP(null);
-    const load = () => void loadCloudProvider(id).then(setP);
-    load();
-    return onCloudConnectionsChanged(load);
-  }, [signedIn, id]);
+    setP(undefined);
+    let live = true;
+    const load = (force = false) => void loadCloudProvider(id, force).then((next) => { if (live) setP(next); });
+    load(id === "google");
+    const off = onCloudConnectionsChanged(load);
+    return () => { live = false; off(); };
+  }, [signedIn, id, signedIn && account.user.id]);
   // Back from the provider's sign-in: finish it once, then leave the code out of the address.
   useEffect(() => {
     if (location.pathname !== `/settings/${id}` || !signedIn || finishing.current) return;
@@ -341,7 +396,7 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
     const state = q.get("state");
     finishing.current = true;
     void (async () => {
-      if (q.get("error")) setError(q.get("error_description") ?? `${name} didn't connect.`);
+      if (q.get("error")) setError(id === "google" ? "Google sign-in didn’t finish. Try again." : q.get("error_description") ?? `${name} didn't connect.`);
       else if (code && state) await finishConnect(id, code, state, q.get("iss") ?? undefined).then(() => setError(undefined), (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
       navigate("/", { replace: true });
     })();
@@ -359,8 +414,12 @@ function ProviderSection({ id, title, hint, handle }: { id: ProviderCapability; 
       <p className="settings-hint">{hint}</p>
       {!signedIn ? (
         <p className="settings-hint">Sign in to connect {name}.</p>
-      ) : !p ? null : !p.configured ? (
+      ) : p === undefined ? <p role="status" className="settings-hint">Loading…</p> : !p ? (
+        <button className="ghost" onClick={() => void loadCloudProvider(id, true).then(setP)}>Retry loading {title}</button>
+      ) : !p.configured ? (
         <p className="settings-hint">{title} isn't set up on this appOS yet.</p>
+      ) : id === "google" ? (
+        <GoogleConnection key={p.connected?.at ?? "off"} provider={p} busy={busy} act={act} />
       ) : p.connected ? (
         <div className="settings-row">
           <span className="settings-saved">
@@ -626,8 +685,8 @@ export function GrantList({ did, appName, grants, away = false }: { did: string;
     <ul className="grant-list">
       {caps.map((cap) => (
         <Fragment key={cap}>
-        <li>
-          <span>{CAPABILITIES[cap].label}</span>
+        <li className={cap === "google" ? "google-grant" : undefined}>
+          <span>{cap === "google" ? googleScope(did) === "gmail.readonly" ? "Gmail · Read only" : "Google Calendar · Read only" : CAPABILITIES[cap].label}</span>
           <span className="settings-saved">
             <span className="settings-hint">{GRANT_LABEL[grants[cap]!]}</span>
             {/* A yes whose prompt has a choice (a provider's scopes, AI's daily limit) only that prompt gives, and an app not on this device has no prompt here: Turn off and Reset, then the app asks. */}

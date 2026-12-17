@@ -2424,7 +2424,7 @@ export class AppRunner extends DurableObject<Env> {
     const callerRole = roleNow && capRole(held.role, roleNow);
     const bound = callerRole === "owner" || callerRole === "editor" ? this.#connectionsNow(meta) : {};
     if (op === "list") {
-      const mine: ConnectionInfo[] = await account(held.user).list({ app: meta.app, declared }, "providers");
+      const mine: ConnectionInfo[] = await account(held.user).list({ app: meta.app, declared, ...(callerRole === "owner" ? { liveWorker } : {}) }, "providers");
       const owners = [...new Set(Object.values(bound))];
       const theirs: ConnectionInfo[][] = await Promise.all(owners.map((o) => account(o).list({ app: meta.app, declared, liveWorker }, "custom")));
       return { list: [...mine, ...theirs.flat().filter((c) => Object.hasOwn(bound, c.id))] };
@@ -2433,7 +2433,7 @@ export class AppRunner extends DurableObject<Env> {
     const owner = provider ? held.user : typeof i.id === "string" && Object.hasOwn(bound, i.id) ? bound[i.id] : undefined;
     if (!owner) return refused("not-found");
     const by = { id: held.user, ...(name ? { name } : {}) };
-    const r: ConnectionResult = await account(owner).call({ app: meta.app, declared, ...(provider ? {} : { liveWorker, by }) }, i.id, i.request);
+    const r: ConnectionResult = await account(owner).call({ app: meta.app, declared, ...(provider ? (callerRole === "owner" ? { liveWorker } : {}) : { liveWorker, by }) }, i.id, i.request);
     log("connection", { app: meta.app, provider: provider?.id ?? "custom", via: "liveworker", ...("ok" in r ? { status: r.ok.status } : { refused: r.refused }) });
     return r;
   }

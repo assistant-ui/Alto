@@ -118,6 +118,7 @@ function start() {
                 <Route path="dev/:id/:thread?" element={<Dev />} />
                 {/* Settings' addresses: Home, with the dialog open over it (Layout's paneAt). Sign-ins come back to them. */}
                 <Route path="settings" element={<Dashboard />} />
+                <Route path="settings/google" element={<Dashboard />} />
                 <Route path="settings/github" element={<Dashboard />} />
                 <Route path="settings/atproto" element={<Dashboard />} />
                 <Route path="accounts" element={<Dashboard />} />

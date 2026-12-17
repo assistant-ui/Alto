@@ -12,7 +12,7 @@ import { authorLine, type PublisherOf } from "./publisher";
 import { shownName } from "./shown-name";
 import { accountResource, signedIn } from "./account-resource";
 import { type ProviderCapability } from "./permissions";
-import { parseCustomUrl, type ConnectionAnswer, type ConnectionInfo } from "../../../cloud/connections";
+import { parseCustomUrl, type GoogleOptions, type ConnectionAnswer, type ConnectionInfo } from "../../../cloud/connections";
 import { type ConnectionsInfo } from "./swbn/manifest";
 
 
@@ -63,8 +63,8 @@ export const loadCloudProvider = async (provider: ProviderCapability, force = fa
  * Starts Connect: the browser goes to the provider's sign-in, which sends it back to /settings/<provider>. `account`
  * is who to sign in as, where the provider must be told (an Atmosphere account's handle).
  */
-export async function startConnect(provider: ProviderCapability, account?: string): Promise<void> {
-  location.assign((await post<{ url: string }>(`/${provider}/connect`, account ? { account } : {})).url);
+export async function startConnect(provider: ProviderCapability, account?: string, google?: GoogleOptions): Promise<void> {
+  location.assign((await post<{ url: string }>(`/${provider}/connect`, google ? { google } : account ? { account } : {})).url);
 }
 
 /** Finishes it with what the provider sent back. */
@@ -78,7 +78,9 @@ export async function finishConnect(provider: ProviderCapability, code: string, 
 export async function disconnect(provider: ProviderCapability): Promise<void> {
   const res = await call(`/${provider}`, { method: "DELETE" });
   if (!res.ok) throw await failure(res);
+  const result = await res.json() as { revoked: boolean };
   await loadCloudConnections(true);
+  if (provider === "google" && !result.revoked) throw new Error("Disconnected here. Remove appOS access in your Google Account to finish revoking it.");
 }
 
 /**

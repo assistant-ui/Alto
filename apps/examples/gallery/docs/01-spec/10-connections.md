@@ -4,8 +4,16 @@ A connection is a person's account at another service, held by appOS. An app sen
 
 There are two kinds:
 
-- **A provider's.** The person connects once in appOS Settings: [GitHub](09-github.md), and their [Atmosphere account](11-atproto.md).
+- **A provider's.** The person connects once in appOS Settings: [GitHub](09-github.md), Google or their [Atmosphere account](11-atproto.md).
 - **A custom one.** A server the person chooses, such as an MCP server or an API. They sign in at the server, or type a key, in appOS's own dialog.
+
+## Google for Mail and Calendar
+
+In Settings → Connections, select Gmail, Calendar or both and connect Google. In each app, choose **Use Google from appOS** and allow that app to read its service. Turn off either grant under App permissions. Reset lets the app ask again. Reconnecting clears both grants.
+
+Only the signed Mail and Calendar apps can use this provider. Mail declares `"google": { "scopes": ["gmail.readonly"] }` under `appos.connections`. Calendar declares `calendar.readonly` instead. Their owner-only LiveWorkers read Gmail messages, threads and labels or events on the primary calendar. The frame cannot call Google through this connection. There is no sending, writing, Drive or relay.
+
+File sign-ins still take precedence. Disconnecting the account leaves file sign-ins and their saved data alone. Mail's offline copies are for file sign-ins only. If managed sign-in is unavailable, Advanced shows how to register your own Google Web client.
 
 ## Declare it
 
@@ -22,6 +30,7 @@ There are two kinds:
 }
 ```
 
+- `google`: Gmail or Google Calendar read access for the corresponding built-in app only.
 - `github`: the person's GitHub, with these scopes ([GitHub](09-github.md)).
 - `atproto`: the person's Atmosphere account, to publish records of the collections its scopes name ([Atmosphere accounts](11-atproto.md)).
 - `custom`: the app may ask the person to add connections to servers they choose.
@@ -105,7 +114,7 @@ The server's own refusals (401, 403, 404) come back as its answer, not as errors
 - A connection added for a file also shows who has used it through that file: each member's name, how many calls they made, and the day of their last one. Only the person who added it sees this, since the key or sign-in is theirs. The app doesn't, and neither do the file's other members, its owner included. A call counts once appOS takes it for the connection's own host, whatever the server answers. A call for another host doesn't count, and neither does one through a connection that isn't there. When someone leaves the file, on their own or removed, their entry goes and their calls join one count, "former members: N calls", with nothing else about who they were. If they come back, they start from none. It names at most 100 people, and whoever called least recently drops off first. It is kept as long as the connection is, and goes when the connection comes off the file, however that happens.
 - A file's owner also sees there the connections other people added for that file, without their keys, and **Remove** takes one off the file. It then leaves its adder's account too.
 - Removing a sign-in also ends it at the server: appOS posts the refresh token and the access token to the server's revocation endpoint (RFC 7009), however the connection was removed. This is best effort. When the server names no revocation endpoint, doesn't answer within 10 seconds or refuses, appOS has still deleted its own copies and can never use them again, but the tokens stay valid at the server until they run out or the person ends the session there. A typed key is only deleted: appOS can't end a key, so the person revokes it at the server.
-- Settings → GitHub and Settings → Atmosphere connect and disconnect each; App info and Settings hold each app's decision.
+- Settings → Connections manages Google, GitHub and Atmosphere. App info and App permissions hold each app’s decision.
 - A connection belongs to one app. Another app can't use it, list it or remove it, with or without its id.
 
 ## What appOS promises, and what it can't

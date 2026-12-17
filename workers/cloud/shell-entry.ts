@@ -438,10 +438,10 @@ async function connectionsRoute(request: Request, path: string, user: string, en
     }
     if (m![2] === "/connect" && request.method === "POST") {
       if (!env.APPOS_AI_KEYS_SECRET) return fail("unavailable", `This cloud can't keep ${provider.label} sign-ins yet.`, 503);
-      const { code, state, iss, account: as } = await body();
+      const { code, state, iss, account: as, google } = await body();
       if (code === undefined && state === undefined) {
         if (!fromShell()) return fail("bad-origin", `Connect ${provider.label} from appOS's own page.`, 403);
-        const r: { url: string } | { refused: RefusalCode; message: string } = await account.startConnect(user, provider.id, `${origin}/settings/${provider.id}`, typeof as === "string" ? as.slice(0, 600) : undefined);
+        const r: { url: string } | { refused: RefusalCode; message: string } = await account.startConnect(user, provider.id, `${origin}/settings/${provider.id}`, typeof as === "string" ? as.slice(0, 600) : undefined, provider.id === "google" ? google : undefined);
         return "refused" in r ? refused(r) : json(r);
       }
       if (typeof code !== "string" || typeof state !== "string" || code.length > 512 || state.length > 128) return fail("bad-request", "Send { code, state }.", 400);

@@ -24,14 +24,14 @@ import { DEFAULT_LIMIT } from "./ai-spend";
 import { loadAccount } from "./cloud";
 import { signedIn } from "./account-resource";
 import { utcDay, type SpendLimit } from "./ai-spend";
-import { APIS, BASE_FRAME_ALLOW, declares, frameAllow, type Api, type ConnectionsInfo, type FramePermission } from "./swbn/manifest";
+import { googleScope, APIS, BASE_FRAME_ALLOW, declares, frameAllow, type Api, type ConnectionsInfo, type FramePermission } from "./swbn/manifest";
 
 import type { Capability as AppCapability } from "@assistant-ui/appos";
 /** The SDK's capabilities (appos.permissions), what an app may ask the shell for, and the one appOS asks about itself. */
 export type Capability = AppCapability | "notifications";
 import { promptQueue } from "./prompt-queue";
 /** The capabilities that are a provider's connection (src/lib/connections-account.ts): the decision lives in the account. */
-export type ProviderCapability = "github" | "atproto";
+export type ProviderCapability = "github" | "atproto" | "google";
 export type Grant = "granted" | "denied";
 export type Grants = Partial<Record<Capability, Grant>>;
 
@@ -45,6 +45,11 @@ export const CAPABILITIES: Record<Capability, { label: string; ask: string; deta
     label: "Microphone",
     ask: "wants to use your microphone",
     detail: "It can hear you while it records. appOS shows when it is listening.",
+  },
+  google: {
+    label: "Google",
+    ask: "wants read access to Google",
+    detail: "It can't change anything or see your Google sign-in.",
   },
   github: {
     label: "GitHub",
@@ -84,6 +89,7 @@ export const CAPABILITIES: Record<Capability, { label: string; ask: string; deta
  * app's call gets are the cloud's own (PROVIDER_REFUSALS). `name` sits inside a sentence, `title` starts one.
  */
 export const PROVIDERS: Record<ProviderCapability, { name: string; title: string; use: string; connect: string }> = {
+  google: { name: "Google", title: "Google", use: "read from Google", connect: "Open Connections" },
   github: {
     name: "GitHub",
     title: "GitHub",
@@ -107,7 +113,7 @@ export const GITHUB_WRITE_DETAIL =
 
 // Own keys only: `in` is also true for what every object inherits ("toString", "constructor").
 export const isCapability = (v: unknown): v is Capability => typeof v === "string" && Object.hasOwn(CAPABILITIES, v);
-export const isProvider = (v: unknown): v is ProviderCapability => v === "github" || v === "atproto";
+export const isProvider = (v: unknown): v is ProviderCapability => v === "github" || v === "atproto" || v === "google";
 
 const KEY = "permissions";
 
@@ -127,7 +133,7 @@ async function accountGrants(force = false): Promise<{ grants: Record<string, Gr
   const scopes: GrantedScopes = {};
   for (const [did, p] of Object.entries(view.ai)) (grants[did] ??= {}).ai = p.allowed ? "granted" : "denied";
   for (const [did, p] of Object.entries(view.notifications)) (grants[did] ??= {}).notifications = p.allowed ? "granted" : "denied";
-  for (const cap of ["github", "atproto"] as const) {
+  for (const cap of ["github", "atproto", "google"] as const) {
     for (const [did, p] of Object.entries(view.providers[cap])) {
       (grants[did] ??= {})[cap] = p.allowed ? "granted" : "denied";
       if (p.allowed) (scopes[did] ??= {})[cap] = p.scopes;
@@ -215,8 +221,9 @@ export const coversScopes = (allowed: readonly string[], wanted: readonly string
  * that goes with the grant (the prompt's; null is No limit), else the app's limit now. Signed in, it holds here at once
  * and reaches the account through the outbox (grant-outbox.ts), which Settings shows as waiting or refused.
  */
-export async function setGrant(did: string, cap: Capability, grant: Grant | undefined, scopes?: string[], limit?: SpendLimit): Promise<void> {
+export async function setGrant(did: string, cap: Capability, grant: Grant | undefined, scopes?: string[], limit?: SpendLimit, connectedAt?: number): Promise<void> {
   const account = await loadAccount();
+  if (cap === "google" && account.status !== "signed-in") throw new Error("Sign in to appOS to change Google access.");
   if (cap === "notifications" && account.status !== "signed-in") throw new Error("Sign in to appOS to get notifications.");
   if (inAccount(cap) && account.status === "signed-in") {
     const c = cap as "ai" | "notifications" | ProviderCapability;
@@ -224,7 +231,7 @@ export async function setGrant(did: string, cap: Capability, grant: Grant | unde
     // A yes names the app: every push from it shows that name as its title (workers/cloud/push.ts).
     else if (c === "notifications") await enqueue(account.user.id, { kind: "set", did, cap: c, policy: { allowed: grant === "granted", ...(grant === "granted" ? { name: await appNameOf(did) } : {}) } });
     else if (c === "ai") await enqueue(account.user.id, { kind: "set", did, cap: c, policy: { allowed: grant === "granted", limit: limit !== undefined ? limit : await (await import("./ai-budget")).limitOf(did) } });
-    else await enqueue(account.user.id, { kind: "set", did, cap: c, policy: { allowed: grant === "granted", scopes: grant === "granted" ? [...(scopes ?? [])] : [] } });
+    else await enqueue(account.user.id, { kind: "set", did, cap: c, policy: { allowed: grant === "granted", ...(connectedAt ? { connectedAt } : {}), scopes: grant === "granted" ? [...(scopes ?? [])] : [] } });
   } else await setDeviceGrant(did, cap, grant, scopes, limit);
   // A decision, or "Ask next time": the app may ask again.
   dismissed.delete(`${did} ${cap}`);
@@ -373,6 +380,18 @@ export function requestPermission(
     if (cap === "notifications" && !(await (await import("./push")).loadCloudPush())) return false;
     // Signed in with the account out of reach: its answer can't be read, so no yes, and no question that would replace it.
     if (inAccount(cap) && (await signedIn()) && !(await accountView())) return false;
+    let connectedAt: number | undefined;
+    if (cap === "google") {
+      const scope = googleScope(did);
+      const declared = app.connections?.google?.scopes;
+      if (!scope || declared?.length !== 1 || declared[0] !== scope) return false;
+      const google = await (await import("./connections-account")).loadCloudProvider("google", true);
+      if (!google?.connected?.scopes?.includes(scope)) {
+        askToConnect(app, "google");
+        return false;
+      }
+      connectedAt = google.connected.at;
+    }
     const grant = (await grantsOf(did))[cap];
     // A provider's yes covers the scopes its prompt named: one the app declares now beyond them is asked about.
     const scopes = isProvider(cap) ? app.connections?.[cap]?.scopes ?? [] : undefined;
@@ -382,8 +401,13 @@ export function requestPermission(
     if (dismissed.has(k)) return false;
     const [answer, limit] = await prompts.ask({ appName: shownName(app.name), icon: app.icon, appKey: app.key, publisher: authorLine(app), cap, ...(scopes ? { scopes } : {}) });
     // AI's prompt also sets the app's daily spend limit (src/lib/ai-budget.ts), with the grant.
-    if (answer) await setGrant(did, cap, answer, scopes, limit);
+    if (answer) await setGrant(did, cap, answer, scopes, limit, connectedAt);
     else dismissed.add(k);
+    if (cap === "google" && answer === "granted") {
+      await flush();
+      const google = await (await import("./connections-account")).loadCloudProvider("google", true);
+      return !!google?.apps[did]?.allowed;
+    }
     return answer === "granted";
   })().finally(() => pending.delete(k));
   pending.set(k, p);

@@ -1261,6 +1261,7 @@ export function launch(
           } else if (op === "remove") {
             reply({ removed: typeof msg.connection === "string" && (await removeConnection(msg.connection, a.bundleId)) });
           } else if (op === "fetch" && typeof id === "string") {
+            if (provider === "google") throw new ConnectionError("no-caller", PROVIDER_REFUSALS.google["no-caller"]);
             if (provider && words) {
               // Nothing to allow until it is connected: Connect first, the app's prompt after.
               let p = await loadCloudProvider(provider);

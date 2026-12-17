@@ -1,17 +1,14 @@
 // Mail's LiveWorker (appos.actors.Mail): the person's home file, and the page's only door to their mail. Read-only:
 // nothing here sends, drafts, labels, archives, deletes or marks mail read.
 //
-// Where the mail comes from (types.ts MailSource): the person's Gmail (google.ts), signed in from this file with the
-// host's sign-in (env.appos.oauth(gmail), apps/shared/google/clients.ts): the page signs in with liveWorker.oauth(gmail),
-// the runtime keeps the tokens sealed in this file, and this code only asks for a token. The Google OAuth client is the
-// publisher's (its secrets GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET) or the one the file's owner gave the host. Until a
-// sign-in, none: the page asks for it.
+// A file sign-in takes precedence. Otherwise the owner can grant this app access to the account connection.
+// The page keeps the source explicit on each read so a sign-out cannot silently switch identities.
 //
 // The page's calls (RPC), the file's owner only and never an agent's CLI (caller().via): mail is shown to the person
 // in this app and goes nowhere else. status(), folders(), list(query, { limit, after }), message(id), forgetKept() (after a
 // sign-out).
 //
-// Offline first: every list and message read is kept here (sealed: shared/google/vault.ts), so the page still has
+// File sign-ins only: every list and message read is kept here (sealed: shared/google/vault.ts), so the page still has
 // what was read when the source can't answer (the account signed out, Google down, offline); the page keeps
 // its own copy for when this file can't be reached. Errors carry a code and a message with no mail in them; nothing
 // logs mail.
@@ -27,6 +24,7 @@ export type { MailFolder, MailList, MailMessage, MailSummary } from "./types";
 export interface Status {
   /** Where this file reads mail from now. */
   source: "google" | "none";
+  viaAccount?: boolean;
   accounts?: { account: string; kind: string; label?: string }[];
 }
 
@@ -65,8 +63,8 @@ export class Mail extends DurableObject {
     return Vault.forApp((this.env as Record<string, unknown>).MAIL_VAULT_KEY, this.#appos, file, "appos-mail-vault-v1");
   });
 
-  #google() {
-    return new GoogleAccount(GMAIL, this.#appos);
+  #google(viaAccount = false) {
+    return new GoogleAccount(GMAIL, this.#appos, undefined, viaAccount);
   }
 
   async #source(): Promise<MailSource | undefined> {
@@ -75,7 +73,8 @@ export class Mail extends DurableObject {
     return undefined;
   }
 
-  async #needSource(): Promise<MailSource> {
+  async #needSource(viaAccount: boolean): Promise<MailSource> {
+    if (viaAccount) return new GoogleSource(this.#google(true));
     const s = await this.#source();
     if (!s) throw new MailError("no-source", "Connect your mail first.");
     return s;
@@ -130,6 +129,10 @@ export class Mail extends DurableObject {
     this.#person();
     if (!this.#retired) this.#retired = await retireRelaySignIn(this.ctx.storage.sql, await this.#openVault()).catch(() => false);
     const source = await this.#source();
+    if (!source) {
+      const connection = await this.#google().connection();
+      if (connection) return { source: "google", viaAccount: true, accounts: [{ account: connection.label, kind: "google" }] };
+    }
     let accounts: Status["accounts"];
     try {
       accounts = source ? await source.accounts() : undefined;
@@ -139,27 +142,30 @@ export class Mail extends DurableObject {
     return { source: source?.kind ?? "none", ...(accounts && { accounts }) };
   }
 
-  async folders(): Promise<MailFolder[]> {
+  async folders(viaAccount = false): Promise<MailFolder[]> {
     this.#person();
-    const source = await this.#needSource();
+    const source = await this.#needSource(viaAccount);
+    if (viaAccount) return source.folders();
     return (await this.#read("list", `folders:${source.kind}`, async () => ({ folders: await source.folders() }))).folders;
   }
 
   /** One page of the list; `after` (an answer's own) is where the next one starts. */
-  async list(query: unknown, opts?: { limit?: unknown; after?: unknown }): Promise<Kept<MailList>> {
+  async list(query: unknown, opts?: { limit?: unknown; after?: unknown }, viaAccount = false): Promise<Kept<MailList>> {
     this.#person();
     const q = typeof query === "string" ? query.trim().slice(0, 500) : "";
     const limit = Number.isInteger(opts?.limit) ? Math.min(Math.max(opts!.limit as number, 1), MAX_LIMIT) : 25;
     const after = typeof opts?.after === "string" ? opts.after.slice(0, 500) : "";
-    const source = await this.#needSource();
+    const source = await this.#needSource(viaAccount);
+    if (viaAccount) return { ...await source.list(q, limit, after), at: Date.now() };
     return this.#read("list", `list:${source.kind}:${limit}:${after}:${q}`, () => source.list(q, limit, after));
   }
 
   /** One message. A message doesn't change once read, so the kept copy answers first; `refresh` reads it again. */
-  async message(id: unknown, opts?: { refresh?: unknown }): Promise<Kept<{ message: MailMessage }>> {
+  async message(id: unknown, opts?: { refresh?: unknown }, viaAccount = false): Promise<Kept<{ message: MailMessage }>> {
     this.#person();
     if (typeof id !== "string" || id.length > 500) throw new MailError("invalid", "Name a message.");
-    const source = await this.#needSource();
+    const source = await this.#needSource(viaAccount);
+    if (viaAccount) return { message: await source.message(id), at: Date.now() };
     return this.#read("message", `message:${source.kind}:${id}`, async () => ({ message: await source.message(id) }), { keptFirst: opts?.refresh !== true });
   }
 

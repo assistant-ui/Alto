@@ -13,7 +13,7 @@ import type { AppPolicy } from "./ai-spend";
 import type { ConnectionPolicy } from "../../../cloud/connections";
 import type { PushPolicy } from "../../../cloud/push";
 
-export type AccountCap = "ai" | "github" | "atproto" | "notifications";
+export type AccountCap = "ai" | "github" | "atproto" | "google" | "notifications";
 type Policy = AppPolicy | ConnectionPolicy | PushPolicy;
 
 /**
@@ -33,7 +33,7 @@ const KEY = "grant-outbox";
 
 export interface AccountView {
   ai: Record<string, AppPolicy>;
-  providers: Record<"github" | "atproto", Record<string, ConnectionPolicy>>;
+  providers: Record<"github" | "atproto" | "google", Record<string, ConnectionPolicy>>;
   notifications: Record<string, PushPolicy>;
 }
 
@@ -119,9 +119,9 @@ export async function accountView(force = false): Promise<AccountView | undefine
   if (!ai || !conns) return undefined;
   // Notifications' grants only where the account's pushes read: AI and connections don't wait on them, and an app is
   // asked about notifications only once they read (requestPermission).
-  const view: AccountView = { ai: {}, providers: { github: {}, atproto: {} }, notifications: { ...push?.apps } };
+  const view: AccountView = { ai: {}, providers: { github: {}, atproto: {}, google: {} }, notifications: { ...push?.apps } };
   for (const [did, a] of Object.entries(ai.apps)) if (a.policy) view.ai[did] = a.policy;
-  for (const cap of ["github", "atproto"] as const) Object.assign(view.providers[cap], conns.providers[cap]?.apps ?? {});
+  for (const cap of ["github", "atproto", "google"] as const) Object.assign(view.providers[cap], conns.providers[cap]?.apps ?? {});
   for (const op of await read()) if (op.account === account.user.id) apply(view, op);
   return view;
 }

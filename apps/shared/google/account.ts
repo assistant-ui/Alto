@@ -1,3 +1,4 @@
+// Prefer a file sign-in. Account reads use the host connection only, with no token in this app.
 // One Google account signed in from an app's file, read-only, for every app that reads Google (Mail: gmail.readonly,
 // Calendar: calendar.readonly). Each app names its OAuth client definition, API and words (GoogleApp); the rest is
 // this one code.
@@ -36,13 +37,19 @@ export class GoogleError extends Error {
 }
 
 /** What the account reads of env.appos. */
-export type OAuthHost = { oauth?(client: OAuthClient): { token(): Promise<string | undefined> } };
+export type OAuthHost = {
+  connections?: {
+    list(): Promise<{ id: string; scopes: string[]; label: string }[]>;
+    fetch(id: string, url: string): Promise<Response>;
+  };
+  oauth?(client: OAuthClient): { token(): Promise<string | undefined> };
+};
 
 export class GoogleAccount {
   private readonly app: GoogleApp;
   private readonly host: OAuthHost | undefined;
   private readonly fetcher: typeof fetch;
-  constructor(app: GoogleApp, host: OAuthHost | undefined, fetcher: typeof fetch = (input, init) => fetch(input, init)) {
+  constructor(app: GoogleApp, host: OAuthHost | undefined, fetcher: typeof fetch = (input, init) => fetch(input, init), readonly viaAccount = false) {
     this.app = app;
     this.host = host;
     this.fetcher = fetcher;
@@ -54,20 +61,29 @@ export class GoogleAccount {
     return this.host.oauth(this.app.client).token();
   }
 
+  async connection() {
+    const scope = this.app.client.scopes[0]!.split("/").pop()!;
+    return (await this.host?.connections?.list())?.find((c) => c.id === "google" && c.scopes.includes(scope));
+  }
+
   async connected(): Promise<boolean> {
+    if (this.viaAccount) return !!(await this.connection());
     return (await this.token()) !== undefined;
   }
 
   /** Who is signed in (the API's own answer), or undefined when no one is. */
   async account(): Promise<string | undefined> {
+    if (this.viaAccount) return (await this.connection())?.label;
     const access = await this.token();
     if (!access) return undefined;
     const who = (await this.#api(this.app.whoami.path, access))[this.app.whoami.field];
     return typeof who === "string" ? who : this.app.service;
   }
 
-  async #api(path: string, access: string): Promise<Record<string, unknown>> {
-    const res = await this.fetcher(`${this.app.api}${path}`, { headers: { authorization: `Bearer ${access}`, accept: "application/json" } });
+  async #api(path: string, access?: string): Promise<Record<string, unknown>> {
+    const url = this.app.api + path;
+    if (this.viaAccount && !this.host?.connections) throw new GoogleError("unsupported", "This host has no Google connection.");
+    const res = this.viaAccount ? await this.host!.connections!.fetch("google", url) : await this.fetcher(url, { headers: { authorization: `Bearer ${access}`, accept: "application/json" } });
     // A body cut off mid-read is no answer: an empty one would read as nothing there.
     const body = (await res.json().catch(() => undefined)) as Record<string, unknown> | undefined;
     if (res.status === 404) throw new GoogleError("not-found", this.app.notFound);
@@ -79,6 +95,7 @@ export class GoogleAccount {
 
   /** A GET below the app's API as the person, with a fresh access token. */
   async get(path: string): Promise<Record<string, unknown>> {
+    if (this.viaAccount) return this.#api(path);
     const access = await this.token();
     if (!access) throw new GoogleError("signed-out", `Sign in to ${this.app.service} first.`);
     return this.#api(path, access);

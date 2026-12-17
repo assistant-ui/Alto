@@ -223,7 +223,19 @@ export function parseAtproto(v: unknown): AtprotoInfo | undefined {
   return scopes.length ? { scopes } : undefined;
 }
 
+export function googleScope(did: string) {
+  if (did === "did:web:appos.assistant-ui.workers.dev:apps:mail") return "gmail.readonly";
+  if (did === "did:web:appos.assistant-ui.workers.dev:apps:calendar") return "calendar.readonly";
+  return "";
+}
+
+export const GOOGLE_SCOPES = ["gmail.readonly", "calendar.readonly"] as const;
+export function googleScopes(list: unknown): string[] {
+  return Array.isArray(list) ? GOOGLE_SCOPES.filter((scope) => list.includes(scope)) : [];
+}
+
 export interface ConnectionsInfo {
+  google?: { scopes: string[] };
   github?: GithubInfo;
   atproto?: AtprotoInfo;
   /** The app may ask the person to add connections to servers they choose (appos.connections.add). */
@@ -236,11 +248,12 @@ export interface ConnectionsInfo {
  * "custom"; unknown names are ignored (a newer appOS may know them).
  */
 export function parseConnections(v: unknown): ConnectionsInfo | undefined {
-  const c = v && typeof v === "object" && !Array.isArray(v) ? (v as { github?: unknown; atproto?: unknown; custom?: unknown }) : {};
+  const c = v && typeof v === "object" && !Array.isArray(v) ? (v as { google?: { scopes?: unknown }; github?: unknown; atproto?: unknown; custom?: unknown }) : {};
   const gh = parseGithub(c.github);
   const at = parseAtproto(c.atproto);
-  const out: ConnectionsInfo = { ...(gh ? { github: gh } : {}), ...(at ? { atproto: at } : {}), ...(c.custom === true || (!!c.custom && typeof c.custom === "object" && !Array.isArray(c.custom)) ? { custom: true as const } : {}) };
-  return out.github || out.atproto || out.custom ? out : undefined;
+  const scopes = googleScopes(c.google?.scopes);
+  const out: ConnectionsInfo = { ...(scopes.length ? { google: { scopes } } : {}), ...(gh ? { github: gh } : {}), ...(at ? { atproto: at } : {}), ...(c.custom === true || (!!c.custom && typeof c.custom === "object" && !Array.isArray(c.custom)) ? { custom: true as const } : {}) };
+  return out.google || out.github || out.atproto || out.custom ? out : undefined;
 }
 
 /** A page's path as appos.embeddable lists it: on the app's origin, never the sandbox's own (/__appos/). */

@@ -198,6 +198,7 @@ function SetupDialog({ notice }: { notice: SetupNotice }) {
           ? "No AI key yet. Add your AI key in Settings → AI & voice, then try again."
           : notice.signedOut
             ? `${provider.title} works through your appOS account. Sign in to appOS, connect ${provider.name} in Settings, then try again.`
+            : notice.kind === "google" ? "Connect Google with the read access this app needs in Settings, then try again."
             : `${provider.title} isn't connected yet. Connect it in Settings, then try again.`}
       </p>
       <div className="dialog-actions">
@@ -238,7 +239,7 @@ function PromptDialog({ prompt }: { prompt: Prompt }) {
       description={<p>{prompt.publisher}</p>}
     >
       <p className="notice">
-        {prompt.cap === "github" && prompt.scopes?.includes("write") ? GITHUB_WRITE_DETAIL : prompt.cap === "atproto" && prompt.scopes ? atprotoDetail(prompt.scopes) : cap.detail}
+        {prompt.cap === "google" ? `It can read ${prompt.scopes?.includes("gmail.readonly") ? "your Gmail messages, threads and labels" : "events on your primary Google Calendar"}. ${cap.detail}` : prompt.cap === "github" && prompt.scopes?.includes("write") ? GITHUB_WRITE_DETAIL : prompt.cap === "atproto" && prompt.scopes ? atprotoDetail(prompt.scopes) : cap.detail}
       </p>
       {ai && <LimitPicker value={DEFAULT_LIMIT} onChange={setLimit} />}
       {notifications && device && device !== "on" && (

@@ -107,7 +107,22 @@ export const CUSTOM_REFUSALS: Record<RefusalCode, string> = {
  * The words a provider's refusals go out with: what the person or the app can do about it. The cloud's provider calls
  * (workers/cloud/github.ts, atproto.ts) and the shell's own refusals (workers/dashboard/src/lib/sandbox.ts) send them.
  */
-export const PROVIDER_REFUSALS: Record<"github" | "atproto", Record<RefusalCode, string>> = {
+export const PROVIDER_REFUSALS: Record<"google" | "github" | "atproto", Record<RefusalCode, string>> = {
+  google: {
+    "bad-request": "That isn't a supported Google read.",
+    "not-configured": "Set up Google in Settings → Connections.",
+    "not-connected": "Connect Google in Settings → Connections.",
+    "not-declared": "This app doesn't declare Google access.",
+    ask: "Allow this app to read from Google first.",
+    denied: "Google access is off for this app. Reset it in App permissions.",
+    scope: "Reconnect Google with the required read access in Settings → Connections.",
+    reconnect: "Google no longer accepts this sign-in. Reconnect in Settings → Connections.",
+    "too-large": "Google's answer exceeds 8 MB.",
+    unavailable: "Google didn't answer. Try again.",
+    "no-caller": "Only the file owner's Mail or Calendar backend can read Google.",
+    "not-found": "No such Google connection.",
+    host: "This connection only reads Gmail and Google Calendar.",
+  },
   github: {
     "bad-request": "That isn't a GitHub API request appOS sends.",
     "not-configured": "GitHub isn't set up on this appOS yet.",
@@ -281,8 +296,16 @@ export interface OAuthApp {
 /** What the provider's Worker secrets are read from. */
 export type ProviderEnv = Record<string, unknown>;
 
+/** The services selected in Settings and an optional personal Google OAuth client. */
+export interface GoogleOptions {
+  scopes: string[];
+  client?: { id: string; secret: string };
+}
+
 /** Who a sign-in is, as the account keeps it for Settings and for each call's check. */
 export interface Who {
+  scopes?: string[];
+  ownClient?: boolean;
   login: string;
   id: number | string;
   avatar?: string;
@@ -301,7 +324,7 @@ export interface CheckedRequest {
 /** The two sealed rows the account keeps for a provider: the sign-in, and the sign-ins under way. */
 export interface SessionStore {
   get(name: "token" | "states"): Promise<string | undefined>;
-  put(name: "token" | "states", plain: string): Promise<void>;
+  put(name: "token" | "states", plain: string, current?: () => boolean): Promise<void>;
   delete(name: "token" | "states"): void;
 }
 
@@ -311,7 +334,7 @@ export interface ProviderSession {
    * The sign-in page, which sends the browser back to `redirectUri` with a state only finish() takes, once, for 10
    * minutes. `account` is who to sign in as, where the provider must be told (atproto: the person's handle).
    */
-  start(redirectUri: string, account: string): Promise<string>;
+  start(redirectUri: string, account: string, options?: GoogleOptions): Promise<string>;
   /** Finishes with the query the provider sent the browser back with (code, state, iss): who signed in. */
   finish(query: URLSearchParams): Promise<Who>;
   /** One checked request, sent as the person. Throws "reconnect" when the provider no longer takes the sign-in. */
@@ -344,7 +367,7 @@ export interface Provider {
    */
   session(store: SessionStore, env: ProviderEnv, f: typeof fetch): ProviderSession | undefined;
   /** More for Settings: a link the person may need (GitHub: where to install the App). */
-  extras?(env: ProviderEnv): Record<string, string>;
+  extras?(env: ProviderEnv): { install?: string; managed?: boolean };
 }
 
 /** The scopes a call runs with: what the app declares and the person allowed it, both. */
@@ -357,6 +380,8 @@ export function grantedScopes(declared: readonly string[] | undefined, allowed: 
 
 /** What a user decided for one app at one provider: allowed or not, and the scopes they allowed. */
 export interface ConnectionPolicy {
+  /** Google decisions are valid only for the connection shown when the prompt opened. */
+  connectedAt?: number;
   allowed: boolean;
   scopes: string[];
 }
@@ -364,6 +389,7 @@ export interface ConnectionPolicy {
 export interface ProviderSummary {
   /** appOS can sign people in there: it has its OAuth client, or the provider needs none. */
   configured: boolean;
+  managed?: boolean;
   /** Who the user is connected as; null when not connected. */
   connected: (Who & { at: number }) | null;
   /** Per app DID: the user's decision. */

@@ -12,7 +12,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { CalendarEvent } from "../backend/src/index";
 
-type Status = { account?: string };
+type Status = { account?: string; viaAccount?: boolean };
 
 const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
 const DAYS = 14;
@@ -82,7 +82,7 @@ function span(e: CalendarEvent): string | undefined {
 type OnRead = (id: string) => (event: CalendarEvent | null) => void;
 
 /** One event; opened, it reads the event again, whole, and `onRead` puts that in the list in place of the one listed. */
-function EventRow({ worker, event, onRead }: { worker: LiveWorker; event: CalendarEvent; onRead: OnRead }) {
+function EventRow({ worker, event, onRead, viaAccount }: { viaAccount: boolean; worker: LiveWorker; event: CalendarEvent; onRead: OnRead }) {
   const [open, setOpen] = useState(false);
   const [fetched, setFetched] = useState(false);
   const [problem, setProblem] = useState<string>();
@@ -96,7 +96,7 @@ function EventRow({ worker, event, onRead }: { worker: LiveWorker; event: Calend
     const mine = ++reading.current;
     const put = onRead(event.id);
     try {
-      const r = await callDirect<{ event: CalendarEvent | null }>(worker, "event", event.id);
+      const r = await callDirect<{ event: CalendarEvent | null }>(worker, "event", event.id, viaAccount);
       if (mine !== reading.current) return;
       if (r.event) setFetched(true);
       put(r.event);
@@ -127,7 +127,7 @@ function EventRow({ worker, event, onRead }: { worker: LiveWorker; event: Calend
   );
 }
 
-function Events({ worker }: { worker: LiveWorker }) {
+function Events({ worker, viaAccount }: { worker: LiveWorker; viaAccount: boolean }) {
   const [events, setEvents] = useState<CalendarEvent[]>();
   /** Google has events past the ones listed (the read stopped at its most, 250). */
   const [more, setMore] = useState(false);
@@ -152,7 +152,7 @@ function Events({ worker }: { worker: LiveWorker }) {
     loadedFor.current = daysKey();
     const mine = ++reads.current;
     try {
-      const body = await callDirect<{ events: CalendarEvent[]; more: boolean }>(worker, "events", from.toISOString(), to.toISOString());
+      const body = await callDirect<{ events: CalendarEvent[]; more: boolean }>(worker, "events", from.toISOString(), to.toISOString(), viaAccount);
       if (mine !== reads.current) return;
       shown.current = mine;
       range.current = rangeOf(from, to);
@@ -227,7 +227,7 @@ function Events({ worker }: { worker: LiveWorker }) {
       {[...byDay].map(([key, list]) => (
         <section key={key} className="pt-5" data-day={key}>
           <h2 className="pb-1 text-title">{dayTitle(key)}</h2>
-          {list.length ? list.map((e) => <EventRow key={e.id} worker={worker} event={e} onRead={onRead} />) : <p className="py-2 text-muted-foreground">Nothing on.</p>}
+          {list.length ? list.map((e) => <EventRow viaAccount={viaAccount} key={e.id} worker={worker} event={e} onRead={onRead} />) : <p className="py-2 text-muted-foreground">Nothing on.</p>}
         </section>
       ))}
       {more ? (
@@ -256,7 +256,7 @@ function Accounts({ worker, google, problem, onChange, onDone }: { worker: LiveW
       </header>
       <main className="mx-auto max-w-2xl px-gutter py-4">
         <p>Calendar shows your Google Calendar's events, read-only. It never makes, changes or answers an event.</p>
-        <GoogleSetup worker={worker} client={googleCalendar} {...(google.account && { account: google.account })} {...(problem && { problem })} words={WORDS} onChange={onChange} />
+        <GoogleSetup viaAccount={google.viaAccount} worker={worker} client={googleCalendar} {...(google.account && { account: google.account })} {...(problem && { problem })} words={WORDS} onChange={onChange} />
       </main>
     </div>
   );
@@ -294,7 +294,7 @@ function App({ worker }: { worker: LiveWorker }) {
         </Button>
       </header>
       <main className="mx-auto max-w-3xl px-gutter pb-8">
-        <Events worker={worker} />
+        <Events key={google.account} worker={worker} viaAccount={!!google.viaAccount} />
         <p className="pt-6 text-meta text-muted-foreground">{google.account}, read-only.</p>
       </main>
     </div>
