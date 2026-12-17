@@ -630,7 +630,8 @@ function useLoaded<T>(load: (() => Promise<T>) | undefined): T | undefined {
 export default function Transcript({ prompt, trajectory }: { prompt?: () => Promise<string>; trajectory?: () => Promise<AtifTrajectoriesDocument> }) {
   const asked = useLoaded(prompt);
   const document = useLoaded(trajectory);
-  if ((prompt && asked === undefined) || (trajectory && !document)) return <p className="muted pad">Loading…</p>;
+  // Until the run is read (a moment, and the gallery reads it ahead: App.tsx), the tab is its empty frame.
+  if ((prompt && asked === undefined) || (trajectory && !document)) return <div className="transcript-scroll" />;
   const { turns, cwd } = turnsOf(document, asked);
   const model = document && modelOf(document);
   const firstAgent = turns.findIndex((t) => t.who === "agent");
