@@ -4,7 +4,8 @@
  * was doing (tap, typing, scroll; `load` in the first 5 s, else `idle`), and the web vitals past good (LCP 2.5 s, INP
  * 200 ms, CLS 0.1 in thousandths) once, as the page hides. Gathered by what they share and handed on every 15 s at
  * most, 20 groups at a time and 120 an hour. Times, element shapes (tag and data-slot or role, never text) and script
- * URLs without queries only.
+ * URLs without queries only, and the device and page state as fixed words (`device`: cores, memory, browser engine and
+ * form, power, and whether the frame came as the page was hidden or shown).
  *
  * Kept free of imports and of anything outside it: an app's page runs it stringified (inject.ts), the shell as it is
  * (error-filing.ts).
@@ -18,7 +19,7 @@ export function watchSlowSpots(emit: (report: Record<string, unknown>) => void):
   for (const [ev, type] of [["pointerdown", "tap"], ["keydown", "typing"], ["scroll", "scroll"], ["wheel", "scroll"]] as const)
     window.addEventListener(ev, (e) => void (lastAct = { type, at: e.timeStamp }), { capture: true, passive: true });
   const actOf = (start: number) => (lastAct && start - lastAct.at < 1000 && start >= lastAct.at - 50 ? lastAct.type : start - started < 5000 ? "load" : "idle");
-  type Group = { source: string; route: string; interaction: string; target?: string; count: number; durations: number[]; scripts?: unknown[]; blockingMs?: number; at: string };
+  type Group = { source: string; route: string; interaction: string; target?: string; count: number; durations: number[]; scripts?: unknown[]; blockingMs?: number; device?: string; at: string };
   const groups = new Map<string, Group>();
   let flushAt = 0;
   let hour = { start: Date.now(), sent: 0 };
@@ -30,8 +31,42 @@ export function watchSlowSpots(emit: (report: Record<string, unknown>) => void):
     hour.sent += batch.length;
     for (const g of batch) emit(g);
   };
-  const addPerf = (source: string, ms: number, interaction: string, extra: { target?: string; scripts?: { url: string; ms: number; invoker?: string }[]; blockingMs?: number } = {}) => {
+  // The device and the page's state, as fixed words, so a slow frame on a starved machine or a tab just back from the
+  // background reads apart from slow code (AUI-1027): "desktop chromium 8 cores 8 GB on battery after hidden". No UA
+  // string, no screen size.
+  const nav = navigator as Navigator & { deviceMemory?: number; userAgentData?: { mobile?: boolean; brands?: { brand: string }[] }; connection?: { saveData?: boolean }; getBattery?: () => Promise<{ charging: boolean; level: number }> };
+  const ua = nav.userAgent;
+  const engine = nav.userAgentData?.brands?.some((b) => b.brand === "Chromium") || /Chrome\/|Chromium\/|CriOS\//.test(ua) ? "chromium" : /Firefox\/|FxiOS\//.test(ua) ? "gecko" : /AppleWebKit\//.test(ua) ? "webkit" : "other";
+  const form = nav.userAgentData?.mobile ?? /Mobi|iPhone|iPad|Android/.test(ua) ? "phone" : "desktop";
+  let power = "";
+  try {
+    void nav.getBattery?.().then((b) => {
+      const read = () => void (power = b.charging ? "" : b.level <= 0.2 ? "battery low" : "on battery");
+      read();
+      (b as unknown as EventTarget).addEventListener?.("chargingchange", read);
+      (b as unknown as EventTarget).addEventListener?.("levelchange", read);
+    }, () => {});
+  } catch {
+    // No battery to read.
+  }
+  // When the page last changed between hidden and shown: a frame near it ran the catch-up work of a background tab.
+  let flippedAt = -Infinity;
+  addEventListener("visibilitychange", () => void (flippedAt = performance.now()), { capture: true });
+  const deviceOf = (start: number, end: number) =>
+    [
+      form,
+      engine,
+      nav.hardwareConcurrency > 0 && `${Math.min(nav.hardwareConcurrency, 256)} cores`,
+      typeof nav.deviceMemory === "number" && `${nav.deviceMemory} GB`,
+      power,
+      nav.connection?.saveData && "save-data",
+      flippedAt >= start - 1000 && flippedAt <= end && "after hidden",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  const addPerf = (source: string, ms: number, interaction: string, more: { target?: string; scripts?: { url: string; ms: number; invoker?: string }[]; blockingMs?: number } = {}, start = performance.now() - ms) => {
     if (!(ms >= 50)) return;
+    const extra = { ...more, device: deviceOf(start, start + ms) };
     const route = location.pathname;
     const key = [source, route, interaction, extra.target ?? "", extra.scripts?.[0]?.url ?? "", extra.scripts?.[0]?.invoker ?? ""].join("|");
     const g = groups.get(key);
@@ -74,9 +109,9 @@ export function watchSlowSpots(emit: (report: Record<string, unknown>) => void):
         .map((x) => ({ url: x.sourceURL ? urlShape(String(x.sourceURL)) : "inline", ...(x.sourceFunctionName && { fn: String(x.sourceFunctionName) }), ...(x.sourceCharPosition >= 0 && { char: x.sourceCharPosition }), ...(x.invoker && { invoker: urlShape(String(x.invoker)) }), ms: Math.round(x.duration || 0) }))
         .sort((a, b) => b.ms - a.ms)
         .slice(0, 3);
-      addPerf("loaf", e.duration, actOf(e.firstUIEventTimestamp > 0 ? e.firstUIEventTimestamp : e.startTime), { ...(scripts.length && { scripts }), ...(e.blockingDuration && { blockingMs: Math.round(e.blockingDuration) }) });
+      addPerf("loaf", e.duration, actOf(e.firstUIEventTimestamp > 0 ? e.firstUIEventTimestamp : e.startTime), { ...(scripts.length && { scripts }), ...(e.blockingDuration && { blockingMs: Math.round(e.blockingDuration) }) }, e.startTime);
     });
-  } else watch("longtask", {}, (e) => document.visibilityState === "visible" && addPerf("longtask", e.duration, actOf(e.startTime)));
+  } else watch("longtask", {}, (e) => document.visibilityState === "visible" && addPerf("longtask", e.duration, actOf(e.startTime), {}, e.startTime));
   let lcp: { ms: number; target?: string } | undefined;
   let lcpDone = false;
   // A page loaded or left in the background paints its LCP whenever it's shown, minutes later: only count paints from

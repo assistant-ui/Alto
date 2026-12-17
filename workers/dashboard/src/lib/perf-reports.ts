@@ -19,6 +19,8 @@ export interface PerfReport {
   durations: number[];
   scripts?: { url: string; fn?: string; char?: number; invoker?: string; ms: number }[];
   blockingMs?: number;
+  /** The device and the page's state in fixed words (slow-spots.ts): "desktop chromium 8 cores 8 GB on battery after hidden". */
+  device?: string;
   at: string;
 }
 
@@ -57,8 +59,9 @@ export function cleanPerfReport(raw: unknown): PerfReport | undefined {
   }).slice(0, 3);
   const target = text(r.target, 120);
   const blockingMs = num(r.blockingMs, 600_000);
+  const device = typeof r.device === "string" && /^[\w .-]{1,80}$/.test(r.device) ? r.device : undefined;
   const at = typeof r.at === "string" && !Number.isNaN(Date.parse(r.at)) ? new Date(r.at).toISOString() : new Date().toISOString();
-  return { source, route, interaction, ...(target && { target }), count, durations, ...(scripts.length && { scripts }), ...(blockingMs && { blockingMs }), at };
+  return { source, route, interaction, ...(target && { target }), count, durations, ...(scripts.length && { scripts }), ...(blockingMs && { blockingMs }), ...(device && { device }), at };
 }
 
 /** A request's `{ app, version?, reports }` reports, checked: undefined unless an array of at most MAX_PERF; the rest dropped. */
