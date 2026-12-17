@@ -6,6 +6,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { Group, Panel, Separator, usePanelRef, type Layout, type LayoutChangedMeta } from "react-resizable-panels";
 import { IconButton } from "./Button";
+import { useKept } from "../lib/use-kept";
 import { IconSwap, type IconName } from "./Icon";
 
 export type Side = "left" | "right" | "bottom";
@@ -33,8 +34,6 @@ const watchNarrow = (changed: () => void) => {
 };
 const useIsMobile = () => useSyncExternalStore(watchNarrow, () => matchMedia(NARROW).matches);
 
-const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
-
 type PanelsContextValue = {
   isOpen: (side: Side) => boolean;
   toggle: (side: Side) => void;
@@ -59,7 +58,8 @@ function PanelToggle({ side, close = false }: { side: Side; close?: boolean }) {
   return (
     <IconButton
       label={label}
-      data-tip={`${label} ${MOD}${key.toUpperCase()}`}
+      tip={label}
+      shortcut={`mod+${key}`}
       className="panel-toggle"
       aria-pressed={close ? undefined : open}
       data-filled={open && !close && fill ? "" : undefined}
@@ -280,7 +280,7 @@ export function Split({ id, side, size, open, onOpenChange, children }: {
   );
 }
 
-export function Panels({ left, right, bottom, headers = {}, names, sizes, defaultOpen, children }: {
+export function Panels({ left, right, bottom, headers = {}, names, sizes, defaultOpen, keep, children }: {
   left?: ReactNode;
   right?: ReactNode;
   bottom?: ReactNode;
@@ -291,6 +291,8 @@ export function Panels({ left, right, bottom, headers = {}, names, sizes, defaul
   sizes?: Partial<Record<Side, Size>>;
   /** The left panel alone, by default. */
   defaultOpen?: Partial<Record<Side, boolean>>;
+  /** Where the panels that are open are kept on this device (useKept's key), so a reload finds them as they were left. */
+  keep?: string;
   children: ReactNode;
 }) {
   const isMobile = useIsMobile();
@@ -298,7 +300,7 @@ export function Panels({ left, right, bottom, headers = {}, names, sizes, defaul
   const hasRight = right != null;
   const hasBottom = bottom != null;
   const has = useMemo(() => ({ left: hasLeft, right: hasRight, bottom: hasBottom }), [hasLeft, hasRight, hasBottom]);
-  const [open, setOpen] = useState({ left: true, right: false, bottom: false, ...defaultOpen });
+  const [open, setOpen] = useKept(keep, { left: true, right: false, bottom: false, ...defaultOpen });
   // The side sheet that is up, on a phone. It is separate from the rails so a sheet never pops open by itself on the
   // way down from a wide screen.
   const [sheet, setSheet] = useState<"left" | "right" | null>(null);

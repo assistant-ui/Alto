@@ -1,4 +1,4 @@
-// Screenshots of every example with its app running, then of its Source: desktop in Chromium, phone in WebKit.
+// Screenshots of every example with its app running, then of its Code: desktop in Chromium, phone in WebKit.
 //
 //   node scripts/shots.ts <out dir> <base URL> [slug…]
 import { mkdirSync } from "node:fs";
@@ -34,7 +34,7 @@ for (const target of targets) {
     const file = resolve(out, `${slug}-${target.name}.png`);
     await page.screenshot({ path: file, fullPage: true });
     console.log(file);
-    // Then its first Source tab (Source, or Host Source): the file tree and the code (@pierre/diffs draws it in a shadow
+    // Then its first Code tab (Code, or Host Code): the file tree and the code (@pierre/diffs draws it in a shadow
     // root).
     await page.getByRole("tablist", { name: "View" }).getByRole("tab").nth(1).click();
     await page.locator(".source-pane .code pre").waitFor({ timeout: 10_000 });

@@ -16,12 +16,12 @@ const USAGE = `apposd: an appOS host on this machine; each live file runs walled
 
   apposd init [--name <your name>] [--data <dir>]
       Makes this host's owner, and asks for the password that approves appOS on it.
-      --password-stdin reads the password from stdin instead (for scripts).
+      For scripts, pass --name and read the password from stdin with --password-stdin.
   apposd start [--port 8787] [--listen 127.0.0.1] [--origin <url>] [--data <dir>]
                [--always-on] [--local-network] [--box-memory-mb 256] [--call-ms 10000] [--max-boxes 32]
       Serves the host. --origin is the address appOS reaches it at, https on port 443 with no port in it
-      (https://home-server.example.ts.net); it defaults to http://localhost:<port>, which appOS on this
-      machine can use.
+      (https://home-server.example.ts.net). The default is http://localhost:<port>, or http://localhost
+      on port 80, which appOS on this machine can use.
   apposd passwd [--data <dir>]
       Changes the password, and signs every appOS shell out of this host.
   apposd devices [--data <dir>]
@@ -65,7 +65,7 @@ async function main(argv: string[]): Promise<number> {
     strict: true,
     allowPositionals: command === "revoke",
   });
-  if (values.help || !command || command === "help") {
+  if (values.help || !command || command === "help" || command === "--help" || command === "-h") {
     console.log(USAGE);
     return command ? 0 : 2;
   }
@@ -105,10 +105,15 @@ async function main(argv: string[]): Promise<number> {
       const existing = store.owner();
       if (command === "init" && existing) throw new Usage(`This host already has an owner (${existing.name}). To change the password: apposd passwd`);
       if (command === "passwd" && !existing) throw new Usage("This host has no owner yet. Run: apposd init");
-      const password = await readPassword(values["password-stdin"] === true);
+      const fromStdin = values["password-stdin"] === true;
+      const suppliedName = values.name?.trim();
+      if (command === "init" && fromStdin && !suppliedName)
+        throw new Usage("Pass a non-empty --name <your name> when using init --password-stdin.");
+      const password = await readPassword(fromStdin);
       const hash = await hashPassword(password);
       if (command === "init") {
-        const name = values.name?.trim() || (await ask("Your name, as appOS shows this host's account: ")).trim();
+        const name =
+          suppliedName || (await ask("Your name, as appOS shows this host's account: ")).trim();
         if (!name) throw new Usage("Give a name: apposd init --name <your name>");
         store.setOwner({ id: `u_${randomBytes(12).toString("base64url")}`, name: name.slice(0, 100), password: hash });
         console.log(`apposd: ${name} owns this host. Start it with: apposd start${values.data ? ` --data ${dataDir}` : ""}`);
@@ -126,7 +131,7 @@ async function main(argv: string[]): Promise<number> {
 
   if (command === "start") {
     const port = int(values.port, "--port", 8787);
-    const origin = values.origin ?? `http://localhost:${port}`;
+    const origin = values.origin ?? (port === 80 ? "http://localhost" : `http://localhost:${port}`);
     const callMs = int(values["call-ms"], "--call-ms", DEFAULT_LIMITS.callMs);
     const host = await createApposd({
       dataDir,
@@ -143,21 +148,7 @@ async function main(argv: string[]): Promise<number> {
       const linux = process.platform === "linux" ? `\nOn Linux, see README.md's "Run it on Linux" for bubblewrap and AppArmor.` : "";
       throw new Error(`this machine can't run a file's box, so the host won't start: ${e instanceof Error ? e.message : String(e)}${linux}`, { cause: e });
     }
-    const pending = new Set<Promise<Response>>();
-    const server = await listenFetch(
-      {
-        async fetch(request) {
-          const response = Promise.resolve(host.fetch(request));
-          pending.add(response);
-          try {
-            return await response;
-          } finally {
-            pending.delete(response);
-          }
-        },
-      },
-      { port, host: values.listen ?? "127.0.0.1" },
-    );
+    const server = await listenFetch({ fetch: host.fetch }, { port, host: values.listen ?? "127.0.0.1" });
     console.error(`[apposd] listening on ${values.listen ?? "127.0.0.1"}:${server.port}, data in ${dataDir}`);
     // The shell checks that the host names itself by the address typed, so only this one adds it.
     console.error(`[apposd] Add it in appOS (Settings → Accounts → Add account → Custom) as: ${host.origin}`);
@@ -166,16 +157,8 @@ async function main(argv: string[]): Promise<number> {
       if (closing) return;
       closing = true;
       console.error("[apposd] stopping: every box ends, every file stays.");
-      const drained = server.close();
-      // Give ordinary responses one call window to finish. A live stream can otherwise keep the listener open forever.
-      const deadline = setTimeout(() => server.server.closeAllConnections(), Math.min(callMs, 2_147_483_647));
-      try {
-        await drained;
-      } finally {
-        clearTimeout(deadline);
-      }
-      // Disconnecting a client can precede its handler's last write to the store.
-      await Promise.allSettled(pending);
+      // Responses get one call window to finish, then open streams are cut; it resolves once every handler settled.
+      await server.close(Math.min(callMs, 2_147_483_647));
       await host.close();
       process.exit(0);
     };
@@ -221,10 +204,12 @@ function ask(question: string, hidden = false): Promise<string> {
         if (s.includes(question)) process.stderr.write(question);
       };
     }
+    // Ctrl-D closes the prompt without calling its answer callback.
+    rl.once("close", () => resolve(""));
     rl.question(question, (answer) => {
+      resolve(answer);
       rl.close();
       if (hidden) process.stderr.write("\n");
-      resolve(answer);
     });
   });
 }

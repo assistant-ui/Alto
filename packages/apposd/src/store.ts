@@ -52,6 +52,8 @@ const REPORTS_PER_APP = 200;
 
 export type Store = ReturnType<typeof openStore>;
 
+export const fileMinute = (at: number) => Math.floor(at / 60_000) * 60_000;
+
 export function openStore(path: string) {
   const db = new DatabaseSync(path);
   db.exec(`
@@ -250,7 +252,8 @@ export function openStore(path: string) {
       db.prepare("UPDATE files SET ran = ? WHERE id = ?").run(ran, id);
     },
     touch(id: string, at: number) {
-      db.prepare("UPDATE files SET updated = ? WHERE id = ?").run(at, id);
+      // The shell lists whole minutes. The first commit in a newer minute must survive a restart.
+      db.prepare("UPDATE files SET updated = ? WHERE id = ? AND updated < ?").run(at, id, fileMinute(at));
     },
     beginFileDeletion(id: string, did: string): boolean {
       // The trigger records the cleanup in the same transaction that takes the file out of view.

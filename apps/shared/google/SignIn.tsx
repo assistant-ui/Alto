@@ -90,24 +90,17 @@ export function GoogleSetup({ worker, client, account, problem: backendProblem, 
     );
   if (state.status === "needs-client")
     return (
-      <section className="space-y-2 py-3">
-        <h3 className="font-medium">Your own Google OAuth client</h3>
+      <section className="flex flex-col gap-2 py-3">
+        <h3 className="font-medium">Google OAuth client</h3>
         <p className="text-meta text-muted-foreground">
-          {app} reads {service} with an OAuth client from your own Google Cloud project, so {yours} goes from Google to you and no one else. In Google Cloud:
+          In Google Cloud, enable the {api}. Set consent to External and Testing, then add yourself as a test user. Under Credentials, create a Web application OAuth client. {app} requests only {scope}.
         </p>
-        <ol className="list-decimal space-y-1 pl-5 text-meta text-muted-foreground">
-          <li>Turn on the {api}.</li>
-          <li>Set up the consent screen: External, Testing, with yourself as a test user.</li>
-          <li>Under Credentials, create an OAuth client ID of type Web application.</li>
-          <li>
-            Add this authorized redirect URI: <code className="break-all">{state.redirectUri}</code>
-          </li>
-        </ol>
         <p className="text-meta text-muted-foreground">
-          {app} asks only for {scope}. appOS stores the client sealed and never shows it again.
+          Authorized redirect URI
+          <code className="block select-all [overflow-wrap:anywhere]">{state.redirectUri}</code>
         </p>
         <form
-          className="flex flex-col gap-2"
+          className="flex flex-col gap-2 pt-4"
           onSubmit={(e) => {
             e.preventDefault();
             step(() => state.setClient({ id: id.trim(), secret: secret.trim() }));

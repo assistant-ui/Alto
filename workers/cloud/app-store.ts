@@ -34,7 +34,8 @@ import { fromBase64 } from "../dashboard/src/lib/swbn/keys";
 import { fail, json } from "./answers";
 import { mintBundlesInUse } from "./mint";
 import { SecretsError, verifySecrets } from "./secrets";
-import { BUNDLE_HTTP, type Env, LIMITS, STORE_CATALOG, bundleKey, didFetcher, jsonBody, listedKey, log, readFeed } from "./worker";
+import { STORE_CATALOG } from "./names";
+import { BUNDLE_HTTP, type Env, LIMITS, bundleKey, didFetcher, jsonBody, listedKey, log, readFeed } from "./worker";
 
 /** How long an upload in parts stays open with no part coming (AppStore.beginParts), and at most, from its start. */
 const UPLOAD_IDLE_MS = 30 * 60_000;

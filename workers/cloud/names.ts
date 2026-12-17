@@ -1,0 +1,8 @@
+// Names shared across the cloud's modules. Not in worker.ts: workerd takes each of the main module's exports for an
+// entrypoint and refuses to start (wrangler dev) on one that is a string.
+
+/** One AppStore instance reserved for the Store's derived index. App instances are named by DID. */
+export const STORE_CATALOG = "store-catalog";
+
+/** Set by the runner on its own refusal of an agent's token (the edge answers it as nothing at the address). */
+export const AGENT_REFUSED = "x-appos-agent-refused";

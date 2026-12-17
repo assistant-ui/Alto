@@ -195,13 +195,10 @@ const apposOf = (manifest: Record<string, unknown>): Record<string, unknown> =>
  */
 export function manifestRewriter(wbn: Uint8Array): ((edit: (manifest: Record<string, unknown>) => Record<string, unknown>) => Uint8Array) | undefined {
   const wbnRead = readWbn(wbn);
-  const { primary, responses, byPath } = wbnRead;
+  const { primary, byPath } = wbnRead;
   const found = findManifestAt(wbnText(wbnRead), primary ?? "/");
   if (!found) return undefined;
-  const alias = (path: string) => path === "/" || byPath.has(`${path}/index.html`);
-  const files: PackFile[] = responses
-    .filter((r) => r.status === 200 && r.path !== STARTUP_MARKER && !r.path.startsWith(`${CHUNKS_PREFIX}/`) && !alias(r.path))
-    .map((r) => ({ path: r.path, body: r.body }));
+  const files = packedFiles(wbnRead);
   // The Vite hint is a build input only. Recover its file set from the original packing boundary.
   const marker = byPath.get(STARTUP_MARKER);
   if (marker) {
@@ -213,6 +210,14 @@ export function manifestRewriter(wbn: Uint8Array): ((edit: (manifest: Record<str
     const body = `${JSON.stringify(edit(found.manifest as Record<string, unknown>), null, 2)}\n`;
     return packFiles(files.map((f) => (f.path === found.path ? { path: f.path, body } : f)));
   };
+}
+
+/** The files packFiles was given for a .wbn it wrote: its responses but the startup marker, chunk tables and directory aliases. */
+export function packedFiles({ responses, byPath }: Pick<ReturnType<typeof readWbn>, "responses" | "byPath">): PackFile[] {
+  const alias = (path: string) => path === "/" || byPath.has(`${path}/index.html`);
+  return responses
+    .filter((r) => r.status === 200 && r.path !== STARTUP_MARKER && !r.path.startsWith(`${CHUNKS_PREFIX}/`) && !alias(r.path))
+    .map((r) => ({ path: r.path, body: r.body }));
 }
 
 /** The manifest's appos.build in a .wbn, when it has a manifest with one. */

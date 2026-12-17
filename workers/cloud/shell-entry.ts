@@ -44,7 +44,8 @@ import { agentsRoute } from "./agent-sessions-routes";
 import { SESSION_APP } from "./agent-sessions";
 import { deviceSummary, parseDevice, parsePushPolicy, pushDeviceId, pushEndpoint, vapidKey, type PushDevice, type PushDeviceSummary, type PushPolicy, type PushSummary } from "./push";
 import type { AppStore } from "./app-store";
-import { Drive, type DriveOp, type Env, LIMITS, type Profile, STORE_CATALOG, aiBudget, aiGrant, bundleKey, getPublicWith, jsonBody, log, platformKeys, safeDecode, shellOrigins, storeOrigins } from "./worker";
+import { STORE_CATALOG } from "./names";
+import { Drive, type DriveOp, type Env, LIMITS, type Profile, aiBudget, aiGrant, bundleKey, getPublicWith, jsonBody, log, platformKeys, safeDecode, shellOrigins, storeOrigins } from "./worker";
 
 class BodyTooBig extends Error {}
 

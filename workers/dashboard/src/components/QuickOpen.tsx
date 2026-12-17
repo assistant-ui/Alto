@@ -1,6 +1,7 @@
 // Quick open (⌘K or Ctrl+K, Layout.tsx): an app, a draft in Dev, a file on this device or any host, or a place in appOS
 // (Settings and its panes, accounts, Dev), found by name and opened as Home and appOS's menus open it. Names only (appos-ui/find,
-// as the Files app's search), never what's in a file.
+// as the Files app's search), never what's in a file. The tabs along its foot (the design system's CommandPalette's) keep
+// it to one kind.
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { findByName } from "appos-ui/find";
@@ -36,6 +37,12 @@ const PLACES: ({ name: string; meta: string } & Where)[] = [
   { name: "Dev", path: "/dev", meta: PRODUCT_NAME },
 ];
 
+/** The tabs along its foot: everything, or one kind of thing. */
+const TABS = ["All", "Apps", "Files", "Drafts", "Settings"] as const;
+type Tab = (typeof TABS)[number];
+/** One of a kind, for saying there is none. */
+const ONE = { Apps: "app", Files: "file", Drafts: "draft", Settings: "setting" } as const;
+
 /** Where a pick goes: a tab (an app's file, or its start page), a page of the shell, or a pane of Settings. */
 type Where = { tab: string } | { path: string } | { settings: SettingsPane };
 
@@ -50,6 +57,7 @@ export function QuickOpen({ onClose }: { onClose: () => void }) {
   const [drafts, setDrafts] = useState<DevAppSummary[]>([]);
   const [tree, setTree] = useState<{ files: HomeFile[]; folders: HostFolder[] } | Error>();
   const [query, setQuery] = useState("");
+  const [tab, setTab] = useState<Tab>("All");
   const [picked, setPicked] = useState<string>();
   const [opening, setOpening] = useState<string>();
   const [error, setError] = useState<string>();
@@ -84,21 +92,18 @@ export function QuickOpen({ onClose }: { onClose: () => void }) {
   // A dev app put on the home screen is that app there (an App hit), not a draft, as Home and Developer count it.
   const installed = new Set((apps instanceof Error ? [] : apps).map((a) => a.id));
   const unpromoted = drafts.filter((d) => !promotedApp(d, installed));
+  const kinds: Record<Exclude<Tab, "All">, Hit[]> = {
+    Apps: (apps instanceof Error ? [] : apps).map((a) => ({ key: `app:${a.id}`, name: a.name, meta: "App", icon: { name: a.name, icon: a.icon, appKey: a.key }, open: async () => ({ tab: await openApp(a.id) }) })),
+    Drafts: unpromoted.map((d) => ({ key: `draft:${d.id}`, name: d.name, meta: "Draft", icon: { name: d.name, icon: d.icon, appKey: d.id }, open: async () => ({ path: `/dev/${d.id}` }) })),
+    Settings: PLACES.filter((p) => store || p !== STORE).map(({ name, meta, ...to }) => ({ key: `place:${name}`, name, meta, icon: SHELL_ICON, open: async () => to })),
+    Files: files,
+  };
   const typed = query.trim();
-  // Nothing typed: Home's files in Home's order (the last opened first). Typed: apps, drafts, appOS's places, then files,
-  // best match first; equal ones keep that order, so "mark" puts the Markdown app ahead of a file called "Markdown notes".
-  const found = !typed
-    ? files
-    : findByName<Hit>(
-        [
-          ...(apps instanceof Error ? [] : apps).map((a): Hit => ({ key: `app:${a.id}`, name: a.name, meta: "App", icon: { name: a.name, icon: a.icon, appKey: a.key }, open: async () => ({ tab: await openApp(a.id) }) })),
-          ...unpromoted.map((d): Hit => ({ key: `draft:${d.id}`, name: d.name, meta: "Draft", icon: { name: d.name, icon: d.icon, appKey: d.id }, open: async () => ({ path: `/dev/${d.id}` }) })),
-          ...PLACES.filter((p) => store || p !== STORE).map(({ name, meta, ...to }): Hit => ({ key: `place:${name}`, name, meta, icon: SHELL_ICON, open: async () => to })),
-          ...files,
-        ],
-        typed,
-        (h) => h.name,
-      );
+  // All, nothing typed: Home's files in Home's order (the last opened first). Typed: apps, drafts, appOS's places, then
+  // files, best match first; equal ones keep that order, so "mark" puts the Markdown app ahead of a file called
+  // "Markdown notes". Another tab is its kind alone: all of it, or what of it matches.
+  const among = tab === "All" ? [...kinds.Apps, ...kinds.Drafts, ...kinds.Settings, ...files] : kinds[tab];
+  const found = typed ? findByName<Hit>(among, typed, (h) => h.name) : tab === "All" ? files : among;
   const shown = found.slice(0, SHOWN);
   // The pick follows its row as files join the list; the top one until another is picked.
   const pick = Math.max(0, shown.findIndex((h) => h.key === picked));
@@ -124,15 +129,15 @@ export function QuickOpen({ onClose }: { onClose: () => void }) {
     document.getElementById(`quick-open-${i}`)?.scrollIntoView({ block: "nearest" });
   };
 
-  // Apps are listed only once a name is typed, so their error shows only then.
+  // Under All, apps are listed only once a name is typed, so their error shows only then.
   const appsNote =
-    typed && apps instanceof Error ? (
+    (tab === "Apps" || (tab === "All" && typed)) && apps instanceof Error ? (
       <p className="error quick-open-note" role="alert">
         Couldn't list your apps: {apps.message}
       </p>
     ) : null;
   const filesNote =
-    tree instanceof Error ? (
+    tab !== "All" && tab !== "Files" ? null : tree instanceof Error ? (
       <p className="error quick-open-note" role="alert">
         Couldn't list your files: {tree.message}
       </p>
@@ -204,11 +209,16 @@ export function QuickOpen({ onClose }: { onClose: () => void }) {
       ) : (
         <>
           {appsNote}
-          {filesNote ?? (
-            <p className="quick-open-note">
-              {typed ? `Nothing is called “${typed}”. Quick open looks at the names of apps, files and settings, not what's in files.` : "No files yet. Open an app to make one."}
-            </p>
-          )}
+          {filesNote ??
+            (appsNote && tab === "Apps" ? null : (
+              <p className="quick-open-note">
+                {tab !== "All" && tab !== "Files"
+                  ? typed ? `No ${ONE[tab]} is called “${typed}”.` : `No ${tab.toLowerCase()} yet.`
+                  : typed
+                    ? tab === "All" ? `Nothing is called “${typed}”. Quick open looks at the names of apps, files and settings, not what's in files.` : `No file is called “${typed}”. Quick open looks at files' names, not what's in them.`
+                    : "No files yet. Open an app to make one."}
+              </p>
+            ))}
         </>
       )}
       {error && (
@@ -216,6 +226,24 @@ export function QuickOpen({ onClose }: { onClose: () => void }) {
           {error}
         </p>
       )}
+      <div className="quick-open-foot" role="tablist" aria-label="Filter results">
+        {TABS.map((name) => (
+          <button
+            key={name}
+            type="button"
+            role="tab"
+            aria-selected={name === tab}
+            // A press keeps the caret in the field, so typing goes on.
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              setTab(name);
+              setPicked(undefined);
+            }}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
     </Dialog>
   );
 }

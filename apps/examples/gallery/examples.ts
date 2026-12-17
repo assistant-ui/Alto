@@ -130,7 +130,7 @@ function build(): Example[] {
 export const examples = build();
 
 /**
- * Where a README link goes in the gallery: a file of the example opens in its Source tab ("app/main.tsx"), a file of
+ * Where a README link goes in the gallery: a file of the example opens in its Code tab ("app/main.tsx"), a file of
  * another example opens in that one's ("../../04-ai/01-ai/app/main.tsx"). Anything else (a URL, "#…") is left as written.
  */
 export function linkHref(example: Example, href: string): string {

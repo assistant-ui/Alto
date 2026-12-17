@@ -39,7 +39,7 @@ export const TOOL_DEFS: ToolDef[] = [
       "Creates a dev app: an app whose source files live in appOS and reload live as you " +
       "write them. Plain HTML, CSS and ES modules run with no build step; bare imports " +
       "(e.g. react) need an import map, e.g. to https://esm.sh. The html template starts " +
-      "with index.html, main.js and style.css; react adds React's own files (/react/) and an " +
+      "with index.html, main.js and style.css, a welcome page to write over; react adds React's own files (/react/) and an " +
       "import map to them; empty has no files.",
     inputSchema: {
       type: "object",

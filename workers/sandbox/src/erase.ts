@@ -1,7 +1,7 @@
 // Erasing an origin whole: an app's (boot.ts) or its companion's (companion.ts). What the app stored and what the
 // sandbox kept go alike, so nothing the app wrote outlives it. A page sweeps what it can reach, then the sandbox's
 // server answers CLEAR_PATH with Clear-Site-Data, which also takes what a page can't: a database another page holds
-// open, the service worker, the HTTP cache. Whatever is still there after both is an error the person sees.
+// open, the service worker. Whatever is still there after both is an error the person sees.
 import { CLEAR_PATH } from "./config";
 
 /** How long a database another page holds open may take to go. */

@@ -5,7 +5,7 @@
 // Everything goes through the dashboard's own worker (workers/dashboard/worker.ts):
 // /api/auth/* (aui-auth, host-only cookies the page never reads) and
 // /api/cloud/* (forwarded to the cloud with the access token). The Vite dev
-// server has neither, so a dev dashboard shows the cloud as unavailable.
+// server passes both to that worker and a local cloud (scripts/dev-backend.ts).
 import { bundleHash } from "./swbn/verify";
 import { uploadParts } from "./swbn/parts";
 import { startWork } from "./work";

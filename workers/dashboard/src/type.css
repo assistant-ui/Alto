@@ -1,0 +1,33 @@
+/* The shell's type, in one place: its two families, its three weights and its sizes. styles.css imports this first,
+   and its rules take their font from here. The sizes are the appOS design system's type set (Base,
+   src/styles/tokens.json), by its names. A size written in px in a rule is off this scale. */
+:root {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  /* Three weights. Medium is ordinary text. Bold is what stands out: titles of rows and dialogs, buttons, the selected
+     tab. Extra bold is the heaviest there is. The system's font draws 450; a font with fixed weights rounds it to 400. */
+  --weight-medium: 400;
+  --weight-bold: 450;
+  --weight-extra-bold: 500;
+  /* Each size, and the line height that goes with it where a rule sets one (the rest take the root's 1.5). */
+  --text-caption: 12px; /* Second lines and fine print: a row's meta, a menu item's description, notes, badges, code. */
+  --leading-caption: 16px;
+  --text-ui: 13px; /* Most of the shell: menu rows, buttons, tabs, file names, descriptions, notices, tooltips. */
+  --leading-ui: 18px;
+  --text-body: 14px; /* The root's size: panel headers, titles of rows and cards, Settings' rows, fields. */
+  --leading-body: 20px;
+  --text-heading: 16px; /* Headings in a dialog or a page's section, the sidebar's title, quick open's field. */
+  --leading-heading: 22px;
+  --text-title-lg: 24px; /* A page's title: Developer, Settings, an app's About. */
+  --text-display: 28px; /* Home's title. */
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  line-height: 1.5;
+  /* As the design system draws its text: without it macOS thickens every letter, and 400 reads as heavier than it is. */
+  -webkit-font-smoothing: antialiased;
+}
+
+code,
+pre {
+  font-family: var(--font-mono);
+}

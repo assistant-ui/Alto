@@ -11,7 +11,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [react(), exampleRoutes(), mode === "app" && appos({ out: "dist-app/gallery.wbn", server: { main: "gallery/app-server.ts", routes: ["/api/[route]"] } })],
   // The source viewer's grammars: only the examples' languages (gallery/shiki-langs.ts), not all of Shiki's.
   resolve: { alias: [{ find: /^shiki\/langs$/, replacement: fileURLToPath(new URL("gallery/shiki-langs.ts", import.meta.url)) }] },
-  // An example's .gitignore, read raw for its Source tab, would otherwise be a chunk named .gitignore_raw-<hash>.js: a
+  // An example's .gitignore, read raw for its Code tab, would otherwise be a chunk named .gitignore_raw-<hash>.js: a
   // dotfile, which static hosts may skip.
   build: {
     outDir: mode === "app" ? "dist-app" : "dist",

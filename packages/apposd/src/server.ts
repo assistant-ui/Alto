@@ -3,12 +3,11 @@
 // which runs in a Pinboard instance with a walled box of its own (files.ts).
 import { randomBytes } from "node:crypto";
 import { rm } from "node:fs/promises";
-import { createReadStream, mkdirSync } from "node:fs";
-import { Readable } from "node:stream";
+import { mkdirSync, openAsBlob } from "node:fs";
 import { join } from "node:path";
 import { createWorker } from "@assistant-ui/pinboard";
 import { Hono } from "hono";
-import { bundlePath, keepBundle } from "./bundles.ts";
+import { bundlePath, keepBundle, keptBuild } from "./bundles.ts";
 import { createAppTokens } from "./dbat.ts";
 import { b64url, replayStore } from "./dpop.ts";
 import { systemLookup, type Lookup } from "./egress.ts";
@@ -27,6 +26,7 @@ import {
   parseDid,
   parseHostLiveWorkerId,
   parseLiveWorkerId,
+  rangeAnswer,
   releaseLess,
   releaseOf,
   shellOnlyCall,
@@ -35,7 +35,7 @@ import {
 } from "./kit.ts";
 import { createSessions } from "./session.ts";
 import { cors, createSignIn, readBytes, type Authorized } from "./signin.ts";
-import { openStore, type FileRow, type Store } from "./store.ts";
+import { fileMinute, openStore, type FileRow, type Store } from "./store.ts";
 
 export interface ApposdOptions {
   /** Where apposd keeps everything: its records, the builds, each file's box folder and the host's folder for it. */
@@ -144,6 +144,7 @@ export async function createApposd(options: ApposdOptions) {
           activeFiles,
           dataDir,
           origin,
+          now,
           limits: { ...DEFAULT_LIMITS, ...options.limits },
           ...(options.lookup ? { lookup: options.lookup } : {}),
           onLog: options.onLog ?? ((file, line) => log(`${file}: ${printable(line)}`)),
@@ -173,20 +174,30 @@ export async function createApposd(options: ApposdOptions) {
     name: f.className,
     role: "owner" as const,
     ...(f.home ? { home: true as const } : {}),
-    updated: Math.floor(f.updated / 60_000) * 60_000,
+    updated: fileMinute(f.updated),
   });
   const bundleUrl = (hash: string) => `${origin}/apps/${hash}.swbn`;
   const hostName = new URL(origin).host;
 
-  /** The build the shell runs (x-appos-client-hash) against the file's: a newer one the host keeps moves the file to it. */
+  /**
+   * The build the shell runs (x-appos-client-hash) against the file's: a newer one the host keeps moves the file to it.
+   * A file never moves to a build older than file.ran, the newest build its data has run.
+   */
   function gate(file: FileRow, hash: string | null): Response | undefined {
     if (!hash) return fail(400, "client-version", "Send x-appos-client-hash: the hash of the build the shell runs.");
-    if (hash === file.build) return undefined;
-    const build = store.build(hash);
+    const build = keptBuild({ store, dataDir }, hash);
     if (!build || build.did !== file.did) return fail(409, "bundle-unknown", "Send this build of the app first.", { hash });
+    if (hash === file.build) return undefined;
     const running = store.build(file.build);
     // The owner's own newer client is the owner's approval, as in the cloud; an older one is served by the newer build.
-    if (!running || releaseLess(releaseOf(running.record), releaseOf(build.record))) store.setBuild(file.id, hash, now());
+    const newer = running && releaseLess(releaseOf(running.record), releaseOf(build.record));
+    if (!newer && running && keptBuild({ store, dataDir }, file.build)) return undefined;
+    // The file's build can't run here (its files are gone). The shell's own build takes over unless the file's data
+    // already ran a newer build than it: older code never runs on data a newer build's onUpgrade changed.
+    const ran = file.ran && store.build(file.ran);
+    if (!newer && file.ran && hash !== file.ran && (!ran || releaseLess(releaseOf(build.record), releaseOf(ran.record))))
+      return fail(409, "build-gone", "This file ran a newer build of the app than this one, and its build's files are gone from this host. Open it from an appOS that runs that build; it sends the build again.", { hash: file.build });
+    store.setBuild(file.id, hash, now());
     return undefined;
   }
 
@@ -394,7 +405,7 @@ export async function createApposd(options: ApposdOptions) {
       if (!CLASS_RE.test(className)) return fail(400, "bad-class", "Not a class name.");
       const hash = request.headers.get("x-appos-client-hash");
       if (!hash) return fail(400, "client-version", "Send x-appos-client-hash: the hash of the build the shell runs.");
-      const build = store.build(hash);
+      const build = keptBuild({ store, dataDir }, hash);
       if (!build || build.did !== app) return fail(409, "bundle-unknown", "Send this build of the app first.", { hash });
       if (!build.record.backend?.classes.includes(className)) return fail(404, "no-class", `This app's backend has no class ${className}.`);
       if (url.searchParams.has("home")) {
@@ -474,10 +485,21 @@ export async function createApposd(options: ApposdOptions) {
   // .wbn at the same hash is the same build (the format since AUI-846).
   http.get("/apps/:file", async (c) => {
     const m = /^(.+)\.s?wbn$/.exec(c.req.param("file"));
-    if (!m || !BUNDLE_HASH.test(m[1]!) || !store.build(m[1]!)) return fail(404, "no-bundle", "No such build here.");
-    const bytes = Readable.toWeb(createReadStream(bundlePath(dataDir, m[1]!))) as ReadableStream<Uint8Array>;
-    return new Response(bytes, { headers: { ...cors(), "content-type": "application/webbundle", "cache-control": "public, max-age=31536000, immutable" } });
+    if (!m || !BUNDLE_HASH.test(m[1]!) || !keptBuild({ store, dataDir }, m[1]!)) return fail(404, "no-bundle", "No such build here.");
+    const bundle = await openAsBlob(bundlePath(dataDir, m[1]!));
+    const headers = new Headers({ ...cors(), "content-type": "application/webbundle" });
+    // HEAD describes the whole bundle. An If-Range validator can't match without an ETag or Last-Modified.
+    const rangeHeader =
+      c.req.method === "GET" && !c.req.raw.headers.has("if-range")
+        ? c.req.raw.headers.get("range")
+        : null;
+    const { status, body, range } = rangeAnswer(rangeHeader, 200, bundle.size, headers);
+    if (!body) return new Response(null, { status, headers });
+    headers.set("cache-control", "public, max-age=31536000, immutable");
+    if (c.req.method === "HEAD") return new Response(null, { status, headers });
+    return new Response(range ? bundle.slice(range.start, range.end) : bundle, { status, headers });
   });
+  http.options("/apps/:file", (c) => preflight(c.req.raw, "GET, HEAD"));
   http.options(`${HOST_API}/*`, (c) => preflight(c.req.raw));
   http.post(`${HOST_API}/token`, (c) => signIn.token(c.req.raw));
   http.all(`${HOST_API}/*`, async (c) => {
@@ -539,13 +561,13 @@ function withCors(res: Response): Response {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
-function preflight(request: Request): Response {
+function preflight(request: Request, methods = "GET, HEAD, POST, PUT, PATCH, DELETE"): Response {
   const asked = request.headers.get("access-control-request-headers") ?? "";
   return new Response(null, {
     status: 204,
     headers: {
       "access-control-allow-origin": "*",
-      "access-control-allow-methods": "GET, HEAD, POST, PUT, PATCH, DELETE",
+      "access-control-allow-methods": methods,
       // Authorization isn't covered by "*": name what the request asks for.
       ...(asked && asked.length <= 2048 ? { "access-control-allow-headers": asked } : {}),
       ...(request.headers.get("access-control-request-private-network") === "true" ? { "access-control-allow-private-network": "true" } : {}),

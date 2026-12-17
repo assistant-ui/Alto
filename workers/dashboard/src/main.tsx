@@ -114,7 +114,8 @@ function start() {
                 <Route path="agents" element={<Agents />} />
                 <Route path="agents/:id" element={<Agents />} />
                 <Route path="dev" element={<Dev />} />
-                <Route path="dev/:id" element={<Dev />} />
+                {/* /dev/chat/<thread> is a conversation with the assistant; the same route, so Developer stays as it is across them. */}
+                <Route path="dev/:id/:thread?" element={<Dev />} />
                 {/* Settings' addresses: Home, with the dialog open over it (Layout's paneAt). Sign-ins come back to them. */}
                 <Route path="settings" element={<Dashboard />} />
                 <Route path="settings/github" element={<Dashboard />} />

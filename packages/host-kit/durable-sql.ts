@@ -122,15 +122,17 @@ export function durableStorage(db: DatabaseSync) {
       delete: (k: string) => Number(remove.run(k).changes) > 0,
     },
     // A savepoint, so one inside another rolls back only its own writes when it throws, as a Durable Object's does.
+    // The outermost one rolls the whole transaction back rather than releasing it, which would commit (and count as a
+    // change in the file's SQLite header, which a host reads to know the file changed).
     transactionSync<T>(fn: () => T): T {
+      const outer = !db.isTransaction;
       db.exec("SAVEPOINT transaction_sync");
       try {
         const out = fn();
         db.exec("RELEASE transaction_sync");
         return out;
       } catch (e) {
-        db.exec("ROLLBACK TO transaction_sync");
-        db.exec("RELEASE transaction_sync");
+        db.exec(outer ? "ROLLBACK" : "ROLLBACK TO transaction_sync; RELEASE transaction_sync");
         throw e;
       }
     },

@@ -5,7 +5,7 @@
 // box, and the next request starts it again on the same folder. A deleted file's row is gone before its instance is
 // evicted and its folders removed (server.ts finishDeletion), so an instance started for it after that creates nothing.
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,8 +13,9 @@ import { DatabaseSync } from "node:sqlite";
 import { pinned } from "@assistant-ui/pinboard";
 import { SandboxError, createSandbox, type Sandbox } from "@assistant-ui/pinboard/sandbox";
 import { Hono } from "hono";
+import { codePath, keptBuild } from "./bundles.ts";
 import { boxOutbound, type Lookup } from "./egress.ts";
-import { BOX_PLATFORM, Blobs, boxModules, boxPlatform, boxedLiveWorker, fileBlobObjects, type BoxedLiveWorker, type Deployed } from "./kit.ts";
+import { BOX_PLATFORM, Blobs, NoMethodError, boxModules, boxPlatform, boxedLiveWorker, fileBlobObjects, type BoxedLiveWorker, type Deployed } from "./kit.ts";
 import type { FileRow, Store } from "./store.ts";
 
 export interface BoxLimits {
@@ -30,6 +31,7 @@ export interface FilesOptions {
   dataDir: string;
   /** The host's origin: the URL a LiveWorker's fetch() sees requests on. */
   origin: string;
+  now: () => number;
   limits: BoxLimits;
   lookup?: Lookup;
   onLog?: (file: string, line: string) => void;
@@ -43,7 +45,31 @@ export interface FilesOptions {
 
 export const boxDir = (dataDir: string, id: string) => join(dataDir, "boxes", id);
 export const hostDir = (dataDir: string, id: string) => join(dataDir, "host", id);
-export const codePath = (dataDir: string, hash: string) => join(dataDir, "builds", `${hash}.js`);
+/** The LiveWorker's storage in its box's folder (box-entry.ts DATABASE). */
+const BOX_DATABASE = "liveworker.sqlite";
+
+/**
+ * Where a box's SQLite is in its commits: its header's change counter, which SQLite bumps on each commit and never on a
+ * read or a rollback, and its -wal's size and time, should the app have turned WAL on. Read without a lock, so the box's
+ * writes never wait on it.
+ */
+function commitsOf(path: string): string {
+  // None yet counts as the first commit: the table the box makes for its kv when it first starts isn't a change.
+  let counter = "1";
+  try {
+    const fd = openSync(path, "r");
+    try {
+      const b = Buffer.alloc(4);
+      if (readSync(fd, b, 0, 4, 24) === 4) counter = String(b.readUInt32BE(0));
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    // None yet: the box hasn't started.
+  }
+  const wal = statSync(`${path}-wal`, { throwIfNoEntry: false });
+  return `${counter} ${wal ? `${wal.size} ${wal.mtimeMs}` : ""}`;
+}
 
 /** A call the file can't answer: its status and the JSON the shell gets. */
 /**
@@ -107,29 +133,60 @@ export function fileObject(o: FilesOptions) {
       if (dbOpen) db.close();
       dbOpen = false;
     };
+    let pendingAt: number | undefined;
+    const persistChange = () => {
+      if (pendingAt === undefined) return;
+      o.store.touch(id, pendingAt);
+      pendingAt = undefined;
+    };
+    const tryPersistChange = () => {
+      try {
+        persistChange();
+      } catch (e) {
+        o.onLog?.(id, `Could not record the modification time: ${messageOf(e)}`);
+      }
+    };
     const blobs = new Blobs({ exec: (q, ...a) => db.prepare(q).all(...a), objects: fileBlobObjects(join(own, "blobs")) });
+    const changes = db.prepare("SELECT total_changes() AS n");
+    let blobWrites = changes.get()!.n;
+    async function blobWrite<T>(operation: Promise<T>) {
+      try {
+        return await operation;
+      } finally {
+        // The index can commit a deletion even if removing its parts later fails.
+        const writes = changes.get()!.n;
+        if (writes !== blobWrites) {
+          blobWrites = writes;
+          pendingAt = o.now();
+          tryPersistChange();
+        }
+      }
+    }
     const sealPath = join(own, "seal-key");
     if (!existsSync(sealPath)) writeFileSync(sealPath, randomBytes(32).toString("base64url"), { mode: 0o600, flag: "wx" });
     const people = [{ id: owner.id, role: "owner" as const, name: owner.name }];
+    // The box's own SQLite, in its folder, which the host owns and reads: a commit there is a change to the file.
+    const boxDb = join(boxDir(o.dataDir, id), BOX_DATABASE);
+    let seenCommits = commitsOf(boxDb);
+    const sawCommits = () => {
+      const commits = commitsOf(boxDb);
+      if (commits !== seenCommits) {
+        seenCommits = commits;
+        pendingAt = o.now();
+      }
+      tryPersistChange();
+    };
     const platform = boxPlatform({
       profiles: () => people,
       members: () => people.map(({ id, role }) => ({ id, role })),
       sealKey: () => readFileSync(sealPath, "utf8"),
-      blobPut: (key: unknown, bytes: Uint8Array, options?: { type?: unknown; append?: unknown }) => blobs.put(key, bytes, options),
+      blobPut: (key: unknown, bytes: Uint8Array, options?: { type?: unknown; append?: unknown }) => blobWrite(blobs.put(key, bytes, options)),
       blobHead: (key: unknown) => blobs.head(key),
       blobPart: (key: unknown, n: unknown) => blobs.part(key, n),
-      blobDelete: (key: unknown) => blobs.delete(key),
+      blobDelete: (key: unknown) => blobWrite(blobs.delete(key)),
       blobList: (options?: { after?: unknown; limit?: unknown }) => blobs.list(options),
     });
     const caller = { user: owner.id, roles: ["owner"] };
-    // When the file last changed, as appOS shows it: to the minute, so written at most once a minute.
-    let touched = 0;
-    const touch = () => {
-      const t = Date.now();
-      if (t - touched < 60_000) return;
-      touched = t;
-      o.store.touch(id, t);
-    };
 
     const originsOf = (did: string) => [...o.store.shellOrigins(), ...(o.appOrigins?.(did) ?? [])];
 
@@ -144,7 +201,7 @@ export function fileObject(o: FilesOptions) {
     };
 
     const start = async (row: FileRow): Promise<Live> => {
-      const build = o.store.build(row.build);
+      const build = keptBuild(o, row.build);
       if (!build) throw new FileError("bundle-unknown", "This file's build isn't on this host any more.", 409);
       const { record } = build;
       const code = await readFile(codePath(o.dataDir, row.build), "utf8");
@@ -202,6 +259,7 @@ export function fileObject(o: FilesOptions) {
         stopped = true;
         const was = current && (await current.catch(() => undefined));
         await was?.box.stop();
+        sawCommits();
         current = undefined;
         closeDb();
       });
@@ -219,10 +277,11 @@ export function fileObject(o: FilesOptions) {
       const { method, args } = (await c.req.json()) as { method: string; args: unknown[] };
       try {
         const result = await (await live()).worker.rpc(method, args, caller);
-        touch();
         return c.json({ result: result === undefined ? null : result });
       } catch (e) {
         return answer(e, "rpc-error", 400);
+      } finally {
+        sawCommits();
       }
     });
     app.get("/control/info", (c) => c.json({ storage: blobs.room() }));
@@ -238,10 +297,12 @@ export function fileObject(o: FilesOptions) {
       const request = new Request(`${o.origin}${path}${url.search}`, { method, headers, body, redirect: "manual" });
       try {
         const res = await (await live()).worker.fetch(request);
-        if (method !== "GET" && method !== "HEAD") touch();
         return withoutPlatformHeaders(res);
       } catch (e) {
         return answer(e, "fetch-error", 500);
+      } finally {
+        // Writes after the response starts streaming are seen when the next call ends, or at stop.
+        sawCommits();
       }
     });
     return app;
@@ -276,6 +337,7 @@ const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** What the shell gets for a call that failed: the app's own error, the box's end, or the file's. */
 function answer(e: unknown, appCode: string, appStatus: number): Response {
   if (e instanceof FileError) return Response.json({ error: e.code, message: e.message }, { status: e.status });
+  if (e instanceof NoMethodError) return Response.json({ error: "no-method", message: e.message }, { status: 404 });
   if (e instanceof SandboxError) {
     if (e.code === "handler-error") return Response.json({ error: appCode, message: e.message }, { status: appStatus });
     return Response.json({ error: `box-${e.code}`, message: `This file's box ended: ${e.message}` }, { status: 503, headers: { "retry-after": "1" } });

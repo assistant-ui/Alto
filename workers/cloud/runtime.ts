@@ -43,6 +43,21 @@ export const isUnattached = (answer: unknown): boolean =>
     ? answer.headers.get(FACET_UNATTACHED_HEADER) === "1"
     : typeof answer === "object" && answer !== null && (answer as Record<string, unknown>)[FACET_UNATTACHED] === true;
 
+/**
+ * What __apposRpc answers, before any app code runs, for a method the class doesn't have or that can't be called (a
+ * reserved or `_` name): { [FACET_NO_METHOD]: message }. An answer, not a throw, as FACET_UNATTACHED is: a throw is
+ * the app's exception, and the app did nothing wrong (a caller may ask for an optional method, as the shell's file
+ * picker asks every file for its title()). Each host answers it 404 `no-method` with the message (noMethod): the cloud
+ * (app-runner.ts), apposd and the host kit's box (packages/apposd/src/files.ts, packages/host-kit/box.ts NoMethodError),
+ * the dev stub (scripts/app-stub.mjs), and nomOS's host (its appos-host/actors.ts).
+ */
+const FACET_NO_METHOD = "appos: this LiveWorker has no such method.";
+/** The refusal's message when `answer` is __apposRpc's no-such-method answer (FACET_NO_METHOD); otherwise undefined. */
+export const noMethod = (answer: unknown): string | undefined => {
+  const message = typeof answer === "object" && answer !== null ? (answer as Record<string, unknown>)[FACET_NO_METHOD] : undefined;
+  return typeof message === "string" ? message : undefined;
+};
+
 /** Source of appos.js. Kept as plain JS: it runs as is in the app's isolate. */
 const RUNTIME = String.raw`
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -61,6 +76,8 @@ const ATTACH_FIRST = __ATTACH_FIRST__;
 const UNATTACHED = __UNATTACHED__;
 const UNATTACHED_HEADER = __UNATTACHED_HEADER__;
 const UNATTACHED_ANSWER = freeze({ [UNATTACHED]: true });
+// A method the class doesn't have, or one that can't be called, is answered so, not thrown (FACET_NO_METHOD in runtime.ts).
+const NO_METHOD = __NO_METHOD__;
 // Host-owned sign-in (oauth-signin.ts), the file's side: env.appos.oauth(def).token() for the backend, and the supervisor's
 // __apposOAuth. The PKCE verifier, the tokens and the last outcome are kept here, in the file's own storage, sealed with
 // the host's sealing key for this app; the client is the publisher's (its secrets, under the names def gives) or the one
@@ -1161,7 +1178,7 @@ function wrap(Base, name) {
       if (this.#unattached()) return UNATTACHED_ANSWER;
       const { user, roles, via, agent, ticket } = caller ?? {};
       if (typeof method !== "string" || method.startsWith("_") || RESERVED.has(method)) {
-        throw new Error("Method " + method + " can't be called.");
+        return freeze({ [NO_METHOD]: "Method " + method + " can't be called." });
       }
       const app = this.#app;
       let proto = getPrototypeOf(app);
@@ -1171,7 +1188,7 @@ function wrap(Base, name) {
         if (d && typeof d.value === "function") fn = d.value;
         proto = getPrototypeOf(proto);
       }
-      if (!fn) throw new Error("No method " + method + ".");
+      if (!fn) return freeze({ [NO_METHOD]: "No method " + method + "." });
       return run(
         { user, roles: Array.isArray(roles) ? roles : [], ...(VIAS.has(via) ? { via } : {}), ...agentOf(agent), ...(typeof ticket === "string" && matches(TICKET_RE, ticket) ? { ticket } : {}) },
         () => apply(fn, app, Array.isArray(args) ? args : []),
@@ -1382,6 +1399,7 @@ export function backendModules(code: string, classes: string[], options: { attac
         .replace("__ATTACH_FIRST__", JSON.stringify(!!options.attachFirst))
         .replace("__UNATTACHED__", JSON.stringify(FACET_UNATTACHED))
         .replace("__UNATTACHED_HEADER__", JSON.stringify(FACET_UNATTACHED_HEADER))
+        .replace("__NO_METHOD__", JSON.stringify(FACET_NO_METHOD))
         .replace("__STORAGE_BYTES__", JSON.stringify(options.storageBytes ?? null))
         .replace("__CLIENT_ID_NAME__", () => String(CLIENT_ID_NAME))
         .replace("__CLIENT_SECRET_NAME__", () => String(CLIENT_SECRET_NAME))

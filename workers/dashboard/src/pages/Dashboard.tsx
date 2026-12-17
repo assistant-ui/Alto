@@ -1,4 +1,3 @@
-import { fileRemoveFailed } from "../lib/error-filing";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAppFilePicker } from "../components/DropToInstall";
 import { openRemoteApp } from "../lib/remote-apps";
@@ -22,7 +21,7 @@ import { downloadApp, getApp, listApps, madeHere, onAppsChanged, type AppSummary
 import { publisherLabel } from "../lib/publisher";
 import { filesForkConfirm, forkApp, forkConfirm, forkFiles, forkRefusal, ownedFiles } from "../lib/fork";
 import { loadCatalog, useStoreAccess, type CatalogApp } from "../lib/catalog";
-import { storeFilesApp, useOpenApp } from "../lib/use-open-app";
+import { snippet, storeFilesApp, useOpenApp } from "../lib/use-open-app";
 import { FILES_APP_DID } from "../lib/files-app";
 import { listDevApps, onDevAppsChanged, promotedApp, type DevAppSummary } from "../lib/dev-store";
 import { AGENTS_DOCS } from "../name";
@@ -39,8 +38,8 @@ import {
   trashFiles,
   type HostName,
 } from "../lib/files";
-import { hiddenLiveWorkers, listLiveFiles, onLiveFilesChanged, removeAppConfirm, removeAppWithFiles, type LiveFile } from "../lib/live-files";
-import { eraseAppData } from "../lib/sandbox";
+import { hiddenLiveWorkers, listLiveFiles, onLiveFilesChanged, removeAppConfirm, type LiveFile } from "../lib/live-files";
+import { removeAppTimed } from "../lib/remove-app";
 import { getSalt } from "../lib/origins";
 import { hover, press, unhover, unpress } from "../lib/opening";
 import { releaseLabel } from "../lib/swbn/release";
@@ -53,7 +52,7 @@ type Sheet =
   | { kind: "info"; appId: string }
   | { kind: "url" | "create" }
   | { kind: "trash" }
-  | { kind: "confirm"; title: string; text: string; action: string; run: () => Promise<void> };
+  | { kind: "confirm"; title: string; text: string; action: string; busy?: string; run: () => Promise<void> };
 
 const sheetKeys = new WeakMap<object, number>();
 let sheetCount = 0;
@@ -66,8 +65,6 @@ const sheetKey = (s: object) => sheetKeys.get(s) ?? (sheetKeys.set(s, ++sheetCou
  */
 type Filter = "made" | "added" | "updates";
 const FILTERS: Record<Filter, string> = { made: "Made here", added: "Added", updates: "Updates" };
-/** A list row's line about an app: its description's first sentence, which says what the app is. The rest is on its start page. One line fits about 42 characters. */
-const snippet = (description?: string) => description?.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? description;
 const passes = (on: ReadonlySet<Filter>, made: boolean, hasUpdate: boolean) =>
   (on.has("made") === on.has("added") || on.has("made") === made) && (!on.has("updates") || hasUpdate);
 
@@ -238,7 +235,7 @@ export function Dashboard() {
   );
 
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
-  const { go, goFromHere, launch, openFromStore, opening } = useOpenApp(fail);
+  const { go, goFromHere, launch, openFromStore, opening, storeList } = useOpenApp(fail);
 
   async function makeNew(appId: string) {
     // Made either way; opened only when the person is still where they asked.
@@ -249,16 +246,9 @@ export function Dashboard() {
 
   async function confirmRemoveApp(app: AppSummary) {
     const { local, ...ask } = await removeAppConfirm(app);
-    const run = async () => {
-      const started = performance.now();
-      try {
-        await removeAppWithFiles(app.id, eraseAppData, local);
-      } catch (e) {
-        fileRemoveFailed("an app from Home", e, Math.round((performance.now() - started) / 1000));
-        throw e;
-      }
-    };
-    setSheet({ kind: "confirm", ...ask, run });
+    // Removing erases the app's origin in a hidden sandbox frame first, which can take many seconds: the dialog stays
+    // up meanwhile, saying so, and closes once the app is gone.
+    setSheet({ kind: "confirm", ...ask, busy: "Removing…", run: () => removeAppTimed(app.id, local, "an app from Home") });
   }
 
   async function addDraft(id: string) {
@@ -362,23 +352,19 @@ export function Dashboard() {
     open: () => editDraft(draft.id),
     ...(!adding.includes(draft.id) && itemMenu(draft.id)),
   }));
-  // The store's apps, less Files (the dock's): one here opens as on All; any other is added by its first open.
-  const inCatalog = (inStore ? listed : []).filter((c) => c.id !== FILES_APP_DID);
-  const storeItems: AppsItem[] = inCatalog.filter(matches).map((c) => {
-    const here = [...(apps?.values() ?? [])].find((a) => a.bundleId === c.id);
-    return {
-      key: c.id,
-      appKey: c.id,
-      name: c.name,
-      icon: c.icon,
-      status: opening.includes(c.id) ? "Opening…" : undefined,
-      added: Boolean(here),
-      description: snippet(c.needs ? `${c.description} Needs ${c.needs}.` : c.description),
-      open: () => (here ? void launch(here.id) : openFromStore(c)),
-    };
-  });
+  const inStoreList = storeList(inStore ? listed : [], apps?.values() ?? [], query);
+  const storeItems: AppsItem[] = inStoreList.items.map(({ app: c, added, description, open }) => ({
+    key: c.id,
+    appKey: c.id,
+    name: c.name,
+    icon: c.icon,
+    status: opening.includes(c.id) ? "Opening…" : undefined,
+    added,
+    description,
+    open,
+  }));
   const emptyMessage = inStore
-    ? (inCatalog.length ? "No apps match." : "No apps in the store yet.")
+    ? inStoreList.empty
     : tab === "drafts"
       ? (unpromoted?.length ? "No drafts match." : "No drafts yet. Choose Add → Create to start one.")
       : (installed.length || unpromoted?.length ? "No apps match." : "No apps yet. Drag an app file here.");
@@ -437,7 +423,7 @@ export function Dashboard() {
               icon="cancel-01"
               className="home-search-clear"
               label="Clear search"
-              data-tip="Clear"
+              tip="Clear"
               // Always there, so it can fade in and out; out of reach while the field is empty.
               data-shown={query ? "" : undefined}
               tabIndex={query ? 0 : -1}
@@ -454,7 +440,7 @@ export function Dashboard() {
             // The filters are about apps here: where each came from, and its updates.
             disabled={inStore}
             label={filters.size === 0 ? "Filter apps" : `Filter apps: ${[...filters].map((f) => FILTERS[f]).join(", ")}`}
-            data-tip="Filter"
+            tip="Filter"
             aria-haspopup="menu"
             aria-expanded={menu?.kind === "filter"}
             onClick={(e) => toggleMenu("filter", e.currentTarget)}
@@ -480,7 +466,7 @@ export function Dashboard() {
             <span className="home-tab-divider" aria-hidden />
             <IconButton
               label={view === "list" ? "Show apps as a grid" : "Show apps as a list"}
-              data-tip={view === "list" ? "Grid view" : "List view"}
+              tip={view === "list" ? "Grid view" : "List view"}
               onClick={() => showAs(view === "list" ? "grid" : "list")}
             >
               <IconSwap name={view === "list" ? "grid-view" : "left-to-right-list-bullet"} size={18} />
@@ -555,7 +541,7 @@ export function Dashboard() {
             </MenuItem>
           )}
           {!forkRefusal(menuApp) && (
-            <MenuItem icon="copy-01" onClick={() => setSheet({ kind: "confirm", ...forkConfirm(menuApp), run: () => runFork(menuApp) })}>
+            <MenuItem icon="git-fork" onClick={() => setSheet({ kind: "confirm", ...forkConfirm(menuApp), run: () => runFork(menuApp) })}>
               Fork…
             </MenuItem>
           )}
@@ -602,10 +588,15 @@ export function Dashboard() {
             const mine = sheet;
             setSheet((s) => (s === mine ? null : s));
           }}
+          busy={sheet.busy}
+          // Up until it's done; a run that asks something next (Fork's files) has put its own sheet up by then.
           onConfirm={() => {
-            const run = sheet.run;
-            setSheet(null);
-            void run().catch(fail);
+            const mine = sheet;
+            const done = () => setSheet((s) => (s === mine ? null : s));
+            return mine.run().then(done, (e: unknown) => {
+              done();
+              fail(e);
+            });
           }}
         />
       )}

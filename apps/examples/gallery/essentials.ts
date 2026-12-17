@@ -1,4 +1,4 @@
-// The lines each example is about, highlighted in its Source tabs. Files are paths in the example's folder; lines are
+// The lines each example is about, highlighted in its Code tabs. Files are paths in the example's folder; lines are
 // named by their text, not their number, so an edit can't move a highlight onto another line.
 //
 //   "*"            the whole file

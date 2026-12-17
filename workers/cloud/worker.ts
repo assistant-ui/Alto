@@ -143,8 +143,6 @@ export const shellOrigins = (env: Env) => (env.APPOS_SHELL_ORIGINS ?? "").split(
 export const storeOrigins = (env: Env) => (env.APPOS_STORE_ORIGIN ?? "").split(/\s+/).filter(Boolean);
 
 // --- Limits
-// One AppStore instance reserved for the Store's derived index. App instances are named by DID.
-export const STORE_CATALOG = "store-catalog";
 export const LIMITS = {
   /** Request bodies from app frames. */
   requestBytes: 1024 * 1024,
@@ -187,8 +185,6 @@ export const LIMITS = {
 /** What every request without the platform's sign-in gets, unless it reaches a file its owner opened to the web. */
 export const signedOut = () => fail("signed-out", "Sign in to appOS to use this app's cloud.", 401);
 
-/** Set by the runner on its own refusal of an agent's token (the edge answers it as nothing at the address). */
-export const AGENT_REFUSED = "x-appos-agent-refused";
 
 export function log(event: string, fields: Record<string, unknown>) {
   console.log(JSON.stringify({ src: "appos-cloud", event, ...fields }));

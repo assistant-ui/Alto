@@ -4,7 +4,7 @@
 // box-entry.ts, its main module, which keeps the LiveWorker's storage in one SQLite file in the box's folder.
 // boxedLiveWorker makes the host's calls into it over the box's fetch(request), the box's one door. boxPlatform answers
 // its env.appos calls, through the binding the host gives the box as BOX_PLATFORM: the cloud's InstanceApi.
-import { backendModules, isUnattached } from "../../workers/cloud/runtime";
+import { backendModules, isUnattached, noMethod } from "../../workers/cloud/runtime";
 import entry from "./box-entry.ts?raw";
 import { PLATFORM_CALLS, fromWire, toWire } from "./box-wire";
 import boxWire from "./box-wire.ts?raw";
@@ -19,6 +19,9 @@ const MAX_CALL_BYTES = 4 * 1024 * 1024;
 
 /** The name of the binding (a box's `env.<name>.fetch`, answered by the host) that boxPlatform answers. */
 export const BOX_PLATFORM = "APPOS_PLATFORM" as const;
+
+/** A BoxedLiveWorker's rpc for a method the class doesn't have or that can't be called: answer it 404 `no-method`. */
+export class NoMethodError extends Error {}
 
 /**
  * The platform a host gives one boxed LiveWorker: env.appos's calls, by name, answered for that LiveWorker alone, as
@@ -111,7 +114,10 @@ export function boxedLiveWorker(fetch: (request: Request) => Promise<Response>, 
     },
     async rpc(method, args, caller) {
       await attached();
-      return call("rpc", [method, args, caller]);
+      const result = await call("rpc", [method, args, caller]);
+      const refused = noMethod(result);
+      if (refused !== undefined) throw new NoMethodError(refused);
+      return result;
     },
     async upgrade(from, to) {
       await attached();

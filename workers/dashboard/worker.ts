@@ -11,7 +11,9 @@
 // (.github/workflows/worker-key.yml) registers and writes. Tokens live in host-only cookies page scripts
 // never see. /api/cloud/* goes to the cloud worker's ShellEntry with the
 // person's access token as a bearer, so the cloud verifies who they are
-// itself. /api/cloud/app/* goes to the cloud's
+// itself. On a laptop (`pnpm dev`, scripts/dev-backend.ts) it runs with
+// AUI_ENV=dev: sign-in goes through staging accounts as http://localhost:10031,
+// or through AUI_ISSUER, and the local cloud. /api/cloud/app/* goes to the cloud's
 // AppEntry: app backend requests the shell relays from an app's handle, and
 // an app's own with its DBAT token, from its origin (app-direct.ts).
 import { DBCR_FLOW_HEADER, FLOW_COOKIE, cookieOf } from "../cloud/oauth-signin";
@@ -58,6 +60,8 @@ interface Env {
   /** The cloud's AppEntry: app backend requests from this page's handle bridge. */
   CLOUD_APP?: { fetch(request: Request): Promise<Response> };
   AUI_ENV?: string;
+  /** A local accounts for `pnpm dev` (http://localhost:3000); aui-auth refuses it in place of production's. */
+  AUI_ISSUER?: string;
   /** The origin client's key (a secret the worker-key job writes). */
   AUI_ORIGIN_CLIENT_KEY?: string;
   /** More emails that see the App Store once verified, comma separated (a secret; workers/dashboard/store.ts). */
@@ -78,9 +82,9 @@ const isHookPath = (p: string) => p.startsWith("/api/cloud/hook/");
 /** A build uploaded to the App Store (workers/dashboard/store-uploads.ts): its signature is the credential. */
 const isStoreUploadPath = (p: string) => p.startsWith("/api/cloud/store/");
 
-/** Production signs in only once the origin client's key is in place. */
+/** Production signs in only once the origin client's key is in place; a local dev worker (AUI_ENV=dev) needs none. */
 function signInReady(env: Env) {
-  return Boolean(env.AUI_ORIGIN_CLIENT_KEY);
+  return Boolean(env.AUI_ORIGIN_CLIENT_KEY) || env.AUI_ENV === "dev";
 }
 
 /** Whether the request may change something (it has a body to pass on). */
@@ -117,6 +121,7 @@ function authFor(env: Env) {
     const where = resolveEnvironment(aui as AuiJson, {
       AUI_ENV: env.AUI_ENV,
       AUI_ORIGIN_CLIENT_KEY: env.AUI_ORIGIN_CLIENT_KEY,
+      AUI_ISSUER: env.AUI_ISSUER,
     });
     issuer = where.issuer;
     clientId = where.clientId;

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type ComponentPropsWithoutRef, type ReactNode, type RefObject } from "react";
+import { focusFrame } from "../lib/frame-focus";
 
 type DialogProps = Omit<ComponentPropsWithoutRef<"dialog">, "open" | "onClose" | "onClick"> & {
   ref?: RefObject<HTMLDialogElement | null>;
@@ -41,7 +42,11 @@ export function Dialog({
     if (el && !el.open) el.showModal();
     return () => {
       const now = document.activeElement;
-      if ((!now || now === document.body) && before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true });
+      if (!(before instanceof HTMLElement) || !before.isConnected) return;
+      // An app's frame, through its window (focusFrame), also when the dialog's own close gave it back by the element.
+      if (before instanceof HTMLIFrameElement) {
+        if (!now || now === document.body || now === before) focusFrame(before);
+      } else if (!now || now === document.body) before.focus({ preventScroll: true });
     };
   }, [dialog]);
 

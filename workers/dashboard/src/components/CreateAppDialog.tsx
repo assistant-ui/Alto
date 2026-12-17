@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { APP_GLYPHS, EMOJI, ICON_COLORS, IMAGE_SIZE, emojiIcon, glyphIcon, imageIcon } from "../lib/app-icon";
+import { formatFileSize } from "@ui-sdk/react/file-input";
+import { APP_GLYPHS, EMOJI, ICON_COLORS, IMAGE_SIZE, emojiIcon, glyphIcon, imageIcon, letterIcon, type IconColor } from "../lib/app-icon";
 import { MAX_ICON_BYTES } from "../lib/bundle-meta";
 import { devIcon, newDevAppId, DEV_ICON } from "../lib/dev-store";
 import { AppIcon } from "./AppIcon";
@@ -8,14 +9,17 @@ import { FileInput } from "./FileInput";
 import { ImageCropper, cropImage, type ImageCrop } from "./ImageCropper";
 import { Tabs } from "./Tabs";
 
-type Kind = "letter" | "glyph" | "emoji" | "image";
+type Kind = "glyph" | "emoji" | "svg" | "image";
 
 const KINDS = [
-  { value: "letter", label: "Letter" },
   { value: "glyph", label: "Icon" },
   { value: "emoji", label: "Emoji" },
+  { value: "svg", label: "SVG" },
   { value: "image", label: "Image" },
 ] as const;
+
+/** The colour a glyph or emoji is on until one is picked. */
+const SLATE = ICON_COLORS[ICON_COLORS.length - 1];
 
 const dataUrl = (file: Blob) =>
   new Promise<string>((resolve, reject) => {
@@ -33,13 +37,10 @@ async function cut(file: File, crop: ImageCrop): Promise<string> {
   return png.length <= MAX_ICON_BYTES ? png : draw("image/jpeg");
 }
 
-/** The first character as people count them: an emoji with its skin tone and joiners is one. */
-const first = (text: string) => [...new Intl.Segmenter().segment(text.trim())][0]?.segment ?? "";
-
 /**
- * Create app (Home's and Dev's Add): a name and an icon. The icon is the name's letter, or a glyph or emoji on a
- * colour, or a picture cropped square; any but the letter is saved in the app as an SVG file. `onSubmit` makes the app
- * with the id the letter was previewed with.
+ * Create app (Home's and Dev's Add): a name and an icon. The icon is the name's letter until another is chosen: a glyph
+ * or emoji on a colour, an SVG file as it is, or a picture cropped square. A colour alone colours the letter. Any but the
+ * plain letter is saved in the app as an SVG file. `onSubmit` makes the app with the id the letter was previewed with.
  */
 export default function CreateAppDialog({ onClose, onSubmit }: {
   onClose: () => void;
@@ -50,15 +51,19 @@ export default function CreateAppDialog({ onClose, onSubmit }: {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [kind, setKind] = useState<Kind>("letter");
-  const [glyph, setGlyph] = useState("home");
-  const [emoji, setEmoji] = useState<string>(EMOJI[0]);
-  const [color, setColor] = useState<string>(ICON_COLORS[0].value);
+  /** Why pasted SVG code wasn't taken as the icon; any change to the icon clears it. */
+  const [iconError, setIconError] = useState<string | null>(null);
+  const [kind, setKind] = useState<Kind>("glyph");
+  const [glyph, setGlyph] = useState<string | null>(null);
+  const [emoji, setEmoji] = useState<string | null>(null);
+  const [color, setColor] = useState<IconColor | null>(null);
+  const [svg, setSvg] = useState<string | null>(null);
   const [image, setImage] = useState<{ file: File; src: string } | null>(null);
   const [crop, setCrop] = useState<ImageCrop | null>(null);
   const [picture, setPicture] = useState<string>();
 
   useEffect(() => () => void (image && URL.revokeObjectURL(image.src)), [image]);
+  useEffect(() => setIconError(null), [kind, glyph, emoji, color, svg, image]);
   // The picture in the tile follows the crop, a moment behind a drag.
   useEffect(() => {
     if (!image || !crop) return setPicture(undefined);
@@ -70,11 +75,20 @@ export default function CreateAppDialog({ onClose, onSubmit }: {
     };
   }, [image, crop]);
 
-  const icon = kind === "glyph" ? glyphIcon(glyph, color) : kind === "emoji" ? emojiIcon(emoji, color) : kind === "image" ? picture : undefined;
+  // The tab's choice, else the letter: on the picked colour, or the plain one every app without an icon file shows.
+  const tint = color ?? ((kind === "glyph" && glyph) || (kind === "emoji" && emoji) ? SLATE : null);
+  const icon =
+    kind === "glyph" && glyph ? glyphIcon(glyph, tint!)
+    : kind === "emoji" && emoji ? emojiIcon(emoji, tint!)
+    : kind === "svg" && svg ? svg
+    : kind === "image" && picture ? picture
+    : color ? letterIcon(name || "A", color)
+    : undefined;
 
   // The design system's TextField: a failed try shakes the field once, turns its edge red and slides the message in
   // under it. The next keystroke clears it.
   const field = useRef<HTMLLabelElement>(null);
+  /** A failed submit: it ends busy and puts the message on the name field, so it's for nothing else. */
   const fail = (message: string) => {
     setError(message);
     setBusy(false);
@@ -89,7 +103,14 @@ export default function CreateAppDialog({ onClose, onSubmit }: {
   const colors = (
     <div className="create-app-colors" role="group" aria-label="Colour">
       {ICON_COLORS.map((c) => (
-        <button key={c.value} type="button" aria-label={c.name} aria-pressed={c.value === color} style={{ background: c.value }} onClick={() => setColor(c.value)} />
+        <button
+          key={c.name}
+          type="button"
+          aria-label={c.name}
+          aria-pressed={c === tint}
+          style={{ "--wash": c.bg, "--tint": c.ink } as React.CSSProperties}
+          onClick={() => setColor(c === color ? null : c)}
+        />
       ))}
     </div>
   );
@@ -97,6 +118,16 @@ export default function CreateAppDialog({ onClose, onSubmit }: {
   return (
     <Dialog ref={dialog} className="sheet create-app" dismissOnBackdrop onClose={onClose} heading="Create app">
       <form
+        // SVG code pasted anywhere in the dialog is the icon.
+        onPaste={(e) => {
+          const text = e.clipboardData.getData("text/plain").trim();
+          if (!/^(<\?xml[^>]*>\s*)?<svg[\s>]/i.test(text)) return;
+          e.preventDefault();
+          if (new Blob([text]).size > MAX_ICON_BYTES) return setIconError(`That SVG is larger than ${formatFileSize(MAX_ICON_BYTES)}.`);
+          setIconError(null);
+          setSvg(text);
+          setKind("svg");
+        }}
         onSubmit={(e) => {
           e.preventDefault();
           if (busy || !name.trim()) return;
@@ -140,7 +171,7 @@ export default function CreateAppDialog({ onClose, onSubmit }: {
             <>
               <div className="create-app-grid" role="group" aria-label="Icon">
                 {Object.entries(APP_GLYPHS).map(([label, paths]) => (
-                  <button key={label} type="button" aria-label={label} aria-pressed={label === glyph} onClick={() => setGlyph(label)}>
+                  <button key={label} type="button" aria-label={label} aria-pressed={label === glyph} onClick={() => setGlyph(label === glyph ? null : label)}>
                     <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                       {paths.map((d) => (
                         <path key={d} d={d} />
@@ -156,24 +187,29 @@ export default function CreateAppDialog({ onClose, onSubmit }: {
             <>
               <div className="create-app-grid" role="group" aria-label="Emoji">
                 {EMOJI.map((e) => (
-                  <button key={e} type="button" aria-pressed={e === emoji} onClick={() => setEmoji(e)}>
+                  <button key={e} type="button" aria-pressed={e === emoji} onClick={() => setEmoji(e === emoji ? null : e)}>
                     {e}
                   </button>
                 ))}
               </div>
-              <div className="create-app-row">
-                {colors}
-                <input
-                  className="create-app-emoji"
-                  type="text"
-                  aria-label="Another emoji"
-                  placeholder="Or type one"
-                  value={(EMOJI as readonly string[]).includes(emoji) ? "" : emoji}
-                  onChange={(e) => setEmoji(first(e.target.value) || EMOJI[0])}
-                />
-              </div>
+              {colors}
             </>
           )}
+          {kind === "svg" &&
+            (svg ? (
+              <button type="button" className="create-app-another" onClick={() => setSvg(null)}>
+                Choose another SVG
+              </button>
+            ) : (
+              <FileInput
+                accept={[".svg", "image/svg+xml"]}
+                maxSize={MAX_ICON_BYTES}
+                prompt="Drag and drop an SVG here"
+                hint="Or paste its code"
+                action="Choose an SVG"
+                onFile={(file) => void file.text().then(setSvg)}
+              />
+            ))}
           {kind === "image" &&
             (image ? (
               <>
@@ -199,6 +235,11 @@ export default function CreateAppDialog({ onClose, onSubmit }: {
               />
             ))}
         </Tabs>
+        {iconError && (
+          <p className="app-field-error" role="alert">
+            {iconError}
+          </p>
+        )}
         <div className="dialog-actions">
           <button type="button" className="ghost" onClick={() => dialog.current?.close()}>
             Cancel

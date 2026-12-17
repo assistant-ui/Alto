@@ -46,7 +46,11 @@ Anything else is refused at `start`, before apposd serves.
   stand.
 - **Runs only code a signed bundle carries.** Each build the shell sends is checked with appOS's own deploy checks:
   the signature, the app's DID and its keys (did:key, or did:web fetched from its publisher), and no downgrade.
-  apposd runs the LiveWorker module out of that build, and nothing else.
+  apposd runs the LiveWorker module out of that build, and nothing else. If a restore leaves the signed bundle or
+  its LiveWorker module missing from `builds/`, apposd answers that build as `bundle-unknown` (409), so the shell sends
+  it again and the missing files are restored. A file whose own build lost its files moves to the build the shell
+  runs, unless that build is older than the newest one the file already ran: then it answers `build-gone` (409) until
+  a shell that runs the file's build sends it again, since older code never runs on data a newer build upgraded.
 - **Gives each file a Pinboard instance and a box.** The instance (`@assistant-ui/pinboard`) is the file's lifecycle:
   it starts on the first request, stops after 5 idle minutes, and starts again on the next one. The box
   (`@assistant-ui/pinboard/sandbox`) is a Node process the kernel walls in:
@@ -244,7 +248,12 @@ paths, then `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.apposd.
 
 ## Options
 
-- `--origin`: the address shells reach this host at. Every sign-in and proof is checked against it.
+Run `apposd help`, `apposd --help`, or `apposd -h` to list the commands and their options.
+
+- For scripted setup, pipe the password into `node packages/apposd/src/cli.ts init --name "Your Name" --password-stdin`.
+  This requires a non-empty owner name.
+- `--origin`: the address shells reach this host at. It defaults to `http://localhost:<port>`, or `http://localhost`
+  on port 80. Every sign-in and proof is checked against it.
 - `--always-on`: tells appOS this is a server that stays up.
 - `--local-network`: tells appOS it's on your own network (a tailnet or your LAN), so apps opened on its files may
   reach it from the browser. Leave it off for a public address.
@@ -268,6 +277,13 @@ every shell out as well. apposd's status page (`/`) signs you out of its pages.
 `SIGTERM` (what `systemctl --user stop` and `launchctl bootout` send) stops accepting connections and gives active
 responses up to `--call-ms` to finish. It then disconnects any streams still open, stops every box and keeps every file.
 
+The shell lists file changes to the minute. The host owns each box's folder and may read it: when a box call ends,
+apposd reads the change counter in the header of the box's SQLite (`boxes/<id>/liveworker.sqlite`), which SQLite
+bumps on each commit, and it records blob-index changes on puts and deletes. A read-only call or a rolled-back
+`storage.transactionSync` leaves the time alone. A commit counts even when the final contents are unchanged, for
+example a raw SQL savepoint rolled back and then released. Writes made after a response has started streaming are
+seen when another box call ends, or when the box stops.
+
 Deleting a file takes it out of the file list immediately. apposd reports success once it has removed the file's
 box and host directories. If disk cleanup fails, correct the filesystem error and retry the delete or restart
 apposd. Startup retries unfinished deletions.
@@ -287,8 +303,9 @@ characters shown as escapes, so it can't write your clipboard or forge a log lin
 
 Known limits:
 
-- A built app's bundle is served at `/apps/<hash>.swbn` without sign-in, so a new device can install it. Someone who
-  knows a public app's hash can tell whether this host keeps it.
+- A new device can read a kept bundle without signing in at `/apps/<hash>.swbn` or `/apps/<hash>.wbn`. GET serves
+  the whole bundle or a single byte range. HEAD gives the full size. Someone who knows a public app's hash can tell
+  whether this host keeps it.
 - App tokens have been run end to end through appOS's production shell once, by hand, in Chrome on a Mac, with
   apposd behind `tailscale serve` on 443: sign-in, an app token, a new Markdown file, and typing into it. Safari, where
   the broker frame needs a tap for storage access, hasn't been run.

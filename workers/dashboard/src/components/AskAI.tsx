@@ -13,7 +13,7 @@ export interface AskItem {
  * The design system's AskAI, with a Critter for its face: a critter in the corner that opens an assistant in a floating
  * panel. It draws the conversation it is given; asking and answering are the page's (onSubmit).
  */
-export function AskAI({ title, greeting, suggestions = [], items, busy, onSubmit, onStop, placeholder }: {
+export function AskAI({ title, greeting, suggestions = [], items, busy, onSubmit, onStop, onNew, placeholder }: {
   /** What the assistant is called, for people who can't see the critter: the button's name and the panel's. */
   title: string;
   greeting: ReactNode;
@@ -24,6 +24,8 @@ export function AskAI({ title, greeting, suggestions = [], items, busy, onSubmit
   busy: boolean;
   onSubmit: (text: string) => void;
   onStop: () => void;
+  /** Starts a new thread: the conversation is empty again, and an answer on its way is stopped. */
+  onNew: () => void;
   placeholder: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -60,7 +62,17 @@ export function AskAI({ title, greeting, suggestions = [], items, busy, onSubmit
       <div className="ask-ai-panel" id={id} role="dialog" aria-label={title} inert={!open}>
         <div className="ask-ai-head">
           <Critter shape="orb" size={24} />
-          <IconButton icon="cancel-01" label="Close" size="sm" onClick={shut} />
+          <IconButton
+            icon="add-01"
+            label="New thread"
+            tip="New thread"
+            size="sm"
+            onClick={() => {
+              onNew();
+              field.current?.focus();
+            }}
+          />
+          <IconButton icon="cancel-01" label="Close" tip="Close" size="sm" onClick={shut} />
         </div>
         <div ref={body} className="ask-ai-body" aria-live="polite">
           {items.length === 0 ? (

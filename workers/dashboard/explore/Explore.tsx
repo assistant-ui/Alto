@@ -65,7 +65,7 @@ export function Explore() {
           placeholder: t.searchApps,
           emptyLabel: t.noMatch,
           groups: [
-            { label: t.apps, items: apps.map((app) => ({ label: app.name, keywords: [app.description], media: <AppIcon name={app.name} size={20} /> })) },
+            { label: t.apps, items: apps.map((app) => ({ label: app.name, keywords: [app.description], media: <AppIcon name={app.name} {...(app.icon && { icon: app.icon })} size={20} /> })) },
             { label: t.docs, items: docs.map((d) => ({ label: d.title, keywords: [d.summary], media: <Icon name="file-01" size={20} /> })) },
             { label: t.demos, items: demos.map((d) => ({ label: d.title, keywords: [d.summary], media: <Icon name={d.icon} size={20} /> })) },
           ],
