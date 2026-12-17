@@ -350,6 +350,24 @@ code {
 .empty-pane p {
   margin: 0;
 }
+/* Trajectory and Prompt: the run, and what it was asked, scrolling inside the pane. */
+.trajectory-pane,
+.prompt-pane {
+  overflow: auto;
+}
+.trajectory {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 16px;
+}
+.prompt-pane {
+  height: auto;
+  padding: 16px;
+}
+.prompt-pane .doc > :last-child {
+  margin-bottom: 0;
+}
 /* Code: a narrow file-tree column, the open file's code beside it. */
 .source-pane {
   flex-direction: row;
@@ -405,6 +423,14 @@ code {
   flex: 1;
   overflow: auto;
   min-height: 0;
+}
+.code .image {
+  display: block;
+  max-width: 100%;
+}
+.starts-from {
+  margin: 0;
+  max-width: 760px;
 }
 /* Phone: the example list and the file tree each as a select, code wrapped instead of scrolled sideways. */
 @media (max-width: 760px) {

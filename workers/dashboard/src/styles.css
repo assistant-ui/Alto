@@ -4,8 +4,8 @@
 :root {
   /* This sheet applied (src/lib/shell-styles.ts checks it as the page starts). */
   --appos-shell-css: 1;
-  /* The appOS design system's tokens (Base, src/styles/tokens.json, its os- set): corners, then colours; type is in
-     type.css. Every rule takes its corner from this scale, and nothing is heavier than 500. */
+  /* The appOS design system's tokens (Base, src/styles/tokens.json, its os- set; DESIGN.md): corners, then colours;
+     type is in type.css. Every rule takes its corner from this scale, and nothing is heavier than 500. */
   --radius-xs: 5px;
   --radius-sm: 7px;
   --radius-md: 10px;
@@ -55,7 +55,7 @@
   --hover: #0000000d;
   --line: #eeeeee;
   --solid: #303030;
-  --scrim: #00000021;
+  --scrim: rgb(0 0 0 / 0.5);
   --dialog-shadow: 0 0 0 1px #0000000a, 0 4px 16px #0000000f, 0 24px 64px #00000029;
   --menu-shadow: 0 0 0 1px #00000008, 0 2px 4px #00000008, 0 8px 24px #00000014;
   --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23686868' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
@@ -104,7 +104,7 @@
   --hover: var(--fill-hover);
   --line: var(--border);
   --solid: var(--fg);
-  --scrim: #00000088;
+  --scrim: rgb(0 0 0 / 0.5);
   --dialog-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 4px 16px rgb(0 0 0 / 0.4), 0 24px 64px rgb(0 0 0 / 0.6);
   --menu-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 16px rgb(0 0 0 / 0.4);
   --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238f8f8f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
@@ -899,7 +899,7 @@ select:disabled {
   display: flex;
   flex-direction: column;
   flex: none;
-  padding: 6px;
+  padding: 4px;
   border-radius: var(--radius-lg);
   background: var(--popover);
   color: var(--ink);
@@ -958,7 +958,8 @@ select:disabled {
   min-height: 28px;
   padding: 0 8px;
   border: none;
-  border-radius: var(--radius-md);
+  /* The panel's corner less its padding, so the two stay concentric. */
+  border-radius: calc(var(--radius-lg) - 4px);
   background: transparent;
   color: inherit;
   font-size: var(--text-ui);
@@ -3503,25 +3504,21 @@ button.icon-button.panel-toggle[data-filled] {
   padding: 0;
 }
 
-/* The composer and, on a new thread, its tray: a shelf of ghost buttons tucked under the card. */
+.chat-status {
+  width: 100%;
+  max-width: 640px;
+  margin: 0 0 8px;
+  color: var(--muted);
+}
+
+/* The composer, and the ghost button that names its model. */
 .chat-composer-wrap {
   display: flex;
   flex-direction: column;
   align-items: center;
   width: 100%;
 }
-.chat-tray {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: calc(100% - 26px);
-  max-width: 614px;
-  margin-top: -20px;
-  padding: 26px 6px 6px;
-  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
-  background: var(--subtle);
-}
-.chat .chat-tray-button {
+.chat .chat-ghost {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -3540,18 +3537,15 @@ button.icon-button.panel-toggle[data-filled] {
   background: none;
   transition: background-color 150ms ease-in-out;
 }
-.chat-tray-button > span {
+.chat-ghost > span {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.chat-tray-button:first-child {
-  flex: 0 1 auto;
-}
-.chat .chat-tray-button:hover,
-.chat .chat-tray-button[aria-expanded="true"] {
+.chat .chat-ghost:hover,
+.chat .chat-ghost[aria-expanded="true"] {
   background: var(--hover);
 }
-.chat-tray-button:focus-visible {
+.chat-ghost:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
@@ -3639,7 +3633,7 @@ button.icon-button.panel-toggle[data-filled] {
   min-height: 28px;
   padding: 4px 0;
 }
-.chat:not([data-empty]) :is(.chat-mic, .chat-primary) {
+.chat:not([data-empty]) :is(.chat-model, .chat-mic, .chat-primary) {
   order: 2;
 }
 button.icon-button:is(.chat-add, .chat-mic) {
@@ -7463,6 +7457,8 @@ a.agents-row:hover {
 }
 .dev-skill p,
 .dev-skill ul,
+.dev-skill ol,
+.dev-skill-table,
 .dev-skill figure,
 .dev-skill > pre {
   margin: 0 0 12px;
@@ -7487,8 +7483,38 @@ a.agents-row:hover {
   margin-bottom: 16px;
   color: var(--muted);
 }
-.dev-skill ul {
+.dev-skill :is(ul, ol) {
   padding-left: 20px;
+}
+.dev-skill strong {
+  font-weight: var(--weight-extra-bold);
+}
+.dev-skill :is(p, li, td, th) code {
+  padding: 1px 4px;
+  border-radius: var(--radius-xs);
+  background: var(--fill);
+  font: var(--weight-medium) var(--text-caption) / var(--leading-caption) var(--font-mono);
+}
+/* A table scrolls sideways in a narrow panel. */
+.dev-skill-table {
+  overflow-x: auto;
+}
+.dev-skill table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-ui);
+  line-height: var(--leading-ui);
+}
+.dev-skill :is(th, td) {
+  padding: 6px 12px 6px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  white-space: nowrap;
+}
+.dev-skill th {
+  color: var(--muted);
+  font-weight: var(--weight-medium);
 }
 .dev-skill li + li {
   margin-top: 6px;
@@ -7514,6 +7540,50 @@ a.agents-row:hover {
 .menu-media .icon-tile {
   --icon: 20px;
   border-radius: var(--radius-xs);
+}
+/* A list the Chat page's plus leads to (Apps, Files, Store): a menu of a fixed width that scrolls past ten rows or so. */
+.menu.chat-pick {
+  width: 280px;
+  max-height: min(380px, calc(100dvh - 16px));
+}
+
+/* Chat's right panel while the assistant writes a new app: the design system's SkeletonReveal, drawn as a page. */
+.chat-side-view > .reveal {
+  flex: 1;
+  min-height: 0;
+}
+.chat-side-view .reveal-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.chat-side-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 24px;
+}
+.chat-side-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+.chat-side-lines {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+/* The composer's model: the picked one's name over a menu of them. */
+.chat .chat-model {
+  color: var(--muted);
+  font-weight: var(--weight-medium);
+}
+.chat-model .icon {
+  width: 14px;
+  height: 14px;
 }
 
 .google-connection .settings-row,

@@ -38,3 +38,5 @@ minimumReleaseAgeExclude:
   - "@assistant-ui/pinboard@0.21.1"
   # @assistant-ui/pinboard 0.21.2 (Dec 16), assistant-ui's own: listenFetch's close() ends open HTTP streams. Can go after Dec 19.
   - "@assistant-ui/pinboard@0.21.2"
+  # vite 8.4.3 (Dec 14): the examples gallery's React and Vite app is Bakeoff Run 27's output, on create-vite's template at a commit that asks for ^8.4.3. Can go after Dec 17.
+  - "vite@8.4.3"

@@ -3,7 +3,11 @@
 `apps/bakeoff` (did:web:appos.assistant-ui.workers.dev:apps:bakeoff) runs a coding agent on a prompt and shows what it
 built, for reading where our docs and APIs trip agents up. You write a prompt and pick an agent (Claude Code, or
 Antigravity where a runner has agy signed in), its model and effort; a runner takes the run, and the agent starts in a
-fresh empty repository with one empty commit and runs on exactly that prompt to its end. Whatever it left uncommitted
+fresh empty repository with one empty commit and runs on exactly that prompt to its end. A run can start from a base
+instead (Start from, or `start`'s `base`): a public git repository's https address, with a branch, tag or commit and a
+folder in it (`{ url, ref?, path? }`; the box takes a GitHub folder's link), or an ended run's files (`{ run }`). The
+repository's first commit then holds the base's files, the agent gets the prompt on top of them, and the run keeps
+the commit it fetched. Whatever it left uncommitted
 is then committed, and the run's page shows its files as a tree beside each file's change, in color (from an empty
 start, that is the whole diff; lockfiles, generated files and long files start collapsed), compared with the empty
 repository or another run, its commits, and its output: the agent's own trace (its prompt, the run's facts, and a row a step on one time axis, each opening to its call and
@@ -28,6 +32,11 @@ one, its log as a conversation drawn with assistant-ui.
   killed after 5 minutes by a timer the run can't reach, since a run's files can make one wait for good (a git filter's
   command on `git add`). A run someone stopped (`cancel`) is stopped at its next `log` or `progress` call, which answers
   `stop`. `bakeoff-runner copy <from> <to>` copies one file's ended runs into another.
+- **A base** (`runner/base.sh`): a repository base is untrusted like any run's files. It is fetched in a container of
+  the run's own, behind its firewall, as `node` with no capabilities and no token, under the same 5-minute timer: git
+  speaks https alone, fetches the one commit with no tags or submodules, runs no hook, and writes the files from a tar
+  of the commit's tree, never a checkout, with a `.git` in it left out. A run's base goes in the first `log` call
+  (`commit`). Only a runner that says it runs `base` runs claims one.
 - **Play** (a convert run): Play on a finished run queues a run that makes its files an appOS app. Its agent also gets
   appOS's kit read-only at `/appos` (`runner/kit.ts`: the docs, the SDK and two example apps), and the app it leaves
   in `dist/` is packed and signed in a container of its own (`runner/sign.mjs`), for the run's page to open.

@@ -1,142 +1,180 @@
-# Design
+---
+name: "base-design"
+description: "Use when designing or building UI, mockups, pages or components in the Base design system (Assistant UI's Base / appOS look): tokens, type, radii, density, motion and rules."
+---
 
-How a dev app looks. Build every app with the Base design system below, unless the person asks for another look.
+# Base design system
 
-## When the person asks for another style
+Base is a quiet, monochrome, tone-driven system for AI app interfaces (chat, composer, menus, attachments, citations, settings). Reference showcase: https://base-omega-six.vercel.app/ (sections: Primitives, Components, UI SDK, Pages, Motion, Scenes, Icons, Type, Tokens, Rules).
 
-Their word wins. If they name a style (playful, brutalist, retro, glass, a brand's colours, "like a terminal"), design for that instead: change the tokens first (colours, font, radius), then whatever else the style needs. Keep what is not about style: the spacing scale, the states every control has, the layout rules and both themes. If they only ask for one change ("make it green", "square corners"), change that token and leave the rest as Base.
+The feel: near-white grey ground, white raised surfaces, black ink, pill controls, big soft panel corners, almost no shadow, no bold, no colour except a single blue accent and semantic red/green.
 
-## Tokens
+## In a dev app
+- Build every dev app with Base by default. If the person asks for another style (playful, brutalist, retro, a brand's colours, "like a terminal"), their word wins: change the tokens first (colours, font, radius), then whatever else the style needs, and keep the states every control has, the spacing scale and both themes. If they ask for one change ("make it green", "square corners"), change that token and leave the rest as Base.
+- A dev app is plain HTML, CSS and ES modules with no build step and nothing loaded from another site. Declare the tokens you use as custom properties at the top of style.css, each colour as `light-dark(light, dark)` under `color-scheme: light dark`, so the app follows the person's theme.
+- An app is product UI: use the compact density.
+- "Building components (code)" describes Base's own React code and does not apply here. Draw an icon as an inline SVG in the Hugeicons style (24px viewBox, stroke 1.5, round caps and joins, `currentColor`). Geist cannot be loaded, so the stack falls back to the system font.
+- The app has to work at 375px wide.
 
-Start style.css with these, and take every colour, radius and duration from them. Each colour is a light and a dark value, so the app follows the person's theme with no other code.
+## Priority of rules
+1. The **Hard rules** below (from RULES.md) win over everything.
+2. Then the **Design rules**.
+3. Then token values. Never hard-code a value a token covers: always `var(--name)`.
 
-```css
-:root {
-  color-scheme: light dark;
-  --ground: light-dark(#fcfcfc, #0a0a0a);
-  --surface: light-dark(#ffffff, #171717);
-  --fill: light-dark(#f3f3f3, #1f1f1f);
-  --hover: light-dark(#0000000d, #ffffff14);
-  --line: light-dark(#eeeeee, #262626);
-  --line-strong: light-dark(#e6e6e6, #333333);
-  --line-focus: light-dark(#c7c7c7, #5c5c5c);
-  --ink: light-dark(#171717, #ededed);
-  --ink-secondary: light-dark(#444444, #cccccc);
-  --ink-muted: light-dark(#686868, #a3a3a3);
-  --ink-subtle: light-dark(#8f8f8f, #737373);
-  --solid: light-dark(#303030, #ededed);
-  --on-solid: light-dark(#ffffff, #0a0a0a);
-  --accent: light-dark(#1f8ae6, #3b8eff);
-  --success-ink: light-dark(#047857, #34d399);
-  --danger-ink: light-dark(#701315, #ff6369);
-  --danger-soft: light-dark(#fdeded, #ff63691a);
-  --radius-sm: 7px;
-  --radius-md: 10px;
-  --radius-lg: 16px;
-  --radius-xl: 20px;
-  --radius-full: 9999px;
-  --shadow-card: 0 1px 2px #00000008, 0 4px 12px #00000008, 0 16px 56px #0000000a;
-  --shadow-menu: 0 0 0 1px #00000008, 0 2px 4px #00000008, 0 8px 24px #00000014;
-  --quick: 150ms;
-  --fast: 250ms;
-  --ease-out: cubic-bezier(0.215, 0.61, 0.355, 1);
-  --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
-  font: 400 14px/20px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
-  -webkit-font-smoothing: antialiased;
-}
-body {
-  margin: 0;
-  background: var(--ground);
-  color: var(--ink);
-}
-```
+## Hard rules
+1. No blue focus rings, ever. Focus is shown with tone: the hover look, or a slightly darker border on inputs. Nothing more.
+2. No font weight above 500 anywhere. Where a source design uses 600, draw 500.
+3. Every one-line control (button, select, input, tab, segmented item, tooltip, toolbar) is a full pill, 32px tall or 28px where tight.
+4. Same job = same look = same radius in every component. A Select trigger matches the DropdownMenu trigger (fill, height, weight, chevron). Accordion/Collapsible rows share chevron and text rules.
+5. Segmented control: no shadow; selected item is a white thumb on a grey track.
+6. Density belongs to the component, not the page. No density switcher.
+7. Selected text: light see-through blue (`--selection`), text keeps its colour.
+8. Motion: state changes ease; popups grow from their trigger and leave faster than they came; chevrons and panel heights share one curve. Buttons never bounce, a press is a small quick give. Respect reduced motion.
+9. Anything clickable shows `cursor: pointer`. Every icon button has a tooltip.
+10. Glass / floating glass is an option, never a default look.
+11. Errors: dark red text on a light red ground, everywhere (toasts, fields, failed output, destructive buttons). Stop buttons are red.
+12. Popup menus hold rows close: 4px panel padding.
+13. Icon button with a badge sits on the light blue ground. Timeline dots are the blue. Tokens in a token input are blue mentions, not grey chips.
+14. Top bar is glass tinted the colour of the page beneath it.
 
-## Type
+## Design rules
+- **Depth from tone, not shadow.** Only floating things (dialog, menu, popover) get `--shadow-overlay`.
+- **One primary button per view.** Everything else is outline or ghost.
+- **Field colours** (`--field-*`) are for media frames and generated critters only, never text, buttons or card fills.
+- **Type:** Geist (fallback Albert Sans). Weights 400 and 500 only. 500 is for small text: labels, buttons, headings up to 24px. Anything larger (display, headline, lead) and all body text is 400. Note: the type tokens currently encode 500 for display/headline/lead; the rule wins, so set those to 400.
+- **Light and dark must both work.** Follow system until the user picks; store the pick in localStorage, set `data-theme` on `<html>`. Showcase toggles theme with the D key (ignored while typing).
+- **Copy:** sentence case, no exclamation marks, no emoji, no all-caps. Button labels start with a verb, 2 to 4 words ("Upload files", "Manage usage").
+- **Icons:** Hugeicons free stroke set (`@hugeicons/react`, `@hugeicons/core-free-icons`), stroke width 1.5, `currentColor`, 16px inside controls and rows. Never hand-draw icons or mix sets.
+- **No logo.** Set "Base" in plain type.
 
-- The system font, as above. Code is ui-monospace at 12px/18px.
-- Sizes: 12/16 fine print, 13/18 controls and labels, 14/20 body, 16/22 small title, 18/24 title, 24/32 the page's heading.
-- Two weights: 400 for text, 500 for titles, labels and buttons. Never above 500.
-- Headings from 18px up take letter-spacing -0.01em.
-- Quiet text is --ink-muted; hints and placeholders are --ink-subtle.
+## Radii
+Short scale only, no in-between values:
+- `--radius-sm` 8px, `--radius-md` 12px, `--radius-lg` 16px, `--radius-xl` 24px (media frames, largest surfaces)
+- `--radius-menu` 25px (16px compact): every content panel: menu, dropdown, popover, search dialog, dialog, header panel, cards, notes, composer
+- `--radius-full` 999px: all controls
+- Highlighted rows inside a panel (menu items, search results, sidebar rows): `calc(var(--radius-menu) - var(--pad-panel))` so nested corners stay concentric.
 
-## Space and shape
+## Sizes and density
+Every text control is `--control-lg` tall; icon-only buttons are `--control-sm`. Set heights with tokens, never with vertical padding.
 
-- Spacing comes from 2, 4, 6, 8, 10, 12, 16, 24, 32, 48.
-- Every one-line control is 32px tall (28px where space is tight) and a full pill.
-- Cards and panels are --radius-lg, small tiles --radius-md, a composer or a dialog --radius-xl.
-- Lines are 1px of --line; a control's edge is --line-strong, drawn as an inset box-shadow.
-- A page's content sits in one column, at most 640px wide, centred, with 16px at its sides on a phone and 24px or more above it. It has to work at 375px wide.
-- Flat by default: a shadow only on what floats (a menu, a dialog, the main card of a page).
+| Token | Comfortable (default) | Compact (`.base-compact`) |
+|---|---|---|
+| --control-sm | 34px | 24px |
+| --control-lg | 44px | 28px |
+| --thumb-height | 36px | 24px |
+| --nav-height | 60px | 40px |
+| --radius-menu | 25px | 16px |
+| --pad-panel | 8px | 6px |
+| --pad-row-y / -x | 8 / 16px | 4 / 8px |
+| --pad-control-x | 16px | 10px |
+| --pad-card | 20px | 12px |
+| --pad-dialog | 32px | 20px |
+| --pad-inset | 24px | 12px |
+| --pad-snug | 16px | 10px |
+| --gap-stack | 12px | 6px |
+| --text-ui | 14px | 13px |
+| --text-input | 16px | 13px |
+| --text-title-sm | 18px | 14px |
+| --text-title | 24px | 16px |
+| --switch-width / height | 40 / 24px | 28 / 16px |
 
-## Controls
+Comfortable suits marketing pages and standalone primitives. Compact is for app components: settings rows, sidebars, message composer, account menu. Put `base-compact` on the component root, and on its popup too when the popup renders outside that root. Primitives inherit; never give a primitive its own density. When creating a component, state which density it is.
 
-```css
-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 16px;
-  border: 0;
-  border-radius: var(--radius-full);
-  background: var(--fill);
-  color: var(--ink);
-  font: inherit;
-  font-size: 13px;
-  line-height: 18px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color var(--quick) var(--ease-out), scale var(--quick) var(--ease-out);
-}
-button:hover { box-shadow: inset 0 0 0 100vmax var(--hover); }
-button:active { scale: 0.98; }
-button:disabled { opacity: 0.5; cursor: default; }
-button.primary { background: var(--solid); color: var(--on-solid); }
-button.ghost { background: transparent; }
-button.danger { background: var(--danger-soft); color: var(--danger-ink); }
+Other sizes: `--menu-width` 275px, `--dialog-width` 576px, `--critter-size` 96px.
 
-input, select, textarea {
-  height: 32px;
-  padding: 0 12px;
-  border: 0;
-  outline: 0;
-  border-radius: var(--radius-full);
-  background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--line-strong);
-  color: var(--ink);
-  font: inherit;
-  transition: box-shadow var(--quick) ease-in-out;
-}
-textarea { height: auto; padding: 8px 12px; border-radius: var(--radius-lg); }
-:is(input, select, textarea):focus { box-shadow: inset 0 0 0 1px var(--line-focus); }
-::placeholder { color: var(--ink-subtle); opacity: 1; }
+## Spacing
+`--space-1` 4, `-2` 8, `-3` 12, `-4` 16, `-5` 20, `-6` 24, `-8` 32, `-10` 40, `-16` 64, `-24` 96, `-32` 128 (px).
 
-.card {
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-}
-```
+## Colour (light / dark)
+| Token | Light | Dark |
+|---|---|---|
+| --bg | #f9f9f9 | #131313 |
+| --surface | #f3f3f3 | #222222 |
+| --surface-raised | #ffffff | #303030 |
+| --surface-dialog / -menu | #ffffff | #212121 |
+| --surface-glass | rgba(243,243,243,.8) | rgba(48,48,48,.75) |
+| --ink-strong | #000000 | #ffffff |
+| --ink | #0d0d0d | #ffffff |
+| --ink-secondary | #5d5d5d | #cdcdcd |
+| --ink-tertiary | #8f8f8f | #afafaf |
+| --primary | #0d0d0d | #ffffff |
+| --primary-hover | rgba(0,0,0,.8) | rgba(255,255,255,.8) |
+| --on-primary | #ffffff | #0d0d0d |
+| --fill-hover | rgba(0,0,0,.05) | rgba(255,255,255,.1) |
+| --fill-muted | rgba(0,0,0,.1) | rgba(255,255,255,.15) |
+| --border | rgba(0,0,0,.1) | rgba(255,255,255,.15) |
+| --border-subtle | rgba(0,0,0,.05) | rgba(255,255,255,.05) |
+| --border-faint | rgba(0,0,0,.02) | rgba(255,255,255,.02) |
 
-- One primary button on a screen: the ink pill. Everything else is the grey pill or a ghost.
-- A focused field shows a slightly darker border and nothing more. No blue focus rings; a button focused from the keyboard takes a 2px outline of --ink.
-- A list is rows of at least 40px with 1px of --line between them, or bare rows that fill with --hover under the pointer. The selected row is --fill.
-- A checkbox, a switch and a slider take accent-color: var(--solid).
-- An error is --danger-ink text on --danger-soft. A stop or delete button is the danger button.
-- An icon is a 16px stroked SVG in currentColor, 1.5 wide, round caps and joins. An icon-only button is a 28px circle with a title.
-- Anything that can be pressed has cursor: pointer, a hover state and a disabled state.
-- An empty state is one quiet line of --ink-muted, centred, saying what goes there.
+Shared: `--overlay` rgba(32,32,32,.91) with `--overlay-border` rgba(255,255,255,.22) and `--on-overlay` #fff (tooltips, dark chips); `--scrim` rgba(0,0,0,.5); `--accent-periwinkle` #bac1d3 / `--on-accent` #151515; `--selection` color-mix(oklch(62.3% .214 259.815) 18%, transparent) (25% of oklch(70.7% .165 254.624) in dark).
+
+Field colours (media frames and critters only): butter #f9eda1, coral #ec9b80, sky #58b8f4, orchid #d378d8, mist #c7e8fb.
+
+Semantic (appOS layer): accent #1f8ae6, accent-soft #edf2fd (hover #e1e9fb), accent-ink #143680, accent-pale #a7d7fb; success #10b981 / ink #047857; danger-soft #fdeded (hover #fbdfdf) / danger-ink #701315; highlight #931cef.
+
+## Typography tokens
+Font stack: `"Geist", "OpenAI Sans", "Albert Sans", system-ui, sans-serif`. Chat bubbles use the system font (`--type-bubble` 400 16/20).
+
+| Token | Size / line | Tracking | Weight to use |
+|---|---|---|---|
+| display | 80/88 | -0.02em | 400 |
+| headline | 64/76 | -0.02em | 400 |
+| headline-sm | 48/1.2 | -0.02em | 400 |
+| lead | 36/44 | -0.02em | 400 |
+| title | 24/32 | -0.01em | 500 |
+| title-sm | 18/24 | -0.01em | 500 |
+| body-lg | 24/32 | 0 | 400 |
+| body | 16/24 | 0 | 400 |
+| body-sm | 14/20 | 0 | 400 |
+| caption | 12/16 | 0 | 400 |
+| label | 14/14 | -0.01em | 500 |
+| label-strong | 14/20 | 0 | 500 |
+
+Keyboard hints (Kbd) are small grey pills (⌘N, ⌥Space); shown right-aligned in menu rows in `--ink-tertiary`.
+
+## Shadows and blur
+- `--shadow-overlay`: 0 20px 25px -5px rgba(0,0,0,.1), 0 8px 10px -6px rgba(0,0,0,.1): dialogs, menus, popovers only
+- `--shadow-float`: 0 4px 18px rgba(0,0,0,.1); `--shadow-halo`: 0 4px 36px rgba(0,0,0,.1)
+- `--shadow-thumb`: 0 9px 4.5px rgba(0,0,0,.01), 0 2px 2.5px rgba(0,0,0,.06)
+- Blur: `--blur-overlay` 10px, `--blur-glass` 140px; motion blurs 2px (swaps), 3px (text rising, toast in), 8px (cleared words streaking out), 4px (behind glass)
 
 ## Motion
+Durations: stagger 40ms, micro 80ms, quick 150ms, fast 250ms, medium 350ms, slow 400ms, very-slow 500ms.
+Easing: default `cubic-bezier(.22, 1, .36, 1)` (smooth-out); `cubic-bezier(.215, .61, .355, 1)` (out); ease-in-out for symmetric moves. Bounce curves exist for playful scenes only, never buttons.
+Distances: 4, 6, 8, 12, 30px.
+Patterns: popups scale/fade in from trigger origin, exit faster; text and icon swaps cross-fade with a 2px blur; skeleton to content uses the same; toasts rise in with 3px blur. All off under `prefers-reduced-motion`.
 
-- A change of state eases over 150ms. Something that opens (a menu, a panel, a new row) takes 250ms on --ease-smooth, growing from where it was opened, and leaves quicker than it came.
-- A press is a small give (scale 0.98) and nothing more: nothing bounces.
-- Under prefers-reduced-motion: reduce, turn transitions and animations off.
+## appOS layer (inside product UI)
+App chrome components use the `--os-*` tokens: system font stack (SF Pro / Segoe UI Variable), 13px UI text (`--os-type-ui` 400 13/18), 14px body, mono 12/18 for code; controls 32px (`--os-control`), 28px small; bars 36px, headers 40px; radii 5/7/10/16/20/32px; lines #eeeeee / #e6e6e6, focused line #c7c7c7; ink #171717 / #444 / #686868 / #8f8f8f; placeholder #c7c7c7; ground #fcfcfc, sunken #f7f7f7. Disabled is 50% opacity. Shadows are hairline-ringed and layered (e.g. menu: 0 0 0 1px #00000008, 0 2px 4px #00000008, 0 8px 24px #00000014). Hard rules still apply (no 600, no focus ring).
 
-## Not this
+## Component patterns to match
+- **Menu:** white panel, `--radius-menu`, `--shadow-overlay`, 4px padding, 16px icons left, label in `--ink`, shortcut or meta right in `--ink-tertiary`, hairline separators, disabled rows greyed with a "Coming soon" meta, submenu chevron right. Account row: avatar initial + name + plan.
+- **Status dot:** tiny solid dot + label (online green, offline grey, new/accent blue, failed red, ink black).
+- **Badge:** small pill, grey for neutral (Draft, Beta, Read only), red-tinted for Failed, blue for New.
+- **Attachment:** pill/tile with file-type icon and name, remove button, uploading spinner state, error state with a tooltip reason ("File is larger than 25 MB").
+- **Inline citation:** small numbered pill after the sentence, linking to the source.
+- **Link preview:** card with source label, title link, one-line description.
+- **Learn more link:** text + chevron, no underline.
+- **Tile:** square-ish button with icon and label (Page, Slides, Sheet).
+- **Color mode picker:** System / Light / Dark segmented thumbnails.
+- **Critter / Gradient:** generated from a text seed via seeded random, so the same seed always gives the same output; interactive versions are an option on the same component.
+- **Charts:** drawn with Diagrammatic (Column, Line, Area) coloured via `--dg-*`, never hand-drawn SVG.
 
-- No gradients, glows or coloured backgrounds on the page; no emoji as icons; no drop shadows on flat things.
-- No colour that is not a token. The accent blue is for a link, a selection or one small mark, never a button's fill.
-- No fonts, styles or scripts loaded from another site.
+## Building components (code)
+- React 19, UI SDK for behaviour, Hugeicons for icons. No other UI, styling or icon library (exceptions: `@paper-design/shaders-react` for the Orb only, `diagrammatic` for charts, `shiki` core for code highlighting with github-light).
+- Named function exports; accept `className` and merge with `cx`.
+- Stateful components support controlled (`value` + `onChange`) and uncontrolled (`defaultValue`).
+- Keep UI SDK's roles, aria and keyboard handling; do not add your own `role` on top.
+- Change token values in `tokens.json` then `npm run tokens`, never in a component.
+
+## Checklist before handing off
+- [ ] No weight above 500; anything over 24px is 400
+- [ ] No focus rings; no shadows except floating overlays
+- [ ] Controls are pills at token heights; panels use `--radius-menu`; nested rows concentric
+- [ ] One primary button; others outline/ghost
+- [ ] Density chosen and applied at component root (and portal popup)
+- [ ] Works in light and dark
+- [ ] Hugeicons at 1.5 stroke, 16px in controls; every icon button has a tooltip
+- [ ] Sentence-case copy, verb-first buttons, no emoji or exclamation marks
+- [ ] Errors are dark red on light red; stop is red
+- [ ] Motion eases, no bouncing buttons, reduced motion respected

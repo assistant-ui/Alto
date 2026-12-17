@@ -1,6 +1,6 @@
 // Opening an app from a page, as Home does (pages/Dashboard.tsx), and Developer's sidebar the same way (pages/Dev.tsx):
 // a file opens once it is ready, never over a person who went elsewhere meanwhile, and a store app is added once,
-// however often it is clicked. And the store's apps as Home's Store tab and /dev/store both list them.
+// however often it is clicked. And the store's apps as Home's Store tab and Developer's Chat both list them.
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { openStoreApp, type CatalogApp } from "./catalog";
@@ -50,7 +50,7 @@ export function useOpenApp(fail: (e: unknown) => void) {
       .finally(() => setOpening((ids) => ids.filter((other) => other !== c.id)));
   }
   /**
-   * The store's apps whose name has `query`, as Home's Store tab and /dev/store list them, and what to say when there
+   * The store's apps whose name has `query`, as Home's Store tab and Developer's Chat list them, and what to say when there
    * are none. Files is left out: the dock (and Developer's sidebar) has it. One with a copy here (by bundleId; the first
    * one) opens that copy as All does; any other is added by its first open.
    */

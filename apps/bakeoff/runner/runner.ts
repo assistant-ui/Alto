@@ -34,6 +34,11 @@
 // and before `finish` the app the agent left in dist/ is packed and signed, in a container with no network and no
 // token, as the did:key of a key made there for that run alone (sign.mjs), and goes to the file with `add_app`.
 //
+// A run from a base (run.base) is a build run whose repository starts as the base's files, in its first commit: an
+// ended run's, as a convert run's (seed.mjs), or a public git repository's, fetched over https in a container of its
+// own behind the run's firewall, as `node`, with no token, no hook and the 5-minute timer (base.sh). The commit it
+// fetched goes to the file with the first `log`, so the run says exactly what it started from.
+//
 // A craft run is Craft Anything rebuilding a target from the prompt, driven over its MCP server in the run's
 // container (craft.ts). It never holds a credential of the runner's: its Claude Code reaches Claude through the
 // runner's key proxy (keyproxy.ts) with a token for that run alone, and without ANTHROPIC_API_KEY a craft run fails.
@@ -68,6 +73,7 @@ import firewall from "./firewall.sh?raw";
 import sandbox from "./sandbox.sh?raw";
 import collect from "./collect.mjs?raw";
 import seed from "./seed.mjs?raw";
+import baseScript from "./base.sh?raw";
 import sign from "./sign.mjs?raw";
 import { HOME, ensureKit } from "./kit.ts";
 import pkg from "./package.json" with { type: "json" };
@@ -813,11 +819,24 @@ export async function runOne(file: Bakeoff, run: Run, token: string): Promise<vo
     if (run.from !== undefined) kit = await ensureKit();
     ensureImage();
     say(`Run ${run.id}: started.`);
+    /** Run `from`'s files, as the file keeps them, in the repository's first commit; answers a note saying so. */
+    const seedFrom = async (from: number) => {
+      const source = await file.call<{ files: File[] }>("get", { id: from, include: ["files"] });
+      const { missing } = JSON.parse(await inContainer([seed], JSON.stringify({ from, files: source.files }))) as { missing: string[] };
+      return `Started from run ${from}'s ${plural(source.files.length - missing.length, "file")}${missing.length ? ` (not in it, kept without their text: ${missing.join(", ")})` : ""}`;
+    };
     if (run.from !== undefined) {
-      // It starts from the run it converts: that run's files, as the file keeps them, in the repository's first commit.
-      const source = await file.call<{ files: File[] }>("get", { id: run.from, include: ["files"] });
-      const { missing } = JSON.parse(await inContainer([seed], JSON.stringify({ from: run.from, files: source.files }))) as { missing: string[] };
-      pending.push({ kind: "note", text: cut(`Started from run ${run.from}'s ${plural(source.files.length - missing.length, "file")}, with appOS's docs and SDK at /appos.${missing.length ? ` Not in it, kept without their text: ${missing.join(", ")}.` : ""}`, LIMITS.entry) });
+      // It starts from the run it converts.
+      pending.push({ kind: "note", text: cut(`${await seedFrom(run.from)}, with appOS's docs and SDK at /appos.`, LIMITS.entry) });
+      snapshot();
+    } else if (run.base && "run" in run.base) {
+      pending.push({ kind: "note", text: cut(`${await seedFrom(run.base.run)}.`, LIMITS.entry) });
+      snapshot();
+    } else if (run.base) {
+      const { url, ref, path } = run.base;
+      const { commit } = await fetchBase(dir, url, ref, path);
+      const note = `Started from ${url}${ref ? ` ${ref}` : ""}${path ? `, its folder ${path}` : ""}, at commit ${commit}.`;
+      await file.call("log", { id: run.id, entries: [{ kind: "note", text: cut(redact(note), LIMITS.entry) }], commit, ticket: randomUUID() });
       snapshot();
     }
     if (unread) throw new Error(unread);
@@ -935,6 +954,32 @@ export const script = (args: string[], input: string, mounts: string[], timeoutM
     throw error;
   });
 };
+
+/**
+ * Fetches a run's base repository into its empty folder `dir` (base.sh), in a container of its own behind the run's
+ * firewall, as `node` with no token, killed past SCRIPT_MS: the folder is then a repository whose first commit holds
+ * the base's files. Answers the commit it fetched. While it runs, the disk watch can stop it, as it does a run.
+ */
+export async function fetchBase(dir: string, url: string, ref = "", path = ""): Promise<{ commit: string }> {
+  if (!url.startsWith("https://")) throw new Error("A base is fetched over https alone.");
+  const name = `bakeoff-script-${randomUUID().slice(0, 8)}-${process.pid}`;
+  let halted: string | undefined;
+  live.set(dir, (why) => {
+    halted = why;
+    spawn("docker", ["kill", name], { stdio: "ignore" });
+  });
+  try {
+    const out = await helper("docker", ["run", "--rm", "--name", name, ...SANDBOX, "-v", `${dir}:/work`, "-w", "/work", IMAGE, "bash", "-c", withFirewall(baseScript), "base", url, ref, path], "", { timeoutMs: SCRIPT_MS + SCRIPT_GRACE_MS });
+    const { commit } = JSON.parse(out.trim().split("\n").pop() ?? "") as { commit?: unknown };
+    if (typeof commit !== "string" || !/^[0-9a-f]{40,64}$/.test(commit)) throw new Error("It said no commit.");
+    return { commit };
+  } catch (error) {
+    spawn("docker", ["rm", "-f", name], { stdio: "ignore" });
+    throw new Error(halted ?? `Bakeoff couldn't fetch the base: ${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    live.delete(dir);
+  }
+}
 
 /**
  * Packs and signs the app in `dir` (sign.mjs, with `options`) in a container with no network and no token, as the

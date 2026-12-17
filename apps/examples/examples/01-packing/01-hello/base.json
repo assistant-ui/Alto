@@ -1,0 +1,29 @@
+{
+  "url": "https://github.com/vitejs/vite",
+  "ref": "main",
+  "path": "packages/create-vite/template-react-ts",
+  "commit": "25517bc10862ddcf6e72a56c4ad48d6d8e1ec3b8",
+  "changed": {
+    "package.json": "{\n  \"name\": \"vite-react-typescript-starter\",\n  \"private\": true,\n  \"version\": \"0.0.0\",\n  \"type\": \"module\",\n  \"scripts\": {\n    \"dev\": \"vite\",\n    \"build\": \"tsc -b && vite build\",\n    \"lint\": \"oxlint\",\n    \"preview\": \"vite preview\"\n  },\n  \"dependencies\": {\n    \"react\": \"^19.3.1\",\n    \"react-dom\": \"^19.3.1\"\n  },\n  \"devDependencies\": {\n    \"@types/node\": \"^26.6.12\",\n    \"@types/react\": \"^19.3.3\",\n    \"@types/react-dom\": \"^19.3.0\",\n    \"@vitejs/plugin-react\": \"^6.3.1\",\n    \"oxlint\": \"^1.97.0\",\n    \"typescript\": \"~7.0.2\",\n    \"vite\": \"^8.4.3\"\n  }\n}\n",
+    "vite.config.ts": "import react from '@vitejs/plugin-react'\nimport { defineConfig } from 'vite'\n\n// https://vite.dev/config/\nexport default defineConfig({\n  plugins: [react()],\n})\n"
+  },
+  "unchanged": [
+    "README.md",
+    "_gitignore",
+    "_oxlintrc.json",
+    "index.html",
+    "public/favicon.svg",
+    "public/icons.svg",
+    "src/App.css",
+    "src/App.tsx",
+    "src/assets/hero.png",
+    "src/assets/react.svg",
+    "src/assets/vite.svg",
+    "src/index.css",
+    "src/main.tsx",
+    "tsconfig.app.json",
+    "tsconfig.json",
+    "tsconfig.node.json"
+  ],
+  "removed": []
+}

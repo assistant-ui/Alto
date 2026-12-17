@@ -62,6 +62,12 @@ examples/
     README.md        its title (the first "# " line) and one line on what it covers
     01-hello/        an example: an app alone
       README.md        title (the first "# " line) and what the example shows, rendered above it
+      prompt.md        optional: what the agent that made it was asked (its Prompt tab)
+      trajectory.atif.json  optional: that agent's run, as ATIF (its Trajectory tab), which
+                       `node scripts/trajectory.ts <session log> <area>/<example>` writes from a Claude Code log
+      base.json        optional: the repository folder and commit the agent started from, and the base's text of
+                       each file it changed, which `node scripts/base.ts <area>/<example> <GitHub URL> <commit>
+                       [<folder>] [<ref>]` writes; the Code tab then highlights exactly what the agent changed
       app/             the appOS app, a package of its own
         package.json   its dependencies (appOS's packages from the workspace, "workspace:*"; its Code tab
                        shows them at main's published versions), and its scripts: dev, build, typecheck
@@ -90,7 +96,7 @@ gallery/             the gallery site (Vite + React), its dev server routes and 
   docs/              the Docs pages, after the examples in the sidebar: <nn>-<slug>.md each, then File format, then
                      each <nn>-<folder>/ as a folder of its own (01-spec/, 02-essays/)
   icons/apps/        the app icons a Docs page's ```dock block shows, named for the app (vs-code.png)
-scripts/             build-apps, coverage, shots
+scripts/             build-apps, coverage, shots, trajectory, base
 tests/               every example in a real embed (Playwright)
 ```
 
@@ -107,12 +113,14 @@ example's backend on one origin, so a route name (`/api/ai`) belongs to one exam
 An example opens on its App tab, the running app, in its own host page or, for an app alone, the gallery's. Beside it
 is a Code tab per codebase, Code for an app alone, Host Code and App Code for a host and an app, each what a
 fresh copy of that folder holds, as a tree beside the open file's code. A file in the URL (`#/ai/host/src/host.tsx`,
-`#/hello/app/main.tsx`) opens its codebase's tab on that file. Each example's essential lines, the ones it teaches,
-are highlighted, and its tabs open on the first file that has some; `gallery/essentials.ts` names them by their text,
-so an edit can't move one onto another line. The trees are [`@pierre/trees`](https://trees.software)
+`#/hello/app/vite.config.ts`) opens its codebase's tab on that file. Each example's essential lines are highlighted,
+and its tabs open on the first file that has some: for an example an agent made from a base (base.json), exactly the
+lines it changed and the files it added; for the others, the lines it teaches, which `gallery/essentials.ts` names by
+their text, so an edit can't move one onto another line. The trees are [`@pierre/trees`](https://trees.software)
 and the code [`@pierre/diffs`](https://diffs.com)'s `File`, Pierre's Shiki-based viewer, light or dark with the page.
-Last come Trajectory, the agent run that built the example, and Prompt, what it was built from (`#/<slug>/trajectory`,
-`#/<slug>/prompt`). No example keeps either yet, so both say so.
+Last come Trajectory, the agent run that built the example, drawn with atif-ui (`packages/atif-ui`, assistant-ui's
+blocks), and Prompt, what it was built from (`#/<slug>/trajectory`, `#/<slug>/prompt`); an example that keeps neither
+says so. React and Vite keeps both: Vite's React template, and a Bakeoff run that added appOS to it.
 
 Each example's folder holds everything it uses, so it runs alone. An example that shows a host feature with another
 example's app has a copy of that app (Asking for permission, The built-in dialog, Spend limit and Failing an AI call
@@ -145,7 +153,9 @@ An app alone: `pnpm build` in `app/` writes its bundle, `dist/app.wbn`, for any 
    app or `echo-model.ts`, rather than importing across folders.
 4. Write it as you'd want people to copy it: no workarounds, no comments that restate the code. If the API makes
    that hard, keep the example honest and write the problem down for vetting.
-5. Name its essential lines in `gallery/essentials.ts`: only the lines that teach the idea.
+5. Name its essential lines in `gallery/essentials.ts`: only the lines that teach the idea. An example an agent made
+   from a base keeps its `prompt.md`, `trajectory.atif.json` and `base.json` instead, and its highlights are what the
+   agent changed.
 6. `pnpm install` (at the root), `pnpm apps <slug>`, look at it in `pnpm dev` doing what its README says, then
    `pnpm coverage`.
    If coverage went up, `pnpm coverage --update` and commit `coverage.json`.

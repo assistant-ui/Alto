@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router";
 import {
   CompositeAttachmentAdapter,
@@ -14,7 +14,10 @@ import {
   type ThreadMessage,
 } from "@assistant-ui/react";
 import { AskAI, type AskItem } from "../components/AskAI";
-import type { AssistantTools, WireMessage } from "../lib/dev-assistant";
+import type { WireMessage } from "../lib/dev-assistant";
+import { someIdeas } from "../lib/dev-ideas";
+import { chatModel, DEFAULT_CHAT_MODEL } from "../lib/dev-models";
+import { loadRoles, onRolesChanged } from "../lib/roles-account";
 import { useKept } from "../lib/use-kept";
 import { NOT_RUN } from "../../../../packages/appos/src/tool-loop.ts";
 
@@ -39,9 +42,6 @@ export function toolWords(name: string, input: Record<string, unknown>): { doing
     : ["Listing", "Listed", "Couldn't list", "apps"];
   return { doing, done, failed, what };
 }
-
-/** The assistant's tools as they start: all on. */
-const TOOLS_ON: AssistantTools = { create: true, edit: true, plan: true };
 
 type Part = ThreadAssistantMessagePart;
 
@@ -127,9 +127,19 @@ export function useDevAssistant(inChat: boolean) {
   const now = useRef({ inChat, navigate });
   now.current = { inChat, navigate };
   const self = useRef<AssistantRuntime | undefined>(undefined);
-  const [tools, setTools] = useKept("appos:dev-chat-tools", TOOLS_ON);
-  const allow = useRef(tools);
-  allow.current = tools;
+  const [kept, setModel] = useKept("appos:dev-chat-model", DEFAULT_CHAT_MODEL);
+  // A kept GPT pick asks the default Claude model, and says so, while no app holds the AI gateway role (or signed out):
+  // appOS would answer it with Claude anyway.
+  const [gateway, setGateway] = useState(false);
+  useEffect(() => {
+    const load = () => void loadRoles().then((r) => setGateway(!!r?.holders["ai-gateway"]), () => setGateway(false));
+    load();
+    return onRolesChanged(load);
+  }, []);
+  const picked = chatModel(kept);
+  const model = picked.gateway && !gateway ? DEFAULT_CHAT_MODEL : picked.id;
+  const asks = useRef(model);
+  asks.current = model;
 
   const adapter = useMemo<ChatModelAdapter>(
     () => ({
@@ -165,7 +175,7 @@ export function useDevAssistant(inChat: boolean) {
             if (!app || !now.current.inChat) now.current.navigate(to);
           },
           signal: abortSignal,
-          allow: allow.current,
+          model: asks.current,
           // The answer grows in its last part; text after a tool call starts a new one.
           text: (delta) => {
             const end = parts[parts.length - 1];
@@ -221,7 +231,7 @@ export function useDevAssistant(inChat: boolean) {
 
   const setApp = useCallback((app: string | undefined) => void runtime.threads.mainItem.updateCustom(app ? { app } : undefined).catch(() => {}), [runtime]);
 
-  return { runtime, startNew, appId, setApp, open, tools, setTools };
+  return { runtime, startNew, appId, setApp, open, model, setModel, gateway };
 }
 
 /** A thread in an address (/dev/chat/<this>): its id, without the prefix assistant-ui gives one made on this page. */
@@ -283,16 +293,18 @@ export function DevAsk({ app, onNew }: { app?: { id: string; name: string }; onN
   const messages = useAuiState((s) => s.thread.messages);
   const busy = useAuiState((s) => s.thread.isRunning);
   const items = useMemo(() => messages.flatMap(lines), [messages]);
+  // A few apps to ask for (lib/dev-ideas.ts), by their short names: one sends what it stands for.
+  const [ideas] = useState(() => someIdeas(3));
 
   return (
     <AskAI
       title="Assistant"
       greeting={app ? `What should ${app.name} do next?` : "What do you want to make?"}
-      suggestions={app ? ["Explain how this app works", "Add a dark mode", "Fix the errors in the logs"] : ["Make a to-do list", "Make a pomodoro timer", "Make a tip calculator"]}
+      suggestions={app ? ["Explain how this app works", "Add a dark mode", "Fix the errors in the logs"] : ideas.map((i) => i.label)}
       placeholder={app ? "Ask for a change" : "Describe an app"}
       items={items}
       busy={busy}
-      onSubmit={(text) => aui.thread().append(text)}
+      onSubmit={(text) => aui.thread().append(ideas.find((i) => i.label === text)?.ask ?? text)}
       onStop={() => aui.thread().cancelRun()}
       onNew={onNew}
     />

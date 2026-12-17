@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, createElement, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { AssistantRuntimeProvider, ThreadListItemPrimitive, ThreadListPrimitive, useAuiState } from "@assistant-ui/react";
 import { ago } from "appos-ui/ago";
@@ -11,16 +11,17 @@ import { ConfirmDialog, Trash } from "../components/HomeSheets";
 import { Icon } from "../components/Icon";
 import { Menu, MenuItem, MenuSeparator, MenuSub } from "../components/Menu";
 import { Panels, usePanels } from "../components/Panels";
-import { Tabs } from "../components/Tabs";
 import { downloadApp, getApp, listApps, onAppsChanged, type AppSummary, type InstalledApp } from "../lib/apps";
 import { loadCatalog, loadUnpublished, storeApp, storeBuild, useStoreAccess, type CatalogApp } from "../lib/catalog";
 import { createDevApp, forkToDraft, removeDevApp, zipToDraft } from "../lib/dev-apps";
 import { listDevApps, onDevAppsChanged, promotedApp, type DevAppSummary } from "../lib/dev-store";
-import { DEVICE, folderNames, hostLabel, loadFileTree, newFile, openHomeFile, type HomeFile, type HostFolder } from "../lib/files";
+import { loadFileTree, newFile, openHomeFile, type HomeFile } from "../lib/files";
 import { appBytes } from "../lib/hosted";
-import { CLOUD } from "../lib/live-workers/model";
 import { openQuickOpen } from "../lib/sandbox";
 import { useOpenApp, type StoreItem } from "../lib/use-open-app";
+import type { DevApp } from "../lib/dev-store";
+import { isStarter } from "../lib/starter";
+import { Skeleton, SkeletonReveal } from "../components/SkeletonReveal";
 import { promoteDevApp } from "../lib/tools";
 import { useKept } from "../lib/use-kept";
 import { AGENTS_DOCS, EXAMPLES_APP } from "../name";
@@ -43,27 +44,28 @@ const AppFileDialog = lazy(() => import("../components/AppFileDialog"));
  * /dev/chat is a conversation with the assistant as a page (DevChat.tsx), and /dev/chat/<thread> one already begun,
  * with the app it is about running in the right panel, where Add tab puts a Code toggle in the panel's header to see
  * its code instead: the sidebar's Chat starts one, and its Chats lists them all.
- * /dev/store is the App Store, /dev/apps the apps the person has, /dev/files every file and /dev/connectors what the
- * assistant works with (its skills), laid out as /dev is. An
+ * /dev/connectors is what the assistant works with (its skills), laid out as /dev is. The person's apps, their files
+ * and the store are lists under the Chat page's plus. An
  * installed app opens as a dev app does (/dev/<its id>), to look at: itself running, beside the files of its build,
  * read-only. The sidebar also goes to Trash. While it is put away, a
  * gooey plus beside the assistant has its first rows and Quick open.
  */
 export function Dev() {
   const { id: param, thread } = useParams();
-  // /dev/chat, /dev/store, /dev/apps and /dev/files name a page, not an app: a dev app's id starts "dev-", and any
-  // other id is an installed app's.
+  // /dev/chat and /dev/connectors name a page, not an app: a dev app's id starts "dev-", and any other id is an
+  // installed app's. /dev/store, /dev/apps and /dev/files were pages once: what they listed is under Chat's plus.
   const inChat = param === "chat";
-  const inStore = param === "store";
-  const inApps = param === "apps";
-  const inFiles = param === "files";
   const inConnectors = param === "connectors";
-  const id = inChat || inStore || inApps || inFiles || inConnectors ? undefined : param;
+  const gone = param === "store" || param === "apps" || param === "files";
+  const id = inChat || inConnectors || gone ? undefined : param;
   /** The skill a press on its card opened, in the right panel of Connectors. */
   const [skillName, setSkillName] = useState<string>();
   const skill = inConnectors ? SKILLS.find((s) => s.name === skillName) : undefined;
   const homeId = id && !id.startsWith("dev-") ? id : undefined;
   const navigate = useNavigate();
+  useEffect(() => {
+    if (gone) navigate("/dev/chat", { replace: true });
+  }, [gone]);
   const [apps, setApps] = useState<DevAppSummary[] | null>(null);
   const [installed, setInstalled] = useState<Set<string>>(new Set());
   /** The apps here, with what each is a copy of (a store app's DID). */
@@ -74,8 +76,10 @@ export function Dev() {
   const store = useStoreAccess();
   /** The repository's apps the store doesn't list yet: for members, as the store is. */
   const [unpublished, setUnpublished] = useState<CatalogApp[]>([]);
-  /** The store's apps, for their logos. */
-  const [catalog, setCatalog] = useState<CatalogApp[]>([]);
+  /** The store's apps, for their logos and Chat's Store: undefined while they load, an Error when they couldn't. */
+  const [catalog, setCatalog] = useState<CatalogApp[] | Error>();
+  /** Counts Chat's Store's Try again: each loads the catalog again. */
+  const [catalogTry, setCatalogTry] = useState(0);
   const [trash, setTrash] = useState(false);
   const [menu, setMenu] = useState<DevMenu | null>(null);
   const [creating, setCreating] = useState(false);
@@ -146,21 +150,25 @@ export function Dev() {
 
   useEffect(() => {
     let stale = false;
-    if (store) {
-      void loadUnpublished().then((list) => !stale && setUnpublished(list), () => {});
-      void loadCatalog().then((list) => !stale && setCatalog(list), () => {});
-    } else {
-      setUnpublished([]);
-      setCatalog([]);
-    }
+    if (store) void loadUnpublished().then((list) => !stale && setUnpublished(list), () => {});
+    else setUnpublished([]);
     return () => {
       stale = true;
     };
   }, [store]);
 
-  // An app here shows its logo as the store has it now, as /dev/store does, not the one inside the build it runs,
+  useEffect(() => {
+    let stale = false;
+    setCatalog(undefined);
+    if (store) void loadCatalog().then((list) => !stale && setCatalog(list), (e: unknown) => !stale && setCatalog(e instanceof Error ? e : new Error(String(e))));
+    return () => {
+      stale = true;
+    };
+  }, [store, catalogTry]);
+
+  // An app here shows its logo as the store has it now, not the one inside the build it runs,
   // which may be an older drawing. An app the store doesn't have keeps its own.
-  const logos = new Map([...catalog, ...unpublished].flatMap((c) => (c.icon ? [[c.id, c.icon] as const] : [])));
+  const logos = new Map([...(Array.isArray(catalog) ? catalog : []), ...unpublished].flatMap((c) => (c.icon ? [[c.id, c.icon] as const] : [])));
   const shownApps = homeApps.map((a) => ({ ...a, icon: logos.get(a.bundleId) ?? a.icon }));
 
   // What one app said doesn't follow the person to the next.
@@ -282,7 +290,7 @@ export function Dev() {
               homeMenuOpen={menu?.kind === "home" && menu.side ? menu.id : undefined}
               onHomeMenu={homeMenu}
               store={store}
-              at={inChat ? "chat" : inStore ? "store" : inApps ? "apps" : inFiles ? "files" : inConnectors ? "connectors" : undefined}
+              at={inChat ? "chat" : inConnectors ? "connectors" : undefined}
               onTrash={() => setTrash(true)}
             />
           }
@@ -291,9 +299,7 @@ export function Dev() {
               app ? (
                 // The preview stays running behind the code.
                 <>
-                  <div className="chat-side-view" hidden={showCode}>
-                    <DevPreview key={app.id} app={app} restart={restart} />
-                  </div>
+                  <ChatPreview key={app.id} app={app} restart={restart} hidden={showCode} />
                   {showCode && <DevCode key={app.id} app={app} flush={flush} onApp={setApp} />}
                 </>
               ) : undefined
@@ -334,25 +340,20 @@ export function Dev() {
           }}
         >
           {inChat ? (
-            <DevChat appId={app?.id} apps={apps} onApp={assistant.setApp} tools={assistant.tools} onTools={assistant.setTools} />
-          ) : inStore ? (
-            <DevStore
-              list={(catalog, query) => storeList(catalog, homeApps, query)}
+            <DevChat
+              appId={app?.id}
+              apps={apps}
+              onApp={assistant.setApp}
+              installed={shownApps}
+              onInstalled={(app) => navigate(`/dev/${app}`)}
+              onFile={(f) => void openHomeFile(f).then(go, fail)}
+              store={store ? { items: Array.isArray(catalog) ? storeList(catalog, homeApps, "").items : catalog, retry: () => setCatalogTry((n) => n + 1) } : undefined}
               opening={opening}
               status={status}
-              onMenu={(app, anchor) => toggleMenu(anchor, { kind: "store", app })}
-              menuOpen={menu?.kind === "store" ? menu.app.id : undefined}
+              model={assistant.model}
+              gateway={assistant.gateway}
+              onModel={assistant.setModel}
             />
-          ) : inApps ? (
-            <DevApps
-              apps={shownApps}
-              status={status}
-              store={store}
-              onMenu={homeMenu}
-              menuOpen={menu?.kind === "home" && !menu.side ? menu.id : undefined}
-            />
-          ) : inFiles ? (
-            <DevFiles status={status} onOpen={(f) => void openHomeFile(f).then(go, fail)} />
           ) : inConnectors ? (
             <DevConnectors open={skill?.name} onOpen={setSkillName} />
           ) : id === undefined ? (
@@ -524,19 +525,52 @@ function DevSideTitle() {
   );
 }
 
-/** Add, Quick open, Apps and Files as a gooey plus beside the assistant, while the sidebar is put away. */
+/**
+ * The Chat page's app, running: the design system's SkeletonReveal. While the assistant is writing an app that has
+ * no page of its own yet (it is still the welcome page), a skeleton of a page pulses in its place; the app cross-fades
+ * in once it has one, or the assistant stops.
+ */
+function ChatPreview({ app, restart, hidden }: { app: DevApp; restart: number; hidden: boolean }) {
+  const running = useAuiState((s) => s.thread.isRunning);
+  const loading = running && isStarter(app.files["/index.html"]);
+  return (
+    <div className="chat-side-view" hidden={hidden}>
+      <SkeletonReveal
+        loading={loading}
+        skeleton={
+          <div className="chat-side-skeleton">
+            <Skeleton width={96} height={24} />
+            <Skeleton width="72%" />
+            <Skeleton width="56%" />
+            <Skeleton width="100%" height={32} radius="var(--radius-full)" />
+            {[64, 48, 72].map((width) => (
+              <span key={width} className="chat-side-row">
+                <Skeleton width={36} height={36} radius="var(--radius-md)" />
+                <span className="chat-side-lines">
+                  <Skeleton width={72} />
+                  <Skeleton width={`${width}%`} />
+                </span>
+              </span>
+            ))}
+          </div>
+        }
+      >
+        <DevPreview app={app} restart={restart} />
+      </SkeletonReveal>
+    </div>
+  );
+}
+
+/** Add and Quick open as a gooey plus beside the assistant, while the sidebar is put away. */
 function DevGoo({ onOpen, onAdd }: {
   onOpen: () => void;
   onAdd: (anchor: HTMLElement) => void;
 }) {
   const { isOpen } = usePanels();
-  const navigate = useNavigate();
   if (isOpen("left")) return null;
   const actions: GooeyAction[] = [
     { icon: "add-01", label: "Add", onClick: onAdd },
     { icon: "search-01", label: "Search", onClick: openQuickOpen },
-    { icon: "grid-view", label: "Apps", onClick: () => navigate("/dev/apps") },
-    { icon: "folder-01", label: "Files", onClick: () => navigate("/dev/files") },
   ];
   return <GooeyPlus className="dev-goo" label="Developer menu" actions={actions} onOpen={onOpen} />;
 }
@@ -581,7 +615,7 @@ function DevSide({ apps, id, addAnchor, onAdd, menuOpen, onMenu, installed, home
   /** Whether the person has the App Store. */
   store: boolean;
   /** The page that's open, when it is one of these. */
-  at: "chat" | "store" | "apps" | "files" | "connectors" | undefined;
+  at: "chat" | "connectors" | undefined;
   onTrash: () => void;
 }) {
   const { closeSheet } = usePanels();
@@ -608,20 +642,6 @@ function DevSide({ apps, id, addAnchor, onAdd, menuOpen, onMenu, installed, home
           <Icon name="add-01" />
           Add
         </button>
-        <Link to="/dev/apps" className="dev-side-row" aria-current={at === "apps" ? "page" : undefined} onClick={closeSheet}>
-          <Icon name="grid-view" />
-          Apps
-        </Link>
-        <Link to="/dev/files" className="dev-side-row" aria-current={at === "files" ? "page" : undefined} onClick={closeSheet}>
-          <Icon name="folder-01" />
-          Files
-        </Link>
-        {store && (
-          <Link to="/dev/store" className="dev-side-row" aria-current={at === "store" ? "page" : undefined} onClick={closeSheet}>
-            <Icon name="store-01" />
-            Store
-          </Link>
-        )}
         <Link to="/dev/connectors" className="dev-side-row" aria-current={at === "connectors" ? "page" : undefined} onClick={closeSheet}>
           <Icon name="plug-01" />
           Connectors
@@ -844,74 +864,6 @@ function DevHead({ title, count, lede, search, query, onQuery, sides, on = NO_SI
   );
 }
 
-/**
- * /dev/store: the App Store's apps as cards, as /dev has the drafts, with a search over them. Which apps, what each
- * says and what opening one does are Home's Store tab's (useOpenApp's storeList).
- */
-/** The store's shelves, in order, as the explore page has them: an app's `category` in the catalog, and the shelf's name. An app with another category is on the last. */
-const CATEGORIES: readonly (readonly [key: string, label: string])[] = [["create", "Create"], ["voice", "Voice"], ["accounts", "Personal"], ["agents", "Agents"], ["developer", "Developer"], ["system", "System"]];
-
-function DevStore({ list, opening, status, onMenu, menuOpen }: {
-  /** The store's apps matching a search, as Home lists them. */
-  list: (catalog: readonly CatalogApp[], query: string) => { items: StoreItem[]; empty: string };
-  /** The store apps being added now. */
-  opening: string[];
-  status: string | null;
-  onMenu: (app: CatalogApp, anchor: HTMLElement) => void;
-  /** The store app whose menu is open. */
-  menuOpen: string | undefined;
-}) {
-  const [catalog, setCatalog] = useState<CatalogApp[] | Error>();
-  const [reread, setReread] = useState(0);
-  const [query, setQuery] = useState("");
-  const [on, setOn] = useState<Sides>(new Set());
-  const [view, setView] = useView();
-  useEffect(() => {
-    let stale = false;
-    void loadCatalog().then(
-      (list) => !stale && setCatalog(list),
-      (e: Error) => !stale && setCatalog(e),
-    );
-    return () => {
-      stale = true;
-    };
-  }, [reread]);
-  const listed = Array.isArray(catalog) ? list(catalog, query) : undefined;
-  const shown = listed?.items.filter((s) => passes(on, s.added));
-  const known = new Set(CATEGORIES.map(([key]) => key));
-  const shelves = [
-    ...CATEGORIES.map(([key, label]) => ({ key, label, items: shown?.filter((s) => s.app.category === key) ?? [] })),
-    { key: "other", label: "Other", items: shown?.filter((s) => !known.has(s.app.category ?? "")) ?? [] },
-  ].filter((shelf) => shelf.items.length);
-
-  return (
-    <div className="dev-home">
-      <div className="dev-home-column">
-        <DevHead title="Store" count={shown?.length} lede="Apps published for appOS. Open one to add it to yours." search="Search the store" query={query} onQuery={setQuery} sides={["Added", "Not added"]} on={on} onSides={setOn} view={view} onView={setView} />
-        {status && <p className="dev-home-status" role="status">{status}</p>}
-        {catalog instanceof Error && (
-          <p className="dev-home-none" role="alert">
-            {catalog.message}{" "}
-            <Button className="secondary" onClick={() => (setCatalog(undefined), setReread((n) => n + 1))}>
-              Try again
-            </Button>
-          </p>
-        )}
-        {shelves.map((shelf) => (
-          <section key={shelf.key} className="dev-group" aria-label={shelf.label}>
-            <h3>
-              {shelf.label}
-              <span className="dev-count">{shelf.items.length}</span>
-            </h3>
-            <StoreCards items={shelf.items} view={view} opening={opening} onMenu={onMenu} menuOpen={menuOpen} />
-          </section>
-        ))}
-        {shown?.length === 0 && <p className="dev-home-none">{listed!.items.length ? "No apps match." : listed!.empty}</p>}
-      </div>
-    </div>
-  );
-}
-
 /** A store app's card. Without `open` there is nothing of it to open: it only shows. */
 type StoreCard = Omit<StoreItem, "open"> & { open?: () => void };
 
@@ -954,74 +906,12 @@ function StoreCards({ items, view, opening, onMenu, menuOpen }: {
   );
 }
 
-/**
- * /dev/apps: the apps the person has, as cards, as /dev/store has the store's, with a search over them. One opens in
- * Developer (/dev/<its id>): itself running, beside its code. Add goes to the store, where an app is added to these.
- */
-function DevApps({ apps, status, store, onMenu, menuOpen }: {
-  apps: AppSummary[];
-  status: string | null;
-  /** Whether the person has the App Store. */
-  store: boolean;
-  onMenu: (id: string, anchor: HTMLElement) => void;
-  /** The app whose menu is open from its card. */
-  menuOpen: string | undefined;
-}) {
-  const navigate = useNavigate();
-  const [query, setQuery] = useState("");
-  const [view, setView] = useView();
-  const wanted = query.trim().toLowerCase();
-  // The newest first, as /dev has its drafts.
-  const shown = apps.filter((a) => a.name.toLowerCase().includes(wanted)).sort((a, b) => b.addedAt - a.addedAt);
-
-  return (
-    <div className="dev-home">
-      <div className="dev-home-column">
-        <DevHead title="Apps" count={shown.length} lede="The apps you have. Open one to see it run beside its code." search="Search apps" query={query} onQuery={setQuery} view={view} onView={setView}>
-          {store && (
-            <Button icon="add-01" className="dev-add" onClick={() => navigate("/dev/store")}>
-              Add
-            </Button>
-          )}
-        </DevHead>
-        {status && <p className="dev-home-status" role="status">{status}</p>}
-        {shown.length > 0 && (
-          <section className="dev-group" aria-label="Installed">
-            <ul className="dev-cards" data-view={view}>
-              {shown.map((a) => (
-                <li key={a.id} className="dev-card">
-                  <button type="button" className="dev-card-open" onClick={() => navigate(`/dev/${a.id}`)}>
-                    <AppIcon name={a.name} icon={a.icon} appKey={a.key} />
-                    <span className="dev-card-text">
-                      <span className="dev-card-title">{a.name}</span>
-                      <span className="dev-card-desc">{a.description || `Added ${ago(a.addedAt)}`}</span>
-                    </span>
-                  </button>
-                  <IconButton
-                    size="sm"
-                    icon="more-horizontal"
-                    label={`More for ${a.name}`}
-                    aria-haspopup="menu"
-                    aria-expanded={menuOpen === a.id}
-                    onClick={(e) => onMenu(a.id, e.currentTarget)}
-                  />
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-        {apps.length === 0 ? (
-          <AppsEmpty title="No apps yet">{store ? "Add one from the store, or put a draft on the home screen." : "Put a draft on the home screen, or open an app file."}</AppsEmpty>
-        ) : (
-          shown.length === 0 && <p className="dev-home-none">No apps match.</p>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/** A skill's text in parts: a heading, a paragraph, a list, a picture (a block that is one SVG) or fenced code. */
-type SkillPart = { kind: "heading" | "text" | "image"; text: string } | { kind: "list"; items: string[] } | { kind: "code"; lang: string; text: string };
+/** A skill's text in parts: a heading, a paragraph, a list, a table, a picture (a line that is one SVG) or fenced code. */
+type SkillPart =
+  | { kind: "heading" | "text" | "image"; text: string }
+  | { kind: "list"; ordered: boolean; items: string[] }
+  | { kind: "table"; rows: string[][] }
+  | { kind: "code"; lang: string; text: string };
 
 function skillParts(body: string): SkillPart[] {
   const parts: SkillPart[] = [];
@@ -1029,16 +919,33 @@ function skillParts(body: string): SkillPart[] {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const last = parts[parts.length - 1];
+    const item = /^(?:(-)|\d+\.) (?:\[ \] )?(.*)$/.exec(line);
     if (line.startsWith("```")) {
       const end = lines.indexOf("```", i + 1);
       parts.push({ kind: "code", lang: line.slice(3).trim(), text: lines.slice(i + 1, end < 0 ? undefined : end).join("\n") });
       i = end < 0 ? lines.length : end;
     } else if (line.startsWith("## ")) parts.push({ kind: "heading", text: line.slice(3) });
-    else if (line.startsWith("- ")) last?.kind === "list" ? last.items.push(line.slice(2)) : parts.push({ kind: "list", items: [line.slice(2)] });
-    else if (line.startsWith("<svg")) parts.push({ kind: "image", text: line });
+    else if (item) {
+      const ordered = !item[1];
+      if (last?.kind === "list" && last.ordered === ordered) last.items.push(item[2]);
+      else parts.push({ kind: "list", ordered, items: [item[2]] });
+    } else if (line.startsWith("|")) {
+      // The rule under a table's head (|---|---|) is not a row.
+      if (/^[|\s:-]+$/.test(line)) continue;
+      const cells = line.slice(1, line.endsWith("|") ? -1 : undefined).split("|").map((c) => c.trim());
+      if (last?.kind === "table") last.rows.push(cells);
+      else parts.push({ kind: "table", rows: [cells] });
+    } else if (line.startsWith("<svg")) parts.push({ kind: "image", text: line });
     else if (line.trim()) parts.push({ kind: "text", text: line });
   }
   return parts;
+}
+
+/** A line's words, with what it marks: **strong** and `code`. */
+function words(text: string): ReactNode {
+  return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/).map((t, i) =>
+    t.startsWith("**") ? <strong key={i}>{t.slice(2, -2)}</strong> : t.startsWith("`") && t.length > 1 ? <code key={i}>{t.slice(1, -1)}</code> : t,
+  );
 }
 
 /** Code in the editor's colours (lib/highlight.ts), once its grammar is in; plain until then, and for a kind with none. */
@@ -1054,7 +961,7 @@ function SkillCode({ lang, text }: { lang: string; text: string }) {
   return html === undefined ? <pre tabIndex={0}>{text}</pre> : <pre tabIndex={0} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
-/** A skill as it reads, in the shell's type: headings, paragraphs and lists, code in colour, and an SVG as the picture over its code. */
+/** A skill as it reads, in the shell's type: headings, paragraphs, lists and tables, code in colour, and an SVG as the picture over its code. */
 function DevSkill({ skill }: { skill: Skill }) {
   return (
     <div className="dev-skill">
@@ -1063,13 +970,30 @@ function DevSkill({ skill }: { skill: Skill }) {
         part.kind === "heading" ? (
           <h3 key={i}>{part.text}</h3>
         ) : part.kind === "text" ? (
-          <p key={i}>{part.text}</p>
+          <p key={i}>{words(part.text)}</p>
         ) : part.kind === "list" ? (
-          <ul key={i}>
-            {part.items.map((item) => (
-              <li key={item}>{item}</li>
-            ))}
-          </ul>
+          createElement(part.ordered ? "ol" : "ul", { key: i }, part.items.map((item) => <li key={item}>{words(item)}</li>))
+        ) : part.kind === "table" ? (
+          <div key={i} className="dev-skill-table">
+            <table>
+              <thead>
+                <tr>
+                  {part.rows[0].map((cell) => (
+                    <th key={cell}>{words(cell)}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {part.rows.slice(1).map((row) => (
+                  <tr key={row[0]}>
+                    {row.map((cell, n) => (
+                      <td key={n}>{words(cell)}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         ) : part.kind === "code" ? (
           <SkillCode key={i} lang={part.lang} text={part.text} />
         ) : (
@@ -1140,79 +1064,8 @@ function DevConnectors({ open, onOpen }: { open: string | undefined; onOpen: (sk
 }
 
 /**
- * /dev/files: the files as cards, as /dev has the drafts, a tab for all of them and one for each place they are kept (this
- * device, appOS cloud and any other host that has one, as the Files app has them), the last opened first, as Home lists them. A card has the file's app's icon, where the file is and when it was last opened; one opens as
- * Quick open opens it.
- */
-function DevFiles({ status, onOpen }: { status: string | null; onOpen: (file: HomeFile) => void }) {
-  const [tree, setTree] = useState<{ files: HomeFile[]; folders: HostFolder[] } | Error>();
-  const [reread, setReread] = useState(0);
-  const [query, setQuery] = useState("");
-  /** The tab: a place files are kept, or all of them ("", which no host is called). */
-  const [host, setHost] = useState("");
-  const [view, setView] = useView();
-  useEffect(() => {
-    let stale = false;
-    void loadFileTree().then(
-      (t) => !stale && setTree(t),
-      (e: unknown) => !stale && setTree(e instanceof Error ? e : new Error(String(e))),
-    );
-    return () => {
-      stale = true;
-    };
-  }, [reread]);
-  const loaded = tree && !(tree instanceof Error) ? tree : undefined;
-  const wanted = query.trim().toLowerCase();
-  const hosts = [...new Set([DEVICE, CLOUD, ...(loaded?.files.map((f) => f.host) ?? [])])];
-  const here = loaded?.files.filter((f) => !host || f.host === host);
-  const shown = here?.filter((f) => f.title.toLowerCase().includes(wanted));
-  // Where a file is: its folders on its host, after the host where every host's files show, so two of one name are told apart.
-  const place = (f: HomeFile) => [...(host ? [] : [hostLabel(f.host)]), ...folderNames(loaded?.folders ?? [], f.folder, f.host)].join(" › ");
-
-  return (
-    <div className="dev-home">
-      <div className="dev-home-column">
-        <DevHead title="Files" lede="Everything your apps have saved, on this device and your hosts." search="Search files" query={query} onQuery={setQuery} view={view} onView={setView} />
-        {status && <p className="dev-home-status" role="status">{status}</p>}
-        <Tabs className="dev-tabs" label="Where files are kept" items={[{ value: "", label: "All" }, ...hosts.map((h) => ({ value: h, label: hostLabel(h) }))]} value={host} onChange={setHost}>
-          {tree instanceof Error && (
-            <p className="dev-home-none" role="alert">
-              Couldn&apos;t list your files: {tree.message}{" "}
-              <Button className="secondary" onClick={() => (setTree(undefined), setReread((n) => n + 1))}>
-                Try again
-              </Button>
-            </p>
-          )}
-          {shown && shown.length > 0 && (
-            <section className="dev-group" aria-label="Files">
-              <ul className="dev-cards" data-view={view}>
-                {shown.map((f) => (
-                  <li key={f.key} className="dev-card">
-                    <button type="button" className="dev-card-open" onClick={() => onOpen(f)}>
-                      <AppIcon name={f.app.name} icon={f.app.icon} appKey={f.app.key} />
-                      <span className="dev-card-text">
-                        <span className="dev-card-title">{f.title}</span>
-                        <span className="dev-card-desc">
-                          {[f.app.name, place(f)].filter(Boolean).join(" · ")}
-                          {f.at ? ` · Opened ${ago(f.at)}` : ""}
-                        </span>
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-          {shown?.length === 0 && <p className="dev-home-none">{here?.length ? "No files match." : host ? "No files here yet." : "No files yet. Open an app to make one."}</p>}
-        </Tabs>
-      </div>
-    </div>
-  );
-}
-
-/**
  * /dev: every dev app as a card, under its title, with a search over them and Add beside it. Under them, for members,
- * the repository's apps the store doesn't list yet, as /dev/store has the store's.
+ * the repository's apps the store doesn't list yet.
  */
 function DevHome({ apps, installed, status, onAdd, addAnchor, onMenu, menuOpen, unpublished, opening, onStoreMenu, storeMenuOpen }: {
   apps: DevAppSummary[] | null;

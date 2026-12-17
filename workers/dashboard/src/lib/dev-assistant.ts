@@ -37,22 +37,11 @@ export const DEV_ASSISTANT = { id: ID, bundleId: ID, verifiedId: ID, name: "Deve
 /** What it may do: everything about a dev app but putting it on the home screen, which stays the person's button. */
 const TOOLS = ["list_apps", "create_dev_app", "write_file", "read_file", "list_files", "delete_file", "open_app", "get_app_logs"];
 
-/**
- * The tools a person turns on and off (the Chat page's Tools): Create makes apps, Edit changes their files, Plan
- * says what it is about to do first. Looking (listing, reading, opening, the logs) is always there.
- */
-export interface AssistantTools {
-  create: boolean;
-  edit: boolean;
-  plan: boolean;
-}
-const SWITCHED: Record<string, keyof AssistantTools> = { create_dev_app: "create", write_file: "edit", delete_file: "edit" };
-
 const SYSTEM = `You are the assistant on appOS's Developer page. You help the person make and change their dev apps with your tools: do the work, don't describe how.
 
 A dev app is a folder of text files that runs in the browser with no build step: plain HTML, CSS and ES modules. /index.html at the root is its page, and /favicon.svg its icon. Files are text only, so draw pictures as SVG. Keep an app in its own files rather than loading scripts or styles from other sites. Saving a file reloads the app in the preview beside the code.
 
-To make an app, call create_dev_app, then write_file each file whole, its icon first (the app-icon skill), styled as the design skill says. To change one, read_file what you will change, then write_file it whole. To change a dev app that isn't the one open, find it with list_apps and open_app it first, so the person sees it change. get_app_logs shows what the app logged since, errors included.
+To make an app, call create_dev_app, then write_file each file whole, its icon first (the app-icon skill), styled as the base-design skill says: every app you make or restyle is in Base unless the person asks for another look. To change one, read_file what you will change, then write_file it whole. To change a dev app that isn't the one open, find it with list_apps and open_app it first, so the person sees it change. get_app_logs shows what the app logged since, errors included.
 
 You have skills: how to do one kind of work well. Before doing work a skill covers, call skill with its name and do as it says. Read one once in a conversation. Your skills:
 ${SKILLS.map((s) => `- ${s.name}: ${s.description}`).join("\n")}
@@ -83,8 +72,8 @@ const SKILL_TOOL: LoopTool = {
   },
 };
 
-/** One model call over a port, as an app's: the options in, the stream's parts out. Stopped, it throws the signal's reason. */
-async function* call(options: Record<string, unknown>, signal: AbortSignal): AsyncGenerator<Record<string, unknown>> {
+/** One call of `model` over a port, as an app's: the options in, the stream's parts out. Stopped, it throws the signal's reason. */
+async function* call(model: string, options: Record<string, unknown>, signal: AbortSignal): AsyncGenerator<Record<string, unknown>> {
   signal.throwIfAborted();
   const { port1, port2 } = new MessageChannel();
   type Message = { part?: Record<string, unknown>; done?: true; error?: { code: string; message: string } };
@@ -101,7 +90,7 @@ async function* call(options: Record<string, unknown>, signal: AbortSignal): Asy
   };
   const onAbort = () => wake();
   signal.addEventListener("abort", onAbort);
-  port2.postMessage({ op: "stream", options });
+  port2.postMessage({ op: "stream", options, model });
   try {
     for (;;) {
       signal.throwIfAborted();
@@ -124,14 +113,14 @@ async function* call(options: Record<string, unknown>, signal: AbortSignal): Asy
 /**
  * Answers the last of `messages` (this conversation so far, the question at its end; it gets each step). `open` is
  * the app on screen, so "this app" means it. A new app is opened as soon as it exists. `navigate` is for the thread on
- * screen: the caller ignores it for a thread left answering in the background. `allow` is which of its tools are on.
+ * screen: the caller ignores it for a thread left answering in the background.
  */
 export async function askDevAssistant(
   messages: LoopMessage[],
-  { open, navigate, signal, allow, ...events }: { open?: { id: string; name: string }; navigate: (path: string) => void; signal: AbortSignal; allow: AssistantTools } & AssistantEvents,
+  { open, navigate, signal, model, ...events }: { open?: { id: string; name: string }; navigate: (path: string) => void; signal: AbortSignal; model: string } & AssistantEvents,
 ): Promise<void> {
   const impls = createTools({ navigate, runningApps });
-  const tools: LoopTool[] = TOOL_DEFS.filter((t) => TOOLS.includes(t.name) && (!SWITCHED[t.name] || allow[SWITCHED[t.name]])).map((t) => ({
+  const tools: LoopTool[] = TOOL_DEFS.filter((t) => TOOLS.includes(t.name)).map((t) => ({
     name: t.name,
     description: t.description,
     inputSchema: t.inputSchema,
@@ -144,17 +133,11 @@ export async function askDevAssistant(
     },
   }));
   tools.push(SKILL_TOOL);
-  if (allow.plan) tools.push(PLAN_TOOL);
-  // What is switched off is said, so the assistant explains instead of trying.
-  const switches = [
-    allow.plan && "Before work of more than a step or two, call plan with the steps, then carry them out.",
-    !allow.create && "Create is off: you can't make new apps. If asked to, say the person can turn Create on under Tools.",
-    !allow.edit && "Edit is off: you can't write or delete files. If asked to, say the person can turn Edit on under Tools.",
-  ].filter(Boolean);
-  const system = { role: "system" as const, content: [SYSTEM, ...switches, open ? `The app open now is "${open.name}", id ${open.id}.` : "No app is open now."].join("\n\n") };
+  tools.push(PLAN_TOOL);
+  const system = { role: "system" as const, content: [SYSTEM, "Before work of more than a step or two, call plan with the steps, then carry them out.", open ? `The app open now is "${open.name}", id ${open.id}.` : "No app is open now."].join("\n\n") };
   messages.unshift(system);
   await runToolLoop({
-    call,
+    call: (options, signal) => call(model, options, signal),
     options: { maxOutputTokens: 16_000 },
     messages,
     tools,

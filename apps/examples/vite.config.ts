@@ -1,4 +1,5 @@
 import { appos } from "@assistant-ui/appos/vite";
+import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
@@ -8,7 +9,7 @@ import { exampleRoutes } from "./gallery/server.ts";
 // with every example's bundle inside (public/apps/), which it embeds as apps inside an app, and the examples' /api
 // routes as its server (gallery/app-server.ts).
 export default defineConfig(({ mode }) => ({
-  plugins: [react(), exampleRoutes(), mode === "app" && appos({ out: "dist-app/gallery.wbn", server: { main: "gallery/app-server.ts", routes: ["/api/[route]"] } })],
+  plugins: [react(), tailwindcss(), exampleRoutes(), mode === "app" && appos({ out: "dist-app/gallery.wbn", server: { main: "gallery/app-server.ts", routes: ["/api/[route]"] } })],
   // The source viewer's grammars: only the examples' languages (gallery/shiki-langs.ts), not all of Shiki's.
   resolve: { alias: [{ find: /^shiki\/langs$/, replacement: fileURLToPath(new URL("gallery/shiki-langs.ts", import.meta.url)) }] },
   // An example's .gitignore, read raw for its Code tab, would otherwise be a chunk named .gitignore_raw-<hash>.js: a

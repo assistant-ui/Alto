@@ -1,0 +1,40 @@
+/*
+ * Tailwind for atif-ui (Trajectory.tsx) alone. The gallery's own look is plain CSS (styles.css), so this brings no
+ * preflight: Tailwind's theme and utilities, atif-ui's CSS, the shadcn tokens atif-ui draws with set to the gallery's
+ * colors, and preflight's resets only inside .trajectory. Dark is Tailwind's default, the system's, as the gallery's.
+ */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@import "atif-ui/styles.css";
+@source "./Trajectory.tsx";
+
+@theme inline {
+  --color-background: var(--bg);
+  --color-foreground: var(--fg);
+  --color-muted-foreground: var(--muted);
+  --color-border: var(--border);
+  --color-popover: var(--surface);
+}
+
+@layer base {
+  :where(.trajectory) *,
+  :where(.trajectory) ::before,
+  :where(.trajectory) ::after {
+    margin: 0;
+    padding: 0;
+    border: 0 solid var(--border);
+  }
+  :where(.trajectory) :is(ol, ul):where(:not(.doc *)) {
+    list-style: none;
+  }
+  :where(.trajectory) button {
+    font: inherit;
+    color: inherit;
+    background: transparent;
+    cursor: pointer;
+  }
+  :where(.trajectory) pre {
+    font-family: var(--font-mono);
+  }
+}

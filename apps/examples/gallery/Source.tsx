@@ -1,12 +1,12 @@
 // A Code tab: one codebase of the example, its host's or its app's, as a file tree in a narrow column with the open
 // file's code beside it, as Bakeoff shows a run's files. Both are Pierre's and as they come: the tree is @pierre/trees,
-// the code @pierre/diffs's File (its own light or dark theme, by the page's prefers-color-scheme). The example's
-// essential lines (essentials.ts) are highlighted, and the tree marks the files that have them. Loaded on the first visit to a Code
+// the code @pierre/diffs's File (its own light or dark theme, by the page's prefers-color-scheme), an image as itself.
+// The example's highlighted lines (what its agent changed, or its essential lines: essentials.ts) are highlighted, and
+// the tree marks the files that have them. Loaded on the first visit to a Code
 // tab, so the App tab doesn't pay for them.
 import { File } from "@pierre/diffs/react";
 import { FileTree, useFileTree } from "@pierre/trees/react";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { essentialLines } from "./essentials.ts";
 import type { Codebase, SourceFile } from "./examples.ts";
 
 // Languages Diffs can't tell from the file name.
@@ -19,11 +19,11 @@ const subscribe = (fn: () => void) => {
   return () => phone.removeEventListener("change", fn);
 };
 
-// What marks a file with essential lines, in the tree and the phone's picker.
+// What marks a file with highlighted lines, in the tree and the phone's picker.
 const MARK = "●";
 
 /**
- * CSS for Diffs' shadow root: each essential line looks as Diffs draws a selected line, in its own colors. Its
+ * CSS for Diffs' shadow root: each highlighted line looks as Diffs draws a selected line, in its own colors. Its
  * `selectedLines` takes one range, and the user's own selection; an example has several.
  */
 function highlightCSS(lines: number[]): string | undefined {
@@ -52,7 +52,7 @@ export default function Source({ slug, codebase, file }: { slug: string; codebas
   const ext = file.path.slice(file.path.lastIndexOf(".") + 1);
   const contents = shown && "contents" in shown ? shown.contents : undefined;
   const css = useMemo(
-    () => (contents !== undefined && file.essentials ? highlightCSS(essentialLines(contents, file.essentials)) : undefined),
+    () => (contents !== undefined && file.highlight ? highlightCSS(file.highlight(contents)) : undefined),
     [contents, file],
   );
   return (
@@ -72,7 +72,7 @@ export default function Source({ slug, codebase, file }: { slug: string; codebas
           >
             {files.map((f) => (
               <option key={f.path} value={f.path}>
-                {f.essentials ? `${f.path} ${MARK}` : f.path}
+                {f.highlight ? `${f.path} ${MARK}` : f.path}
               </option>
             ))}
           </select>
@@ -82,6 +82,8 @@ export default function Source({ slug, codebase, file }: { slug: string; codebas
             <p className="muted pad">Loading…</p>
           ) : "error" in shown ? (
             <p className="error pad">{shown.error}</p>
+          ) : file.image ? (
+            <img className="image pad" src={shown.contents} alt={file.path} />
           ) : (
             <File
               file={{ name: file.path, contents: shown.contents, lang: LANGS[ext] }}
@@ -102,10 +104,10 @@ function Files({ slug, codebase, current }: { slug: string; codebase: Codebase; 
   const prefix = `${codebase.dir}/`;
   const [paths] = useState(() => codebase.files.map((f) => f.path.slice(prefix.length)));
   const own = current.path.slice(prefix.length);
-  const [marked] = useState(() => new Set(codebase.files.filter((f) => f.essentials).map((f) => f.path.slice(prefix.length))));
+  const [marked] = useState(() => new Set(codebase.files.filter((f) => f.highlight).map((f) => f.path.slice(prefix.length))));
   const { model } = useFileTree({
     paths,
-    renderRowDecoration: ({ item }) => (marked.has(item.path) ? { text: MARK, title: "Has the example's essential lines" } : null),
+    renderRowDecoration: ({ item }) => (marked.has(item.path) ? { text: MARK, title: "Has highlighted lines" } : null),
     initialExpansion: "open",
     initialSelectedPaths: [own],
     onSelectionChange: (selected) => {

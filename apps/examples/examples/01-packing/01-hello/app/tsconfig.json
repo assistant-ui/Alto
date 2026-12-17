@@ -1,11 +1,7 @@
 {
-  "compilerOptions": {
-    "module": "preserve",
-    "jsx": "react-jsx",
-    "types": ["vite/client"],
-    "strict": true,
-    "noEmit": true,
-    "skipLibCheck": true,
-    "allowImportingTsExtensions": true
-  }
+  "files": [],
+  "references": [
+    { "path": "./tsconfig.app.json" },
+    { "path": "./tsconfig.node.json" }
+  ]
 }

@@ -47,12 +47,18 @@ A calendar:
 Don't copy these: draw the app's own subject, in its own colours. Don't describe the icon in your answer beyond saying the app has one.`,
 };
 
-/** How an app looks: the Base design system (skills/design.md, written as the page it is read as). */
-const DESIGN: Skill = {
-  name: "design",
-  title: "Design",
-  description: "Style a dev app with the Base design system: its colours, type, spacing, controls and motion. Use it for every app you create and every change to how one looks, unless the person asks for another style, which it also says how to follow.",
-  body: design.replace(/^# .*\n+/, ""),
-};
+/**
+ * A skill kept as a page (skills/*.md): its name and description from the page's front matter, its title from the
+ * page's heading, the rest its body.
+ */
+function page(source: string): Skill {
+  const [, front = "", rest = source] = /^---\n([\s\S]*?)\n---\n+([\s\S]*)$/.exec(source) ?? [];
+  const field = (key: string) => new RegExp(`^${key}:\\s*"?(.*?)"?\\s*$`, "m").exec(front)?.[1] ?? "";
+  const [, title = field("name"), body = rest] = /^# (.*)\n+([\s\S]*)$/.exec(rest) ?? [];
+  return { name: field("name"), title, description: field("description"), body };
+}
+
+/** How an app looks: the Base design system. */
+const DESIGN = page(design);
 
 export const SKILLS: readonly Skill[] = [DESIGN, APP_ICON];
