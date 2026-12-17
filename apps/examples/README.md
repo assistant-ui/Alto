@@ -97,7 +97,7 @@ examples/
         tsconfig.json, .gitignore, src/index.css
 bases/               the apps an example's agent starts from (react-vite/: React, Vite and TypeScript at their
                      smallest), plain folders outside the workspace, as anyone would copy them. appOS's repository
-                     is private, so a Bakeoff run starts from one as a run that wrote it byte for byte (React and Vite's: Run 30)
+                     is private, so a Bakeoff run starts from one as a run that wrote it byte for byte (React and Vite's: Run 38)
 gallery/             the gallery site (Vite + React), its dev server routes and its Worker
   docs/              the Docs pages, after the examples in the sidebar: <nn>-<slug>.md each, then File format, then
                      each <nn>-<folder>/ as a folder of its own (01-spec/, 02-essays/)
