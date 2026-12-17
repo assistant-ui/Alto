@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router";
 import {
   CompositeAttachmentAdapter,
@@ -15,21 +15,32 @@ import {
 } from "@assistant-ui/react";
 import { AskAI, type AskItem } from "../components/AskAI";
 import type { WireMessage } from "../lib/dev-assistant";
+import { someIdeas } from "../lib/dev-ideas";
+import { chatModel, DEFAULT_CHAT_MODEL } from "../lib/dev-models";
+import { loadRoles, onRolesChanged } from "../lib/roles-account";
+import { useKept } from "../lib/use-kept";
 import { NOT_RUN } from "../../../../packages/appos/src/tool-loop.ts";
 
-/** A tool call in words: once it ran, as what couldn't be done, and while it is on its way. */
-export function toolWords(name: string, input: Record<string, unknown>): { done: string; tried: string; doing: string } {
-  const path = typeof input.path === "string" ? input.path.replace(/^\/?/, "/") : "a file";
-  const [done, tried, doing] =
-    name === "create_dev_app" ? [`Created ${String(input.name ?? "an app")}`, "create the app", "Creating an app"]
-    : name === "write_file" ? [`Wrote ${path}`, `write ${path}`, `Writing ${path}`]
-    : name === "read_file" ? [`Read ${path}`, `read ${path}`, `Reading ${path}`]
-    : name === "delete_file" ? [`Deleted ${path}`, `delete ${path}`, `Deleting ${path}`]
-    : name === "list_files" ? ["Looked at the files", "list the files", "Looking at the files"]
-    : name === "open_app" ? ["Opened the app", "open the app", "Opening the app"]
-    : name === "get_app_logs" ? ["Read the logs", "read the logs", "Reading the logs"]
-    : ["Looked at your apps", "list your apps", "Looking at your apps"];
-  return { done, tried, doing };
+/**
+ * A tool call in words, as the design system's ToolCall says one: what it does while it is on its way, once it ran
+ * and when it couldn't, then `what` it does it to (its name, in ToolCall's terms): "Wrote" "/index.html".
+ */
+export function toolWords(name: string, input: Record<string, unknown>): { doing: string; done: string; failed: string; what: string } {
+  const text = (value: unknown) => (typeof value === "string" ? value : "");
+  const path = text(input.path).replace(/^\/?(?=.)/, "/");
+  const steps = Array.isArray(input.steps) ? input.steps.length : 0;
+  const [doing, done, failed, what] =
+    name === "create_dev_app" ? ["Creating app", "Created app", "Couldn't create app", text(input.name)]
+    : name === "write_file" ? ["Writing", "Wrote", "Couldn't write", path]
+    : name === "read_file" ? ["Reading", "Read", "Couldn't read", path]
+    : name === "delete_file" ? ["Deleting", "Deleted", "Couldn't delete", path]
+    : name === "list_files" ? ["Listing", "Listed", "Couldn't list", "files"]
+    : name === "open_app" ? ["Opening", "Opened", "Couldn't open", "app"]
+    : name === "get_app_logs" ? ["Reading", "Read", "Couldn't read", "logs"]
+    : name === "skill" ? ["Reading skill", "Used skill", "Couldn't use skill", text(input.name)]
+    : name === "plan" ? ["Planning", "Planned", "Couldn't plan", steps ? `${steps} ${steps === 1 ? "step" : "steps"}` : ""]
+    : ["Listing", "Listed", "Couldn't list", "apps"];
+  return { doing, done, failed, what };
 }
 
 type Part = ThreadAssistantMessagePart;
@@ -106,7 +117,8 @@ const threadApp = (runtime: AssistantRuntime) => {
  *
  * A thread keeps the dev app it is about (`appId`, for the current one). On the Chat page (`inChat`) that app runs
  * beside the conversation, so one the assistant makes or opens there doesn't take the page; anywhere else the page
- * goes to it. `open` is the dev app on screen, so "this app" means it: the caller keeps it.
+ * goes to it. `open` is the dev app on screen, so "this app" means it: the caller keeps it. `setApp` says which app
+ * the thread on screen is about, before anything is asked.
  */
 export function useDevAssistant(inChat: boolean) {
   const navigate = useNavigate();
@@ -114,6 +126,19 @@ export function useDevAssistant(inChat: boolean) {
   const now = useRef({ inChat, navigate });
   now.current = { inChat, navigate };
   const self = useRef<AssistantRuntime | undefined>(undefined);
+  const [kept, setModel] = useKept("appos:dev-chat-model", DEFAULT_CHAT_MODEL);
+  // A kept GPT pick asks the default Claude model, and says so, while no app holds the AI gateway role (or signed out):
+  // appOS would answer it with Claude anyway.
+  const [gateway, setGateway] = useState(false);
+  useEffect(() => {
+    const load = () => void loadRoles().then((r) => setGateway(!!r?.holders["ai-gateway"]), () => setGateway(false));
+    load();
+    return onRolesChanged(load);
+  }, []);
+  const picked = chatModel(kept);
+  const model = picked.gateway && !gateway ? DEFAULT_CHAT_MODEL : picked.id;
+  const asks = useRef(model);
+  asks.current = model;
 
   const adapter = useMemo<ChatModelAdapter>(
     () => ({
@@ -149,6 +174,7 @@ export function useDevAssistant(inChat: boolean) {
             if (!app || !now.current.inChat) now.current.navigate(to);
           },
           signal: abortSignal,
+          model: asks.current,
           // The answer grows in its last part; text after a tool call starts a new one.
           text: (delta) => {
             const end = parts[parts.length - 1];
@@ -202,7 +228,9 @@ export function useDevAssistant(inChat: boolean) {
     () => threadApp(runtime),
   );
 
-  return { runtime, startNew, appId, open };
+  const setApp = useCallback((app: string | undefined) => void runtime.threads.mainItem.updateCustom(app ? { app } : undefined).catch(() => {}), [runtime]);
+
+  return { runtime, startNew, appId, setApp, open, model, setModel, gateway };
 }
 
 /** A thread in an address (/dev/chat/<this>): its id, without the prefix assistant-ui gives one made on this page. */
@@ -251,7 +279,7 @@ function lines(message: ThreadMessage): AskItem[] {
     if (p.type === "text") return [{ kind: "assistant", text: p.text }];
     if (p.type !== "tool-call" || p.result === undefined) return [];
     const words = toolWords(p.toolName, p.args);
-    return [p.isError ? { kind: "error", text: `Couldn't ${words.tried}: ${String(p.result)}` } : { kind: "did", text: words.done }];
+    return [p.isError ? { kind: "error", text: `${words.failed} ${words.what}: ${String(p.result)}` } : { kind: "did", text: `${words.done} ${words.what}` }];
   });
   const { status } = message;
   if (status.type === "incomplete" && status.reason === "error") items.push({ kind: "error", text: String(status.error) });
@@ -264,16 +292,18 @@ export function DevAsk({ app, onNew }: { app?: { id: string; name: string }; onN
   const messages = useAuiState((s) => s.thread.messages);
   const busy = useAuiState((s) => s.thread.isRunning);
   const items = useMemo(() => messages.flatMap(lines), [messages]);
+  // A few apps to ask for (lib/dev-ideas.ts), by their short names: one sends what it stands for.
+  const [ideas] = useState(() => someIdeas(3));
 
   return (
     <AskAI
       title="Assistant"
       greeting={app ? `What should ${app.name} do next?` : "What do you want to make?"}
-      suggestions={app ? ["Explain how this app works", "Add a dark mode", "Fix the errors in the logs"] : ["Make a to-do list", "Make a pomodoro timer", "Make a tip calculator"]}
+      suggestions={app ? ["Explain how this app works", "Add a dark mode", "Fix the errors in the logs"] : ideas.map((i) => i.label)}
       placeholder={app ? "Ask for a change" : "Describe an app"}
       items={items}
       busy={busy}
-      onSubmit={(text) => aui.thread().append(text)}
+      onSubmit={(text) => aui.thread().append(ideas.find((i) => i.label === text)?.ask ?? text)}
       onStop={() => aui.thread().cancelRun()}
       onNew={onNew}
     />

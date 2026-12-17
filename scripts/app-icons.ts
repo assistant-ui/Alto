@@ -7,6 +7,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFi
 import { dirname, join, resolve } from "node:path";
 import type { Plugin } from "vite";
 import { STORE_ONLY_DIRS } from "../workers/dashboard/store.ts";
+import { DRAW_ENTRY } from "../workers/dashboard/src/lib/public-apps.ts";
 
 const APPS = join(import.meta.dirname, "../apps");
 const OWN_DID = "did:web:appos.assistant-ui.workers.dev:apps:";
@@ -45,6 +46,12 @@ export function checkCatalog(publicDir: string) {
   const storeOnly = [...elsewhere].filter((dir) => !PUBLIC_LISTED.has(dir));
   for (const dir of storeOnly) if (!STORE_ONLY_DIRS.has(dir)) wrong.push(`/apps/${dir}/ is listed only in the store: add it to STORE_ONLY_DIRS (workers/dashboard/store.ts).`);
   for (const dir of STORE_ONLY_DIRS) if (!storeOnly.includes(dir)) wrong.push(`STORE_ONLY_DIRS (workers/dashboard/store.ts) names ${dir}, which the catalog doesn't list.`);
+  // The entries everyone gets are the catalog's own, word for word (workers/dashboard/src/lib/public-apps.ts).
+  for (const own of [DRAW_ENTRY]) {
+    const listed = (catalog.apps as unknown as Record<string, unknown>[]).find((a) => a.id === own.id);
+    const same = listed && Object.keys(listed).length === Object.keys(own).length && Object.entries(own).every(([k, v]) => listed[k] === v);
+    if (!same) wrong.push(`${own.name}'s entry in workers/dashboard/src/lib/public-apps.ts isn't the catalog's: copy it from catalog.json.`);
+  }
   if (wrong.length) throw new Error(`The App Store catalog (${join(publicDir, "apps/catalog.json")}) disagrees with the apps:\n  ${wrong.join("\n  ")}`);
 }
 

@@ -6,9 +6,10 @@
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
   "appos": {
-    "apis": ["files"],
+    "apis": [],
     "did": "did:web:simonfarshid.com:apps:draw",
     "movesIn": true,
+    "extension": "draw",
     "update": "https://appos.assistant-ui.workers.dev/apps/draw/updates.json",
     "embeddableFiles": true,
     "actors": { "Board": { "main": "backend.js" } },

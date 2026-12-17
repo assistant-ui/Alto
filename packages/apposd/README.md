@@ -55,6 +55,14 @@ Anything else is refused at `start`, before apposd serves.
   it starts on the first request, stops after 5 idle minutes, and starts again on the next one. The box
   (`@assistant-ui/pinboard/sandbox`) is a Node process the kernel walls in:
   - Its own folder holds its SQLite and is the only one it can touch.
+  - On a `ctx.storage.sql.exec()` cursor, `rowsWritten` is the change in SQLite's `total_changes()` for the final
+    statement, including writes with `RETURNING` and changes made by triggers. Workerd also counts index writes
+    and schema writes, so its totals can differ. Node's SQLite does not expose rows visited. On apposd, `rowsRead`
+    counts the final statement's result rows. A `SUM` over three rows reports one, and a scan that returns no matches reports zero.
+  - `ctx.storage.kv.list({ prefix: "note:" })` synchronously iterates matching `[key, value]` pairs in UTF-8 key
+    order. Use `start` (inclusive) or `startAfter` (exclusive) for the lower bound and `end` (exclusive) for the
+    upper bound. `reverse: true` visits the highest keys first, and `limit` caps the number of pairs returned.
+    Finish consuming the iterator before starting another scan.
   - It has no sockets, and its `fetch()` goes through apposd, which sends only https to hosts the app's
     `appos.network` lists. Every address must be public, and apposd connects to the address it checked.
   - It has memory and time limits. A box that crashes or passes a limit is started again on the next call.
@@ -85,6 +93,9 @@ app's frame ──/api/cloud/app/v1 (its app token)──▶ ┘
                                          ├─ builds/        (kept signed bundles, their LiveWorker modules)
                                          └─ host/Doc-…/    (its blobs, its sealing key: never the box's)
 ```
+
+When restoring an older backup, a complete attachment can be read even if another attachment is missing parts.
+Restore the missing parts to their original folder and restart apposd. The next attachment read migrates the recovered bytes.
 
 ## What it doesn't do (yet)
 
@@ -287,6 +298,9 @@ seen when another box call ends, or when the box stops.
 Deleting a file takes it out of the file list immediately. apposd reports success once it has removed the file's
 box and host directories. If disk cleanup fails, correct the filesystem error and retry the delete or restart
 apposd. Startup retries unfinished deletions.
+
+apposd keeps the newest 200 page error reports per app. It saves each batch and removes older reports in one
+transaction. If either write fails, retrying the batch after fixing the storage error records each report once.
 
 ## Security model
 

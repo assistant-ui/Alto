@@ -7,6 +7,7 @@ import { claudeCode, claudeCodeFiles } from "./claude-code.ts";
 import { fromTracehub } from "./tracehub.ts";
 
 export * from "./atif.ts";
+export { BAKEOFF_NAMESPACE, type BakeoffCommand } from "./bakeoff.ts";
 export type { TracehubMessage, TracehubSession, TracehubTurn } from "./tracehub.ts";
 export { antigravity, claudeCode, fromTracehub };
 

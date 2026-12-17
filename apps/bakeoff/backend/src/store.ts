@@ -8,6 +8,9 @@
 // ~/.claude/projects, Antigravity's brain/), sent as they grow. The page reads them as ATIF with packages/atif, as
 // Tracelake does, and draws them with atif-ui. Runs before build 10 have none.
 //
+// A build run may start from a base instead of an empty repository (RunBase): a public git repository's files (an
+// https URL, a ref and a folder in it), or an ended run's files. The agent gets the prompt on top of them.
+//
 // A craft run (build 11, craft.ts) is Craft Anything rebuilding a target from the prompt: it keeps its job, where it
 // runs (a runner of the owner's, or appOS's in the cloud) and its progress: Craft Anything's steps, questions and
 // checks.
@@ -41,12 +44,19 @@ export const isEffort = (agent: Agent, effort: unknown): effort is string => typ
 type Status = "queued" | "running" | "done" | "failed";
 
 /**
- * What a run does: build, an agent on a prompt in an empty repository; convert, an agent that makes another run's
+ * What a run does: build, an agent on a prompt in an empty repository; base, the same from a base's files (RunBase); convert, an agent that makes another run's
  * output an appOS app (the run's Play), which the runner then packs and signs with a key made for it alone; or craft,
  * Craft Anything rebuilding a target (craft.ts), whose app the runner packs and signs the same way.
  */
-export type Kind = "build" | "convert" | "craft";
-export const KINDS_OF_RUN: readonly Kind[] = ["build", "convert", "craft"];
+export type Kind = "build" | "base" | "convert" | "craft";
+export const KINDS_OF_RUN: readonly Kind[] = ["build", "base", "convert", "craft"];
+
+/**
+ * What a build run starts from instead of an empty repository: a git repository at an https URL, at `ref` (its default
+ * branch if none), only its folder `path` if given, with `commit` the commit the runner fetched, once it has; or the
+ * files of run `run`, which ended. Either way the repository's first commit holds them, and the agent starts there.
+ */
+export type RunBase = { url: string; ref?: string; path?: string; commit?: string } | { run: number };
 
 /** The app a convert or craft run made: its name, its DID (a did:key of its own) and its bundle's size. Its bundle is the blob appKey(run). */
 interface App {
@@ -83,6 +93,8 @@ export interface Run {
   app?: App;
   /** A craft run's job (absent: a build or convert run). */
   craft?: Craft;
+  /** What a build run started from (absent: an empty repository). */
+  base?: RunBase;
   /** Where it runs; absent: on a runner of the owner's. */
   on?: Place;
   /** A run copied in from another file that hasn't all arrived yet (an interrupted copy): not finished here. */
@@ -143,6 +155,13 @@ export interface TraceChunk {
 /** A piece of a trace file as the runner sends it (add_trace): `text` at character `at` of the file (0: it starts over). */
 export type TracePart = TraceChunk & { at: number };
 
+/**
+ * Where in the trace Bakeoff's own record of a run's shell commands is (runner/commands.bash: bakeoff/commands.jsonl
+ * and bakeoff/out/), beside the agent's files. It has a room of its own (LIMITS.traceRecord), so it never takes the
+ * agent's.
+ */
+export const TRACE_RECORD = "bakeoff/";
+
 /** The converter (packages/atif's converters) that reads each agent's trace. */
 export const TRACE_CONVERTER: Record<Agent, string> = { "claude-code": "claude-code", antigravity: "antigravity-cli" };
 
@@ -183,6 +202,8 @@ export const LIMITS = {
   /** All of a run's trace together, in characters, and one piece of it: under the 1 MB request cap. */
   trace: 32 * 1024 * 1024,
   traceChunk: 700 * 1024,
+  /** Bakeoff's record of the run's shell commands (TRACE_RECORD), in characters: apart from the agent's files' room. */
+  traceRecord: 4 * 1024 * 1024,
   /**
    * Runs one person may have queued at once, and runs a file may have queued or running at once: each spends the
    * runner's money. Finished runs don't count, so a file never fills up for good.
@@ -224,13 +245,14 @@ const runOf = (r: Record<string, unknown>): Run => ({
   ...(r.source != null && { from: Number(r.source) }),
   ...(r.app != null && { app: JSON.parse(String(r.app)) as App }),
   ...(r.craft != null && { craft: JSON.parse(String(r.craft)) as Craft }),
+  ...(r.base != null && { base: JSON.parse(String(r.base)) as RunBase }),
   ...(r.place != null && { on: String(r.place) as Place }),
   ...(r.copying === 1 && { copying: true as const }),
   // Only a running run is stopping: one that ended since keeps the mark, and it means nothing then.
   ...(r.stopping === 1 && r.status === "running" && { stopping: true as const }),
 });
 /** Which kind of run a row is, in SQL. */
-const KIND_SQL = "(CASE WHEN craft IS NOT NULL THEN 'craft' WHEN source IS NULL THEN 'build' ELSE 'convert' END)";
+const KIND_SQL = "(CASE WHEN craft IS NOT NULL THEN 'craft' WHEN source IS NOT NULL THEN 'convert' WHEN base IS NOT NULL THEN 'base' ELSE 'build' END)";
 
 export class Store {
   readonly #sql: Sql;
@@ -253,7 +275,8 @@ export class Store {
     // Then: who claimed a run (the caller's id), so only they report on it or abandon it; and who queued it, so each
     // person has only so many waiting.
     // Then: whether someone stopped a running run (cancel).
-    for (const [table, column] of [["runs", "model TEXT"], ["log", "call TEXT"], ["log", "error INTEGER"], ["runs", "effort TEXT"], ["log", "title TEXT"], ["runs", "source INTEGER"], ["runs", "app TEXT"], ["runs", "copying INTEGER"], ["runs", "craft TEXT"], ["runs", "place TEXT"], ["runs", "progress TEXT"], ["runs", "ticket TEXT"], ["log", "ticket TEXT"], ["runs", "claimant TEXT"], ["runs", "author TEXT"], ["runs", "stopping INTEGER"]]) {
+    // Then: what a build run starts from (RunBase).
+    for (const [table, column] of [["runs", "model TEXT"], ["log", "call TEXT"], ["log", "error INTEGER"], ["runs", "effort TEXT"], ["log", "title TEXT"], ["runs", "source INTEGER"], ["runs", "app TEXT"], ["runs", "copying INTEGER"], ["runs", "craft TEXT"], ["runs", "place TEXT"], ["runs", "progress TEXT"], ["runs", "ticket TEXT"], ["log", "ticket TEXT"], ["runs", "claimant TEXT"], ["runs", "author TEXT"], ["runs", "stopping INTEGER"], ["runs", "base TEXT"]]) {
       try {
         sql(`ALTER TABLE ${table} ADD COLUMN ${column}`);
       } catch {
@@ -317,10 +340,19 @@ export class Store {
     return { queued: Number(r!.queued), open: Number(r!.n) };
   }
 
-  /** A queued run, by `author` (the caller's id); with `from`, a convert run of that run. */
-  add(prompt: string, agent: Agent, model: string, effort: string, author: string, from?: number): Run {
+  /** A queued run, by `author` (the caller's id); with `from`, a convert run of that run; with `base`, a run from that base. */
+  add(prompt: string, agent: Agent, model: string, effort: string, author: string, from?: number, base?: RunBase): Run {
     const now = Date.now();
-    const [r] = this.#sql(`INSERT INTO runs (prompt, agent, model, effort, status, created, source, author) VALUES (?, ?, ?, ?, 'queued', ?, ?, ?) RETURNING *`, prompt, agent, model, effort, now, from ?? null, author);
+    const [r] = this.#sql(
+      `INSERT INTO runs (prompt, agent, model, effort, status, created, source, author, base) VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?) RETURNING *`,
+      prompt, agent, model, effort, now, from ?? null, author, base ? JSON.stringify(base) : null,
+    );
+    return runOf(r!);
+  }
+
+  /** A run's base, with the commit its runner fetched. */
+  setBase(id: number, base: RunBase): Run {
+    const [r] = this.#sql(`UPDATE runs SET base = ? WHERE id = ? RETURNING *`, JSON.stringify(base), id);
     return runOf(r!);
   }
 
@@ -475,6 +507,12 @@ export class Store {
     return Number(r!.n);
   }
 
+  /** The characters of the run's trace that are Bakeoff's record of its commands (TRACE_RECORD), not the agent's. */
+  traceRecordChars(id: number): number {
+    const [r] = this.#sql(`SELECT coalesce(sum(size), 0) AS n FROM trace WHERE run = ? AND substr(path, 1, ?) = ?`, id, TRACE_RECORD.length, TRACE_RECORD);
+    return Number(r!.n);
+  }
+
   /** Appends pieces to the run's trace; `replace` paths lose what they held first. */
   addTrace(id: number, chunks: readonly TraceChunk[], replace: readonly string[] = []): void {
     if (replace.length) this.#sql(`DELETE FROM trace WHERE run = ? AND path IN (SELECT value FROM json_each(?))`, id, JSON.stringify(replace));
@@ -520,8 +558,8 @@ export class Store {
     // A copy of it that stopped partway (still copying) starts over: what arrived of it goes.
     if (this.copying(run.id)) this.remove(run.id);
     const [r] = this.#sql(
-      `INSERT INTO runs (id, prompt, agent, model, effort, status, created, started, finished, runner, error, commits, source, app, files, lines, craft, place, copying)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1) RETURNING *`,
+      `INSERT INTO runs (id, prompt, agent, model, effort, status, created, started, finished, runner, error, commits, source, app, files, lines, craft, place, base, copying)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1) RETURNING *`,
       run.id,
       run.prompt,
       run.agent,
@@ -540,6 +578,7 @@ export class Store {
       run.lines,
       run.craft ? JSON.stringify(run.craft) : null,
       run.on && run.on !== "local" ? run.on : null,
+      run.base ? JSON.stringify(run.base) : null,
     );
     return runOf(r!);
   }

@@ -5,28 +5,29 @@
 // a run's output is its agent's trace, read as ATIF and drawn as Bakeoff's own (trace.tsx), or for a run without one (a craft run, or one
 // from before build 10), its log as a conversation drawn with assistant-ui (output.tsx). A run's files show against a base (compare.ts): the run
 // it started from or last ran its prompt, or the empty repository (files.tsx). A craft run (Craft Anything rebuilding a
-// web address) shows its steps, questions and checks too (craft.tsx), and opens the app it made.
+// web address) shows its steps, questions and checks too (craft.tsx), and opens the app it made. A build run can start
+// from a base (a git repository or a run): the composer's Start from box names it, and the run's page links it.
 //
 // The app's name is manifest.json's (NAME below): the page says nothing else. Its id, bakeoff, stays.
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "@assistant-ui/appos/statewire";
 import { Button, confirm, ConfirmButton, DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, PANEL, SEGMENT, SEGMENT_ON, SEGMENTS, cn } from "appos-ui";
-import { AppWindow, ArrowUp, Bot, ChevronDown, ChevronLeft, CircleStop, Clock, Cloud, Cpu, FileCode, Gamepad2, Gauge, Globe, Hammer, Laptop, LoaderCircle, MessageSquare, Play as PlayIcon, RotateCcw, ScanSearch, Server, ShieldCheck, Trash2 } from "lucide-react";
+import { AppWindow, ArrowUp, Bot, ChevronDown, ChevronLeft, CircleStop, Clock, Cloud, Cpu, FileCode, FolderGit2, Gamepad2, Gauge, Globe, Hammer, Laptop, LoaderCircle, MessageSquare, Play as PlayIcon, RotateCcw, ScanSearch, Server, ShieldCheck, Trash2 } from "lucide-react";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
 import manifest from "../manifest.json";
 import { MODES, PLACES, type Mode, type Place as RunsOn } from "../backend/src/craft";
 import { DETAIL_PROTOCOL, type Commands, type State } from "../backend/src/host";
-import { AGENTS, EFFORTS, MODELS, defaultModel, type Agent, type Detail, type Run } from "../backend/src/store";
+import { AGENTS, EFFORTS, MODELS, defaultModel, type Agent, type Detail, type Run, type RunBase } from "../backend/src/store";
 import { baseOfQuery, defaultBase, type Base } from "./compare";
 import { CraftPanel } from "./craft";
 import { EMPTY, Files } from "./files";
 import { ago } from "appos-ui/ago";
 import { useCanWrite, Waiting } from "appos-ui/live";
 import { keep, kept } from "appos-ui/kept";
-import { errorText, hostOf, makerOf, plural, size, titleOf, took } from "./words";
+import { baseLink, baseName, baseOfText, baseText, errorText, hostOf, makerOf, plural, size, titleOf, took } from "./words";
 
 /** The output's code (assistant-ui and Markdown), loaded when a run's output is first shown. */
 const Output = lazy(() => import("./output").then((m) => ({ default: m.Output })));
@@ -219,7 +220,7 @@ const JOBS: Record<Job, { label: string; icon: typeof Bot }> = { build: { label:
 /** The file open here, for the composer's kept words (appos-ui/kept): one for a new run, one per run to run again. */
 let fileId = "";
 const composerKey = (from?: number) => `bakeoff:new-run:${fileId}:${from ?? "new"}`;
-type KeptRun = { prompt: string; job: Job; target: string };
+type KeptRun = { prompt: string; job: Job; target: string; base?: string };
 
 /**
  * The composer: the job, the prompt, growing with it, and under it the agent, model and effort pickers (for a craft
@@ -238,6 +239,11 @@ function NewRun({ client, from }: { client: Client; from?: Run }) {
   const [effort, setEffort] = useState(same && from?.effort ? from.effort : EFFORTS[first].default);
   const [job, setJob] = useState<Job>(left?.job ?? (from?.craft ? "craft" : "build"));
   const [target, setTarget] = useState(left?.target ?? from?.craft?.target ?? "");
+  // Start from: Run again starts from the same base, a repository at the very commit the run fetched. It keeps the base
+  // itself while the box's words stay the same, so a ref or folder the box can't write (outside GitHub) carries over.
+  const sameBase: RunBase | undefined = from?.base && ("run" in from.base ? from.base : { url: from.base.url, ...((from.base.commit ?? from.base.ref) && { ref: from.base.commit ?? from.base.ref }), ...(from.base.path && { path: from.base.path }) });
+  const fromBase = sameBase ? baseText(sameBase) : "";
+  const [baseWords, setBaseWords] = useState(left?.base ?? fromBase);
   const [mode, setMode] = useState<Mode>(from?.craft?.mode ?? "clean");
   const on: RunsOn = "local";
   const [problem, setProblem] = useState<string>();
@@ -252,9 +258,9 @@ function NewRun({ client, from }: { client: Client; from?: Run }) {
   const sent = useRef(false);
   useEffect(() => {
     if (sent.current) return;
-    const typed = prompt !== (from?.prompt ?? "") || target !== (from?.craft?.target ?? "");
-    keep(key, typed && (prompt.trim() || target.trim()) ? { prompt, job, target } : undefined);
-  }, [key, prompt, job, target]);
+    const typed = prompt !== (from?.prompt ?? "") || target !== (from?.craft?.target ?? "") || baseWords !== fromBase;
+    keep(key, typed && (prompt.trim() || target.trim() || baseWords.trim()) ? { prompt, job, target, base: baseWords } : undefined);
+  }, [key, prompt, job, target, baseWords]);
   // An agent no runner runs any more (its runner came back without it) waits for another pick, never a stuck run.
   const gone = job === "build" && !(agent in offered);
   // One run per send: a second click or ⌘↵ while it's on its way doesn't queue another.
@@ -271,7 +277,9 @@ function NewRun({ client, from }: { client: Client; from?: Run }) {
     const address = target.trim() && !/^[a-z][\w+.-]*:\/\//i.test(target.trim()) ? `https://${target.trim()}` : target.trim();
     // The new run opens only if the page is still where it was sent from: one moved on since keeps what's open there.
     const at = location.pathname + location.search;
-    (job === "craft" ? client.commands.craft(prompt, address || undefined, mode, on) : client.commands.start(prompt, agent, model, effort))
+    const base = (): RunBase | undefined => (sameBase && baseWords === fromBase ? sameBase : baseOfText(baseWords));
+    Promise.resolve()
+      .then(() => (job === "craft" ? client.commands.craft(prompt, address || undefined, mode, on) : client.commands.start(prompt, agent, model, effort, base())))
       .then(
         ({ id }) => {
           sent.current = true;
@@ -308,6 +316,12 @@ function NewRun({ client, from }: { client: Client; from?: Run }) {
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) start(e);
           }}
         />
+        {job === "build" && (
+          <label className="mx-2 mt-1 flex items-center gap-2 rounded-control bg-foreground/[0.04] px-2.5">
+            <FolderGit2 aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            <input aria-label="Start from" inputMode="url" placeholder="Start from a git repository, a GitHub folder or a run (optional)" value={baseWords} className="h-8 min-w-0 flex-1 bg-transparent text-meta outline-none placeholder:text-muted-foreground" onChange={(e) => setBaseWords(e.target.value)} />
+          </label>
+        )}
         {job === "craft" && (
           <label className="mx-2 mt-1 flex items-center gap-2 rounded-control bg-foreground/[0.04] px-2.5">
             <Globe aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
@@ -386,6 +400,7 @@ function Runs({ client, runs, canEdit }: { client: Client; runs: Run[]; canEdit:
                 <Status run={run} />
                 <span>{makerOf(run)}</span>
                 {run.craft?.target && <span>{hostOf(run.craft.target)}</span>}
+                {run.base && <span>{"run" in run.base ? `from run ${run.base.run}` : `from ${hostOf(run.base.url)}`}</span>}
                 {run.model && <span>{run.model}</span>}
                 {(run.status === "done" || run.status === "failed") && !run.copying ? <span>{`${plural(run.files, "file")}, ${plural(run.lines, "line")}`}</span> : null}
                 <span>{ago(run.created)}</span>
@@ -506,6 +521,31 @@ function Manage({ client, run, runs, onProblem }: { client: Client; run: Run; ru
   );
 }
 
+/** What a build run started from: its repository (at the commit it fetched) or its run, as a link. */
+function BaseLine({ base }: { base: RunBase }) {
+  const link = "underline decoration-foreground/20 underline-offset-2 hover:text-foreground hover:decoration-foreground/60";
+  return (
+    <p className="flex min-w-0 items-center gap-1.5 text-meta text-muted-foreground">
+      <FolderGit2 aria-hidden className="size-3.5 shrink-0" />
+      {"run" in base ? (
+        <span>
+          {"Starts from "}
+          <a href={`/runs/${base.run}`} className={link}>{`run ${base.run}`}</a>
+          {"'s files"}
+        </span>
+      ) : (
+        <span className="min-w-0 truncate">
+          {"Starts from "}
+          <a href={baseLink(base)} target="_blank" rel="noopener noreferrer" className={link}>
+            {baseName(base)}
+          </a>
+          {base.commit ? ` at ${base.commit.slice(0, 7)}` : ""}
+        </span>
+      )}
+    </p>
+  );
+}
+
 /** Where a build run and its convert run point at each other. */
 function Related({ run, runs }: { run: Run; runs: Run[] }) {
   const made = run.from === undefined && !run.craft ? conversionOf(run, runs) : undefined;
@@ -550,6 +590,7 @@ function RunPage({ client, worker, run, runs, output, picked, again, canEdit, pr
         {run.from === undefined ? (
           <>
             <p className="text-message whitespace-pre-wrap [overflow-wrap:anywhere]">{run.prompt}</p>
+            {run.base && <BaseLine base={run.base} />}
             {run.craft?.target && (
               <a href={run.craft.target} target="_blank" rel="noopener noreferrer" className="flex w-fit max-w-full items-center gap-1.5 text-meta text-muted-foreground underline decoration-foreground/20 underline-offset-2 hover:text-foreground hover:decoration-foreground/60">
                 <Globe aria-hidden className="size-3.5 shrink-0" />
