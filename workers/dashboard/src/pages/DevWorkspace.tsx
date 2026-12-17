@@ -73,7 +73,7 @@ export function DevBar({ app, promoted, status, onReload, onMenu, menuOpen }: {
     <>
       <AppIcon name={app.name} icon={devIcon(app.files)} appKey={app.id} />
       <Name key={app.id} app={app} />
-      <span className="dev-badge" data-promoted={promoted ? "" : undefined}>{promoted ? "On Home" : "Draft"}</span>
+      <span className="dev-badge" data-promoted={promoted ? "" : undefined}>{promoted ? "On home screen" : "Draft"}</span>
       <span className="dev-status" role="status">
         {status}
       </span>

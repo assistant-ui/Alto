@@ -107,19 +107,14 @@ const invalid = (message: string) => new StatewireReject(message, { code: "inval
  * for one that went, or throws the reject.
  */
 function checkedBatch(nodes: Readonly<Record<string, SceneNode>>, size: number, ops: unknown): Record<string, SceneNode | null> {
-  if (Array.isArray(ops) && ops.length > MAX_OPS) throw new StatewireReject("It's too big. Change fewer layers at a time.", { code: "too-many" });
+  if (Array.isArray(ops) && ops.length > MAX_OPS) throw new StatewireReject(`It's too big: a change is at most ${MAX_OPS} ops. Change fewer layers at a time.`, { code: "too-many" });
   const parsed = parseOps(ops);
-  if (!parsed.ok) {
-    console.error("[frame] invalid change:", parsed.error);
-    throw invalid("It isn't a valid change.");
-  }
+  // The detail stays in the message: an agent's apply (the MCP tool) needs it to fix its ops.
+  if (!parsed.ok) throw invalid(`It isn't a valid change (${parsed.error}).`);
   // The tree is checked before transact() too: its group fits and auto layout walk parents and children, which a
   // node put inside itself would never let end.
   const raw = treeError(apply({ ...emptyDoc(), nodes }, parsed.value).doc.nodes);
-  if (raw) {
-    console.error("[frame] change breaks the layer tree:", raw);
-    throw invalid("It would break the layer tree.");
-  }
+  if (raw) throw invalid(`It would break the layer tree (${raw}).`);
   const after = transact({ ...emptyDoc(), nodes }, parsed.value).doc.nodes;
   const changed: Record<string, SceneNode | null> = {};
   let sizeAfter = size;
@@ -132,20 +127,14 @@ function checkedBatch(nodes: Readonly<Record<string, SceneNode>>, size: number, 
       continue;
     }
     const checked = parseNode(node);
-    if (!checked.ok) {
-      console.error(`[frame] invalid change, node ${id}:`, checked.error);
-      throw invalid("It isn't a valid change.");
-    }
+    if (!checked.ok) throw invalid(`It isn't a valid change (node ${id}: ${checked.error}).`);
     changed[id] = node;
   }
   if (Object.keys(after).length > MAX_NODES) throw new StatewireReject(`A design holds at most ${MAX_NODES} layers. Delete some first.`, { code: "full" });
   // A batch that shrinks a file already past the cap still goes, so it can be cut back down.
   if (sizeAfter > MAX_SIZE && sizeAfter > size) throw new StatewireReject("This design is full. Delete some layers first.", { code: "full" });
   const broken = treeError(after);
-  if (broken) {
-    console.error("[frame] change breaks the layer tree:", broken);
-    throw invalid("It would break the layer tree.");
-  }
+  if (broken) throw invalid(`It would break the layer tree (${broken}).`);
   return changed;
 }
 

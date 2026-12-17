@@ -124,9 +124,9 @@ export async function loadUnpublished(): Promise<CatalogApp[]> {
 export async function loadCatalog(path = CATALOG_URL): Promise<CatalogApp[]> {
   const abs = new URL(path, location.href).href;
   const res = await fetch(abs, { cache: "no-cache" });
-  if (res.status === 401) throw new Error("Sign in to appOS with your assistant-ui account to see the Store.");
-  if (res.status === 403) throw new Error("The Store is for verified @assistant-ui.com emails and a few listed others.");
-  if (!res.ok) throw new Error(`Couldn't load the Store (${res.status}).`);
+  if (res.status === 401) throw new Error("Sign in to appOS with your assistant-ui account to see the App Store.");
+  if (res.status === 403) throw new Error("The App Store is for verified @assistant-ui.com emails and a few listed others.");
+  if (!res.ok) throw new Error(`Couldn't load the App Store (${res.status}).`);
   return parseCatalog(await res.json(), abs);
 }
 
