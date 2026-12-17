@@ -286,8 +286,6 @@ export class Recording {
 async function openRecording(readOnly: boolean): Promise<Recording> {
   const { id, kept, worker } = await openFile();
   const rec = await kept.load();
-  // A viewer can't save, so running the updater would only spend their AI on the sharer's text, again at every open.
-  readOnly ||= worker !== undefined && !worker.roles.some((r) => r === "owner" || r === "editor");
   return new Recording(id, rec?.createdAt ?? Date.now(), rec?.state, readOnly, kept, worker ? HOST_SAVE_MS : SAVE_MS);
 }
 
@@ -340,7 +338,8 @@ export function useRecording(writer: boolean): Recording | "failed" | undefined 
       return held;
     };
     void openFile().then(async ({ id }) => {
-      // A viewer never runs the recording, so it takes no lock.
+      // A viewer never runs the recording (it can't save, so the updater would only spend their AI on the sharer's
+      // text), so it takes no lock. `writer` follows their role while the page is open, where the worker's roles don't.
       if (!writer) return show(await openRecording(true));
       // Without Web Locks (an old browser), every tab runs the recording, as before.
       if (!navigator.locks) return void run();

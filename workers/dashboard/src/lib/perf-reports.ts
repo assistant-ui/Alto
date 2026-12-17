@@ -9,7 +9,8 @@
 
 /** One group of slow frames (or one vital) since the last batch, as nomOS's perf groups take it. */
 export interface PerfReport {
-  source: "loaf" | "longtask" | "lcp" | "inp" | "cls";
+  /** event: one action the shell timed whole (its target names it in fixed words: "remove app", "remove app: load"). */
+  source: "loaf" | "longtask" | "event" | "lcp" | "inp" | "cls";
   route: string;
   interaction: "scroll" | "tap" | "typing" | "drag" | "load" | "idle";
   target?: string;
@@ -23,7 +24,7 @@ export interface PerfReport {
 
 export const MAX_PERF = 20;
 export const MAX_PERF_BYTES = 32 * 1024;
-const SOURCES = new Set(["loaf", "longtask", "lcp", "inp", "cls"]);
+const SOURCES = new Set(["loaf", "longtask", "event", "lcp", "inp", "cls"]);
 const INTERACTIONS = new Set(["scroll", "tap", "typing", "drag", "load", "idle"]);
 const VERSION_RE = /^[\w.+-]{1,40}$/;
 

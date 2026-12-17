@@ -101,13 +101,28 @@ export function highlightFence(text: string, name: string): Promise<string | und
   return highlightAs(text, fenceLanguage(name));
 }
 
-async function highlightAs(text: string, lang: string | undefined): Promise<string | undefined> {
+/**
+ * A file's highlighter, once its grammar is in: text to highlighted HTML with no wait, for an editor that colours what
+ * is typed as it is typed. Undefined when the file's language has no grammar here.
+ */
+export async function highlighterFor(path: string): Promise<((text: string) => string) | undefined> {
+  const lang = languageOf(path);
   if (!lang) return undefined;
+  await grammar(lang);
+  return (text) => hljs.highlight(text, { language: lang, ignoreIllegals: true }).value;
+}
+
+function grammar(lang: string): Promise<void> {
   let load = loading.get(lang);
   if (!load) {
     load = GRAMMARS[lang]().then((m) => hljs.registerLanguage(lang, m.default));
     loading.set(lang, load);
   }
-  await load;
+  return load;
+}
+
+async function highlightAs(text: string, lang: string | undefined): Promise<string | undefined> {
+  if (!lang) return undefined;
+  await grammar(lang);
   return hljs.highlight(text, { language: lang, ignoreIllegals: true }).value;
 }

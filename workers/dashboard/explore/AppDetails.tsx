@@ -47,7 +47,7 @@ export function AppDetails({ app, t, add, onClose }: { app: App | undefined; t: 
       {shown ? (
         <article className="ex-details-panel">
           <header className="ex-details-head">
-            <AppIcon name={shown.name} size={64} />
+            <AppIcon name={shown.name} {...(shown.icon && { icon: shown.icon })} size={64} />
             <div className="ex-details-id">
               <h2 id="ex-details-name">{shown.name}</h2>
               <p>

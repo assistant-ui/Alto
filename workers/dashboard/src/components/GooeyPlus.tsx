@@ -3,6 +3,7 @@
 // elsewhere or Escape puts them away. Its look and motion are the design system's, in styles.css (.goo).
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Icon, type IconName } from "./Icon";
+import { Tooltip } from "./Tooltip";
 
 export interface GooeyAction {
   icon: IconName;
@@ -65,20 +66,26 @@ export function GooeyPlus({ actions, label, onOpen, className = "" }: {
         <Icon name="add-01" size={18} />
       </button>
       {actions.map((a, i) => (
-        <button
+        <Tooltip
           key={a.label}
-          type="button"
-          className="goo-action"
-          style={nth(i)}
-          aria-label={a.label}
-          tabIndex={open ? 0 : -1}
-          onClick={() => {
-            setOpen(false);
-            a.onClick(plus.current!);
-          }}
+          trigger={
+            <button
+              type="button"
+              className="goo-action"
+              style={nth(i)}
+              aria-label={a.label}
+              tabIndex={open ? 0 : -1}
+              onClick={() => {
+                setOpen(false);
+                a.onClick(plus.current!);
+              }}
+            >
+              <Icon name={a.icon} />
+            </button>
+          }
         >
-          <Icon name={a.icon} />
-        </button>
+          {a.label}
+        </Tooltip>
       ))}
     </div>
   );

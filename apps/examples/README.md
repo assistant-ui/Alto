@@ -63,7 +63,7 @@ examples/
     01-hello/        an example: an app alone
       README.md        title (the first "# " line) and what the example shows, rendered above it
       app/             the appOS app, a package of its own
-        package.json   its dependencies (appOS's packages from the workspace, "workspace:*"; its Source tab
+        package.json   its dependencies (appOS's packages from the workspace, "workspace:*"; its Code tab
                        shows them at main's published versions), and its scripts: dev, build, typecheck
         vite.config.ts appos() packs what vite build writes into dist/app.wbn, so dist/ holds the bundle
                        alone, and gives the page a manifest named for its <title> (a Next.js app instead
@@ -105,12 +105,14 @@ own `build` and copies its `dist/app.wbn` into the gallery's `public/apps/` as `
 example's backend on one origin, so a route name (`/api/ai`) belongs to one example only.
 
 An example opens on its App tab, the running app, in its own host page or, for an app alone, the gallery's. Beside it
-is a Source tab per codebase, Source for an app alone, Host Source and App Source for a host and an app, each what a
+is a Code tab per codebase, Code for an app alone, Host Code and App Code for a host and an app, each what a
 fresh copy of that folder holds, as a tree beside the open file's code. A file in the URL (`#/ai/host/src/host.tsx`,
 `#/hello/app/main.tsx`) opens its codebase's tab on that file. Each example's essential lines, the ones it teaches,
 are highlighted, and its tabs open on the first file that has some; `gallery/essentials.ts` names them by their text,
 so an edit can't move one onto another line. The trees are [`@pierre/trees`](https://trees.software)
 and the code [`@pierre/diffs`](https://diffs.com)'s `File`, Pierre's Shiki-based viewer, light or dark with the page.
+Last come Trajectory, the agent run that built the example, and Prompt, what it was built from (`#/<slug>/trajectory`,
+`#/<slug>/prompt`). No example keeps either yet, so both say so.
 
 Each example's folder holds everything it uses, so it runs alone. An example that shows a host feature with another
 example's app has a copy of that app (Asking for permission, The built-in dialog, Spend limit and Failing an AI call
@@ -119,7 +121,7 @@ model; a change to one goes to its copies too.
 
 ## Run one on its own
 
-Copy an example's folder anywhere, set its `"workspace:*"` versions to npm's (as its Source tab in the gallery shows
+Copy an example's folder anywhere, set its `"workspace:*"` versions to npm's (as its Code tab in the gallery shows
 them), then install each of its packages (`pnpm install` in `app/`, and in `host/` if it has one). A host and an app:
 
 ```sh
@@ -156,7 +158,7 @@ An app alone: `pnpm build` in `app/` writes its bundle, `dist/app.wbn`, for any 
   stale. appOS's pre-push hook (`scripts/pre-push.sh`) runs it on every push to main, so a change
   to either package that breaks an example's use of it doesn't land. `pnpm typecheck` (the gallery, then each app and
   host by its own tsconfig.json) is there to run by hand.
-- `node scripts/shots.ts <dir> <base URL>`: screenshots of every example's App and Source tabs, desktop (Chromium) and
+- `node scripts/shots.ts <dir> <base URL>`: screenshots of every example's App and Code tabs, desktop (Chromium) and
   phone (WebKit).
 
 ## Deploy

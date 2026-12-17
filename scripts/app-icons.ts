@@ -1,8 +1,9 @@
 // The App Store's icons at /apps/<app>/icon.svg, from each app's own (apps/<app>/public/icon.svg) rather than a second
 // copy in the dashboard's public/apps/: for each app its catalog (public/apps/catalog.json) shows with that icon, or
 // whose DID document is public/apps/<app>/did.json. Copied into production builds, and served by the dev server.
-// Also checks, in dev and at build, that the catalog agrees with the apps and with the store's folder list (checkCatalog).
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+// Also checks, in dev and at build, that the catalog agrees with the apps and with the store's folder list (checkCatalog),
+// and serves the apps the catalog doesn't list yet beside it, at /apps/unpublished.json (unpublished).
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { Plugin } from "vite";
 import { STORE_ONLY_DIRS } from "../workers/dashboard/store.ts";
@@ -47,12 +48,32 @@ export function checkCatalog(publicDir: string) {
   if (wrong.length) throw new Error(`The App Store catalog (${join(publicDir, "apps/catalog.json")}) disagrees with the apps:\n  ${wrong.join("\n  ")}`);
 }
 
+/**
+ * The apps in apps/ that the catalog doesn't list yet, as catalog entries: each one this dashboard is the DID host of,
+ * from its manifest, at the feed and bundle it has once a build is uploaded (workers/dashboard/store-uploads.ts OWN_APP).
+ * Developer lists them for members (/apps/unpublished.json, a store path: workers/dashboard/store.ts). An app leaves
+ * when the catalog lists it.
+ */
+function unpublished(publicDir: string) {
+  const catalog = JSON.parse(readFileSync(join(publicDir, "apps/catalog.json"), "utf8")) as { apps: { id: string }[] };
+  const listed = new Set(catalog.apps.map((a) => a.id));
+  return readdirSync(APPS).flatMap((dir) => {
+    const manifest = join(APPS, dir, "manifest.json");
+    if (!existsSync(manifest)) return [];
+    const { name, description, appos } = JSON.parse(readFileSync(manifest, "utf8")) as { name: string; description?: string; appos?: { did?: string } };
+    if (appos?.did !== OWN_DID + dir || listed.has(appos.did)) return [];
+    return [{ id: appos.did, name, description, icon: `${dir}/icon.svg`, publisher: "appos.assistant-ui.workers.dev", feed: `${dir}/updates.json`, bundle: `${dir}/${dir}.swbn` }];
+  });
+}
+const UNPUBLISHED = "/apps/unpublished.json";
+
 /** Each icon's path on the site ("/apps/riff/icon.svg") and the file it is. */
 function appIcons(publicDir: string): Map<string, string> {
   const catalog = JSON.parse(readFileSync(join(publicDir, "apps/catalog.json"), "utf8")) as { apps: { icon?: string }[] };
   const names = new Set([
     ...catalog.apps.flatMap((a) => /^([a-z0-9-]+)\/icon\.svg$/.exec(a.icon ?? "")?.[1] ?? []),
     ...readdirSync(join(publicDir, "apps")).filter((name) => existsSync(join(publicDir, "apps", name, "did.json"))),
+    ...unpublished(publicDir).map((a) => a.id.slice(OWN_DID.length)),
   ]);
   const icons = new Map<string, string>();
   for (const name of names) {
@@ -74,7 +95,28 @@ export function apposAppIcons(): Plugin {
     },
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
-        const icon = appIcons(publicDir).get((req.url ?? "").split("?")[0]!);
+        const path = (req.url ?? "").split("?")[0]!;
+        if (path === UNPUBLISHED) {
+          res.setHeader("Content-Type", "application/json");
+          return res.end(JSON.stringify({ apps: unpublished(publicDir) }));
+        }
+        // A store app's builds are uploaded to production alone, so its feed is relayed from there: the store's apps
+        // open here, and fork into Drafts, from the builds production lists.
+        const feed = /^\/apps\/([a-z0-9-]+\/updates\.json)$/.exec(path)?.[1];
+        if (feed && !existsSync(join(publicDir, "apps", feed))) {
+          return void fetch(FEEDS + feed).then(
+            async (from) => {
+              res.statusCode = from.status;
+              res.setHeader("Content-Type", from.headers.get("content-type") ?? "application/json");
+              res.end(Buffer.from(await from.arrayBuffer()));
+            },
+            () => {
+              res.statusCode = 502;
+              res.end();
+            },
+          );
+        }
+        const icon = appIcons(publicDir).get(path);
         if (!icon) return next();
         res.setHeader("Content-Type", "image/svg+xml");
         res.end(readFileSync(icon));
@@ -88,6 +130,8 @@ export function apposAppIcons(): Plugin {
         mkdirSync(dirname(to), { recursive: true });
         copyFileSync(icon, to);
       }
+      mkdirSync(join(outDir, "apps"), { recursive: true });
+      writeFileSync(join(outDir, UNPUBLISHED), JSON.stringify({ apps: unpublished(publicDir) }));
     },
   };
 }

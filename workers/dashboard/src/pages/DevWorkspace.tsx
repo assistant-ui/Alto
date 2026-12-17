@@ -6,21 +6,25 @@ import { Icon, type IconName } from "../components/Icon";
 import { Menu, MenuItem, MenuSeparator } from "../components/Menu";
 import { NARROW, Split, usePanels } from "../components/Panels";
 import type { InstalledApp } from "../lib/apps";
-import { bundleDevApp, createFile, deleteFile, getDevApp, renameFile, updateDevApp, writeFile } from "../lib/dev-apps";
-import { devIcon, onDevAppsChanged, type DevApp } from "../lib/dev-store";
+import { buildFiles, bundleDevApp, createFile, deleteFile, getDevApp, renameFile, updateDevApp, writeFile } from "../lib/dev-apps";
+import { codeKey, devIcon, onDevAppsChanged, type DevApp } from "../lib/dev-store";
+import { appBytes } from "../lib/hosted";
 import { clearLogs, getLogs, onLogs, pushLog, type LogEntry } from "../lib/logs";
 import { newPlacement } from "../lib/origins";
+import { frameAllowFor, grantsOf } from "../lib/permissions";
 import { launch } from "../lib/sandbox";
 import { sha256Hex } from "../lib/swbn/digest";
+import { useKept } from "../lib/use-kept";
 
 // One dev app, open (/dev/<id>), as the parts Dev.tsx puts in its panels: its name and what's done with it in the main
-// header (DevBar), its files beside the one being edited in the main panel (DevCode), the app running in the right
-// panel (DevPreview) and what it logs in the bottom one (DevLogs).
+// header (DevBar), the app running in the main panel (DevPreview), its files beside the one being edited in the right
+// panel (DevCode) and what it logs in the bottom one (DevLogs). An installed app opens the same way, to look at: its
+// header (AppBar), the app itself running (AppPreview) and the files of the build it runs, read-only (AppCode).
 
 /** A 28px tool in a bar: an icon, its name as a tooltip. */
 export function Tool({ icon, label, ...props }: { icon: IconName; label: string } & ComponentProps<"button">) {
   return (
-    <IconButton label={label} data-tip={label} {...props} className={`dev-tool ${props.className ?? ""}`.trim()}>
+    <IconButton label={label} tip={label} {...props} className={`dev-tool ${props.className ?? ""}`.trim()}>
       <Icon name={icon} />
     </IconButton>
   );
@@ -56,13 +60,12 @@ export function useLogs(appId: string | undefined): LogEntry[] {
   return logs;
 }
 
-/** The open app in the main header: its name, where it stands, and what's done with it. */
-export function DevBar({ app, promoted, status, promoting, onPromote, onMenu, menuOpen }: {
+/** The main header: the app, where it stands (a draft, or on the home screen), Reload for its preview, and More. */
+export function DevBar({ app, promoted, status, onReload, onMenu, menuOpen }: {
   app: DevApp;
   promoted: boolean;
   status: string | null;
-  promoting: boolean;
-  onPromote: () => void;
+  onReload: () => void;
   onMenu: (anchor: HTMLElement) => void;
   menuOpen: boolean;
 }) {
@@ -70,13 +73,33 @@ export function DevBar({ app, promoted, status, promoting, onPromote, onMenu, me
     <>
       <AppIcon name={app.name} icon={devIcon(app.files)} appKey={app.id} />
       <Name key={app.id} app={app} />
-      <span className="dev-badge">{promoted ? "On home screen" : "Draft"}</span>
+      <span className="dev-badge" data-promoted={promoted ? "" : undefined}>{promoted ? "On home screen" : "Draft"}</span>
       <span className="dev-status" role="status">
         {status}
       </span>
-      <Button className="secondary dev-promote" disabled={promoting} onClick={onPromote}>
-        {promoted ? "Update home screen app" : "Add to home screen"}
-      </Button>
+      <Tool icon="refresh" label="Reload" onClick={onReload} />
+      <Tool icon="more-horizontal" label="More" aria-haspopup="menu" aria-expanded={menuOpen} onClick={(e) => onMenu(e.currentTarget)} />
+    </>
+  );
+}
+
+/** The main header for an installed app: what it is, Reload for its preview, and More. Its name is its publisher's. */
+export function AppBar({ app, status, onReload, onMenu, menuOpen }: {
+  app: Pick<InstalledApp, "name" | "icon" | "key">;
+  status: string | null;
+  onReload: () => void;
+  onMenu: (anchor: HTMLElement) => void;
+  menuOpen: boolean;
+}) {
+  return (
+    <>
+      <AppIcon name={app.name} icon={app.icon} appKey={app.key} />
+      <span className="dev-name">{app.name}</span>
+      <span className="dev-badge" data-promoted="">Installed</span>
+      <span className="dev-status" role="status">
+        {status}
+      </span>
+      <Tool icon="refresh" label="Reload" onClick={onReload} />
       <Tool icon="more-horizontal" label="More" aria-haspopup="menu" aria-expanded={menuOpen} onClick={(e) => onMenu(e.currentTarget)} />
     </>
   );
@@ -239,14 +262,29 @@ function PathInput({ initial, depth, onCommit, onCancel }: {
 
 /** Narrower than this, the Code panel shows its files or the one open, not both. */
 const TIGHT = 480;
+const CODE_LEFT = { tabs: [] as string[], picked: null as string | null, shut: [] as string[] };
 /** The file tree's width when it opens, its smallest and its largest. */
 const FILES = ["220px", "140px", "50%"] as const;
 
-export function DevCode({ app, flush, onApp }: { app: DevApp; flush: { current: () => Promise<void> }; onApp: (app: DevApp) => void }) {
+/** `readOnly`: the files are there to read (an installed app's build), with nothing to make, rename, delete or type. */
+export function DevCode({ app, flush, onApp, readOnly = false }: {
+  app: Pick<DevApp, "id" | "name" | "files" | "assets">;
+  flush: { current: () => Promise<void> };
+  onApp: (app: DevApp) => void;
+  readOnly?: boolean;
+}) {
   const id = app.id;
   const paths = useMemo(() => Object.keys(app.files).sort(), [app.files]);
-  const [open, setOpen] = useState<string[]>([]);
-  const [picked, setPicked] = useState<string>();
+  /** The files that aren't text (a forked or installed build's fonts and images): kept as they are, not shown. */
+  const kept = Object.keys(app.assets ?? {}).length;
+  // How the app's code was left, kept on this device (codeKey): the tabs that are open, the one shown, the folders shut.
+  const [left, setLeft] = useKept(codeKey(id), CODE_LEFT);
+  const open = left.tabs;
+  const picked = left.picked ?? undefined;
+  const shut = useMemo(() => new Set(left.shut), [left.shut]);
+  const setOpen = (next: string[] | ((tabs: string[]) => string[])) => setLeft((l) => ({ ...l, tabs: typeof next === "function" ? next(l.tabs) : next }));
+  const setPicked = (path: string | undefined) => setLeft((l) => ({ ...l, picked: path ?? null }));
+  const setShut = (edit: (current: Set<string>) => Set<string>) => setLeft((l) => ({ ...l, shut: [...edit(new Set(l.shut))] }));
   // Tight (a phone, or the panels beside it drawn wide): the files are behind the one open until they're asked for.
   const root = useRef<HTMLDivElement>(null);
   // A phone's is, before it's measured.
@@ -259,21 +297,43 @@ export function DevCode({ app, flush, onApp }: { app: DevApp; flush: { current: 
     watch.observe(el);
     return () => watch.disconnect();
   }, []);
-  const [folded, setFolded] = useState(tight);
+  // Hidden by hand where there is room for them stays hidden, for every app.
+  const [hidden, setHidden] = useKept("appos:dev-code-files-hidden", false);
+  const [folded, fold] = useState(tight || hidden);
   const [was, setWas] = useState(tight);
   if (was !== tight) {
     setWas(tight);
-    setFolded(tight);
+    fold(tight || hidden);
   }
+  const setFolded = (next: boolean) => {
+    fold(next);
+    if (!tight) setHidden(next);
+  };
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
-  const [shut, setShut] = useState<Set<string>>(() => new Set());
   const [renaming, setRenaming] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [menu, setMenu] = useState<{ path: string; anchor: HTMLElement } | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   /** Drops the editor's unsaved text (set by the Editor): a file being deleted isn't written back. */
   const discard = useRef(() => {});
+
+  /** Every file of the app, as a .zip: the text as it is now (the editor's saved first), the others as built. */
+  const downloadZip = async () => {
+    await flush.current();
+    const now = readOnly ? app : ((await getDevApp(id)) ?? app);
+    const { zipSync, strToU8 } = await import("fflate");
+    const entries = [...Object.entries(now.files).map(([path, text]) => [path, strToU8(text)] as const), ...Object.entries(now.assets ?? {})];
+    const zip = zipSync(Object.fromEntries(entries.map(([path, bytes]) => [shown(path), bytes])));
+    const url = URL.createObjectURL(new Blob([zip], { type: "application/zip" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${app.name.trim().replace(/[\\/:*?"<>|]+/g, "-") || "app"}.zip`;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  };
 
   // Nothing is picked at first, and a pick can name a file that's since gone: then it's the page the app starts on.
   const showing = picked && picked in app.files ? picked : "/index.html" in app.files ? "/index.html" : paths[0];
@@ -348,14 +408,16 @@ export function DevCode({ app, flush, onApp }: { app: DevApp; flush: { current: 
             <FileIcon path={path} />
             <span>{nameOf(path)}</span>
           </button>
-          <IconButton
-            size="sm"
-            icon="more-horizontal"
-            label={`More for ${shown(path)}`}
-            aria-haspopup="menu"
-            aria-expanded={menu?.path === path}
-            onClick={(e) => setMenu((m) => (m?.path === path ? null : { path, anchor: e.currentTarget }))}
-          />
+          {!readOnly && (
+            <IconButton
+              size="sm"
+              icon="more-horizontal"
+              label={`More for ${shown(path)}`}
+              aria-haspopup="menu"
+              aria-expanded={menu?.path === path}
+              onClick={(e) => setMenu((m) => (m?.path === path ? null : { path, anchor: e.currentTarget }))}
+            />
+          )}
         </li>
       ),
     ),
@@ -393,12 +455,18 @@ export function DevCode({ app, flush, onApp }: { app: DevApp; flush: { current: 
             setQuery("");
           }}
         />
+        <Tool icon="download-01" label="Download zip" onClick={() => void downloadZip()} />
         <Tool icon="sidebar-left" label="Hide files" onClick={() => setFolded(true)} />
       </div>
       <ul className="dev-files" aria-label="Files">
         {rows(treeOf(listed), 0)}
         {wanted && listed.length === 0 && <li className="dev-files-none">No files match.</li>}
-        {adding ? (
+        {!wanted && kept > 0 && (
+          <li className="dev-files-none">
+            {kept === 1 ? "1 more file isn't text (a font, an image)" : `${kept} more files aren't text (fonts, images)`}: kept as built.
+          </li>
+        )}
+        {readOnly ? null : adding ? (
           <PathInput
             depth={0}
             initial=""
@@ -443,7 +511,11 @@ export function DevCode({ app, flush, onApp }: { app: DevApp; flush: { current: 
             ))}
           </div>
           {showing ? (
-            <Editor key={showing} appId={id} path={showing} content={app.files[showing]} flush={flush} discard={discard} />
+            <Editor key={showing} appId={id} path={showing} content={app.files[showing]} flush={flush} discard={discard} readOnly={readOnly} />
+          ) : readOnly ? (
+            <div className="dev-empty">
+              <b>No files to read</b>
+            </div>
           ) : (
             <div className="dev-empty">
               <b>No files yet</b>
@@ -483,12 +555,14 @@ export function DevCode({ app, flush, onApp }: { app: DevApp; flush: { current: 
 
 const AUTOSAVE_MS = 400;
 
-function Editor({ appId, path, content, flush, discard }: {
+function Editor({ appId, path, content, flush, discard, readOnly }: {
   appId: string;
   path: string;
   content: string;
   flush: { current: () => Promise<void> };
   discard: { current: () => void };
+  /** The text is there to read and select: nothing is typed, so nothing is saved. */
+  readOnly: boolean;
 }) {
   const [draft, setDraft] = useState(content);
   const dirty = useRef(false);
@@ -497,7 +571,18 @@ function Editor({ appId, path, content, flush, discard }: {
   const pending = useRef<string | undefined>(undefined);
   const latest = useRef(draft);
   latest.current = draft;
-  const gutter = useRef<HTMLDivElement>(null);
+  // The file's colours (src/lib/highlight.ts), once its grammar is in; plain until then, and for a kind it has none for.
+  const [paint, setPaint] = useState<(text: string) => string>();
+  useEffect(() => {
+    let stale = false;
+    void import("../lib/highlight")
+      .then((m) => m.highlighterFor(path))
+      .then((fn) => !stale && setPaint(() => fn), () => {});
+    return () => {
+      stale = true;
+    };
+  }, [path]);
+  const painted = useMemo(() => paint?.(draft), [paint, draft]);
 
   // Follow writes from elsewhere (an agent) unless there are unsaved edits.
   useEffect(() => {
@@ -543,34 +628,131 @@ function Editor({ appId, path, content, flush, discard }: {
   };
   const lines = useMemo(() => Array.from({ length: draft.split("\n").length }, (_, i) => i + 1).join("\n"), [draft]);
 
+  // The text in colour, with a see-through textarea laid exactly over it, both in one scroller: the textarea does the
+  // typing, the selection and undo, and what shows is the coloured copy under it. A last line break has a line after
+  // it in a textarea, and none in a <pre>, so the copy ends with one more.
   return (
     <div className="dev-edit">
-      <div className="dev-gutter" ref={gutter} aria-hidden>
-        {lines}
+      <div className="dev-edit-rows">
+        <div className="dev-gutter" aria-hidden>
+          {lines}
+        </div>
+        <div className="dev-edit-text">
+          {painted === undefined ? (
+            <pre aria-hidden>{`${draft}\n`}</pre>
+          ) : (
+            // Shiki's HTML, which escapes the text it colours.
+            <pre aria-hidden dangerouslySetInnerHTML={{ __html: `${painted}\n` }} />
+          )}
+          <textarea
+            aria-label={readOnly ? shown(path) : `Edit ${shown(path)}`}
+            readOnly={readOnly}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            wrap="off"
+            value={draft}
+            onChange={(e) => edit(e.target.value)}
+            // A key can scroll the field itself a few pixels; it's the scroller round both that scrolls.
+            onScroll={(e) => {
+              e.currentTarget.scrollTop = 0;
+              e.currentTarget.scrollLeft = 0;
+            }}
+            onKeyDown={(e) => {
+              if (readOnly) return;
+              if ((e.metaKey || e.ctrlKey) && e.key === "s") {
+                e.preventDefault();
+                void save(draft);
+              }
+              if (e.key === "Tab" && !e.shiftKey) {
+                e.preventDefault();
+                const el = e.currentTarget;
+                el.setRangeText("  ", el.selectionStart, el.selectionEnd, "end");
+                edit(el.value);
+              }
+            }}
+          />
+        </div>
       </div>
-      <textarea
-        aria-label={`Edit ${shown(path)}`}
-        spellCheck={false}
-        autoCapitalize="off"
-        autoCorrect="off"
-        wrap="off"
-        value={draft}
-        onChange={(e) => edit(e.target.value)}
-        onScroll={(e) => {
-          if (gutter.current) gutter.current.scrollTop = e.currentTarget.scrollTop;
-        }}
-        onKeyDown={(e) => {
-          if ((e.metaKey || e.ctrlKey) && e.key === "s") {
-            e.preventDefault();
-            void save(draft);
-          }
-          if (e.key === "Tab" && !e.shiftKey) {
-            e.preventDefault();
-            const el = e.currentTarget;
-            el.setRangeText("  ", el.selectionStart, el.selectionEnd, "end");
-            edit(el.value);
-          }
-        }}
+    </div>
+  );
+}
+
+const NO_FLUSH = { current: async () => {} };
+
+/**
+ * An installed app's code: the files of the build it runs (its stored bundle, or the one its host serves, checked as
+ * appBytes checks it), to read. They are its publisher's and as built; Fork to Drafts makes a copy to edit.
+ */
+export function AppCode({ app }: { app: InstalledApp }) {
+  const [code, setCode] = useState<ReturnType<typeof buildFiles> | Error>();
+  const build = app.bundleHash ?? app.hash;
+  useEffect(() => {
+    let stale = false;
+    setCode(undefined);
+    void appBytes(app)
+      .then((bytes) => buildFiles(new Uint8Array(bytes)))
+      .then(
+        (read) => !stale && setCode(read),
+        (e: unknown) => !stale && setCode(e instanceof Error ? e : new Error(String(e))),
+      );
+    return () => {
+      stale = true;
+    };
+    // The build it runs: an update is another.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [app.id, build]);
+  if (!code) return null;
+  if (code instanceof Error) {
+    return (
+      <div className="dev-empty" role="alert">
+        <b>Its files couldn&apos;t be read</b>
+        <span>{code.message}</span>
+      </div>
+    );
+  }
+  return <DevCode key={build} app={{ id: app.id, name: app.name, ...code }} flush={NO_FLUSH} onApp={() => {}} readOnly />;
+}
+
+/** Runs an installed app as Home does: itself, on its own origin with its own data, at the page it starts on. */
+export function AppPreview({ app, restart }: { app: InstalledApp; restart: number }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const build = app.bundleHash ?? app.hash;
+  useEffect(() => {
+    const iframe = frame.current;
+    if (!iframe) return;
+    setLoaded(false);
+    setProblem(null);
+    let cancelled = false;
+    let stop: (() => void) | undefined;
+    // The frame permissions Home gives it (AppView): its declared ones, and the grants it holds.
+    void grantsOf(app.bundleId).then((grants) => {
+      if (cancelled) return;
+      iframe.allow = frameAllowFor(app.permissions, grants, app.apis);
+      stop = launch(iframe, app, { onError: setProblem, onAppLoaded: () => setLoaded(true), onHide: () => setLoaded(false) });
+    });
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+    // The build it runs: an update starts it over.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [app.id, build, restart]);
+  return (
+    <div className="app-stage">
+      {problem && (
+        <div className="app-loading error" role="alert">
+          {problem}
+        </div>
+      )}
+      <iframe
+        ref={frame}
+        // The app's page never learns this page's address from its referrer (AUI-856).
+        referrerPolicy="no-referrer"
+        className={`app-frame${loaded && !problem ? " loaded" : ""}`}
+        title={`${app.name} preview`}
       />
     </div>
   );

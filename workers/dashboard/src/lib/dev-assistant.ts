@@ -1,5 +1,5 @@
-// The Developer page's assistant (pages/DevAsk.tsx): a model that makes and changes dev apps with the agent tools
-// (tools.ts), the ones an outside agent gets over WebMCP.
+// The Developer page's assistant (pages/DevAsk.tsx has its conversation): a model that makes and changes dev apps with
+// the agent tools (tools.ts), the ones an outside agent gets over WebMCP.
 //
 // Its model calls go the way an app's do (capabilities/ai.ts serveAi, over a port of its own): the person is asked
 // once whether it may use their AI, with a daily spend limit, and what it spends is metered against that limit.
@@ -16,8 +16,10 @@ export type { LoopMessage as WireMessage };
 export interface AssistantEvents {
   /** A piece of the answer's text. */
   text: (delta: string) => void;
-  /** A tool the model called, once it ran: `error` is why it failed. */
-  tool: (call: { name: string; input: Record<string, unknown>; error?: string }) => void;
+  /** A tool the model has started to call: what it calls it with is still being written, or about to run. */
+  calling: (call: { id: string; name: string }) => void;
+  /** A tool the model called, once it ran: what it gave back, or in `error` why it failed. */
+  tool: (call: { name: string; input: Record<string, unknown>; output?: unknown; error?: string }) => void;
 }
 
 /** The most model calls one question gets: enough to write an app's files and read back what they log. */
@@ -37,7 +39,7 @@ const SYSTEM = `You are the assistant on appOS's Developer page. You help the pe
 
 A dev app is a folder of text files that runs in the browser with no build step: plain HTML, CSS and ES modules. /index.html at the root is its page, and /favicon.svg its icon. Files are text only, so draw pictures as SVG. Keep an app in its own files rather than loading scripts or styles from other sites. Saving a file reloads the app in the preview beside the code.
 
-To make an app, call create_dev_app, then write_file each file whole. To change one, read_file what you will change, then write_file it whole. get_app_logs shows what the app logged since, errors included.
+To make an app, call create_dev_app, then write_file each file whole. To change one, read_file what you will change, then write_file it whole. To change a dev app that isn't the one open, find it with list_apps and open_app it first, so the person sees it change. get_app_logs shows what the app logged since, errors included.
 
 Answer in a few plain sentences without Markdown: what you made or changed, and what to try.`;
 
@@ -80,11 +82,11 @@ async function* call(options: Record<string, unknown>, signal: AbortSignal): Asy
 }
 
 /**
- * Answers `text`, going on from `messages` (this conversation so far, which gets the question and each step).
- * `open` is the app on screen, so "this app" means it. A new app is opened as soon as it exists.
+ * Answers the last of `messages` (this conversation so far, the question at its end; it gets each step). `open` is
+ * the app on screen, so "this app" means it. A new app is opened as soon as it exists. `navigate` is for the thread on
+ * screen: the caller ignores it for a thread left answering in the background.
  */
 export async function askDevAssistant(
-  text: string,
   messages: LoopMessage[],
   { open, navigate, signal, ...events }: { open?: { id: string; name: string }; navigate: (path: string) => void; signal: AbortSignal } & AssistantEvents,
 ): Promise<void> {
@@ -100,9 +102,7 @@ export async function askDevAssistant(
     },
   }));
   const system = { role: "system" as const, content: `${SYSTEM}\n\n${open ? `The app open now is "${open.name}", id ${open.id}.` : "No app is open now."}` };
-  if (messages[0]?.role === "system") messages[0] = system;
-  else messages.unshift(system);
-  messages.push({ role: "user", content: [{ type: "text", text }] });
+  messages.unshift(system);
   await runToolLoop({
     call,
     options: { maxOutputTokens: 16_000 },
@@ -113,6 +113,10 @@ export async function askDevAssistant(
     failed: (code, message) => Object.assign(new Error(message), { code }),
     tooMany: () => new Error("That took more steps than one question gets. Ask again to carry on."),
     onText: events.text,
-    onTool: ({ name, input, error }) => events.tool({ name, input: input as Record<string, unknown>, ...(error && { error }) }),
+    onPart: (p) => {
+      if (p.type === "tool-input-start") events.calling({ id: p.id as string, name: p.toolName as string });
+      else if (p.type === "tool-call") events.calling({ id: p.toolCallId as string, name: p.toolName as string });
+    },
+    onTool: ({ name, input, output, error }) => events.tool({ name, input: input as Record<string, unknown>, output, ...(error && { error }) }),
   });
 }

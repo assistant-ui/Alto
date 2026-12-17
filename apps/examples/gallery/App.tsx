@@ -6,8 +6,8 @@ import { docPathOf, pathOf, Sidebar } from "./Sidebar.tsx";
 
 const Source = lazy(() => import("./Source.tsx"));
 
-// The route is the hash: #/<slug>, or #/<slug>/<file path> to open one file ("#/hello/app/main.tsx",
-// "#/ai/host/src/host.tsx"). A Docs page is #/<its slug>, or #/<its slug>/<a heading's id>: #/what-is-appos, #/signing/keys (gallery/Docs.tsx).
+// The route is the hash: #/<slug>, #/<slug>/<file path> to open one file ("#/hello/app/main.tsx",
+// "#/ai/host/src/host.tsx"), or #/<slug>/trajectory and #/<slug>/prompt for those tabs. A Docs page is #/<its slug>, or #/<its slug>/<a heading's id>: #/what-is-appos, #/signing/keys (gallery/Docs.tsx).
 function useRoute(): { slug: string; file?: string } {
   const hash = useSyncExternalStore(
     (fn) => {
@@ -21,8 +21,10 @@ function useRoute(): { slug: string; file?: string } {
 }
 
 // The page: the examples in the sidebar; the open one's README, then tabs: App (the running app, the default), then a
-// Source tab per codebase, each its file tree beside the open file's code, as Bakeoff shows a run's files. An app alone
-// has one, Source; a host and an app have Host Source and App Source. A file in the URL opens the tab of its codebase.
+// Code tab per codebase, each its file tree beside the open file's code, as Bakeoff shows a run's files (an app alone
+// has one, Code; a host and an app have Host Code and App Code; a file in the URL opens the tab of its codebase), then
+// Trajectory (the agent run that built the example) and Prompt (what it was built from). No example keeps those yet, so
+// both show an empty state.
 export function App() {
   const route = useRoute();
   const doc = DOCS.find((d) => d.slug === route.slug);
@@ -30,7 +32,7 @@ export function App() {
   const files = example.codebases.flatMap((c) => c.files);
   const current = files.find((f) => f.path === route.file) ?? example.codebases[0].main;
   const open = example.codebases.find((c) => c.files.includes(current))!;
-  const tab: Tab = route.file ? "source" : "app";
+  const tab: Tab = route.file === "trajectory" || route.file === "prompt" ? route.file : route.file ? "code" : "app";
   useEffect(() => {
     document.title = `${doc ? doc.title : example.title} · appOS examples`;
   }, [doc, example]);
@@ -88,15 +90,21 @@ export function App() {
                 key={c.dir}
                 role="tab"
                 id={`tab-source-${c.dir}`}
-                aria-selected={tab === "source" && c === open}
+                aria-selected={tab === "code" && c === open}
                 aria-controls="panel-source"
                 href={`#/${example.slug}/${(c === open && route.file ? current : c.main).path}`}
               >
-                {example.codebases.length > 1 ? `${c.label} Source` : "Source"}
+                {example.codebases.length > 1 ? `${c.label} Code` : "Code"}
               </a>
             ))}
+            <a role="tab" id="tab-trajectory" aria-selected={tab === "trajectory"} aria-controls="panel-trajectory" href={`#/${example.slug}/trajectory`}>
+              Trajectory
+            </a>
+            <a role="tab" id="tab-prompt" aria-selected={tab === "prompt"} aria-controls="panel-prompt" href={`#/${example.slug}/prompt`}>
+              Prompt
+            </a>
           </div>
-          {/* The app stays mounted under the Source tab, so it keeps its state while you read its code. */}
+          {/* The app stays mounted under the other tabs, so it keeps its state while you read its code. */}
           <section className="pane app-pane" id="panel-app" role="tabpanel" aria-labelledby="tab-app" hidden={tab !== "app"}>
             <div className="app-body">
               <HostBoundary>
@@ -104,18 +112,30 @@ export function App() {
               </HostBoundary>
             </div>
           </section>
-          {tab === "source" && (
+          {tab === "code" && (
             <Suspense fallback={<p className="muted pad">Loading…</p>}>
               <Source key={open.dir} slug={example.slug} codebase={open} file={current} />
             </Suspense>
           )}
+          {tab === "trajectory" && (
+            <Empty tab="trajectory">No trajectory for this example yet: the agent run that built it isn't kept with it.</Empty>
+          )}
+          {tab === "prompt" && <Empty tab="prompt">No prompt for this example yet: the prompt it was built from isn't kept with it.</Empty>}
         </main>
       )}
     </div>
   );
 }
 
-type Tab = "app" | "source";
+type Tab = "app" | "code" | "trajectory" | "prompt";
+
+function Empty({ tab, children }: { tab: "trajectory" | "prompt"; children: ReactNode }) {
+  return (
+    <section className="pane empty-pane" id={`panel-${tab}`} role="tabpanel" aria-labelledby={`tab-${tab}`}>
+      <p className="muted">{children}</p>
+    </section>
+  );
+}
 
 /** The example's own host page, or for an app alone the gallery's: the app's bundle, as <AppOSApp> embeds it. */
 function Host({ example }: { example: Example }) {

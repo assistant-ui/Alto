@@ -36,3 +36,5 @@ minimumReleaseAgeExclude:
   - "statewire@0.38.0"
   # @assistant-ui/pinboard 0.21.1 (Dec 15), assistant-ui's own: a sandbox box can't make symbolic or hard links. Can go after Dec 18.
   - "@assistant-ui/pinboard@0.21.1"
+  # @assistant-ui/pinboard 0.21.2 (Dec 16), assistant-ui's own: listenFetch's close() ends open HTTP streams. Can go after Dec 19.
+  - "@assistant-ui/pinboard@0.21.2"

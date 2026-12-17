@@ -16,7 +16,7 @@ import { useEffect, useState } from "react";
 import type { AppSummary } from "./apps";
 import { useAccount } from "./cloud";
 import { openApp } from "./files";
-import { installFrom, installHosted, loadingSeed, servedFrom } from "./hosted";
+import { appBytes, installFrom, installHosted, loadingSeed, servedFrom } from "./hosted";
 import { getSalt } from "./origins";
 import { prioritizeApp } from "./pwa";
 import { DEV_ORIGINS } from "./remote-apps";
@@ -108,8 +108,18 @@ function parseCatalog(json: unknown, base: string): CatalogApp[] {
   return out;
 }
 
-export async function loadCatalog(): Promise<CatalogApp[]> {
-  const abs = new URL(CATALOG_URL, location.href).href;
+/**
+ * The apps in the repository that the store doesn't list yet (scripts/app-icons.ts unpublished), as the catalog has
+ * its own: for members too. One with a build uploaded has it as `latest` and opens as a store app does; one without
+ * has nothing to open.
+ */
+export async function loadUnpublished(): Promise<CatalogApp[]> {
+  const apps = await loadCatalog("/apps/unpublished.json");
+  return Promise.all(apps.map(async (c) => ({ ...c, latest: await newestBuild(c) })));
+}
+
+export async function loadCatalog(path = CATALOG_URL): Promise<CatalogApp[]> {
+  const abs = new URL(path, location.href).href;
   const res = await fetch(abs, { cache: "no-cache" });
   if (res.status === 401) throw new Error("Sign in to appOS Cloud with your assistant-ui account to see the App Store.");
   if (res.status === 403) throw new Error("The App Store is for verified @assistant-ui.com emails and a few listed others.");
@@ -155,6 +165,17 @@ export async function storeApp(c: CatalogApp): Promise<AppSummary> {
   const app = await installFrom(src, { did: c.id, hash: build?.entry.hash, followsUrl: !build });
   if (build && servedFrom(src)) await storeChecked(app.id, build.entry, build.checked);
   return app;
+}
+
+/**
+ * A store app's newest build, whole, for a copy of it (Developer's fork into Drafts, dev-apps.ts forkToDraft): the
+ * build its feed lists, checked as appBytes checks one (signed as this app, and the build the feed names), with the
+ * release it is. Nothing is added to the person's apps.
+ */
+export async function storeBuild(c: CatalogApp): Promise<{ bytes: ArrayBuffer; version?: string; build?: number }> {
+  const entry = (await newestBuild(c))?.entry;
+  const bytes = await appBytes({ bundleId: c.id, bundleUrl: entry?.src ?? c.bundle, bundleHash: entry?.hash, bundle: new ArrayBuffer(0) });
+  return { bytes, version: entry?.version, build: entry?.build };
 }
 
 /**

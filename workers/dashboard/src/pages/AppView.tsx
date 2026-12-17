@@ -1,5 +1,6 @@
 import { setFileAddress, tabAt } from "../lib/file-addresses";
-import { fileRemoveFailed, fileShellError, noLongerOpens, reportOpenRefusal } from "../lib/error-filing";
+import { fileShellError, noLongerOpens, reportOpenRefusal } from "../lib/error-filing";
+import { removeAppTimed } from "../lib/remove-app";
 import { errorMessage } from "../lib/error-reports";
 import { publisherLabel } from "../lib/publisher";
 import { lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -14,8 +15,9 @@ import {
   type InstalledApp,
   type VerifiedSummary,
 } from "../lib/apps";
-import { eraseAppData, launch, launchLinks, openSettings, sandboxOrigin, type AccessProblem, type OpenTiming } from "../lib/sandbox";
+import { launch, launchLinks, openSettings, sandboxOrigin, type AccessProblem, type OpenTiming } from "../lib/sandbox";
 import { primeSalt, runsOn } from "../lib/origins";
+import { focusFrame } from "../lib/frame-focus";
 import { APPS, db, LIVE_FILES, META } from "../lib/db";
 import { loadAccount, ownCloudTree, useAccount, type Account } from "../lib/cloud";
 import { signIn } from "../lib/sign-in";
@@ -45,7 +47,7 @@ import { appForHostFile, appForOpen, updateToFloor, type FloorUpdate } from "../
 import { allowedKeys, parseDid } from "../lib/swbn/identity";
 import { takeStoreBoot } from "../lib/store-boot";
 import { opened, ready, useOpenings } from "../lib/opening";
-import { getLiveFile, liveFileTitle, listLiveFiles, onLiveFilesChanged, removeAppConfirm, removeAppWithFiles, updateLiveFile, type LiveFile } from "../lib/live-files";
+import { getLiveFile, liveFileTitle, listLiveFiles, onLiveFilesChanged, removeAppConfirm, updateLiveFile, type LiveFile } from "../lib/live-files";
 import { isStartId } from "../lib/tab-ids";
 import { forgetAiNotNow, frameAllowFor, grantsOf, onPermissionsChanged, requestPermission, withFileNetwork, type Grants } from "../lib/permissions";
 import { fileOnLocalNetwork } from "../lib/live-workers/saved-hosts";
@@ -570,7 +572,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
 
   // The app the route shows takes the keyboard once it's there.
   useEffect(() => {
-    if (routed && loaded && !error) frame.current?.focus({ preventScroll: true });
+    if (routed && loaded && !error && frame.current) focusFrame(frame.current);
   }, [routed, loaded, error]);
 
   // A grant change applies on the next navigation without restarting a running app.
@@ -676,27 +678,14 @@ function NoLongerOpens({ app, detail }: { app: InstalledApp; detail: string }) {
   const dev = app.id.startsWith("dev-");
   const [failed, setFailed] = useState<string>();
   const [asking, setAsking] = useState<{ title: string; text: string; action: string; local: string[] }>();
-  // Removing erases the app's origin in a hidden sandbox frame first, which can take many seconds (its companion
-  // origin alone may take 10): the button says so meanwhile, or a closed dialog over an unchanged page reads as a
-  // Remove that did nothing.
-  const [removing, setRemoving] = useState(false);
   const ask = () => removeAppConfirm(app).then(setAsking, (e: unknown) => setFailed(shownError(e)));
-  const remove = async () => {
-    const local = asking?.local;
-    setAsking(undefined);
+  // Removing erases the app's origin in a hidden sandbox frame first, which can take many seconds: the dialog stays up
+  // meanwhile, saying so. Once the app is gone, this pane says its file is no longer here.
+  const remove = () => {
     setFailed(undefined);
-    setRemoving(true);
-    const started = performance.now();
-    const seconds = () => Math.round((performance.now() - started) / 1000);
-    try {
-      await removeAppWithFiles(app.id, eraseAppData, local);
-      if (seconds() >= 5) fileShellError("remove-slow", `Removing an app that can no longer open took ${seconds()} s`);
-    } catch (e) {
-      setFailed(shownError(e));
-      fileRemoveFailed("an app that can no longer open", e, seconds());
-    } finally {
-      setRemoving(false);
-    }
+    return removeAppTimed(app.id, asking?.local, "an app that can no longer open")
+      .catch((e: unknown) => setFailed(shownError(e)))
+      .finally(() => setAsking(undefined));
   };
   return (
     <div className="app-message" role="status" data-no-longer-opens>
@@ -704,11 +693,11 @@ function NoLongerOpens({ app, detail }: { app: InstalledApp; detail: string }) {
       <p>This copy can't be verified anymore, so appOS won't run it. You can remove it from this device.</p>
       {dev && <p>{detail}</p>}
       {failed && <p role="alert">{failed}</p>}
-      <button className="danger" disabled={removing} aria-busy={removing} onClick={() => void ask()}>
-        {removing ? `Removing ${app.name}…` : `Remove ${app.name}`}
+      <button className="danger" onClick={() => void ask()}>
+        Remove {app.name}
       </button>
       <ForkButton app={app} />
-      {asking && <ConfirmDialog title={asking.title} text={asking.text} action={asking.action} onClose={() => setAsking(undefined)} onConfirm={() => void remove()} />}
+      {asking && <ConfirmDialog title={asking.title} text={asking.text} action={asking.action} busy="Removing…" onClose={() => setAsking(undefined)} onConfirm={remove} />}
     </div>
   );
 }

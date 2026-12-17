@@ -306,7 +306,7 @@ code {
   font-size: 12.5px;
 }
 
-/* App | Source, as tabs under the README. */
+/* App | Code | Trajectory | Prompt, as tabs under the README. */
 .tabs {
   display: flex;
   gap: 4px;
@@ -340,7 +340,17 @@ code {
 .pane[hidden] {
   display: none;
 }
-/* Source: a narrow file-tree column, the open file's code beside it. */
+/* A tab with nothing to show yet: one line, centered. */
+.empty-pane {
+  height: auto;
+  align-items: center;
+  padding: 48px 16px;
+  text-align: center;
+}
+.empty-pane p {
+  margin: 0;
+}
+/* Code: a narrow file-tree column, the open file's code beside it. */
 .source-pane {
   flex-direction: row;
 }
@@ -418,6 +428,14 @@ code {
   }
   .content {
     padding: 16px 16px 24px;
+  }
+  /* Five tabs, each on one line, fit a phone's width. */
+  .tabs {
+    gap: 0;
+  }
+  .tabs a {
+    padding: 6px;
+    white-space: nowrap;
   }
   .app-pane {
     height: 560px;

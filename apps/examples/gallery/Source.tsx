@@ -1,7 +1,7 @@
-// A Source tab: one codebase of the example, its host's or its app's, as a file tree in a narrow column with the open
+// A Code tab: one codebase of the example, its host's or its app's, as a file tree in a narrow column with the open
 // file's code beside it, as Bakeoff shows a run's files. Both are Pierre's and as they come: the tree is @pierre/trees,
 // the code @pierre/diffs's File (its own light or dark theme, by the page's prefers-color-scheme). The example's
-// essential lines (essentials.ts) are highlighted, and the tree marks the files that have them. Loaded on the first visit to a Source
+// essential lines (essentials.ts) are highlighted, and the tree marks the files that have them. Loaded on the first visit to a Code
 // tab, so the App tab doesn't pay for them.
 import { File } from "@pierre/diffs/react";
 import { FileTree, useFileTree } from "@pierre/trees/react";

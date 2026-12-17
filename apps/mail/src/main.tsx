@@ -350,7 +350,7 @@ function Accounts({ worker, status, problem, onChange, onDone }: { worker: LiveW
         )}
       </header>
       <main className="mx-auto max-w-2xl px-gutter py-4">
-        <p>Mail reads your mail, read-only. It never sends, archives, labels or marks anything read.</p>
+        <p>Mail has read-only access to Gmail.</p>
         <GoogleSetup worker={worker} client={gmail} {...(status.accounts?.[0] && { account: status.accounts[0].account })} {...(problem && { problem })} words={WORDS} onChange={onChange} onSignedOut={() => Promise.all([keptClear(), callDirect(worker, "forgetKept")])} />
       </main>
     </div>

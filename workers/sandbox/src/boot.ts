@@ -4,7 +4,7 @@ import { browserDidFetch, DID_CORS_HEADER, prefetchDid } from "../../dashboard/s
 import { BUNDLE_HASH, isSigned, isWebBundle } from "../../dashboard/src/lib/swbn/integrity";
 import { formatKey } from "../../dashboard/src/lib/swbn/keys";
 import { normalizeAppUrl } from "../../dashboard/src/lib/remote";
-import { FRAME_TOKEN_KEY, KEEP_LABEL, OPEN_PATH, SW_PATH, originLabel } from "./config";
+import { BOOT_VERSION, FRAME_TOKEN_KEY, KEEP_LABEL, OPEN_PATH, SW_PATH, originLabel } from "./config";
 import { frameParent, type FrameParent } from "./frame-policy";
 import { copyOf, eraseCopy } from "./erase-copy";
 import { moveIn } from "./move";
@@ -35,7 +35,8 @@ import { bootManifestInfo } from "../../dashboard/src/lib/swbn/boot-manifest";
 import { bundleBatch, cacheStorageBytes, checkedBundleUrl, DEV_ORIGINS, primeScripts } from "./range";
 
 // Protocol with the appOS parent:
-//   boot   -> parent  appos:ready   to any page around it: it says nothing else. The parent's first message
+//   boot   -> parent  appos:ready { boot }  to any page around it: it says nothing else but what it can read
+//                     (config.ts BOOT_VERSION; none before Dec 16, 2026). The parent's first message
 //                     names the parent (its origin), and frame-policy.ts says whether it may frame apps.
 //   Every parent may send every message below (AUI-856: no trusted shells). Each acts on the parent's own copy only:
 //   an app runs here only when this origin's label is labelIn(its id, the parent's origin), or
@@ -876,6 +877,6 @@ if (window.parent === window) {
   say("This origin does not belong to an app.");
   window.parent.postMessage({ type: "appos:error", message: `${location.host} is not a per-app origin, so it cannot run apps.` }, "*");
 } else {
-  // Nothing in it but that this page is ready, so it may go to whatever page frames it.
-  window.parent.postMessage({ type: "appos:ready" }, "*");
+  // Nothing in it but that this page is ready and what it can read, so it may go to whatever page frames it.
+  window.parent.postMessage({ type: "appos:ready", boot: BOOT_VERSION }, "*");
 }

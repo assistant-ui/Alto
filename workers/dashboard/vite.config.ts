@@ -4,6 +4,7 @@ import { apposAppIcons } from "../../scripts/app-icons.ts";
 import { apposPwa } from "../../scripts/pwa.ts";
 import { reactRuntime, reactTemplate } from "../../scripts/react-runtime.ts";
 import { apposRelay } from "../../scripts/relay.ts";
+import { devBackend, devBackendProxy } from "../../scripts/dev-backend.ts";
 import { STARTUP } from "./startup.ts";
 import { clientMetadata } from "./client-metadata.ts";
 import { BUNDLES_ORIGIN } from "./src/lib/bundle-url.ts";
@@ -21,6 +22,8 @@ export default defineConfig({
     react(),
     reactRuntime(),
     apposRelay(),
+    // Sign-in and the cloud: the dashboard Worker and the cloud under wrangler dev (scripts/dev-backend.ts).
+    devBackend(),
     apposPwa(),
     apposAppIcons(),
     reactTemplate(),
@@ -61,6 +64,7 @@ export default defineConfig({
     port: 10031,
     strictPort: true,
     allowedHosts: ["mac-mini.taile68139.ts.net"],
+    proxy: devBackendProxy,
     fs: {
       // Vite's defaults, plus the relay token.
       deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", ".appos-token", "**/.appos-token"],

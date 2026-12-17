@@ -34,10 +34,10 @@ export function normalize(pathname: string) {
   return p.replace(/[\\/]+/g, "/").toLowerCase();
 }
 
-/** The catalog, and everything in a store-only app's folder. */
+/** The catalog, the apps it doesn't list yet (scripts/app-icons.ts unpublished), and everything in a store-only app's folder. */
 export function isStorePath(pathname: string) {
   const p = normalize(pathname);
-  if (p === "/apps/catalog.json") return true;
+  if (p === "/apps/catalog.json" || p === "/apps/unpublished.json") return true;
   const m = /^\/apps\/([^/]+)(\/|$)/.exec(p);
   return !!m && STORE_ONLY_DIRS.has(m[1]!);
 }

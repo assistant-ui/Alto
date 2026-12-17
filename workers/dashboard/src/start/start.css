@@ -22,13 +22,13 @@
 .start-title h1 {
   margin: 2px 0 0;
   font-size: 22px;
-  font-weight: 600;
+  font-weight: 450;
   letter-spacing: -0.01em;
 }
 .start-desc {
   margin: 4px 0 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--text-ui);
   line-height: 1.45;
 }
 
@@ -51,7 +51,7 @@
 }
 
 .start-error {
-  font-size: 13px;
+  font-size: var(--text-ui);
 }
 .start-error p {
   margin: 8px 0;
@@ -60,7 +60,7 @@
 .start-empty {
   margin: 16px 0 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--text-ui);
 }
 
 .start-section {
@@ -68,8 +68,8 @@
 }
 .start-section h2 {
   margin: 0;
-  font-size: 12px;
-  font-weight: 500;
+  font-size: var(--text-caption);
+  font-weight: 450;
   color: var(--muted);
 }
 .start-section > h2,
@@ -86,7 +86,7 @@
 .start-filter {
   width: min(220px, 50%);
   height: 28px;
-  font-size: 13px;
+  font-size: var(--text-ui);
 }
 
 .start-rows {
@@ -103,7 +103,7 @@ button.start-row {
   gap: 12px;
   padding: 6px 8px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--fg);
   font: inherit;
@@ -134,18 +134,18 @@ button.start-row:disabled {
   white-space: nowrap;
 }
 .start-row-name {
-  font-size: 13px;
-  font-weight: 500;
+  font-size: var(--text-ui);
+  font-weight: 450;
 }
 .start-row-meta {
-  font-size: 12px;
+  font-size: var(--text-caption);
   color: var(--muted);
 }
 .start-home {
   flex: none;
   padding: 1px 6px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   font-size: 11px;
   color: var(--muted);
 }
@@ -153,6 +153,6 @@ button.start-row:disabled {
   flex: none;
   min-width: 40px;
   text-align: right;
-  font-size: 12px;
+  font-size: var(--text-caption);
   color: var(--muted);
 }

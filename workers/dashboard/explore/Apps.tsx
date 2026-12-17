@@ -118,7 +118,7 @@ function Shelf({ id, label, apps, t, open, onDetails }: Shows & { id: string; la
       <ul className="ex-catalog-rows" ref={track} style={{ "--rows": Math.min(3, Math.ceil(apps.length / 2)), "--rows-narrow": Math.min(3, apps.length) } as CSSProperties}>
         {apps.map((app) => (
           <li key={app.name} className="ex-catalog-row">
-            <AppIcon name={app.name} />
+            <AppIcon name={app.name} {...(app.icon && { icon: app.icon })} />
             <button type="button" className="ex-catalog-text" aria-haspopup="dialog" onClick={() => onDetails(app)}>
               <span className="ex-catalog-name">{app.name}</span>
               <span className="ex-catalog-desc">{app.description}</span>
