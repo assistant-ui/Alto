@@ -1,11 +1,13 @@
 // The Developer page's assistant (pages/DevAsk.tsx has its conversation): a model that makes and changes dev apps with
-// the agent tools (tools.ts), the ones an outside agent gets over WebMCP.
+// the agent tools (tools.ts), the ones an outside agent gets over WebMCP, and with its skills (dev-skills.ts), which
+// it reads when their kind of work comes up.
 //
 // Its model calls go the way an app's do (capabilities/ai.ts serveAi, over a port of its own): the person is asked
 // once whether it may use their AI, with a daily spend limit, and what it spends is metered against that limit.
 import { askToRaiseLimit, askToSetUpAi, requestPermission } from "./permissions";
 import { serveAi } from "./capabilities/ai";
 import { runningApps } from "./logs";
+import { SKILLS } from "./dev-skills";
 import { TOOL_DEFS } from "./tool-defs";
 import { createTools } from "./tools";
 import { runToolLoop, type LoopMessage, type LoopTool } from "../../../../packages/appos/src/tool-loop.ts";
@@ -39,12 +41,39 @@ const SYSTEM = `You are the assistant on appOS's Developer page. You help the pe
 
 A dev app is a folder of text files that runs in the browser with no build step: plain HTML, CSS and ES modules. /index.html at the root is its page, and /favicon.svg its icon. Files are text only, so draw pictures as SVG. Keep an app in its own files rather than loading scripts or styles from other sites. Saving a file reloads the app in the preview beside the code.
 
-To make an app, call create_dev_app, then write_file each file whole. To change one, read_file what you will change, then write_file it whole. To change a dev app that isn't the one open, find it with list_apps and open_app it first, so the person sees it change. get_app_logs shows what the app logged since, errors included.
+To make an app, call create_dev_app, then write_file each file whole, its icon first (the app-icon skill), styled as the base-design skill says: every app you make or restyle is in Base unless the person asks for another look. To change one, read_file what you will change, then write_file it whole. To change a dev app that isn't the one open, find it with list_apps and open_app it first, so the person sees it change. get_app_logs shows what the app logged since, errors included.
+
+You have skills: how to do one kind of work well. Before doing work a skill covers, call skill with its name and do as it says. Read one once in a conversation. Your skills:
+${SKILLS.map((s) => `- ${s.name}: ${s.description}`).join("\n")}
 
 Answer in a few plain sentences without Markdown: what you made or changed, and what to try.`;
 
-/** One model call over a port, as an app's: the options in, the stream's parts out. Stopped, it throws the signal's reason. */
-async function* call(options: Record<string, unknown>, signal: AbortSignal): AsyncGenerator<Record<string, unknown>> {
+/** The assistant's own tool: what it is about to do, shown to the person as a list before it starts. */
+const PLAN_TOOL: LoopTool = {
+  name: "plan",
+  description: "Shows the person the steps you are about to take, before you take them.",
+  inputSchema: {
+    type: "object",
+    properties: { steps: { type: "array", items: { type: "string" }, description: "The steps in order, a short line each." } },
+    required: ["steps"],
+  },
+  execute: async () => "Shown. Carry the steps out now, as far as your tools allow.",
+};
+
+/** The assistant's own tool: a skill's instructions, by name. */
+const SKILL_TOOL: LoopTool = {
+  name: "skill",
+  description: "Reads one of your skills: the instructions for a kind of work. Call it before doing that work.",
+  inputSchema: { type: "object", properties: { name: { type: "string", enum: SKILLS.map((s) => s.name) } }, required: ["name"] },
+  execute: async (input: Record<string, unknown>) => {
+    const skill = SKILLS.find((s) => s.name === input.name);
+    if (!skill) throw new Error(`There is no skill named ${String(input.name)}. Your skills: ${SKILLS.map((s) => s.name).join(", ")}.`);
+    return skill.body;
+  },
+};
+
+/** One call of `model` over a port, as an app's: the options in, the stream's parts out. Stopped, it throws the signal's reason. */
+async function* call(model: string, options: Record<string, unknown>, signal: AbortSignal): AsyncGenerator<Record<string, unknown>> {
   signal.throwIfAborted();
   const { port1, port2 } = new MessageChannel();
   type Message = { part?: Record<string, unknown>; done?: true; error?: { code: string; message: string } };
@@ -61,7 +90,7 @@ async function* call(options: Record<string, unknown>, signal: AbortSignal): Asy
   };
   const onAbort = () => wake();
   signal.addEventListener("abort", onAbort);
-  port2.postMessage({ op: "stream", options });
+  port2.postMessage({ op: "stream", options, model });
   try {
     for (;;) {
       signal.throwIfAborted();
@@ -88,7 +117,7 @@ async function* call(options: Record<string, unknown>, signal: AbortSignal): Asy
  */
 export async function askDevAssistant(
   messages: LoopMessage[],
-  { open, navigate, signal, ...events }: { open?: { id: string; name: string }; navigate: (path: string) => void; signal: AbortSignal } & AssistantEvents,
+  { open, navigate, signal, model, ...events }: { open?: { id: string; name: string }; navigate: (path: string) => void; signal: AbortSignal; model: string } & AssistantEvents,
 ): Promise<void> {
   const impls = createTools({ navigate, runningApps });
   const tools: LoopTool[] = TOOL_DEFS.filter((t) => TOOLS.includes(t.name)).map((t) => ({
@@ -97,14 +126,18 @@ export async function askDevAssistant(
     inputSchema: t.inputSchema,
     execute: async (input: Record<string, unknown>) => {
       const out = await impls[t.name](input);
-      if (t.name === "create_dev_app") navigate((out as { viewer: string }).viewer);
-      return out;
+      if (t.name !== "create_dev_app") return out;
+      navigate((out as { viewer: string }).viewer);
+      // A new app has no icon yet: said where the model reads it next.
+      return { ...(out as object), icon: "None yet. Write /favicon.svg as the app-icon skill says, unless the person gave an icon or asked for none." };
     },
   }));
-  const system = { role: "system" as const, content: `${SYSTEM}\n\n${open ? `The app open now is "${open.name}", id ${open.id}.` : "No app is open now."}` };
+  tools.push(SKILL_TOOL);
+  tools.push(PLAN_TOOL);
+  const system = { role: "system" as const, content: [SYSTEM, "Before work of more than a step or two, call plan with the steps, then carry them out.", open ? `The app open now is "${open.name}", id ${open.id}.` : "No app is open now."].join("\n\n") };
   messages.unshift(system);
   await runToolLoop({
-    call,
+    call: (options, signal) => call(model, options, signal),
     options: { maxOutputTokens: 16_000 },
     messages,
     tools,

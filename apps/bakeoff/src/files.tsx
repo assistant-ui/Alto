@@ -9,7 +9,7 @@ import { ChevronDown, ChevronRight, FileCode, Folder, GitCommitHorizontal, GitCo
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { LIMITS, type Detail, type File, type Run } from "../backend/src/store";
-import { compare, isBinary, totals, type Base, type Change, type Compared } from "./compare";
+import { compare, isBinary, seedOf, totals, type Base, type Change, type Compared } from "./compare";
 import { makerOf, size, titleOf, took } from "./words";
 
 /** The empty repository's files, one list for good (compare's memo keys on it). */
@@ -54,7 +54,7 @@ export function Files({ run, runs, detail, base, fallback, baseRun, baseFiles, o
   const [toggled, setToggled] = useState<Map<string, boolean>>(() => new Map());
   // Nothing to compare until the run has files: against a base, none would read as all of the base's removed. A done
   // run's files are its whole final tree, so a done run with none removed every file of its base.
-  const seeded = run.from !== undefined && base === run.from;
+  const seeded = seedOf(run) !== undefined && base === seedOf(run);
   const comparable = detail.files.length > 0 || run.status === "done";
   const compared = useMemo(() => (comparable && baseFiles ? compare(detail.files, baseFiles, seeded) : undefined), [comparable, detail.files, baseFiles, seeded]);
   // The boxes in the page's order, and those that start open: changed files only, by appos-ui/diff-counts' rule.
@@ -135,7 +135,7 @@ const CHANGE_WORDS: Record<Change, string> = { added: "added", changed: "changed
  */
 function BaseBar({ run, runs, base, fallback, baseRun, compared, onBase }: { run: Run; runs: Run[]; base: Base; fallback: Base; baseRun?: Run; compared?: Compared[]; onBase: (base: Base) => void }) {
   const others = runs.filter((r) => r.id !== run.id && r.status !== "queued");
-  const why = base !== fallback ? undefined : base === "empty" ? "where every run starts" : run.from !== undefined ? "where this run started" : "the last run of this prompt";
+  const why = base !== fallback ? undefined : base === "empty" ? (run.base ? "its base's files count as added" : "where every run starts") : base === seedOf(run) ? "where this run started" : "the last run of this prompt";
   const t = compared && totals(compared);
   const differs = (a: unknown, b: unknown) => (a !== b ? "text-foreground" : undefined);
   return (

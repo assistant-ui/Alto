@@ -464,6 +464,8 @@ function Dump({ state, commands, canEdit = true }: Source & { canEdit?: boolean 
       await commands.write(saving);
       setProblem(undefined);
     } catch (e) {
+      // Not in the file: the box keeps it, and the next change saves it again.
+      dirty.current = true;
       setProblem(errorText(e));
     }
   }, [commands]);
@@ -614,6 +616,7 @@ function Dump({ state, commands, canEdit = true }: Source & { canEdit?: boolean 
             aria-label="Dump"
             placeholder={canEdit ? "What's on your mind?" : undefined}
             value={text}
+            maxLength={MAX_CHARS}
             disabled={!state}
             readOnly={!canEdit}
             onChange={(e) => change(e.target.value)}

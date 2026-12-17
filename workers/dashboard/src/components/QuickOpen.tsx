@@ -13,6 +13,7 @@ import { listDevApps, promotedApp, type DevAppSummary } from "../lib/dev-store";
 import { folderNames, hostLabel, loadFileTree, openApp, openHomeFile, type HomeFile, type HostFolder } from "../lib/files";
 import { openWhenReady } from "../lib/opening";
 import { openSettings, type SettingsPane } from "../lib/sandbox";
+import { BUILTIN_APPS, STORE_ID } from "../lib/tab-ids";
 import { PRODUCT_NAME } from "../name";
 
 /** The most it lists: enough to pick from; more of the name finds the rest. */
@@ -20,12 +21,8 @@ const SHOWN = 50;
 
 const SHELL_ICON = { name: PRODUCT_NAME, icon: "/icons/icon.svg", appKey: "appos" };
 
-/** Home's Store tab (src/pages/Dashboard.tsx): a place only for the store's members. */
-const STORE = { name: "Store", path: "/?tab=store", meta: PRODUCT_NAME };
-
-/** appOS's own places, as its menus reach them: the store, Settings at each of its panes (components/Settings.tsx), and Dev. */
+/** appOS's own places, as its menus reach them: Settings at each of its panes (components/Settings.tsx), and Dev. */
 const PLACES: ({ name: string; meta: string } & Where)[] = [
-  STORE,
   { name: "Settings", settings: "ai", meta: PRODUCT_NAME },
   { name: "AI & voice", settings: "ai", meta: "Settings" },
   { name: "Roles", settings: "roles", meta: "Settings" },
@@ -93,9 +90,13 @@ export function QuickOpen({ onClose }: { onClose: () => void }) {
   const installed = new Set((apps instanceof Error ? [] : apps).map((a) => a.id));
   const unpromoted = drafts.filter((d) => !promotedApp(d, installed));
   const kinds: Record<Exclude<Tab, "All">, Hit[]> = {
-    Apps: (apps instanceof Error ? [] : apps).map((a) => ({ key: `app:${a.id}`, name: a.name, meta: "App", icon: { name: a.name, icon: a.icon, appKey: a.key }, open: async () => ({ tab: await openApp(a.id) }) })),
+    Apps: [
+      ...(apps instanceof Error ? [] : apps).map((a): Hit => ({ key: `app:${a.id}`, name: a.name, meta: "App", icon: { name: a.name, icon: a.icon, appKey: a.key }, open: async () => ({ tab: await openApp(a.id) }) })),
+      // The shell's own App Store (src/store), for the store's members.
+      ...(store ? [{ key: "app:store", name: BUILTIN_APPS.store.name, meta: "App", icon: BUILTIN_APPS.store, open: async () => ({ path: `/apps/${STORE_ID}` }) }] : []),
+    ],
     Drafts: unpromoted.map((d) => ({ key: `draft:${d.id}`, name: d.name, meta: "Draft", icon: { name: d.name, icon: d.icon, appKey: d.id }, open: async () => ({ path: `/dev/${d.id}` }) })),
-    Settings: PLACES.filter((p) => store || p !== STORE).map(({ name, meta, ...to }) => ({ key: `place:${name}`, name, meta, icon: SHELL_ICON, open: async () => to })),
+    Settings: PLACES.map(({ name, meta, ...to }) => ({ key: `place:${name}`, name, meta, icon: SHELL_ICON, open: async () => to })),
     Files: files,
   };
   const typed = query.trim();

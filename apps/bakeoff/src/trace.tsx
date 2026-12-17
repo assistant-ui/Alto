@@ -4,7 +4,7 @@
 // as a badge, its command or path on one line, its bar and its time. A sub-agent's rows sit under the call that started
 // it. A row opens to the call whole and what came back. While the run runs, its newest row's bar grows and the page
 // follows the newest row, unless you scrolled up.
-import { converters } from "atif";
+import { converters, traceFiles } from "atif";
 import { atifActionFailed, atifActionKey, atifActionLabel, atifCwd, atifLineage, atifModels, atifStepFailed, atifTime, atifTotals, atifTrajectoryName, type Action, type AtifTrajectoriesDocument, type ContentPart, type Step, type TrajectoryWithSteps } from "atif-ui/atif";
 import { cn } from "appos-ui";
 import { DiffRows, lineDiff } from "appos-ui/diff";
@@ -17,8 +17,7 @@ import { plural } from "./words";
 
 /** The trace as ATIF, or why it can't be read. */
 function traceDocument(agent: Run["agent"], trace: TraceChunk[]): { document: AtifTrajectoriesDocument; problem?: undefined } | { document?: undefined; problem: string } {
-  const files = new Map<string, string>();
-  for (const c of trace) files.set(c.path, (files.get(c.path) ?? "") + c.text);
+  const files = traceFiles(trace);
   try {
     const converter = converters[TRACE_CONVERTER[agent]];
     if (!converter) throw new Error(`Bakeoff can't read ${agent}'s trace.`);

@@ -3,6 +3,7 @@
 `apps/draw` is shared whiteboards: freehand strokes, live for everyone on the board and for their agents. Owners and
 editors draw; viewers watch.
 
+- **Boards** are files (`appos.extension`): Draw opens on appOS's start page, where a board is picked or made.
 - **The page** (`src/App.tsx`): a canvas, seven colors, three pen sizes, Undo (your last stroke) and Clear (everyone's).
 - **The board** (`backend/index.ts`): finished strokes in the LiveWorker's SQLite, oldest first. Agents use its MCP
   tools at the board's address + `/mcp`, or `appos attach <the board's link>`, then `appos draw <tool>`:

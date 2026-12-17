@@ -8,6 +8,8 @@
 //   <project>/<session id>/tool-results/<name>.txt        a tool's output too large for the log, which keeps a
 //                                                         ~2 KB preview of it inside <persisted-output>
 //   <project>/<session id>/…                              anything else of the session's (custom-title.json, …)
+//   bakeoff/…                                             not Claude Code's: a Bakeoff run's record of each command
+//                                                         its Bash calls ran (bakeoff.ts), onto those calls
 //
 // A log is a tree through uuid/parentUuid. What the converter reads of it, by line type:
 //
@@ -38,6 +40,7 @@
 // OpenRouter's plain reasoning inside redacted_thinking, and how a tool result's content becomes text.
 import { lineCounts } from "appos-ui/diff-counts";
 import type { Action, AtifTrajectoriesDocument, CanonicalAction, ContentPart, FinalMetrics, OutputContentPart, Step, StepMetrics, TrajectoryWithSteps } from "atif-ui/atif";
+import { addBakeoffCommands } from "./bakeoff.ts";
 import { NAMESPACE, documentMeta, finish, link, sessionOf, type AgentFiles, type Converter, type FileRole, type FileSummary, type Usage, stretchTimes } from "./atif.ts";
 
 /** The converter's version: a document records which one wrote it. */
@@ -365,6 +368,8 @@ function trajectoryOf(path: string, text: string, files: ReadonlyMap<string, str
         byResponse.set(id, step);
       }
       lines(step, r.n);
+      // The effort the model call ran at (Claude Code writes it on a message's lines, not on every one).
+      if (step.model && str(o.effort)) step.model.reasoning_effort = o.effort;
       step.end_time = later(step.end_time, at);
       for (const c of Array.isArray(m.content) ? m.content : []) {
         if (!isObj(c)) continue;
@@ -484,7 +489,12 @@ function trajectoryOf(path: string, text: string, files: ReadonlyMap<string, str
   const models: Record<string, number> = {};
   for (const s of steps) if (s.model?.name) models[s.model.name] = (models[s.model.name] ?? 0) + (s.metrics?.output_tokens ?? 0);
   const top = Object.entries(models).sort((a, b) => b[1] - a[1])[0]?.[0] ?? (sub?.meta && str(sub.meta.model));
-  for (const s of steps) if (s.model && s.model.name === top) delete s.model;
+  // The trajectory's model is the one most of its output came from, at the effort most of its calls to it ran at; a
+  // step keeps its own only when it differs from that.
+  const efforts: Record<string, number> = {};
+  for (const s of steps) if (s.model?.name === top && s.model.reasoning_effort) efforts[s.model.reasoning_effort] = (efforts[s.model.reasoning_effort] ?? 0) + 1;
+  const effort = Object.entries(efforts).sort((a, b) => b[1] - a[1])[0]?.[0];
+  for (const s of steps) if (s.model && s.model.name === top && s.model.reasoning_effort === effort) delete s.model;
   const title = custom ?? ai;
   const id = sub ? sub.id : session;
   const t: TrajectoryWithSteps = {
@@ -494,7 +504,7 @@ function trajectoryOf(path: string, text: string, files: ReadonlyMap<string, str
     trajectory: {
       ...(sub && { parent_trajectory_id: sub.parent, parent_reason: "subagent", ...(sub.meta && str(sub.meta.toolUseId) && { parent_action_id: sub.meta.toolUseId }) }),
       ...((title ?? (sub?.meta && str(sub.meta.description))) && { title: title ?? sub!.meta!.description }),
-      agent: { name: "claude-code", ...(version && { version }), ...(sub?.meta && str(sub.meta.agentType) && { role: sub.meta.agentType }), ...(top && { model: { name: top, provider: "anthropic" } }) },
+      agent: { name: "claude-code", ...(version && { version }), ...(sub?.meta && str(sub.meta.agentType) && { role: sub.meta.agentType }), ...(top && { model: { name: top, provider: "anthropic", ...(effort && { reasoning_effort: effort }) } }) },
       ...(cwd && { environments: [{ cwd, ...(branch && { vcs: { system: "git", branch } }) }] }),
       extensions: { [NAMESPACE]: { raw: path } },
     },
@@ -548,6 +558,8 @@ export function convert(files: ReadonlyMap<string, string>): AtifTrajectoriesDoc
   link(doc);
   const reported: FinalMetrics | undefined = cost !== undefined ? { total_cost_usd: cost, cost_source: "reported" } : undefined;
   if (session) doc.sessions = [sessionOf(session, title, trajectories, reported)];
+  // A Bakeoff run's record of each command its Bash calls ran (bakeoff.ts), when its files hold one.
+  addBakeoffCommands(doc, files);
   return doc;
 }
 

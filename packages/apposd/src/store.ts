@@ -268,9 +268,16 @@ export function openStore(path: string) {
     },
 
     addReports(did: string, at: number, reports: ReportRow[]) {
-      const insert = db.prepare("INSERT INTO reports (did, at, code, message, route, count) VALUES (?, ?, ?, ?, ?, ?)");
-      for (const r of reports) insert.run(did, at, r.code, r.message, r.route ?? null, r.count);
-      db.prepare("DELETE FROM reports WHERE did = ? AND n NOT IN (SELECT n FROM reports WHERE did = ? ORDER BY n DESC LIMIT ?)").run(did, did, REPORTS_PER_APP);
+      db.exec("BEGIN");
+      try {
+        const insert = db.prepare("INSERT INTO reports (did, at, code, message, route, count) VALUES (?, ?, ?, ?, ?, ?)");
+        for (const r of reports) insert.run(did, at, r.code, r.message, r.route ?? null, r.count);
+        db.prepare("DELETE FROM reports WHERE did = ? AND n NOT IN (SELECT n FROM reports WHERE did = ? ORDER BY n DESC LIMIT ?)").run(did, did, REPORTS_PER_APP);
+        db.exec("COMMIT");
+      } catch (e) {
+        if (db.isTransaction) db.exec("ROLLBACK");
+        throw e;
+      }
     },
     reports(did: string): (ReportRow & { at: number })[] {
       return db

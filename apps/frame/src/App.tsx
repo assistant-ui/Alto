@@ -64,7 +64,9 @@ const keepDocument: Kept = ({ doc, viewport }) => ({ ...doc, viewport });
 
 const sameKept = (a: Record<string, unknown>, b: Record<string, unknown>) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => a[k] === b[k]);
 
+/** Saves the editor's state a moment after each change; true while a write failed and none since has confirmed it all. */
 function useAutosave(editor: Editor, storage: Storage, kept: Kept) {
+  const [saveError, setSaveError] = useState(false);
   useEffect(() => {
     /** What the last flush sent (the next one sends only if the state moved from it). */
     let saved = kept(editor.getState());
@@ -86,9 +88,11 @@ function useAutosave(editor: Editor, storage: Storage, kept: Kept) {
         () => {
           // Writes settle in the order they started; a patch confirms only the viewport.
           confirmed = patch ? { ...confirmed, viewport: now.viewport } : now;
+          setSaveError((was) => was && !sameKept(confirmed, saved));
         },
         (error: unknown) => {
           console.error("[frame] save failed", error);
+          setSaveError(true);
           // Not saved: the next flush (an edit, the page hiding) tries again from what a write confirmed, never from a
           // write still on its way. Two in flight (a document save, then a viewport patch) can both fail: the retry
           // is then a document save again. A failed viewport patch alone stays a viewport-only write, never this
@@ -112,6 +116,7 @@ function useAutosave(editor: Editor, storage: Storage, kept: Kept) {
       document.removeEventListener("visibilitychange", onHide);
     };
   }, [editor, storage, kept]);
+  return saveError;
 }
 
 function EditorShell({ storage, kept, isPhone, layer }: { storage: Storage; kept: Kept; isPhone: boolean; layer?: ReactNode }) {
@@ -119,11 +124,12 @@ function EditorShell({ storage, kept, isPhone, layer }: { storage: Storage; kept
   const [sheet, setSheet] = useState<Sheet>(null);
   const hasSelection = useEditorState((s) => s.selection.length > 0);
   useKeyboard(editor);
-  useAutosave(editor, storage, kept);
+  // Shown only for a local file: a cloud file keeps just its viewport here, and its design is safe in the LiveWorker.
+  const saveError = useAutosave(editor, storage, kept) && kept === keepDocument;
   return (
     <Layout
       isPhone={isPhone}
-      toolbar={<Toolbar sheet={sheet} onSheet={setSheet} isPhone={isPhone} />}
+      toolbar={<Toolbar sheet={sheet} onSheet={setSheet} isPhone={isPhone} saveError={saveError} />}
       left={<LayersPanel />}
       right={<PropertiesPanel />}
       sheet={

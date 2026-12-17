@@ -190,3 +190,14 @@ export interface Converter extends AgentFiles {
   convert(files: ReadonlyMap<string, string>): AtifTrajectoriesDocument;
 }
 
+
+/**
+ * An agent's session files from a Bakeoff run's trace (its `get`'s `trace`: each file's pieces in order, the file
+ * whole once they are put together; a file that started over keeps only its new pieces), by their paths in the
+ * agent's store: what a converter reads. Bakeoff's page and the examples gallery's scripts both read a run this way.
+ */
+export function traceFiles(chunks: readonly { path: string; text: string }[]): Map<string, string> {
+  const files = new Map<string, string>();
+  for (const c of chunks) files.set(c.path, (files.get(c.path) ?? "") + c.text);
+  return files;
+}

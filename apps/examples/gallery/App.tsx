@@ -1,13 +1,15 @@
 import { AppOSApp } from "@assistant-ui/appos-host/react";
 import { Component, Fragment, lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import type { Base } from "../scripts/base.ts";
 import { examples, linkHref, type Example, type HostModule } from "./examples.ts";
 import { DOCS, DOCS_AREA } from "./Docs.tsx";
 import { docPathOf, pathOf, Sidebar } from "./Sidebar.tsx";
 
 const Source = lazy(() => import("./Source.tsx"));
+const Transcript = lazy(() => import("./Transcript.tsx"));
 
-// The route is the hash: #/<slug>, #/<slug>/<file path> to open one file ("#/hello/app/main.tsx",
-// "#/ai/host/src/host.tsx"), or #/<slug>/trajectory and #/<slug>/prompt for those tabs. A Docs page is #/<its slug>, or #/<its slug>/<a heading's id>: #/what-is-appos, #/signing/keys (gallery/Docs.tsx).
+// The route is the hash: #/<slug>, #/<slug>/<file path> to open one file ("#/hello/app/vite.config.ts",
+// "#/ai/host/src/host.tsx"), or #/<slug>/source for the Source tab. A Docs page is #/<its slug>, or #/<its slug>/<a heading's id>: #/what-is-appos, #/signing/keys (gallery/Docs.tsx).
 function useRoute(): { slug: string; file?: string } {
   const hash = useSyncExternalStore(
     (fn) => {
@@ -23,8 +25,8 @@ function useRoute(): { slug: string; file?: string } {
 // The page: the examples in the sidebar; the open one's README, then tabs: App (the running app, the default), then a
 // Code tab per codebase, each its file tree beside the open file's code, as Bakeoff shows a run's files (an app alone
 // has one, Code; a host and an app have Host Code and App Code; a file in the URL opens the tab of its codebase), then
-// Trajectory (the agent run that built the example) and Prompt (what it was built from). No example keeps those yet, so
-// both show an empty state.
+// Source: the prompt the example was made from and the agent's run that made it, as a conversation (Transcript.tsx),
+// or an empty state for an example that keeps neither.
 export function App() {
   const route = useRoute();
   const doc = DOCS.find((d) => d.slug === route.slug);
@@ -32,7 +34,7 @@ export function App() {
   const files = example.codebases.flatMap((c) => c.files);
   const current = files.find((f) => f.path === route.file) ?? example.codebases[0].main;
   const open = example.codebases.find((c) => c.files.includes(current))!;
-  const tab: Tab = route.file === "trajectory" || route.file === "prompt" ? route.file : route.file ? "code" : "app";
+  const tab: Tab = route.file === "source" ? "source" : route.file ? "code" : "app";
   useEffect(() => {
     document.title = `${doc ? doc.title : example.title} · appOS examples`;
   }, [doc, example]);
@@ -81,6 +83,7 @@ export function App() {
         <main className="content" key={example.slug}>
           <h1>{example.title}</h1>
           <Prose example={example} />
+          {example.base && <StartsFrom base={example.base} />}
           <div className="tabs" role="tablist" aria-label="View">
             <a role="tab" id="tab-app" aria-selected={tab === "app"} aria-controls="panel-app" href={`#/${example.slug}`}>
               App
@@ -97,11 +100,8 @@ export function App() {
                 {example.codebases.length > 1 ? `${c.label} Code` : "Code"}
               </a>
             ))}
-            <a role="tab" id="tab-trajectory" aria-selected={tab === "trajectory"} aria-controls="panel-trajectory" href={`#/${example.slug}/trajectory`}>
-              Trajectory
-            </a>
-            <a role="tab" id="tab-prompt" aria-selected={tab === "prompt"} aria-controls="panel-prompt" href={`#/${example.slug}/prompt`}>
-              Prompt
+            <a role="tab" id="tab-transcript" aria-selected={tab === "source"} aria-controls="panel-transcript" href={`#/${example.slug}/source`}>
+              Source
             </a>
           </div>
           {/* The app stays mounted under the other tabs, so it keeps its state while you read its code. */}
@@ -117,23 +117,45 @@ export function App() {
               <Source key={open.dir} slug={example.slug} codebase={open} file={current} />
             </Suspense>
           )}
-          {tab === "trajectory" && (
-            <Empty tab="trajectory">No trajectory for this example yet: the agent run that built it isn't kept with it.</Empty>
-          )}
-          {tab === "prompt" && <Empty tab="prompt">No prompt for this example yet: the prompt it was built from isn't kept with it.</Empty>}
+          {tab === "source" &&
+            (example.prompt || example.trajectory ? (
+              <section className="pane transcript-pane" id="panel-transcript" role="tabpanel" aria-labelledby="tab-transcript">
+                <Suspense fallback={<p className="muted pad">Loading…</p>}>
+                  <Transcript prompt={example.prompt} trajectory={example.trajectory} />
+                </Suspense>
+              </section>
+            ) : (
+              <section className="pane empty-pane" id="panel-transcript" role="tabpanel" aria-labelledby="tab-transcript">
+                <p className="muted">No source for this example yet: the prompt it was made from and the agent's run aren't kept with it.</p>
+              </section>
+            ))}
         </main>
       )}
     </div>
   );
 }
 
-type Tab = "app" | "code" | "trajectory" | "prompt";
+type Tab = "app" | "code" | "source";
 
-function Empty({ tab, children }: { tab: "trajectory" | "prompt"; children: ReactNode }) {
+/** What an agent made the example from: one of the gallery's own bases, or a repository folder at a commit, linked. */
+function StartsFrom({ base }: { base: Base }) {
+  if (!base.url || !base.commit) {
+    return (
+      <p className="muted starts-from">
+        Starts from <code>{base.path}</code>, a minimal app of the gallery's own; the Code tab highlights what the agent changed.
+      </p>
+    );
+  }
+  const repo = base.url.replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "");
   return (
-    <section className="pane empty-pane" id={`panel-${tab}`} role="tabpanel" aria-labelledby={`tab-${tab}`}>
-      <p className="muted">{children}</p>
-    </section>
+    <p className="muted starts-from">
+      Starts from{" "}
+      <a href={`${base.url.replace(/\.git$/, "")}/tree/${base.commit}${base.path && `/${base.path}`}`}>
+        {repo}
+        {base.path && `/${base.path}`}
+      </a>{" "}
+      at <code>{base.commit.slice(0, 7)}</code>; the Code tab highlights what the agent changed.
+    </p>
   );
 }
 
