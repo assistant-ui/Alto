@@ -313,6 +313,7 @@ html:has(.ex-details[open]) {
 }
 .ex-details-head .hs-btn {
   margin-top: var(--space-2);
+  padding-inline-end: var(--space-12);
 }
 /* In the button's place, for an app that can't be added yet. */
 .ex-details-soon {
