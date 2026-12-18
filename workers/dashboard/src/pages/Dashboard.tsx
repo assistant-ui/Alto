@@ -87,7 +87,8 @@ function placed(keys: string[], saved: SavedHome): HomeLayout {
   const rest = keys.filter((k) => !dock.includes(k));
   const rank = new Map(saved.order.map((k, i) => [k, i]));
   // A stable sort: icons never placed keep the order they came in, after the placed ones.
-  return { grid: rest.sort((a, b) => (rank.get(a) ?? Infinity) - (rank.get(b) ?? Infinity)), dock };
+  const grid = rest.sort((a, b) => (rank.get(a) ?? Infinity) - (rank.get(b) ?? Infinity));
+  return { grid, dock, positions: saved.positions ?? new Map() };
 }
 
 /**
@@ -95,7 +96,7 @@ function placed(keys: string[], saved: SavedHome): HomeLayout {
  * its list after the saved icon before it, so only the dragged icon moves. One `keep` says is gone isn't kept. The
  * dock holds DOCK_MAX at most, as placed() shows it: a hidden dock icon past that goes to the grid's start.
  */
-function withHidden(next: HomeLayout, saved: SavedHome, keep: (key: string) => boolean): { order: string[]; dock: string[] } {
+function withHidden(next: HomeLayout, saved: SavedHome, keep: (key: string) => boolean) {
   const shown = new Set([...next.grid, ...next.dock]);
   const over: string[] = [];
   const merge = (now: string[], before: string[], max = Infinity) => {
@@ -109,7 +110,11 @@ function withHidden(next: HomeLayout, saved: SavedHome, keep: (key: string) => b
     return out;
   };
   const dock = merge(next.dock, saved.dock ?? [], DOCK_MAX);
-  return { order: [...over, ...merge(next.grid, saved.order.filter((k) => !over.includes(k)))], dock };
+  const before = saved.order.filter((k) => !over.includes(k));
+  const order = [...over, ...merge(next.grid, before)];
+  const positions = new Map(next.positions);
+  for (const id of positions.keys()) if (!order.includes(id)) positions.delete(id);
+  return { order, dock, positions };
 }
 
 /**
@@ -119,8 +124,8 @@ function withHidden(next: HomeLayout, saved: SavedHome, keep: (key: string) => b
  * Bots and those to come) in a bar where a phone has Search, and the dock under it (styles.css,
  * components/HomeNav.tsx). The dock starts with the shell's own icons: the Files app, and the shell's
  * pages that aren't apps: the App Store for its members (src/store), Developer (where drafts are until they are added
- * here), Agents (agent sessions, signed in), Settings and Trash. A drag moves any icon among the others, into the dock
- * or out of it, and the layout is kept (lib/apps.ts setHomeLayout). A right-click or a long press on the ground opens
+ * here), Agents (agent sessions, signed in), Settings and Trash. Drop an icon on open ground to leave it there, on
+ * another to reorder, or in the dock. Home keeps the layout. A right-click or a long press on the ground opens
  * Add's menu; on an app, the app's.
  */
 export function Dashboard() {
@@ -478,7 +483,7 @@ export function Dashboard() {
       <SkeletonReveal loading={!apps && !error} skeleton={<AppsSkeleton view="grid" />}>
         {apps && <AppGrid items={iconsAt(layout.grid)} className="home-grid" drag={drag} listRef={drag.grid} />}
       </SkeletonReveal>
-      {apps && !shown.length && saved.noDraw && (
+      {apps && !shown.length && saved.noDraw && !layout.grid.length && (
         <div className="home-empty">
           <b>No apps yet</b>
           <p>

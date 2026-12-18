@@ -5737,10 +5737,18 @@ button.file-row-open {
   }
 }
 
+/* Empty ground above the dock belongs to the grid too. */
+.home > .reveal:has(.home-grid:not(:empty)) {
+  flex-grow: 1;
+}
+
 /* Home's apps. On a desktop, a Mac's: in columns from the top right, each as many rows as fit over the dock (--rows,
    components/HomeNav.tsx useDeskRows, which reads the cell's size here). A name is centred under its icon and may be
    wider than it. */
 .home-grid {
+  position: relative;
+  min-height: 100%;
+  align-content: start;
   --icon: 64px;
   --cell-w: 100px;
   --cell-h: 104px;

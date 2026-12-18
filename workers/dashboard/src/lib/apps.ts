@@ -608,7 +608,11 @@ function sortApps<T extends Pick<AppSummary, "id" | "addedAt">>(
 const ORDER_KEY = "home-order";
 
 const DOCK_KEY = "home-dock";
+const POSITIONS_KEY = "home-positions";
 const NO_DRAW_KEY = "home-no-draw";
+
+/** Icons placed on empty ground, as fractions of the space each can move across and down. */
+export type HomePositions = Map<string, { x: number; y: number }>;
 
 /**
  * Home's saved layout: the ids of its icons (an app's id, or one of the shell's own: "files", "store", "developer",
@@ -617,6 +621,7 @@ const NO_DRAW_KEY = "home-no-draw";
  */
 export interface SavedHome {
   order: string[];
+  positions?: HomePositions;
   dock?: string[];
   /** The person removed the Draw that an empty Home starts with. */
   noDraw?: boolean;
@@ -624,8 +629,18 @@ export interface SavedHome {
 
 export async function getHomeLayout(): Promise<SavedHome> {
   const meta = (await db()).transaction(META, "readonly").objectStore(META);
-  const [order, dock, noDraw] = await Promise.all([req(meta.get(ORDER_KEY)), req(meta.get(DOCK_KEY)), req(meta.get(NO_DRAW_KEY))]);
-  return { order: Array.isArray(order) ? (order as string[]) : [], ...(Array.isArray(dock) ? { dock: dock as string[] } : {}), ...(noDraw ? { noDraw: true } : {}) };
+  const [order, dock, noDraw, positions] = await Promise.all([
+    req(meta.get(ORDER_KEY)),
+    req(meta.get(DOCK_KEY)),
+    req(meta.get(NO_DRAW_KEY)),
+    req(meta.get(POSITIONS_KEY)),
+  ]);
+  return {
+    order: Array.isArray(order) ? order : [],
+    dock: Array.isArray(dock) ? dock : undefined,
+    positions: positions instanceof Map ? positions : undefined,
+    noDraw: Boolean(noDraw),
+  };
 }
 
 /** Removes the Draw that an empty Home starts with, for good. */
@@ -635,10 +650,11 @@ export async function removeHomeDraw(): Promise<void> {
 }
 
 /** Saves Home's layout after a drag there. */
-export async function setHomeLayout(layout: { order: string[]; dock: string[] }): Promise<void> {
+export async function setHomeLayout(layout: { order: string[]; dock: string[]; positions: HomePositions }): Promise<void> {
   const tx = (await db()).transaction(META, "readwrite");
   tx.objectStore(META).put([...layout.order], ORDER_KEY);
   tx.objectStore(META).put([...layout.dock], DOCK_KEY);
+  tx.objectStore(META).put(layout.positions, POSITIONS_KEY);
   await done(tx);
   notifyAppsChanged();
 }
