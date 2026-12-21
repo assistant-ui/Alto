@@ -13,10 +13,11 @@ import { Panels, usePanels } from "alto-ui/kit/panels";
 import { useCanWrite } from "alto-ui/live";
 import { useEffect, useRef, useState, useSyncExternalStore, type DragEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { useStatewire, type Statewire } from "statewire";
+import { StatewireSendError, useStatewire, type Statewire } from "statewire";
 import { channelName, LIMITS, SLOW, STREAM_PROTOCOL, STREAM_SIZE, type Category, type Channel, type Member, type Message, type Removed, type State, type Stream } from "../backend/src/community";
 import type { Commands } from "../backend/src/host";
-import { plain, StreamView, when, type Pending } from "./stream";
+import { useUploads } from "./files";
+import { putBack, quoted, StreamView, when, type Pending } from "./stream";
 
 const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
 
@@ -126,6 +127,8 @@ function CommunityPage({ worker, state, send, documents, me, canEdit, connection
   const [deleting, setDeleting] = useState<{ channel: Channel } | { category: Category } | { message: Message } | { member: Member }>();
   const [goTo, setGoTo] = useState<{ id: string }>();
   const [pending, setPending] = useState<Pending[]>([]);
+  /** Counts the messages put back in a composer, which then reads its draft again. */
+  const [returned, setReturned] = useState(0);
   const [older, setOlder] = useState<Record<string, Stream>>({});
 
   const member = state.members.find((m) => m.id === me);
@@ -173,11 +176,21 @@ function CommunityPage({ worker, state, send, documents, me, canEdit, connection
 
   function post(p: Pending) {
     setPending((all) => [...all.filter((x) => x.id !== p.id), { ...p, failed: false }]);
-    send.send(p.channel, p.id, p.text, p.replyTo).catch((e: unknown) => {
+    send.send(p.channel, p.id, p.text, p.replyTo, p.files?.map((f) => f.id)).catch((e: unknown) => {
+      if (p.files && e instanceof StatewireSendError && "code" in e.failure && e.failure.code === "no-file") {
+        // Its files waited too long and were dropped, so no retry can send it: it goes back to be sent again, with the files uploaded anew.
+        setPending((all) => all.filter((x) => x.id !== p.id));
+        putBack(p.channel, p.text);
+        setReturned((n) => n + 1);
+        setToasts([{ id: Date.now(), text: "Not sent: its files had to be uploaded again. Send it once they are.", problem: true }]);
+        // Last: with other files waiting there may not be room for all of these, which it says.
+        return uploads.add(p.channel, p.files.map((f) => f.file));
+      }
       setPending((all) => all.map((x) => (x.id === p.id ? { ...x, failed: true } : x)));
       problem(e);
     });
   }
+  const uploads = useUploads(worker, (id) => send.discard(id), problem);
   async function readOlder(c: Channel, before: string): Promise<boolean> {
     try {
       const got = await send.history(c.id, before, STREAM_SIZE);
@@ -249,7 +262,18 @@ function CommunityPage({ worker, state, send, documents, me, canEdit, connection
             pinned={new Set(state.pins.filter((p) => p.channel === channel.id).map((p) => p.message))}
             firstRun={rank === "owner" && alone && channel.id === state.community.welcome}
             pending={pending.filter((p) => p.channel === channel.id)}
-            onSend={(text, replyTo) => post({ id: crypto.randomUUID(), channel: channel.id, text, ...(replyTo ? { replyTo } : {}), at: Date.now() })}
+            worker={worker}
+            problem={problem}
+            returned={returned}
+            uploads={uploads.uploads.filter((u) => u.channel === channel.id)}
+            onAttach={(files) => uploads.add(channel.id, files)}
+            onRetryUpload={(u) => (setToasts([]), void uploads.retry(u))}
+            onRemoveUpload={uploads.remove}
+            onSend={(text, replyTo) => {
+              const files = uploads.uploads.filter((u) => u.channel === channel.id);
+              post({ id: crypto.randomUUID(), channel: channel.id, text, ...(replyTo ? { replyTo } : {}), ...(files.length ? { files } : {}), at: Date.now() });
+              uploads.sent(files.map((f) => f.id));
+            }}
             onRetry={post}
             onEdit={(m, text) => run(send.edit(m.id, text))}
             onDelete={(m) => setDeleting({ message: m })}
@@ -413,7 +437,7 @@ function PinnedList({ read, nameOf, onPick }: { read: () => Promise<Message[]>; 
           <span>
             <b>{nameOf(m.author)}</b> <time>{when(m.at)}</time>
           </span>
-          <span>{plain(m.text)}</span>
+          <span>{quoted({ text: m.text, files: m.files?.length })}</span>
         </button>
       ))}
     </div>

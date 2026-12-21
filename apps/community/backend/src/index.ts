@@ -2,6 +2,7 @@
 // file. Its data lives in the LiveWorker's own SQLite, and one Statewire host per file (host.ts) serves both doors:
 //
 //   Through Alto, signed in (the page): /sw/stream and /sw/frames, the file's state over Statewire, and its commands
+//   Through Alto, signed in: /files/<id>, the files on messages (files.ts)
 //   Through Alto, for agents: the file's address + /mcp, the host's MCP server, which the manifest declares (alto.mcp)
 //     and the platform hands to onMcp(). The Alto CLI reaches the same tools: `alto attach <link>`, then
 //     `alto community <tool>`.
@@ -12,16 +13,18 @@
 // the platform verified, with their role on the file (@alto-os/sdk/statewire's checks); nobody gets in without one, nor
 // does someone an admin removed (host.ts kick): every door answers them 403 "removed".
 import { DurableObject } from "cloudflare:workers";
+import { Files, type Blobs } from "./files";
 import { communityHost, Heard, Store, type AccessEvent, type Person } from "./host";
 
 /** How long an access change waits for the host to act on it before the platform is told to try again. */
 const ACCESS_WAIT_MS = 10_000;
 
 /** The part of env.alto this file calls. */
-type Platform = { members(): Promise<{ owner: string }>; people(): Promise<Person[]>; caller(): { user?: string } | undefined };
+type Platform = { members(): Promise<{ owner: string }>; people(): Promise<Person[]>; blobs?: Blobs; caller(): { user?: string; roles: string[] } | undefined };
 
 export class Community extends DurableObject {
   #store = new Store((query, ...bindings) => this.ctx.storage.sql.exec(query, ...bindings).toArray());
+  #files = new Files(this.#store, () => this.#alto.blobs);
   #access = new Heard<AccessEvent>();
   #host: ((request: Request) => Promise<Response>) | undefined;
   #seeding: Promise<void> | undefined;
@@ -42,7 +45,11 @@ export class Community extends DurableObject {
       );
       await this.#seeding;
     }
-    return (this.#host ??= communityHost({ store: this.#store, access: this.#access, people: () => this.#alto.people() }, this.env, this.ctx.storage.sql));
+    if (!this.#host) {
+      this.#host = communityHost({ store: this.#store, files: this.#files, access: this.#access, people: () => this.#alto.people() }, this.env, this.ctx.storage.sql);
+      void this.#files.sweep();
+    }
+    return this.#host;
   }
 
   /** The community's name, as Alto's file picker names the file. */
@@ -61,12 +68,14 @@ export class Community extends DurableObject {
     }
   }
 
-  /** A request for the host, unless an admin removed who sent it. */
+  /** A request for the host or for a file, unless an admin removed who sent it. */
   async #serve(request: Request): Promise<Response> {
-    const user = this.#alto.caller()?.user;
+    const caller = this.#alto.caller();
+    const user = caller?.user;
     const host = await this.#built();
     if (user && this.#store.isRemoved(user)) return Response.json({ error: "removed", message: "You were removed from this community." }, { status: 403 });
-    return host(request);
+    const file = /^\/files\/([\w-]+)$/.exec(new URL(request.url).pathname);
+    return file ? this.#files.fetch(request, file[1]!, caller) : host(request);
   }
 
   /** The file's MCP server: the platform's /mcp, with who calls. */
@@ -74,7 +83,7 @@ export class Community extends DurableObject {
     return this.#serve(request);
   }
 
-  /** The page's door: /sw, the host's state and commands (any other path is 404). */
+  /** The page's door: /sw, the host's state and commands, and /files, the files on messages (any other path is 404). */
   fetch(request: Request): Promise<Response> {
     return this.#serve(request);
   }

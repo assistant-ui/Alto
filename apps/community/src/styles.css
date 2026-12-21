@@ -290,6 +290,102 @@ span.community-name {
   border-radius: 10px;
 }
 
+/* A message's files: its pictures side by side, each in the room its size takes, then the rest as rows. */
+.files {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 6px;
+  margin-top: 4px;
+}
+.pictures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 100%;
+}
+.picture {
+  display: grid;
+  place-items: center;
+  min-width: 28px;
+  max-width: 100%;
+  min-height: 28px;
+  /* BOX.h (files.tsx), for a picture so thin that its least width would make it taller. */
+  max-height: 280px;
+  border-radius: 10px;
+  background: var(--track);
+  color: var(--ink-2);
+  font-size: 12px;
+  overflow: hidden;
+}
+.picture > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* A picture as white as the page still has an edge. */
+  outline: 1px solid var(--line);
+  outline-offset: -1px;
+  border-radius: inherit;
+}
+.picture:is(:hover, :focus-visible) > img {
+  opacity: 0.88;
+}
+.picture-large {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: calc(100dvh - 180px);
+  margin: 0 auto;
+  border-radius: 10px;
+  object-fit: contain;
+}
+.file,
+.upload {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 12px;
+}
+.file {
+  width: 280px;
+  max-width: 100%;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  text-align: start;
+}
+.file:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.file > :is(svg, .spin) {
+  flex: none;
+  color: var(--ink-3);
+}
+.file-words {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.file-words > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-words > small {
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.file-words > .retry {
+  margin: 0;
+  line-height: 16px;
+  text-align: start;
+}
+
 /* A reply's quote, over its message: the bend, who it answers and their first words. A press shows that message. */
 .quote {
   grid-column: 2;
@@ -412,6 +508,34 @@ span.community-name {
 }
 .composer-field > .send {
   margin: 0 8px 8px 0;
+}
+.composer-field > .attach {
+  margin: 0 -8px 8px 8px;
+}
+.composer-field[data-dropping] {
+  box-shadow: inset 0 0 0 2px var(--navy), var(--shadow-float);
+}
+/* The files the next message takes, in one row that scrolls. */
+.uploads {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 6px;
+  padding: 2px;
+  overflow-x: auto;
+  list-style: none;
+}
+.upload {
+  flex: none;
+  width: 220px;
+  background: var(--surface);
+  box-shadow: var(--shadow-pill);
+}
+.upload > img {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  object-fit: cover;
 }
 .composer-reply {
   display: flex;

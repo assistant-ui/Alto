@@ -2,20 +2,21 @@
 // composer at its foot. The newest messages are the channel's document (the host's Stream, which view follows);
 // older ones come from history as the person scrolls up, and stay here while the page is open. What the person sends
 // shows at once and is marked "Not sent. Retry" if it fails; its words are never lost.
-import { ArrowTurnBackwardIcon, ArrowUp02Icon, Cancel01Icon, Copy01Icon, Delete02Icon, MoreHorizontalIcon, PencilEdit02Icon, PinIcon, PinOffIcon } from "@hugeicons/core-free-icons";
-import { alto } from "@alto-os/sdk";
+import { ArrowTurnBackwardIcon, ArrowUp02Icon, Attachment01Icon, Cancel01Icon, Copy01Icon, Delete02Icon, MoreHorizontalIcon, PencilEdit02Icon, PinIcon, PinOffIcon } from "@hugeicons/core-free-icons";
+import { alto, type LiveWorker } from "@alto-os/sdk";
 import { Avatar, IconButton, Item, Menu, TextReveal } from "alto-ui/kit";
 import { copyText } from "alto-ui/clipboard";
 import { Markdown } from "alto-ui/markdown";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { LIMITS, type Channel, type Member, type Message, type Stream } from "../backend/src/community";
+import { MessageFiles, UploadTray, type Upload } from "./files";
 import { ReactButton, Reactions, useReactions } from "./reactions";
 
 /** Whether the welcome's words came in already on this page: they do once. */
 let revealed = false;
 
 /** A message on its way: shown at once, under the channel's newest, until the file has it. */
-export type Pending = { id: string; channel: string; text: string; replyTo?: string; at: number; failed?: boolean };
+export type Pending = { id: string; channel: string; text: string; replyTo?: string; files?: Upload[]; at: number; failed?: boolean };
 
 /** Messages by one author within this long of the one before show under one name. */
 const RUN_MS = 5 * 60_000;
@@ -42,7 +43,7 @@ function openLinks(e: MouseEvent) {
 /** What a system line says happened. */
 const HAPPENED: Record<string, string> = { joined: "joined", left: "left", removed: "was removed" };
 
-export function StreamView({ channel, stream, older, read, me, members, canWrite, canPost, cannotPost, isAdmin, pinned, goTo, firstRun, pending, onSend, onRetry, onEdit, onDelete, onReact, onPin, onSeen, onOlder, onInvite }: {
+export function StreamView({ channel, stream, older, read, me, members, canWrite, canPost, cannotPost, isAdmin, pinned, goTo, firstRun, pending, worker, problem, returned, uploads, onAttach, onRetryUpload, onRemoveUpload, onSend, onRetry, onEdit, onDelete, onReact, onPin, onSeen, onOlder, onInvite }: {
   channel: Channel;
   stream?: Stream;
   /** Older messages history read, oldest first, and whether it has more. */
@@ -63,6 +64,15 @@ export function StreamView({ channel, stream, older, read, me, members, canWrite
   /** The community is new and the person is its owner: Invite people beside the welcome. */
   firstRun: boolean;
   pending: Pending[];
+  worker: LiveWorker;
+  problem: (e: unknown) => void;
+  /** Changes when a message is put back in the composer (putBack). */
+  returned: number;
+  /** The files the next message here takes. */
+  uploads: Upload[];
+  onAttach: (files: File[]) => void;
+  onRetryUpload: (u: Upload) => void;
+  onRemoveUpload: (u: Upload) => void;
   onSend: (text: string, replyTo?: string) => void;
   onRetry: (p: Pending) => void;
   onEdit: (m: Message, text: string) => Promise<boolean>;
@@ -146,6 +156,35 @@ export function StreamView({ channel, stream, older, read, me, members, canWrite
     if (goTo && stream) void jump(goTo.id);
   }, [goTo, !!stream]);
 
+  // Files dragged over the page: they go on the next message, wherever they are let go (left to the browser, it would
+  // open the file in the app's place, and what is typed here with it).
+  const [dropping, setDropping] = useState(false);
+  const attach = useRef<((files: File[]) => void) | undefined>(undefined);
+  attach.current = canPost ? onAttach : undefined;
+  useEffect(() => {
+    const over = (e: DragEvent) => {
+      if (!e.dataTransfer?.types.includes("Files")) return;
+      e.preventDefault();
+      if (!attach.current) e.dataTransfer.dropEffect = "none";
+      else setDropping(true);
+    };
+    const drop = (e: DragEvent) => {
+      setDropping(false);
+      if (!e.dataTransfer?.types.includes("Files")) return;
+      e.preventDefault();
+      if (e.dataTransfer.files.length) attach.current?.([...e.dataTransfer.files]);
+    };
+    const leave = (e: DragEvent) => !e.relatedTarget && setDropping(false);
+    addEventListener("dragover", over);
+    addEventListener("drop", drop);
+    addEventListener("dragleave", leave);
+    return () => {
+      removeEventListener("dragover", over);
+      removeEventListener("drop", drop);
+      removeEventListener("dragleave", leave);
+    };
+  }, []);
+
   const newAt = messages.find((m) => m.n > readFrom && m.author !== me && m.authorKind !== "system")?.id;
 
   let previous: Message | undefined;
@@ -207,6 +246,7 @@ export function StreamView({ channel, stream, older, read, me, members, canWrite
                       onReact={(emoji, on) => onReact(m, emoji, on)}
                       onPin={(on) => onPin(m, on)}
                       onJump={(id) => void jump(id)}
+                      files={m.files && <MessageFiles files={m.files} worker={worker} problem={problem} />}
                     >
                       {firstRun && m.id === "welcome" && (
                         <button type="button" className="solid-btn invite" onClick={onInvite}>
@@ -230,6 +270,7 @@ export function StreamView({ channel, stream, older, read, me, members, canWrite
                   <div className="message-text">
                     <Markdown text={p.text} />
                   </div>
+                  {p.files && <MessageFiles files={p.files} worker={worker} problem={problem} />}
                   {p.failed && (
                     <button type="button" className="retry" onClick={() => onRetry(p)}>
                       Not sent. Retry
@@ -242,7 +283,7 @@ export function StreamView({ channel, stream, older, read, me, members, canWrite
         </div>
       </div>
       {canPost ? (
-        <Composer key={channel.id} channel={channel} slow={isAdmin ? 0 : channel.slow} replying={replying} replyName={replying ? nameOf(replying.author) : ""} onCancelReply={() => setReplying(undefined)} onSend={(text) => {
+        <Composer key={channel.id} channel={channel} slow={isAdmin ? 0 : channel.slow} returned={returned} replying={replying} replyName={replying ? nameOf(replying.author) : ""} onCancelReply={() => setReplying(undefined)} uploads={uploads} dropping={dropping} onAttach={onAttach} onRetryUpload={onRetryUpload} onRemoveUpload={onRemoveUpload} onSend={(text) => {
           atBottom.current = true;
           onSend(text, replying?.id);
           setReplying(undefined);
@@ -262,7 +303,7 @@ const ChannelStart = ({ channel }: { channel: Channel }) => (
   </div>
 );
 
-function MessageRow({ m, run, name, image, me, canWrite, canPost, isAdmin, nameOf, pinned, flash, editing, reveal, quoteName, onReply, onEdit, onEdited, onCancelEdit, onDelete, onReact, onPin, onJump, children }: {
+function MessageRow({ m, run, name, image, me, canWrite, canPost, isAdmin, nameOf, pinned, flash, editing, reveal, quoteName, onReply, onEdit, onEdited, onCancelEdit, onDelete, onReact, onPin, onJump, files, children }: {
   m: Message;
   run: boolean;
   name: string;
@@ -286,6 +327,8 @@ function MessageRow({ m, run, name, image, me, canWrite, canPost, isAdmin, nameO
   onReact: (emoji: string, on: boolean) => Promise<unknown>;
   onPin: (on: boolean) => void;
   onJump: (id: string) => void;
+  /** Its files, under its words. */
+  files?: ReactNode;
   children?: ReactNode;
 }) {
   const mine = m.author === me;
@@ -299,7 +342,7 @@ function MessageRow({ m, run, name, image, me, canWrite, canPost, isAdmin, nameO
         <button type="button" className="quote" onClick={() => onJump(m.reply!.id)}>
           <QuoteBend />
           <b>{quoteName}</b>
-          <span>{m.reply.deleted ? "Message deleted" : plain(m.reply.text)}</span>
+          <span>{quoted(m.reply)}</span>
         </button>
       )}
       <div className="message-side">{run ? <time className="message-time-short">{new Date(m.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}</time> : <Avatar name={name} image={image} size={32} />}</div>
@@ -312,13 +355,14 @@ function MessageRow({ m, run, name, image, me, canWrite, canPost, isAdmin, nameO
           </div>
         )}
         {editing ? (
-          <EditField text={m.text} onSave={onEdited} onCancel={onCancelEdit} />
+          <EditField text={m.text} blank={!!m.files} onSave={onEdited} onCancel={onCancelEdit} />
         ) : (
           <div className="message-text">
             {revealing ? <TextReveal>{body}</TextReveal> : body}
             {m.editedAt && !m.deleted && <small className="edited">(edited)</small>}
           </div>
         )}
+        {files}
         <Reactions shown={shown} me={me} nameOf={nameOf} onToggle={canWrite ? toggle : undefined} />
         {children}
       </div>
@@ -332,9 +376,11 @@ function MessageRow({ m, run, name, image, me, canWrite, canPost, isAdmin, nameO
                 Edit
               </Item>
             )}
-            <Item icon={Copy01Icon} onSelect={() => void copyText(m.text)}>
-              Copy text
-            </Item>
+            {m.text && (
+              <Item icon={Copy01Icon} onSelect={() => void copyText(m.text)}>
+                Copy text
+              </Item>
+            )}
             {isAdmin && (
               <Item icon={pinned ? PinOffIcon : PinIcon} onSelect={() => onPin(!pinned)}>
                 {pinned ? "Unpin" : "Pin"}
@@ -353,19 +399,23 @@ function MessageRow({ m, run, name, image, me, canWrite, canPost, isAdmin, nameO
 }
 
 /** A message's words without their Markdown, on one line: a reply's quote. */
-export const plain = (text: string) =>
+const plain = (text: string) =>
   text
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/[*_`~#>|]+/g, "")
     .replace(/\s+/g, " ")
     .trim();
 
+/** A message on one line, for a reply and the pinned list: its words, or that it is only files. */
+export const quoted = (q: { text: string; files?: number; deleted?: true }) => (q.deleted ? "Message deleted" : plain(q.text) || (q.files === 1 ? "1 file" : q.files ? `${q.files} files` : ""));
+
 /** The bend over a reply's quote, as Discord draws it. */
 const QuoteBend = () => <span className="quote-bend" aria-hidden />;
 
-/** A message's words being changed: Enter saves, Escape leaves them. */
-function EditField({ text, onSave, onCancel }: { text: string; onSave: (text: string) => Promise<void>; onCancel: () => void }) {
+/** A message's words being changed: Enter saves, Escape leaves them. `blank`: they may all go, as its files stay. */
+function EditField({ text, blank, onSave, onCancel }: { text: string; blank: boolean; onSave: (text: string) => Promise<void>; onCancel: () => void }) {
   const [draft, setDraft] = useState(text);
+  const ready = blank || !!draft.trim();
   const box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     const el = box.current!;
@@ -374,7 +424,7 @@ function EditField({ text, onSave, onCancel }: { text: string; onSave: (text: st
   }, []);
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Escape") (e.preventDefault(), onCancel());
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), draft.trim() && void onSave(draft));
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), ready && void onSave(draft));
   };
   return (
     <div className="edit">
@@ -382,7 +432,7 @@ function EditField({ text, onSave, onCancel }: { text: string; onSave: (text: st
         <textarea ref={box} aria-label="Message" rows={2} maxLength={LIMITS.chars} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={onKey} />
       </label>
       <p className="quiet">
-        Escape to <button type="button" className="link" onClick={onCancel}>cancel</button>, Enter to <button type="button" className="link" disabled={!draft.trim()} onClick={() => void onSave(draft)}>save</button>
+        Escape to <button type="button" className="link" onClick={onCancel}>cancel</button>, Enter to <button type="button" className="link" disabled={!ready} onClick={() => void onSave(draft)}>save</button>
       </p>
     </div>
   );
@@ -405,17 +455,45 @@ function useSlow(channel: string, slow: number): number {
   return left;
 }
 
-function Composer({ channel, slow, replying, replyName, onCancelReply, onSend }: { channel: Channel; slow: number; replying?: Message; replyName: string; onCancelReply: () => void; onSend: (text: string) => void }) {
+/** Puts a message's words back in its channel's composer, before what was typed since. It never went, so slow mode doesn't count it. */
+export function putBack(channel: string, text: string) {
+  drafts.set(channel, [text, drafts.get(channel)].filter(Boolean).join("\n"));
+  sentAt.delete(channel);
+}
+
+function Composer({ channel, slow, returned, replying, replyName, onCancelReply, uploads, dropping, onAttach, onRetryUpload, onRemoveUpload, onSend }: {
+  channel: Channel;
+  slow: number;
+  returned: number;
+  replying?: Message;
+  replyName: string;
+  onCancelReply: () => void;
+  uploads: Upload[];
+  /** Files are being dragged over the page. */
+  dropping: boolean;
+  onAttach: (files: File[]) => void;
+  onRetryUpload: (u: Upload) => void;
+  onRemoveUpload: (u: Upload) => void;
+  onSend: (text: string) => void;
+}) {
   const [text, setText] = useState(() => drafts.get(channel.id) ?? "");
   const wait = useSlow(channel.id, slow);
   const hint = wait ? `Slow mode: you can write again in ${wait} s` : slow ? `Message #${channel.name} (slow mode: one every ${slow < 60 ? `${slow} s` : `${slow / 60} min`})` : `Message #${channel.name}`;
   const box = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  // A message waits for its files: one still uploading, or that didn't, is sent or taken off first.
+  const uploading = uploads.some((u) => u.sent < u.size);
+  // Words put back before a draft may be too many: they stay here to be cut.
+  const long = [...text].length > LIMITS.chars;
+  const ready = !uploading && !long && !wait && (!!text.trim() || uploads.length > 0);
   useEffect(() => void drafts.set(channel.id, text), [channel.id, text]);
+  // A message put back is in the draft by now.
+  useEffect(() => setText(drafts.get(channel.id) ?? ""), [returned]);
   useEffect(() => {
     if (replying) box.current?.focus();
   }, [replying?.id]);
   function send() {
-    if (!text.trim() || wait) return;
+    if (!ready) return;
     if (slow) sentAt.set(channel.id, Date.now());
     onSend(text);
     setText("");
@@ -423,6 +501,13 @@ function Composer({ channel, slow, replying, replyName, onCancelReply, onSend }:
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Escape" && replying) (e.preventDefault(), onCancelReply());
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), send());
+  };
+  /** A pasted screenshot or file. A copy from a document or a sheet brings its words and a picture of them: the words go in. */
+  const onPaste = (e: ClipboardEvent) => {
+    const { files, types } = e.clipboardData;
+    if (!files.length || (types.includes("text/html") && types.includes("text/plain"))) return;
+    e.preventDefault();
+    onAttach([...files]);
   };
   return (
     <form className="composer" aria-label="Write" onSubmit={(e) => (e.preventDefault(), send())}>
@@ -434,9 +519,16 @@ function Composer({ channel, slow, replying, replyName, onCancelReply, onSend }:
           <IconButton icon={Cancel01Icon} label="Don't reply" size={16} onClick={onCancelReply} />
         </div>
       )}
-      <div className="field composer-field">
-        <textarea ref={box} aria-label="Message" rows={1} placeholder={hint} maxLength={LIMITS.chars} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey} />
-        <IconButton type="submit" icon={ArrowUp02Icon} label={wait ? `Send in ${wait} s` : "Send"} className="send" disabled={!text.trim() || wait > 0} />
+      {uploads.length > 0 && <UploadTray uploads={uploads} onRetry={onRetryUpload} onRemove={onRemoveUpload} />}
+      <div className="field composer-field" data-dropping={dropping || undefined}>
+        <IconButton icon={Attachment01Icon} label="Attach files" side="top" className="attach" onClick={() => picker.current?.click()} />
+        <input ref={picker} type="file" multiple hidden onChange={(e) => {
+          onAttach([...(e.target.files ?? [])]);
+          // The same file may be picked again.
+          e.target.value = "";
+        }} />
+        <textarea ref={box} aria-label="Message" rows={1} placeholder={dropping ? "Drop to attach" : hint} maxLength={LIMITS.chars} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey} onPaste={onPaste} />
+        <IconButton type="submit" icon={ArrowUp02Icon} label={uploading ? "Send, once the files are uploaded" : long ? `Over ${LIMITS.chars.toLocaleString("en")} characters` : wait ? `Send in ${wait} s` : "Send"} className="send" disabled={!ready} />
       </div>
     </form>
   );

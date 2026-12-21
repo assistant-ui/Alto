@@ -58,8 +58,15 @@ export type State = {
   removed: Record<string, Removed> | null;
 };
 
-/** The words a reply quotes: the start of the message it answers, or that it was deleted. */
-export type Quote = { id: string; author: string; authorKind: AuthorKind; text: string; deleted?: true };
+/** The words a reply quotes: the start of the message it answers and how many files it has, or that it was deleted. */
+export type Quote = { id: string; author: string; authorKind: AuthorKind; text: string; files?: number; deleted?: true };
+
+/**
+ * A file on a message; its bytes are at /files/<id> (files.ts). `type` is what its bytes are: a picture's, or
+ * application/octet-stream for everything else. `w`, `h`: a picture's size, to keep its room while it loads; one
+ * without them is shown as any other file.
+ */
+export type Attachment = { id: string; name: string; type: string; size: number; w?: number; h?: number };
 
 export type AuthorKind = "person" | "agent" | "system";
 
@@ -82,6 +89,7 @@ export type Message = {
   replyTo?: string;
   reply?: Quote;
   reactions?: Reaction[];
+  files?: Attachment[];
   deleted?: true;
 };
 
@@ -94,10 +102,13 @@ export const STREAM_PROTOCOL = "default";
 /** How many of a stream's newest messages its document holds, and the most history answers at once. */
 export const STREAM_SIZE = 100;
 
-export const LIMITS = { channels: 100, categories: 20, chars: 4000, name: 32, categoryName: 40, communityName: 60, about: 300, topic: 300, reactions: 20, pins: 50 } as const;
+export const LIMITS = { channels: 100, categories: 20, chars: 4000, name: 32, categoryName: 40, communityName: 60, about: 300, topic: 300, reactions: 20, pins: 50, files: 10, fileBytes: 25 * 1024 * 1024, fileName: 120 } as const;
 
 /** Slow mode's waits, in seconds; 0 is off. */
 export const SLOW = [0, 5, 30, 60, 300] as const;
+
+/** A file is sent in parts of this many bytes, the most one request carries. */
+export const FILE_PART = 1024 * 1024;
 
 /** A thing's id, which whoever makes it picks: letters, digits, dashes and underscores. */
 export const ID = /^[A-Za-z0-9_-]{1,40}$/;
@@ -111,4 +122,14 @@ export function channelName(raw: string): string {
     .replace(/[^\p{L}\p{N}_-]/gu, "")
     .replace(/-{2,}/g, "-")
     .replace(/^-|-$/g, "");
+}
+
+/**
+ * A file's name as it is kept: no folders, and none of the characters that hide or turn around what it says (control
+ * and direction marks); a long one loses its middle, never its extension.
+ */
+export function fileName(raw: string): string {
+  const name = [...raw.replace(/^.*[/\\]/s, "").replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "").trim().replace(/^\.+$/, "")];
+  if (name.length > LIMITS.fileName) name.splice(LIMITS.fileName - 21, name.length - LIMITS.fileName + 1, "…");
+  return name.join("") || "file";
 }
