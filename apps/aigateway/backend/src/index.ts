@@ -101,6 +101,8 @@ export class Gateway extends DurableObject {
         sql.exec(`INSERT OR IGNORE INTO provider_keys (provider, key, hint, added) SELECT provider, key, hint, added FROM keys`);
         sql.exec(`DROP TABLE keys`);
       }
+      // The models a key was refused (./keys.ts modelFault), each until when their calls try it last.
+      sql.exec(`CREATE TABLE IF NOT EXISTS missing_models (key INTEGER NOT NULL, model TEXT NOT NULL, until INTEGER NOT NULL, PRIMARY KEY (key, model))`);
       sql.exec(`CREATE TABLE IF NOT EXISTS usage (day TEXT NOT NULL, app TEXT NOT NULL, calls INTEGER NOT NULL, input INTEGER NOT NULL, output INTEGER NOT NULL, PRIMARY KEY (day, app))`);
     });
     return sql;
@@ -216,37 +218,51 @@ export class Gateway extends DurableObject {
   }
 
   /** The provider's keys, the current one (./keys.ts byUse) first. */
-  #keysOf(provider: Provider) {
+  #keysOf(provider: Provider, model: string) {
     return this.#sql
-      .exec(`SELECT id, key, used, rest_until FROM provider_keys WHERE provider = ?`, provider)
+      .exec(
+        `SELECT id, key, used, rest_until, EXISTS (SELECT 1 FROM missing_models WHERE key = k.id AND model = ? AND until > ?) AS missing FROM provider_keys k WHERE provider = ?`,
+        model,
+        Date.now(),
+        provider,
+      )
       .toArray()
-      .map((r) => ({ id: r.id as number, key: r.key as string, used: r.used as number, restUntil: r.rest_until as number }))
+      .map((r) => ({ id: r.id as number, key: r.key as string, used: r.used as number, restUntil: r.rest_until as number, missing: !!r.missing }))
       .sort(byUse);
   }
 
-  /** The key a call tries next (./keys.ts nextKey), and the id of the provider's current one as it is chosen. */
-  #nextKey(provider: Provider, ids: ReadonlySet<number>, tried: readonly string[]) {
-    const keys = this.#keysOf(provider);
+  /**
+   * The key a call tries next (./keys.ts nextKey), the id of the provider's current one as it is chosen, and whether calls
+   * move if it answers: not when the keys before it only lack the model, as other models' calls are fine where they are.
+   */
+  #nextKey(provider: Provider, model: string, ids: ReadonlySet<number>, tried: readonly string[]) {
+    const keys = this.#keysOf(provider, model);
     // One removed and saved again during the call has a new id.
-    const next = nextKey(keys.filter((k) => !tried.includes(k.key)), ids, Date.now());
-    return next && { ...next, current: keys[0]!.id };
+    const now = Date.now();
+    const next = nextKey(keys.filter((k) => !tried.includes(k.key)), ids, now);
+    return next && { ...next, current: keys[0]!.id, moves: keys.some((k) => byUse(k, next) < 0 && (!k.missing || k.restUntil > now)) };
   }
 
   /** Calls stay on key `id` from now on: it answered. Not when a call alongside moved them since this one chose it. */
-  #stayOn(provider: Provider, id: number, current: number) {
-    if (id === current || this.#keysOf(provider)[0]?.id !== current) return;
+  #stayOn(provider: Provider, model: string, id: number, current: number) {
+    if (this.#keysOf(provider, model)[0]?.id !== current) return;
     this.#sql.exec(`UPDATE provider_keys SET used = (SELECT MAX(used) + 1 FROM provider_keys) WHERE id = ?`, id);
   }
 
   /**
-   * Whether `e` blames the key, so another may answer. Rests it, unless it only lacks the call's model or a call
-   * alongside already rests it for longer.
+   * Whether `e` blames the key, so another may answer. Rests it, unless a call alongside already rests it for longer.
+   * One that only lacks the call's model doesn't rest: that model's calls try it last for as long.
    */
-  #blame(id: number, e: unknown): boolean {
+  #blame(id: number, model: string, e: unknown): boolean {
     const why = faultOf(e);
     if (!why) return false;
-    if (modelFault(...failure(e))) return true;
-    const until = restUntil(why, plain(e).retryAfter, Date.now());
+    const now = Date.now();
+    const until = restUntil(why, plain(e).retryAfter, now);
+    if (modelFault(...failure(e))) {
+      this.#sql.exec(`DELETE FROM missing_models WHERE until <= ?`, now);
+      this.#sql.exec(`INSERT OR REPLACE INTO missing_models (key, model, until) VALUES (?, ?, ?)`, id, model, until);
+      return true;
+    }
     this.#sql.exec(`UPDATE provider_keys SET rest = ?, rest_until = ? WHERE id = ? AND rest_until < ?`, why, until, id, until);
     return true;
   }
@@ -318,8 +334,8 @@ export class Gateway extends DurableObject {
       // Each try ends where the answer starts (doGenerate's whole answer, a stream's first part of it), so a key that
       // fails hands the call to the next before anything reaches the app.
       const answer = await withKeys({
-        next: (ids) => this.#nextKey(picked.provider, ids, tried),
-        call: async ({ id, key, restUntil: rested, current }) => {
+        next: (ids) => this.#nextKey(picked.provider, picked.model, ids, tried),
+        call: async ({ id, key, restUntil: rested, missing, current, moves }) => {
           tried.push(key);
           sent = 0;
           taken = false;
@@ -331,10 +347,11 @@ export class Gateway extends DurableObject {
           const answer = streaming ? await start() : { kind: "generated" as const, generated: await model.doGenerate(opts) };
           // It works again: its rest ends, unless a call alongside has rested it anew.
           if (rested) this.#sql.exec(`UPDATE provider_keys SET rest = NULL, rest_until = 0 WHERE id = ? AND rest_until = ?`, id, rested);
-          this.#stayOn(picked.provider, id, current);
+          if (missing) this.#sql.exec(`DELETE FROM missing_models WHERE key = ? AND model = ?`, id, picked.model);
+          if (moves) this.#stayOn(picked.provider, picked.model, id, current);
           return answer;
         },
-        blame: ({ id }, e) => this.#blame(id, e) && sent <= 1,
+        blame: ({ id }, e) => this.#blame(id, picked.model, e) && sent <= 1,
         signal: request.signal,
       });
       if (answer.kind === "generated") {
@@ -345,7 +362,7 @@ export class Gateway extends DurableObject {
         return new Response(answered, { headers: { "content-type": "application/json", "cache-control": "no-store" } });
       }
       const { id, reader, read } = answer;
-      const blame = (e: unknown) => this.#blame(id, e);
+      const blame = (e: unknown) => this.#blame(id, picked.model, e);
       const enc = new TextEncoder();
       const body = new ReadableStream<Uint8Array>({
         async pull(controller) {

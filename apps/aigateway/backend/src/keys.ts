@@ -2,7 +2,8 @@
 // never shared between organizations: a conversation that changed key each turn would pay for its whole prompt each time.
 // A key the provider refuses or limits (keyFault) rests, unless it only lacks the call's model (modelFault), and the
 // call goes on to the next one it hasn't tried. The key that answers it is the current one from then on, also once the
-// other is back. A call is tried once per key at most, and only before its answer starts, so no answer is ever sent twice.
+// other is back. After a key that only lacked the model, just that model's calls go there, and try the other last.
+// A call is tried once per key at most, and only before its answer starts, so no answer is ever sent twice.
 // No imports: the backend's SQLite holds the keys, and this decides.
 
 /** Why a key rests: the provider refused it, or limited it (rate, quota or credit). */
@@ -21,14 +22,16 @@ export interface KeyState {
   used: number;
   /** When it may serve again (ms); 0 or past, it serves now. */
   restUntil: number;
+  /** Whether it was lately refused the call's model. */
+  missing: boolean;
 }
 
 /** The order calls prefer keys in: the one they moved to last, then the one added first. The first is the current key. */
 export const byUse = (a: KeyState, b: KeyState) => b.used - a.used || a.id - b.id;
 
-/** The key a call tries next: the first ready one by byUse, not tried yet. With none ready on its first try, the one that rests least. */
+/** The key a call tries next: the first ready one by byUse, not tried yet, those missing its model last. With none ready on its first try, the one that rests least. */
 export function nextKey<K extends KeyState>(keys: readonly K[], tried: ReadonlySet<number>, now: number): K | undefined {
-  const ready = keys.filter((k) => k.restUntil <= now && !tried.has(k.id)).sort(byUse);
+  const ready = keys.filter((k) => k.restUntil <= now && !tried.has(k.id)).sort((a, b) => Number(a.missing) - Number(b.missing) || byUse(a, b));
   if (ready[0]) return ready[0];
   if (tried.size) return undefined;
   return [...keys].sort((a, b) => a.restUntil - b.restUntil || byUse(a, b))[0];
@@ -40,7 +43,7 @@ export function nextKey<K extends KeyState>(keys: readonly K[], tried: ReadonlyS
  * message or the codes of the `body`'s error (JSON, or read already).
  */
 export function keyFault(status: number | undefined, message: string, body?: unknown): Rest | undefined {
-  if (status === 401 || status === 403) return "refused";
+  if (status === 401 || status === 403 || modelFault(status, message, body)) return "refused";
   if (status === 429 || status === 402) return "limited";
   if (status !== 400 && status !== 200) return undefined;
   const codes = errorCodes(body);
@@ -51,11 +54,13 @@ export function keyFault(status: number | undefined, message: string, body?: unk
 }
 
 /**
- * Whether a 403 refuses the key only this call's model (OpenAI's project without access, Anthropic's "specified
- * resource"): another key may have it, and this one still serves other models, so it doesn't rest.
+ * Whether a 403 or 404 refuses the key only this call's model (OpenAI's project without access, Anthropic's "specified
+ * resource"; OpenAI's 404 is the same for a model that doesn't exist): another key may have it, and this one still serves
+ * other models, so it doesn't rest.
  */
 export function modelFault(status: number | undefined, message: string, body?: unknown): boolean {
-  return status === 403 && (/\bmodels?\b|\bspecified resource\b/i.test(message) || errorCodes(body).includes("model_not_found"));
+  if (status !== 403 && status !== 404) return false;
+  return errorCodes(body).includes("model_not_found") || (status === 403 && /\bmodels?\b|\bspecified resource\b/i.test(message));
 }
 
 /** The codes of a provider's own error object, and of nothing else in its answer: a model may write the same words. */
