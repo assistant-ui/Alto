@@ -1,5 +1,6 @@
 // How a provider's several keys take turns. A call goes to the key used longest ago that isn't resting; a key the
-// provider refuses or limits (keyFault) rests, and the call goes on to the next one it hasn't tried. A call is tried
+// provider refuses or limits (keyFault) rests, unless it only lacks the call's model (modelFault), and the call goes on
+// to the next one it hasn't tried. A call is tried
 // once per key at most, and only before its answer starts, so no answer is ever sent twice.
 // No imports: the backend's SQLite holds the keys, and this decides.
 
@@ -45,6 +46,14 @@ export function keyFault(status: number | undefined, message: string, body?: unk
   return undefined;
 }
 
+/**
+ * Whether a 403 refuses the key only this call's model (OpenAI's project without access, Anthropic's "specified
+ * resource"): another key may have it, and this one still serves other models, so it doesn't rest.
+ */
+export function modelFault(status: number | undefined, message: string, body?: unknown): boolean {
+  return status === 403 && (/\bmodels?\b|\bspecified resource\b/i.test(message) || errorCodes(body).includes("model_not_found"));
+}
+
 /** The codes of a provider's own error object, and of nothing else in its answer: a model may write the same words. */
 function errorCodes(body: unknown): unknown[] {
   type Failure = { code?: unknown; type?: unknown; details?: unknown };
@@ -70,7 +79,7 @@ export function restUntil(rest: Rest, retryAfter: string | undefined, now: numbe
 }
 
 /**
- * Runs `call` with one key after another until one answers. When `blame` says a failure is the key's (and rests it),
+ * Runs `call` with one key after another until one answers. When `blame` says a failure is the key's,
  * the next one is tried; any other failure, or one after the caller left, ends it at once. With no key left, the last
  * failure stands.
  */

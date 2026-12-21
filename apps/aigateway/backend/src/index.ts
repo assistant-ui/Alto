@@ -23,7 +23,7 @@ import { callMeter } from "../../../../workers/dashboard/src/lib/ai-spend";
 import { StatewireReject } from "statewire/host";
 import { tool } from "statewire/mcp";
 import { mcpTools, rolesOf } from "../../../shared/mcp.ts";
-import { keyFault, MAX_KEYS, nextKey, restUntil, untilAnswer, withKeys, type Rest } from "./keys";
+import { keyFault, MAX_KEYS, modelFault, nextKey, restUntil, untilAnswer, withKeys, type Rest } from "./keys";
 import { PROVIDERS, type Provider } from "./providers";
 
 /** The paths the host sends the role's calls to (workers/dashboard/src/lib/roles.ts AI_GATEWAY_PATH), and the one before the Alto rename. */
@@ -80,12 +80,13 @@ function plain(e: unknown, keys: readonly string[] = []): { message: string; sta
   };
 }
 
-/** keyFault (./keys.ts) of an AI SDK error: a call's has the answer's body, a stream's its data. */
-function faultOf(e: unknown): Rest | undefined {
+/** What keyFault and modelFault (./keys.ts) read of an AI SDK error: a call's has the answer's body, a stream's its data. */
+function failure(e: unknown): [status: number | undefined, message: string, body: unknown] {
   const { message, status } = plain(e);
   const { responseBody, data } = (e ?? {}) as { responseBody?: unknown; data?: unknown };
-  return keyFault(status, message, responseBody ?? data);
+  return [status, message, responseBody ?? data];
 }
+const faultOf = (e: unknown) => keyFault(...failure(e));
 
 export class Gateway extends DurableObject {
   #sql = (() => {
@@ -227,13 +228,22 @@ export class Gateway extends DurableObject {
     return turn;
   }
 
-  /** Rests the key `e` blames, unless a call alongside already rests it for longer. Whether it blames it. */
+  /**
+   * Whether `e` blames the key, so another may answer. Rests it, unless it only lacks the call's model or a call
+   * alongside already rests it for longer.
+   */
   #blame(id: number, e: unknown): boolean {
     const why = faultOf(e);
     if (!why) return false;
+    if (modelFault(...failure(e))) return true;
     const until = restUntil(why, plain(e).retryAfter, Date.now());
     this.#sql.exec(`UPDATE provider_keys SET rest = ?, rest_until = ? WHERE id = ? AND rest_until < ?`, why, until, id, until);
     return true;
+  }
+
+  /** Whether one of the provider's keys rests because it was limited. */
+  #limited(provider: Provider): boolean {
+    return this.#sql.exec(`SELECT 1 FROM provider_keys WHERE provider = ? AND rest = 'limited' AND rest_until > ?`, provider, Date.now()).toArray().length > 0;
   }
 
   #model(provider: Provider, model: string, apiKey: string, fetch: typeof globalThis.fetch) {
@@ -365,8 +375,11 @@ export class Gateway extends DurableObject {
       // Stopped after it went out, cut off, or limited partway: the provider may have billed it.
       if ((request.signal.aborted && sent) || sent > 1 || (taken && !fault)) count();
       const { message, status } = plain(e, tried);
+      // A limited key may answer soon, whatever the others said.
+      if (fault === "refused" && this.#limited(picked.provider)) return gatewayError(429, "rate_limit_exceeded", `${name} limited or refused the keys saved in AI Gateway. Try again later.`);
+      if (modelFault(...failure(e))) return gatewayError(400, "invalid_request_error", message);
       if (fault === "refused")
-        return gatewayError(403, "invalid_request_error", tried.length > 1 ?`${name} refused or limited every key saved in AI Gateway.` : `${name} refused the key saved in AI Gateway.`, "bad-key");
+        return gatewayError(403, "invalid_request_error", tried.length > 1 ? `${name} refused every key saved in AI Gateway.` : `${name} refused the key saved in AI Gateway.`, "bad-key");
       // A limit inside an accepted answer (200) has no message of its own: the SDK only says it couldn't read it.
       if (fault === "limited") return gatewayError(429, "rate_limit_exceeded", status === 200 ? `${name} limited the call. Try again later.` : message);
       if (status === 400 || status === 404) return gatewayError(400, "invalid_request_error", message);
