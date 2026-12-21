@@ -67,12 +67,14 @@ function gatewayError(status: number, type: string, message: string, code?: stri
   return Response.json({ error: { message, type, ...(code ? { code } : {}) } }, { status, headers: { "cache-control": "no-store" } });
 }
 
-/** What a failure says, without any of `keys` its message may repeat. */
+/** `text` without any of `keys` a provider may repeat in it. */
+const hide = (text: string, keys: readonly string[]) => keys.reduce((t, k) => t.replaceAll(k, "[key]"), text);
+
 function plain(e: unknown, keys: readonly string[] = []): { message: string; status?: number; retryAfter?: string } {
   const err = e as { message?: unknown; statusCode?: unknown; responseHeaders?: Record<string, string> } | undefined;
   const retryAfter = err?.responseHeaders?.["retry-after"];
   return {
-    message: keys.reduce((m, k) => m.replaceAll(k, "[key]"), String(err?.message ?? e)).slice(0, 2000),
+    message: hide(String(err?.message ?? e), keys).slice(0, 2000),
     status: typeof err?.statusCode === "number" ? err.statusCode : undefined,
     retryAfter: typeof retryAfter === "string" ? retryAfter : undefined,
   };
@@ -214,13 +216,14 @@ export class Gateway extends DurableObject {
   }
 
   /** The provider's key whose turn it is (./keys.ts nextKey), now marked used, so a call alongside gets the next. */
-  #nextKey(provider: Provider, tried: ReadonlySet<number>) {
-    const rows = this.#sql.exec(`SELECT id, key, used, rest_until FROM provider_keys WHERE provider = ?`, provider).toArray();
-    const turn = nextKey(
-      rows.map((r) => ({ id: r.id as number, key: r.key as string, used: r.used as number, restUntil: r.rest_until as number })),
-      tried,
-      Date.now(),
-    );
+  #nextKey(provider: Provider, ids: ReadonlySet<number>, tried: readonly string[]) {
+    const keys = this.#sql
+      .exec(`SELECT id, key, used, rest_until FROM provider_keys WHERE provider = ?`, provider)
+      .toArray()
+      .map((r) => ({ id: r.id as number, key: r.key as string, used: r.used as number, restUntil: r.rest_until as number }))
+      // One removed and saved again during the call has a new id.
+      .filter((k) => !tried.includes(k.key));
+    const turn = nextKey(keys, ids, Date.now());
     if (turn) this.#sql.exec(`UPDATE provider_keys SET used = (SELECT COALESCE(MAX(used), 0) + 1 FROM provider_keys) WHERE id = ?`, turn.id);
     return turn;
   }
@@ -269,6 +272,8 @@ export class Gateway extends DurableObject {
     // Requests the current try has sent. Google's SDK sends more to finish a long answer: past the first, some of the
     // answer is made and billed, so another key doesn't start it over.
     let sent = 0;
+    // Whether the provider took the current try's stream.
+    let opened = false;
     const modelWith = (key: string) =>
       this.#model(picked.provider, picked.model, key, (...args) => {
         sent++;
@@ -292,13 +297,15 @@ export class Gateway extends DurableObject {
       // Each try ends where the answer starts (doGenerate's whole answer, a stream's first part of it), so a key that
       // fails hands the call to the next before anything reaches the app.
       const answer = await withKeys({
-        next: (ids) => this.#nextKey(picked.provider, ids),
+        next: (ids) => this.#nextKey(picked.provider, ids, tried),
         call: async ({ id, key, restUntil: rested }) => {
           tried.push(key);
           sent = 0;
+          opened = false;
           const model = modelWith(key);
           const start = async () => {
             const reader = (await model.doStream(opts)).stream.getReader();
+            opened = true;
             return { kind: "stream" as const, id, reader, read: await untilAnswer(reader, faultOf) };
           };
           const answer = streaming ? await start() : { kind: "generated" as const, generated: await model.doGenerate(opts) };
@@ -313,7 +320,8 @@ export class Gateway extends DurableObject {
         const { content, finishReason, usage, providerMetadata, warnings } = answer.generated;
         meter.part({ type: "finish", usage, providerMetadata });
         count();
-        return Response.json({ content, finishReason, usage, providerMetadata, warnings }, { headers: { "cache-control": "no-store" } });
+        const answered = hide(JSON.stringify({ content, finishReason, usage, providerMetadata, warnings }), tried);
+        return new Response(answered, { headers: { "content-type": "application/json", "cache-control": "no-store" } });
       }
       const { id, reader, read } = answer;
       const blame = (e: unknown) => this.#blame(id, e);
@@ -342,7 +350,7 @@ export class Gateway extends DurableObject {
             // Too late for another key, but later calls leave this one alone.
             if (part.type === "error") blame(part.error);
             const out = part.type === "error" ? { type: "error", error: plain(part.error, tried).message } : part;
-            controller.enqueue(enc.encode(`data: ${JSON.stringify(out)}\n\n`));
+            controller.enqueue(enc.encode(`data: ${hide(JSON.stringify(out), tried)}\n\n`));
             return;
           }
         },
@@ -353,10 +361,11 @@ export class Gateway extends DurableObject {
       });
       return new Response(body, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
     } catch (e) {
-      // Stopped after it went out: the provider may have billed it.
-      if (request.signal.aborted && sent) count();
+      const fault = faultOf(e);
+      // Stopped after it went out, cut off, or limited partway: the provider may have billed it.
+      if ((request.signal.aborted && sent) || sent > 1 || (opened && !fault)) count();
       const { message, status } = plain(e, tried);
-      if (faultOf(e) === "refused")
+      if (fault === "refused")
         return gatewayError(403, "invalid_request_error", tried.length > 1 ?`${name} refused or limited every key saved in AI Gateway.` : `${name} refused the key saved in AI Gateway.`, "bad-key");
       if (status === 429) return gatewayError(429, "rate_limit_exceeded", message);
       if (status === 400 || status === 404) return gatewayError(400, "invalid_request_error", message);

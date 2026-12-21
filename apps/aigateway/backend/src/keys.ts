@@ -30,15 +30,16 @@ export function nextKey<K extends Turn>(keys: readonly K[], tried: ReadonlySet<n
 }
 
 /**
- * Whether a failed call says something about its key, so the next one may answer it. Providers also answer a bad key
- * (Google) or spent credit (Anthropic) with a 400, told apart by its message or the codes in its `body` (JSON).
+ * Whether a failed call says something about its key, so the next one may answer it. A bad key (Google) or spent credit
+ * (Anthropic) can come as a 400 too, and a limit inside an accepted answer (OpenAI) as a 400 or 200, told apart by the
+ * message or the codes in the `body` (JSON).
  */
 export function keyFault(status: number | undefined, message: string, body = ""): Rest | undefined {
   if (status === 401 || status === 403) return "refused";
   if (status === 429 || status === 402) return "limited";
-  if (status !== 400) return undefined;
+  if (status !== 400 && status !== 200) return undefined;
   if (/^API key (not valid|expired)/i.test(message) || /"reason":\s*"API_KEY_INVALID"|"code":\s*"invalid_api_key"/.test(body)) return "refused";
-  if (/^Your credit balance is too low|^You have reached your specified .*usage limits/i.test(message) || /"(type|code)":\s*"(billing_error|insufficient_quota)"/.test(body)) return "limited";
+  if (/^Your credit balance is too low|^You have reached your specified .*usage limits/i.test(message) || /"(type|code)":\s*"(billing_error|insufficient_quota|rate_limit_exceeded)"/.test(body)) return "limited";
   return undefined;
 }
 
@@ -86,9 +87,8 @@ export async function withKeys<K extends { id: number }, T>(o: {
 export async function untilAnswer<P extends { type: string; error?: unknown }>(reader: ReadableStreamDefaultReader<P>, fault: (e: unknown) => unknown): Promise<P[]> {
   const read: P[] = [];
   for (;;) {
-    // A stream that breaks here breaks again at the next read, which reports it.
-    const next = await reader.read().catch(() => undefined);
-    if (!next || next.done) return read;
+    const next = await reader.read();
+    if (next.done) return read;
     if (next.value.type === "error" && fault(next.value.error)) {
       void reader.cancel().catch(() => {});
       throw next.value.error;
