@@ -1,8 +1,8 @@
 // Community's LiveWorker (alto.actors.Community): one community, a Discord-style place of channels and messages, in one
 // file. Its data lives in the LiveWorker's own SQLite, and one Statewire host per file (host.ts) serves both doors:
 //
-//   Through Alto, signed in (the page): /sw/stream and /sw/frames, the file's state over Statewire, and its commands
-//   Through Alto, signed in: /files/<id>, the files on messages (files.ts)
+//   Through Alto, signed in (the page, never a CLI or an agent): /sw/stream and /sw/frames, the file's state over Statewire, and its commands
+//   Through Alto, signed in (the page only, too): /files/<id>, the files on messages (files.ts)
 //   Through Alto, for agents: the file's address + /mcp, the host's MCP server, which the manifest declares (alto.mcp)
 //     and the platform hands to onMcp(). The Alto CLI reaches the same tools: `alto attach <link>`, then
 //     `alto community <tool>`.
@@ -20,7 +20,7 @@ import { communityHost, Heard, Store, type AccessEvent, type Person } from "./ho
 const ACCESS_WAIT_MS = 10_000;
 
 /** The part of env.alto this file calls. */
-type Platform = { members(): Promise<{ owner: string }>; people(): Promise<Person[]>; blobs?: Blobs; caller(): { user?: string; roles: string[] } | undefined };
+type Platform = { members(): Promise<{ owner: string }>; people(): Promise<Person[]>; blobs?: Blobs; caller(): { user?: string; roles: string[]; via?: string } | undefined };
 
 export class Community extends DurableObject {
   #store = new Store((query, ...bindings) => this.ctx.storage.sql.exec(query, ...bindings).toArray());
@@ -83,8 +83,12 @@ export class Community extends DurableObject {
     return this.#serve(request);
   }
 
-  /** The page's door: /sw, the host's state and commands, and /files, the files on messages (any other path is 404). */
-  fetch(request: Request): Promise<Response> {
+  /**
+   * The page's door: /sw, the host's state and commands, and /files, the files on messages (any other path is 404). Only the page's: a CLI or an agent
+   * (caller().via) holds its person's role here, and the owner's could remove people. Its door is onMcp, as a member.
+   */
+  async fetch(request: Request): Promise<Response> {
+    if (this.#alto.caller()?.via) return Response.json({ error: "page-only", message: "Only Community's page comes in here. Use the file's MCP server (/mcp)." }, { status: 403 });
     return this.#serve(request);
   }
 }
