@@ -23,7 +23,7 @@ import { callMeter } from "../../../../workers/dashboard/src/lib/ai-spend";
 import { StatewireReject } from "statewire/host";
 import { tool } from "statewire/mcp";
 import { mcpTools, rolesOf } from "../../../shared/mcp.ts";
-import { keyFault, MAX_KEYS, nextKey, restUntil, withKeys, type Rest } from "./keys";
+import { keyFault, MAX_KEYS, nextKey, restUntil, untilAnswer, withKeys, type Rest } from "./keys";
 import { PROVIDERS, type Provider } from "./providers";
 
 /** The paths the host sends the role's calls to (workers/dashboard/src/lib/roles.ts AI_GATEWAY_PATH), and the one before the Alto rename. */
@@ -67,14 +67,23 @@ function gatewayError(status: number, type: string, message: string, code?: stri
   return Response.json({ error: { message, type, ...(code ? { code } : {}) } }, { status, headers: { "cache-control": "no-store" } });
 }
 
-function plain(e: unknown): { message: string; status?: number; retryAfter?: string } {
+/** What a failure says, without any of `keys` its message may repeat. */
+function plain(e: unknown, keys: readonly string[] = []): { message: string; status?: number; retryAfter?: string } {
   const err = e as { message?: unknown; statusCode?: unknown; responseHeaders?: Record<string, string> } | undefined;
   const retryAfter = err?.responseHeaders?.["retry-after"];
   return {
-    message: String(err?.message ?? e).slice(0, 2000),
+    message: keys.reduce((m, k) => m.replaceAll(k, "[key]"), String(err?.message ?? e)).slice(0, 2000),
     status: typeof err?.statusCode === "number" ? err.statusCode : undefined,
     retryAfter: typeof retryAfter === "string" ? retryAfter : undefined,
   };
+}
+
+/** keyFault (./keys.ts) of an AI SDK error: a call's has the answer's body, a stream's its data. */
+function faultOf(e: unknown): Rest | undefined {
+  const { message, status } = plain(e);
+  const { responseBody, data } = (e ?? {}) as { responseBody?: unknown; data?: unknown };
+  const body = responseBody ?? data;
+  return keyFault(status, message, typeof body === "string" ? body : JSON.stringify(body));
 }
 
 export class Gateway extends DurableObject {
@@ -205,22 +214,30 @@ export class Gateway extends DurableObject {
   }
 
   /** The provider's key whose turn it is (./keys.ts nextKey), now marked used, so a call alongside gets the next. */
-  #nextKey(provider: Provider, tried: ReadonlySet<number>): { id: number; key: string; resting: boolean } | undefined {
+  #nextKey(provider: Provider, tried: ReadonlySet<number>) {
     const rows = this.#sql.exec(`SELECT id, key, used, rest_until FROM provider_keys WHERE provider = ?`, provider).toArray();
     const turn = nextKey(
-      rows.map((r) => ({ id: r.id as number, used: r.used as number, restUntil: r.rest_until as number })),
+      rows.map((r) => ({ id: r.id as number, key: r.key as string, used: r.used as number, restUntil: r.rest_until as number })),
       tried,
       Date.now(),
     );
-    if (!turn) return undefined;
-    this.#sql.exec(`UPDATE provider_keys SET used = (SELECT COALESCE(MAX(used), 0) + 1 FROM provider_keys) WHERE id = ?`, turn.id);
-    return { id: turn.id, key: rows.find((r) => r.id === turn.id)!.key as string, resting: turn.restUntil > Date.now() };
+    if (turn) this.#sql.exec(`UPDATE provider_keys SET used = (SELECT COALESCE(MAX(used), 0) + 1 FROM provider_keys) WHERE id = ?`, turn.id);
+    return turn;
   }
 
-  #model(provider: Provider, model: string, key: string) {
-    if (provider === "anthropic") return createAnthropic({ apiKey: key })(model);
-    if (provider === "openai") return createOpenAI({ apiKey: key })(model);
-    return createGoogleGenerativeAI({ apiKey: key })(model);
+  /** Rests the key `e` blames, unless a call alongside already rests it for longer. Whether it blames it. */
+  #blame(id: number, e: unknown): boolean {
+    const why = faultOf(e);
+    if (!why) return false;
+    const until = restUntil(why, plain(e).retryAfter, Date.now());
+    this.#sql.exec(`UPDATE provider_keys SET rest = ?, rest_until = ? WHERE id = ? AND rest_until < ?`, why, until, id, until);
+    return true;
+  }
+
+  #model(provider: Provider, model: string, apiKey: string, fetch: typeof globalThis.fetch) {
+    if (provider === "anthropic") return createAnthropic({ apiKey, fetch })(model);
+    if (provider === "openai") return createOpenAI({ apiKey, fetch })(model);
+    return createGoogleGenerativeAI({ apiKey, fetch })(model);
   }
 
   #count(app: string, usage: unknown) {
@@ -249,11 +266,19 @@ export class Gateway extends DurableObject {
     options.maxOutputTokens = Number.isFinite(asked) && asked > 0 ? Math.min(Math.floor(asked), MAX_OUTPUT_TOKENS) : DEFAULT_OUTPUT_TOKENS;
     if (picked.provider === "anthropic") withRefusalFallback(options, picked.model);
     else delete options.providerOptions;
-    const modelWith = (key: string) => this.#model(picked.provider, picked.model, key);
+    // Requests the current try has sent. Google's SDK sends more to finish a long answer: past the first, some of the
+    // answer is made and billed, so another key doesn't start it over.
+    let sent = 0;
+    const modelWith = (key: string) =>
+      this.#model(picked.provider, picked.model, key, (...args) => {
+        sent++;
+        return fetch(...args);
+      });
     const opts = { ...options, abortSignal: request.signal } as Parameters<ReturnType<typeof modelWith>["doStream"]>[0];
     const name = PROVIDERS[picked.provider].name;
     const streaming = request.headers.get("ai-language-model-streaming") === "true";
-    let tries = 0;
+    // The keys tried, which no answer may repeat.
+    const tried: string[] = [];
     // Counted once, however the call ends: its usage, or for one stopped or cut off, what it sent and streamed (the
     // provider bills those either way), as Alto's own gateway charges it. Nothing for a call refused before answering.
     const meter = callMeter(options);
@@ -264,21 +289,24 @@ export class Gateway extends DurableObject {
       this.#count(app, meter.usage(picked.model));
     };
     try {
-      // Each try ends where the answer starts (doGenerate's whole answer, doStream's first response), so a key that
+      // Each try ends where the answer starts (doGenerate's whole answer, a stream's first part of it), so a key that
       // fails hands the call to the next before anything reaches the app.
       const answer = await withKeys({
-        next: (tried) => this.#nextKey(picked.provider, tried),
-        call: async ({ id, key, resting }) => {
-          tries++;
+        next: (ids) => this.#nextKey(picked.provider, ids),
+        call: async ({ id, key, restUntil: rested }) => {
+          tried.push(key);
+          sent = 0;
           const model = modelWith(key);
-          const answer = streaming ? { kind: "stream" as const, stream: (await model.doStream(opts)).stream } : { kind: "generated" as const, generated: await model.doGenerate(opts) };
-          // Every key was resting, and this one works again.
-          if (resting) this.#sql.exec(`UPDATE provider_keys SET rest = NULL, rest_until = 0 WHERE id = ?`, id);
+          const start = async () => {
+            const reader = (await model.doStream(opts)).stream.getReader();
+            return { kind: "stream" as const, id, reader, read: await untilAnswer(reader, faultOf) };
+          };
+          const answer = streaming ? await start() : { kind: "generated" as const, generated: await model.doGenerate(opts) };
+          // It works again: its rest ends, unless a call alongside has rested it anew.
+          if (rested) this.#sql.exec(`UPDATE provider_keys SET rest = NULL, rest_until = 0 WHERE id = ? AND rest_until = ?`, id, rested);
           return answer;
         },
-        fault: (e) => keyFault(picked.provider, plain(e).status, plain(e).message),
-        rest: ({ id }, why, e) =>
-          void this.#sql.exec(`UPDATE provider_keys SET rest = ?, rest_until = ? WHERE id = ?`, why, restUntil(why, plain(e).retryAfter, Date.now()), id),
+        blame: ({ id }, e) => this.#blame(id, e) && sent <= 1,
         signal: request.signal,
       });
       if (answer.kind === "generated") {
@@ -287,18 +315,19 @@ export class Gateway extends DurableObject {
         count();
         return Response.json({ content, finishReason, usage, providerMetadata, warnings }, { headers: { "cache-control": "no-store" } });
       }
-      const { stream } = answer;
+      const { id, reader, read } = answer;
+      const blame = (e: unknown) => this.#blame(id, e);
       const enc = new TextEncoder();
-      const reader = stream.getReader();
       const body = new ReadableStream<Uint8Array>({
         async pull(controller) {
           for (;;) {
             let next: ReadableStreamReadResult<{ type: string; error?: unknown; usage?: unknown }>;
             try {
-              next = await reader.read();
+              const value = read.shift();
+              next = value ? { done: false, value } : await reader.read();
             } catch (e) {
               count();
-              controller.error(e);
+              controller.error(new Error(plain(e, tried).message));
               return;
             }
             if (next.done) {
@@ -310,7 +339,9 @@ export class Gateway extends DurableObject {
             meter.part(part);
             if (part.type === "raw") continue;
             if (part.type === "finish") count();
-            const out = part.type === "error" ? { type: "error", error: plain(part.error).message } : part;
+            // Too late for another key, but later calls leave this one alone.
+            if (part.type === "error") blame(part.error);
+            const out = part.type === "error" ? { type: "error", error: plain(part.error, tried).message } : part;
             controller.enqueue(enc.encode(`data: ${JSON.stringify(out)}\n\n`));
             return;
           }
@@ -323,10 +354,10 @@ export class Gateway extends DurableObject {
       return new Response(body, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
     } catch (e) {
       // Stopped after it went out: the provider may have billed it.
-      if (request.signal.aborted) count();
-      const { message, status } = plain(e);
-      if (keyFault(picked.provider, status, message) === "refused")
-        return gatewayError(403, "invalid_request_error", tries > 1 ? `${name} refused or limited every key saved in AI Gateway.` : `${name} refused the key saved in AI Gateway.`, "bad-key");
+      if (request.signal.aborted && sent) count();
+      const { message, status } = plain(e, tried);
+      if (faultOf(e) === "refused")
+        return gatewayError(403, "invalid_request_error", tried.length > 1 ?`${name} refused or limited every key saved in AI Gateway.` : `${name} refused the key saved in AI Gateway.`, "bad-key");
       if (status === 429) return gatewayError(429, "rate_limit_exceeded", message);
       if (status === 400 || status === 404) return gatewayError(400, "invalid_request_error", message);
       return gatewayError(502, "internal_server_error", message);

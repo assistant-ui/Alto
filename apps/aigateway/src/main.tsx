@@ -36,7 +36,7 @@ function ProviderKeys({ provider, saved, onChange }: { provider: Provider; saved
           <span className="w-24 shrink-0">{i === 0 && name}</span>
           <code className="text-meta text-muted-foreground">{k.hint}</code>
           <span className="flex-1 text-meta text-muted-foreground">
-            {k.rest && `${k.rest.why === "refused" ? "Refused" : "Limited"} by ${name}, next try ${clock(k.rest.until)}`}
+            {k.rest && `${k.rest.why === "refused" ? "Refused" : "Limited"} by ${name}, resting until ${clock(k.rest.until)}`}
           </span>
           <Button
             type="button"
@@ -90,7 +90,12 @@ function Gateway() {
       setProblem(errorText(e));
     }
   }, []);
-  useEffect(() => void load(), [load]);
+  // Read again when the person comes back: calls meanwhile rest keys and wake them.
+  useEffect(() => {
+    void load();
+    window.addEventListener("focus", load);
+    return () => window.removeEventListener("focus", load);
+  }, [load]);
   const change = async (work: () => Promise<SavedKey[]>) => {
     try {
       setKeys(await work());
