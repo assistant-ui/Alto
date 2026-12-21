@@ -1,4 +1,4 @@
-// AI Gateway's page: the person's provider keys (each shown only by its last four), and which apps called through it.
+// AI Gateway's page: the person's provider keys, several each (each shown only by its last four), and which apps called through it.
 // The keys and the counts are the home file's (backend/src/index.ts), over RPC; the page never holds a key after Save.
 // Becoming the person's AI gateway is Alto's choice, in its Settings under Roles: the page only says so. Drawn with
 // alto-ui: quiet, no spinners, nothing moves.
@@ -18,7 +18,10 @@ function appLabel(app: string): string {
   return app.length > 32 ? `${app.slice(0, 20)}…${app.slice(-6)}` : app;
 }
 
-function KeyRow({ provider, saved, onChange }: { provider: Provider; saved?: SavedKey; onChange: (work: () => Promise<SavedKey[]>) => Promise<boolean> }) {
+const clock = (t: number) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+/** A provider's keys, each by its last four, and a field to add one. Several take turns. */
+function ProviderKeys({ provider, saved, onChange }: { provider: Provider; saved: SavedKey[]; onChange: (work: () => Promise<SavedKey[]>) => Promise<boolean> }) {
   const [draft, setDraft] = useState("");
   const { name, placeholder } = PROVIDERS[provider];
   const save = (e: FormEvent) => {
@@ -27,32 +30,47 @@ function KeyRow({ provider, saved, onChange }: { provider: Provider; saved?: Sav
     if (key) void onChange(() => worker!.call<SavedKey[]>("setKey", provider, key)).then((ok) => ok && setDraft(""));
   };
   return (
-    <form aria-label={`${name} key`} className="flex items-center gap-2 border-b py-2.5" onSubmit={save}>
-      <span className="w-24 shrink-0">{name}</span>
-      {saved ? (
-        <>
-          <code className="flex-1 text-meta text-muted-foreground">{saved.hint}</code>
+    <div className="border-b py-1.5">
+      {saved.map((k, i) => (
+        <div key={k.id} className="flex items-center gap-2 py-1">
+          <span className="w-24 shrink-0">{i === 0 && name}</span>
+          <code className="text-meta text-muted-foreground">{k.hint}</code>
+          <span className="flex-1 text-meta text-muted-foreground">
+            {k.rest && (k.rest.why === "refused" ? `Refused by ${name}; tried again at ${clock(k.rest.until)}` : `Rate limited until ${clock(k.rest.until)}`)}
+          </span>
           <Button
             type="button"
             variant="ghost"
             size="sm"
             onClick={async () =>
-              (await confirm({ title: `Remove the ${name} key?`, text: "Apps using it stop working until you add one.", action: "Remove" })) &&
-              void onChange(() => worker!.call<SavedKey[]>("removeKey", provider))
+              (await confirm({
+                title: `Remove the ${name} key ${k.hint}?`,
+                text: saved.length > 1 ? `Calls go to your other ${name} keys.` : "Apps using it stop working until you add one.",
+                action: "Remove",
+              })) && void onChange(() => worker!.call<SavedKey[]>("removeKey", k.id))
             }
           >
             Remove
           </Button>
-        </>
-      ) : (
-        <>
-          <Input type="password" autoComplete="off" spellCheck={false} aria-label={`${name} API key`} placeholder={placeholder} value={draft} className="h-control flex-1" onChange={(e) => setDraft(e.target.value)} />
-          <Button type="submit" variant="secondary" disabled={!draft.trim()}>
-            Save
-          </Button>
-        </>
-      )}
-    </form>
+        </div>
+      ))}
+      <form aria-label={`${name} key`} className="flex items-center gap-2 py-1" onSubmit={save}>
+        <span className="w-24 shrink-0">{saved.length === 0 && name}</span>
+        <Input
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          aria-label={saved.length ? `Another ${name} API key` : `${name} API key`}
+          placeholder={saved.length ? `Another key (${placeholder})` : placeholder}
+          value={draft}
+          className="h-control flex-1"
+          onChange={(e) => setDraft(e.target.value)}
+        />
+        <Button type="submit" variant="secondary" disabled={!draft.trim()}>
+          {saved.length ? "Add" : "Save"}
+        </Button>
+      </form>
+    </div>
   );
 }
 
@@ -88,10 +106,11 @@ function Gateway() {
     <>
       <p className="py-3 text-muted-foreground">
         Your keys stay in this app. To have it serve your apps' AI calls, open Alto Settings and pick AI Gateway under Roles. Apps never see a key. A call
-        for a provider you have no key for goes to the first provider below that has one, on its default model.
+        for a provider you have no key for goes to the first provider below that has one, on its default model. With several keys for a provider, calls
+        take them in turn, and one that is refused or rate limited sits out while the others answer.
       </p>
       {(Object.keys(PROVIDERS) as Provider[]).map((p) => (
-        <KeyRow key={p} provider={p} saved={keys?.find((k) => k.provider === p)} onChange={change} />
+        <ProviderKeys key={p} provider={p} saved={keys?.filter((k) => k.provider === p) ?? []} onChange={change} />
       ))}
       {problem && <p className="py-2 text-meta text-destructive">{problem}</p>}
       <h2 className="pt-6 pb-2 text-title">Calls, last 30 days</h2>
