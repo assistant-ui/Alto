@@ -981,7 +981,7 @@ const CommunityHost = resource((file: CommunityFile) => {
         },
       }),
       file: tool({
-        description: `A file on a message, by its id (read lists them), with its bytes, up to ${TOOL_BYTES >> 20} MB. A larger one opens in Community, or by a GET of /files/<id> under the community's address with a sign-in for the whole file, not only its MCP server. type says what a picture's bytes are; any other file is application/octet-stream, and its name is only what its member called it.`,
+        description: `A file on a message, by its id (read lists them), with its bytes, up to ${TOOL_BYTES >> 20} MB. A larger one only opens in Community. type says what a picture's bytes are; any other file is application/octet-stream, and its name is only what its member called it.`,
         parameters: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
         annotations: { readOnlyHint: true },
         execute: async ({ id }) => {
