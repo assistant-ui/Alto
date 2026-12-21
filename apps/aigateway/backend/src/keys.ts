@@ -1,10 +1,11 @@
 // How a provider's several keys take turns. A call goes to the key used longest ago that isn't resting; a key the
-// provider refuses (401, 403; Google's 400 for a bad key) or limits (429) rests, and the call goes on to the next one it
-// hasn't tried. A call is tried once per key at most, and only before its answer starts, so nothing is ever sent twice.
+// provider refuses (401, 403; Google's 400 for a bad key) or limits (429, 402; Anthropic's 400 for spent credit) rests,
+// and the call goes on to the next one it hasn't tried. A call is tried once per key at most, and only before its answer
+// starts, so no answer is ever sent twice.
 // No imports: the backend's SQLite holds the keys, and this decides.
 import type { Provider } from "./providers";
 
-/** Why a key rests: the provider refused it, or limited it (rate or quota). */
+/** Why a key rests: the provider refused it, or limited it (rate, quota or credit). */
 export type Rest = "refused" | "limited";
 
 /** The most keys a provider holds, which bounds a call's tries. */
@@ -33,7 +34,8 @@ export function nextKey(keys: readonly Turn[], tried: ReadonlySet<number>, now: 
 /** Whether a failed call says something about its key, so the next one may answer it. */
 export function keyFault(provider: Provider, status: number | undefined, message: string): Rest | undefined {
   if (status === 401 || status === 403) return "refused";
-  if (status === 429) return "limited";
+  if (status === 429 || status === 402) return "limited";
+  if (provider === "anthropic" && status === 400 && /credit balance is too low|reached your specified .*usage limits/i.test(message)) return "limited";
   if (provider === "google" && status === 400 && /API[ _]KEY[ _](NOT[ _]VALID|INVALID)/i.test(message)) return "refused";
   return undefined;
 }

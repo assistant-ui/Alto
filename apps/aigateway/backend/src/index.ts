@@ -205,7 +205,7 @@ export class Gateway extends DurableObject {
   }
 
   /** The provider's key whose turn it is (./keys.ts nextKey), now marked used, so a call alongside gets the next. */
-  #nextKey(provider: Provider, tried: ReadonlySet<number>): { id: number; key: string } | undefined {
+  #nextKey(provider: Provider, tried: ReadonlySet<number>): { id: number; key: string; resting: boolean } | undefined {
     const rows = this.#sql.exec(`SELECT id, key, used, rest_until FROM provider_keys WHERE provider = ?`, provider).toArray();
     const turn = nextKey(
       rows.map((r) => ({ id: r.id as number, used: r.used as number, restUntil: r.rest_until as number })),
@@ -214,7 +214,7 @@ export class Gateway extends DurableObject {
     );
     if (!turn) return undefined;
     this.#sql.exec(`UPDATE provider_keys SET used = (SELECT COALESCE(MAX(used), 0) + 1 FROM provider_keys) WHERE id = ?`, turn.id);
-    return { id: turn.id, key: rows.find((r) => r.id === turn.id)!.key as string };
+    return { id: turn.id, key: rows.find((r) => r.id === turn.id)!.key as string, resting: turn.restUntil > Date.now() };
   }
 
   #model(provider: Provider, model: string, key: string) {
@@ -268,10 +268,13 @@ export class Gateway extends DurableObject {
       // fails hands the call to the next before anything reaches the app.
       const answer = await withKeys({
         next: (tried) => this.#nextKey(picked.provider, tried),
-        call: async ({ key }) => {
+        call: async ({ id, key, resting }) => {
           tries++;
           const model = modelWith(key);
-          return streaming ? { kind: "stream" as const, stream: (await model.doStream(opts)).stream } : { kind: "generated" as const, generated: await model.doGenerate(opts) };
+          const answer = streaming ? { kind: "stream" as const, stream: (await model.doStream(opts)).stream } : { kind: "generated" as const, generated: await model.doGenerate(opts) };
+          // Every key was resting, and this one works again.
+          if (resting) this.#sql.exec(`UPDATE provider_keys SET rest = NULL, rest_until = 0 WHERE id = ?`, id);
+          return answer;
         },
         fault: (e) => keyFault(picked.provider, plain(e).status, plain(e).message),
         rest: ({ id }, why, e) =>

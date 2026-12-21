@@ -36,7 +36,7 @@ function ProviderKeys({ provider, saved, onChange }: { provider: Provider; saved
           <span className="w-24 shrink-0">{i === 0 && name}</span>
           <code className="text-meta text-muted-foreground">{k.hint}</code>
           <span className="flex-1 text-meta text-muted-foreground">
-            {k.rest && (k.rest.why === "refused" ? `Refused by ${name}; tried again at ${clock(k.rest.until)}` : `Rate limited until ${clock(k.rest.until)}`)}
+            {k.rest && `${k.rest.why === "refused" ? "Refused" : "Limited"} by ${name}, next try ${clock(k.rest.until)}`}
           </span>
           <Button
             type="button"
