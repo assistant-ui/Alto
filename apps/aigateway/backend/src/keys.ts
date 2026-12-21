@@ -32,15 +32,32 @@ export function nextKey<K extends Turn>(keys: readonly K[], tried: ReadonlySet<n
 /**
  * Whether a failed call says something about its key, so the next one may answer it. A bad key (Google) or spent credit
  * (Anthropic) can come as a 400 too, and a limit inside an accepted answer (OpenAI) as a 400 or 200, told apart by the
- * message or the codes in the `body` (JSON).
+ * message or the codes of the `body`'s error (JSON, or read already).
  */
-export function keyFault(status: number | undefined, message: string, body = ""): Rest | undefined {
+export function keyFault(status: number | undefined, message: string, body?: unknown): Rest | undefined {
   if (status === 401 || status === 403) return "refused";
   if (status === 429 || status === 402) return "limited";
   if (status !== 400 && status !== 200) return undefined;
-  if (/^API key (not valid|expired)/i.test(message) || /"reason":\s*"API_KEY_INVALID"|"code":\s*"invalid_api_key"/.test(body)) return "refused";
-  if (/^Your credit balance is too low|^You have reached your specified .*usage limits/i.test(message) || /"(type|code)":\s*"(billing_error|insufficient_quota|rate_limit_exceeded)"/.test(body)) return "limited";
+  const codes = errorCodes(body);
+  if (/^API key (not valid|expired)/i.test(message) || codes.some((c) => c === "API_KEY_INVALID" || c === "invalid_api_key")) return "refused";
+  if (/^Your credit balance is too low|^You have reached your specified .*usage limits/i.test(message)) return "limited";
+  if (codes.some((c) => c === "billing_error" || c === "insufficient_quota" || c === "rate_limit_exceeded")) return "limited";
   return undefined;
+}
+
+/** The codes of a provider's own error object, and of nothing else in its answer: a model may write the same words. */
+function errorCodes(body: unknown): unknown[] {
+  type Failure = { code?: unknown; type?: unknown; details?: unknown };
+  let read = body as (Failure & { error?: Failure | null; response?: { error?: Failure | null } }) | null | undefined;
+  if (typeof body === "string")
+    try {
+      read = JSON.parse(body);
+    } catch {
+      return [];
+    }
+  const error = read?.error ?? read?.response?.error ?? read;
+  const details = Array.isArray(error?.details) ? error.details : [];
+  return [error?.code, error?.type, ...details.map((d) => d?.reason)];
 }
 
 /** Until when a key rests: a limited one as long as the provider's retry-after says (60s without one), at most an hour. */

@@ -84,8 +84,7 @@ function plain(e: unknown, keys: readonly string[] = []): { message: string; sta
 function faultOf(e: unknown): Rest | undefined {
   const { message, status } = plain(e);
   const { responseBody, data } = (e ?? {}) as { responseBody?: unknown; data?: unknown };
-  const body = responseBody ?? data;
-  return keyFault(status, message, typeof body === "string" ? body : JSON.stringify(body));
+  return keyFault(status, message, responseBody ?? data);
 }
 
 export class Gateway extends DurableObject {
@@ -272,12 +271,14 @@ export class Gateway extends DurableObject {
     // Requests the current try has sent. Google's SDK sends more to finish a long answer: past the first, some of the
     // answer is made and billed, so another key doesn't start it over.
     let sent = 0;
-    // Whether the provider took the current try's stream.
-    let opened = false;
+    // Whether the provider took the current try.
+    let taken = false;
     const modelWith = (key: string) =>
-      this.#model(picked.provider, picked.model, key, (...args) => {
+      this.#model(picked.provider, picked.model, key, async (...args) => {
         sent++;
-        return fetch(...args);
+        const res = await fetch(...args);
+        taken ||= res.ok;
+        return res;
       });
     const opts = { ...options, abortSignal: request.signal } as Parameters<ReturnType<typeof modelWith>["doStream"]>[0];
     const name = PROVIDERS[picked.provider].name;
@@ -301,11 +302,10 @@ export class Gateway extends DurableObject {
         call: async ({ id, key, restUntil: rested }) => {
           tried.push(key);
           sent = 0;
-          opened = false;
+          taken = false;
           const model = modelWith(key);
           const start = async () => {
             const reader = (await model.doStream(opts)).stream.getReader();
-            opened = true;
             return { kind: "stream" as const, id, reader, read: await untilAnswer(reader, faultOf) };
           };
           const answer = streaming ? await start() : { kind: "generated" as const, generated: await model.doGenerate(opts) };
@@ -363,11 +363,12 @@ export class Gateway extends DurableObject {
     } catch (e) {
       const fault = faultOf(e);
       // Stopped after it went out, cut off, or limited partway: the provider may have billed it.
-      if ((request.signal.aborted && sent) || sent > 1 || (opened && !fault)) count();
+      if ((request.signal.aborted && sent) || sent > 1 || (taken && !fault)) count();
       const { message, status } = plain(e, tried);
       if (fault === "refused")
         return gatewayError(403, "invalid_request_error", tried.length > 1 ?`${name} refused or limited every key saved in AI Gateway.` : `${name} refused the key saved in AI Gateway.`, "bad-key");
-      if (status === 429) return gatewayError(429, "rate_limit_exceeded", message);
+      // A limit inside an accepted answer (200) has no message of its own: the SDK only says it couldn't read it.
+      if (fault === "limited") return gatewayError(429, "rate_limit_exceeded", status === 200 ? `${name} limited the call. Try again later.` : message);
       if (status === 400 || status === 404) return gatewayError(400, "invalid_request_error", message);
       return gatewayError(502, "internal_server_error", message);
     }
