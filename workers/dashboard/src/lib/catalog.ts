@@ -15,7 +15,7 @@
 import { useEffect, useState } from "react";
 import { copyOf } from "../../app-moves";
 import { listApps, type AppSummary } from "./apps";
-import { useAccount } from "./cloud";
+import { accountNow, useAccount } from "./cloud";
 import { openApp } from "./files";
 import { appBytes, appFileText, installFrom, installHosted, servedFrom } from "./hosted";
 import { getSalt } from "./origins";
@@ -244,6 +244,12 @@ function storeAccess(key: string): Promise<boolean> {
     access = { key, open };
   }
   return access.open;
+}
+
+/** Whether the App Store is there for who is signed in now, as useStoreAccess says: false while that is still being asked. */
+export async function storeOpen(): Promise<boolean> {
+  const account = accountNow();
+  return account.status === "signed-in" && Promise.race([storeAccess(`in:${account.user.id}`), Promise.resolve(false)]);
 }
 
 /**

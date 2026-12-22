@@ -26,7 +26,7 @@ import { getTabInfo, openTab, relaunchTab, useTabInfoVersion, useTabs } from "..
 import { PIN, WELCOME_FILE, addHomePin, downloadApp, getApp, getHomeLayout, getHomePins, listApps, onAppsChanged, removeHomePins, setHomeHidden, setHomeLayout, setHomePinView, welcomeHome, type AppSummary, type HomePin, type SavedHome } from "../lib/apps";
 import { forkRefusal } from "../lib/fork";
 import { catalogEntry, loadCatalog, openStoreApp, storeApp, useStoreAccess, type CatalogApp } from "../lib/catalog";
-import { BROWSE_ENTRY, CANVAS_ENTRY, SLOTS, STARTERS, mayListFiles, standInKeys, starterKey } from "../lib/public-apps";
+import { BROWSE_ENTRY, CANVAS_ENTRY, SLOTS, STARTERS, mayListFiles, slotKeys, standInKeys, starterKey } from "../lib/public-apps";
 import { openBrowse } from "../lib/open-browse";
 import { useFiles } from "../lib/use-files";
 import { useOpenApp } from "../lib/use-open-app";
@@ -487,7 +487,7 @@ export function Dashboard() {
   // the apps starts from these.
   const homeApps = [...(apps?.values() ?? [])].filter((a) => !removing.has(a.id));
   // The app here each of SLOTS is, by its id: its icon keeps the slot's key, whatever a saved layout calls it.
-  const inSlot = new Map(Object.entries(SLOTS).flatMap(([key, did]) => { const here = copyOf(homeApps, did); return here ? [[here.id, key] as const] : []; }));
+  const inSlot = slotKeys(homeApps);
   const saved = renamed(kept, inSlot);
   /** Whether an app with this DID is being removed: nothing stands in for it meanwhile, and it is off Home once it is gone (apps.ts removeApp). */
   const leaving = (did: string) => !!copyOf([...(apps?.values() ?? [])].filter((a) => removing.has(a.id)), did);

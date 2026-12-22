@@ -2,7 +2,7 @@
 // scripts/app-stub-client.ts: a small index in memory, so their hosts, folders, menus and Trash can be seen under
 // app:stub. The calls change it as the shell would (workers/dashboard/src/lib/files-app.ts), and a reload starts it
 // over. It holds this device, the Alto cloud with two folders and a file in Trash, a file shared with the person as
-// editor, one of theirs shared with five people, one shared by link, and one of theirs whose app isn't here (install). Open in its app, Share and New are the shell's own windows:
+// editor, one of theirs shared with five people, one shared by link, and one of theirs whose app isn't here (install); with them the apps here, what of it all is on Home, and the App Store. Open in its app, Share and New are the shell's own windows:
 // they stay refused, as outside Alto.
 import { alto, CloudError, type IndexedFile, type IndexedFolder, type FileIndex, type TrashedFile } from "../packages/sdk/src/index.ts";
 
@@ -21,18 +21,31 @@ const embeds = { embeds: true };
 /** One of theirs with a share link that works (in no SDK type yet). */
 const linked = { link: true };
 
-const index: FileIndex = {
+/** On Home (in no SDK type yet). */
+const onHome = { onHome: true };
+/** The apps here, all but Slides on Home (in no SDK type yet). */
+const listed = (name: string, description: string, days: number, version: string) => ({ key: `app:${name.toLowerCase()}`, ...app(name), description, version, added: now - days * DAY, ...(name === "Slides" ? {} : onHome) });
+
+const index: FileIndex & { apps: ReturnType<typeof listed>[]; store: true } = {
+  store: true,
+  apps: [
+    listed("Board", "A board of cards in columns, live for everyone on it.", 40, "0.0.31"),
+    listed("Docs", "Documents people and their agents write together.", 12, "0.0.18"),
+    listed("Markdown", "Plain Markdown files, with a preview beside the text.", 12, "0.0.9"),
+    listed("Notes", "Short notes kept on this device.", 3, "0.0.4"),
+    listed("Slides", "Decks written as text and shown as slides.", 0.1, "0.0.22"),
+  ],
   hosts: [
     { id: "device", label: "This device" },
     { id: "cloud", label: "Alto cloud", folders: true, trash: true },
   ],
   folders: [
-    { id: "work", host: "cloud", name: "Work", parent: "" },
+    { id: "work", host: "cloud", name: "Work", parent: "", ...onHome },
     { id: "plans", host: "cloud", name: "Plans", parent: "work" },
   ],
   files: [
     { key: "device-groceries", title: "Groceries", app: app("Notes"), host: "device", hostLabel: "This device", location: "This device", size: 2_400, at: now - 2 * HOUR },
-    { key: "cloud-roadmap", title: "Roadmap", app: app("Slides"), ...cloud, role: "owner", folder: "plans", size: 48_000, at: now - DAY, openWeb: true, ...embeds, url: `${location.origin}/simon/Work/Plans/Roadmap` },
+    { key: "cloud-roadmap", title: "Roadmap", app: app("Slides"), ...cloud, role: "owner", folder: "plans", ...onHome, size: 48_000, at: now - DAY, openWeb: true, ...embeds, url: `${location.origin}/simon/Work/Plans/Roadmap` },
     { key: "cloud-board", title: "Team board", app: app("Board"), ...cloud, location: "Alto cloud · shared with you", role: "editor", shared: true, ...sharedWith("Ana Sousa", "Simon Reed"), at: now - 3 * DAY },
     { key: "cloud-launch", title: "Launch notes", app: app("Docs"), ...cloud, role: "owner", shared: true, ...sharedWith("Simon Reed", "Theo Park", "Mina Cole", "Jun Ito", "Lea Roy", "Sam Diaz"), ...linked, size: 12_000, at: now - 5 * HOUR },
     { key: "cloud-packing", title: "Packing list", app: app("Markdown"), ...cloud, location: "Alto cloud · shared by link", shared: true, size: 1_200, at: now - 2 * DAY },
@@ -104,11 +117,10 @@ alto.files.emptyTrash = async (shown) => {
   if (shown?.some((s) => !trash.some((t) => t.key === s.key && t.deleted === s.deleted))) throw new CloudError("changed", "Trash changed since it was listed. Nothing was deleted.");
   trash = shown ? trash.filter((t) => !shown.some((s) => s.key === t.key)) : [];
 };
-/** What the stub's Home has: the first Add to Home of a file or folder answers true, the next false. */
-const onHome = new Set<string>();
-const addHome = (id: string) => !onHome.has(id) && !!onHome.add(id);
-alto.files.addToHome = async (key) => addHome(`file:${fileOf(key).key}`);
-alto.files.folders.addToHome = async (host, id) => addHome(`folder:${host}:${folderOf(host, id).id}`);
+/** The first Add to Home of a file or folder answers true, the next false. */
+const addHome = (thing: object) => !("onHome" in thing) && !!Object.assign(thing, onHome);
+alto.files.addToHome = async (key) => addHome(fileOf(key));
+alto.files.folders.addToHome = async (host, id) => addHome(folderOf(host, id));
 alto.files.fork = async (key, { into, from } = {}) => {
   const f = fileOf(key, from);
   if (into) throw new CloudError("unsupported", "The stub has no forks of apps.");
