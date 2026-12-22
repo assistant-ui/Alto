@@ -2320,3 +2320,4 @@ const agentsCallsListed: [Exclude<AgentsCall, ListedAgentsCall>, Exclude<ListedA
 void agentsCallsListed;
 
 export default alto;
+export const throwawayBreak = 1;
