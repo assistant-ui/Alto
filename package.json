@@ -38,6 +38,7 @@
     "alto-ui": "workspace:*",
     "@assistant-ui/trajectory": "0.1.2",
     "aui-auth": "0.5.3",
+    "pdfjs-dist": "6.5.438",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-resizable-panels": "4.21.0",

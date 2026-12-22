@@ -73,6 +73,8 @@ const FEED_POLL_MS = 60_000;
 
 /** Polls a LiveWorker whose check failed is asked again on, for one feed build. */
 const FEED_RETRIES = 30;
+/** How many of a shared file's people a listing names, its owner among them (liveWorkersOf). */
+const LISTED_PEOPLE = 20;
 
 const CHUNK = 1024 * 1024;
 
@@ -115,9 +117,10 @@ export class AppStore extends DurableObject<Env> {
     // open_web: 1 while its owner has it open to the web (its runner holds the grant; this is for listing it).
     // updated: when it last changed, to the minute, as its runner saw it (made, then written to; alto.files.list()).
     // storage: the room for blobs its owner gave it past the 1 GB every file has (its runner holds it; for App info).
+    // link_until: until when a share link of its owner's works (null: none does), as its runner last said.
     // Only the missing ones: any other failure of an ALTER (the object's storage full) throws here, not later as "no such column".
     const has = new Set(sql.exec("SELECT name FROM pragma_table_info('rooms')").toArray().map((c) => c.name));
-    for (const col of ["deleted INTEGER", "title TEXT", "size INTEGER", "open_web INTEGER", "updated INTEGER", "storage INTEGER"]) {
+    for (const col of ["deleted INTEGER", "title TEXT", "size INTEGER", "open_web INTEGER", "updated INTEGER", "storage INTEGER", "link_until INTEGER"]) {
       if (!has.has(col.split(" ")[0]!)) sql.exec(`ALTER TABLE rooms ADD COLUMN ${col}`);
     }
   }
@@ -294,6 +297,11 @@ export class AppStore extends DurableObject<Env> {
     this.ctx.storage.sql.exec(`UPDATE rooms SET open_web = ? WHERE class = ? AND name = ?`, open ? 1 : null, className, name);
   }
 
+  /** Until when a share link of a LiveWorker's works (null: none does), as its runner says. Its owner's listing says one is on. */
+  setLinkUntil(className: string, name: string, until: number | null) {
+    this.ctx.storage.sql.exec(`UPDATE rooms SET link_until = ? WHERE class = ? AND name = ?`, until, className, name);
+  }
+
   /** The room for blobs a LiveWorker's owner gave it, as its runner says (null: the 1 GB every one has). App info lists it. */
   setStorage(className: string, name: string, bytes: number | null) {
     this.ctx.storage.sql.exec(`UPDATE rooms SET storage = ? WHERE class = ? AND name = ?`, bytes, className, name);
@@ -322,9 +330,10 @@ export class AppStore extends DurableObject<Env> {
   /**
    * The LiveWorkers a user owns or holds a role in, newest owned first, with their size once measured and when they
    * last changed (`updated`, once known). `shared`: an owned one has someone else in it. `owner`: whose a granted one
-   * is (their Drive names it).
+   * is (their Drive names it). `people`: a shared one's owner, then who else holds a role in it, the first few, by id and role;
+   * `peopleCount`: how many there are. `link`: a share link of an owned one works now (only its owner sees its links).
    */
-  liveWorkersOf(user: string): { id: string; name: string; role: Role; home?: true; size?: number; openWeb?: true; storage?: number; shared?: true; owner?: string; updated?: number }[] {
+  liveWorkersOf(user: string): { id: string; name: string; role: Role; home?: true; size?: number; openWeb?: true; storage?: number; shared?: true; owner?: string; updated?: number; people?: { id: string; role: Role }[]; peopleCount?: number; link?: true }[] {
     const sql = this.ctx.storage.sql;
     const out: ReturnType<AppStore["liveWorkersOf"]> = [];
     const home = this.homeOf(user);
@@ -334,8 +343,12 @@ export class AppStore extends DurableObject<Env> {
       ...(typeof r.storage === "number" ? { storage: r.storage } : {}),
       ...(typeof r.updated === "number" ? { updated: r.updated } : {}),
     });
+    const people = (r: Record<string, unknown>, owner: string) => {
+      const granted = sql.exec(`SELECT user, role, COUNT(*) OVER () AS n FROM grants WHERE class = ? AND name = ? ORDER BY rowid LIMIT ?`, r.class as string, r.name as string, LISTED_PEOPLE - 1).toArray();
+      return { people: [{ id: owner, role: "owner" as const }, ...granted.map((g) => ({ id: g.user as string, role: g.role as Role }))], peopleCount: 1 + ((granted[0]?.n as number | undefined) ?? 0) };
+    };
     const owned = sql.exec(
-      `SELECT r.class, r.name, r.size, r.open_web, r.storage, r.updated, EXISTS (SELECT 1 FROM grants g WHERE g.class = r.class AND g.name = r.name) AS shared FROM rooms r WHERE r.owner = ? AND r.deleted IS NULL ORDER BY r.rowid DESC`,
+      `SELECT r.class, r.name, r.size, r.open_web, r.storage, r.updated, r.link_until, EXISTS (SELECT 1 FROM grants g WHERE g.class = r.class AND g.name = r.name) AS shared FROM rooms r WHERE r.owner = ? AND r.deleted IS NULL ORDER BY r.rowid DESC`,
       user,
     );
     for (const r of owned.toArray()) {
@@ -346,7 +359,8 @@ export class AppStore extends DurableObject<Env> {
         role: "owner",
         ...(isHome && { home: true as const }),
         ...size(r),
-        ...(r.shared ? { shared: true as const } : {}),
+        ...(r.shared ? { shared: true as const, ...people(r, user) } : {}),
+        ...(typeof r.link_until === "number" && r.link_until > Date.now() ? { link: true as const } : {}),
       });
     }
     const granted = sql.exec(
@@ -354,7 +368,7 @@ export class AppStore extends DurableObject<Env> {
       user,
     );
     for (const r of granted.toArray()) {
-      out.push({ id: liveWorkerId({ host: "cloud", name: r.class as string, key: r.name as string }), name: r.class as string, role: r.role as Role, ...size(r), shared: true, owner: r.owner as string });
+      out.push({ id: liveWorkerId({ host: "cloud", name: r.class as string, key: r.name as string }), name: r.class as string, role: r.role as Role, ...size(r), shared: true, owner: r.owner as string, ...people(r, r.owner as string) });
     }
     return out;
   }

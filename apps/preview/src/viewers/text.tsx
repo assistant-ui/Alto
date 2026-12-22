@@ -1,0 +1,71 @@
+// Text and code, in color where its language is known, and Markdown as the document it makes (document.tsx). A long one shows its start: the rest is a download away.
+import { BookOpen01Icon, SourceCodeIcon, TextWrapIcon } from "@hugeicons/core-free-icons";
+import { IconButton, Segments } from "alto-ui/kit";
+import { Code, CopyButton } from "alto-ui/kit/code";
+import { useEffect, useRef, useState, type ComponentType } from "react";
+import { extensionOf } from "../../backend/src/kinds";
+import { Tools, type ViewerProps } from "../viewer";
+
+/** What is shown at most, and what is colored or read as Markdown at most, in bytes: past these the page slows down. */
+const MOST = 2 * 1024 * 1024;
+const COLORED = 300 * 1024;
+const MARKDOWN = new Set(["md", "markdown"]);
+const PROSE = new Set(["", "txt", "md", "markdown", "log", "tex"]);
+
+export default function Text({ reader, onReady, onFail }: ViewerProps) {
+  const { name, size } = reader.original;
+  const language = extensionOf(name) || name.toLowerCase();
+  const [text, setText] = useState<string>();
+  const [Document, setDocument] = useState<ComponentType<{ text: string }>>();
+  const [view, setView] = useState<"read" | "source">("read");
+  const markdown = MARKDOWN.has(extensionOf(name)) && size <= COLORED;
+  const [wrap, setWrap] = useState(PROSE.has(extensionOf(name)));
+  const tell = useRef({ onReady, onFail });
+  tell.current = { onReady, onFail };
+  useEffect(() => {
+    let here = true;
+    // Without its reader a document is still there to see, as its source.
+    Promise.all([reader.range(0, Math.min(size, MOST)), markdown ? import("./document").catch(() => undefined) : undefined]).then(
+      ([bytes, document]) => {
+        if (!here) return;
+        setDocument(() => document?.default);
+        setText(new TextDecoder().decode(bytes));
+        tell.current.onReady();
+      },
+      (e: unknown) => here && tell.current.onFail(e instanceof Error ? e.message : String(e)),
+    );
+    return () => void (here = false);
+  }, [reader, size, markdown]);
+  const reading = !!Document && view === "read";
+  return (
+    <div className="text">
+      <div className="text-scroll" data-wrap={wrap || reading || undefined}>
+        {text !== undefined && (Document && reading ? <Document text={text} /> : <Code bare code={text} language={size <= COLORED ? language : ""} title={name} />)}
+        {size > MOST && <p className="quiet">This is its first 2 MB. Download it for the rest.</p>}
+      </div>
+      {text !== undefined && (
+        <Tools label="Text">
+          {Document && (
+            <Segments
+              label="View"
+              value={view}
+              options={[
+                { value: "read", label: "Read", icon: BookOpen01Icon },
+                { value: "source", label: "Source", icon: SourceCodeIcon },
+              ]}
+              onChange={setView}
+            />
+          )}
+          {!reading && (
+            <>
+              <span className="fact">{(text.split("\n").length - (text.endsWith("\n") ? 1 : 0)).toLocaleString()} lines</span>
+              <span className="pill-line" />
+              <IconButton icon={TextWrapIcon} label="Wrap lines" side="top" on={wrap} onClick={() => setWrap((w) => !w)} />
+            </>
+          )}
+          <CopyButton text={text} label="Copy all" />
+        </Tools>
+      )}
+    </div>
+  );
+}

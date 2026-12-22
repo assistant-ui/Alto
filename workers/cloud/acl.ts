@@ -63,6 +63,10 @@ export async function keyHash(key: string): Promise<string> {
   return sha256Hex(enc.encode(key));
 }
 
+/** Until when some link of these lets people in (one that never expires: the largest number), or null when none does. */
+export const linkUntil = (links: Record<string, Link>, now: number): number | null =>
+  liveLinks(links, now).reduce<number | null>((until, l) => Math.max(until ?? 0, l.expiresAt ?? Number.MAX_SAFE_INTEGER), null);
+
 /** A link's key: HMAC(secret, id), 24 bytes, base64url (the form share links carry). */
 export async function linkKey(secret: string, id: string): Promise<string> {
   const k = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);

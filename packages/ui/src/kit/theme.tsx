@@ -48,7 +48,7 @@ new MutationObserver(() => chosen && apply()).observe(document.head, { childList
 addEventListener("load", () => chosen && apply(), true);
 SYSTEM.addEventListener("change", () => changed.forEach((tell) => tell()));
 
-const isDark = () => (chosen ? chosen === "dark" : SYSTEM.matches);
+export const isDark = () => (chosen ? chosen === "dark" : SYSTEM.matches);
 export function setDark(dark: boolean) {
   // The same as the system is following it again.
   chosen = dark === SYSTEM.matches ? undefined : dark ? "dark" : "light";

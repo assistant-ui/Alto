@@ -30,8 +30,8 @@ export function usePanels() {
   return control;
 }
 
-/** Gray while the right or bottom panel is open. The left one is a sidebar: it being there says it. */
-function PanelToggle({ side, close = false }: { side: Side; close?: boolean }) {
+/** Gray while the right or bottom panel is open. The left one is a sidebar: it being there says it. For an app's own bar, with `toggles` false for that panel. */
+export function PanelToggle({ side, close = false }: { side: Side; close?: boolean }) {
   const { isOpen, toggle } = usePanels();
   const open = isOpen(side);
   const { key, open: shown, closed } = SIDES[side];

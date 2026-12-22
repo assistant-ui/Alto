@@ -25,13 +25,13 @@ import {
 import type { FileIndex, IndexedFile, TrashedFile } from "@alto-os/sdk";
 import { Menu as MenuRoot, MenuContent, MenuContextTrigger } from "@ui-sdk/react/menu";
 import { ago } from "alto-ui/ago";
-import { Icon, Item, Line, ScrollFade, Skeleton, SkeletonReveal, Sub } from "alto-ui/kit";
+import { Avatar, AvatarGroup, cx, Icon, Item, Line, ScrollFade, Skeleton, SkeletonReveal, Sub } from "alto-ui/kit";
 import { CopyButton } from "alto-ui/kit/code";
 import { usePanels } from "alto-ui/kit/panels";
 import { createContext, useContext, useEffect, useRef, type DragEvent, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { canMove, daysLeft, fileKind, formatSize, ownsFile, pathTo } from "alto-ui/files";
-import { countIn, folderEntries, hostLabel, items, missingFrom, placeName, placeOf, samePlace, sharing, whereFile, whereIs, type Entry, type Place, type SortBy } from "./files";
+import { countIn, folderEntries, hasLink, hostLabel, items, missingFrom, peopleIn, placeName, placeOf, samePlace, sharing, whereFile, whereIs, type Entry, type Place, type SortBy } from "./files";
 
 export type View = "icons" | "list" | "columns";
 export const SORTS: { value: SortBy; label: string }[] = [
@@ -135,12 +135,20 @@ function Name({ entry }: { entry: Entry }) {
   );
 }
 
+/** Who a shared file is shared with, and a link when one opens it; only that it is shared, where its host says neither. */
 function SharedMark({ entry }: { entry: Entry }) {
   if (entry.kind !== "file" || !entry.file.shared) return null;
+  const shared = peopleIn(entry.file);
+  const link = hasLink(entry.file);
   return (
-    <span className="shared-mark" role="img" aria-label="Shared">
-      <Icon name={UserMultipleIcon} size={14} />
-    </span>
+    <>
+      {shared && <AvatarGroup label={`Shared, ${shared.count} ${shared.count === 1 ? "person" : "people"}`} people={shared.people} count={shared.count} max={4} size={20} />}
+      {(link || !shared) && (
+        <span className={cx("shared-mark", link && "is-link")} role="img" aria-label={link ? "Shared by link" : "Shared"}>
+          <Icon name={link ? Link01Icon : UserMultipleIcon} size={14} />
+        </span>
+      )}
+    </>
   );
 }
 
@@ -533,6 +541,7 @@ export function About({ entry, bare }: { entry: Entry | undefined; bare?: boolea
   }
   const f = entry.file;
   const shared = sharing(f);
+  const within = peopleIn(f);
   return (
     <div className="about">
       {head}
@@ -546,7 +555,7 @@ export function About({ entry, bare }: { entry: Entry | undefined; bare?: boolea
         <Fact name="Where">{whereFile(index, f)}</Fact>
         {f.at !== undefined && <Fact name="Opened">{sentence(ago(f.at))}</Fact>}
         {shared && <Fact name="Sharing">{sentence(shared)}</Fact>}
-        {f.role && <Fact name="You">{ROLES[f.role]}</Fact>}
+        {f.role && !within?.people.some((p) => p.you) && <Fact name="You">{ROLES[f.role]}</Fact>}
         {f.workspace !== undefined && <Fact name="Holds">{f.workspace} {f.workspace === 1 ? "file" : "files"}</Fact>}
         {f.install && <Fact name="App">{f.app.name} isn't on this device yet. Opening the file gets it.</Fact>}
         {f.url && (
@@ -558,6 +567,24 @@ export function About({ entry, bare }: { entry: Entry | undefined; bare?: boolea
           </Fact>
         )}
       </dl>
+      {within && (
+        <section className="about-people">
+          <h4>People</h4>
+          <ul aria-label="People">
+            {within.people.map((p, i) => (
+              <li key={i}>
+                <Avatar name={p.name} image={p.image} size={24} />
+                <span>
+                  {p.name}
+                  {p.you && <small> (you)</small>}
+                </span>
+                <small>{ROLES[p.role]}</small>
+              </li>
+            ))}
+          </ul>
+          {within.count > within.people.length && <p>And {within.count - within.people.length} more</p>}
+        </section>
+      )}
     </div>
   );
 }
@@ -632,7 +659,7 @@ function Nothing() {
     <>
       <p>{place.folder ? "This folder is empty." : `No files on ${placeName(b.index, place)} yet.`}</p>
       {b.newFile && (
-        <button type="button" className="solid-btn" onClick={b.newFile}>
+        <button type="button" className="outline-btn" onClick={b.newFile}>
           New file
         </button>
       )}
