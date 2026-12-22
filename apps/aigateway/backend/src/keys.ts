@@ -1,9 +1,9 @@
 // How a provider's several keys serve its calls. Calls stay on one key, the current one, as a provider's prompt cache is
 // never shared between organizations: a conversation that changed key each turn would pay for its whole prompt each time.
-// A key the provider refuses or limits (keyFault) rests, unless it only lacks the call's model (modelFault), and the
-// call goes on to the next one it hasn't tried. The key that answers it is the current one from then on, also once the
-// other is back. After a key that only lacked the model, just that model's calls go there, and try the other last.
-// A call is tried once per key at most, and only before its answer starts, so no answer is ever sent twice.
+// A key the provider refuses or limits (keyFault) rests, and the call goes on to the next one it hasn't tried. The key
+// that answers it is the current one from then on, also once the other is back. A key that only lacks the call's model
+// (modelFault) sits out that model's calls instead, and stays the current one for the others. A call is tried once per
+// key at most, and only before its answer starts, so no answer is ever sent twice.
 // No imports: the backend's SQLite holds the keys, and this decides.
 
 /** Why a key rests: the provider refused it, or limited it (rate, quota or credit). */
@@ -22,19 +22,24 @@ export interface KeyState {
   used: number;
   /** When it may serve again (ms); 0 or past, it serves now. */
   restUntil: number;
-  /** Whether it was lately refused the call's model. */
-  missing: boolean;
+  /** Until when it sits out the call's model, which it was refused (ms); 0 or past, it doesn't. */
+  lacksUntil: number;
 }
 
 /** The order calls prefer keys in: the one they moved to last, then the one added first. The first is the current key. */
-export const byUse = (a: KeyState, b: KeyState) => b.used - a.used || a.id - b.id;
+export const byUse = (a: Pick<KeyState, "id" | "used">, b: Pick<KeyState, "id" | "used">) => b.used - a.used || a.id - b.id;
 
-/** The key a call tries next: the first ready one by byUse, not tried yet, those missing its model last. With none ready on its first try, the one that rests least. */
+/**
+ * The key a call tries next: the first ready one by byUse, not tried yet. With none ready on its first try, the one that
+ * rests least, and of those that only lack the model the one refused it longest ago. So a model no key has costs one try
+ * a call, and a key given access to it is found.
+ */
 export function nextKey<K extends KeyState>(keys: readonly K[], tried: ReadonlySet<number>, now: number): K | undefined {
-  const ready = keys.filter((k) => k.restUntil <= now && !tried.has(k.id)).sort((a, b) => Number(a.missing) - Number(b.missing) || byUse(a, b));
+  const ready = keys.filter((k) => k.restUntil <= now && k.lacksUntil <= now && !tried.has(k.id)).sort(byUse);
   if (ready[0]) return ready[0];
   if (tried.size) return undefined;
-  return [...keys].sort((a, b) => a.restUntil - b.restUntil || byUse(a, b))[0];
+  const rest = (k: K) => Math.max(k.restUntil, now);
+  return [...keys].sort((a, b) => rest(a) - rest(b) || a.lacksUntil - b.lacksUntil || byUse(a, b))[0];
 }
 
 /**
