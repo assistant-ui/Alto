@@ -352,6 +352,10 @@ export class Store {
   dropFile(id: string): void {
     this.#sql(`UPDATE files SET dropped = 1 WHERE id = ? AND message IS NULL`, id);
   }
+  /** Every upload of someone who is gone that no message took: only they could send or take off those. */
+  dropUnsent(author: string): void {
+    this.#sql(`UPDATE files SET dropped = 1 WHERE author = ? AND message IS NULL`, author);
+  }
   /** Drops the oldest uploads of `author` that no message took, past `bytes` or `count` of them. */
   trimFiles(author: string, bytes: number, count: number): void {
     for (const r of this.#sql(`SELECT id, size FROM files WHERE author = ? AND message IS NULL AND dropped = 0 ORDER BY at DESC, rowid DESC`, author)) if ((bytes -= Number(r.size)) < 0 || --count < 0) this.dropFile(String(r.id));
@@ -850,6 +854,8 @@ const CommunityHost = resource((file: CommunityFile) => {
       m.role = null;
       m.admin = false;
       line(m.id, "removed", at);
+      file.store.dropUnsent(m.id);
+      void file.files.sweep();
       for (const attach of open.get(m.id)?.values() ?? []) attach?.revoke();
       return { user };
     },
@@ -888,7 +894,11 @@ const CommunityHost = resource((file: CommunityFile) => {
       // Someone removed: that was said as it happened, and being on the file again doesn't let them in.
       if (file.store.isRemoved(event.user)) return {};
       if (event.type === "granted") line(event.user, "joined", at);
-      if (event.type === "revoked" || event.type === "left") line(event.user, "left", at);
+      if (event.type === "revoked" || event.type === "left") {
+        line(event.user, "left", at);
+        file.store.dropUnsent(event.user);
+        void file.files.sweep();
+      }
       return {};
     },
   });
