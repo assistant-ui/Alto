@@ -18,6 +18,7 @@ import { appManifest, installFrom, servedFrom } from "./hosted";
 import { askWithout, tellOther, type WithoutQuestion } from "./home-question";
 import { firstPartyDids } from "../../app-moves";
 import { SO_FAR_MS } from "./so-far";
+import { usesServices } from "./swbn/manifest";
 import { parseUpdateManifest, pickUpdate } from "./swbn/updates";
 import { canMakeOnHosts, classesOf, createFile, lastPlace, newHosts } from "./picker";
 import { noteDraft, startsAsDraft, takeBlank } from "./drafts";
@@ -840,6 +841,9 @@ export function fileUrl(f: Pick<HomeFile, "path" | "host" | "app">, origin: stri
   return `${origin}${f.path}${ext && !f.path.toLowerCase().endsWith(`.${ext}`) ? `.${ext}` : ""}`;
 }
 
+/** Whether a file has a History sheet: its owner's, on a host that keeps history, of an app that works with no outside service (workers/cloud/history.ts). */
+export const hasHistory = (f: HomeFile): boolean => keepsHistory(f.host) && !!f.liveWorker && f.role === "owner" && !f.workspace && !f.install && !usesServices(f.app);
+
 /**
  * What alto.files.all() answers: every file, read-only, and every host, this device first. `states`: the hosts whose
  * files aren't all in it, which only Browse reads (`state` on the host; apps/browse/src/files.ts), so it is in no SDK type.
@@ -854,7 +858,7 @@ export function fileIndex(
   const ids = [DEVICE, CLOUD, ...savedHosts];
   for (const f of files) if (!ids.includes(f.host)) ids.push(f.host);
   return {
-    hosts: ids.map((id) => ({ id, label: hostLabel(id), ...(id === CLOUD ? { folders: true as const, trash: true as const } : {}), ...(keepsHistory(id) ? { history: true as const } : {}), ...(states.has(id) ? { state: states.get(id) } : {}) })),
+    hosts: ids.map((id) => ({ id, label: hostLabel(id), ...(id === CLOUD ? { folders: true as const, trash: true as const } : {}), ...(states.has(id) ? { state: states.get(id) } : {}) })),
     folders: folders.map((f) => ({ id: f.id, host: f.host, name: f.name, parent: f.parent })),
     files: files.map((f) => ({
       key: f.key,
@@ -874,6 +878,7 @@ export function fileIndex(
       ...(f.role ? { role: f.role } : {}),
       ...(f.folder ? { folder: f.folder } : {}),
       ...(fileUrl(f, location.origin) ? { url: fileUrl(f, location.origin) } : {}),
+      ...(hasHistory(f) ? { history: true as const } : {}),
       // The installed forks of its app, for a file that can be forked (alto.files.fork).
       ...(mayFork(f) && forksOf(f.app, apps).length ? { forks: forksOf(f.app, apps).map((a) => ({ did: a.bundleId, name: a.name })) } : {}),
     })),

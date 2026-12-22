@@ -25,9 +25,10 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   undo that. Nothing changes in an app's code. After a restore the LiveWorker starts again on the older data, its sockets
   closed, and `onUpgrade` runs again from the build that data last ran on. SQL and KV go back; blobs
   (`env.alto.blobs`), schedules, sign-ins and sharing stay as they are, so a row may name a blob that is gone. A file
-  keeps its last 20 copies, at most 1 GB together, each for 30 days.
-- `alto.files.history(key)` (the Files app only) opens that sheet. `alto.files.all()` marks a host that keeps history with
-  `history: true`: the Alto cloud, and any other whose sign-in metadata says `alto_history`.
+  keeps its last 20 copies, at most 1 GB together, each for 30 days. An app that works with an outside service (its
+  manifest lists a host in `alto.network`, or has `alto.connections`) has no history: nothing of its files is copied.
+- `alto.files.history(key)` (the Files app only) opens that sheet, for a file `alto.files.all()` gives with
+  `history: true`: its owner's, on the Alto cloud or a host whose sign-in metadata says `alto_history`.
 
 ## 0.0.3
 

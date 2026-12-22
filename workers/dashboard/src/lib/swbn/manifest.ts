@@ -260,6 +260,13 @@ export function parseConnections(v: unknown): ConnectionsInfo | undefined {
   return out.github || out.atproto || out.custom ? out : undefined;
 }
 
+/**
+ * Whether an app works with an outside service: its backend may reach a host (alto.network), or it uses the person's
+ * connections (alto.connections). Any app that signs in to one does. Hosts keep no copies of its files
+ * (workers/cloud/history.ts).
+ */
+export const usesServices = (app: { network?: "public" | readonly string[]; connections?: ConnectionsInfo }): boolean => !!app.network?.length || !!app.connections;
+
 /** A page's path as alto.embeddable lists it: on the app's origin, never the sandbox's own (/__alto/). */
 const EMBEDDABLE_PATH = /^\/(?!\/|\\|__alto\/)[^?#\s]{0,255}$/;
 

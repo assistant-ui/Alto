@@ -15,7 +15,7 @@ const cloud = { host: "cloud", hostLabel: "Alto cloud", location: "Alto cloud" }
 const index: FileIndex = {
   hosts: [
     { id: "device", label: "This device" },
-    { id: "cloud", label: "Alto cloud", folders: true, trash: true, history: true },
+    { id: "cloud", label: "Alto cloud", folders: true, trash: true },
   ],
   folders: [
     { id: "work", host: "cloud", name: "Work", parent: "" },
@@ -23,7 +23,7 @@ const index: FileIndex = {
   ],
   files: [
     { key: "device-groceries", title: "Groceries", app: app("Notes"), host: "device", hostLabel: "This device", location: "This device", size: 2_400, at: now - 2 * HOUR },
-    { key: "cloud-roadmap", title: "Roadmap", app: app("Slides"), ...cloud, role: "owner", folder: "plans", size: 48_000, at: now - DAY, openWeb: true, url: `${location.origin}/simon/Work/Plans/Roadmap` },
+    { key: "cloud-roadmap", title: "Roadmap", app: app("Slides"), ...cloud, role: "owner", folder: "plans", size: 48_000, history: true, at: now - DAY, openWeb: true, url: `${location.origin}/simon/Work/Plans/Roadmap` },
     { key: "cloud-board", title: "Team board", app: app("Board"), ...cloud, location: "Alto cloud · shared with you", role: "editor", shared: true, at: now - 3 * DAY },
     { key: "cloud-recipes", title: "Recipes", app: app("Recipes"), ...cloud, role: "owner", install: true },
   ],

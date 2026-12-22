@@ -9,6 +9,10 @@
 // moment of the data, and needs nothing of its host but the copier. Another host makes its copies its own way and keeps
 // these rules and calls (the host kit carries them): altod copies the box's SQLite file (packages/altod/src/history.ts).
 //
+// Not for an app that works with an outside service (usesServices: Mail, Calendar, AI Gateway, what reads GitHub). What its
+// files hold is mostly that service's, which has a trash of its own, or the keys to it, and signing out or removing a key
+// must leave none of it here.
+//
 // Only the file's owner, and only from Alto's own page (never an app, a CLI or an agent): what a copy holds may be gone
 // from the file since, and nobody else on it could tell that it is still here.
 //
@@ -16,7 +20,9 @@
 // shared with, its links, its blobs, its schedules and its agents. What the copier can't copy (fork-copy.ts, Limits: a
 // contentless FTS5 table's index) comes back empty. The app doesn't go back to an older build: data from before an
 // update has the running build's onUpgrade run on it again.
+import { usesServices } from "../dashboard/src/lib/swbn/manifest";
 import type { Release } from "../dashboard/src/lib/swbn/release";
+import type { Deployed } from "./deploy";
 
 /** The most copies one file keeps, and their bytes together: past either, the oldest go. */
 const COPIES = 20;
@@ -55,9 +61,16 @@ export function keptCopies<T extends Pick<FileCopy, "id" | "at" | "bytes">>(copi
 
 type Refusal = { code: string; message: string; status: number };
 
-/** Who may see and restore a file's copies: its owner (from Alto's own page: the runner refuses any other caller, shellOnlyCall). */
-export function historyCaller(method: string, isOwner: boolean): Refusal | undefined {
+/** Whether a file is copied before `build` first runs on it, and before a restore. */
+export const keepsCopies = (build: Pick<Deployed, "network" | "connections">): boolean => !usesServices(build);
+
+/**
+ * Who may see and restore a file's copies: its owner (from Alto's own page: the runner refuses any other caller,
+ * shellOnlyCall), while the build it runs is one whose files are copied.
+ */
+export function historyCaller(method: string, isOwner: boolean, running?: Pick<Deployed, "network" | "connections">): Refusal | undefined {
   if (method !== "GET" && method !== "POST") return { code: "method", message: "GET or POST.", status: 405 };
   if (!isOwner) return { code: "forbidden", message: "Only the file's owner can see its history and restore it.", status: 403 };
+  if (running && !keepsCopies(running)) return { code: "no-history", message: "This file's app works with an outside service, so Alto keeps no copies of the file.", status: 409 };
   return undefined;
 }

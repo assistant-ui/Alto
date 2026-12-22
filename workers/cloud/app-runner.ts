@@ -44,7 +44,7 @@ import { NO_STORE, fail, json } from "./answers";
 import { forkAsk, forkCaller, forkTarget } from "./fork";
 import { shellOnlyCall } from "../dashboard/src/lib/shell-calls";
 import { COPIER, COPIER_CLASS, copyDatabase, type CopierStub, type CopySink } from "./fork-copy";
-import { COPY_MS, historyCaller, keptCopies, shownCopy, type FileCopy, type Ran } from "./history";
+import { COPY_MS, historyCaller, keepsCopies, keptCopies, shownCopy, type FileCopy, type Ran } from "./history";
 import type { KeysRefusal } from "./app-store";
 import { AGENT_REFUSED } from "./names";
 import { LIMITS, TooBig, appHeaders, didFetcher, getPublic, inviteNoticeKey, isAgentCall, jsonBody, listedKey, log, readFeed, shellOrigins, signedOut, urlKey, withoutPlatformHeaders, type Call, type Env, type Invite, type Notice, type Profile, type R2BucketLike } from "./worker";
@@ -1439,7 +1439,7 @@ export class AppRunner extends DurableObject<Env> {
 
   /** GET _history: the file's copies. POST { restore }: its data is that copy's again, for everyone on it, and `undo` is the copy of what it was. */
   async #historyCall(request: Request, meta: Meta, isOwner: boolean): Promise<Response> {
-    const refused = historyCaller(request.method, isOwner);
+    const refused = historyCaller(request.method, isOwner, this.#running());
     if (refused) return fail(refused.code, refused.message, refused.status);
     if (request.method === "GET") return json({ copies: this.#copies().map(shownCopy) });
     const body = (await jsonBody(request)) as { restore?: unknown } | null | undefined;
@@ -1573,14 +1573,14 @@ export class AppRunner extends DurableObject<Env> {
 
   /**
    * What comes before the app starts on the file's data, or nothing: a restore that was cut off is finished, and before
-   * a newer build's first run the file is copied as the build before left it. Once per build that ran ("ran-kept"): a
+   * a newer build's first run the file is copied as the build before left it (keepsCopies). Once per build that ran ("ran-kept"): a
    * hook that throws has written some of its changes when it runs again. A copy that can't be made doesn't hold the
    * update back.
    */
   #dataFirst(running: Deployed): Promise<void> | undefined {
     if (this.#kv.get("restoring")) return this.#finishRestore();
     const ran = this.#kv.get<Ran>("ran");
-    if (!ran || !releaseLess(releaseOf(ran), releaseOf(running)) || this.#kv.get("ran-kept")) return undefined;
+    if (!ran || !releaseLess(releaseOf(ran), releaseOf(running)) || this.#kv.get("ran-kept") || !keepsCopies(running)) return undefined;
     return this.#asCopier(async () => {
       try {
         await this.#keepCopy("update", running);
