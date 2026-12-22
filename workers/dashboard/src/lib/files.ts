@@ -882,6 +882,8 @@ export function fileIndex(
       // Read by Browse (apps/browse/src/files.ts peopleIn, hasLink), in no SDK type yet. The cloud's word alone, not another host's.
       ...(f.host === CLOUD && f.people ? { people: f.people, peopleCount: f.peopleCount } : {}),
       ...(f.host === CLOUD && f.link ? { link: true } : {}),
+      // Its app lets other apps show its files (alto.embedFile): Browse shows it at its `url`. In no SDK type yet, too.
+      ...(f.host === CLOUD && !f.draft && f.app.embeddableFiles ? { embeds: true } : {}),
       ...(f.workspace ? { workspace: f.workspace.length } : {}),
       ...(f.install ? { install: true as const } : {}),
       ...(f.openWeb ? { openWeb: true as const } : {}),

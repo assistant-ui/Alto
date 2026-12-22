@@ -1,5 +1,6 @@
-// What is in the place Browse is at, three ways: icons, a list, and columns that go a folder deeper to the right. A press
-// selects, a double press opens (one press on a touch screen), and a right press or a long one opens what can be done.
+// What is in the place Browse is at, four ways: icons, a list, columns that go a folder deeper to the right, and a gallery,
+// one thing large over a strip of them all. A press selects, and shows a file in the Info panel; a double press opens (one
+// press on a touch screen), and a right press or a long one opens what can be done.
 // The arrow keys move through them; only one is in the tab order.
 import {
   ArrowUpRight01Icon,
@@ -22,18 +23,18 @@ import {
   UserAdd01Icon,
   UserMultipleIcon,
 } from "@hugeicons/core-free-icons";
-import type { FileIndex, IndexedFile, TrashedFile } from "@alto-os/sdk";
+import { alto, type FileIndex, type IndexedFile, type TrashedFile } from "@alto-os/sdk";
 import { Menu as MenuRoot, MenuContent, MenuContextTrigger } from "@ui-sdk/react/menu";
 import { ago } from "alto-ui/ago";
-import { Avatar, AvatarGroup, cx, Icon, Item, Line, ScrollFade, Skeleton, SkeletonReveal, Sub } from "alto-ui/kit";
+import { Avatar, AvatarGroup, cx, Icon, Item, Line, ScrollFade, Skeleton, SkeletonReveal, Sub, useNarrow } from "alto-ui/kit";
 import { CopyButton } from "alto-ui/kit/code";
 import { usePanels } from "alto-ui/kit/panels";
-import { createContext, useContext, useEffect, useRef, type DragEvent, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type DragEvent, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { canMove, daysLeft, fileKind, formatSize, ownsFile, pathTo } from "alto-ui/files";
-import { countIn, folderEntries, hasLink, hostLabel, items, missingFrom, peopleIn, placeName, placeOf, samePlace, sharing, whereFile, whereIs, type Entry, type Place, type SortBy } from "./files";
+import { countIn, entryOf, folderEntries, hasLink, hostLabel, items, liveUrl, missingFrom, peopleIn, placeName, placeOf, samePlace, sharing, whereFile, whereIs, type Entry, type Place, type SortBy } from "./files";
 
-export type View = "icons" | "list" | "columns";
+export type View = "icons" | "list" | "columns" | "gallery";
 export const SORTS: { value: SortBy; label: string }[] = [
   { value: "name", label: "Name" },
   { value: "kind", label: "Kind" },
@@ -63,7 +64,7 @@ export interface Browse {
   selected: string;
   /** The selected thing, when it is one of `entries`. */
   picked: Entry | undefined;
-  /** The view in use: columns only show folders, on a page wide enough. */
+  /** The view in use: columns only on a page wide enough. */
   view: View;
   sort: SortBy;
   /** The folder, crumb or column something is being dragged over. */
@@ -280,10 +281,13 @@ function PlaceItems() {
 
 /**
  * What makes an element one of the pane's things. `column`: in the columns, the folder its column lists: a press on a
- * row of another column goes to that column's folder, with the row selected.
+ * row of another column goes to that column's folder, with the row selected. `tapPicks`: a tap selects on a touch screen
+ * too, where the view has another way to open.
  */
-function useOption(entry: Entry, lead: boolean, column?: string) {
+function useOption(entry: Entry, lead: boolean, { column, tapPicks }: { column?: string; tapPicks?: boolean } = {}) {
   const b = useBrowse();
+  const panels = usePanels();
+  const narrow = useNarrow();
   const on = b.selected === entry.id;
   const pick = () => {
     if (on) return;
@@ -297,15 +301,50 @@ function useOption(entry: Entry, lead: boolean, column?: string) {
     "aria-selected": on,
     "data-over": b.over === entry.id || undefined,
     onClick: (e: MouseEvent<HTMLElement>) => {
-      if (touch && entry.kind !== "trashed") return b.open(entry);
+      if (touch && !tapPicks && entry.kind !== "trashed") return b.open(entry);
       pick();
       e.currentTarget.focus({ preventScroll: true });
+      // On a narrow page the panel is a sheet, over the gallery's own large one.
+      if (entry.kind !== "folder" && !panels.isOpen("right") && !(narrow && b.view === "gallery")) panels.toggle("right");
     },
-    onDoubleClick: () => b.open(entry),
     onFocus: (e: { target: EventTarget; currentTarget: EventTarget }) => void (e.target === e.currentTarget && pick()),
     ...b.dragOf(entry),
     ...(entry.kind === "folder" ? b.dropOn(entry.id, entry.folder.host, entry.folder.id) : {}),
   } as const;
+}
+
+/**
+ * A double press opens the thing its first press was on. The first one opens the Info panel, which can move something
+ * else, or a sheet, under the second.
+ */
+function useDoublePress() {
+  const b = useBrowse();
+  const now = useRef(b);
+  now.current = b;
+  useEffect(() => {
+    let first: { entry: Entry; x: number; y: number; at: number } | undefined;
+    let opened = false;
+    // As it goes down, before a sheet's backdrop takes it: there it is never a click, or a second one.
+    const down = (e: PointerEvent) => {
+      opened = !!first && e.button === 0 && e.timeStamp - first.at < 500 && Math.hypot(e.clientX - first.x, e.clientY - first.y) < 6;
+      if (!opened) return;
+      e.preventDefault();
+      e.stopPropagation();
+      now.current.open(first!.entry);
+      first = undefined;
+    };
+    const press = (e: globalThis.MouseEvent) => {
+      if (opened) return e.preventDefault(), e.stopPropagation();
+      const at = e.target as Element;
+      const id = !at.closest("button, a") && at.closest<HTMLElement>(".pane [data-id]")?.dataset.id;
+      const { entries, index } = now.current;
+      const entry = id ? (entries.find((one) => one.id === id) ?? (index && entryOf(index, id))) : undefined;
+      first = entry && { entry, x: e.clientX, y: e.clientY, at: e.timeStamp };
+    };
+    addEventListener("pointerdown", down, true);
+    addEventListener("click", press, true);
+    return () => (removeEventListener("pointerdown", down, true), removeEventListener("click", press, true));
+  }, []);
 }
 
 /** The one thing in the tab order: the selected one when it is among these, else the first. */
@@ -402,9 +441,9 @@ function Rows() {
   );
 }
 
-function ColumnRow({ entry, lead, column, open }: { entry: Entry; lead: boolean; column: string; open: boolean }) {
+function ColumnRow({ entry, lead, column, open }: { entry: Entry; lead: boolean; column?: string; open?: boolean }) {
   return (
-    <div className="column-row" data-open={open || undefined} {...useOption(entry, lead, column)}>
+    <div className="column-row" data-open={open || undefined} {...useOption(entry, lead, { column })}>
       <Glyph entry={entry} size={20} />
       <span>
         <Name entry={entry} />
@@ -416,30 +455,44 @@ function ColumnRow({ entry, lead, column, open }: { entry: Entry; lead: boolean;
 
 /**
  * Columns: the host's top, then each folder on the way down to this one, then what the selected thing holds: a folder's
- * things, or what there is to say about a file.
+ * things. A place with no folders to go down (Recents, Shared, Trash, what Search
+ * found) is one column of its things.
  */
 function Columns() {
   const b = useBrowse();
   const index = b.index!;
-  const place = b.place as Extract<Place, { at: "folder" }>;
-  const levels = ["", ...pathTo(index, place.host, place.folder).map((d) => d.id)];
+  const place = b.place.at === "folder" && !b.query ? b.place : undefined;
+  const levels = place ? ["", ...pathTo(index, place.host, place.folder).map((d) => d.id)] : [];
   const picked = b.picked;
-  const next = picked?.kind === "folder" && picked.folder.host === place.host && picked.folder.parent === place.folder ? picked.folder.id : undefined;
+  const next = place && picked?.kind === "folder" && picked.folder.host === place.host && picked.folder.parent === place.folder ? picked.folder.id : undefined;
   const all = next === undefined ? levels : [...levels, next];
-  const here = folderEntries(index, place.host, place.folder, b.sort);
+  const here = place ? folderEntries(index, place.host, place.folder, b.sort) : b.entries;
   const lead = leadOf(here, b.selected);
-  // With the Info panel open, what there is to say about a file is already beside it.
-  const info = usePanels().isOpen("right");
   // Its right end is where the person is: it comes into view as they go deeper.
   const node = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const scroller = node.current?.firstElementChild;
     scroller?.scrollTo({ left: scroller.scrollWidth, behavior: "smooth" });
   }, [all.length, picked?.id]);
+  // And stays there as the Info panel takes its room.
+  useEffect(() => {
+    const scroller = node.current?.firstElementChild;
+    if (!scroller) return;
+    const sizes = new ResizeObserver(() => scroller.scrollTo({ left: scroller.scrollWidth }));
+    sizes.observe(scroller);
+    return () => sizes.disconnect();
+  }, []);
   return (
     <div className="columns" ref={node}>
       <ScrollFade x>
-        {all.map((folder, i) => {
+        {!place && (
+          <div className="column" role="listbox" aria-label={b.query ? "Files found" : placeName(index, b.place)}>
+            {here.map((entry) => (
+              <ColumnRow key={entry.id} entry={entry} lead={entry.id === lead} />
+            ))}
+          </div>
+        )}
+        {place && all.map((folder, i) => {
           const list = folder === place.folder ? here : folderEntries(index, place.host, folder, b.sort);
           const id = `column:${folder}`;
           return (
@@ -451,17 +504,59 @@ function Columns() {
             </div>
           );
         })}
-        {picked?.kind === "file" && !info && (
-          <div className="column is-about">
-            <About entry={picked} bare />
-          </div>
-        )}
       </ScrollFade>
     </div>
   );
 }
 
-// --- What there is to say about a thing: the Info panel, and the last column.
+function Thumb({ entry, lead, shown }: { entry: Entry; lead: boolean; shown: boolean }) {
+  return (
+    <div className="thumb" data-open={shown || undefined} {...useOption(entry, lead, { tapPicks: true })}>
+      <Glyph entry={entry} size={40} />
+      <span>
+        <Name entry={entry} />
+      </span>
+    </div>
+  );
+}
+
+/** A gallery: the selected thing large, the first one until there is one, over a strip of everything here. */
+function Gallery() {
+  const b = useBrowse();
+  const lead = leadOf(b.entries, b.selected);
+  const shown = b.entries.find((e) => e.id === lead)!;
+  // The strip keeps what is shown in sight.
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    strip.current?.querySelector("[data-open]")?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+  }, [lead]);
+  return (
+    <div className="gallery">
+      <div className="gallery-stage" data-id={shown.id}>
+        <Glyph entry={shown} size={144} />
+        <h3>
+          <Name entry={shown} />
+        </h3>
+        <p>{metaOf(b, shown, false)}</p>
+        <SharedMark entry={shown} />
+        <button type="button" className="outline-btn" onClick={() => (shown.kind === "trashed" ? b.putBack(shown.file) : b.open(shown))}>
+          {shown.kind === "trashed" ? "Put back" : "Open"}
+        </button>
+      </div>
+      <div className="gallery-strip" ref={strip}>
+        <ScrollFade x>
+          <div className="thumbs" role="listbox" aria-orientation="horizontal" aria-label={b.query ? "Files found" : placeName(b.index, b.place)}>
+            {b.entries.map((entry) => (
+              <Thumb key={entry.id} entry={entry} lead={entry.id === lead} shown={entry.id === lead} />
+            ))}
+          </div>
+        </ScrollFade>
+      </div>
+    </div>
+  );
+}
+
+// --- The Info panel: what a thing looks like, then what there is to say about it.
 
 const Fact = ({ name, children }: { name: string; children: ReactNode }) => (
   <div>
@@ -472,8 +567,59 @@ const Fact = ({ name, children }: { name: string; children: ReactNode }) => (
 const sentence = (s: string) => s.slice(0, 1).toUpperCase() + s.slice(1);
 const ROLES = { owner: "Owner", editor: "Can edit", viewer: "Can view" };
 
-/** `bare`: without its button, where what it is about is right beside it. With no entry it is about the place. */
-export function About({ entry, bare }: { entry: Entry | undefined; bare?: boolean }) {
+/** Whether a menu or a dialog that `slot` isn't in is open. */
+function useCovered(slot: RefObject<HTMLElement | null>) {
+  const [covered, setCovered] = useState(false);
+  useEffect(() => {
+    const look = () => setCovered([...document.querySelectorAll(".menu:popover-open, dialog[open]")].some((over) => !over.contains(slot.current)));
+    // One taken out of the page while it is open says nothing as it goes.
+    const gone = new MutationObserver(look);
+    gone.observe(document.body, { childList: true, subtree: true, attributeFilter: ["open"] });
+    document.addEventListener("toggle", look, true);
+    look();
+    return () => (gone.disconnect(), document.removeEventListener("toggle", look, true));
+  }, [slot]);
+  return covered;
+}
+
+/**
+ * The file itself, live and read-only, in its own app. Alto lays that app's page over this one, so it steps aside for a
+ * menu or a dialog, and it starts once the panel is still and the person has stopped on the file.
+ */
+function LiveFile({ url }: { url: string }) {
+  const slot = useRef<HTMLDivElement>(null);
+  const covered = useCovered(slot);
+  useEffect(() => {
+    let shown: { remove(): void } | undefined;
+    const start = setTimeout(() => (shown = alto.embedFile(slot.current!, url)), 350);
+    return () => (clearTimeout(start), shown?.remove());
+  }, [url]);
+  return <div ref={slot} className="preview-live" hidden={covered} />;
+}
+
+/** The Info panel. The preview stays at its top, and what there is to say scrolls under it. */
+export function Info() {
+  const b = useBrowse();
+  const open = usePanels().isOpen("right");
+  const entry = b.picked;
+  const url = entry?.kind === "file" ? liveUrl(entry.file) : undefined;
+  return (
+    <div className="info">
+      {entry && (
+        <div className="preview">
+          <Glyph entry={entry} size={72} />
+          {open && url && <LiveFile key={url} url={url} />}
+        </div>
+      )}
+      <ScrollFade className="info-about">
+        <About entry={entry} />
+      </ScrollFade>
+    </div>
+  );
+}
+
+/** With no entry it is about the place. */
+function About({ entry }: { entry: Entry | undefined }) {
   const b = useBrowse();
   const index = b.index;
   if (!index) return null;
@@ -496,12 +642,9 @@ export function About({ entry, bare }: { entry: Entry | undefined; bare?: boolea
     );
   }
   const head = (
-    <>
-      <Glyph entry={entry} size={64} />
-      <h3>
-        <Name entry={entry} />
-      </h3>
-    </>
+    <h3>
+      <Name entry={entry} />
+    </h3>
   );
   if (entry.kind === "trashed") {
     const t = entry.file;
@@ -509,11 +652,9 @@ export function About({ entry, bare }: { entry: Entry | undefined; bare?: boolea
       <div className="about">
         {head}
         <p>{t.app.name}</p>
-        {!bare && (
-          <button type="button" className="outline-btn" onClick={() => b.putBack(t)}>
-            Put back
-          </button>
-        )}
+        <button type="button" className="outline-btn" onClick={() => b.putBack(t)}>
+          Put back
+        </button>
         <dl>
           <Fact name="Where">Trash, from {hostLabel(index, t.host)}</Fact>
           <Fact name="Deleted">{sentence(ago(t.deleted))}</Fact>
@@ -528,11 +669,9 @@ export function About({ entry, bare }: { entry: Entry | undefined; bare?: boolea
       <div className="about">
         {head}
         <p>Folder · {items(countIn(index, d))}</p>
-        {!bare && (
-          <button type="button" className="solid-btn" onClick={() => b.open(entry)}>
-            Open
-          </button>
-        )}
+        <button type="button" className="solid-btn" onClick={() => b.open(entry)}>
+          Open
+        </button>
         <dl>
           <Fact name="Where">{whereIs(index, d.host, d.parent)}</Fact>
         </dl>
@@ -546,11 +685,9 @@ export function About({ entry, bare }: { entry: Entry | undefined; bare?: boolea
     <div className="about">
       {head}
       <p>{[f.app.name, f.size !== undefined && formatSize(f.size)].filter(Boolean).join(" · ")}</p>
-      {!bare && (
-        <button type="button" className="solid-btn" onClick={() => b.open(entry)}>
-          Open
-        </button>
-      )}
+      <button type="button" className="solid-btn" onClick={() => b.open(entry)}>
+        Open
+      </button>
       <dl>
         <Fact name="Where">{whereFile(index, f)}</Fact>
         {f.at !== undefined && <Fact name="Opened">{sentence(ago(f.at))}</Fact>}
@@ -591,12 +728,13 @@ export function About({ entry, bare }: { entry: Entry | undefined; bare?: boolea
 
 // --- The pane
 
-/** The thing an arrow, Home or End goes to from `from`, as its view lays them out: on tiles, up and down go a row. */
+/** The thing an arrow, Home or End goes to from `from`, as its view lays them out: on tiles, up and down go a row; a gallery's strip is one row. */
 function optionFrom(from: HTMLElement, key: string): HTMLElement | undefined {
   const list = from.closest<HTMLElement>("[role=listbox]");
   if (!list) return;
   const all = [...list.querySelectorAll<HTMLElement>("[role=option]")];
   const at = all.indexOf(from);
+  if (list.classList.contains("thumbs")) return { ArrowLeft: all[at - 1], ArrowRight: all[at + 1], Home: all[0], End: all.at(-1) }[key];
   const across = list.classList.contains("tiles") ? getComputedStyle(list).gridTemplateColumns.split(" ").length : 1;
   const to: Record<string, number> = { ArrowUp: at - across, ArrowDown: at + across, Home: 0, End: all.length - 1, ...(across > 1 ? { ArrowLeft: at - 1, ArrowRight: at + 1 } : {}) };
   return key in to ? all[to[key]!] : undefined;
@@ -613,6 +751,25 @@ function PaneSkeleton({ view }: { view: View }) {
             <Skeleton width={56 + (i % 3) * 12} />
           </div>
         ))}
+      </div>
+    );
+  if (view === "gallery")
+    return (
+      <div className="gallery">
+        <div className="gallery-stage">
+          <Skeleton width={144} height={144} radius={36} />
+          <Skeleton width={120} />
+        </div>
+        <div className="gallery-strip">
+          <div className="thumbs">
+            {n.map((i) => (
+              <div key={i} className="thumb">
+                <Skeleton width={40} height={40} radius={10} />
+                <Skeleton width={48} />
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
     );
   return (
@@ -669,13 +826,18 @@ function Nothing() {
 
 export function Pane({ skeleton }: { skeleton: View }) {
   const b = useBrowse();
+  useDoublePress();
   /** A right press selects the thing it was on, as a press does, or none: the menu is about what is selected. */
   const pick = (target: EventTarget | null | undefined) => {
     if (!(target instanceof Element)) return;
     const on = target.closest<HTMLElement>("[data-id]");
     if (on?.dataset.id === b.selected) return;
     // Its focus selects it, and in the columns goes to its column's folder.
-    flushSync(() => (on ? on.focus({ preventScroll: true }) : b.select("")));
+    flushSync(() => {
+      // The gallery's large one takes no focus.
+      if (on?.role !== "option") b.select(on?.dataset.id ?? "");
+      else on.focus({ preventScroll: true });
+    });
   };
   function onKeyDown(e: KeyboardEvent<HTMLElement>) {
     const from = e.target as HTMLElement;
@@ -692,7 +854,7 @@ export function Pane({ skeleton }: { skeleton: View }) {
     if (b.view !== "columns") return;
     // In the columns, right goes into the selected folder and left goes back out of this one.
     if (e.key === "ArrowRight" && entry?.kind === "folder") done(), b.open(entry), b.focusSoon();
-    else if (e.key === "ArrowLeft" && b.place.at === "folder" && b.place.folder) done(), b.up(), b.focusSoon();
+    else if (e.key === "ArrowLeft" && !b.query && b.place.at === "folder" && b.place.folder) done(), b.up(), b.focusSoon();
   }
   const here = b.place.at === "folder" && !b.query ? b.place : undefined;
   return (
@@ -714,10 +876,10 @@ export function Pane({ skeleton }: { skeleton: View }) {
                 onContextMenuCapture={(e) => pick(e.target)}
                 onKeyDown={onKeyDown}
                 // A press between the things selects none.
-                onClick={(e: MouseEvent) => void ((e.target as Element).closest("[role=option], button, a") || b.select(""))}
+                onClick={(e: MouseEvent) => void ((e.target as Element).closest("[data-id], button, a") || b.select(""))}
                 {...(here && b.view !== "columns" ? b.dropOn("pane", here.host, here.folder) : {})}
               >
-                {!b.entries.length && b.view !== "columns" ? (
+                {!b.entries.length && !(here && b.view === "columns") ? (
                   <div className="alone">
                     <Nothing />
                   </div>
@@ -725,6 +887,8 @@ export function Pane({ skeleton }: { skeleton: View }) {
                   <Tiles />
                 ) : b.view === "list" ? (
                   <Rows />
+                ) : b.view === "gallery" ? (
+                  <Gallery />
                 ) : (
                   <Columns />
                 )}

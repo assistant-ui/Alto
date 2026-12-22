@@ -64,6 +64,13 @@ export const findEntries = (index: FileIndex, query: string, sort: SortBy): Entr
 
 export const hostLabel = (index: FileIndex, host: string) => index.hosts.find((h) => h.id === host)?.label ?? host;
 
+/** The folder or file with this id, wherever it is. */
+export const entryOf = (index: FileIndex, id: string): Entry | undefined => {
+  const folder = index.folders.find((d) => folderId(d.host, d.id) === id);
+  const file = index.files.find((f) => fileEntry(f).id === id);
+  return folder ? folderEntry(folder) : file && fileEntry(file);
+};
+
 /** A place's name: the folder's, or its host's at the top. */
 export function placeName(index: FileIndex | undefined, place: Place): string {
   if (place.at !== "folder") return place.at === "recents" ? "Recents" : place.at === "shared" ? "Shared" : "Trash";
@@ -93,6 +100,9 @@ export const moveTargets = (index: FileIndex, host: string, except?: string): { 
 const BY_LINK = "shared by link";
 /** Whether a link opens the file for whoever has it: one shared by link alone, or the person's own with a share link that works now (the shell's `link`, in no SDK type yet). */
 export const hasLink = (f: IndexedFile): boolean => sharedHow(f) === BY_LINK || (f as { link?: true }).link === true;
+
+/** The address to show the file live at (alto.embedFile), when its app lets other apps show its files (the shell's `embeds`, in no SDK type yet). */
+export const liveUrl = (f: IndexedFile): string | undefined => ((f as { embeds?: true }).embeds ? f.url : undefined);
 
 /** How a file is shared or stored, beyond its host: "shared with you", or nothing. */
 export function sharing(f: IndexedFile): string {

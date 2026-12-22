@@ -10,7 +10,7 @@
 }
 /* Short of room, with both panels open, it gives way before the name does. */
 .search {
-  flex: 0 9 184px;
+  flex: 0 9999 184px;
   min-width: 72px;
   gap: 6px;
   padding: 0 2px 0 10px;
@@ -77,21 +77,22 @@
 /* One thing: gray under the pointer and the keyboard, the selected one on the pick ground. */
 .tile,
 .row,
-.column-row {
+.column-row,
+.thumb {
   cursor: default;
   user-select: none;
   -webkit-user-select: none;
   transition: background-color 80ms ease-out;
 }
-:is(.tile, .row, .column-row):is(:hover, :focus-visible),
-.column-row[data-open] {
+:is(.tile, .row, .column-row, .thumb):is(:hover, :focus-visible),
+:is(.column-row, .thumb)[data-open] {
   background: var(--hover);
 }
-:is(.tile, .row, .column-row)[aria-selected="true"] {
+:is(.tile, .row, .column-row, .thumb)[aria-selected="true"] {
   background: var(--pick);
 }
 /* What a dragged file would go into has the outline of what is selected. */
-:is(.tile, .row, .column-row, .column, .pane, .path-crumb > *)[data-over] {
+:is(.tile, .row, .column-row, .thumb, .column, .pane, .path-crumb > *)[data-over] {
   box-shadow: inset 0 0 0 1.5px var(--navy);
 }
 
@@ -315,15 +316,117 @@
   padding: 7px 8px;
   color: var(--ink-3);
 }
-.column.is-about {
-  width: 288px;
+
+/* A gallery: one thing large, over a strip of them all. */
+.gallery {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.gallery-stage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: 4px;
+  min-height: 0;
   padding: 16px;
-  box-shadow: none;
+  overflow-y: auto;
+  scrollbar-width: none;
+  text-align: center;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.gallery-stage > :is(.glyph, .skeleton) {
+  flex: none;
+  margin-bottom: 12px;
+}
+.gallery-stage > h3 {
+  max-width: 100%;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.gallery-stage > p {
+  color: var(--ink-2);
+}
+.gallery-stage > .avatar-group {
+  flex: none;
+  padding: 4px 0 0;
+}
+.gallery-stage > button {
+  flex: none;
+  margin-top: 12px;
+}
+.gallery-strip {
+  flex: none;
+  min-width: 0;
+  overflow: hidden;
+  box-shadow: inset 0 1px var(--line);
+}
+/* Fewer than fill it sit in its middle. */
+.gallery-strip > .scroll-fade > div {
+  min-width: 100%;
+}
+.thumbs {
+  display: flex;
+  gap: 2px;
+  margin: 0 auto;
+  padding: 8px;
+}
+.thumb {
+  display: grid;
+  flex: none;
+  justify-items: center;
+  gap: 4px;
+  width: 80px;
+  padding: 8px 6px 6px;
+  border-radius: 12px;
+  font-size: 12px;
+  line-height: 16px;
+}
+.thumb > span:not(.glyph, .skeleton) {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* What there is to say about a thing: in the Info panel, and in the last column. */
+/* What there is to say about a thing: in the Info panel, under what it looks like. */
 .info {
-  padding: 8px 16px 24px;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.preview {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  aspect-ratio: 4 / 3;
+  max-height: 50%;
+  margin: 4px 12px 0;
+  overflow: hidden;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+/* Its corners are square: this far in, they are inside the round ones. */
+.preview-live {
+  position: absolute;
+  inset: 4px;
+}
+.preview-live[hidden] {
+  display: none;
+}
+.info-about {
+  flex: 1;
+}
+.info-about > div {
+  padding: 16px 16px 24px;
 }
 .about {
   display: grid;
