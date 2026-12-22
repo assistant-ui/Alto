@@ -213,6 +213,8 @@ export interface IndexedFile {
   folder?: string;
   /** Its address, for whoever may open it: <host>/<owner's handle>/<folders>/<name>.<ext>. */
   url?: string;
+  /** Its owner can see its history (alto.files.history). */
+  history?: true;
   /**
    * The forks of its app that the user made on this device, which it can be forked into (alto.files.fork(key, { into: did })). Only on a
    * file its owner can fork. Absent when there is none.
@@ -258,11 +260,10 @@ export interface IndexedFolder {
 
 /**
  * alto.files.all(): every host (this device first), every file and the hosts' folders. A host with `folders`
- * keeps folders and names; one with `trash` moves a deleted file to Trash; one with `history` copies a file before each
- * update of its app (alto.files.history).
+ * keeps folders and names; one with `trash` moves a deleted file to Trash.
  */
 export interface FileIndex {
-  hosts: { id: string; label: string; folders?: true; trash?: true; history?: true }[];
+  hosts: { id: string; label: string; folders?: true; trash?: true }[];
   files: IndexedFile[];
   folders: IndexedFolder[];
 }
@@ -2066,8 +2067,8 @@ export const alto = {
     },
     /**
      * The Files app only: opens the shell's History sheet on a file: the copies of its data Alto made before each update
-     * of its app and before each restore, any of which its owner puts back there. Only the file's owner sees it, on a
-     * host with `history` (CloudError "forbidden", "unsupported").
+     * of its app and before each restore, any of which its owner puts back there. Only for a file all() gave with
+     * `history` (else CloudError "unsupported").
      */
     async history(key: string): Promise<void> {
       await ask("alto:files-do", { op: "history", key }, 60_000);

@@ -229,7 +229,7 @@ export function EntryItems({ entry }: { entry: Entry }) {
       {canMove(index, f) && <Item icon={FolderExportIcon} onSelect={() => b.move(entry)}>Move to…</Item>}
       {/* A copy on its host: a duplicate, or into a fork of its app on this device (Alto asks before that one). */}
       {owner && inCloud && <Item icon={Copy01Icon} onSelect={() => b.fork(f)}>Duplicate</Item>}
-      {owner && index.hosts.find((h) => h.id === f.host)?.history && !f.install && !f.workspace && <Item icon={HistoryIcon} onSelect={() => b.history(f)}>History…</Item>}
+      {f.history && <Item icon={HistoryIcon} onSelect={() => b.history(f)}>History…</Item>}
       {f.forks?.map((fork) => (
         <Item key={fork.did} icon={GitForkIcon} onSelect={() => b.fork(f, fork.did)}>Fork into {fork.name}…</Item>
       ))}

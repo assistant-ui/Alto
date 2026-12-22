@@ -12,9 +12,9 @@ import { forkPlan } from "./file-fork";
 import { forkFile } from "./fork";
 import { callByDid } from "./backend";
 import { CloudError, driveChange, dropCloudTreeCache, filesUnread } from "./cloud";
-import { keepsHistory, liveWorkerHosts } from "./live-workers/hosts";
+import { liveWorkerHosts } from "./live-workers/hosts";
 import { CLOUD, purgeAt } from "./live-workers/model";
-import { DEVICE, deleteFile, deleteKind, fileIndex, filesSoFar, findFile, hostInSentence, hostsOf, liveFileForLiveWorker, loadFileTree, loadTrash, mustAnswer, openHomeFile, purgeFile, restoreFile, type HomeFile } from "./files";
+import { DEVICE, deleteFile, deleteKind, fileIndex, filesSoFar, findFile, hasHistory, hostsOf, liveFileForLiveWorker, loadFileTree, loadTrash, mustAnswer, openHomeFile, purgeFile, restoreFile, type HomeFile } from "./files";
 import type { FileIndex, TrashedFile } from "../../../../packages/sdk/src/index.ts";
 import { createAnyFile, isCloudDraft } from "./picker";
 import { updateLiveFile, type Eraser } from "./live-files";
@@ -209,9 +209,8 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
       return {};
     }
     case "history": {
-      // Where there can be none, or it isn't theirs to see, the sheet doesn't open (the host holds to it too).
-      if (!keepsHistory(f.host) || !f.liveWorker || f.workspace) throw new CloudError("unsupported", `Files on ${hostInSentence(f.host)} have no history.`);
-      if (f.role !== "owner" || f.install) throw new CloudError("forbidden", `Only its owner can see the history of ${f.title}.`);
+      // The host holds to it too (workers/cloud/history.ts).
+      if (!hasHistory(f) || !f.liveWorker) throw new CloudError("unsupported", `Alto shows you no history of ${f.title}.`);
       ops.history(f.app.id, f.liveWorker, f.title);
       return {};
     }
