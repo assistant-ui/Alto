@@ -16,7 +16,7 @@ import { Hono } from "hono";
 import { codePath, keptBuild } from "./bundles.ts";
 import { boxOutbound, type Lookup } from "./egress.ts";
 import { BOX_DATABASE, copyDir, dropCopy, stageCopy, swapStaged, takeCopy } from "./history.ts";
-import { BOX_PLATFORM, Blobs, NoMethodError, boxModules, boxPlatform, boxedLiveWorker, fileBlobObjects, releaseLess, releaseOf, shownCopy, type BoxedLiveWorker, type Deployed, type Release } from "./kit.ts";
+import { BOX_PLATFORM, Blobs, NoMethodError, boxModules, boxPlatform, boxedLiveWorker, fileBlobObjects, keepsCopies, releaseLess, releaseOf, shownCopy, type BoxedLiveWorker, type Deployed, type Release } from "./kit.ts";
 import type { CopyRow, FileRow, Store } from "./store.ts";
 import { isPlatformHeader, roleCapOf } from "../../../workers/dashboard/src/lib/cloud-headers.ts";
 
@@ -310,7 +310,7 @@ export function fileObject(o: FilesOptions) {
       const code = await readFile(codePath(o.dataDir, row.build), "utf8");
       // The file as the build before left it, before this one's constructor and onUpgrade. Once per build that ran: a hook
       // that throws has written some of its changes when it runs again. A copy that can't be made doesn't hold the update back.
-      if (row.ran && row.ran !== row.build && o.store.history(id).keptRan !== row.ran) {
+      if (row.ran && row.ran !== row.build && keepsCopies(record) && o.store.history(id).keptRan !== row.ran) {
         try {
           await keepCopy("update", row.ran, releaseOf(record));
           await dropOldCopies();

@@ -139,6 +139,10 @@ back) and then puts the chosen copy in its place. Attachments and the sealing ke
 current build, so data from before an update has `onUpgrade` run on it again. If altod stops halfway, the file's next
 call finishes the restore before the app runs.
 
+An app that works with an outside service has no history here, as in the cloud: one whose manifest lists a host in
+`alto.network` or has `alto.connections`. Its files can hold that service's data or the keys to it, which signing out or
+removing a key must leave nowhere.
+
 If a copy can't be made (a full disk), an update goes on without it and the log says so, and a restore doesn't start.
 Copies are on the same disk as the file, so they don't replace a backup.
 

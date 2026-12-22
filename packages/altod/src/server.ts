@@ -340,7 +340,7 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
           return fromBoxes(res);
         }
         case "_history": {
-          const refused = historyCaller(method, !cap);
+          const refused = historyCaller(method, !cap, store.build(file.build)?.record);
           if (refused) return fail(refused.status, refused.code, refused.message);
           if (method === "GET") return json({ copies: store.copies(id).map(shownCopy) });
           const bytes = await readBytes(request, RPC_BYTES);

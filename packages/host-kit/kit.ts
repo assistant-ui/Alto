@@ -111,9 +111,9 @@ export { RELAY_LIMITS, RelayExpired, relayClient, type RelayDelivery } from "../
 export { BLOB_KEY, BLOB_LIMITS, BlobError, Blobs, memoryBlobObjects, type BlobExec, type BlobInfo, type BlobLog, type BlobObjects, type BlobRoom } from "../../workers/cloud/blobs";
 export { fileBlobObjects } from "./file-blobs";
 // Kit 46: a file's history (workers/cloud/history.ts), for a host that says `alto_history` in its sign-in metadata. Its
-// rules only: who may see and restore the copies, which stay, and how the shell sees one. The host makes and keeps them,
+// rules only: which builds' files are copied, who may see and restore the copies, which stay, and how the shell sees one. The host makes and keeps them,
 // before a newer build first runs on a file and before each restore, and answers GET and POST _history.
-export { historyCaller, keptCopies, shownCopy } from "../../workers/cloud/history";
+export { historyCaller, keepsCopies, keptCopies, shownCopy } from "../../workers/cloud/history";
 // The cloud Gateway's egress rule (workers/cloud/egress.ts), for a host that sends a box's fetches itself: pass a
 // `lookup` of your own and connect only to the addresses the verdict names, so no second DNS answer is ever used.
 // isPrivateAddress is its address rule alone, for the host's own fetches (a shell's client document, a did:web
