@@ -301,6 +301,8 @@ export interface LiveWorkerHost {
   readonly id: string;
   readonly alwaysOn?: boolean;
   readonly localNetwork?: boolean;
+  /** It keeps its files' history (alto_history). */
+  readonly history?: boolean;
   create(app: HostedApp, name: string, opts?: { home?: boolean | "if-free" }): Promise<{ id: string }>;
   list(app: HostedApp, signal?: AbortSignal): Promise<LiveWorkerEntry[]>;
   files(signal?: AbortSignal): Promise<HostFile[]>;
@@ -352,6 +354,8 @@ export interface HostSignIn {
   localNetwork: boolean;
   /** It runs agent sessions (alto_agent_sessions). */
   agentSessions: boolean;
+  /** It keeps its files' history (alto_history). */
+  history: boolean;
 }
 export interface HostAccount {
   name?: string;
@@ -383,6 +387,7 @@ export declare class LiveWorkerHostClient implements LiveWorkerHost {
   readonly id: string;
   alwaysOn: boolean;
   localNetwork: boolean;
+  history: boolean;
   constructor(config: { url: string; token: string; key: CryptoKeyPair }, deps?: { fetch?: typeof fetch });
   readonly origin: string;
   create(app: HostedApp, name: string, opts?: { home?: boolean | "if-free" }): Promise<{ id: string }>;

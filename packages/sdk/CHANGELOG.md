@@ -20,6 +20,14 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   offers first and the person may change there. One no Agentbase host runs yet (only Claude Code today) rejects with
   CloudError `"unsupported"` before the sheet, so the app can do without. Alto from before this ignores it and starts
   Claude Code.
+- File history. The Alto cloud copies a file's data before a newer build of its app first runs on it (before the
+  LiveWorker's constructor and `onUpgrade`), and its owner can put a copy back from "History…" in Files and Browse, and
+  undo that. Nothing changes in an app's code. After a restore the LiveWorker starts again on the older data, its sockets
+  closed, and `onUpgrade` runs again from the build that data last ran on. SQL and KV go back; blobs
+  (`env.alto.blobs`), schedules, sign-ins and sharing stay as they are, so a row may name a blob that is gone. A file
+  keeps its last 20 copies, at most 1 GB together, each for 30 days.
+- `alto.files.history(key)` (the Files app only) opens that sheet. `alto.files.all()` marks a host that keeps history with
+  `history: true`: the Alto cloud, and any other whose sign-in metadata says `alto_history`.
 
 ## 0.0.3
 

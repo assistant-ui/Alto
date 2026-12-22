@@ -43,7 +43,8 @@ import { cleanImage, cleanName } from "./token";
 import { NO_STORE, fail, json } from "./answers";
 import { forkAsk, forkCaller, forkTarget } from "./fork";
 import { shellOnlyCall } from "../dashboard/src/lib/shell-calls";
-import { COPIER, COPIER_CLASS, copyDatabase, type CopierStub } from "./fork-copy";
+import { COPIER, COPIER_CLASS, copyDatabase, type CopierStub, type CopySink } from "./fork-copy";
+import { COPY_MS, historyCaller, keptCopies, shownCopy, type FileCopy, type Ran } from "./history";
 import type { KeysRefusal } from "./app-store";
 import { AGENT_REFUSED } from "./names";
 import { LIMITS, TooBig, appHeaders, didFetcher, getPublic, inviteNoticeKey, isAgentCall, jsonBody, listedKey, log, readFeed, shellOrigins, signedOut, urlKey, withoutPlatformHeaders, type Call, type Env, type Invite, type Notice, type Profile, type R2BucketLike } from "./worker";
@@ -165,9 +166,6 @@ class FileGone extends Error {
 /** The facet answered __altoUpgrade with nothing attached (runtime.ts FACET_UNATTACHED): #withFacet attaches it and calls again. */
 class FacetUnattached extends Error {}
 
-/** The build that last ran a LiveWorker's facet (its onUpgrade done): the supervisor's "ran". */
-type Ran = { bundleHash: string; version: string; build?: number };
-
 const INVITE_MS = 30 * 86400_000;
 
 /** A file's side of its invites (AppRunner #invites): by person, with what the Share sheet shows of them. */
@@ -259,6 +257,11 @@ const BLANK_KNOWN_MS = 7 * 86400_000;
 /** The person has every file of the app they may own (AppStore.claimLiveWorker); those in Trash don't count. */
 const full = () => `You have ${LIMITS.liveWorkersPerUser} files of this app, the most you can own. Blank drafts count too. Move some to Trash, then try again.`;
 
+/** A restore under way (AppRunner #goOnRestoring): the copy going in, and the one of the file as it was before. */
+type Restoring = { copy: string; undo: string };
+/** The facet a copy of the file is kept in (history.ts), beside its own, "app". */
+const copyFacet = (id: string) => `copy:${id}`;
+
 /** The most blob parts one _fork call copies (each a read and a write of up to 1 MB): the call after goes on. */
 const FORK_PARTS = 100;
 /** A fork left unfinished this long is deleted. */
@@ -343,7 +346,12 @@ export class AppRunner extends DurableObject<Env> {
     const storage = this.ctx.storage;
     return (this.#schedulesOnce ??= new Schedules({
       exec: (query, ...params) => storage.sql.exec(query, ...params).toArray() as Record<string, unknown>[],
-      setAlarm: (at) => (at === null ? storage.deleteAlarm() : storage.setAlarm(at)),
+      setAlarm: (at) => {
+        // This object's one alarm is its oldest copy's last day too (history.ts).
+        const due = this.#copiesDue();
+        const next = at === null || (due !== undefined && due < at) ? due : at;
+        return next === undefined ? storage.deleteAlarm() : storage.setAlarm(next);
+      },
       log: (event, fields) => log(event, { app: this.#meta()?.app, ...fields }),
     }));
   }
@@ -511,7 +519,7 @@ export class AppRunner extends DurableObject<Env> {
     // its frames send. A CLI may still move a file to Trash and back.
     const cliTrash = call.via === "cli" && (target.call === "_delete" || target.call === "_restore");
     if (target.call && shellOnlyCall(`/actor/-/${target.call}`, request.method) && !call.shell && !cliTrash) {
-      return fail("shell-only", target.call === "_links" || target.call === "_members" ? SHELL_SHARES : "Only Alto itself makes this call. An app can't delete, restore, fork, join or share a file, or change its web access, storage or agents.", 403);
+      return fail("shell-only", target.call === "_links" || target.call === "_members" ? SHELL_SHARES : "Only Alto itself makes this call. An app can't delete, restore, fork, join or share a file, see its history, or change its web access, storage or agents.", 403);
     }
     if (meta.deleted !== undefined && !(isOwner && trashCall)) {
       return fail("no-actor", "This file was deleted.", 404);
@@ -564,6 +572,8 @@ export class AppRunner extends DurableObject<Env> {
         return this.#upgradeCall(request, meta, isOwner);
       case "_fork":
         return this.#forkCall(request, meta, call, isOwner);
+      case "_history":
+        return this.#historyCall(request, meta, isOwner);
       case "_blank":
         if (request.method !== "GET") return fail("method", "GET.", 405);
         return json({ blank: await this.#blank(meta).catch(() => false) });
@@ -814,6 +824,8 @@ export class AppRunner extends DurableObject<Env> {
 
   /** Deletes this LiveWorker and its data for good: Trash after 30 days, or Delete now. */
   async platformPurge() {
+    // A copy being made ends first, so none is left behind.
+    while (this.#copying) await this.#copyingNow();
     // The connections added for it go with it: each adder's account forgets its key or ends its sign-in.
     const purged = this.#meta();
     // Invites of a file trashed before Trash ended them.
@@ -823,11 +835,9 @@ export class AppRunner extends DurableObject<Env> {
     if (this.#meta()) await this.#blobs().then((b) => b.clear()).catch((e) => log("blobs-clear-error", { message: e instanceof Error ? e.message : String(e) }));
     this.#blobStore = undefined;
     this.#stopFacet();
-    try {
-      this.ctx.facets.delete("app");
-    } catch {
-      // It never ran.
-    }
+    this.#deleteFacet("app");
+    for (const c of this.#copies()) this.#deleteFacet(copyFacet(c.id));
+    this.#deleteGoneCopies();
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
   }
@@ -835,6 +845,15 @@ export class AppRunner extends DurableObject<Env> {
   #stopFacet() {
     this.#endFacet("deleted");
     this.#facetBuild = undefined;
+  }
+
+  /** Deletes a facet of this file's with all it holds. */
+  #deleteFacet(name: string) {
+    try {
+      this.ctx.facets.delete(name);
+    } catch {
+      // It never ran.
+    }
   }
 
   /** Ends the running facet, and the streams it answered (#cutStreams). */
@@ -1163,12 +1182,16 @@ export class AppRunner extends DurableObject<Env> {
 
   // --- Fork: a copy of this file as a new one (fork.ts, fork-copy.ts)
 
-  /** This file's database being read for a fork (#asCopier): the app's facet doesn't start meanwhile (#facet). */
+  /** This file's database being copied, for a fork or its history (#asCopier): the app's facet doesn't start meanwhile (#facet). */
   #copying?: Promise<unknown>;
+  /** The copy under way, to wait for however it ends. */
+  #copyingNow(): Promise<unknown> | undefined {
+    return this.#copying?.catch(() => {});
+  }
 
-  /** This file's facet as the copier: the platform's own class over the facet's storage, with no app code and no network. */
-  #copier(): CopierStub {
-    return this.ctx.facets.get("app", async () => {
+  /** This file's facet (or `name`, a copy's) as the copier: the platform's own class over the facet's storage, with no app code and no network. */
+  #copier(name = "app"): CopierStub {
+    return this.ctx.facets.get(name, async () => {
       const worker = this.env.LOADER.get(`alto-copier:${configVersion({ COPIER })}`, async () => ({
         compatibilityDate: COMPATIBILITY_DATE,
         mainModule: "copier.js",
@@ -1180,9 +1203,9 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /** Ends the facet, whichever class it runs. */
-  #stopCopier() {
+  #stopCopier(name = "app") {
     try {
-      this.ctx.facets.abort("app", new Error(FACET_RESTARTED));
+      this.ctx.facets.abort(name, new Error(FACET_RESTARTED));
     } catch {
       // Not running.
     }
@@ -1194,7 +1217,7 @@ export class AppRunner extends DurableObject<Env> {
    * starts again on the next call once `fn` is done.
    */
   async #asCopier<T>(fn: (copier: CopierStub) => Promise<T>): Promise<T> {
-    while (this.#copying) await this.#copying.catch(() => {});
+    while (this.#copying) await this.#copyingNow();
     const run = (async () => {
       this.#endFacet(FACET_RESTARTED);
       this.#facetBuild = undefined;
@@ -1250,13 +1273,11 @@ export class AppRunner extends DurableObject<Env> {
       if (no) return fail(no.code, no.message, no.status);
       to = { app, className: meta.className, name: randomId(16) };
       const target = this.#runner(to);
+      await this.#finishRestore();
       const began: boolean = await target.platformForkBegin(to, meta.owner, record, from, this.#kv.get<Ran>("ran") ?? null, (await this.#blobs()).room().bytes);
       if (!began) return fail("exists", "This live file exists already.", 409);
       try {
-        const sink: CopierStub = {
-          schema: () => target.platformForkCopy(from, "schema", []),
-          rows: (...args) => target.platformForkCopy(from, "rows", args),
-          entries: (...args) => target.platformForkCopy(from, "entries", args),
+        const sink: CopySink = {
           create: (...args) => target.platformForkCopy(from, "create", args),
           insert: (...args) => target.platformForkCopy(from, "insert", args),
           put: (...args) => target.platformForkCopy(from, "put", args),
@@ -1309,7 +1330,7 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /** One call into this fork's copier (fork-copy.ts copyDatabase). */
-  async platformForkCopy(from: FileName, method: keyof CopierStub, args: unknown[]): Promise<unknown> {
+  async platformForkCopy(from: FileName, method: keyof CopySink, args: unknown[]): Promise<unknown> {
     if (!this.#forking(from)) throw new Error("No such fork is under way.");
     return (this.#copier()[method] as (...a: unknown[]) => Promise<unknown>)(...args);
   }
@@ -1403,6 +1424,175 @@ export class AppRunner extends DurableObject<Env> {
     return { title: named.name };
   }
 
+  // --- History: copies of this file from before each update and each restore, and going back to one (history.ts)
+
+  /** This file's copies, newest first. */
+  #copies(): FileCopy[] {
+    return this.#kv.get<FileCopy[]>("copies") ?? [];
+  }
+
+  /** When the oldest copy's days are over. */
+  #copiesDue(): number | undefined {
+    const oldest = this.#copies().at(-1);
+    return oldest && oldest.at + COPY_MS;
+  }
+
+  /** GET _history: the file's copies. POST { restore }: its data is that copy's again, for everyone on it, and `undo` is the copy of what it was. */
+  async #historyCall(request: Request, meta: Meta, isOwner: boolean): Promise<Response> {
+    const refused = historyCaller(request.method, isOwner);
+    if (refused) return fail(refused.code, refused.message, refused.status);
+    if (request.method === "GET") return json({ copies: this.#copies().map(shownCopy) });
+    const body = (await jsonBody(request)) as { restore?: unknown } | null | undefined;
+    if (typeof body?.restore !== "string") return fail("bad-request", "Send { restore: <a copy's id> }.", 400);
+    await this.#finishRestore();
+    return this.#asCopier(async () => {
+      const copy = this.#copies().find((c) => c.id === body.restore);
+      if (!copy) return fail("no-copy", "That copy isn't kept any more.", 404);
+      let undo: FileCopy;
+      try {
+        // Nothing of the file's goes before the copy is known to be there, and one of what it is now is made.
+        const { tables } = await this.#copier(copyFacet(copy.id)).schema();
+        if (tables.length !== copy.tables) throw new Error("The copy isn't whole.");
+        undo = await this.#keepCopy("restore");
+      } catch (e) {
+        log("restore-refused", { app: meta.app, message: e instanceof Error ? e.message : String(e) });
+        return fail("restore-failed", "Couldn't restore that copy. Nothing was changed. Try again.", 500);
+      }
+      this.#kv.put("restoring", { copy: copy.id, undo: undo.id } satisfies Restoring);
+      const restored = await this.#goOnRestoring();
+      this.#dropCopies();
+      await this.#wakeForCopies();
+      return restored ? json({ restored: shownCopy(copy), undo: shownCopy(undo) }) : fail("restore-failed", "Couldn't restore that copy. The file is as it was.", 500);
+    });
+  }
+
+  /** Copies the file as it is now, the app stopped (#asCopier), into a facet of its own. On the list only once it is whole. */
+  async #keepCopy(why: FileCopy["why"], to?: Deployed): Promise<FileCopy> {
+    this.#deleteGoneCopies();
+    const id = randomId(12);
+    // Until it is whole, it is one to delete: one cut off goes with the next.
+    this.#kv.put("copies-gone", [id]);
+    const into = this.#copier(copyFacet(id));
+    try {
+      const { tables } = await copyDatabase(this.#copier(), into);
+      const ran = this.#kv.get<Ran>("ran");
+      const copy: FileCopy = { id, at: Date.now(), why, ...(to ? { to: releaseOf(to) } : {}), ...(ran ? { ran } : {}), tables, bytes: await into.size() };
+      this.#kv.put("copies", [copy, ...this.#copies()]);
+      this.#kv.delete("copies-gone");
+      log("file-copied", { app: this.#meta()?.app, why, bytes: copy.bytes });
+      return copy;
+    } finally {
+      this.#stopCopier(copyFacet(id));
+      this.#deleteGoneCopies();
+    }
+  }
+
+  /** A restore cut off half way (a deploy, an eviction) is finished before anything reads the file. */
+  async #finishRestore(): Promise<void> {
+    if (!this.#kv.get("restoring")) return;
+    await this.#asCopier(async () => {
+      // Another call may have finished it while this one waited.
+      if (this.#kv.get("restoring")) await this.#goOnRestoring();
+    });
+  }
+
+  /**
+   * Puts the copy a restore names ("restoring") in place of the file's data, from the start however far it got before.
+   * One that can't go in leaves the file as it was, from the copy made of that; false then. Until one of the two is
+   * in, "restoring" stays and the app doesn't start (#dataFirst).
+   */
+  async #goOnRestoring(): Promise<boolean> {
+    const { copy, undo } = this.#kv.get<Restoring>("restoring")!;
+    try {
+      await this.#putBack(copy);
+      return copy !== undo;
+    } catch (e) {
+      log("restore-failed", { app: this.#meta()?.app, undoing: copy === undo, message: e instanceof Error ? e.message : String(e) });
+      if (copy === undo) throw e;
+    }
+    this.#kv.put("restoring", { copy: undo, undo } satisfies Restoring);
+    await this.#putBack(undo);
+    return false;
+  }
+
+  /** The file's data becomes the copy's (never its vault), and the restore is over. */
+  async #putBack(id: string): Promise<void> {
+    const copy = this.#copies().find((c) => c.id === id)!;
+    // Started again: a page it read of a big table leaves that table locked (fork-copy.ts rows).
+    this.#stopCopier();
+    const file = this.#copier();
+    try {
+      await file.clear();
+      await copyDatabase(this.#copier(copyFacet(id)), file);
+      await file.rewound();
+    } finally {
+      this.#stopCopier(copyFacet(id));
+    }
+    // The build this data last ran on: the next call runs the running build's onUpgrade from there (#upgraded). The
+    // data is kept as it is already, in the copy (#dataFirst).
+    if (copy.ran) this.#kv.put("ran", copy.ran);
+    if (copy.ran && copy.ran.bundleHash !== this.#running()?.bundleHash) this.#kv.put("ran-kept", true);
+    else this.#kv.delete("ran-kept");
+    this.#kv.delete("restoring");
+    log("file-restored", { app: this.#meta()?.app, why: copy.why, from: copy.at });
+    this.#changes = undefined;
+    this.#changedAt = Date.now();
+    this.#tellUpdated();
+  }
+
+  /** Drops the copies past what a file keeps (keptCopies). */
+  #dropCopies() {
+    const copies = this.#copies();
+    const restoring = this.#kv.get<Restoring>("restoring");
+    const kept = keptCopies(copies, Date.now(), restoring ? [restoring.copy, restoring.undo] : []);
+    if (kept.length < copies.length) {
+      // Off the list first: no copy on it is ever without its data.
+      this.#kv.put("copies-gone", [...(this.#kv.get<string[]>("copies-gone") ?? []), ...copies.filter((c) => !kept.includes(c)).map((c) => c.id)]);
+      this.#kv.put("copies", kept);
+    }
+    this.#deleteGoneCopies();
+  }
+
+  /** Deletes the facets of copies off the list, and of one that was never whole. */
+  #deleteGoneCopies() {
+    const gone = this.#kv.get<string[]>("copies-gone");
+    if (!gone) return;
+    for (const id of gone) this.#deleteFacet(copyFacet(id));
+    this.#kv.delete("copies-gone");
+  }
+
+  /** Sets this object's alarm for its oldest copy's last day, unless it wakes sooner (alarm). */
+  async #wakeForCopies(): Promise<void> {
+    const due = this.#copiesDue();
+    if (due === undefined) return;
+    const at = await this.ctx.storage.getAlarm();
+    if (at !== null && at <= due) return;
+    this.#schedulesOnce?.forget();
+    await this.ctx.storage.setAlarm(due);
+  }
+
+  /**
+   * What comes before the app starts on the file's data, or nothing: a restore that was cut off is finished, and before
+   * a newer build's first run the file is copied as the build before left it. Once per build that ran ("ran-kept"): a
+   * hook that throws has written some of its changes when it runs again. A copy that can't be made doesn't hold the
+   * update back.
+   */
+  #dataFirst(running: Deployed): Promise<void> | undefined {
+    if (this.#kv.get("restoring")) return this.#finishRestore();
+    const ran = this.#kv.get<Ran>("ran");
+    if (!ran || !releaseLess(releaseOf(ran), releaseOf(running)) || this.#kv.get("ran-kept")) return undefined;
+    return this.#asCopier(async () => {
+      try {
+        await this.#keepCopy("update", running);
+        this.#dropCopies();
+        await this.#wakeForCopies();
+      } catch (e) {
+        log("copy-failed", { app: running.did, message: e instanceof Error ? e.message : String(e) });
+      }
+      this.#kv.put("ran-kept", true);
+    });
+  }
+
   // --- The facet
 
   /**
@@ -1457,8 +1647,8 @@ export class AppRunner extends DurableObject<Env> {
    * running facet without its supervisor asks here first, once a minute (runtime.ts #whenAttached, platformAttach).
    */
   async #facet(): Promise<FacetStub> {
-    // A fork is reading this file's database (#asCopier): the app starts again once it is done.
-    while (this.#copying) await this.#copying.catch(() => {});
+    // This file's database is being copied (#asCopier): the app starts again once it is done.
+    while (this.#copying) await this.#copyingNow();
     await this.#keysHold(this.#mayRun().running);
     const { meta, running } = this.#mayRun();
     const config = (code: string) => ({
@@ -1508,8 +1698,13 @@ export class AppRunner extends DurableObject<Env> {
         }
       }
     }
-    // Again after the waits above: the file may have gone to Trash meanwhile.
+    // Again after the waits above: the file may have gone to Trash meanwhile, or its data be copied now or first.
     this.#mayRun();
+    const first = this.#copyingNow() ?? this.#dataFirst(running);
+    if (first) {
+      await first;
+      return this.#facet();
+    }
     this.#facetBuild = build;
     const facet = this.ctx.facets.get("app", async () => {
       // The runtime starts the facet: on its own too, under a supervisor that attached the one before. This one has
@@ -1655,6 +1850,7 @@ export class AppRunner extends DurableObject<Env> {
       if (isUnattached(answer)) throw new FacetUnattached();
     }
     this.#kv.put("ran", { bundleHash: running.bundleHash, version: running.version, ...(running.build !== undefined && { build: running.build }) } satisfies Ran);
+    this.#kv.delete("ran-kept");
   }
 
   /**
@@ -3339,6 +3535,9 @@ export class AppRunner extends DurableObject<Env> {
       this.#schedulesOnce?.forget();
       return;
     }
+    // Its copies whose days are over go, in Trash too, once no restore reads one; the wake for the next one's is set below.
+    while (this.#copying) await this.#copyingNow();
+    this.#dropCopies();
     const live = () => this.#meta()?.deleted === undefined;
     // Over its hour's schedules (or its owner over all their files'): what is due waits for the next hour.
     const until = this.#kv.get<number>("schedules-held");
@@ -3377,6 +3576,7 @@ export class AppRunner extends DurableObject<Env> {
         live,
       ),
     );
+    await this.#wakeForCopies();
   }
 }
 

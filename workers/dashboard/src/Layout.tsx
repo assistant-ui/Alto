@@ -24,7 +24,7 @@ import { HistoryButtons } from "./components/HistoryButtons";
 import { HeaderMenus } from "./components/HeaderMenus";
 import { SkeletonWait } from "./components/SkeletonReveal";
 import { AddMenu, NewAppMenu, useNewApp } from "./components/NewApp";
-import { OPEN_LIVE_FILE, OPEN_QUICK, OPEN_SETTINGS, OPEN_SHARE, type SettingsPane } from "./lib/sandbox";
+import { OPEN_HISTORY, OPEN_LIVE_FILE, OPEN_QUICK, OPEN_SETTINGS, OPEN_SHARE, type SettingsPane } from "./lib/sandbox";
 import { OPEN_AGENT_SESSION } from "./lib/agent-start";
 import { anyPrompt, onAnyPrompt } from "./lib/prompt-kinds";
 import { toggleTheme } from "./lib/theme";
@@ -41,6 +41,7 @@ import { floatBar, headerMenu, homeTab, appMessage, pageWait } from "./component
 const appTabName = "app-tab-name overflow-hidden text-ellipsis whitespace-nowrap [.app-tab.has-error_&]:text-danger";
 
 const FilePicker = lazy(() => import("./components/FilePicker").then((m) => ({ default: m.FilePicker })));
+const HistorySheet = lazy(() => import("./components/HistorySheet").then((m) => ({ default: m.HistorySheet })));
 const ShareSheet = lazy(() => import("./components/ShareSheet").then((m) => ({ default: m.ShareSheet })));
 const PermissionPrompts = lazy(() => import("./components/PermissionPrompts").then((m) => ({ default: m.PermissionPrompts })));
 const VoiceNotice = lazy(() => import("./components/VoiceNotice").then((m) => ({ default: m.VoiceNotice })));
@@ -129,6 +130,9 @@ export function Layout() {
     // Home's or the Files app's "Share…" (with the file's title), or an app's alto.share(id); with no liveWorker, a file still on this device.
     const share = (e: Event) => setShare((e as CustomEvent<{ appId: string; liveWorker: string; title?: string }>).detail);
     window.addEventListener(OPEN_SHARE, share);
+    // The Files app's "History…".
+    const history = (e: Event) => setHistory((e as CustomEvent<{ appId: string; liveWorker: string; title: string }>).detail);
+    window.addEventListener(OPEN_HISTORY, history);
     // An app's alto.agents.show: that session's page in Agents.
     const agent = (e: Event) => navigate(`/agents/${encodeURIComponent((e as CustomEvent<string>).detail)}`);
     window.addEventListener(OPEN_AGENT_SESSION, agent);
@@ -137,6 +141,7 @@ export function Layout() {
       window.removeEventListener(OPEN_LIVE_FILE, open);
       window.removeEventListener(OPEN_SETTINGS, settings);
       window.removeEventListener(OPEN_SHARE, share);
+      window.removeEventListener(OPEN_HISTORY, history);
     };
   }, [navigate]);
   // A tap on a pushed notice while Alto is open (src/sw.js): what it opens, opens here.
@@ -151,6 +156,7 @@ export function Layout() {
   }, [navigate]);
   const add = useNewApp();
   const [share, setShare] = useState<{ appId: string; liveWorker: string; title?: string } | null>(null);
+  const [history, setHistory] = useState<{ appId: string; liveWorker: string; title: string } | null>(null);
   // ⌘K or Ctrl+K: quick open, and again to close it; not over another sheet. Only keys the shell's own page gets: one
   // pressed in an app's frame is the app's, and never reaches here.
   const [finding, setFinding] = useState(false);
@@ -313,6 +319,11 @@ export function Layout() {
       {share && (
         <LazyPart>
           <ShareSheet key={share.liveWorker} appId={share.appId} liveWorker={share.liveWorker} title={share.title} onClose={() => setShare(null)} />
+        </LazyPart>
+      )}
+      {history && (
+        <LazyPart>
+          <HistorySheet key={history.liveWorker} appId={history.appId} liveWorker={history.liveWorker} title={history.title} onClose={() => setHistory(null)} />
         </LazyPart>
       )}
       {finding && (

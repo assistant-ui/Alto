@@ -93,6 +93,8 @@ export interface LiveWorkerHost {
   readonly alwaysOn?: boolean;
   /** It's on the person's own network (`alto_local_network` in its sign-in metadata). */
   readonly localNetwork?: boolean;
+  /** It keeps its files' history (`alto_history` in its sign-in metadata). */
+  readonly history?: boolean;
   /**
    * `home`: the user's home file of this app there, made the first time (POST /actors/<Class>?home). "if-free" (New):
    * a new file always, the home file only while there is none.
@@ -143,6 +145,9 @@ export function liveWorkerHosts(): LiveWorkerHost[] {
 export function isServerHost(host: string): boolean {
   return host === CLOUD || hosts.get(host)?.alwaysOn === true;
 }
+
+/** Whether a host keeps its files' history: the Alto cloud, or a host whose sign-in metadata says so. */
+export const keepsHistory = (host: string): boolean => host === CLOUD || hosts.get(host)?.history === true;
 
 /**
  * Whether an app opened on a file of `host` gets the local network delegated to its frame (AppView): only a host the

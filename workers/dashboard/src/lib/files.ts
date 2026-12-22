@@ -9,7 +9,7 @@
 // file (or workspace), or a new one.
 import { forksOf, mayFork } from "./file-fork";
 import { CLOUD, parseLiveWorkerId, type Role } from "./live-workers/model";
-import { askHostsAgain, liveWorkerHosts, defaultLiveWorkerHost, type LiveWorkerEntry, type LiveWorkerHost, type AppRef, type HostFile } from "./live-workers/hosts";
+import { askHostsAgain, keepsHistory, liveWorkerHosts, defaultLiveWorkerHost, type LiveWorkerEntry, type LiveWorkerHost, type AppRef, type HostFile } from "./live-workers/hosts";
 import { getApp, listApps, type AppSummary, type InstalledApp } from "./apps";
 import { liveWorkerCall, backendApp, listLiveWorkers, listTrash, liveWorkersByHost, newLiveWorker, callByDid, type HostList, type TrashEntry } from "./backend";
 import { cloudTreeDrops, CloudError, filesUnread, dropCloudTreeCache, loadAccount, ownCloudTree, type CloudFolder, type CloudTrashed } from "./cloud";
@@ -854,7 +854,7 @@ export function fileIndex(
   const ids = [DEVICE, CLOUD, ...savedHosts];
   for (const f of files) if (!ids.includes(f.host)) ids.push(f.host);
   return {
-    hosts: ids.map((id) => ({ id, label: hostLabel(id), ...(id === CLOUD ? { folders: true as const, trash: true as const } : {}), ...(states.has(id) ? { state: states.get(id) } : {}) })),
+    hosts: ids.map((id) => ({ id, label: hostLabel(id), ...(id === CLOUD ? { folders: true as const, trash: true as const } : {}), ...(keepsHistory(id) ? { history: true as const } : {}), ...(states.has(id) ? { state: states.get(id) } : {}) })),
     folders: folders.map((f) => ({ id: f.id, host: f.host, name: f.name, parent: f.parent })),
     files: files.map((f) => ({
       key: f.key,

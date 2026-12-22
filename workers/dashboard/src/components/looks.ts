@@ -112,3 +112,16 @@ export const shareOpen = "share-open flex-1 min-w-0 flex flex-col items-center j
 
 /** Home's page, and an agent session's, which is a Home too: a column under the bar, its icons sized by the View menu. */
 export const homeLook = "home w-full relative pt-6 px-4 pb-2 flex flex-col max-desk:pb-3 desk:[&[data-size='small']_.home-grid]:[--icon:48px] [&.home]:desk:[&[data-size='large']_.home-grid]:[--icon:88px] [&[data-size='small']_.home-column]:[--row:28px] [&&.home]:[&[data-size='large']_.home-column]:[--row:48px]";
+
+// The Share and History sheets: a list of rows, each with a name over a line of small print and a quiet button, then a footer that says how it went.
+export const sharingPeople = "sharing-people list-none m-0 p-0 grid gap-0.5 max-h-[min(264px,36dvh)] overflow-y-auto [overscroll-behavior:contain] [&_li]:min-h-11 [&_li]:flex [&_li]:items-center [&_li]:gap-3 [&.sharing-people]:[&_li]:min-w-0";
+
+export const sharingWho = "sharing-who flex-1 min-w-0 flex flex-col items-start leading-[1.35] [&_small]:max-w-full [&.sharing-who]:[&_small]:text-caption [&.sharing-who]:[&_small]:text-muted-foreground [&_small]:wrap-anywhere max-xs:[.sharing-link_&]:basis-[calc(100%_-_44px)]";
+
+export const sharingName = "sharing-name max-w-full overflow-hidden text-ellipsis whitespace-nowrap";
+
+export const sharingSecondary = "sharing-secondary flex-none h-8.5 py-0 px-3.5 border border-border rounded-sm bg-background [&.sharing-secondary]:[button&]:text-foreground [&:hover:not(:disabled)]:bg-subtle [.sharing-agents_&]:h-7.5 [.sharing-agents_&]:py-0 [.sharing-agents_&]:px-3";
+
+export const sharingQuiet = "sharing-quiet m-0 text-ui text-muted-foreground flex-1 [.sharing-leave_&]:min-w-0";
+
+export const sharingStatus = "sharing-status flex-1 min-w-0 m-0 text-ui text-muted-foreground";

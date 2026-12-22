@@ -1,0 +1,62 @@
+// A file's history: copies of its data that Alto keeps by itself, and going back to one.
+//
+//   GET  /actor/<id>/_history                    { copies: [{ id, at, why, to? }] }, newest first
+//   POST /actor/<id>/_history { restore: "<id>" }  the file's data is that copy's again: { restored, undo }
+//
+// A copy is made at two moments (AppRunner #keepCopy): before a newer build of the app first runs on the file, so before
+// its constructor and its onUpgrade, and before a restore, which is how one is undone. The fork copier makes it
+// (fork-copy.ts), with the app stopped, into a facet of the file's own runner that no app code ever runs as. So it is one
+// moment of the data, and needs nothing of its host but the copier.
+//
+// Only the file's owner, and only from Alto's own page (never an app, a CLI or an agent): what a copy holds may be gone
+// from the file since, and nobody else on it could tell that it is still here.
+//
+// What goes back: the file's database and its KV entries. What stays as it is now: its sign-ins (the vault), who it is
+// shared with, its links, its blobs, its schedules and its agents. What the copier can't copy (fork-copy.ts, Limits: a
+// contentless FTS5 table's index) comes back empty. The app doesn't go back to an older build: data from before an
+// update has the running build's onUpgrade run on it again.
+import type { Release } from "../dashboard/src/lib/swbn/release";
+
+/** The most copies one file keeps, and their bytes together: past either, the oldest go. */
+const COPIES = 20;
+const COPIES_BYTES = 1024 ** 3;
+/** A copy is deleted this long after it was made (AppRunner alarm). */
+export const COPY_MS = 30 * 86400_000;
+
+/** The build that last ran on some data, its onUpgrade done (AppRunner "ran"). */
+export type Ran = { bundleHash: string; version: string; build?: number };
+
+export interface FileCopy {
+  id: string;
+  at: number;
+  /** What it was made before. */
+  why: "update" | "restore";
+  /** For an update: the build that was about to run. */
+  to?: Release;
+  /** The build its data last ran on: once restored, the file's onUpgrade goes on from there. */
+  ran?: Ran;
+  /** Its tables: a copy that lost some is never restored. */
+  tables: number;
+  bytes: number;
+}
+
+/** A copy as the owner's page sees it. */
+export const shownCopy = ({ id, at, why, to }: FileCopy) => ({ id, at, why, ...(to ? { to } : {}) });
+
+/** Which of `copies` (newest first) stay at `now`. Those in `held` do whatever the limits say: a restore is reading them. */
+export function keptCopies(copies: FileCopy[], now: number, held: readonly string[] = []): FileCopy[] {
+  let bytes = 0;
+  return copies.filter((c, i) => {
+    bytes += c.bytes;
+    return held.includes(c.id) || (i < COPIES && bytes <= COPIES_BYTES && c.at > now - COPY_MS);
+  });
+}
+
+type Refusal = { code: string; message: string; status: number };
+
+/** Who may see and restore a file's copies: its owner (from Alto's own page: the runner refuses any other caller, shellOnlyCall). */
+export function historyCaller(method: string, isOwner: boolean): Refusal | undefined {
+  if (method !== "GET" && method !== "POST") return { code: "method", message: "GET or POST.", status: 405 };
+  if (!isOwner) return { code: "forbidden", message: "Only the file's owner can see its history and restore it.", status: 403 };
+  return undefined;
+}

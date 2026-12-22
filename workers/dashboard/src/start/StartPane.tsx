@@ -18,7 +18,7 @@ import { onHostsChanged } from "../lib/live-workers/saved-hosts";
 import { classesOf, pickFiles, saveFile } from "../lib/picker";
 import { askHostsAgain } from "../lib/live-workers/hosts";
 import { CLOUD } from "../lib/live-workers/model";
-import { eraseAppData, launch, markOpenStart, openShare } from "../lib/sandbox";
+import { eraseAppData, launch, markOpenStart, openHistory, openShare } from "../lib/sandbox";
 import { frameAllowFor, grantsOf } from "../lib/permissions";
 import { appManifest } from "../lib/hosted";
 import { closeTab, replaceTab, setTabInfo } from "../lib/tabs";
@@ -224,6 +224,7 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
       {
         erase: eraseAppData,
         share: openShare,
+        history: openHistory,
         open: () => {},
         askFork: async () => false,
         // The page asked already, of every file selected, and says so (deleteGuards).

@@ -109,6 +109,13 @@ export async function openShare(appId: string, liveWorker: string, title?: strin
   window.dispatchEvent(new CustomEvent(OPEN_SHARE, { detail: { appId, liveWorker, ...(title ? { title } : {}) } }));
 }
 
+/** Asks the shell to show the History sheet of a file the person owns: detail { appId, liveWorker, title } (Layout listens). */
+export const OPEN_HISTORY = "alto:open-history";
+export const openHistory = (appId: string, liveWorker: string, title: string) =>
+  void window.dispatchEvent(new CustomEvent(OPEN_HISTORY, { detail: { appId, liveWorker, title } }));
+/** A file went back to a copy of it (HistorySheet): detail is its LiveWorker. Its page, open in this window, starts again (AppView listens). */
+export const FILE_RESTORED = "alto:file-restored";
+
 const NEEDS_GESTURE = "Settings opens only from the person's click or key press in the app, within a few seconds of it.";
 const NEEDS_OPEN_GESTURE = "A web page opens only from the person's click or key press in the app, within a few seconds of it.";
 const NEEDS_REDIRECT_GESTURE = "A sign-in takes the tab only from the person's click or key press in the app.";
@@ -386,7 +393,7 @@ async function cloudRequest(
       return {};
     }
     case "alto:files-do": {
-      // The Files app: rename, move, delete (the shell asks first), share, fork and Trash, and its hosts' folders (src/lib/files-app.ts). Any
+      // The Files app: rename, move, delete (the shell asks first), share, history, fork and Trash, and its hosts' folders (src/lib/files-app.ts). Any
       // other app: rename, move, delete and share on one of its own files, named by its address (alto.files.list()),
       // as its own start page's menu does; a move names the folder by its path, and the shell asks before a delete.
       const files = mayListFiles(did);
@@ -402,6 +409,7 @@ async function cloudRequest(
       return filesChange(did, msg, {
         erase: eraseAppData,
         share: openShare,
+        history: openHistory,
         open: (id) => window.dispatchEvent(new CustomEvent(OPEN_LIVE_FILE, { detail: id })),
         askFork: (fork, fileName) => askOwner({ did: fork.bundleId, appName: fork.name, icon: fork.icon, appKey: fork.key, publisher: authorLine(fork), fileName, fork: true }),
         askDelete: (file) => askDelete(file, { did: current.bundleId, appName: current.name, icon: current.icon, appKey: current.key, publisher: authorLine(current) }),

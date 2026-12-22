@@ -16,7 +16,7 @@ import {
   type InstalledApp,
   type VerifiedSummary,
 } from "../lib/apps";
-import { launch, launchLinks, openSettings, sandboxOrigin, type AccessProblem, type OpenTiming } from "../lib/sandbox";
+import { FILE_RESTORED, launch, launchLinks, openSettings, sandboxOrigin, type AccessProblem, type OpenTiming } from "../lib/sandbox";
 import { primeSalt, runsOn } from "../lib/origins";
 import { focusFrame } from "../lib/frame-focus";
 import { APPS, LIVE_FILES, META, transaction } from "../lib/db";
@@ -729,6 +729,18 @@ function AppPane({ id, active, side, behind }: PaneProps) {
     // A generation bump starts a launch. A changed grant waits for the next launch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [app, generation, grantsRead, paused]);
+
+  // The file went back to a copy of it (HistorySheet): what its page shows is gone, and saving that would undo the restore.
+  useEffect(() => {
+    if (!backend) return;
+    const restored = (e: Event) => {
+      if ((e as CustomEvent<string>).detail !== backend) return;
+      restartAt.current = at.current;
+      setGeneration((g) => g + 1);
+    };
+    window.addEventListener(FILE_RESTORED, restored);
+    return () => window.removeEventListener(FILE_RESTORED, restored);
+  }, [backend]);
 
   // A link opened this file (tabs.ts relaunchTab).
   const runs = useRef(false);

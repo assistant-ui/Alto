@@ -15,7 +15,7 @@ const cloud = { host: "cloud", hostLabel: "Alto cloud", location: "Alto cloud" }
 const index: FileIndex = {
   hosts: [
     { id: "device", label: "This device" },
-    { id: "cloud", label: "Alto cloud", folders: true, trash: true },
+    { id: "cloud", label: "Alto cloud", folders: true, trash: true, history: true },
   ],
   folders: [
     { id: "work", host: "cloud", name: "Work", parent: "" },

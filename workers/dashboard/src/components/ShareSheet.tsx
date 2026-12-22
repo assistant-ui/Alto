@@ -26,21 +26,9 @@ import { Dialog, dialogActions } from "./Dialog";
 import { ConfirmDialog } from "./HomeSheets";
 import { Icon } from "./Icon";
 import { Menu, MenuItem, MenuSeparator } from "./Menu";
-import { pageSkeletonLines, pageSkeletonRow } from "./looks";
-
-const sharingStatus = "sharing-status flex-1 min-w-0 m-0 text-ui text-muted-foreground";
-
-const sharingName = "sharing-name max-w-full overflow-hidden text-ellipsis whitespace-nowrap";
-
-const sharingWho = "sharing-who flex-1 min-w-0 flex flex-col items-start leading-[1.35] [&_small]:max-w-full [&.sharing-who]:[&_small]:text-caption [&.sharing-who]:[&_small]:text-muted-foreground [&_small]:wrap-anywhere max-xs:[.sharing-link_&]:basis-[calc(100%_-_44px)]";
-
-const sharingPeople = "sharing-people list-none m-0 p-0 grid gap-0.5 max-h-[min(264px,36dvh)] overflow-y-auto [overscroll-behavior:contain] [&_li]:min-h-11 [&_li]:flex [&_li]:items-center [&_li]:gap-3 [&.sharing-people]:[&_li]:min-w-0";
+import { pageSkeletonLines, pageSkeletonRow, sharingName, sharingPeople, sharingQuiet, sharingSecondary, sharingStatus, sharingWho } from "./looks";
 
 const sharingSection = "sharing-section grid gap-2 min-w-0";
-
-const sharingSecondary = "sharing-secondary flex-none h-8.5 py-0 px-3.5 border border-border rounded-sm bg-background [&.sharing-secondary]:[button&]:text-foreground [&:hover:not(:disabled)]:bg-subtle [.sharing-agents_&]:h-7.5 [.sharing-agents_&]:py-0 [.sharing-agents_&]:px-3";
-
-const sharingQuiet = "sharing-quiet m-0 text-ui text-muted-foreground flex-1 [.sharing-leave_&]:min-w-0";
 
 const sharingLeave = "sharing-leave flex items-center gap-2";
 

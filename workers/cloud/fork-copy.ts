@@ -1,4 +1,5 @@
-// A file's fork (AppRunner #forkCall): how its database gets from one LiveWorker's facet into another's.
+// A file's fork (AppRunner #forkCall): how its database gets from one LiveWorker's facet into another's. A file's history
+// (history.ts) copies the same way, into a facet kept beside the file's own, and back.
 //
 // A LiveWorker's database is its facet's storage (SQLite and the KV API over it), which only code running as that
 // facet can read. So the supervisor stops the app there and starts the same facet with the class below instead: the
@@ -48,7 +49,17 @@ export interface CopierStub {
   insert(table: CopyTable, rows: unknown[][]): Promise<void>;
   put(entries: [string, unknown][]): Promise<void>;
   finish(schema: CopySchema): Promise<void>;
+  /** The database's size in bytes. */
+  size(): Promise<number>;
+  /** Removes everything a copy has (never the vault), so that one can go in. */
+  clear(): Promise<void>;
+  /** After an older copy went in: what the file counted since is gone, so what remembers a place in it starts over. */
+  rewound(): Promise<void>;
 }
+
+/** What a copy is read from, and what it goes into (copyDatabase). */
+export type CopySource = Pick<CopierStub, "schema" | "rows" | "entries">;
+export type CopySink = Pick<CopierStub, "create" | "insert" | "put" | "finish">;
 
 /** The copier's class name in COPIER. */
 export const COPIER_CLASS = "Copier";
@@ -151,11 +162,39 @@ export class Copier extends DurableObject {
     }
     this.ctx.storage.sql.exec("PRAGMA foreign_keys = ON");
   }
+
+  size() {
+    return this.ctx.storage.sql.databaseSize;
+  }
+
+  async clear() {
+    this.ctx.storage.sql.exec("PRAGMA foreign_keys = OFF");
+    const made = this.#all("SELECT m.type, m.name, m.tbl_name, l.type AS kind FROM sqlite_master m LEFT JOIN pragma_table_list l ON l.schema = 'main' AND l.name = m.name WHERE m.type <> 'index'")
+      .filter((m) => !skipped(m.name) && !skipped(m.tbl_name));
+    // Triggers and views first: one may name a table that is gone. An index goes with its table, a shadow table with its virtual one.
+    const order = ["trigger", "view", "table"];
+    this.ctx.storage.transactionSync(() => {
+      for (const type of order) for (const m of made) if (m.type === type && m.kind !== "shadow") this.ctx.storage.sql.exec("DROP " + type + " IF EXISTS " + q(m.name));
+    });
+    for (;;) {
+      const keys = [...(await this.ctx.storage.list({ limit: 128 })).keys()];
+      if (!keys.length) return;
+      await this.ctx.storage.delete(keys);
+    }
+  }
+
+  rewound() {
+    // The file's MCP events (@alto-os/sdk/statewire fileEvents): an agent's cursor from before may be past the events
+    // there are now, and would skip the next ones. Under a new epoch it reads as lost, and the agent reads the file again.
+    if (this.#all("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mcp_events_kept'").length) {
+      this.ctx.storage.sql.exec("UPDATE mcp_events_kept SET value = ? WHERE key = 'epoch'", crypto.randomUUID());
+    }
+  }
 }
 `;
 
 /** Copies everything `from` holds into `to` (a facet that holds nothing yet): the schema, the rows page by page, the KV entries. */
-export async function copyDatabase(from: CopierStub, to: CopierStub): Promise<{ tables: number; rows: number; entries: number }> {
+export async function copyDatabase(from: CopySource, to: CopySink): Promise<{ tables: number; rows: number; entries: number }> {
   const schema = await from.schema();
   await to.create(schema);
   let rows = 0;

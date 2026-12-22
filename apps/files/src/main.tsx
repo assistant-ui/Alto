@@ -1,7 +1,7 @@
 // Files: the user's hosts, then a host's folders and files, as a
 // file manager shows them. Double-click a host to open it, a folder to go in, a file to open it in its app. Search
 // finds a file by name on every host and in every folder; "/" goes to it.
-// The owner renames, moves, shares and deletes a file; Delete moves it to its host's Trash where it has one.
+// The owner renames, moves, shares, restores and deletes a file; Delete moves it to its host's Trash where it has one.
 // It reads only what alto.files.*() gives, which the shell gives this app alone, and never a file's data.
 // Drawn with alto-ui, as nomOS and the Board are.
 import "./styles.css";
@@ -203,6 +203,7 @@ function fileItems(f: IndexedFile): Item[] {
     ...(canMove(index, f) ? [{ label: "Move to…", run: () => void moveFile(f) }] : []),
     ...(f.host === "cloud" && !f.install && !f.workspace ? [{ label: "Share…", run: () => void alto.files.share(f.key).catch((e: Error) => say(e.message)) }] : []),
     ...(f.url ? [{ label: "Copy link", run: () => void copyLink(f) }] : []),
+    ...(owner && hostOf(f.host)?.history && !f.install && !f.workspace ? [{ label: "History…", run: () => void alto.files.history(f.key).catch((e: Error) => say(e.message)) }] : []),
     // A copy on its host: a duplicate, or into a fork of its app on this device (Alto asks before that one).
     ...(owner && f.host === "cloud" && !f.install && !f.workspace ? [{ label: "Duplicate", run: () => void forkFile(f) }] : []),
     ...(f.forks ?? []).map((fork) => ({ label: `Fork into ${fork.name}…`, run: () => void forkFile(f, fork.did) })),
