@@ -99,7 +99,7 @@ Anything else is refused at `start`, before altod serves.
   build. See [Recovering an upgrade](#recovering-an-upgrade) if the switch fails. A file shown inside another app
   is never moved from there: its calls get `409 upgrade-pending` until you open the file itself.
 - **Keeps each file's history.** Before a newer build of an app first runs on a file, and before each restore, altod
-  copies the file's database. In Alto, open Files or Browse and choose History… on the file to put a copy back or undo
+  copies the file's database. In Alto, open Files or Browse and choose Version history… on the file to put a copy back or undo
   that. See [File history](#file-history).
 - **Hands each app a token of its own** (the spec's "App tokens", with the kit's broker and record). An app's frame
   asks altod's broker page, framed by the shell, for a 10-minute token. It then calls its file at
