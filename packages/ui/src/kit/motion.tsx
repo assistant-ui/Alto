@@ -272,10 +272,10 @@ export function ErrorShake({ error, tries, children }: { error?: string; tries?:
 
 const LIFT = [6, 3, 1];
 const GROW = [1.12, 1.04, 1.01];
-/** People in a row. The one under the pointer lifts and says its name, and its neighbours follow a little. */
-export function AvatarGroup({ label, people, max = people.length, size = 32 }: { label: string; people: { name: string; image?: string }[]; max?: number; size?: number }) {
+/** People in a row. The one under the pointer lifts and says its name, and its neighbours follow a little. `count`: how many there are, when `people` is only the first of them. */
+export function AvatarGroup({ label, people, max = people.length, count = people.length, size = 32 }: { label: string; people: { name: string; image?: string }[]; max?: number; count?: number; size?: number }) {
   const [over, setOver] = useState<number>();
-  const more = people.length - max;
+  const more = count - Math.min(max, people.length);
   const overlap = -Math.round(size * 0.14);
   return (
     <div className="avatar-group" role="group" aria-label={label} data-over={over !== undefined || undefined} onPointerLeave={() => setOver(undefined)}>

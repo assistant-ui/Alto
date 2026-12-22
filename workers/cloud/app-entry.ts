@@ -212,8 +212,8 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       const liveWorkers: ReturnType<AppStore["liveWorkersOf"]> = await appStore(this.ctx.exports, app).liveWorkersOf(claims.sub);
       // So the user's other devices list them without the app (ShellEntry GET /actors).
       if (liveWorkers.length) await this.ctx.exports.Inbox.getByName(claims.sub).noteApp(app);
-      // Whose a shared one is stays the shell's (it names the file from their Drive).
-      return json({ actors: liveWorkers.map(({ owner: _, ...a }) => a) });
+      // Whose a shared one is, who is in it and whether a link to it works stay the shell's (GET /actors names them).
+      return json({ actors: liveWorkers.map(({ owner: _, people: _p, peopleCount: _n, link: _l, ...a }) => a) });
     }
     if (target.kind === "trash") {
       if (request.method !== "GET") return fail("method", "GET.", 405);

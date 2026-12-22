@@ -90,9 +90,27 @@ export function nearest(index: FileIndex, place: Place): Place {
 export const moveTargets = (index: FileIndex, host: string, except?: string): { value: string; label: string }[] =>
   targetsOn(index, host, except).map((t) => ({ value: t.id, label: t.path.length ? t.path.join(" › ") : hostLabel(index, host) }));
 
+const BY_LINK = "shared by link";
+/** Whether a link opens the file for whoever has it: one shared by link alone, or the person's own with a share link that works now (the shell's `link`, in no SDK type yet). */
+export const hasLink = (f: IndexedFile): boolean => sharedHow(f) === BY_LINK || (f as { link?: true }).link === true;
+
 /** How a file is shared or stored, beyond its host: "shared with you", or nothing. */
 export function sharing(f: IndexedFile): string {
-  return [sharedHow(f), f.openWeb && "open to the web"].filter(Boolean).join(", ");
+  return [sharedHow(f) || (hasLink(f) && BY_LINK), f.openWeb && "open to the web"].filter(Boolean).join(", ");
+}
+
+/** Someone in a shared file: their account's name and picture, and what they may do in it. */
+export interface Person {
+  name: string;
+  image?: string;
+  role: "owner" | "editor" | "viewer";
+  /** The person looking. */
+  you?: true;
+}
+/** Who is in a shared file, its owner first: the first few, and how many there are. Undefined where its host doesn't say, or the shell is older. */
+export function peopleIn(f: IndexedFile): { people: Person[]; count: number } | undefined {
+  const { people, peopleCount } = f as { people?: Person[]; peopleCount?: number };
+  return people?.length ? { people, count: peopleCount ?? people.length } : undefined;
 }
 
 /** How many things a folder holds. */

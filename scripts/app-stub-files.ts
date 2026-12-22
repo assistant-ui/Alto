@@ -2,7 +2,7 @@
 // scripts/app-stub-client.ts: a small index in memory, so their hosts, folders, menus and Trash can be seen under
 // app:stub. The calls change it as the shell would (workers/dashboard/src/lib/files-app.ts), and a reload starts it
 // over. It holds this device, the Alto cloud with two folders and a file in Trash, a file shared with the person as
-// editor, and one of theirs whose app isn't here (install). Open in its app, Share and New are the shell's own windows:
+// editor, one of theirs shared with five people, one shared by link, and one of theirs whose app isn't here (install). Open in its app, Share and New are the shell's own windows:
 // they stay refused, as outside Alto.
 import { alto, CloudError, type IndexedFile, type IndexedFolder, type FileIndex, type TrashedFile } from "../packages/sdk/src/index.ts";
 
@@ -11,6 +11,13 @@ const DAY = 24 * HOUR;
 const now = Date.now();
 const app = (name: string) => ({ did: `did:web:alto-os.com:apps:${name.toLowerCase()}`, name });
 const cloud = { host: "cloud", hostLabel: "Alto cloud", location: "Alto cloud" };
+/** Who is in a shared file, as the shell says it: its owner first, and how many (in no SDK type yet). Simon is the person here. With no pictures, they show as initials. */
+const sharedWith = (...names: string[]) => ({
+  people: names.map((name, i) => ({ name, role: i === 0 ? "owner" : i % 3 === 0 ? "viewer" : "editor", ...(name === "Simon Reed" ? { you: true } : {}) })),
+  peopleCount: names.length,
+});
+/** One of theirs with a share link that works (in no SDK type yet). */
+const linked = { link: true };
 
 const index: FileIndex = {
   hosts: [
@@ -24,7 +31,9 @@ const index: FileIndex = {
   files: [
     { key: "device-groceries", title: "Groceries", app: app("Notes"), host: "device", hostLabel: "This device", location: "This device", size: 2_400, at: now - 2 * HOUR },
     { key: "cloud-roadmap", title: "Roadmap", app: app("Slides"), ...cloud, role: "owner", folder: "plans", size: 48_000, history: true, at: now - DAY, openWeb: true, url: `${location.origin}/simon/Work/Plans/Roadmap` },
-    { key: "cloud-board", title: "Team board", app: app("Board"), ...cloud, location: "Alto cloud · shared with you", role: "editor", shared: true, at: now - 3 * DAY },
+    { key: "cloud-board", title: "Team board", app: app("Board"), ...cloud, location: "Alto cloud · shared with you", role: "editor", shared: true, ...sharedWith("Ana Sousa", "Simon Reed"), at: now - 3 * DAY },
+    { key: "cloud-launch", title: "Launch notes", app: app("Docs"), ...cloud, role: "owner", shared: true, ...sharedWith("Simon Reed", "Theo Park", "Mina Cole", "Jun Ito", "Lea Roy", "Sam Diaz"), ...linked, size: 12_000, history: true, at: now - 5 * HOUR },
+    { key: "cloud-packing", title: "Packing list", app: app("Markdown"), ...cloud, location: "Alto cloud · shared by link", shared: true, size: 1_200, at: now - 2 * DAY },
     { key: "cloud-recipes", title: "Recipes", app: app("Recipes"), ...cloud, role: "owner", install: true },
   ],
 };

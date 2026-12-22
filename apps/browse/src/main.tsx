@@ -1,17 +1,17 @@
-// Browse: the person's files on every host, as a file manager shows them. Places in a sidebar (Recents, Shared, Trash
-// and each host), the place's folders and files as icons, a list or columns, what there is to say about the selected one
+// Browse: the person's files on every host, as a file manager shows them. Places in a sidebar (Recents, Shared, each host
+// and Trash), the place's folders and files as icons, a list or columns, what there is to say about the selected one
 // beside them, and the path under them. A double press opens a file in its own app. Its owner renames, moves, shares and
 // deletes it; Delete goes to its host's Trash where it has one. Search finds a file by name on every host.
 // It reads only what alto.files.*() gives, which the shell gives Alto's own file apps alone, and never a file's data.
 // Nothing is kept here but how the person likes to look at it. Drawn with the kit (alto-ui/kit,
 // .claude/skills/alto-app/design.md).
 import "./styles.css";
-import { Add01Icon, ArrowLeft01Icon, ArrowRight01Icon, Clock01Icon, Delete02Icon, FileAddIcon, FolderAddIcon, GridViewIcon, LayoutThreeColumnIcon, ListViewIcon, MoreHorizontalIcon, Search01Icon, SortByDown02Icon, UserMultipleIcon } from "@hugeicons/core-free-icons";
+import { Add01Icon, ArrowLeft01Icon, ArrowRight01Icon, Clock01Icon, CloudIcon, Delete02Icon, FileAddIcon, FolderAddIcon, GridViewIcon, LaptopIcon, LayoutThreeColumnIcon, ListViewIcon, MoreHorizontalIcon, Search01Icon, ServerStack01Icon, SmartPhone01Icon, SortByDown02Icon, UserMultipleIcon } from "@hugeicons/core-free-icons";
 import { alto, CloudError, type FileIndex, type TrashedFile } from "@alto-os/sdk";
 import { copyText } from "alto-ui/clipboard";
-import { composing } from "alto-ui/keys";
-import { ChoiceField, Confirm, cx, Dialog, ErrorShake, Icon, IconButton, Item, Line, Menu, ScrollFade, Segments, Sidebar, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Toasts, useNarrow, type Toast } from "alto-ui/kit";
-import { Panels, usePanels } from "alto-ui/kit/panels";
+import { composing, radioKeys } from "alto-ui/keys";
+import { ChoiceField, Confirm, cx, Dialog, ErrorShake, Icon, IconButton, Item, Line, Menu, ScrollFade, Sidebar, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Toasts, useNarrow, type Toast } from "alto-ui/kit";
+import { Panels, PanelToggle, usePanels } from "alto-ui/kit/panels";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent, type FormEvent, type RefObject } from "react";
 import { createRoot } from "react-dom/client";
 import { canMove, dropMoves, isDraft, ownsFile, pathTo } from "alto-ui/files";
@@ -86,6 +86,9 @@ type AskOf<K extends Ask["kind"]> = Extract<Ask, { kind: K }>;
 
 // --- The sidebar
 
+/** What a host is: the device in the person's hands, the cloud, or a computer of someone's. */
+const hostIcon = (host: string) => (host === "device" ? (touch ? SmartPhone01Icon : LaptopIcon) : host === "cloud" ? CloudIcon : ServerStack01Icon);
+
 function Places() {
   const b = useBrowse();
   const { closeSheet } = usePanels();
@@ -97,9 +100,6 @@ function Places() {
         <>
           <SidebarItem icon={Clock01Icon} {...row({ at: "recents" })}>Recents</SidebarItem>
           <SidebarItem icon={UserMultipleIcon} {...row({ at: "shared" })}>Shared</SidebarItem>
-          {b.index?.hosts.some((h) => h.trash) && (
-            <SidebarItem icon={Delete02Icon} note={b.trash.length || undefined} {...row({ at: "trash" })}>Trash</SidebarItem>
-          )}
         </>
       }
     >
@@ -110,27 +110,32 @@ function Places() {
             <div className="places-wait">
               <Skeleton width={88} />
               <Skeleton width={72} />
+              <Skeleton width={48} />
             </div>
           }
         >
           {b.index?.hosts.map((h) => (
-            <SidebarItem key={h.id} note={(!stateOf(b.index!, h.id) && b.index!.files.filter((f) => f.host === h.id).length) || undefined} selected={!b.query && b.place.at === "folder" && b.place.host === h.id} onClick={() => (b.go({ at: "folder", host: h.id, folder: "" }), closeSheet())}>
+            <SidebarItem key={h.id} icon={hostIcon(h.id)} note={(!stateOf(b.index!, h.id) && b.index!.files.filter((f) => f.host === h.id).length) || undefined} selected={!b.query && b.place.at === "folder" && b.place.host === h.id} onClick={() => (b.go({ at: "folder", host: h.id, folder: "" }), closeSheet())}>
               {h.label}
             </SidebarItem>
           ))}
+          {b.index?.hosts.some((h) => h.trash) && (
+            <SidebarItem icon={Delete02Icon} note={b.trash.length || undefined} {...row({ at: "trash" })}>Trash</SidebarItem>
+          )}
         </SkeletonReveal>
       </SidebarSection>
     </Sidebar>
   );
 }
 
-// --- The bar
+// --- The bar: the kit's pills, in the main panel's header. Left: going back and forward, then where this is. Right: what
+// can be done here, how it is shown, Search, and the Info panel's toggle.
 
 function Search({ box, onClose }: { box: RefObject<HTMLInputElement | null>; onClose?: () => void }) {
   const { query, find, focusSoon } = useBrowse();
   const leave = () => (find(""), onClose?.());
   return (
-    <label className={cx("field", "search", onClose && "is-all")}>
+    <label className={cx("pill", "search", onClose && "is-all")}>
       <Icon name={Search01Icon} />
       <input
         ref={box}
@@ -164,52 +169,72 @@ function Search({ box, onClose }: { box: RefObject<HTMLInputElement | null>; onC
 
 function Bar({ trail, step, setView, searching, setSearching, box }: { trail: { places: Place[]; at: number }; step: (by: number) => void; setView: (view: View) => void; searching: boolean; setSearching: (on: boolean) => void; box: RefObject<HTMLInputElement | null> }) {
   const b = useBrowse();
+  const { isOpen } = usePanels();
   const narrow = useNarrow();
   // On a narrow page Search takes the whole bar while it is open.
   if (narrow && (searching || b.query)) return <Search box={box} onClose={() => setSearching(false)} />;
-  const folders = b.place.at === "folder" && !b.query;
+  const views = b.place.at === "folder" && !b.query ? VIEWS : VIEWS.slice(0, 2);
+  const stop = Math.max(0, views.findIndex((v) => v.value === b.view));
   // Recents and Trash are newest first, always.
   const sorts = !!b.query || (b.place.at !== "recents" && b.place.at !== "trash");
+  const adds = !!(b.newFolder || b.newFile);
+  // An open panel has its toggle itself. A sheet's stays here, under it, for the focus to come back to.
+  const left = (narrow || !isOpen("left")) && <PanelToggle side="left" />;
+  const right = (narrow || !isOpen("right")) && <PanelToggle side="right" />;
   return (
     <>
-      <IconButton icon={ArrowLeft01Icon} label="Back" shortcut="mod+[" disabled={trail.at === 0} onClick={() => step(-1)} />
-      {!narrow && <IconButton icon={ArrowRight01Icon} label="Forward" shortcut="mod+]" disabled={trail.at === trail.places.length - 1} onClick={() => step(1)} />}
+      <div className="pill">
+        {left}
+        <IconButton icon={ArrowLeft01Icon} label="Back" shortcut="mod+[" disabled={trail.at === 0} onClick={() => step(-1)} />
+        {!narrow && <IconButton icon={ArrowRight01Icon} label="Forward" shortcut="mod+]" disabled={trail.at === trail.places.length - 1} onClick={() => step(1)} />}
+      </div>
       <span className="bar-title">{b.query ? "Search" : placeName(b.index, b.place)}</span>
       {b.place.at === "trash" && !b.query && b.trash.length > 0 && (
-        <button type="button" className="tb" onClick={b.emptyTrash}>
+        <button type="button" className="pill is-words" onClick={b.emptyTrash}>
           Empty Trash
         </button>
       )}
-      {(b.newFolder || b.newFile) && (
-        <Menu label="New" align="end" trigger={<IconButton icon={Add01Icon} label="New" />}>
-          {b.newFolder && <Item icon={FolderAddIcon} onSelect={b.newFolder}>New folder</Item>}
-          {b.newFile && <Item icon={FileAddIcon} onSelect={b.newFile}>New file…</Item>}
-        </Menu>
-      )}
-      {/* On a touch screen a tap opens, so nothing stays selected: a long press has these. */}
-      {!touch && (
-        <Menu label={b.picked?.name ?? "More"} align="end" width={220} disabled={!b.picked} trigger={<IconButton icon={MoreHorizontalIcon} label={b.picked ? `More for ${b.picked.name}` : "More"} disabled={!b.picked} />}>
-          {b.picked && <EntryItems entry={b.picked} />}
-        </Menu>
-      )}
-      {!narrow && (
-        <div className="bar-views">
-          <Segments label="View" value={b.view} options={folders ? VIEWS : VIEWS.slice(0, 2)} onChange={setView} />
+      {(adds || !touch || narrow || sorts) && (
+        <div className="pill">
+          {adds && (
+            <Menu label="New" align="end" trigger={<IconButton icon={Add01Icon} label="New" />}>
+              {b.newFolder && <Item icon={FolderAddIcon} onSelect={b.newFolder}>New folder</Item>}
+              {b.newFile && <Item icon={FileAddIcon} onSelect={b.newFile}>New file…</Item>}
+            </Menu>
+          )}
+          {/* On a touch screen a tap opens, so nothing stays selected: a long press has these. */}
+          {!touch && (
+            <Menu label={b.picked?.name ?? "More"} align="end" width={220} disabled={!b.picked} trigger={<IconButton icon={MoreHorizontalIcon} label={b.picked ? `More for ${b.picked.name}` : "More"} disabled={!b.picked} />}>
+              {b.picked && <EntryItems entry={b.picked} />}
+            </Menu>
+          )}
+          {(narrow || sorts) && (
+            <Menu label={narrow ? "View" : "Sort by"} align="end" width={180} trigger={<IconButton icon={SortByDown02Icon} label={narrow ? "View" : "Sort by"} />}>
+              {narrow &&
+                VIEWS.slice(0, 2).map((v) => (
+                  <Item key={v.value} icon={v.icon} checked={b.view === v.value} onSelect={() => setView(v.value)}>
+                    {v.label}
+                  </Item>
+                ))}
+              {narrow && sorts && <Line />}
+              {sorts && <SortItems />}
+            </Menu>
+          )}
+          {narrow && <IconButton icon={Search01Icon} label="Search" shortcut="/" onClick={() => setSearching(true)} />}
+          {narrow && right}
         </div>
       )}
-      {(narrow || sorts) && (
-        <Menu label={narrow ? "View" : "Sort by"} align="end" width={180} trigger={<IconButton icon={SortByDown02Icon} label={narrow ? "View" : "Sort by"} />}>
-          {narrow &&
-            VIEWS.slice(0, 2).map((v) => (
-              <Item key={v.value} icon={v.icon} checked={b.view === v.value} onSelect={() => setView(v.value)}>
-                {v.label}
-              </Item>
+      {!narrow && (
+        <>
+          <div className="pill" role="radiogroup" aria-label="View" onKeyDown={(e) => radioKeys(e, (i) => setView(views[i]!.value))}>
+            {views.map((v, i) => (
+              <IconButton key={v.value} icon={v.icon} label={v.label} role="radio" aria-checked={b.view === v.value} tabIndex={i === stop ? 0 : -1} className={cx(b.view === v.value && "is-on")} onClick={() => setView(v.value)} />
             ))}
-          {narrow && sorts && <Line />}
-          {sorts && <SortItems />}
-        </Menu>
+          </div>
+          <Search box={box} />
+          {right && <div className="pill">{right}</div>}
+        </>
       )}
-      {narrow ? <IconButton icon={Search01Icon} label="Search" shortcut="/" onClick={() => setSearching(true)} /> : <Search box={box} />}
     </>
   );
 }
@@ -686,6 +711,7 @@ function App() {
       <Panels
         headers={{ left: "Browse", main: <Bar trail={trail} step={step} setView={setView} searching={searching} setSearching={setSearching} box={box} />, right: "Info" }}
         sizes={{ left: ["208px", "160px", "320px"], right: ["280px", "232px", "420px"] }}
+        toggles={{ left: false, right: false }}
         left={<Places />}
         right={
           <div className="info">

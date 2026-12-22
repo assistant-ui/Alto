@@ -1,21 +1,30 @@
 /* The look is the kit's (alto-ui/kit.css, .claude/skills/alto-app/design.md). Below is only Browse's own. */
 @import "alto-ui/kit.css";
 
-/* The bar: back and forward, where this is, then what is new, how it is shown and Search. */
+/* The bar: the kit's pills in the main panel's header, as far apart as in its bar. */
+.panels-title:has(> .pill) {
+  gap: 6px;
+}
 .bar-title {
-  flex: 1;
+  flex: 1 1 auto;
 }
-.bar-views {
-  flex: none;
-  width: 96px;
-}
+/* Short of room, with both panels open, it gives way before the name does. */
 .search {
-  flex: none;
-  width: 184px;
-  padding-right: 2px;
+  flex: 0 9 184px;
+  min-width: 72px;
+  gap: 6px;
+  padding: 0 2px 0 10px;
+  cursor: text;
 }
 .search > svg {
   flex: none;
+  color: var(--ink-3);
+}
+.search > input {
+  flex: 1;
+  min-width: 0;
+}
+.search > input::placeholder {
   color: var(--ink-3);
 }
 .search > .ib {
@@ -24,7 +33,12 @@
 /* On a narrow page it is the whole bar while it is open. */
 .search.is-all {
   flex: 1;
-  width: auto;
+}
+/* An iPhone enlarges the page around a field with smaller words. */
+@media (pointer: coarse) {
+  .search {
+    font-size: 16px;
+  }
 }
 
 /* The sidebar's hosts, before they are known. */
@@ -100,6 +114,9 @@
 }
 .shared-mark {
   flex: none;
+}
+.shared-mark.is-link {
+  color: var(--tint-ink);
 }
 
 /* Icons */
@@ -223,8 +240,26 @@
   font-size: 12px;
   line-height: 16px;
 }
+/* Who a shared file is shared with, ringed in its row's ground. The first row has only the head over it: a name goes under. */
+.row {
+  --under: var(--surface);
+}
+.row:is(:hover, :focus-visible) {
+  --under: color-mix(in srgb, var(--surface), var(--ink) 6%);
+}
+.row[aria-selected="true"] {
+  --under: var(--pick);
+}
+.row .avatar-group {
+  flex: none;
+  padding: 0;
+}
+.row:first-child .avatar-group-name {
+  top: calc(100% + 6px);
+  bottom: auto;
+}
 /* With no room for columns, what they said is a line under the name. */
-@container (max-width: 560px) {
+@container (max-width: 680px) {
   .rows,
   .rows[data-found] {
     --cols: minmax(0, 1fr);
@@ -349,6 +384,47 @@
 .about-link > .ib {
   margin: -5px -6px -5px 0;
   color: var(--ink-3);
+}
+
+/* Who a shared file is shared with: their picture, their name and what they may do. */
+.about-people {
+  width: 100%;
+  margin-top: 16px;
+  padding-top: 16px;
+  box-shadow: inset 0 1px var(--line);
+}
+.about-people > :is(h4, p),
+.about-people small {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
+}
+.about-people > ul {
+  display: grid;
+  gap: 10px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.about-people > ul + p {
+  margin-top: 10px;
+}
+.about-people li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.about-people li > span:not(.avatar) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.about-people li > small {
+  flex: none;
 }
 
 /* The path, under the pane: each folder on the way here, and how many things this one holds. */

@@ -18,7 +18,7 @@ import { declares, notDeclared } from "../dashboard/src/lib/swbn/manifest";
 import { GrantError, liveWorkerId, parseLiveWorkerId, applyGrant, grantsFrom, isGrantRole, rolesOf, type GrantRole, type Grants, type Role } from "../dashboard/src/lib/live-workers/model";
 import { AgentGrants, isRefusal, type AgentGrant, type AgentView, type Refusal as AgentRefusal } from "./agents";
 import { capRole, type ClientKind, type Via as OAuthVia } from "./oauth";
-import { LIMITS_ACL, linkForKey, linkKey, linkState, liveLinks, makeLink, type AccessEvent, type AccessType, type Link, type Via } from "./acl";
+import { LIMITS_ACL, linkForKey, linkKey, linkState, linkUntil, liveLinks, makeLink, type AccessEvent, type AccessType, type Link, type Via } from "./acl";
 import { loggedAlarm } from "./alarm-error";
 import { COMPATIBILITY_DATE, COMPATIBILITY_FLAGS, FACET_ATTACHER, backendModules, configVersion, isUnattached, noMethod } from "./runtime";
 import { Schedules } from "./schedules";
@@ -2017,6 +2017,15 @@ export class AppRunner extends DurableObject<Env> {
     return { ...(this.#kv.get<Record<string, Link>>("links") ?? {}) };
   }
 
+  /** Keeps the links, and tells the app's store until when one works: its owner's file list shows that (setLinkUntil). */
+  async #keepLinks(meta: Meta, links: Record<string, Link>) {
+    this.#kv.put("links", links);
+    await this.#noteLinks(meta, links);
+  }
+  async #noteLinks(meta: Meta, links: Record<string, Link>) {
+    await this.#store(meta.app).setLinkUntil(meta.className, meta.name, linkUntil(links, Date.now())).catch(() => {});
+  }
+
   async #linkKeyOf(l: Link): Promise<string> {
     return linkKey(this.#linkSecret(), l.id);
   }
@@ -2253,7 +2262,7 @@ export class AppRunner extends DurableObject<Env> {
       const known = new Set<string>();
       if (via && via !== "direct" && (!lowered || links[via]?.role === "editor")) known.add(via);
       for (const id of known) rotated = (await this.#revokeLink(links, id, true, user)) ?? rotated;
-      if (known.size) this.#kv.put("links", links);
+      if (known.size) await this.#keepLinks(meta, links);
     }
     // What the owner takes away stays away (#joinCaps). Leaving on one's own changes nothing here.
     const caps = this.#joinCaps();
@@ -2275,6 +2284,8 @@ export class AppRunner extends DurableObject<Env> {
     const links = await this.#links();
     const now = Date.now();
     if (request.method === "GET") {
+      // Again as the Share sheet reads them: for links from before the store was told, or a call to it that failed.
+      await this.#noteLinks(meta, links);
       const out = await Promise.all(
         Object.values(links)
           .sort((a, b) => b.at - a.at)
@@ -2298,7 +2309,7 @@ export class AppRunner extends DurableObject<Env> {
       const id = typeof body?.id === "string" ? body.id : "";
       if (!links[id]) return fail("no-link", "No such link.", 404);
       await this.#revokeLink(links, id, false, user);
-      this.#kv.put("links", links);
+      await this.#keepLinks(meta, links);
       return json({ revoked: id });
     }
     if (request.method !== "POST") return fail("method", "GET, POST or DELETE.", 405);
@@ -2311,7 +2322,7 @@ export class AppRunner extends DurableObject<Env> {
     const ttl = typeof body?.expiresIn === "number" && body.expiresIn >= 1000 && body.expiresIn <= 365 * 86400_000 ? body.expiresIn : undefined;
     const made = await makeLink(this.#linkSecret(), role, user, now, undefined, ttl);
     links[made.link.id] = made.link;
-    this.#kv.put("links", links);
+    await this.#keepLinks(meta, links);
     return json({ id: made.link.id, key: made.key, role, expiresAt: made.link.expiresAt }, 201);
   }
 

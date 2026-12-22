@@ -1290,14 +1290,24 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
           got.forEach((d) => d && named.set(`${d.app} ${d.id}`, { name: d.name, path: pathOf(theirHandle, d.path) }));
         }),
       );
+      // Who is in each shared one, as Alto last saw them: a name (else their handle), a picture and their role. Never an email.
+      const ids = [...new Set(files.flatMap((f) => f.people?.map((p) => p.id) ?? []))];
+      const seen = new Map(await Promise.all(ids.map(async (id) => [id, (await this.ctx.exports.Inbox.getByName(id).profile().catch(() => null)) as Profile | null] as const)));
+      const nameless = ids.filter((id) => !seen.get(id)?.name);
+      const handles: Record<string, string> = nameless.length ? await directory.handlesOf(nameless).catch(() => ({})) : {};
+      const shown = ({ id, role }: { id: string; role: Role }) => {
+        const p = seen.get(id);
+        return { name: p?.name ?? (handles[id] ? `@${handles[id]}` : "Someone"), role, ...(p?.image ? { image: p.image } : {}), ...(id === user ? { you: true as const } : {}) };
+      };
       return json({
         handle,
         folders: mine.folders,
         trash: per.flatMap((p) => p.trash),
-        files: files.map(({ owner, kept, ...f }) => {
+        files: files.map(({ owner, kept, people, ...f }) => {
           const d = named.get(`${kept} ${f.id}`);
           return {
             ...f,
+            ...(people ? { people: people.map(shown) } : {}),
             ...(d ? { title: d.name, ...(d.draft ? { draft: true as const } : { ...(owner === user && d.folder && d.folder !== ROOT ? { folder: d.folder } : {}), ...(d.path ? { path: d.path } : {}) }) } : {}),
           };
         }),

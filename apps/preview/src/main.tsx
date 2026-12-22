@@ -1,0 +1,309 @@
+// Preview's page: the file's one original, in a viewer made for its kind (viewers/), each loaded when a file needs it.
+// What the original is comes from the file's Statewire host (backend/src/host.ts), so another one put here shows for
+// everyone at once; its bytes come beside that, part by part (parts.ts). Drawn with the kit (alto-ui/kit,
+// .claude/skills/alto-app/design.md): the original on the ground, the controls floating over it.
+import "./styles.css";
+import { ArrowDown01Icon, Download04Icon, File01Icon, Image01Icon, MusicNote01Icon, Pdf01Icon, PencilEdit02Icon, SourceCodeIcon, Table01Icon, Upload04Icon, Video01Icon } from "@hugeicons/core-free-icons";
+import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
+import { cloudTransport } from "@alto-os/sdk/statewire";
+import { Confirm, Dialog, Icon, IconButton, Item, Menu, Skeleton, SkeletonReveal, Toasts, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
+import { formatSize } from "alto-ui/files";
+import { useCanWrite } from "alto-ui/live";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type FormEvent } from "react";
+import { createRoot } from "react-dom/client";
+import { useStatewire } from "statewire";
+import type { Commands, State } from "../backend/src/host";
+import { extensionOf, kindOf, type Kind } from "../backend/src/kinds";
+import { MAX_BYTES, PART } from "../backend/src/store";
+import { Reader, send } from "./parts";
+import { NoViewer, Progress, type ViewerProps } from "./viewer";
+
+const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
+
+/** A viewer, loaded when it is first needed. One that doesn't load says so in the file's place. */
+const load = (get: () => Promise<{ default: ComponentType<ViewerProps> }>) =>
+  lazy(() => get().catch(() => ({ default: Unloaded })));
+function Unloaded({ onFail }: ViewerProps) {
+  useEffect(() => onFail("Its viewer didn't load. Check your connection and open this file again."), []);
+  return null;
+}
+const Media = () => import("./viewers/media");
+const KINDS: Record<Kind, { icon: AnyIcon; View?: ComponentType<ViewerProps> }> = {
+  pdf: { icon: Pdf01Icon, View: load(() => import("./viewers/pdf")) },
+  video: { icon: Video01Icon, View: load(Media) },
+  audio: { icon: MusicNote01Icon, View: load(() => Media().then(({ default: M }) => ({ default: (props) => <M {...props} audio /> }))) },
+  image: { icon: Image01Icon, View: load(() => import("./viewers/image")) },
+  table: { icon: Table01Icon, View: load(() => import("./viewers/table")) },
+  text: { icon: SourceCodeIcon, View: load(() => import("./viewers/text")) },
+  other: { icon: File01Icon },
+};
+
+function Preview({ worker }: { worker: LiveWorker }) {
+  const [transport] = useState(() => cloudTransport<State, Commands>(worker));
+  const { state, commands, connection } = useStatewire<State | undefined, Commands>({ transport });
+  const canEdit = useCanWrite(worker);
+  const original = state?.original;
+  const reader = useMemo(() => (original ? new Reader(worker, original) : undefined), [worker, original?.id]);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [sending, setSending] = useState<{ name: string; share: number; stop: () => void }>();
+  const [replacement, setReplacement] = useState<File>();
+  const [renaming, setRenaming] = useState(false);
+  const [over, setOver] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+
+  const say = (toast: Omit<Toast, "id">) => {
+    const id = Date.now() + Math.random();
+    setToasts((all) => [...all, { id, ...toast }]);
+    return () => setToasts((all) => all.filter((t) => t.id !== id));
+  };
+  const problem = (e: unknown) => say({ text: errorText(e), problem: true });
+
+  async function put(file: File) {
+    if (sending) return;
+    if (!file.size) return void problem(new Error(`${file.name} is empty, or is a folder.`));
+    if (file.size > MAX_BYTES) return void problem(new Error(`${file.name} is ${formatSize(file.size)}. A file is at most ${MAX_BYTES / PART} MB.`));
+    const id = crypto.randomUUID();
+    const stopping = new AbortController();
+    setSending({ name: file.name, share: 0, stop: () => stopping.abort() });
+    try {
+      await commands.begin(id, file.name, file.type, file.size);
+      await send(worker, id, file, (share) => setSending((s) => s && { ...s, share }), stopping.signal);
+      await commands.finish(id);
+      named(file.name);
+    } catch (e) {
+      stopping.abort();
+      void commands.cancel(id).catch(() => {});
+      if (!(e instanceof DOMException && e.name === "AbortError")) problem(e);
+    } finally {
+      setSending(undefined);
+    }
+  }
+  /** The file is called what its original is, on Home and in its tab. */
+  const named = (name: string) => {
+    const extension = extensionOf(name);
+    void alto.setTitle(extension ? name.slice(0, -extension.length - 1) : name).catch(() => {});
+  };
+  const take = (file: File | undefined) => file && (original ? setReplacement(file) : void put(file));
+
+  const download = async () => {
+    if (!reader) return;
+    const done = say({ text: `Downloading ${reader.original.name}`, busy: true });
+    try {
+      const url = URL.createObjectURL(await reader.whole());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = original!.name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (e) {
+      problem(e);
+    } finally {
+      done();
+    }
+  };
+
+  return (
+    <div
+      className="stage"
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = canEdit && !sending ? "copy" : "none";
+        setOver(canEdit && !sending);
+      }}
+      onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver(false)}
+      onDrop={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        setOver(false);
+        if (canEdit && !sending) take(e.dataTransfer.files[0]);
+      }}
+    >
+      {!state ? (
+        <Waiting connection={connection} worker={worker} what="file" />
+      ) : original && reader ? (
+        <Shown key={original.id} reader={reader} name={original.name} onDownload={download} />
+      ) : (
+        !sending && <Empty canEdit={canEdit} onPick={() => picker.current?.click()} />
+      )}
+      {sending && !original && (
+        <div className="notice-page">
+          <p className="notice-name">{sending.name}</p>
+          <Progress label={`Uploading ${sending.name}`} share={sending.share} />
+          <button type="button" className="muted-btn" onClick={sending.stop}>
+            Cancel
+          </button>
+        </div>
+      )}
+      {over && <div className="drop" aria-hidden />}
+      <header className="bar">
+        <div className="bar-side">
+          {original && canEdit ? (
+            <Menu
+              label="File"
+              trigger={
+                <button type="button" className="pill is-words">
+                  <Icon name={KINDS[kindOf(original.name, original.type)].icon} />
+                  <span>{original.name}</span>
+                  <Icon name={ArrowDown01Icon} size={14} />
+                </button>
+              }
+            >
+              <Item icon={PencilEdit02Icon} onSelect={() => setRenaming(true)}>
+                Rename
+              </Item>
+              <Item icon={Upload04Icon} disabled={!!sending} onSelect={() => picker.current?.click()}>
+                Replace with another file
+              </Item>
+            </Menu>
+          ) : (
+            <h1 className="pill is-words">
+              <Icon name={original ? KINDS[kindOf(original.name, original.type)].icon : File01Icon} />
+              <span>{original?.name ?? "Preview"}</span>
+            </h1>
+          )}
+        </div>
+        <div className="bar-side">
+          {state && !canEdit && (
+            <p className="pill is-words">
+              <span>View only</span>
+            </p>
+          )}
+          {original && (
+            <div className="pill">
+              <IconButton icon={Download04Icon} label="Download" onClick={() => void download()} />
+            </div>
+          )}
+        </div>
+      </header>
+      {sending && original && (
+        <div className="sending card" role="status">
+          <p>{sending.name}</p>
+          <Progress label={`Uploading ${sending.name}`} share={sending.share} />
+          <IconButton icon="close" label="Cancel" onClick={sending.stop} />
+        </div>
+      )}
+      <input
+        ref={picker}
+        type="file"
+        hidden
+        onChange={(e) => {
+          take(e.target.files?.[0]);
+          e.target.value = "";
+        }}
+      />
+      <Confirm open={!!replacement} onOpenChange={(open) => !open && setReplacement(undefined)} title={`Replace ${original?.name ?? "this file"}?`} action="Replace" onAction={() => void put(replacement!)}>
+        {replacement?.name} takes its place for everyone, and what is here now is gone.
+      </Confirm>
+      {original && <Rename open={renaming} name={original.name} onOpenChange={setRenaming} onRename={(name) => commands.rename(name).then(() => named(name))} />}
+      <Toasts connection={connection} canEdit={canEdit} toasts={toasts} onClose={(id) => setToasts((all) => all.filter((t) => t.id !== id))} />
+    </div>
+  );
+}
+
+/** The original in its viewer, or why it isn't. */
+function Shown({ reader, name, onDownload }: { reader: Reader; name: string; onDownload: () => void }) {
+  const [ready, setReady] = useState(false);
+  const [why, setWhy] = useState<string>();
+  const [share, setShare] = useState(0);
+  const kind = kindOf(name, reader.original.type);
+  const { icon, View } = KINDS[kind];
+  // Another name may bring another viewer.
+  useEffect(() => (setReady(false), setWhy(undefined)), [kind]);
+  if (!View || why)
+    return (
+      <NoViewer icon={icon} name={name} why={why ?? `${formatSize(reader.original.size)}. There is no viewer for this kind of file yet.`}>
+        <button type="button" className="solid-btn" onClick={onDownload}>
+          Download
+        </button>
+      </NoViewer>
+    );
+  return (
+    <div className="viewer">
+      <SkeletonReveal loading={!ready} skeleton={<div className={`shape is-${kind}`}><Skeleton width="100%" height="100%" radius={8} /></div>}>
+        <Suspense fallback={null}>
+          <View key={kind} reader={reader} onReady={() => setReady(true)} onFail={setWhy} onProgress={setShare} />
+        </Suspense>
+      </SkeletonReveal>
+      {!ready && share > 0 && reader.original.size > 4 * PART && (
+        <div className="arriving">
+          <Progress label={`Opening ${name}`} share={share} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+const Empty = ({ canEdit, onPick }: { canEdit: boolean; onPick: () => void }) =>
+  canEdit ? (
+    <div className="notice-page">
+      <p className="notice-name">Drop a file here</p>
+      <p className="quiet">A PDF, a video, audio, a picture, a table or code, up to {MAX_BYTES / PART} MB.</p>
+      <button type="button" className="solid-btn" onClick={onPick}>
+        Choose a file
+      </button>
+    </div>
+  ) : (
+    <div className="notice-page">
+      <p className="quiet">Nothing here yet.</p>
+    </div>
+  );
+
+function Rename({ open, name, onOpenChange, onRename }: { open: boolean; name: string; onOpenChange: (open: boolean) => void; onRename: (name: string) => Promise<unknown> }) {
+  const [text, setText] = useState(name);
+  const [why, setWhy] = useState<string>();
+  useEffect(() => {
+    if (open) setText(name), setWhy(undefined);
+  }, [open]);
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!text.trim()) return;
+    onRename(text.trim()).then(() => onOpenChange(false), (e: unknown) => setWhy(errorText(e)));
+  };
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Rename"
+      foot={
+        <button type="submit" form="rename" className="solid-btn" disabled={!text.trim()}>
+          Rename
+        </button>
+      }
+    >
+      <form id="rename" className="rename" onSubmit={submit}>
+        <label className="field">
+          <input aria-label="Name" value={text} onChange={(e) => setText(e.target.value)} />
+        </label>
+        {why && <p className="quiet" role="alert">{why}</p>}
+      </form>
+    </Dialog>
+  );
+}
+
+function Page({ worker, problem }: { worker?: LiveWorker; problem?: string }) {
+  if (worker) return <Preview worker={worker} />;
+  return (
+    <div className="alone" role="alert">
+      <p>{problem}</p>
+    </div>
+  );
+}
+
+/** The file Alto opened the app on, or one the person picks. */
+async function start(): Promise<{ worker?: LiveWorker; problem?: string }> {
+  let id: string | undefined;
+  try {
+    id = (await alto.liveFile())?.actor ?? (await alto.files.open({ kind: "Preview" }))?.ids[0];
+  } catch (e) {
+    return { problem: `Open Preview from Alto. (${errorText(e)})` };
+  }
+  if (!id) return { problem: "Open a Preview file from Alto's Home." };
+  try {
+    return { worker: await alto.liveWorkers.open(id) };
+  } catch (e) {
+    return { problem: errorText(e) };
+  }
+}
+
+void start().then((shown) => createRoot(document.getElementById("root")!).render(<Page {...shown} />));
