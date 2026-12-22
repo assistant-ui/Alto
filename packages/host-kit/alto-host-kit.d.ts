@@ -669,6 +669,14 @@ export declare function memoryBlobObjects(): BlobObjects & { names(): string[] }
 /** Blob objects as plain files under `dir` (one folder per actor). Node only. */
 export declare function fileBlobObjects(dir: string): BlobObjects;
 
+// --- A file's history (workers/cloud/history.ts), for a host that says alto_history. Kit 46.
+/** Why a call to GET or POST _history is refused, or undefined: only the file's owner, from Alto's own page (shellOnlyCall). */
+export declare function historyCaller(method: string, isOwner: boolean): { code: string; message: string; status: number } | undefined;
+/** Which of `copies` (newest first) stay at `now`: at most 20, 1 GB together, each for 30 days. Those in `held` stay whatever the limits say. */
+export declare function keptCopies<T extends { id: string; at: number; bytes: number }>(copies: readonly T[], now: number, held?: readonly string[]): T[];
+/** A copy as the shell reads it. `to`: for an update, the build that was about to run. */
+export declare function shownCopy(copy: { id: string; at: number; why: "update" | "restore"; to?: Release }): { id: string; at: number; why: "update" | "restore"; to?: Release };
+
 /** The DID a signed bundle says it is, not yet verified: what a host finds the app's newest kept build by before verifyDeploy. Kit 17. */
 export declare function signedBundleId(bytes: Uint8Array): string;
 /** Kit 42: the DID the app `from` moved to for good (Alto's committed list, its proof checked against `keys`: the old DID's keys last verified; kit 43: or a did:key's op, signed by that did:key; kit 44: an op names when it was signed, `at`), or undefined. */

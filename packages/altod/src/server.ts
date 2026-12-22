@@ -2,7 +2,8 @@
 // shell's alto-host/v1 wire: its own sign-in (signin.ts), the builds it keeps (bundles.ts), and each LiveWorker file,
 // which runs in a Pinboard instance with a walled box of its own (files.ts).
 import { randomBytes } from "node:crypto";
-import { rm } from "node:fs/promises";
+import { readdir, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { createWorker } from "@assistant-ui/pinboard";
 import { Hono } from "hono";
 import { bundleForDownload, keepBundle, keptBuild } from "./bundles.ts";
@@ -11,6 +12,7 @@ import { createAppTokens } from "./dbat.ts";
 import { b64url, replayStore } from "./dpop.ts";
 import { systemLookup, type Lookup } from "./egress.ts";
 import { CAPACITY_REFUSAL, REFUSAL_HEADER, boxDir, fileObject, hostDir, type BoxLimits } from "./files.ts";
+import { copyDir, dropCopy } from "./history.ts";
 import {
   APP_HEADER,
   BLOB_LIMITS,
@@ -22,6 +24,7 @@ import {
   TokenError,
   appPreflight,
   directAppOrigin,
+  historyCaller,
   hostOrigin,
   parseDid,
   parseHostLiveWorkerId,
@@ -30,6 +33,7 @@ import {
   releaseLess,
   releaseOf,
   shellOnlyCall,
+  shownCopy,
   withAppCors,
   type DbatClaims,
 } from "./kit.ts";
@@ -68,6 +72,8 @@ const FETCH_BYTES = 16 * 1024 * 1024;
 const REPORTS_BYTES = 256 * 1024;
 const CLASS_RE = /^[A-Z][A-Za-z0-9_]{0,63}$/;
 const INTERNAL = "http://altod.internal/file";
+/** How often copies whose days are over are looked for (history.ts), in files nobody opens too. */
+const DROP_COPIES_MS = 24 * 3600_000;
 /** The door for an app's own calls, with its app token (the spec: `/api/cloud/app/v1/…` on every host). */
 const APP_API = "/api/cloud/app/v1";
 
@@ -139,6 +145,23 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
       log(`could not finish deleting ${printable(id)}: ${printable(String(e))}`);
     }
   }
+  // Copies of files past their days, and at the start, before any file is open, folders no list names (a copy cut off).
+  async function dropCopies() {
+    for (const c of store.dropCopies(now())) await dropCopy(copyDir(hostDir(dataDir, c.file), c.id));
+  }
+  try {
+    await dropCopies();
+    for (const { id } of store.files()) {
+      const own = hostDir(dataDir, id);
+      const kept = new Set(store.copies(id).map((c) => c.id));
+      for (const name of await readdir(join(own, "copies")).catch(() => [])) if (!kept.has(name)) await dropCopy(copyDir(own, name));
+    }
+  } catch (e) {
+    log(`could not delete old copies: ${printable(String(e))}`);
+  }
+  const dropping = setInterval(() => void dropCopies().catch((e: unknown) => log(`could not delete old copies: ${printable(String(e))}`)), DROP_COPIES_MS);
+  dropping.unref();
+  startup.defer(() => clearInterval(dropping));
   const sessions = createSessions({ store, now });
   const appTokens = await createAppTokens({ store, origin, sessions, lookup: options.lookup ?? systemLookup, now });
   // Each app's page origins, as its tokens named them at the door: kept while this process runs, and learned again
@@ -314,6 +337,22 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
             headers: { "content-type": "application/json", ...(cap ? { [ROLE_CAP_HEADER]: cap } : {}) },
             body: JSON.stringify({ method: body.method, args: Array.isArray(body.args) ? body.args : [] }),
           });
+          return fromBoxes(res);
+        }
+        case "_history": {
+          const refused = historyCaller(method, !cap);
+          if (refused) return fail(refused.status, refused.code, refused.message);
+          if (method === "GET") return json({ copies: store.copies(id).map(shownCopy) });
+          const bytes = await readBytes(request, RPC_BYTES);
+          let restore: unknown;
+          try {
+            restore = bytes && (JSON.parse(new TextDecoder().decode(bytes)) as { restore?: unknown } | null)?.restore;
+          } catch {
+            restore = undefined;
+          }
+          if (typeof restore !== "string") return fail(400, "bad-request", "Send { restore: <a copy's id> }.");
+          const res = await toFile(id, "control/restore", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ restore }) });
+          if (res.ok) log(`restored ${id} to a copy`);
           return fromBoxes(res);
         }
         case "_delete":
@@ -560,6 +599,7 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
     worker,
     fetch: (request: Request) => http.fetch(atOrigin(request, origin)),
     async close() {
+      clearInterval(dropping);
       try {
         await worker.close();
       } catch (e) {

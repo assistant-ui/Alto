@@ -201,6 +201,7 @@ export function createSignIn(options: SignInOptions) {
         client_id_metadata_document_supported: true,
         ...(options.alwaysOn ? { alto_always_on: true } : {}),
         ...(options.localNetwork ? { alto_local_network: true } : {}),
+        alto_history: true,
       },
       { headers: { ...cors(), "cache-control": "no-store" } },
     );

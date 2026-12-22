@@ -6,7 +6,8 @@
 // A copy is made at two moments (AppRunner #keepCopy): before a newer build of the app first runs on the file, so before
 // its constructor and its onUpgrade, and before a restore, which is how one is undone. The fork copier makes it
 // (fork-copy.ts), with the app stopped, into a facet of the file's own runner that no app code ever runs as. So it is one
-// moment of the data, and needs nothing of its host but the copier.
+// moment of the data, and needs nothing of its host but the copier. Another host makes its copies its own way and keeps
+// these rules and calls (the host kit carries them): altod copies the box's SQLite file (packages/altod/src/history.ts).
 //
 // Only the file's owner, and only from Alto's own page (never an app, a CLI or an agent): what a copy holds may be gone
 // from the file since, and nobody else on it could tell that it is still here.
@@ -41,10 +42,10 @@ export interface FileCopy {
 }
 
 /** A copy as the owner's page sees it. */
-export const shownCopy = ({ id, at, why, to }: FileCopy) => ({ id, at, why, ...(to ? { to } : {}) });
+export const shownCopy = ({ id, at, why, to }: Pick<FileCopy, "id" | "at" | "why" | "to">) => ({ id, at, why, ...(to ? { to } : {}) });
 
 /** Which of `copies` (newest first) stay at `now`. Those in `held` do whatever the limits say: a restore is reading them. */
-export function keptCopies(copies: FileCopy[], now: number, held: readonly string[] = []): FileCopy[] {
+export function keptCopies<T extends Pick<FileCopy, "id" | "at" | "bytes">>(copies: readonly T[], now: number, held: readonly string[] = []): T[] {
   let bytes = 0;
   return copies.filter((c, i) => {
     bytes += c.bytes;

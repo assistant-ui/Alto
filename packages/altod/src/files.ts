@@ -15,8 +15,9 @@ import { SandboxError, createSandbox, type Sandbox } from "@assistant-ui/pinboar
 import { Hono } from "hono";
 import { codePath, keptBuild } from "./bundles.ts";
 import { boxOutbound, type Lookup } from "./egress.ts";
-import { BOX_PLATFORM, Blobs, NoMethodError, boxModules, boxPlatform, boxedLiveWorker, fileBlobObjects, releaseLess, releaseOf, type BoxedLiveWorker, type Deployed } from "./kit.ts";
-import type { FileRow, Store } from "./store.ts";
+import { BOX_DATABASE, copyDir, dropCopy, stageCopy, swapStaged, takeCopy } from "./history.ts";
+import { BOX_PLATFORM, Blobs, NoMethodError, boxModules, boxPlatform, boxedLiveWorker, fileBlobObjects, releaseLess, releaseOf, shownCopy, type BoxedLiveWorker, type Deployed, type Release } from "./kit.ts";
+import type { CopyRow, FileRow, Store } from "./store.ts";
 import { isPlatformHeader, roleCapOf } from "../../../workers/dashboard/src/lib/cloud-headers.ts";
 
 export interface BoxLimits {
@@ -50,8 +51,6 @@ export const hostDir = (dataDir: string, id: string) => join(dataDir, "host", id
 export const REFUSAL_HEADER = "pinned-refusal";
 /** Pinboard's reason when every box slot is taken. */
 export const CAPACITY_REFUSAL = "instance-capacity";
-/** The LiveWorker's storage in its box's folder (box-entry.ts DATABASE). */
-const BOX_DATABASE = "liveworker.sqlite";
 
 /**
  * Where a box's SQLite is in its commits: its header's change counter, which SQLite bumps on each commit and never on a
@@ -261,6 +260,43 @@ export function fileObject(o: FilesOptions) {
       pending = undefined;
     };
 
+    // --- History (history.ts). All of it in a turn, with no box running.
+
+    const keepCopy = async (why: CopyRow["why"], ran: string, to?: Release): Promise<CopyRow> => {
+      const copy: CopyRow = { id: randomBytes(12).toString("base64url"), file: id, at: o.now(), why, ran, bytes: 0, ...(to ? { to } : {}) };
+      copy.bytes = await takeCopy(boxDir(o.dataDir, id), copyDir(own, copy.id));
+      o.store.addCopy(copy);
+      return copy;
+    };
+    const dropOldCopies = async () => {
+      for (const c of o.store.dropCopies(o.now(), id)) await dropCopy(copyDir(own, c.id)).catch((e: unknown) => o.onLog?.(id, `Could not delete an old copy (${messageOf(e)}). The next start of altod does.`));
+    };
+    const putBack = async (copy: CopyRow) => {
+      const box = boxDir(o.dataDir, id);
+      try {
+        await stageCopy(copyDir(own, copy.id), box);
+      } catch (e) {
+        throw new FileError("restore-failed", `Couldn't restore that copy (${messageOf(e)}). Nothing was changed.`, 500);
+      }
+      if (!o.store.beginRestore(id, copy.id)) throw new FileError("no-copy", "That copy isn't kept any more.", 404);
+      await swapStaged(box);
+      o.store.finishRestore(copy, o.now());
+      seenCommits = commitsOf(boxDb);
+    };
+    /** A restore cut off half way (altod stopped, a disk error) is finished before a box starts on the file. */
+    const finishRestore = async () => {
+      const { restoring } = o.store.history(id);
+      const copy = restoring && o.store.copies(id).find((c) => c.id === restoring);
+      if (!copy) return;
+      try {
+        await putBack(copy);
+      } catch (e) {
+        // Its words may name this machine's folders, and an app's own call can be the one that hears.
+        o.onLog?.(id, `Could not finish a restore that was cut off: ${messageOf(e)}`);
+        throw new FileError("restore-failed", "A restore of this file was cut off and couldn't be finished yet; altod's log says why. The next call tries again.", 503);
+      }
+    };
+
     const start = async (row: FileRow): Promise<Live> => {
       const build = await keptBuild(o, row.build);
       if (!build) throw new FileError("bundle-unknown", "This file's build isn't on this host any more.", 409);
@@ -272,6 +308,17 @@ export function fileObject(o: FilesOptions) {
         throw new FileError("build-gone", "This file ran a newer build. Open it from an Alto that runs that build to send it again.", 409);
       }
       const code = await readFile(codePath(o.dataDir, row.build), "utf8");
+      // The file as the build before left it, before this one's constructor and onUpgrade. Once per build that ran: a hook
+      // that throws has written some of its changes when it runs again. A copy that can't be made doesn't hold the update back.
+      if (row.ran && row.ran !== row.build && o.store.history(id).keptRan !== row.ran) {
+        try {
+          await keepCopy("update", row.ran, releaseOf(record));
+          await dropOldCopies();
+        } catch (e) {
+          o.onLog?.(id, `Could not copy this file before its update to ${record.version}: ${messageOf(e)}`);
+        }
+        o.store.setKeptRan(id, row.ran);
+      }
       const box = await createSandbox({
         ...boxModules(code, row.className),
         files: boxDir(o.dataDir, id),
@@ -357,6 +404,8 @@ export function fileObject(o: FilesOptions) {
           row = file();
         }
         if (!current) {
+          await finishRestore();
+          row = file();
           // Own the box before recording the upgrade so a failed write leaves it available for retry and shutdown.
           current = await start(row);
           finishUpgrade(row);
@@ -370,6 +419,32 @@ export function fileObject(o: FilesOptions) {
         if (--calls === 0) wake?.();
       }
     };
+
+    /** Puts a copy in place of the file's data, once the calls in its box have answered; `undo`: the copy of what it was. */
+    const restore = (copyId: string) =>
+      inTurn(async () => {
+        finishUpgrade(file());
+        while (current && !current.dead && calls > 0) {
+          await new Promise<void>((resolve) => (wake = resolve));
+          wake = undefined;
+          file();
+        }
+        await current?.box.stop();
+        current = undefined;
+        await finishRestore();
+        const { ran } = file();
+        const copy = o.store.copies(id).find((c) => c.id === copyId);
+        if (!copy || !ran) throw new FileError("no-copy", "That copy isn't kept any more.", 404);
+        let undo: CopyRow;
+        try {
+          undo = await keepCopy("restore", ran);
+        } catch (e) {
+          throw new FileError("restore-failed", `Couldn't keep a copy of the file as it is now (${messageOf(e)}), so nothing was changed.`, 500);
+        }
+        await putBack(copy);
+        await dropOldCopies();
+        return { restored: shownCopy(copy), undo: shownCopy(undo) };
+      });
 
     const stop = () => {
       // Deletion and shutdown interrupt a drain.
@@ -405,6 +480,14 @@ export function fileObject(o: FilesOptions) {
         return answer(e, "rpc-error", 400);
       } finally {
         sawCommits();
+      }
+    });
+    app.post("/control/restore", async (c) => {
+      const { restore: copy } = (await c.req.json()) as { restore: string };
+      try {
+        return c.json(await restore(copy));
+      } catch (e) {
+        return answer(e, "restore-failed", 500);
       }
     });
     app.all("/app/*", async (c) => {
