@@ -102,7 +102,7 @@ export const STREAM_PROTOCOL = "default";
 /** How many of a stream's newest messages its document holds, and the most history answers at once. */
 export const STREAM_SIZE = 100;
 
-export const LIMITS = { channels: 100, categories: 20, chars: 4000, name: 32, categoryName: 40, communityName: 60, about: 300, topic: 300, reactions: 20, pins: 50, files: 10, fileBytes: 25 * 1024 * 1024, fileName: 120 } as const;
+export const LIMITS = { channels: 100, categories: 20, chars: 4000, name: 32, categoryName: 40, communityName: 60, about: 300, topic: 300, reactions: 20, pins: 50, files: 4, fileBytes: 1024 * 1024, fileName: 120 } as const;
 
 /** Slow mode's waits, in seconds; 0 is off. */
 export const SLOW = [0, 5, 30, 60, 300] as const;
