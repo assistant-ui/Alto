@@ -8,7 +8,7 @@
 .bar-title {
   flex: 1 1 auto;
 }
-/* Short of room, with both panels open, it gives way before the name does. */
+/* It gives way before the name does. */
 .search {
   flex: 0 9999 184px;
   min-width: 72px;
@@ -30,7 +30,7 @@
 .search > .ib {
   color: var(--ink-3);
 }
-/* On a narrow page it is the whole bar while it is open. */
+/* On a short bar it is all of it while it is open. */
 .search.is-all {
   flex: 1;
 }
@@ -39,6 +39,11 @@
   .search {
     font-size: 16px;
   }
+}
+
+.views {
+  display: flex;
+  gap: 2px;
 }
 
 /* The sidebar's hosts, before they are known. */
@@ -96,7 +101,18 @@
   box-shadow: inset 0 0 0 1.5px var(--navy);
 }
 
-/* A folder is drawn in line; a file is its app's icon, or its first letter. */
+/* A group: its days or its kind, then its things. As far in as a row's words, with room over every group but the first. */
+.group > p {
+  padding: 6px 10px;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 16px;
+}
+.group + .group > p {
+  padding-top: 18px;
+}
+
+/* A file is its app's icon, or the app's first letter on a plate like one. A folder is on that plate too. */
 .glyph {
   display: grid;
   place-items: center;
@@ -104,10 +120,14 @@
   color: var(--ink-2);
   object-fit: contain;
 }
-.glyph.is-letter {
+.glyph.is-plate {
   background: var(--track);
   font-weight: 500;
   line-height: 1;
+}
+/* On gray it is the page's own color, or it would be gone. */
+:is(.tile, .row, .column-row, .thumb):is(:hover, :focus-visible, [data-open]):not([aria-selected="true"]) .is-plate {
+  background: var(--surface);
 }
 .ext,
 .shared-mark {
@@ -126,7 +146,14 @@
   grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
   align-content: start;
   gap: 2px;
-  padding: 8px 12px 24px;
+  padding: 8px 8px 24px;
+}
+/* Its things are in the tiles' own columns. */
+.tiles > .group {
+  display: contents;
+}
+.tiles > .group > p {
+  grid-column: 1 / -1;
 }
 .tile {
   display: grid;
@@ -147,12 +174,18 @@
   -webkit-line-clamp: 2;
 }
 .tile-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   max-width: 100%;
   margin-top: -4px;
-  overflow: hidden;
   color: var(--ink-2);
   font-size: 12px;
   line-height: 16px;
+}
+.tile-meta > span:first-child {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -165,8 +198,8 @@
   flex-direction: column;
   min-height: 0;
 }
-/* What Search found says where each is, which takes more room than what it is. */
-.rows[data-found] {
+/* Where a file is, and what an app does, take more room than a kind. */
+.rows[data-wide] {
   --cols: minmax(0, 1fr) minmax(0, 0.8fr) 84px 128px;
 }
 .rows-head,
@@ -177,6 +210,15 @@
   gap: 12px;
   padding: 0 10px;
 }
+/* A row is the sidebar's, in a list and in the columns. */
+.row,
+.column-row {
+  height: 32px;
+  border-radius: 12px;
+}
+:is(.row, .column-row) + :is(.row, .column-row) {
+  margin-top: 2px;
+}
 .rows-head {
   flex: none;
   height: 32px;
@@ -186,7 +228,7 @@
   font-size: 12px;
   line-height: 16px;
 }
-.rows-head > button {
+.rows-head > :is(button, span:not(.skeleton)) {
   display: flex;
   align-items: center;
   gap: 2px;
@@ -199,17 +241,10 @@
 .rows-body {
   padding: 4px 8px 24px;
 }
-.row {
-  height: 32px;
-  border-radius: 10px;
-}
-.row + .row {
-  margin-top: 2px;
-}
 .row-name {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 .row-words {
@@ -262,7 +297,7 @@
 /* With no room for columns, what they said is a line under the name. */
 @container (max-width: 680px) {
   .rows,
-  .rows[data-found] {
+  .rows[data-wide] {
     --cols: minmax(0, 1fr);
   }
   .rows-head,
@@ -285,7 +320,7 @@
   flex: none;
   width: 224px;
   height: 100%;
-  padding: 6px;
+  padding: 8px;
   overflow-y: auto;
   box-shadow: inset -1px 0 var(--line);
   scrollbar-width: none;
@@ -294,14 +329,9 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 32px;
-  padding: 0 6px 0 8px;
-  border-radius: 12px;
+  padding: 0 10px;
 }
-.column-row + .column-row {
-  margin-top: 2px;
-}
-.column-row > span:not(.glyph) {
+.column-row > span:not(.glyph, .shared-mark, .skeleton) {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -313,7 +343,7 @@
   color: var(--ink-3);
 }
 .column-none {
-  padding: 7px 8px;
+  padding: 7px 10px;
   color: var(--ink-3);
 }
 
@@ -354,9 +384,14 @@
 .gallery-stage > p {
   color: var(--ink-2);
 }
-.gallery-stage > .avatar-group {
+.gallery-shared {
+  display: flex;
+  align-items: center;
   flex: none;
-  padding: 4px 0 0;
+  gap: 6px;
+}
+.gallery-shared:empty {
+  display: none;
 }
 .gallery-stage > button {
   flex: none;
@@ -435,9 +470,6 @@
   min-width: 0;
   user-select: text;
   -webkit-user-select: text;
-}
-.about > .glyph {
-  margin-bottom: 8px;
 }
 .about > h3 {
   max-width: 100%;
@@ -576,7 +608,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.path-count {
+.path > .skeleton-reveal {
   flex: none;
+  align-items: center;
+  justify-items: end;
+}
+.path-count {
   font-variant-numeric: tabular-nums;
 }

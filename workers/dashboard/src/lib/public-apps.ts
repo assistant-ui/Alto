@@ -1,7 +1,7 @@
 // The App Store's entries everyone gets, not only its members (who alone may read public/apps/catalog.json): each word
 // for word as the catalog lists it, which scripts/app-icons.ts checkCatalog holds them to at build. And the apps Home
 // has an icon for before the person has them (SLOTS, STARTERS), each of which can be removed as any app can.
-import { firstPartyDids } from "../../app-moves.ts";
+import { copyOf, firstPartyDids } from "../../app-moves.ts";
 
 /** Stickies: its folder is public, as every app's this dashboard is the DID host of. */
 export const STICKIES_ENTRY = {
@@ -70,6 +70,14 @@ export const SLOTS: Record<string, string> = {
   examples: "did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples",
   files: "did:web:appos.assistant-ui.workers.dev:apps:files",
 };
+/** The key of SLOTS each of these apps that is one of them has on Home, by its id here. */
+export const slotKeys = (apps: readonly { id: string; bundleId?: string }[]): Map<string, string> =>
+  new Map(
+    Object.entries(SLOTS).flatMap(([key, did]) => {
+      const here = copyOf(apps, did);
+      return here ? [[here.id, key] as const] : [];
+    }),
+  );
 /** What the key of the icon of an app a signed-out Home starts with (STARTERS) begins with, before the app's DID. */
 export const STARTER = "starter:";
 /** That key for the app `did`: by the oldest DID it had, so where it was put, and that it was taken off, outlast its move. */

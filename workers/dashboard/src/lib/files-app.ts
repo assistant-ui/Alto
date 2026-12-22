@@ -2,24 +2,27 @@
 // the App Store, and with Browse (apps/browse, the same files as a file manager
 // with a sidebar shows them) the only one that may list the user's files across
 // apps. It sees where each file is (host, folder, app, name, size, when),
-// never its data, and can ask the shell to open one in its own app, rename,
+// never its data, which apps are here and what is on Home, and can ask the shell to open one in its own app, rename,
 // move, share or delete it, and keep its host's folders and Trash. The
 // capability is the shell's to give, by DID: no prompt, no grant in Settings.
 // The DID is a did:web on Alto's own domain, so only Alto's key signs a
 // bundle that passes as it.
-import { addHomePin, listApps, type AppSummary } from "./apps";
+import { addHomePin, getApp, getHomeLayout, getHomePins, listApps, pinKey, type AppSummary } from "./apps";
 import { forkPlan } from "./file-fork";
 import { forkFile } from "./fork";
 import { callByDid } from "./backend";
 import { CloudError, driveChange, dropCloudTreeCache, filesUnread } from "./cloud";
 import { liveWorkerHosts } from "./live-workers/hosts";
 import { CLOUD, purgeAt } from "./live-workers/model";
-import { DEVICE, deleteFile, deleteKind, fileIndex, filesSoFar, findFile, hasHistory, hostsOf, liveFileForLiveWorker, loadFileTree, loadTrash, mustAnswer, openHomeFile, purgeFile, restoreFile, type HomeFile } from "./files";
+import { DEVICE, deleteFile, deleteKind, fileIndex, filesSoFar, findFile, hasHistory, hostsOf, liveFileForLiveWorker, loadFileTree, loadTrash, mustAnswer, openApp, openHomeFile, purgeFile, restoreFile, type HomeFile } from "./files";
 import type { FileIndex, TrashedFile } from "../../../../packages/sdk/src/index.ts";
 import { createAnyFile, isCloudDraft } from "./picker";
 import { updateLiveFile, type Eraser } from "./live-files";
 import { openWebTarget } from "./open-web-close.ts";
-import { mayListFiles } from "./public-apps";
+import { removalOf } from "./remove-app";
+import { mayListFiles, slotKeys } from "./public-apps";
+import { storeOpen } from "./catalog";
+import { STORE_ID } from "./tab-ids";
 
 /**
  * The first build of Browse that lists again while a host is still being asked. An older one shows the first answer as
@@ -27,18 +30,68 @@ import { mayListFiles } from "./public-apps";
  */
 export const BROWSE_ASKS_AGAIN = 10;
 
-/**
- * alto.files.all(): every file on every host and the hosts' folders, read-only (a draft's `location` says it is one); not
- * the file apps' own (the caller's, `self`, and the other's). `soFar`: what is known within a moment, each host still being
- * asked or out of reach marked.
- */
-export async function allFiles(self: string, soFar = false): Promise<FileIndex> {
-  const [t, apps] = await Promise.all([soFar ? filesSoFar() : loadFileTree(), listApps()]);
-  return fileIndex(t.files.filter((f) => f.app.bundleId !== self && !mayListFiles(f.app.bundleId)), liveWorkerHosts().map((h) => h.id), t.folders, apps, t.states);
+/** What the key of an app in alto.files.all() begins with, before its id here. The App Store's is STORE_ID. */
+const APP = "app:";
+/** An app on this device, as alto.files.all() lists it. Read by Browse alone (apps/browse/src/files.ts), in no SDK type yet. */
+interface ListedApp {
+  /** What alto.files.openInApp() opens it by. */
+  key: string;
+  did: string;
+  name: string;
+  icon?: string;
+  description?: string;
+  version?: string;
+  added: number;
+  /** It is on Home. A file or a folder that is says so too. */
+  onHome?: true;
 }
 
-/** alto.files.openInApp(key): the live file to open, for a file alto.files.all() listed. */
+/**
+ * alto.files.all(): every file on every host and the hosts' folders, read-only (a draft's `location` says it is one); not
+ * the file apps' own (the caller's, `self`, and the other's). With them, the apps here but the file apps, which of it all is
+ * on Home, in the grid or the dock, and whether the person has the App Store. `soFar`: what is known within a moment,
+ * each host still being asked or out of reach marked.
+ */
+export async function allFiles(self: string, soFar = false): Promise<FileIndex & { apps: ListedApp[]; store?: true }> {
+  const [t, apps, { hidden }, pins] = await Promise.all([soFar ? filesSoFar() : loadFileTree(), listApps(), getHomeLayout(), getHomePins()]);
+  const index = fileIndex(t.files.filter((f) => f.app.bundleId !== self && !mayListFiles(f.app.bundleId)), liveWorkerHosts().map((h) => h.id), t.folders, apps, t.states);
+  const off = new Set(hidden);
+  const pinned = new Set(pins.map((p) => p.key).filter((key) => !off.has(key)));
+  // A pin names a file by its key, or by its live file here.
+  const filesOn = new Set(t.files.filter((f) => [f.key, f.liveFile?.id].some((id) => id && pinned.has(pinKey({ kind: "file", id })))).map((f) => f.key));
+  const slots = slotKeys(apps);
+  const appOn = (a: AppSummary) => ![a.id, slots.get(a.id)].some((key) => key && off.has(key));
+  const onHome = { onHome: true as const };
+  return {
+    ...index,
+    ...((await storeOpen()) ? { store: true } : {}),
+    files: index.files.map((f) => ({ ...f, ...(filesOn.has(f.key) ? onHome : {}) })),
+    folders: index.folders.map((d) => ({ ...d, ...(pinned.has(pinKey({ kind: "folder", ...d })) ? onHome : {}) })),
+    apps: apps
+      .filter((a) => !mayListFiles(a.bundleId) && !removalOf(a.id))
+      .map((a) => ({
+        key: APP + a.id,
+        did: a.bundleId,
+        name: a.name,
+        ...(a.icon ? { icon: a.icon } : {}),
+        ...(a.description ? { description: a.description } : {}),
+        ...(a.version ? { version: a.version } : {}),
+        added: a.addedAt,
+        ...(appOn(a) ? onHome : {}),
+      })),
+  };
+}
+
+/** alto.files.openInApp(key): the live file to open, for a file alto.files.all() listed; for an app, what opening it from Home opens. */
 export async function liveFileToOpen(key: string): Promise<string | undefined> {
+  if (key.startsWith(APP)) {
+    const id = key.slice(APP.length);
+    if (id === STORE_ID) return id;
+    if (!(await getApp(id))) throw new CloudError("no-app", "That app is gone.");
+    const tab = await openApp(id);
+    if (!tab) throw new CloudError("cancelled", "Nothing was opened.");
+    return tab;
+  }
   const f = await findFile(key);
   return f && openHomeFile(f);
 }

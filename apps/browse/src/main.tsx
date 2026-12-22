@@ -1,22 +1,23 @@
-// Browse: the person's files on every host, as a file manager shows them. Places in a sidebar (Recents, Shared, each host
-// and Trash), the place's folders and files as icons, a list, columns or a gallery, what there is to say about the selected one
-// beside them, and the path under them. A double press opens a file in its own app. Its owner renames, moves, shares and
-// deletes it; Delete goes to its host's Trash where it has one. Search finds a file by name on every host.
+// Browse: the person's files on every host, as a file manager shows them. Places in a sidebar (Recents, Applications, Home,
+// Files, Shared, each host and Trash), the place's folders and files as icons, a list, columns or a gallery, in groups of days or kinds when in that
+// order, what there is to say about the selected one beside them, and the path to it under them. A double press opens a
+// file in its own app. Its owner renames, moves, shares and deletes it; Delete goes to its host's Trash where it has one.
+// Search finds a file on any host, or an app, by name.
 // It reads only what alto.files.*() gives, which the shell gives Alto's own file apps alone, and never a file's data.
 // Nothing is kept here but how the person likes to look at it. Drawn with the kit (alto-ui/kit,
 // .claude/skills/alto-app/design.md).
 import "./styles.css";
-import { Add01Icon, ArrowLeft01Icon, ArrowRight01Icon, Clock01Icon, CloudIcon, Delete02Icon, FileAddIcon, FolderAddIcon, GalleryThumbnailsIcon, GridViewIcon, LaptopIcon, LayoutThreeColumnIcon, ListViewIcon, MoreHorizontalIcon, Search01Icon, ServerStack01Icon, SmartPhone01Icon, SortByDown02Icon, UserMultipleIcon } from "@hugeicons/core-free-icons";
+import { Add01Icon, ArrowLeft01Icon, ArrowRight01Icon, FileAddIcon, FolderAddIcon, GalleryThumbnailsIcon, GridViewIcon, LayoutThreeColumnIcon, ListViewIcon, MoreHorizontalIcon, Search01Icon, SortByDown02Icon } from "@hugeicons/core-free-icons";
 import { alto, CloudError, type FileIndex, type TrashedFile } from "@alto-os/sdk";
 import { copyText } from "alto-ui/clipboard";
 import { composing, radioKeys } from "alto-ui/keys";
 import { ChoiceField, Confirm, cx, Dialog, ErrorShake, Icon, IconButton, Item, Line, Menu, ScrollFade, Sidebar, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Toasts, useNarrow, type Toast } from "alto-ui/kit";
 import { Panels, PanelToggle, usePanels } from "alto-ui/kit/panels";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent, type FormEvent, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type RefObject } from "react";
 import { createRoot } from "react-dom/client";
 import { canMove, dropMoves, isDraft, ownsFile, pathTo } from "alto-ui/files";
-import { entriesIn, findEntries, folderId, hostLabel, hostsThat, items, keepingWhile, missingFrom, moveTargets, nearest, placeName, placeOf, samePlace, stateOf, type Entry, type Place, type SortBy } from "./files";
-import { BrowseContext, DRAG, dragged, EntryItems, Info, Pane, SortItems, SORTS, touch, useBrowse, type Browse, type Dragged, type View } from "./pane";
+import { appsOf, awaited, entriesIn, findEntries, folderId, gathers, hasStore, hostLabel, hostsThat, items, keepingWhile, missingFrom, moveTargets, nearest, orderOf, placeName, placeOf, samePlace, type Entry, type Place, type SortBy } from "./files";
+import { BrowseContext, DRAG, dragged, Info, MenuItems, Pane, placeIcon, SortItems, SORTS, touch, useBrowse, type Browse, type Dragged, type View } from "./pane";
 
 const VIEWS: { value: View; label: string; icon: typeof GridViewIcon }[] = [
   { value: "icons", label: "Icons", icon: GridViewIcon },
@@ -52,14 +53,13 @@ function useKept<T extends string>(key: string, all: readonly T[], first: T) {
 }
 
 /**
- * The place Browse's address names: Recents, Shared (/?shared), Trash (/?trash), or a folder (/?host=<host>&folder=<id>). It starts there,
+ * The place Browse's address names: Recents, Applications (/?apps), Home (/?home), Files (/?files), Shared (/?shared), Trash (/?trash), or a folder (/?host=<host>&folder=<id>). It starts there,
  * and Alto takes a running one there, as it opens Trash or a folder on Home. The address follows the person, so a reload
  * is where they were. A folder that is gone by then is its host's top, or Recents (files.ts nearest).
  */
 function placeAt(): Place {
   const at = new URLSearchParams(location.search);
-  if (at.has("trash")) return { at: "trash" };
-  if (at.has("shared")) return { at: "shared" };
+  for (const list of ["trash", "shared", "apps", "home", "files"] as const) if (at.has(list)) return { at: list };
   const host = at.get("host");
   return host ? { at: "folder", host, folder: at.get("folder") ?? "" } : { at: "recents" };
 }
@@ -68,12 +68,10 @@ function addressOf(place: Place): string {
   switch (place.at) {
     case "recents":
       return "/";
-    case "shared":
-      return "/?shared";
-    case "trash":
-      return "/?trash";
     case "folder":
       return `/?${new URLSearchParams({ host: place.host, folder: place.folder })}`;
+    default:
+      return `/?${place.at}`;
   }
 }
 
@@ -87,26 +85,38 @@ type AskOf<K extends Ask["kind"]> = Extract<Ask, { kind: K }>;
 
 // --- The sidebar
 
-/** What a host is: the device in the person's hands, the cloud, or a computer of someone's. */
-const hostIcon = (host: string) => (host === "device" ? (touch ? SmartPhone01Icon : LaptopIcon) : host === "cloud" ? CloudIcon : ServerStack01Icon);
-
 function Places() {
   const b = useBrowse();
   const { closeSheet } = usePanels();
-  const row = (place: Place) => ({ selected: !b.query && samePlace(b.place, place), onClick: () => (b.go(place), closeSheet()) });
+  const index = b.index;
+  /** A host's row is the open one in all of its folders. */
+  const row = (place: Place) => ({
+    icon: placeIcon(place),
+    selected: !b.query && (place.at === "folder" ? b.place.at === "folder" && b.place.host === place.host : samePlace(b.place, place)),
+    onClick: () => (b.go(place), closeSheet()),
+  });
+  /** How many things are there when it is opened, as the path says then. */
+  const count = (place: Place) => (awaited(index!, place, "").length ? <Skeleton width={14} /> : entriesIn(index!, b.trash, place, "name").length || undefined);
   return (
     <Sidebar
       label="Places"
       nav={
         <>
-          <SidebarItem icon={Clock01Icon} {...row({ at: "recents" })}>Recents</SidebarItem>
-          <SidebarItem icon={UserMultipleIcon} {...row({ at: "shared" })}>Shared</SidebarItem>
+          <SidebarItem {...row({ at: "recents" })}>Recents</SidebarItem>
+          {(!index || appsOf(index)) && (
+            <>
+              <SidebarItem {...row({ at: "apps" })}>Applications</SidebarItem>
+              <SidebarItem {...row({ at: "home" })}>Home</SidebarItem>
+            </>
+          )}
+          <SidebarItem {...row({ at: "files" })}>Files</SidebarItem>
+          <SidebarItem {...row({ at: "shared" })}>Shared</SidebarItem>
         </>
       }
     >
       <SidebarSection label="Locations">
         <SkeletonReveal
-          loading={!b.index && !b.failed}
+          loading={!index && !b.failed}
           skeleton={
             <div className="places-wait">
               <Skeleton width={88} />
@@ -115,13 +125,18 @@ function Places() {
             </div>
           }
         >
-          {b.index?.hosts.map((h) => (
-            <SidebarItem key={h.id} icon={hostIcon(h.id)} note={(!stateOf(b.index!, h.id) && b.index!.files.filter((f) => f.host === h.id).length) || undefined} selected={!b.query && b.place.at === "folder" && b.place.host === h.id} onClick={() => (b.go({ at: "folder", host: h.id, folder: "" }), closeSheet())}>
-              {h.label}
+          {index?.hosts.map((h) => {
+            const top: Place = { at: "folder", host: h.id, folder: "" };
+            return (
+              <SidebarItem key={h.id} note={count(top)} {...row(top)}>
+                {h.label}
+              </SidebarItem>
+            );
+          })}
+          {index?.hosts.some((h) => h.trash) && (
+            <SidebarItem note={count({ at: "trash" })} {...row({ at: "trash" })}>
+              Trash
             </SidebarItem>
-          ))}
-          {b.index?.hosts.some((h) => h.trash) && (
-            <SidebarItem icon={Delete02Icon} note={b.trash.length || undefined} {...row({ at: "trash" })}>Trash</SidebarItem>
           )}
         </SkeletonReveal>
       </SidebarSection>
@@ -130,9 +145,9 @@ function Places() {
 }
 
 // --- The bar: the kit's pills, in the main panel's header. Left: going back and forward, then where this is. Right: what
-// can be done here, how it is shown, Search, and the Info panel's toggle.
+// can be done here, then its order and view, Search, and the Info panel's toggle.
 
-function Search({ box, onClose }: { box: RefObject<HTMLInputElement | null>; onClose?: () => void }) {
+function Search({ box, autoFocus, onClose }: { box: RefObject<HTMLInputElement | null>; autoFocus?: boolean; onClose?: () => void }) {
   const { query, find, focusSoon } = useBrowse();
   const leave = () => (find(""), onClose?.());
   return (
@@ -141,12 +156,12 @@ function Search({ box, onClose }: { box: RefObject<HTMLInputElement | null>; onC
       <input
         ref={box}
         role="searchbox"
-        aria-label="Search files by name"
+        aria-label="Search files and apps by name"
         placeholder="Search"
         autoComplete="off"
         spellCheck={false}
         enterKeyHint="search"
-        autoFocus={!!onClose}
+        autoFocus={autoFocus}
         value={query}
         onChange={(e) => find(e.target.value)}
         onKeyDown={(e) => {
@@ -172,28 +187,46 @@ function Bar({ trail, step, setView, searching, setSearching, box }: { trail: { 
   const b = useBrowse();
   const { isOpen } = usePanels();
   const narrow = useNarrow();
-  // On a narrow page Search takes the whole bar while it is open.
-  if (narrow && (searching || b.query)) return <Search box={box} onClose={() => setSearching(false)} />;
-  // Recents and Trash are newest first, always.
-  const sorts = !!b.query || (b.place.at !== "recents" && b.place.at !== "trash");
+  // With both panels open the bar may be short of room on a wide page too: what it holds goes by its own width.
+  const first = useRef<HTMLDivElement>(null);
+  const [fits, setFits] = useState<"all" | "words" | "icons">(narrow ? "icons" : "all");
+  const short = fits !== "all";
+  /** Room for a button with words in it. Without it the menu has what it does; a phone, whose menu is a long press's, always shows it. */
+  const words = narrow || fits !== "icons";
+  useLayoutEffect(() => {
+    const sizes = new ResizeObserver(([bar]) => setFits(bar!.contentRect.width < 420 ? "icons" : bar!.contentRect.width < 570 ? "words" : "all"));
+    sizes.observe(first.current!.parentElement!);
+    return () => sizes.disconnect();
+  }, []);
+  // A bar with room has Search in it already.
+  useEffect(() => {
+    if (!short && searching) setSearching(false);
+  }, [short, searching, setSearching]);
+  // On a short one it takes the whole bar while it is open.
+  if (short && (searching || b.query)) return <Search box={box} autoFocus={searching} onClose={() => setSearching(false)} />;
   const adds = !!(b.newFolder || b.newFile);
   // An open panel has its toggle itself. A sheet's stays here, under it, for the focus to come back to.
   const left = (narrow || !isOpen("left")) && <PanelToggle side="left" />;
   const right = (narrow || !isOpen("right")) && <PanelToggle side="right" />;
   return (
     <>
-      <div className="pill">
+      <div className="pill" ref={first}>
         {left}
         <IconButton icon={ArrowLeft01Icon} label="Back" shortcut="mod+[" disabled={trail.at === 0} onClick={() => step(-1)} />
-        {!narrow && <IconButton icon={ArrowRight01Icon} label="Forward" shortcut="mod+]" disabled={trail.at === trail.places.length - 1} onClick={() => step(1)} />}
+        {!short && <IconButton icon={ArrowRight01Icon} label="Forward" shortcut="mod+]" disabled={trail.at === trail.places.length - 1} onClick={() => step(1)} />}
       </div>
       <span className="bar-title">{b.query ? "Search" : placeName(b.index, b.place)}</span>
-      {b.place.at === "trash" && !b.query && b.trash.length > 0 && (
+      {b.place.at === "trash" && !b.query && b.trash.length > 0 && words && (
         <button type="button" className="pill is-words" onClick={b.emptyTrash}>
           Empty Trash
         </button>
       )}
-      {(adds || !touch || narrow || sorts) && (
+      {b.openStore && words && (
+        <button type="button" className="pill is-words" onClick={b.openStore}>
+          App Store
+        </button>
+      )}
+      {(adds || !touch || short) && (
         <div className="pill">
           {adds && (
             <Menu label="New" align="end" trigger={<IconButton icon={Add01Icon} label="New" />}>
@@ -201,34 +234,49 @@ function Bar({ trail, step, setView, searching, setSearching, box }: { trail: { 
               {b.newFile && <Item icon={FileAddIcon} onSelect={b.newFile}>New file…</Item>}
             </Menu>
           )}
-          {/* On a touch screen a tap opens, so nothing stays selected: a long press has these. */}
+          {/* The menu of a right press. On a touch screen a long press has it, and a tap opens, so nothing stays selected. */}
           {!touch && (
-            <Menu label={b.picked?.name ?? "More"} align="end" width={220} disabled={!b.picked} trigger={<IconButton icon={MoreHorizontalIcon} label={b.picked ? `More for ${b.picked.name}` : "More"} disabled={!b.picked} />}>
-              {b.picked && <EntryItems entry={b.picked} />}
+            <Menu label={b.picked?.name ?? "More"} align="end" width={220} trigger={<IconButton icon={MoreHorizontalIcon} label={b.picked ? `More for ${b.picked.name}` : "More"} />}>
+              <MenuItems />
             </Menu>
           )}
-          {(narrow || sorts) && (
-            <Menu label={narrow ? "View" : "Sort by"} align="end" width={180} trigger={<IconButton icon={SortByDown02Icon} label={narrow ? "View" : "Sort by"} />}>
-              {narrow &&
-                VIEWS.filter((v) => v.value !== "columns").map((v) => (
-                  <Item key={v.value} icon={v.icon} checked={b.view === v.value} onSelect={() => setView(v.value)}>
-                    {v.label}
-                  </Item>
-                ))}
-              {narrow && sorts && <Line />}
-              {sorts && <SortItems />}
+          {short && (
+            <Menu label="View" align="end" width={180} trigger={<IconButton icon={VIEWS.find((v) => v.value === b.view)!.icon} label="View" />}>
+              {VIEWS.filter((v) => !narrow || v.value !== "columns").map((v) => (
+                <Item key={v.value} icon={v.icon} checked={b.view === v.value} onSelect={() => setView(v.value)}>
+                  {v.label}
+                </Item>
+              ))}
+              {b.canSort && (
+                <>
+                  <Line />
+                  <div role="group" aria-label="Sort by">
+                    <div className="menu-label" aria-hidden>
+                      Sort by
+                    </div>
+                    <SortItems />
+                  </div>
+                </>
+              )}
             </Menu>
           )}
-          {narrow && <IconButton icon={Search01Icon} label="Search" shortcut="/" onClick={() => setSearching(true)} />}
-          {narrow && right}
+          {short && <IconButton icon={Search01Icon} label="Search" shortcut="/" onClick={() => setSearching(true)} />}
+          {short && right}
         </div>
       )}
-      {!narrow && (
+      {!short && (
         <>
-          <div className="pill" role="radiogroup" aria-label="View" onKeyDown={(e) => radioKeys(e, (i) => setView(VIEWS[i]!.value))}>
-            {VIEWS.map((v) => (
-              <IconButton key={v.value} icon={v.icon} label={v.label} role="radio" aria-checked={b.view === v.value} tabIndex={b.view === v.value ? 0 : -1} className={cx(b.view === v.value && "is-on")} onClick={() => setView(v.value)} />
-            ))}
+          <div className="pill">
+            {/* It stays where a place has one order of its own, so what is beside it doesn't move from place to place. */}
+            <Menu label="Sort by" align="end" width={180} trigger={<IconButton icon={SortByDown02Icon} label="Sort by" disabled={!b.canSort} />}>
+              <SortItems />
+            </Menu>
+            <span className="pill-line" />
+            <div className="views" role="radiogroup" aria-label="View" onKeyDown={(e) => radioKeys(e, (i) => setView(VIEWS[i]!.value))}>
+              {VIEWS.map((v) => (
+                <IconButton key={v.value} icon={v.icon} label={v.label} role="radio" aria-checked={b.view === v.value} tabIndex={b.view === v.value ? 0 : -1} className={cx(b.view === v.value && "is-on")} onClick={() => setView(v.value)} />
+              ))}
+            </div>
           </div>
           <Search box={box} />
           {right && <div className="pill">{right}</div>}
@@ -240,19 +288,21 @@ function Bar({ trail, step, setView, searching, setSearching, box }: { trail: { 
 
 // --- The path, under the pane
 
-/** The hosts whose files aren't here, in words: the ones still being asked, else the ones that couldn't be. */
+/** The hosts whose files couldn't be listed, in words. One not heard from yet has a skeleton for its count. */
 function unread(index: FileIndex): string {
-  const names = (state: "loading" | "unreachable") => new Intl.ListFormat("en").format(hostsThat(index, state).map((h) => h.label));
-  return names("loading") ? `Loading files on ${names("loading")}…` : names("unreachable") ? `Couldn't list files on ${names("unreachable")}` : "";
+  const names = new Intl.ListFormat("en").format(hostsThat(index, "unreachable").map((h) => h.label));
+  return names && `Couldn't list files on ${names}`;
 }
 
+/** To what is selected, wherever it is, or else to this place. */
 function PathBar() {
   const b = useBrowse();
   const index = b.index;
   if (!index) return <footer className="path" />;
-  const place = b.place;
+  const found = b.gathered && b.picked?.kind === "file" ? b.picked.file : undefined;
+  const place = found ? placeOf(index, found) : b.place;
   const crumbs: { label: string; to?: Place; drop?: string }[] = [];
-  if (b.query) crumbs.push({ label: "Search" });
+  if (b.query && !found) crumbs.push({ label: "Search" });
   else if (place.at !== "folder") crumbs.push({ label: placeName(index, place) });
   else {
     const path = pathTo(index, place.host, place.folder);
@@ -286,7 +336,11 @@ function PathBar() {
       <span className="path-note" role="status">
         {unread(index)}
       </span>
-      {!missingFrom(index, place, b.query, "loading").length && !missingFrom(index, place, b.query, "unreachable").length && <span className="path-count">{b.query ? `${b.entries.length} found` : items(b.entries.length)}</span>}
+      {!missingFrom(index, b.place, b.query, "unreachable").length && (
+        <SkeletonReveal loading={awaited(index, b.place, b.query).length > 0} skeleton={<Skeleton width={44} />}>
+          <span className="path-count">{b.query ? `${b.entries.length} found` : items(b.entries.length)}</span>
+        </SkeletonReveal>
+      )}
     </footer>
   );
 }
@@ -465,7 +519,8 @@ function App() {
   const entries = !index ? [] : query.trim() ? findEntries(index, query, sort) : entriesIn(index, trash, place, sort);
   // What is selected is one of the things here: one that moved away or was deleted is selected no more.
   const picked = entries.find((e) => e.id === selected);
-  const host = place.at === "folder" && !query ? index?.hosts.find((h) => h.id === place.host) : undefined;
+  // Where New puts things: in Files, on the host that keeps folders.
+  const host = query ? undefined : index?.hosts.find((h) => (place.at === "folder" ? h.id === place.host : place.at === "files" && h.folders));
   const folder = place.at === "folder" ? place.folder : "";
 
   function go(next: Place, select = "") {
@@ -506,9 +561,10 @@ function App() {
   const [, redraw] = useState(0);
   const focusSoon = () => ((wantsFocus.current = true), redraw((n) => n + 1));
 
-  const canRename = (entry: Entry) => !!index && (entry.kind === "folder" || (entry.kind === "file" && (ownsFile(index, entry.file) || (entry.file.host === "device" && !entry.file.workspace))));
+  const canRename = (entry: Entry) => !!index && entry.kind !== "app" && (entry.kind === "folder" || (entry.kind === "file" && (ownsFile(index, entry.file) || (entry.file.host === "device" && !entry.file.workspace))));
   const asks = (a: Ask extends infer A ? (A extends Ask ? Omit<A, "n"> : never) : never) => setAsk({ ...a, n: ++asked } as Ask);
 
+  const fixed = orderOf(place, query.trim());
   const b: Browse = {
     index,
     trash,
@@ -522,7 +578,9 @@ function App() {
     picked,
     // Columns are for a page with room for them.
     view: view === "columns" && narrow ? "list" : view,
-    sort,
+    order: fixed ?? sort,
+    canSort: !fixed,
+    gathered: gathers(place, query.trim()),
     over,
     load: () => void load(),
     go,
@@ -533,7 +591,7 @@ function App() {
     find: (text) => (setQuery(text), setSelected("")),
     open(entry) {
       if (entry.kind === "folder") go({ at: "folder", host: entry.folder.host, folder: entry.folder.id });
-      else if (entry.kind === "file") alto.files.openInApp(entry.file.key).catch((e: unknown) => say(`Couldn't open ${entry.name}. ${why(e)}`, true));
+      else if (entry.kind !== "trashed") alto.files.openInApp(entry.kind === "app" ? entry.app.key : entry.file.key).catch((e: unknown) => cancelled(e) || say(`Couldn't open ${entry.name}. ${why(e)}`, true));
     },
     canRename,
     rename(entry) {
@@ -558,7 +616,7 @@ function App() {
       });
     },
     move(entry) {
-      if (!index || entry.kind === "trashed") return;
+      if (!index || entry.kind === "trashed" || entry.kind === "app") return;
       const at = entry.kind === "file" ? entry.file.host : entry.folder.host;
       asks({
         kind: "move",
@@ -571,6 +629,8 @@ function App() {
       });
     },
     remove(entry) {
+      // An app is removed on Home, which says what goes with it.
+      if (entry.kind === "app") return;
       // A file: Alto asks first, in its own dialog, saying what Delete does to it. A no changes nothing.
       if (entry.kind === "file") {
         const gone = async () => {
@@ -610,9 +670,9 @@ function App() {
     closeWeb: (f) => void run(() => alto.files.closeOpenWeb(f.key), `Couldn't close ${f.title} to the web.`),
     putBack: (t) => void run(() => alto.files.restore(t.key), `Couldn't put ${t.title} back.`),
     addToHome(entry) {
-      if (entry.kind === "trashed") return;
+      if (entry.kind === "trashed" || entry.kind === "app") return;
       (entry.kind === "file" ? alto.files.addToHome(entry.file.key) : alto.files.folders.addToHome(entry.folder.host, entry.folder.id)).then(
-        (added) => say(added ? `${entry.name} is on Home.` : `${entry.name} is on Home already.`),
+        (added) => (say(added ? `${entry.name} is on Home.` : `${entry.name} is on Home already.`), load()),
         (e: unknown) => say(`Couldn't add ${entry.name} to Home. ${why(e)}`, true),
       );
     },
@@ -627,6 +687,8 @@ function App() {
         done: () => run(() => alto.files.emptyTrash(shown), "Couldn't empty Trash."),
       });
     },
+    // Alto shows it beside this one, or in its place.
+    openStore: index && hasStore(index) && place.at === "apps" && !query.trim() ? () => void alto.files.openInApp("app:store").catch((e: unknown) => say(`Couldn't open the App Store. ${why(e)}`, true)) : undefined,
     newFolder: host?.folders
       ? () =>
           asks({
@@ -649,7 +711,7 @@ function App() {
     // The shell's New dialog, here: the person picks the app, and the file opens in it.
     newFile: host && host.id !== "device" ? () => void run(() => alto.files.newFile(host.id, folder), "Couldn't make the file.") : undefined,
     dragOf(entry) {
-      if (!index || entry.kind === "trashed" || (entry.kind === "file" && !canMove(index, entry.file))) return {};
+      if (!index || entry.kind === "trashed" || entry.kind === "app" || (entry.kind === "file" && !canMove(index, entry.file))) return {};
       const carried: Dragged = entry.kind === "file" ? { kind: "file", key: entry.file.key, host: entry.file.host } : { kind: "folder", key: entry.folder.id, host: entry.folder.host };
       return { draggable: true, onDragStart: (e: DragEvent) => (e.dataTransfer.setData(DRAG, JSON.stringify(carried)), void (e.dataTransfer.effectAllowed = "move")) };
     },
@@ -714,7 +776,7 @@ function App() {
         left={<Places />}
         right={<Info />}
       >
-        <Pane skeleton={view} />
+        <Pane />
         <PathBar />
       </Panels>
       <Toasts connection={ONLINE} toasts={toasts} onClose={(id) => setToasts((all) => all.filter((t) => t.id !== id))} />
