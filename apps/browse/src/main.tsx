@@ -1,12 +1,12 @@
 // Browse: the person's files on every host, as a file manager shows them. Places in a sidebar (Recents, Shared, each host
-// and Trash), the place's folders and files as icons, a list or columns, what there is to say about the selected one
+// and Trash), the place's folders and files as icons, a list, columns or a gallery, what there is to say about the selected one
 // beside them, and the path under them. A double press opens a file in its own app. Its owner renames, moves, shares and
 // deletes it; Delete goes to its host's Trash where it has one. Search finds a file by name on every host.
 // It reads only what alto.files.*() gives, which the shell gives Alto's own file apps alone, and never a file's data.
 // Nothing is kept here but how the person likes to look at it. Drawn with the kit (alto-ui/kit,
 // .claude/skills/alto-app/design.md).
 import "./styles.css";
-import { Add01Icon, ArrowLeft01Icon, ArrowRight01Icon, Clock01Icon, CloudIcon, Delete02Icon, FileAddIcon, FolderAddIcon, GridViewIcon, LaptopIcon, LayoutThreeColumnIcon, ListViewIcon, MoreHorizontalIcon, Search01Icon, ServerStack01Icon, SmartPhone01Icon, SortByDown02Icon, UserMultipleIcon } from "@hugeicons/core-free-icons";
+import { Add01Icon, ArrowLeft01Icon, ArrowRight01Icon, Clock01Icon, CloudIcon, Delete02Icon, FileAddIcon, FolderAddIcon, GalleryThumbnailsIcon, GridViewIcon, LaptopIcon, LayoutThreeColumnIcon, ListViewIcon, MoreHorizontalIcon, Search01Icon, ServerStack01Icon, SmartPhone01Icon, SortByDown02Icon, UserMultipleIcon } from "@hugeicons/core-free-icons";
 import { alto, CloudError, type FileIndex, type TrashedFile } from "@alto-os/sdk";
 import { copyText } from "alto-ui/clipboard";
 import { composing, radioKeys } from "alto-ui/keys";
@@ -16,12 +16,13 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEven
 import { createRoot } from "react-dom/client";
 import { canMove, dropMoves, isDraft, ownsFile, pathTo } from "alto-ui/files";
 import { entriesIn, findEntries, folderId, hostLabel, hostsThat, items, keepingWhile, missingFrom, moveTargets, nearest, placeName, placeOf, samePlace, stateOf, type Entry, type Place, type SortBy } from "./files";
-import { About, BrowseContext, DRAG, dragged, EntryItems, Pane, SortItems, SORTS, touch, useBrowse, type Browse, type Dragged, type View } from "./pane";
+import { BrowseContext, DRAG, dragged, EntryItems, Info, Pane, SortItems, SORTS, touch, useBrowse, type Browse, type Dragged, type View } from "./pane";
 
 const VIEWS: { value: View; label: string; icon: typeof GridViewIcon }[] = [
   { value: "icons", label: "Icons", icon: GridViewIcon },
   { value: "list", label: "List", icon: ListViewIcon },
   { value: "columns", label: "Columns", icon: LayoutThreeColumnIcon },
+  { value: "gallery", label: "Gallery", icon: GalleryThumbnailsIcon },
 ];
 /** Browse runs no file of its own, so there is no connection to lose: the toasts only say what went wrong. */
 const ONLINE = { degraded: false as const, reconnect() {} };
@@ -173,8 +174,6 @@ function Bar({ trail, step, setView, searching, setSearching, box }: { trail: { 
   const narrow = useNarrow();
   // On a narrow page Search takes the whole bar while it is open.
   if (narrow && (searching || b.query)) return <Search box={box} onClose={() => setSearching(false)} />;
-  const views = b.place.at === "folder" && !b.query ? VIEWS : VIEWS.slice(0, 2);
-  const stop = Math.max(0, views.findIndex((v) => v.value === b.view));
   // Recents and Trash are newest first, always.
   const sorts = !!b.query || (b.place.at !== "recents" && b.place.at !== "trash");
   const adds = !!(b.newFolder || b.newFile);
@@ -211,7 +210,7 @@ function Bar({ trail, step, setView, searching, setSearching, box }: { trail: { 
           {(narrow || sorts) && (
             <Menu label={narrow ? "View" : "Sort by"} align="end" width={180} trigger={<IconButton icon={SortByDown02Icon} label={narrow ? "View" : "Sort by"} />}>
               {narrow &&
-                VIEWS.slice(0, 2).map((v) => (
+                VIEWS.filter((v) => v.value !== "columns").map((v) => (
                   <Item key={v.value} icon={v.icon} checked={b.view === v.value} onSelect={() => setView(v.value)}>
                     {v.label}
                   </Item>
@@ -226,9 +225,9 @@ function Bar({ trail, step, setView, searching, setSearching, box }: { trail: { 
       )}
       {!narrow && (
         <>
-          <div className="pill" role="radiogroup" aria-label="View" onKeyDown={(e) => radioKeys(e, (i) => setView(views[i]!.value))}>
-            {views.map((v, i) => (
-              <IconButton key={v.value} icon={v.icon} label={v.label} role="radio" aria-checked={b.view === v.value} tabIndex={i === stop ? 0 : -1} className={cx(b.view === v.value && "is-on")} onClick={() => setView(v.value)} />
+          <div className="pill" role="radiogroup" aria-label="View" onKeyDown={(e) => radioKeys(e, (i) => setView(VIEWS[i]!.value))}>
+            {VIEWS.map((v) => (
+              <IconButton key={v.value} icon={v.icon} label={v.label} role="radio" aria-checked={b.view === v.value} tabIndex={b.view === v.value ? 0 : -1} className={cx(b.view === v.value && "is-on")} onClick={() => setView(v.value)} />
             ))}
           </div>
           <Search box={box} />
@@ -403,7 +402,7 @@ function App() {
   const [selected, setSelected] = useState("");
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
-  const [view, setView] = useKept<View>("view", ["icons", "list", "columns"], "icons");
+  const [view, setView] = useKept<View>("view", ["icons", "list", "columns", "gallery"], "icons");
   const [sort, setSort] = useKept<SortBy>("sort", SORTS.map((s) => s.value), "name");
   const [over, setOver] = useState("");
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -521,8 +520,8 @@ function App() {
     entries,
     selected,
     picked,
-    // Columns go down a host's folders, on a page with room for them.
-    view: view === "columns" && (narrow || place.at !== "folder" || !!query.trim()) ? "list" : view,
+    // Columns are for a page with room for them.
+    view: view === "columns" && narrow ? "list" : view,
     sort,
     over,
     load: () => void load(),
@@ -710,16 +709,12 @@ function App() {
     <BrowseContext value={b}>
       <Panels
         headers={{ left: "Browse", main: <Bar trail={trail} step={step} setView={setView} searching={searching} setSearching={setSearching} box={box} />, right: "Info" }}
-        sizes={{ left: ["208px", "160px", "320px"], right: ["280px", "232px", "420px"] }}
+        sizes={{ left: ["208px", "160px", "320px"], right: ["320px", "232px", "560px"] }}
         toggles={{ left: false, right: false }}
         left={<Places />}
-        right={
-          <div className="info">
-            <About entry={picked} />
-          </div>
-        }
+        right={<Info />}
       >
-        <Pane skeleton={view === "icons" ? "icons" : "list"} />
+        <Pane skeleton={view} />
         <PathBar />
       </Panels>
       <Toasts connection={ONLINE} toasts={toasts} onClose={(id) => setToasts((all) => all.filter((t) => t.id !== id))} />
