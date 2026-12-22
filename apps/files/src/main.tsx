@@ -203,7 +203,7 @@ function fileItems(f: IndexedFile): Item[] {
     ...(canMove(index, f) ? [{ label: "Move to…", run: () => void moveFile(f) }] : []),
     ...(f.host === "cloud" && !f.install && !f.workspace ? [{ label: "Share…", run: () => void alto.files.share(f.key).catch((e: Error) => say(e.message)) }] : []),
     ...(f.url ? [{ label: "Copy link", run: () => void copyLink(f) }] : []),
-    ...(f.history ? [{ label: "History…", run: () => void alto.files.history(f.key).catch((e: Error) => say(e.message)) }] : []),
+    ...(f.history ? [{ label: "Version history…", run: () => void alto.files.history(f.key).catch((e: Error) => say(e.message)) }] : []),
     // A copy on its host: a duplicate, or into a fork of its app on this device (Alto asks before that one).
     ...(owner && f.host === "cloud" && !f.install && !f.workspace ? [{ label: "Duplicate", run: () => void forkFile(f) }] : []),
     ...(f.forks ?? []).map((fork) => ({ label: `Fork into ${fork.name}…`, run: () => void forkFile(f, fork.did) })),

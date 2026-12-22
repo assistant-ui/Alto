@@ -21,7 +21,7 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   CloudError `"unsupported"` before the sheet, so the app can do without. Alto from before this ignores it and starts
   Claude Code.
 - File history. The Alto cloud copies a file's data before a newer build of its app first runs on it (before the
-  LiveWorker's constructor and `onUpgrade`), and its owner can put a copy back from "History…" in Files and Browse, and
+  LiveWorker's constructor and `onUpgrade`), and its owner can put a copy back from "Version history…" in Files and Browse, and
   undo that. Nothing changes in an app's code. After a restore the LiveWorker starts again on the older data, its sockets
   closed, and `onUpgrade` runs again from the build that data last ran on. SQL and KV go back; blobs
   (`env.alto.blobs`), schedules, sign-ins and sharing stay as they are, so a row may name a blob that is gone. A file

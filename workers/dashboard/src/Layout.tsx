@@ -130,7 +130,7 @@ export function Layout() {
     // Home's or the Files app's "Share…" (with the file's title), or an app's alto.share(id); with no liveWorker, a file still on this device.
     const share = (e: Event) => setShare((e as CustomEvent<{ appId: string; liveWorker: string; title?: string }>).detail);
     window.addEventListener(OPEN_SHARE, share);
-    // The Files app's "History…".
+    // The Files app's "Version history…".
     const history = (e: Event) => setHistory((e as CustomEvent<{ appId: string; liveWorker: string; title: string }>).detail);
     window.addEventListener(OPEN_HISTORY, history);
     // An app's alto.agents.show: that session's page in Agents.
