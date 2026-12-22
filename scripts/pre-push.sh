@@ -13,6 +13,7 @@
 # typecheck (Simon, Dec 12): a build error is caught when the release builds.
 # A push to Alto's main that passes tells this Mac's deploy runner (infra/deploy-runner) its commit, so it deploys it
 # the moment GitHub has it; never waited on, and a runner that isn't there changes nothing.
+# A pull request gets the same checks on GitHub (.github/workflows/pr-checks.yml), fed its merge commit as a push to main.
 #   sh scripts/pre-push.sh install   writes the git hook (pnpm install runs it)
 set -u
 
