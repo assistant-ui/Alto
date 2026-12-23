@@ -34,8 +34,8 @@ const COPIES = 200;
 /** A copy is deleted this long after it was made (AppRunner alarm). */
 export const COPY_MS = 30 * DAY_MS;
 
-/** The build that last ran on some data, its onUpgrade done (AppRunner "ran"). */
-export type Ran = { bundleHash: string; version: string; build?: number };
+/** The build that last ran on some data, its onUpgrade done (AppRunner "ran"); `copies`: whether its files are copied (keepsCopies). */
+export type Ran = { bundleHash: string; version: string; build?: number; copies?: boolean };
 
 export interface FileCopy {
   id: string;

@@ -1792,9 +1792,9 @@ export class AppRunner extends DurableObject<Env> {
 
   /**
    * What comes before the app starts on the file's data, or nothing: before a newer build's first run the file is copied
-   * as the build before left it (keepsCopies). Once per build that ran, which "ran-kept" names: a hook that throws has
-   * written some of its changes when it runs again. A copy that can't be made, or is cut off COPY_TRIES times
-   * ("copy-tries"), doesn't hold the update back.
+   * as the build before left it (keepsCopies, of both: what one kept of an outside service is in the file still). Once per
+   * build that ran, which "ran-kept" names: a hook that throws has written some of its changes when it runs again. A copy
+   * that can't be made, or is cut off COPY_TRIES times ("copy-tries"), doesn't hold the update back.
    */
   #dataFirst(running: Deployed): Promise<void> | undefined {
     // Nothing is being copied now (#facet): what one that was cut off left goes.
@@ -1807,8 +1807,12 @@ export class AppRunner extends DurableObject<Env> {
       try {
         if (tries >= COPY_TRIES) throw new Error(`It was cut off ${tries} times.`);
         this.#kv.put("copy-tries", tries + 1);
-        await this.#keepCopy("update", running);
-        await this.#tendCopies();
+        // Written with "ran" since there are copies; before that, the store may know the build still.
+        const before: Deployed | null = ran.copies === undefined ? await this.#store(this.#meta()!.app).get(ran.bundleHash).catch(() => null) : null;
+        if (ran.copies ?? (!before || keepsCopies(before))) {
+          await this.#keepCopy("update", running);
+          await this.#tendCopies();
+        }
       } catch (e) {
         log("copy-failed", { app: running.did, message: e instanceof Error ? e.message : String(e) });
         this.#dropCopies();
@@ -2075,7 +2079,7 @@ export class AppRunner extends DurableObject<Env> {
       // A facet the runtime started again answered before any app code ran: #withFacet attaches it and calls again.
       if (isUnattached(answer)) throw new FacetUnattached();
     }
-    this.#kv.put("ran", { bundleHash: running.bundleHash, version: running.version, ...(running.build !== undefined && { build: running.build }) } satisfies Ran);
+    this.#kv.put("ran", { bundleHash: running.bundleHash, version: running.version, ...(running.build !== undefined && { build: running.build }), copies: keepsCopies(running) } satisfies Ran);
     this.#kv.delete("ran-kept");
   }
 
