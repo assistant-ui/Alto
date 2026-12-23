@@ -350,7 +350,8 @@ export function fileObject(o: FilesOptions) {
       const code = await readFile(codePath(o.dataDir, row.build), "utf8");
       // The file as the build before left it, before this one's constructor and onUpgrade. Once per build that ran: a hook
       // that throws has written some of its changes when it runs again. A copy that can't be made doesn't hold the update back.
-      if (row.ran && row.ran !== row.build && keepsCopies(record) && o.store.history(id).keptRan !== row.ran) {
+      // The build before must be one whose files are copied too: what a service gave it is in the file still.
+      if (row.ran && row.ran !== row.build && keepsCopies(record) && (!previous || keepsCopies(previous.record)) && o.store.history(id).keptRan !== row.ran) {
         try {
           try {
             await keepCopy("update", row.ran, releaseOf(record));
