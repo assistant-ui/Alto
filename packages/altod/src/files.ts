@@ -355,7 +355,7 @@ export function fileObject(o: FilesOptions) {
       // The file as the build before left it, before this one's constructor and onUpgrade. Once per build that ran: a hook
       // that throws has written some of its changes when it runs again. A copy that can't be made doesn't hold the update back.
       // The build before must be one whose files are copied too: what a service gave it is in the file still.
-      if (row.ran && row.ran !== row.build && keepsCopies(record) && (!previous || keepsCopies(previous.record)) && o.store.history(id).keptRan !== row.ran) {
+      if (row.ran && previous && keepsCopies(record) && keepsCopies(previous.record) && o.store.history(id).keptRan !== row.ran) {
         try {
           try {
             await keepCopy(row.ran, { update: releaseOf(record) });

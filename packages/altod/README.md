@@ -150,11 +150,12 @@ back) and then puts the chosen copy in its place. Attachments and the sealing ke
 current build, so data from before an update has `onUpgrade` run on it again. If altod stops halfway, the file's next
 call finishes the restore before the app runs. If the chosen copy can't be read by then, the file goes back to how it was
 before the restore. Should an altod from before file history have run in between, and the file been written to, altod keeps
-a copy of that first.
+a copy of that first. The host records that copy and the restore together, so a retry keeps only one copy of those edits.
 
 An app that works with an outside service has no history here, as in the cloud: one whose manifest lists a host in
 `alto.network` or has `alto.connections`. Its files can hold that service's data or the keys to it, which signing out or
-removing a key must leave nowhere.
+removing a key must leave nowhere. Forge is also excluded because restoring its database could undo a Git token revocation.
+If the previous build's record is missing, altod skips that copy and opens the file.
 
 A copy is only made if it leaves 1 GB of the disk free (a tenth of a disk under 10 GB), so that copies never take the room
 the apps' own saves need. If one can't be made, an update goes on without it and the log says so, and a restore doesn't start.
