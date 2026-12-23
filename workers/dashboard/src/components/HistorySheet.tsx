@@ -20,6 +20,10 @@ interface Copy {
   to?: Release;
 }
 
+/** For a few minutes after a deploy, a runner from before it hands these calls to the app itself, which may answer anything. */
+const isCopy = (c: unknown): c is Copy => typeof (c as Copy | null)?.id === "string" && typeof (c as Copy).at === "number";
+const notReady = () => new Error("Alto can't show this file's versions yet. Try again in a few minutes.");
+
 /** "today", "yesterday" or "Nov 26", then "5:40 PM". */
 function dayAndTime(t: number): [day: string, time: string] {
   const d = new Date(t);
@@ -62,7 +66,11 @@ export function HistorySheet({ appId, liveWorker, title, onClose }: { appId: str
     },
     [appId, liveWorker],
   );
-  const load = useCallback(() => call<{ copies: Copy[] }>().then((r) => setCopies(r.copies)), [call]);
+  const load = useCallback(async () => {
+    const copies = (await call<{ copies?: unknown } | null>())?.copies;
+    if (!Array.isArray(copies) || !copies.every(isCopy)) throw notReady();
+    setCopies(copies);
+  }, [call]);
   useEffect(() => {
     void getApp(appId).then(setApp, () => {});
     load().catch((e: Error) => setError(e.message));
@@ -74,9 +82,10 @@ export function HistorySheet({ appId, liveWorker, title, onClose }: { appId: str
     setError("");
     setNote("");
     try {
-      const done = await call<{ undo: Copy }>("POST", { restore: copy.id });
+      const undo = (await call<{ undo?: unknown } | null>("POST", { restore: copy.id }))?.undo;
+      if (!isCopy(undo)) throw notReady();
       window.dispatchEvent(new CustomEvent(FILE_RESTORED, { detail: liveWorker }));
-      setUndo(undoing ? null : done.undo);
+      setUndo(undoing ? null : undo);
       setNote(undoing ? "Back to how it was before the restore" : `Restored from ${when(copy)}`);
     } catch (e) {
       setError((e as Error).message);
