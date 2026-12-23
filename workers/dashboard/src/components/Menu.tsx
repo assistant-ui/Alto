@@ -58,7 +58,7 @@ export function Menu({ label, width, children, anchor, x = 0, y = 0, align = "st
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
-  const rows = () => [...(ref.current?.querySelectorAll<HTMLButtonElement>("button[role^=menuitem]:not(:disabled)") ?? [])];
+  const rows = () => [...(ref.current?.querySelectorAll<HTMLElement>("[role^=menuitem]:not(:disabled)") ?? [])];
 
   // Placed before it shows; in a picker (its first item a choice) the checked item, else the first, takes focus.
   useLayoutEffect(() => {
@@ -131,7 +131,7 @@ export function Menu({ label, width, children, anchor, x = 0, y = 0, align = "st
       }}
       onKeyDown={(e) => {
         const list = rows();
-        const i = list.indexOf(document.activeElement as HTMLButtonElement);
+        const i = list.indexOf(document.activeElement as HTMLElement);
         const go = (n: number) => (e.preventDefault(), list[(n + list.length) % list.length]?.focus());
         if (e.key === "ArrowDown") go(i + 1);
         else if (e.key === "ArrowUp") go(i - 1);
@@ -234,7 +234,7 @@ export function MenuSub({ label, icon, media, description, children }: { label: 
   const row = useRef<HTMLButtonElement>(null);
   const sub = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const rows = () => [...(sub.current?.querySelectorAll<HTMLButtonElement>("button[role^=menuitem]:not(:disabled)") ?? [])];
+  const rows = () => [...(sub.current?.querySelectorAll<HTMLElement>("[role^=menuitem]:not(:disabled)") ?? [])];
 
   useLayoutEffect(() => {
     const el = sub.current;
@@ -305,7 +305,7 @@ export function MenuSub({ label, icon, media, description, children }: { label: 
               // The menu it is beside doesn't act on these too.
               e.stopPropagation();
               const list = rows();
-              const i = list.indexOf(document.activeElement as HTMLButtonElement);
+              const i = list.indexOf(document.activeElement as HTMLElement);
               const go = (n: number) => (e.preventDefault(), list[(n + list.length) % list.length]?.focus());
               if (e.key === "ArrowDown") go(i + 1);
               else if (e.key === "ArrowUp") go(i - 1);

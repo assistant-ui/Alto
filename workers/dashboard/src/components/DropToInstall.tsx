@@ -2,12 +2,14 @@ import { lazy, useEffect, useRef, useState } from "react";
 import { LazyPart } from "./ErrorBoundary";
 import { useNavigate } from "react-router";
 import { installFromFile, openFile } from "../lib/apps";
+import { openApp } from "../lib/files";
+import { openAt } from "../lib/opening";
 import { consumeLaunchQueue } from "../lib/pwa";
 import { say } from "../lib/say";
 
 const INSTALL_FILES = "alto:install-files";
 
-/** Installs files the same way a drop does (useAppFilePicker). */
+/** Takes files the same way a drop does (useAppFilePicker). */
 function installFiles(files: File[]) {
   window.dispatchEvent(new CustomEvent<File[]>(INSTALL_FILES, { detail: files }));
 }
@@ -15,7 +17,7 @@ function installFiles(files: File[]) {
 const AppFileDialog = lazy(() => import("./AppFileDialog"));
 
 /**
- * Add's "App file…" (Home's, Dev's): a dialog with a file dropper that installs what is dropped or picked like a drop
+ * Add's "App file…" (Home's, Dev's): a dialog with a file dropper that takes what is dropped or picked like a drop
  * on the page. Render `input`, open it with `pick`.
  */
 export function useAppFilePicker() {
@@ -40,12 +42,12 @@ function leftWindow(e: DragEvent) {
 }
 
 /**
- * Installs a .wbn dropped anywhere on the page, or picked with an
- * Upload button (useAppFilePicker), or opened with installed Alto (the
+ * Adds and opens a .wbn dropped anywhere on the page, or picked in Add's
+ * "App file…" (useAppFilePicker), or opened with installed Alto (the
  * manifest's file_handlers, Chromium). Shows a full-page overlay
- * while a file is dragged over, then returns to the home screen. A drag that
- * starts in the page (an image, a link) is never an install, though Chromium
- * and WebKit give a dragged image "Files" too.
+ * while a file is dragged over; what was there stays until the app shows. A
+ * drag that starts in the page (an image, a link) is never an app file, though
+ * Chromium and WebKit give a dragged image "Files" too.
  */
 export function DropToInstall() {
   const [dragging, setDragging] = useState(false);
@@ -84,18 +86,35 @@ export function DropToInstall() {
       depth.current = Math.max(0, depth.current - 1);
       if (depth.current === 0 || leftWindow(e)) clear();
     };
-    // A drop or Upload puts the app on Home (organizing, like a desktop).
+    // A drop or "App file…": one app opens, as a click on its icon on Home does. Several are put on Home, which shows them.
     const install = async (files: File[]) => {
-      if (files.length === 0) return;
-      navigate("/");
+      const at = window.location.pathname;
+      const added: string[] = [];
+      const here: string[] = [];
+      const problems: string[] = [];
       for (const file of files) {
         try {
-          const app = await installFromFile(file);
-          say(`Added ${app.name}`);
+          const { app, added: isNew } = await installFromFile(file);
+          if (files.length === 1) {
+            const id = await openApp(app.id);
+            // Not over a person who went elsewhere meanwhile.
+            if (id && window.location.pathname === at) openAt({ id }, navigate);
+            return;
+          }
+          (isNew ? added : here).push(app.name);
         } catch (error) {
-          failed(error);
+          const why = error instanceof Error ? error.message : String(error);
+          problems.push(files.length === 1 ? why : `${file.name}: ${why}`);
         }
       }
+      if (added.length + here.length && window.location.pathname === at) navigate("/");
+      // One message, as a second would take the first one's place.
+      const said = [
+        added.length ? `Added ${added.join(", ")}` : "",
+        here.length ? `${here.join(", ")} ${here.length > 1 ? "are" : "is"} already here` : "",
+        ...problems,
+      ].filter(Boolean).join(". ");
+      if (said) say(said, problems.length > 0);
     };
     // A file opened with installed Alto just runs: its live file goes to Recent.
     const open = async (files: File[]) => {
@@ -139,7 +158,7 @@ export function DropToInstall() {
   return (
     dragging && (
       <div className="drop-overlay fixed inset-0 z-30 grid place-items-center p-3 bg-[color-mix(in_srgb,var(--bg)_82%,transparent)] [backdrop-filter:blur(6px)] pointer-events-none [&_span]:grid [&_span]:place-items-center [&_span]:w-full [&_span]:h-full [&_span]:[border:1.5px_dashed_var(--muted)] [&_span]:rounded-lg [&_span]:text-foreground [&_span]:text-[length:15px] [&_span]:font-book" aria-hidden>
-        <span>Drop to install</span>
+        <span>Drop to open</span>
       </div>
     )
   );

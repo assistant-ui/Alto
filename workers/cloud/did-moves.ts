@@ -6,7 +6,8 @@
 //   (none)     watch(from): both documents point at each other now, the old one with its
 //              key's proof of the move (checkMove)                                     -> pending { to, since }
 //   pending    a check where either doesn't, or has no document, or the proof is
-//              missing or bad                                                           -> cancelled { why }
+//              missing or bad; not one that began before the move was found, whose
+//              reads may be from before it                                              -> cancelled { why }
 //   pending    a check where either couldn't be read (a 5xx, a timeout): that says
 //              nothing about the move, so it stays, read again in 1, 2, 4 … minutes
 //              (at most hourly)                                                         -> pending
@@ -35,12 +36,18 @@
 // has it; and no time is asked of the log for a DID with an end still there, so the log never gives a set time to a DID
 // whose earlier move it doesn't know of.
 //
+// Files made in the cloud under the new DID before its move commits stay in the store that DID had then, which nothing
+// reads as the app's after (did-alias.ts): not deleted, but out of reach. Every check of a move counts them and reports
+// any (did-move-files-failed). It never holds a move: whoever has the new DID's build can make such a file, so a refusal
+// would let anyone keep an app from moving.
+//
 // Every pending move is checked each hour (the alarm), and whenever anyone watches it (App info does, for the app it
 // shows; a publisher can GET /api/cloud/did-moves?from=<DID>): so a document that stops pointing cancels within the hour.
 // A cancel is reported (did-move-failed, which nomOS's errors read), and so is a pending move unread for UNREAD_ALERT_MS.
 // One object for the host: moves are few, and the committed list is one read.
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { canMoveFrom, canMoveTo, checkMove, movedFromDidDocument, movedToFromDidDocument, parseDid, readDidDocument, verifyMoveOp, type MoveOp } from "../dashboard/src/lib/swbn/identity";
+import { setAside } from "./did-alias";
 import { MOVE_HOLD_MS } from "./move-times";
 import { countedFrom, firstPartyMove, type KnownHead, type LoggedEntry } from "./recovery-log";
 import { didFetcher, log, type Env } from "./worker";
@@ -94,7 +101,7 @@ const asMove = (r: Row): DidMove => ({
 export class DidMoves extends DurableObject<Env> {
   /** Pending moves whose documents couldn't be read: failures in a row, when last tried, when to read again. In memory: an eviction only reads them sooner. */
   #unread = new Map<string, { failures: number; tried: number; next: number }>();
-  /** Why the last check found no move to hold, for propose's answer. */
+  /** Why the last check found no move to hold, for propose's and watch's answers. */
   #why = "";
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -150,7 +157,7 @@ export class DidMoves extends DurableObject<Env> {
     if (!row && parseDid(from)?.method === "key") return { state: "none", why: `No move of ${from} was posted here (a did:key moves by an op its key signs).` };
     const read = Math.max(row?.checkedAt ?? 0, this.#unread.get(from)?.tried ?? 0);
     if (row?.state === "committed" || (row && Date.now() - read < WATCH_GAP_MS && Date.now() >= read)) return row;
-    return (await this.#check(from, row)) ?? { state: "none", why: `${this.#why || `${from}'s document names no AltoMovedTo`}.` };
+    return (await this.#check(from, row)) ?? { state: "none", why: `${this.#why}.` };
   }
 
   /**
@@ -276,7 +283,8 @@ export class DidMoves extends DurableObject<Env> {
       const old = await readDidDocument(from, fetcher);
       const to = old.doc === undefined ? undefined : movedToFromDidDocument(old.doc, from)?.to;
       target = to ?? row?.to;
-      checked = target ? await checkMove(from, target, fetcher) : { ok: false as const, why: `${from}'s document names no AltoMovedTo` };
+      const none = !old.reached ? `couldn't read ${from}'s document` : old.doc === undefined ? `${from} has no document` : `${from}'s document names no AltoMovedTo`;
+      checked = target ? await checkMove(from, target, fetcher) : { ok: false as const, why: none };
     }
     // The object took other calls while the documents were read: what follows is written from what is here now, and a
     // did:key's op counts only while it is still its key's newest and no cancel came (propose's checks, made again). A
@@ -321,6 +329,8 @@ export class DidMoves extends DurableObject<Env> {
       let commit = write(since);
       if (fresh) log("did-move-pending", { from, to: target });
       if (!commit) {
+        // Checked again in a minute whatever becomes of this check: the object may be reset while the log is asked.
+        if (fresh) await this.#wake(RETRY_MS);
         const loggedAt = await this.#loggedAt(from, target, seen);
         // The object took other calls meanwhile: only while this is still the move, this time round.
         const current = this.status(from);
@@ -329,6 +339,7 @@ export class DidMoves extends DurableObject<Env> {
       if (commit) log("did-move-committed", { from, to: target });
       await this.#tell();
       await this.#schedule();
+      await this.#leftBehind(from, target, commit);
       return this.status(from);
     }
     if (row?.state !== "pending") return row;
@@ -356,12 +367,25 @@ export class DidMoves extends DurableObject<Env> {
     return this.status(from);
   }
 
+  /** Reports the files made under `to` while `from` still had the app (the top of this file). Counting them never fails a check. */
+  async #leftBehind(from: string, to: string, commit: boolean): Promise<void> {
+    try {
+      const files: number = await setAside(this.ctx.exports, to).fileCount();
+      if (files) log("did-move-files-failed", { from, to, files, message: `${files} cloud file(s) made under ${to} before ${from}'s move ${commit ? "committed are out of reach now" : "commits will be out of reach then"}` });
+    } catch (e) {
+      log("did-move-files-unknown", { to, message: e instanceof Error ? e.message.slice(0, 200) : String(e) });
+    }
+  }
+
+  /** Has the alarm run in `ms` at the latest. */
+  async #wake(ms: number): Promise<void> {
+    const [at, current] = [Date.now() + ms, await this.ctx.storage.getAlarm()];
+    if (current === null || current > at) await this.ctx.storage.setAlarm(at);
+  }
+
   /** The next re-read: in an hour, or sooner when a pending move is due to commit, an unread one to be read again, or the log to be told. */
   async #schedule(): Promise<void> {
-    if (this.#untold().length) {
-      const [retry, current] = [Date.now() + RETRY_MS, await this.ctx.storage.getAlarm()];
-      if (current === null || current > retry) await this.ctx.storage.setAlarm(retry);
-    }
+    if (this.#untold().length) await this.#wake(RETRY_MS);
     const rows = this.ctx.storage.sql.exec(`SELECT MIN(at) AS due FROM moves WHERE state = 'pending'`).toArray();
     const due = rows[0]?.due;
     if (due === null || due === undefined) return;
@@ -369,8 +393,7 @@ export class DidMoves extends DurableObject<Env> {
     const ahead = Number(due) > Date.now() ? Number(due) : Infinity;
     const retry = Math.min(...[...this.#unread.values()].map((u) => u.next));
     const next = Math.min(Date.now() + CHECK_MS, Math.max(Math.min(ahead, retry), Date.now() + 1000));
-    const current = await this.ctx.storage.getAlarm();
-    if (current === null || current > next) await this.ctx.storage.setAlarm(next);
+    await this.#wake(next - Date.now());
   }
 }
 

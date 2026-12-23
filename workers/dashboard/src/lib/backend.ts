@@ -15,6 +15,7 @@
 // The direct calls get only the build they name from the shell (uploadedBuild, sandbox.ts's alto:dbat-build).
 import type { InstalledApp } from "./apps";
 import { CloudError, dropCloudTreeCache, liveWorkerLink, appProof, appToken, ensureUploaded, forgetUploaded, loadAccount, noAnswer, type LazyBundle } from "./cloud";
+import { unpressed } from "./first-open";
 import { bundleHash } from "./swbn/verify";
 import { appBytes, isHosted } from "./hosted";
 import { CLOUD, isRole, parseLiveWorkerId, type Role } from "./live-workers/model";
@@ -24,6 +25,7 @@ import { AI_REFUSED_HEADER, AI_SINCE_HEADER, DEVICE_HEADER, ROLE_CAP_HEADER, ROL
 import { noteHostApps, rememberHome } from "./live-files";
 import { innerBundle } from "./swbn/integrity";
 import { shellOnlyCall } from "./shell-calls";
+import { controlCall } from "../../../../packages/sdk/src/dbat";
 import { readManifest } from "./swbn/manifest";
 import type { McpEvent, McpListing, McpTool } from "./swbn/mcp-listing";
 
@@ -34,6 +36,12 @@ export interface BackendApp {
   name?: string;
   version?: string;
   build?: number;
+  /** A link brought it, and the person hasn't pressed in it yet (first-open.ts). */
+  unpressed?: true;
+  /** The person added it themselves (first-open.ts): their yes to its knowing who they are (tellAgreed). */
+  added?: true;
+  /** Its build lists hosts its backend may reach (alto.network). */
+  network?: true;
   /** The signed bundle; empty for an app its host serves (`hosted` then names it). */
   bundle: ArrayBuffer;
   /** An app its host serves (src/lib/hosted.ts): its build's hash, and its bytes only when a host must be sent them. */
@@ -129,6 +137,7 @@ async function sendToCloud(app: BackendApp, url: URL, method: string, headers: H
     const [, hash] = await Promise.all([
       token(app.did, false),
       needsUpload ? ensureUploaded(app.did, uploadOf(app)) : Promise.resolve(""),
+      app.added && tellAgreed(app),
     ]);
     let res = await go();
     // The cloud lost the bundle since it was checked (the memo in ensureUploaded): send it again, once.
@@ -183,13 +192,54 @@ function cloudSide(app: BackendApp): CloudSide {
 export async function uploadedBuild(app: BackendApp, again = false): Promise<string> {
   await checkSignedIn();
   if (again) forgetUploaded(app.did, await hashOf(app));
-  const hash = await ensureUploaded(app.did, uploadOf(app));
+  const [hash] = await Promise.all([ensureUploaded(app.did, uploadOf(app)), app.added && tellAgreed(app)]);
   await allowBuildNetwork(app, hash);
   return hash;
 }
 
+/** What was told of `agree` here, by account and app: once is enough, the cloud keeps it. */
+const agreedTold = new Map<string, Promise<boolean>>();
+/** How long an app's first call waits for tellAgreed. */
+const AGREED_WAIT_MS = 5_000;
+
+/**
+ * Tells the cloud the person said yes to the app knowing who they are (workers/cloud/people.ts): they added it, or, with
+ * `file`, pressed in one of its files someone shared with them. Once per account and app on this device.
+ */
+export async function tellAgreed(app: BackendApp, file?: string): Promise<void> {
+  const acct = await loadAccount();
+  if (acct.status !== "signed-in") return;
+  const key = `alto:agreed:${acct.user.id}:${app.did}`;
+  try {
+    if (localStorage.getItem(key)) return;
+  } catch {
+    // Storage blocked: told again next time.
+  }
+  let told = agreedTold.get(key);
+  if (!told) {
+    const url = new URL(`${BASE}/agree`, location.origin);
+    if (file) url.searchParams.set("file", file);
+    told = signed(app.did, "POST", url)
+      .then(({ bearer, proof }) => fetch(url, { method: "POST", headers: { authorization: `Bearer ${bearer}`, dpop: proof }, credentials: "omit", cache: "no-store", redirect: "manual" }))
+      .then(async (res) => res.ok && ((await res.json()) as { agreed?: boolean }).agreed === true)
+      .catch(() => false);
+    agreedTold.set(key, told);
+    void told.then((ok) => {
+      if (!ok) return agreedTold.delete(key);
+      try {
+        localStorage.setItem(key, "1");
+      } catch {
+        // Storage blocked: this page's own note stands.
+      }
+    });
+  }
+  await Promise.race([told, new Promise((done) => setTimeout(done, AGREED_WAIT_MS))]);
+}
+
 /** The builds whose network the cloud hasn't taken yet, by `${did} ${hash}`: each keeps trying (allowBuildNetwork). */
 const networkTries = new Map<string, Promise<boolean>>();
+/** Those it has taken since this page loaded. */
+const networkTaken = new Set<string>();
 
 /**
  * Tells the cloud this build runs here (POST /network): the build installed on this device is one the person allowed
@@ -200,6 +250,8 @@ const networkTries = new Map<string, Promise<boolean>>();
  */
 async function allowBuildNetwork(app: BackendApp, hash: string): Promise<void> {
   const key = `${app.did} ${hash}`;
+  // Brought by a link and not pressed yet (first-open.ts): its hosts wait, as an update's that adds some do.
+  if (app.unpressed || networkTaken.has(key)) return;
   let tries = networkTries.get(key);
   if (!tries) {
     const once = () =>
@@ -215,6 +267,7 @@ async function allowBuildNetwork(app: BackendApp, hash: string): Promise<void> {
         await new Promise((done) => setTimeout(done, wait));
         ok = await once();
       }
+      networkTaken.add(key);
       networkTries.delete(key);
     });
   }
@@ -223,12 +276,15 @@ async function allowBuildNetwork(app: BackendApp, hash: string): Promise<void> {
 
 /** The app as the backend handle sees it. */
 export const backendApp = (
-  app: Pick<InstalledApp, "bundleId" | "name" | "version" | "build" | "bundle" | "bundleUrl" | "bundleHash" | "manifest">,
+  app: Pick<InstalledApp, "bundleId" | "name" | "version" | "build" | "bundle" | "network" | "bundleUrl" | "bundleHash" | "manifest" | "fromLink">,
 ): BackendApp => ({
   did: app.bundleId,
+  ...(unpressed(app) ? { unpressed: true as const } : {}),
+  ...(app.fromLink ? {} : { added: true as const }),
   ...(app.name ? { name: app.name } : {}),
   version: app.version,
   build: app.build,
+  ...(app.network?.length ? { network: true as const } : {}),
   bundle: app.bundle,
   ...(isHosted(app) &&
     app.bundleHash && {
@@ -575,19 +631,20 @@ export async function liveWorkerCall(app: BackendApp, id: string, call: ShellCal
 }
 
 /**
- * The shell's call to a cloud file by its app's DID alone: Delete now on a file in Trash (_purge), or closing a file to
- * the web (_openweb { open: false }). Neither runs app code (the cloud's runner answers both before it picks a build,
- * workers/cloud/app-runner.ts), so they need no build, no bundle and no app on this device: a file whose app was
- * removed here can still be deleted or closed. Throws the cloud's refusal, as a CloudError.
+ * The shell's call to a cloud file by its app's DID alone: Delete now on a file in Trash (_purge), closing a file to
+ * the web (_openweb { open: false }), or leaving someone else's (DELETE _members { user: the person }). None runs app
+ * code (the cloud's runner answers them before it picks a build, workers/cloud/app-runner.ts), so they need no build, no
+ * bundle and no app on this device: a file whose app isn't here can still be deleted, closed or left. Throws the
+ * cloud's refusal, as a CloudError.
  */
-export async function callByDid(did: string, id: string, call: "_purge" | "_openweb", body: unknown = {}): Promise<void> {
+export async function callByDid(did: string, id: string, call: "_purge" | "_openweb" | "_members", body: unknown = {}, method: "POST" | "DELETE" = "POST"): Promise<void> {
   dropWarmedInfo(id);
   const url = backendUrl(`/actor/${id}/${call}`);
   if (!url) throw new CloudError("bad-path", "Not a file in the cloud.");
   const go = async (fresh = false) => {
-    const { bearer, proof } = await signed(did, "POST", url, fresh);
+    const { bearer, proof } = await signed(did, method, url, fresh);
     return fetch(url, {
-      method: "POST",
+      method,
       headers: { authorization: `Bearer ${bearer}`, dpop: proof, [SHELL_CALL_HEADER]: "1", "content-type": "application/json" },
       body: JSON.stringify(body),
       credentials: "omit",
@@ -740,7 +797,8 @@ async function accessOf(res: Response, path: string): Promise<Access | undefined
  * (an update can replace the bundle while it runs). `onAccess` hears what
  * each call found about the person's access. `cap`: the frame of a file another
  * app shows (alto.embedFile), whose every call runs as a viewer at most
- * (ROLE_CAP_HEADER). Returns a cleanup.
+ * (ROLE_CAP_HEADER). `pressed` settles at the person's first press in an app a link brought (first-open.ts): a new file,
+ * and a call to its server when its build lists hosts, wait for it. Returns a cleanup.
  */
 export function serveBackend(
   port: MessagePort,
@@ -749,6 +807,7 @@ export function serveBackend(
   onAccess?: (access: Access) => void,
   onShareCall?: (liveWorker: string) => void,
   cap?: "viewer",
+  pressed: Promise<void> = Promise.resolve(),
 ): () => void {
   const aborts = new Map<number, AbortController>();
   const sockets = new Map<number, WebSocket>();
@@ -777,11 +836,16 @@ export function serveBackend(
       else if (m.body !== undefined && (!(m.body instanceof ArrayBuffer) || m.body.byteLength > MAX_BODY)) {
         res = jsonError(413, "too-big", "Request bodies are capped at 1 MB.");
       } else {
+        const making = method === "POST" && /^\/actors\//.test(path);
+        if (making || (path.startsWith("/server/") && (await current()).network)) await pressed;
+        abort.signal.throwIfAborted();
         const app = await current();
         const headers = new Headers();
         for (const [k, v] of Array.isArray(m.headers) ? m.headers : []) {
           if (typeof k === "string" && typeof v === "string" && !DROPPED.test(k) && !isPlatformHeader(k)) headers.set(k, v);
         }
+        // An older app's data call: its build's hosts are the person's to allow, as for one that asks its build first.
+        if (app.network && !controlCall(path, method)) await allowBuildNetwork(app, await hashOf(app));
         const body = method === "GET" || method === "HEAD" ? undefined : m.body;
         const targetActor = method !== "GET" && method !== "HEAD" ? liveWorkerOf(path) : undefined;
         if (targetActor) dropWarmedInfo(targetActor);

@@ -363,6 +363,15 @@ function mayThink(options: OutputOptions, model: string): boolean {
   return typeof options.reasoning === "string" && options.reasoning !== "none";
 }
 
+/**
+ * Whether a tool's input may come only once it is whole: Anthropic sends it as it is written for a tool that asks for
+ * that, as the AI SDK does for every one unless the call (toolStreaming) or the tool (eagerInputStreaming) says not to.
+ */
+function holdsToolInput(options: OutputOptions & { tools?: unknown }): boolean {
+  if (anthropicOptionsOf(options)?.toolStreaming === false) return true;
+  return Array.isArray(options.tools) && options.tools.some((t) => isRecord(t) && anthropicOptionsOf(t)?.eagerInputStreaming === false);
+}
+
 /** What a call may write at `model`: its answer (maxOutputTokens, else the default) and any thinking budget on top. */
 function askedTokens(options: OutputOptions, model: string): number {
   const answer = n(options.maxOutputTokens) || DEFAULT_OUTPUT_TOKENS;
@@ -427,6 +436,7 @@ export function callMeter(options: { prompt?: unknown; tools?: unknown } & Outpu
   let since: number | undefined;
   let unseenMs = 0;
   let endedAt: number | undefined;
+  const heldInput = holdsToolInput(options);
   const shows = () => {
     if (since !== undefined) unseenMs += Date.now() - since;
     since = undefined;
@@ -449,9 +459,10 @@ export function callMeter(options: { prompt?: unknown; tools?: unknown } & Outpu
       return { input: prompt, perOutputToken: (costMicros(model, { inputTokens: tokens, outputTokens: 1_000_000 }) - prompt) / 1_000_000, asked: askedTokens(options, model) };
     },
     part(part: { type: string; usage?: unknown; delta?: unknown; modelId?: unknown; kind?: unknown; providerMetadata?: unknown }) {
-      // A block of text or a tool's input is seen as it is written; thinking may be summed up, or not sent at all.
-      if (part.type === "text-start" || part.type === "text-delta" || part.type === "tool-input-start") shows();
-      else if (part.type === "reasoning-start") since ??= Date.now();
+      // A block of text is seen as it is written, and a tool's input unless the provider holds its values back until each
+      // is whole (holdsToolInput); thinking may be summed up, or not sent at all.
+      if (part.type === "text-start" || part.type === "text-delta" || part.type === (heldInput ? "tool-input-end" : "tool-input-start")) shows();
+      else if (part.type === "reasoning-start" || part.type === "tool-input-start") since ??= Date.now();
       if (part.type === "response-metadata" && typeof part.modelId === "string" && part.modelId) answeredBy = part.modelId;
       else if (part.type === "custom" && part.kind === "anthropic.fallback") fallbackTo = anthropicOf(part.providerMetadata)?.to?.model ?? fallbackTo;
       else if (part.type === "finish") {

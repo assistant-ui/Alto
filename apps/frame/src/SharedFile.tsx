@@ -2,13 +2,13 @@
 // Statewire, and only the viewport stays on this device. The editor is the local one with the sync hooked in (sync.ts):
 // its batches go out as `apply` commands, and the shared nodes, with its own unanswered batches on top, come back
 // through editor.receive. Where this person points and what they selected go out as `presence`.
-import type { LiveWorker } from "@alto-os/sdk";
+import { alto, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { Offline, Waiting } from "alto-ui/live";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useStatewire } from "statewire";
 import type { Commands, Presence, State } from "../backend/src/host";
-import { Opening, Workspace, type Kept } from "./App";
+import { Opening, typing, Workspace, type Kept } from "./App";
 import { Peers } from "./canvas/Peers";
 import { emptyDoc, parseViewport, type Op, type Vec, type Viewport } from "./model";
 import { Editor, useEditor, useEditorState, VIEW_ONLY } from "./state/editor";
@@ -138,14 +138,22 @@ export function SharedFile({ worker, viewport, moveIn }: { worker: LiveWorker; v
     if (editor && writer !== undefined) editor.set({ readOnly: !writer, notice: writer ? null : VIEW_ONLY });
   }, [editor, writer]);
 
+  // Changes on their way to the file: only this page has them.
+  const unsent = useRef(0);
+  useEffect(() => alto.onRestart(() => (unsent.current ? false : typing() ? undefined : true)), []);
   const isReady = state !== undefined && saved !== undefined;
   useEffect(() => {
     if (!isReady || editor) return;
-    const send = (ops: readonly Op[]) =>
-      void commands.apply([...ops]).catch((error: unknown) => {
-        console.error("[frame] the file refused a change:", error);
-        made.refused(error instanceof Error ? error.message : String(error));
-      });
+    const send = (ops: readonly Op[]) => {
+      unsent.current++;
+      void commands
+        .apply([...ops])
+        .catch((error: unknown) => {
+          console.error("[frame] the file refused a change:", error);
+          made.refused(error instanceof Error ? error.message : String(error));
+        })
+        .finally(() => unsent.current--);
+    };
     const made = new Editor({ ...emptyDoc(), nodes: state.nodes, viewport: saved ?? emptyDoc().viewport }, send);
     setEditor(made);
   }, [isReady, editor, state, saved, commands]);

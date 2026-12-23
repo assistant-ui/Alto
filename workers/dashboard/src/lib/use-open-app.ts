@@ -7,6 +7,7 @@ import { openStoreApp, type CatalogApp } from "./catalog";
 import { openApp } from "./files";
 import { openAt, type OpenAt } from "./opening";
 import { copyOf } from "../../app-moves";
+import { searchName } from "../../former-names";
 import { markOpenStart } from "./sandbox";
 
 /** A list row's line about an app: its description's first sentence, which says what the app is. The rest is on its start page. One line fits about 42 characters. */
@@ -54,7 +55,7 @@ export function useOpenApp(fail: (e: unknown) => void) {
   function storeList(catalog: readonly CatalogApp[], installed: Iterable<{ id: string; bundleId?: string }>, query: string): { items: StoreItem[]; empty: string } {
     const here = [...installed];
     const needle = query.trim().toLowerCase();
-    const items = catalog.filter((c) => c.name.toLowerCase().includes(needle)).map((c): StoreItem => {
+    const items = catalog.filter((c) => searchName(c.name, c.id).toLowerCase().includes(needle)).map((c): StoreItem => {
       const copy = copyOf(here, c.id);
       return {
         app: c,

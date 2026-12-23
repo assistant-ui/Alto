@@ -18,7 +18,7 @@ import { addressPath } from "../dashboard/src/lib/address";
 import { parseLiveWorkerId, type Role } from "../dashboard/src/lib/live-workers/model";
 import { log, type Call, type Env } from "./worker";
 import { fileToOpen } from "./agent-sessions-routes";
-import { SESSION_APP } from "./agent-sessions";
+import { SESSION_APP, sessionIdIn } from "./agent-sessions";
 import { SessionCore, UpstreamError, type OpenFile, type SessionCaller, type SessionPlace } from "./session-core";
 
 export type { CallRow, OpenFile } from "./session-core";
@@ -164,11 +164,14 @@ export class AgentSession extends DurableObject<Env> {
 async function ended(exports: any, f: OpenFile, id: string): Promise<void> {
   const ref = parseLiveWorkerId(f.lw);
   if (!ref || ref.host !== "cloud") return;
-  await appRunner(exports, keptDid(f.app), { className: ref.name, name: ref.key }).sessionEnded(id);
+  await appRunner(exports, keptDid(f.app), { className: ref.name, name: ref.key }).sessionEnded(await idFor(f, id));
 }
 
+/** The id `f`'s app knows session `id` by. */
+const idFor = async (f: OpenFile, id: string) => (f.own ? sessionIdIn(f.app, id) : id);
+
 /** One request to a file's MCP server through its app runner, as its owner's agent in the session. */
-function upstream(exports: any, f: OpenFile, message: unknown, session: { id: string; owner: string; by?: { grant: string; client: string; name: string } }, signal?: AbortSignal): Promise<Response> {
+async function upstream(exports: any, f: OpenFile, message: unknown, session: { id: string; owner: string; by?: { grant: string; client: string; name: string } }, signal?: AbortSignal): Promise<Response> {
   const ref = parseLiveWorkerId(f.lw);
   if (!ref || ref.host !== "cloud") throw new UpstreamError("This file isn't in the Alto cloud.");
   const target = { kind: "actor" as const, className: ref.name, name: ref.key, path: "/mcp" };
@@ -177,7 +180,7 @@ function upstream(exports: any, f: OpenFile, message: unknown, session: { id: st
     user: session.owner,
     target,
     client: {},
-    session: { id: session.id, role: f.role, ...(session.by ?? {}) },
+    session: { id: await idFor(f, session.id), role: f.role, ...(session.by ?? {}) },
   };
   const body = JSON.stringify(message);
   return toRunner(

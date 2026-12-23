@@ -1,3 +1,4 @@
+import { alto } from "@alto-os/sdk";
 import { useEffect, useState, type ReactNode } from "react";
 import { Canvas } from "./canvas/Canvas";
 import { download } from "./canvas/export";
@@ -64,6 +65,9 @@ const keepDocument: Kept = ({ doc, viewport }) => ({ ...doc, viewport });
 
 const sameKept = (a: Record<string, unknown>, b: Record<string, unknown>) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => a[k] === b[k]);
 
+/** Whether a field has the caret: what is typed there, a color's code, say, is no change yet, so Alto looks for itself (alto.onRestart). */
+export const typing = () => document.activeElement instanceof HTMLElement && document.activeElement.matches("input, textarea, [contenteditable]");
+
 /** Saves the editor's state a moment after each change; true while a write failed and none since has confirmed it all. */
 function useAutosave(editor: Editor, storage: Storage, kept: Kept) {
   const [saveError, setSaveError] = useState(false);
@@ -73,7 +77,7 @@ function useAutosave(editor: Editor, storage: Storage, kept: Kept) {
     /** What a write confirmed: the storage holds this, from this tab. */
     let confirmed = saved;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const flush = () => {
+    const flush = async () => {
       clearTimeout(timer);
       timer = undefined;
       const now = kept(editor.getState());
@@ -84,7 +88,7 @@ function useAutosave(editor: Editor, storage: Storage, kept: Kept) {
       // Only the viewport moved: the document saved there (maybe another tab's, newer than this one) stays.
       const patch = !!storage.patch && changed.length === 1 && changed[0] === "viewport";
       const write = patch ? storage.patch!({ viewport: now.viewport }, json) : storage.save(json);
-      write.then(
+      await write.then(
         () => {
           // Writes settle in the order they started; a patch confirms only the viewport.
           confirmed = patch ? { ...confirmed, viewport: now.viewport } : now;
@@ -106,11 +110,16 @@ function useAutosave(editor: Editor, storage: Storage, kept: Kept) {
       clearTimeout(timer);
       timer = setTimeout(flush, SAVE_DEBOUNCE_MS);
     });
-    const onHide = () => document.visibilityState === "hidden" && flush();
+    const onHide = () => document.visibilityState === "hidden" && void flush();
     window.addEventListener("pagehide", flush);
+    const offRestart = alto.onRestart(async () => {
+      await flush();
+      return !sameKept(confirmed, kept(editor.getState())) ? false : typing() ? undefined : true;
+    });
     document.addEventListener("visibilitychange", onHide);
     return () => {
-      flush();
+      void flush();
+      offRestart();
       unsubscribe();
       window.removeEventListener("pagehide", flush);
       document.removeEventListener("visibilitychange", onHide);

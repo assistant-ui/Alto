@@ -1,6 +1,6 @@
 {
-  "name": "CodeStorage",
-  "short_name": "CodeStorage",
+  "name": "Forge",
+  "short_name": "Forge",
   "description": "Git repositories, one per file. Clone and push with git.",
   "start_url": "/",
   "display": "standalone",

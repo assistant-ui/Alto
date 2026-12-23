@@ -60,8 +60,8 @@ main {
   flex: 1;
   flex-direction: column;
 }
-/* Library, Bots and Chats before sign-in (Explore.tsx), as Home's empty state: the page's name, what will be here and
-   the ways on, in the middle of the page. */
+/* Alto is private (Explore.tsx), as Home's empty state: the name, who may come in and the ways on, in the middle of the
+   page. */
 .ex-empty {
   display: flex;
   flex: 1;

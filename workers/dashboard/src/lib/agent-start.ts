@@ -34,6 +34,7 @@ import { promptQueue } from "./prompt-queue";
 import { newApp, oldDid } from "../../app-moves";
 import { shownName } from "./shown-name";
 import type { Asker } from "./delete-question";
+import { sessionIdIn } from "../../../cloud/agent-sessions";
 
 /** A session as an app sees it (@alto-os/sdk's AgentSession). */
 export interface AppAgentSession {
@@ -144,10 +145,16 @@ export function appDids(app: Pick<InstalledApp, "bundleId" | "movedFrom" | "form
 /** Whether a session's file is `file`. */
 export const isFile = (f: AgentSessionView["files"][number], file: AgentsFile) => !f.kind && f.lw === file.lw && (!file.app || file.app.includes(f.app));
 
+/** `s`, session `view` as the app of `file` sees it: by the id that app knows it by. */
+async function asApp(view: AgentSessionView, s: AppAgentSession, file: AgentsFile): Promise<AppAgentSession> {
+  const f = view.files.find((x) => isFile(x, file));
+  return f?.own ? { ...s, id: await sessionIdIn(f.app, view.id) } : s;
+}
+
 /** The person's live sessions with `file` open, newest first, and each one's view. */
 async function sessionsWith(file: AgentsFile): Promise<{ view: AgentSessionView; seen: AppAgentSession }[]> {
   const [sessions, hosts] = await Promise.all([listSessions(undefined), listHosts()]);
-  return sessions.filter((s) => s.files.some((f) => isFile(f, file))).map((s) => ({ view: s, seen: seen(s, hosts, file) }));
+  return Promise.all(sessions.filter((s) => s.files.some((f) => isFile(f, file))).map(async (s) => ({ view: s, seen: await asApp(s, seen(s, hosts, file), file) })));
 }
 const sessionsOf = async (file: AgentsFile) => (await sessionsWith(file)).map((s) => s.seen);
 
@@ -156,13 +163,20 @@ const sessionsOf = async (file: AgentsFile) => (await sessionsWith(file)).map((s
  * session in Alto's picker (`id` picked first). The session joined, or null when they cancel.
  */
 async function attach(app: InstalledApp, file: AgentsFile, id: string | undefined): Promise<AppAgentSession | null> {
-  const join = async (sid: string) => seen(await attachInSession(sid, { app: app.bundleId, lw: file.lw, role: "editor" }), await listHosts().catch(() => []), file);
-  if (id !== undefined && (await sessionsWith(file)).some((s) => s.seen.id === id)) return join(id);
+  const join = async (sid: string) => {
+    const view = await attachInSession(sid, { app: app.bundleId, lw: file.lw, role: "editor" });
+    return asApp(view, seen(view, await listHosts().catch(() => []), file), file);
+  };
+  const open = id !== undefined && (await sessionsWith(file)).find((s) => s.seen.id === id);
+  if (open) return join(open.view.id);
   const [sessions, hosts] = await Promise.all([listSessions(undefined), listHosts()]);
   const all = sessions.map((s) => seen(s, hosts, file));
+  // The session the app names may have closed the file since: by the id any of its DIDs knew it by.
+  const known = id === undefined ? [] : await Promise.all(sessions.map(async (s) => (s.id === id || (await Promise.all(appDids(app).map((did) => sessionIdIn(did, s.id)))).includes(id) ? s.id : undefined)));
+  const picked = known.find((s) => s !== undefined);
   // An id that isn't one of theirs answers as one they ended: the app learns nothing of other people's sessions.
-  if (id !== undefined && !all.some((s) => s.id === id)) throw new CloudError("no-session", "No such session, or it ended.");
-  const [session] = await attachPrompts.ask({ appName: shownName(app.name, app.bundleId), icon: app.icon, appKey: app.key, publisher: authorLine(app), sessions: all, ...(id !== undefined ? { picked: id } : {}), attach: join });
+  if (id !== undefined && !picked) throw new CloudError("no-session", "No such session, or it ended.");
+  const [session] = await attachPrompts.ask({ appName: shownName(app.name, app.bundleId), icon: app.icon, appKey: app.key, publisher: authorLine(app), sessions: all, ...(picked ? { picked } : {}), attach: join });
   return session;
 }
 
@@ -172,7 +186,7 @@ async function askToStart(app: InstalledApp, file: AgentsFile, name: string, bri
     const made = await startOnHost({ host: pick.host, provider, prompt: brief ?? "", name, ...(pick.folder ? { folder: pick.folder } : {}), open: { app: app.bundleId, lw: file.lw, role: "editor" } });
     keepPick(pick);
     // Its host and state as the person's hosts say them now: just asked to start, it is starting.
-    return seen(made, await listHosts().catch(() => []), file);
+    return asApp(made, seen(made, await listHosts().catch(() => []), file), file);
   };
   const [session] = await prompts.ask({ appName: shownName(app.name, app.bundleId), icon: app.icon, appKey: app.key, publisher: authorLine(app), name, ...(brief ? { brief } : {}), provider, start });
   return session;
@@ -236,18 +250,19 @@ export async function agentsCall(app: InstalledApp, file: AgentsFile, msg: Recor
     }
     if (msg.type === "alto:agents-show") {
       const id = typeof msg.session === "string" ? msg.session : "";
-      if (!(await sessionsOf(file)).some((s) => s.id === id)) throw new CloudError("no-session", "No such session with this file open, or it ended.");
-      window.dispatchEvent(new CustomEvent(OPEN_AGENT_SESSION, { detail: id }));
+      const session = (await sessionsWith(file)).find((s) => s.seen.id === id);
+      if (!session) throw new CloudError("no-session", "No such session with this file open, or it ended.");
+      window.dispatchEvent(new CustomEvent(OPEN_AGENT_SESSION, { detail: session.view.id }));
       return {};
     }
     // The session a call names (`session`; the message's `id` names the request).
     if (msg.type === "alto:agents-end") {
       const id = typeof msg.session === "string" ? msg.session : "";
       // Not one of the person's sessions with this file (ended, or never theirs): no-session; theirs, not started here: forbidden.
-      const session = (await sessionsOf(file)).find((s) => s.id === id);
+      const session = (await sessionsWith(file)).find((s) => s.seen.id === id);
       if (!session) throw new CloudError("no-session", "No such session with this file open, or it ended.");
-      if (!session.startedHere) throw new CloudError("forbidden", `${shownName(app.name, app.bundleId)} can end only the sessions it started from this file.`);
-      await endSession(undefined, id);
+      if (!session.seen.startedHere) throw new CloudError("forbidden", `${shownName(app.name, app.bundleId)} can end only the sessions it started from this file.`);
+      await endSession(undefined, session.view.id);
       return {};
     }
     if (msg.type === "alto:agents-attach") {
@@ -256,8 +271,9 @@ export async function agentsCall(app: InstalledApp, file: AgentsFile, msg: Recor
     }
     if (msg.type === "alto:agents-detach") {
       const id = typeof msg.session === "string" ? msg.session : "";
-      const open = (await sessionsWith(file)).find((s) => s.seen.id === id)?.view.files.find((f) => isFile(f, file));
-      if (open) await closeInSession(undefined, id, open.alias);
+      const view = (await sessionsWith(file)).find((s) => s.seen.id === id)?.view;
+      const open = view?.files.find((f) => isFile(f, file));
+      if (view && open) await closeInSession(undefined, view.id, open.alias);
       return {};
     }
     const name = typeof msg.name === "string" && msg.name.trim() ? msg.name.trim().slice(0, NAME_MAX) : shownName(app.name, app.bundleId);

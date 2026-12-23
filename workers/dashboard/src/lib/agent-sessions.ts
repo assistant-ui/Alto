@@ -11,6 +11,8 @@ export interface SessionFile {
   url?: string;
   /** Its switches: only read-only tools, and tools off. */
   readOnly: boolean;
+  /** Opened to view only: the session relays its reading tools alone, whatever the switches say. */
+  viewing?: true;
   off: string[];
   readOnlyTools: string[];
   alias: string;
@@ -18,6 +20,8 @@ export interface SessionFile {
   app: string;
   /** The agent that opened it; none: the person did. */
   by?: string;
+  /** Its app knows the session by an id of its own (workers/cloud/agent-sessions.ts sessionIdIn). */
+  own?: true;
   lw: string;
   role: "owner" | "editor" | "viewer";
   aud: string;

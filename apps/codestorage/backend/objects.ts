@@ -55,7 +55,7 @@ export class ReadTooMuch extends Error {
 export class TooBigToRead extends Error {
   readonly fatal = true;
   constructor(size: number) {
-    super(`this file is ${(Math.ceil((size / MB) * 10) / 10).toFixed(1)} MB, more than CodeStorage shows (${OBJECT_MAX / MB} MB): clone the repository to get it`);
+    super(`this file is ${(Math.ceil((size / MB) * 10) / 10).toFixed(1)} MB, more than Forge shows (${OBJECT_MAX / MB} MB): clone the repository to get it`);
   }
 }
 

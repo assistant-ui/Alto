@@ -1,21 +1,21 @@
-import { sha256Hex } from "./swbn/digest";
+import { equal, sha256Hex } from "./swbn/digest";
 import { readBundleMeta } from "./bundle-meta";
 import { APPS, committed, done, KEYS, LIVE_FILES, META, REMOVED_PREFIX, req, store, transaction } from "./db";
 import { listDevApps } from "./dev-store";
 import { createSigningKey, hasKey, signBuild } from "./signing";
 import { labelForId, parseDid, type MoveOp, type Trust } from "./swbn/identity";
-import { isSigned, isWebBundle, parseSignedBundle } from "./swbn/integrity";
-import { manifestDid, type Api, type Heritage, type ConnectionsInfo, type FramePermission, type ManifestInfo } from "./swbn/manifest";
-import { releaseLabel } from "./swbn/release";
-import { verifyBundle, type VerifiedBundle } from "./swbn/verify";
+import { isSigned, isWebBundle, namedBundle, parseSignedBundle, toAppBundle } from "./swbn/integrity";
+import { manifestDid, readManifest, type Api, type Heritage, type ConnectionsInfo, type FramePermission, type ManifestInfo } from "./swbn/manifest";
+import { compareReleases, releaseLabel } from "./swbn/release";
+import { bundleHash, verifyBundle, type VerifiedBundle } from "./swbn/verify";
 import type { UpdateEntry, UpdateMode } from "./swbn/updates";
 import { createLiveFile, liveFilesOf, type LiveFile } from "./live-files";
 import { tabMemo } from "./tab-memo";
 import { appBytes, appManifest, installFrom } from "./hosted";
 import { asDidSource, didSource, keepPin, pinnableKey, pinnedSource, pinOf, pinRefuses } from "./app-source";
 import type { RoleName } from "./roles";
-import { copyOf } from "../../app-moves";
-import { isTeamOnly } from "../../team-apps";
+import type { FolderLook } from "alto-ui/folder";
+import { offered } from "./offered";
 import { DRAW_ENTRY, STARTER, standInKeys } from "./public-apps";
 import { removalLock, removalOf } from "./remove-app";
 
@@ -50,6 +50,11 @@ export interface InstalledApp {
    * installed before Dec 22, 2026, until it is installed again.
    */
   install?: string;
+  /**
+   * A link or an address brought it here, not the person (first-open.ts): "new" until they first press in it, then
+   * "pressed". Missing on an app they added themselves, and on every app from before Dec 23, 2026.
+   */
+  fromLink?: "new" | "pressed";
   /** The signed bundle (.wbn). */
   bundle: ArrayBuffer;
   /** SHA-256 of the bundle, hex. */
@@ -192,8 +197,11 @@ export interface UpdateState {
   customFeed?: string;
   /** An offered build. */
   available?: UpdateEntry;
-  /** A verified update queued for the next launch. Hosted builds keep their URL (`src`). */
-  pending?: { version: string; build?: number; hash: string; src?: string };
+  /**
+   * A verified update queued for the next launch. Hosted builds keep their URL (`src`). `name` and `icon` are the
+   * build's own (asQueued); no name on one queued before Dec 23, 2026.
+   */
+  pending?: { version: string; build?: number; hash: string; src?: string; name?: string; icon?: string };
   /** The last update that was applied. */
   updated?: { from?: string; fromBuild?: number; version: string; build?: number; at: number };
   /**
@@ -368,8 +376,17 @@ function fileName(source: AppSource) {
   return source.value.replace(/[?#].*$/, "").replace(/^.*\//, "").replace(/\.s?wbn$/i, "");
 }
 
+/**
+ * The app by the name and icon of its queued update, which it opens as: what Home, Search and every list show, as the
+ * App Store does. An open file's tab keeps the installed build's until it moves, as its page still says that name.
+ */
+export function asQueued<T extends Pick<InstalledApp, "name" | "icon" | "updates">>(app: T): T {
+  const pending = app.updates?.pending;
+  return pending?.name ? { ...app, name: pending.name, icon: pending.icon } : app;
+}
+
 function summarize(app: InstalledApp): AppSummary {
-  const { bundle: _, pendingBundle: __, ...summary } = app;
+  const { bundle: _, pendingBundle: __, ...summary } = asQueued(app);
   const description = appManifest(app).description;
   return description ? { ...summary, description } : summary;
 }
@@ -379,13 +396,13 @@ function summarize(app: InstalledApp): AppSummary {
  * that app instead, so its origin and data stay.
  * It makes no file: opening the app does (src/lib/files.ts).
  */
-export async function installBundle(bytes: ArrayBuffer, source: AppSource): Promise<AppSummary> {
+export async function installBundle(bytes: ArrayBuffer, source: AppSource, { fromLink = false }: { fromLink?: boolean } = {}): Promise<AppSummary> {
   const input = new Uint8Array(bytes);
   if (isSigned(input)) {
     const id = parseSignedBundle(input).did;
     const existing = await appToInstallOver(id);
     if (existing) {
-      return replaceBundle(existing.id, bytes, source, { installing: true });
+      return replaceBundle(existing.id, bytes, source, { installing: true, fromLink });
     }
     // A build of the DID an app here moved from: that app, as it moved (did-moves.ts).
     const moved = (await (await import("./did-moves")).movedApp(id)).app;
@@ -404,11 +421,12 @@ export async function installBundle(bytes: ArrayBuffer, source: AppSource): Prom
         : undefined,
     name: ready.meta.name ?? fileName(source),
     icon: ready.meta.icon,
-    // A file this device signed stays a file: dropping it again updates it (installOrUpdate).
+    // A file this device signed stays a file: dropping the same one again finds it (alreadyHere).
     source: ready.signedHere ? source : didSource(source, ready.bundleId, ready.manifest.update),
     size: ready.bundle.byteLength,
     addedAt: Date.now(),
     install: crypto.randomUUID(),
+    ...(fromLink ? { fromLink: "new" as const } : {}),
     bundle: ready.bundle,
     hash: await sha256Hex(ready.bundle),
     ...manifestFields(ready.manifest),
@@ -416,7 +434,7 @@ export async function installBundle(bytes: ArrayBuffer, source: AppSource): Prom
   Object.assign(app, await (await import("./origins")).newPlacement(app));
   // Another install of this DID got here first (a second open, another tab): this build updates that app instead.
   const same = await addApp(app);
-  if (same) return replaceBundle(same.id, bytes, source, { installing: true });
+  if (same) return replaceBundle(same.id, bytes, source, { installing: true, fromLink });
   return summarize(app);
 }
 
@@ -466,13 +484,14 @@ function followChannel(
  * `staged`: a bundle the app's copy took already (updates.ts stage, which checks it against its floor and stores it),
  * with verifySigned's answer for it: neither verified nor put to the copy again.
  * `over`: the hash of the build it was made from; an app that has another by now keeps that one.
- * `installing`: the person installs it, so it is a new install (InstalledApp.install).
+ * `installing`: the person installs it, so it is a new install (InstalledApp.install); `fromLink`: a link does, so the
+ * app keeps the mark it has (first-open.ts).
  */
 export async function replaceBundle(
   id: string,
   bytes: ArrayBuffer,
   source?: AppSource,
-  { staged, over, installing = false }: { staged?: VerifiedBundle; over?: string; installing?: boolean } = {},
+  { staged, over, installing = false, fromLink = false }: { staged?: VerifiedBundle; over?: string; installing?: boolean; fromLink?: boolean } = {},
 ): Promise<AppSummary> {
   // An update or a move (staged) doesn't wait for a removal, as saveHosted's doesn't: it only rewrites the record, which
   // the removal then deletes all the same, and a move holds the lock the removal's erase waits on (did-moves.ts).
@@ -519,7 +538,7 @@ export async function replaceBundle(
     icon: ready.meta.icon,
     source: source ? (ready.signedHere ? source : keepPin(base.source, didSource(source, ready.bundleId, ready.manifest.update))) : base.source,
     size: ready.bundle.byteLength,
-    ...(installing ? { install: crypto.randomUUID() } : {}),
+    ...(installing ? { install: crypto.randomUUID(), ...(fromLink ? {} : { fromLink: undefined }) } : {}),
     bundle: ready.bundle,
     hash,
     sandbox: undefined,
@@ -588,30 +607,63 @@ export async function installFromUrl(url: string): Promise<AppSummary> {
   return installFrom(new URL(url, location.href).href, { allowed: offered });
 }
 
-/** Throws for an app offered to the team alone (team-apps.ts) that isn't here, unless the cloud says it is this person's to add (workers/cloud/offers.ts). */
-async function offered(did: string): Promise<void> {
-  if (!isTeamOnly(did) || copyOf(await listApps(), did)) return;
-  const res = await fetch(`/api/cloud/offers?app=${encodeURIComponent(did)}`, { cache: "no-store" });
-  if (res.ok) return;
-  throw new Error(res.status === 401 || res.status === 403 ? "This app isn't open to new people yet." : `Alto couldn't check whether this app is open to you (${res.status}). Try again.`);
+/**
+ * Brings in a .wbn file, however it came (dropped, picked, opened with installed Alto): a new app, or a newer build of
+ * one here (`added`). A file that brings nothing new (the build that is here, or an older one) leaves the app as it is.
+ * An app with a problem takes the file again, which may mend it: replaceBundle still asks its copy.
+ */
+export async function installFromFile(file: File): Promise<{ app: AppSummary; added: boolean }> {
+  if (!/\.wbn$/i.test(file.name)) throw new Error("Only app bundles (.wbn) can be opened.");
+  const bytes = await file.arrayBuffer();
+  const source: AppSource = { kind: "file", value: file.name };
+  const here = await alreadyHere(bytes);
+  if (here && !here.problem) {
+    // Brought by a link before, it is one they added now.
+    await (await import("./first-open")).addedByPerson(here.id);
+    return { app: summarize(here), added: false };
+  }
+  return { app: here ? await replaceBundle(here.id, bytes, source, { installing: true }) : await installBundle(bytes, source), added: true };
 }
 
-/** Installs a dropped or picked .wbn file. */
-export async function installFromFile(file: File): Promise<AppSummary> {
-  if (!/\.wbn$/i.test(file.name)) {
-    throw new Error("Only app bundles (.wbn) can be installed.");
+/**
+ * The app here that this file is of, when it has this build or a newer one, or a problem. An older build is checked as an install checks it, so a broken
+ * file still says why. An unsigned file names no app: only the very file this device signed before is that app, never
+ * another one, whatever its name says.
+ */
+async function alreadyHere(bytes: ArrayBuffer): Promise<InstalledApp | undefined> {
+  const input = new Uint8Array(bytes);
+  if (isSigned(input)) {
+    const signed = parseSignedBundle(input);
+    const here = await appToInstallOver(signed.did);
+    if (!here || here.problem) return here;
+    if (here.hash === (await sha256Hex(bytes)) || (here.bundleHash && here.bundleHash === (await bundleHash(bytes)))) return here;
+    if (compareReleases(readManifest(signed.bundle), here) >= 0) return undefined;
+    await verifySigned(input);
+    return here;
   }
-  return installBundle(await file.arrayBuffer(), { kind: "file", value: file.name });
+  // One that names a DID is refused, or is its own app's (prepare).
+  if (!isWebBundle(input) || manifestDid(input)) return undefined;
+  const signedHere = (await readApps()).filter((a) => a.signedHere && a.source?.kind === "file" && isSigned(new Uint8Array(a.bundle)));
+  if (!signedHere.length) return undefined;
+  const { buildRewriter } = await import("./pack");
+  const rewrite = buildRewriter(input);
+  for (const app of signedHere) {
+    // As signBuild packed it for that app.
+    const packed = namedBundle(rewrite && app.build !== undefined ? rewrite(app.build) : input, app.signedHere!);
+    if (!equal(packed, toAppBundle(new Uint8Array(app.bundle)))) continue;
+    const here = await appStillHere(app.id);
+    if (here) return here;
+  }
+  return undefined;
 }
 
 /**
  * Opens an app file (a .wbn opened with Alto): no install step.
- * Its code is cached, and the app's most recent live file opens, or a new one
+ * Its code is brought in as a drop's is, and the app's most recent live file opens, or a new one
  * in Recent. Returns the live file's id.
  */
 export async function openFile(file: File): Promise<string> {
-  if (!/\.wbn$/i.test(file.name)) throw new Error("Only app bundles (.wbn) can be opened.");
-  const app = await installBundle(await file.arrayBuffer(), { kind: "file", value: file.name });
+  const { app } = await installFromFile(file);
   const liveFile = (await liveFilesOf(app.id))[0] ?? (await createLiveFile(app, { from: "file" }));
   return liveFile.id;
 }
@@ -757,8 +809,9 @@ export interface HomePin {
   id: string;
   /** A folder's host. */
   host?: string;
-  /** Its name when it was put here: shown until its host says. */
+  /** Its name when it was put here, and a folder's look (alto-ui/folder): shown until its host says. */
   name: string;
+  look?: FolderLook;
   /** A file's app, by its DID. */
   app?: string;
   /**
@@ -811,6 +864,23 @@ async function changePins(change: (pins: HomePin[]) => HomePin[]): Promise<void>
 
 /** Takes files and folders off Home, by their icons' keys. What they stand for stays where it is. */
 export const removeHomePins = (keys: string[]) => changePins((pins) => pins.filter((p) => !keys.includes(p.key)));
+
+const FAVORITES_KEY = "browse-favorites";
+const favoritesOf = (kept: unknown): string[] => (Array.isArray(kept) ? (kept as string[]) : []);
+
+/** Browse's Favorites, in the order they were added, each by the id Browse gives it: "file:" and a file's key, "folder:", its host and its id, or an app's. Kept here, on this device, as Home is. */
+export async function getFavorites(): Promise<string[]> {
+  return favoritesOf(await req((await transaction(META, "readonly")).objectStore(META).get(FAVORITES_KEY)));
+}
+
+/** Takes `ids` out of Favorites, and puts `add` at their end. */
+export async function changeFavorites(ids: string[], add?: string): Promise<void> {
+  const tx = await transaction(META, "readwrite");
+  const meta = tx.objectStore(META);
+  const others = favoritesOf(await req(meta.get(FAVORITES_KEY))).filter((id) => !ids.includes(id));
+  meta.put(add ? [...others, add] : others, FAVORITES_KEY);
+  await done(tx);
+}
 
 /** How Home shows one: as an icon (no `view`), or as a widget of a size. */
 export const setHomePinView = (key: string, view: HomePin["view"]) =>
@@ -919,6 +989,7 @@ export async function updateApp(
       | "runsOn"
       | "moving"
       | "movedFrom"
+      | "fromLink"
     >
   > & { updates?: Partial<UpdateState> },
   { notify = false, when }: { notify?: boolean; when?: (app: InstalledApp) => boolean } = {},

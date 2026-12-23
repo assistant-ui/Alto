@@ -1,5 +1,6 @@
-# CodeStorage
+# Forge
 
+Called CodeStorage until Dec 22, 2026: its folder, DID, feed, stored keys and git agent keep that name.
 `apps/codestorage` (did:web:alto-os.com:apps:codestorage,
 DID document `workers/dashboard/public/apps/codestorage/did.json`) is git in Alto: each file
 is one repository, and the file's LiveWorker (`alto.actors.Repo`,

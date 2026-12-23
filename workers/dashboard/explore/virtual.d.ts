@@ -1,6 +1,6 @@
 declare module "virtual:store-apps" {
   /** An app the App Store lists (./store-apps.ts). */
-  const apps: { name: string; /** Its shelf: a key of CATEGORIES in ./Apps.tsx. */ category: string; description: string; /** Finishes "Needs …". */ needs?: string; publisher: string; /** alto.apis, when the app is in this repository. */ apis?: string[]; /** Its store icon, as a data: URL. */ icon?: string; /** Not in the App Store yet: shown, but it can't be added. */ soon?: boolean }[];
+  const apps: { name: string; /** What search matches beside its description, when not its name alone (../former-names.ts). */ finds?: string; /** Its shelf: a key of CATEGORIES in ./Apps.tsx. */ category: string; description: string; /** Finishes "Needs …". */ needs?: string; publisher: string; /** alto.apis, when the app is in this repository. */ apis?: string[]; /** Its store icon, as a data: URL. */ icon?: string; /** Not in the App Store yet: shown, but it can't be added. */ soon?: boolean }[];
   export default apps;
 }
 

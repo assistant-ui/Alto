@@ -1,13 +1,18 @@
 // An app's name as Alto's own questions and notices show it (PermissionPrompts, SpendLimit, @alto-os/host's built-in
 // permission dialog): the app's own words, so on one line and at most 40 characters, never a paragraph that reads as
 // Alto's. A name that reads as Alto's own says it isn't, unless the app
-// (`did`; undefined for what has none, as a file or another site) is Alto's.
+// is Alto's, by its `did` (or, for an app that isn't signed, its URL, which never is). A name with no app behind it, as a file's, is plainName.
 
-export function shownName(name: string, did: string | undefined): string {
-  const one = name.replace(/[\s\p{Cc}\p{Cf}]+/gu, " ").trim();
-  const cut = (max: number) => (one.length > max ? `${one.slice(0, max - 1)}…` : one || "This app");
-  return did !== undefined && readsAsAlto(one) && !ALTO_APP.test(did) ? `${cut(40 - NOT_ALTO.length)}${NOT_ALTO}` : cut(40);
+export function shownName(name: string, did: string): string {
+  return readsAsAlto(oneLine(name)) && !ALTO_APP.test(did) ? `${plainName(name, 40 - NOT_ALTO.length)}${NOT_ALTO}` : plainName(name);
 }
+
+/** A name on one line, at most `max` characters. */
+export function plainName(name: string, max = 40): string {
+  const one = oneLine(name);
+  return one.length > max ? `${one.slice(0, max - 1)}…` : one || "This app";
+}
+const oneLine = (name: string) => name.replace(/[\s\p{Cc}\p{Cf}]+/gu, " ").trim();
 
 const NOT_ALTO = " (not by Alto)";
 /** Alto's own apps, by their DIDs, old and new: on its own hosts, its maker's (the Board), and its Mint store's. */

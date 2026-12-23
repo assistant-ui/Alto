@@ -2,7 +2,7 @@
 // scripts/app-stub-client.ts: a small index in memory, so their hosts, folders, menus and Trash can be seen under
 // app:stub. The calls change it as the shell would (workers/dashboard/src/lib/files-app.ts), and a reload starts it
 // over. It holds this device, the Alto cloud with two folders and a file in Trash, a file shared with the person as
-// editor, one of theirs shared with five people, one shared by link, and one of theirs whose app isn't here (install); with them the apps here, what of it all is on Home, and the App Store. Open in its app, Share and New are the shell's own windows:
+// editor, one of theirs shared with five people, one shared by link, and one of theirs whose app isn't here (install); with them the apps here, what of it all is on Home, the App Store and New app. Open in its app, Share and New are the shell's own windows:
 // they stay refused, as outside Alto.
 import { alto, CloudError, type IndexedFile, type IndexedFolder, type FileIndex, type TrashedFile } from "../packages/sdk/src/index.ts";
 
@@ -21,13 +21,27 @@ const embeds = { embeds: true };
 /** One of theirs with a share link that works (in no SDK type yet). */
 const linked = { link: true };
 
+/** When a file last changed (in no SDK type yet). */
+const changed = (updated: number) => ({ updated });
 /** On Home (in no SDK type yet). */
 const onHome = { onHome: true };
+/** What takes a thing away where that isn't Delete (in no SDK type yet). */
+const leave = { drop: "leave" };
+const remove = { drop: "remove" };
 /** The apps here, all but Slides on Home (in no SDK type yet). */
-const listed = (name: string, description: string, days: number, version: string) => ({ key: `app:${name.toLowerCase()}`, ...app(name), description, version, added: now - days * DAY, ...(name === "Slides" ? {} : onHome) });
+const listed = (name: string, description: string, days: number, version: string) => ({ key: `app:${name.toLowerCase()}`, ...app(name), by: name === "Board" ? "by example.com" : name === "Notes" ? "Made on this device" : "by alto-os.com ✓", description, version, added: now - days * DAY, ...remove, forkable: true as const, ...(name === "Slides" ? {} : onHome) });
 
-const index: FileIndex & { apps: ReturnType<typeof listed>[]; store: true } = {
+const index: FileIndex & { apps: ReturnType<typeof listed>[]; store: true; newApp: true; newLocation: true; offHome: true; tools: true; opensHere: true; several: true; favorites: string[]; you?: { name: string }; account: { name: string } | null } = {
   store: true,
+  newApp: true,
+  newLocation: true,
+  offHome: true,
+  tools: true,
+  opensHere: true,
+  several: true,
+  favorites: ["folder:cloud:work", "file:cloud-roadmap"],
+  // With ?guest in the address, nobody is signed in.
+  ...(new URLSearchParams(location.search).has("guest") ? { account: null } : { you: { name: "Simon Reed" }, account: { name: "Simon Reed" } }),
   apps: [
     listed("Board", "A board of cards in columns, live for everyone on it.", 40, "0.0.31"),
     listed("Docs", "Documents people and their agents write together.", 12, "0.0.18"),
@@ -37,25 +51,91 @@ const index: FileIndex & { apps: ReturnType<typeof listed>[]; store: true } = {
   ],
   hosts: [
     { id: "device", label: "This device" },
-    { id: "cloud", label: "Alto cloud", folders: true, trash: true },
+    // `looks`: it keeps a folder's color and icon (in no SDK type yet).
+    { id: "cloud", label: "Alto cloud", folders: true, trash: true, ...{ looks: true } },
   ],
   folders: [
     { id: "work", host: "cloud", name: "Work", parent: "", ...onHome },
-    { id: "plans", host: "cloud", name: "Plans", parent: "work" },
+    { id: "plans", host: "cloud", name: "Plans", parent: "work", color: "purple", icon: "launch" },
   ],
   files: [
     { key: "device-groceries", title: "Groceries", app: app("Notes"), host: "device", hostLabel: "This device", location: "This device", size: 2_400, at: now - 2 * HOUR },
-    { key: "cloud-roadmap", title: "Roadmap", app: app("Slides"), ...cloud, role: "owner", folder: "plans", ...onHome, size: 48_000, at: now - DAY, openWeb: true, ...embeds, url: `${location.origin}/simon/Work/Plans/Roadmap` },
-    { key: "cloud-board", title: "Team board", app: app("Board"), ...cloud, location: "Alto cloud · shared with you", role: "editor", shared: true, ...sharedWith("Ana Sousa", "Simon Reed"), at: now - 3 * DAY },
-    { key: "cloud-launch", title: "Launch notes", app: app("Docs"), ...cloud, role: "owner", shared: true, ...sharedWith("Simon Reed", "Theo Park", "Mina Cole", "Jun Ito", "Lea Roy", "Sam Diaz"), ...linked, size: 12_000, at: now - 5 * HOUR },
+    { key: "cloud-roadmap", ...changed(now - 3 * HOUR), title: "Roadmap", app: app("Slides"), ...cloud, role: "owner", folder: "plans", ...onHome, size: 48_000, at: now - DAY, openWeb: true, ...embeds, url: `${location.origin}/simon/Work/Plans/Roadmap` },
+    { key: "cloud-board", ...changed(now - DAY), title: "Team board", app: app("Board"), ...cloud, location: "Alto cloud · shared with you", role: "editor", shared: true, ...sharedWith("Ana Sousa", "Simon Reed"), ...leave, at: now - 3 * DAY },
+    { key: "cloud-launch", ...changed(now - 26 * HOUR), title: "Launch notes", app: app("Docs"), ...cloud, role: "owner", shared: true, ...sharedWith("Simon Reed", "Theo Park", "Mina Cole", "Jun Ito", "Lea Roy", "Sam Diaz"), ...linked, size: 12_000, at: now - 5 * HOUR },
     { key: "cloud-packing", title: "Packing list", app: app("Markdown"), ...cloud, location: "Alto cloud · shared by link", shared: true, size: 1_200, at: now - 2 * DAY },
-    { key: "cloud-recipes", title: "Recipes", app: app("Recipes"), ...cloud, role: "owner", install: true },
+    { key: "cloud-recipes", ...changed(now - 9 * DAY), title: "Recipes", app: app("Recipes"), ...cloud, role: "owner", install: true, ...remove },
   ],
 };
 // As the shell says it: the person's own files in the cloud have a History sheet (alto.files.history).
 for (const f of index.files) if (f.host === "cloud" && f.role === "owner" && !f.install) f.history = true;
 let trash: TrashedFile[] = [{ key: "cloud-old-draft", title: "Old draft", app: app("Slides"), host: "cloud", deleted: now - 3 * DAY, purgeAt: now + 27 * DAY }];
 let made = 0;
+
+/** Browse's New › Location: in Alto it goes to that server's sign-in; here the server is just there, with nothing on it. */
+const { openInApp } = alto.files;
+/** What the apps here give agents to do, as their builds list it. Notes gives them nothing. */
+const TOOLS: Record<string, { name: string; description: string; does?: "reads" | "destroys" }[]> = {
+  "app:docs": [
+    { name: "read", description: "The document's title and its blocks, in order.", does: "reads" },
+    { name: "edit", description: "Changes the document. put: blocks that are new or changed, whole." },
+    { name: "wait_for_events", description: "Waits until one of this server's events happens." },
+  ],
+  "app:slides": [
+    { name: "read", description: "The deck's Markdown, its revision, each slide's number (1 is the first) and first heading.", does: "reads" },
+    { name: "write", description: "Replaces the whole deck, up to 200000 characters.", does: "destroys" },
+    { name: "set_slide", description: "Replaces one slide's Markdown, by its number (1 is the first)." },
+    { name: "add_slide", description: "Adds a slide after slide `after` (0 puts it first; left out, it goes last)." },
+    { name: "move_slide", description: "Moves a slide to another place, by its number." },
+    { name: "set_theme", description: "Changes how every slide looks." },
+    { name: "remove_slide", description: "Removes a slide by its number (1 is the first).", does: "destroys" },
+  ],
+};
+alto.files.openInApp = async (key) => {
+  if (key.startsWith("tools:")) {
+    await new Promise((r) => setTimeout(r, 300));
+    return { tools: TOOLS[key.slice("tools:".length)] ?? [] } as unknown as void;
+  }
+  const favorite = /^(un)?favorite:(.+)$/.exec(key);
+  if (favorite) {
+    index.favorites = [...index.favorites.filter((id) => id !== favorite[2]), ...(favorite[1] ? [] : [favorite[2]!])];
+    return;
+  }
+  // Alto asks first; here it is a yes.
+  if (key.startsWith("leave:")) {
+    const f = fileOf(key.slice("leave:".length));
+    index.files = index.files.filter((x) => x !== f);
+    return;
+  }
+  if (key.startsWith("remove:")) {
+    index.apps = index.apps.filter((a) => a.key !== key.slice("remove:".length));
+    return;
+  }
+  if (key.startsWith("drop:")) {
+    const keys = JSON.parse(key.slice("drop:".length)) as string[];
+    index.apps = index.apps.filter((a) => !keys.includes(a.key));
+    for (const f of index.files.filter((x) => keys.includes(x.key))) await alto.files.delete(f.key);
+    return;
+  }
+  if (key.startsWith("fork:")) {
+    const of = index.apps.find((a) => a.key === key.slice("fork:".length))!;
+    index.apps.push({ ...of, key: `${of.key}-fork-${++made}`, did: `did:key:zStubFork${made}`, name: `${of.name} fork`, by: "Made on this device", added: Date.now() });
+    return;
+  }
+  if (key.startsWith("off-home:")) {
+    // Remove from Home, of a file by its key or a folder by its host and id.
+    const [, kind, ...of] = key.split(":");
+    const thing = kind === "file" ? fileOf(of.join(":")) : folderOf(of[0]!, of[1]!);
+    delete (thing as { onHome?: true }).onHome;
+    return;
+  }
+  if (!key.startsWith("location:")) return openInApp(key);
+  await new Promise((r) => setTimeout(r, 400));
+  const id = key.slice("location:".length);
+  if (!/^[\w-]+(\.[\w-]+)+(:\d+)?$/.test(id)) throw new Error("Type the server's address, like home.example.com.");
+  if (index.hosts.some((h) => h.id === id)) throw new Error(`${id} is already one of your locations.`);
+  index.hosts.push({ id, label: id });
+};
 
 const fileOf = (key: string, from?: string): IndexedFile => {
   const f = index.files.find((x) => x.key === key);
@@ -132,16 +212,18 @@ alto.files.fork = async (key, { into, from } = {}) => {
 alto.files.closeOpenWeb = async (key) => {
   delete fileOf(key).openWeb;
 };
-alto.files.folders.create = async (host, name, parent = "") => {
+alto.files.folders.create = async (host, name, parent = "", { color, icon } = {}) => {
   keepsFolders(host);
   if (parent) folderOf(host, parent);
-  const d = { id: `folder-${++made}`, host, name, parent };
+  const d: IndexedFolder = { id: `folder-${++made}`, host, name, parent, ...(color ? { color } : {}), ...(icon ? { icon } : {}) };
   index.folders.push(d);
   return { ...d };
 };
-alto.files.folders.rename = async (host, id, name) => {
+alto.files.folders.rename = async (host, id, name, look = {}) => {
   const d = folderOf(host, id);
   d.name = name;
+  if (look.color !== undefined) d.color = look.color || undefined;
+  if (look.icon !== undefined) d.icon = look.icon || undefined;
   return { ...d };
 };
 alto.files.folders.move = async (host, id, parent) => {

@@ -1,13 +1,19 @@
-// Kit: the design system of Alto apps, to look at. A page for each part, and the kit's own pieces for everything.
+// Kit: the design system of Alto apps, to look at. Opened by itself it is the whole kit: a page for each part, and the
+// kit's own pieces for everything. Each piece opens as a file of its own (files.ts), which shows that piece alone
+// (file.tsx). A new file nobody picked a piece for yet is the whole kit too: the one opened there is what it becomes.
 import "./styles.css";
 import { Layers01Icon } from "@hugeicons/core-free-icons";
-import { Icon, Item, Menu, Toasts, type Toast, useNarrow } from "alto-ui/kit";
+import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
+import { Icon, Item, Menu, Skeleton, SkeletonReveal, Toasts, type Toast, useNarrow } from "alto-ui/kit";
 import { ThemeToggle } from "alto-ui/kit/theme";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCanWrite } from "alto-ui/live";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import skill from "../../../.claude/skills/alto-app/SKILL.md?raw";
 import { Charts, Components, Motion } from "./components";
 import { Doc } from "./doc";
+import { PieceFile } from "./file";
+import { openPiece, refused } from "./files";
 import { Foundations } from "./foundations";
 import { Icons } from "./icons";
 import { go, PAGES, usePage, type Page } from "./route";
@@ -24,7 +30,8 @@ const ABOUT: Record<Page, string> = {
 };
 const LIST = Object.keys(PAGES) as Page[];
 
-function Kit() {
+/** The whole kit. `onOpen`: what opening a piece does, none for who may only look. */
+function Kit({ onOpen }: { onOpen?: (piece: string) => Promise<void> }) {
   const page = usePage();
   const narrow = useNarrow();
   const top = useRef<HTMLElement>(null);
@@ -34,6 +41,17 @@ function Kit() {
     setToasts([{ id, text, problem }]);
     setTimeout(() => setToasts((now) => now.filter((t) => t.id !== id)), problem ? 8000 : 3000);
   };
+  // One at a time: a second press while a file is made would make two.
+  const opening = useRef(false);
+  const open =
+    onOpen &&
+    ((piece: string) => {
+      if (opening.current) return;
+      opening.current = true;
+      void onOpen(piece)
+        .catch((e: unknown) => say(refused(e), true))
+        .finally(() => (opening.current = false));
+    });
   useLayoutEffect(() => void top.current!.scrollTo(0, 0), [page]);
   return (
     <>
@@ -43,9 +61,9 @@ function Kit() {
             <h1>{PAGES[page]}</h1>
             <p>{ABOUT[page]}</p>
           </header>
-          {page === "components" && <Components />}
-          {page === "motion" && <Motion />}
-          {page === "charts" && <Charts />}
+          {page === "components" && <Components open={open} />}
+          {page === "motion" && <Motion open={open} />}
+          {page === "charts" && <Charts open={open} />}
           {page === "foundations" && <Foundations />}
           {page === "rules" && <Rules />}
           {page === "icons" && <Icons say={say} />}
@@ -97,4 +115,63 @@ function Kit() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(<Kit />);
+/** A new file: the whole kit, until a piece is picked for it. */
+function NewFile({ worker, onPick }: { worker: LiveWorker; onPick: (piece: string) => void }) {
+  const canEdit = useCanWrite(worker);
+  return <Kit onOpen={canEdit ? async (piece) => onPick(await worker.call("show", piece)) : undefined} />;
+}
+
+/** What Alto opened the app on: the whole kit, or a file, whose piece is null while nobody picked one. */
+type At = { worker?: LiveWorker; piece?: string | null };
+
+async function find(): Promise<At> {
+  // Outside Alto there is no file, and one made on this device has no host to keep its piece: both are the whole kit.
+  const file = await alto.liveFile().catch((e: unknown) => {
+    if (e instanceof CloudError && e.code === "no-shell") return undefined;
+    throw e;
+  });
+  if (!file?.actor) return {};
+  const worker = await alto.liveWorkers.open(file.actor);
+  return { worker, piece: await worker.call<string | null>("piece") };
+}
+
+function App() {
+  const [at, setAt] = useState<At>();
+  const [problem, setProblem] = useState<string>();
+  const load = useCallback(() => {
+    setProblem(undefined);
+    find().then(setAt, (e: unknown) => setProblem(refused(e)));
+  }, []);
+  useEffect(load, [load]);
+  if (problem)
+    return (
+      <div className="alone" role="alert">
+        <p>{problem}</p>
+        <button type="button" className="outline-btn" onClick={load}>
+          Try again
+        </button>
+      </div>
+    );
+  return (
+    <SkeletonReveal loading={!at} skeleton={<Wait />}>
+      {at && (at.piece ? <PieceFile piece={at.piece} /> : at.worker ? <NewFile worker={at.worker} onPick={(piece) => setAt({ ...at, piece })} /> : <Kit onOpen={openPiece} />)}
+    </SkeletonReveal>
+  );
+}
+
+/** A piece on its way: when to use it, and its stage. */
+const Wait = () => (
+  <div className="page">
+    <div className="column">
+      <div>
+        <Skeleton width="70%" />
+        <Skeleton width="100%" height={240} radius={16} />
+      </div>
+    </div>
+  </div>
+);
+
+// Shown inside another page (Alto's Home shows a file as a widget, Browse a preview): the piece alone (styles.css).
+alto.onSelection(() => document.documentElement.setAttribute("data-shown", ""));
+
+createRoot(document.getElementById("root")!).render(<App />);

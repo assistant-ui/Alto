@@ -1,4 +1,4 @@
-// CodeStorage on Alto: each file is one git repository. On the server (a
+// Forge on Alto: each file is one git repository. On the server (a
 // file in the Alto cloud), the file's LiveWorker holds it and is its git
 // server (backend/); this page reads and writes it there (server.ts). A file
 // from before, on this device, keeps its repository here (git.ts over
@@ -106,10 +106,10 @@ type Staged = Map<string, Uint8Array | null>;
 type Status = "added" | "modified" | "deleted";
 
 const NEW_NAME = "New repository";
-/** The name a file was given in New, if it was: not the shell's own default (the app's name, maybe numbered). */
+/** The name a file was given in New, if it was: not the shell's own default (the app's name, now or before Dec 22, 2026, maybe numbered). */
 const typedName = (title?: string) => {
   const name = title?.replace(/\s+/g, " ").trim().slice(0, 80);
-  return name && !/^CodeStorage( \d+)?$/.test(name) ? name : undefined;
+  return name && !/^(Forge|CodeStorage)( \d+)?$/.test(name) ? name : undefined;
 };
 const AUTHOR_KEY = "codestorage:author";
 const SHOW_MAX = 2 * 1024 * 1024;
@@ -2112,7 +2112,7 @@ async function newRepo() {
   try {
     await alto.newLiveFile();
   } catch (e) {
-    say(refused(e, "Open CodeStorage from Alto to make new repositories."));
+    say(refused(e, "Open Forge from Alto to make new repositories."));
   }
 }
 
@@ -2124,7 +2124,7 @@ function RepoRow({ f, kind }: { f: AppFile; kind: "changed" | "opened" }) {
       await alto.files.open(f.address);
     } catch (e) {
       const gone = e instanceof CloudError && e.code === "no-file";
-      say(gone ? `${f.name} isn't there any more, or isn't shared with you now.` : refused(e, "Open CodeStorage from Alto to open it."), 4000);
+      say(gone ? `${f.name} isn't there any more, or isn't shared with you now.` : refused(e, "Open Forge from Alto to open it."), 4000);
       if (gone) await render();
     }
   };
@@ -2175,7 +2175,7 @@ async function reposView(): Promise<ReactNode> {
       <section className={NARROW}>
         {top}
         <Empty>
-          <p>{refused(e, "Open CodeStorage from Alto to see your repositories.")}</p>
+          <p>{refused(e, "Open Forge from Alto to see your repositories.")}</p>
           {!outside && (
             <Button size="sm" variant="secondary" onClick={() => void render()}>
               Try again
@@ -2712,7 +2712,7 @@ function UploadAsk({ paths, answer }: { paths: string[]; answer: (a: Answer) => 
 
 const subscribe = (r: () => void) => (redraws.add(r), () => void redraws.delete(r));
 
-function CodeStorage() {
+function Forge() {
   const v = useSyncExternalStore(subscribe, () => shown);
   return (
     <div className="flex h-dvh flex-col text-body">
@@ -2865,5 +2865,5 @@ async function start() {
   await render();
 }
 
-createRoot(document.getElementById("root")!).render(<CodeStorage />);
+createRoot(document.getElementById("root")!).render(<Forge />);
 openRepository();

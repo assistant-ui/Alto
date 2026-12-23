@@ -1,5 +1,6 @@
 // Home's app grid, the App Store's list (src/store) and Home's sheets. Shared dialogs live in Dialog.tsx.
 import { useRef, useState } from "react";
+import { folderPicture, type FolderLook } from "alto-ui/folder";
 import { IconButton, ghostButton } from "./Button";
 import { Dialog, dialogActions } from "./Dialog";
 import { AltoFace } from "./AltoFace";
@@ -9,7 +10,7 @@ import { Skeleton } from "./SkeletonReveal";
 import { Tooltip } from "./Tooltip";
 import { WIDGET_SLOT } from "./FileWidgets";
 import type { HomeDrag } from "./useHomeDrag";
-import { chooses } from "./useMarquee";
+import { chooses } from "alto-ui/marquee";
 import { appFieldError, appGrid, homeGridCells, iconTile, sheetLook } from "./looks";
 
 
@@ -52,7 +53,7 @@ export interface AppsItem {
   update?: string;
   /** Picked on Home (a drag over the ground): ringed. */
   selected?: boolean;
-  /** Home's apps: a press with Shift or ⌘ takes it in among the picked ones, or lets it go (useMarquee.ts), and opens nothing. */
+  /** Home's apps: a press with Shift or ⌘ takes it in among the picked ones, or lets it go (alto-ui/marquee), and opens nothing. */
   choose?: () => void;
   /** Open in a tab: a dot under it in the dock. */
   running?: boolean;
@@ -71,8 +72,8 @@ export interface AppsItem {
   unhover?: () => void;
   /** The app's menu at (x, y). */
   menu?: (x: number, y: number) => void;
-  /** A folder on Home: its picture is a folder on a tile, where an app's is its icon. */
-  folder?: true;
+  /** A folder on Home, by how it looks: its picture is a folder, where an app's is its icon. */
+  folder?: FolderLook;
   /** A file on Home: its picture is its app's icon, small on a sheet, so it isn't taken for the app. */
   file?: true;
   /** Ask Alto, at the dock's end: its picture is Alto's face. */
@@ -87,7 +88,7 @@ export interface AppsItem {
   widget?: { size: "small" | "medium" | "large"; state?: "shown" | "failed"; rows?: Pick<AppsItem, "key" | "name" | "icon" | "appKey" | "folder" | "file">[] };
 }
 
-/** An item's picture: its app's icon; a folder's tile; or for a file, its app's icon on a sheet. */
+/** An item's picture: its app's icon; a folder's; or for a file, its app's icon on a sheet. */
 function Tile({ a }: { a: Pick<AppsItem, "name" | "icon" | "appKey" | "folder" | "file" | "face"> }) {
   if (a.face)
     return (
@@ -95,13 +96,8 @@ function Tile({ a }: { a: Pick<AppsItem, "name" | "icon" | "appKey" | "folder" |
         <AltoFace size={52} />
       </span>
     );
-  if (a.folder)
-    return (
-      // A folder on Home (lib/apps.ts HomePin): a folder on a quiet tile, where an app has its icon.
-      <span className={`${iconTile} folder-tile bg-muted [box-shadow:inset_0_0_0_1px_var(--tile-edge)] text-muted-foreground [&_svg]:w-1/2 [&_svg]:h-1/2`} aria-hidden>
-        <Icon name="folder-01" size={24} />
-      </span>
-    );
+  // A folder on Home (lib/apps.ts HomePin): the picture Browse has of one.
+  if (a.folder) return <AppIcon name={a.name} icon={folderPicture(a.folder)} appKey={a.appKey} />;
   const icon = <AppIcon name={a.name} icon={a.icon} appKey={a.appKey} />;
   return a.file ? (
     // A file on Home: its app's icon, small on a sheet, so it isn't taken for the app beside it.

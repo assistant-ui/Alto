@@ -138,7 +138,7 @@ export function AltoApp({ src, did, sandbox, salt, className, style, title, ...l
         <div role="dialog" aria-label="Permission" style={{ ...overlay, background: "rgba(0,0,0,0.35)" }}>
           <div style={card}>
             <p style={{ margin: "0 0 12px" }}>
-              <strong>{shownName(prompt.request.app.name, undefined)}</strong> wants to {LABELS[prompt.request.capability]}.
+              <strong>{shownName(prompt.request.app.name, prompt.request.app.id)}</strong> wants to {LABELS[prompt.request.capability]}.
             </p>
             <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
               <button type="button" onClick={() => answer(false)}>

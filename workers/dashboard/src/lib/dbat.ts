@@ -14,7 +14,6 @@ import { clientMetadata } from "../../client-metadata";
 import { REMOTE_BROKER_PATH } from "./broker-path";
 import { promptQueue } from "./prompt-queue";
 import { dbatSignInUrl, hostFrom, returnFrom, returnNote, stillHere, wordAfterSignIn } from "./connect-wait";
-import { dialogActions, dialogSurface } from "../components/Dialog";
 
 /** The broker's frame name (dbat.ts BROKER_NAME). */
 export const BROKER_NAME = "dbat";
@@ -318,44 +317,37 @@ const FRAME_HIDDEN = "position:fixed;width:0;height:0;border:0;visibility:hidden
 const browserName = () => (/Safari\//.test(navigator.userAgent) && !/Chrome|Chromium|CriOS|Android/.test(navigator.userAgent) ? "Safari" : "Your browser");
 
 /**
- * "Safari needs your OK for Alto to reach home.example.com.": the shell's own sheet, over the whole page and never in an
- * app's area, since reaching a host is the shell's business, not any app's. A host's broker waits for a tap for storage access (only
- * where the browser wants one, once per browser and host: after it, its refresh cookie carries on). The sheet says why;
- * the button is the broker's own (its frame laid over the sheet's slot), since only a tap in that frame counts. Not now
- * hides it; the app's ask then times out as it would.
+ * "Safari needs your OK for Alto to reach home.example.com.": a strip at the foot of the page, never in an app's area,
+ * since reaching a host is the shell's business, not any app's. A host's broker waits for a tap for storage access (only
+ * where the browser wants one, once per browser and host: after it, its refresh cookie carries on), and only a tap in
+ * its own frame counts. That frame draws what it likes, so it is never in one of Alto's dialogs, where it would pass for
+ * Alto's: it lies below Alto's words, across the page, under a line that says whose it is. Not now hides both; the app's
+ * ask then times out as it would.
  */
 export function AllowSheet() {
   const want = useAllowing();
-  const slot = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const frame = want && remote.get(want.host)?.frame;
     if (!frame) return;
-    const place = () => {
-      const r = slot.current?.getBoundingClientRect();
-      if (r) frame.style.cssText = `position:fixed;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;border:0;z-index:2147483647;background:transparent;color-scheme:light dark`;
-    };
-    place();
-    addEventListener("resize", place);
-    return () => {
-      removeEventListener("resize", place);
-      frame.style.cssText = FRAME_HIDDEN;
-    };
+    frame.style.cssText = `position:fixed;left:0;right:0;bottom:0;width:100%;height:${ALLOW_FRAME_PX}px;border:0;z-index:2147483647;background:Canvas;color-scheme:light dark`;
+    return () => void (frame.style.cssText = FRAME_HIDDEN);
   }, [want]);
   if (!want) return null;
   const host = new URL(want.host).host;
-  // A host's broker waiting for its Allow tap (lib/dbat.ts AllowSheet): its frame lies over the slot.
   return createElement(
     "div",
-    { className: "allow-sheet-backdrop fixed inset-0 z-2147483646 grid place-items-center bg-[rgb(0_0_0_/_0.32)]" },
+    { className: "allow-sheet fixed inset-x-0 z-2147483646 border-t border-t-line bg-background text-ui leading-ui", role: "region", "aria-label": `Allow ${host}`, style: { bottom: ALLOW_FRAME_PX } },
     createElement(
       "div",
-      { className: `${dialogSurface} allow-sheet [--dialog-width:400px]`, role: "dialog", "aria-label": `Allow ${host}` },
-      createElement("p", { className: "notice [.dialog_&]:mt-4 [.dialog_&]:mx-0 [.dialog_&]:mb-0 [.dialog_&]:text-muted-foreground [.connection-key_&]:m-0" }, `${browserName()} needs your OK for Alto to reach ${host}.`),
-      createElement("div", { ref: slot, className: "allow-sheet-slot h-14 my-3 mx-0" }),
-      createElement("div", { className: dialogActions }, createElement("button", { type: "button", className: "ghost", onClick: () => allowNeeded(want.host, false) }, "Not now")),
+      { className: "flex items-center gap-3 py-2 px-4" },
+      createElement("p", { className: "m-0 flex-1 min-w-0 wrap-anywhere" }, `${browserName()} needs your OK for Alto to reach ${host}.`),
+      createElement("button", { type: "button", className: "secondary", onClick: () => allowNeeded(want.host, false) }, "Not now"),
     ),
+    createElement("p", { className: "m-0 py-1 px-4 border-t border-t-line text-muted-foreground wrap-anywhere" }, `Below is a page of ${host}, not Alto's:`),
   );
 }
+/** The height of a host's own page in AllowSheet. */
+const ALLOW_FRAME_PX = 64;
 
 /** Whether the browser lets this page reach the person's local network: "denied" once they said no. */
 async function localNetworkState(): Promise<PermissionState | undefined> {

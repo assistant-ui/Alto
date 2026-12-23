@@ -1,4 +1,4 @@
-// CodeStorage's server side against a real repository, timed: a push (the
+// Forge's server side against a real repository, timed: a push (the
 // pack stored and indexed), an upload of its files the way the app sends a
 // picked folder, and the pages a person opens (home, a folder, a file, the
 // history, insights). The LiveWorker's SQLite is node:sqlite here, counted
@@ -122,7 +122,7 @@ async function main(argv: string[]) {
     })
     .filter((f) => f.type === "blob");
   const treeBytes = files.reduce((n, f) => n + f.size, 0);
-  console.log(`# CodeStorage bench: ${src.split("/").pop()} at ${tip.slice(0, 7)}`);
+  console.log(`# Forge bench: ${src.split("/").pop()} at ${tip.slice(0, 7)}`);
   console.log(`${fmt(commits)} commits, ${fmt(files.length)} files (${mb(treeBytes)}) at HEAD\n`);
 
   // --- Push: the history in `pushes` parts (one push of all of it is over the push limit).

@@ -20,7 +20,7 @@
 // `token` (TRAJECTORY_TAIL_TOKEN), every request must carry it as `Authorization: Bearer <token>`: then only the server that
 // holds it reads (nomOS Server makes one per run), not every process or page on the machine.
 import { timingSafeEqual } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { findSession, kinds, sessionLog, sessionOfLog, type Found, type Stores } from "./agents.ts";
 import { listenLocal, staticFile, traceHandler, type TraceHandler } from "./host.ts";
@@ -60,12 +60,26 @@ interface Running {
 
 /** The newest session log of the project for `cwd`. */
 export function newestLog(projects: string, cwd: string): string | undefined {
-  const dir = join(projects, cwd.replace(/[/.]/g, "-"));
-  if (!existsSync(dir)) return undefined;
-  return readdirSync(dir)
-    .filter((f) => f.endsWith(".jsonl"))
-    .map((f) => ({ path: join(dir, f), at: statSync(join(dir, f)).mtimeMs }))
-    .sort((a, b) => b.at - a.at)[0]?.path;
+  const project = cwd.replace(/[/.]/g, "-");
+  const dir = join(projects, project);
+  const ifPresent = <T>(read: () => T) => {
+    try {
+      return read();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  };
+  let newest: { path: string; at: number } | undefined;
+  for (const name of ifPresent(() => readdirSync(dir)) ?? []) {
+    const role = kinds["claude-code"].roleOf(`${project}/${name}`);
+    if (!role?.log || role.role !== "main") continue;
+    const path = join(dir, name);
+    const file = ifPresent(() => statSync(path));
+    if (file?.isFile() && (!newest || file.mtimeMs > newest.at)) {
+      newest = { path, at: file.mtimeMs };
+    }
+  }
+  return newest?.path;
 }
 
 /** The Claude Code log a warm source names now. */

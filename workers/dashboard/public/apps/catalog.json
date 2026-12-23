@@ -74,7 +74,7 @@
     },
     {
       "id": "did:web:alto-os.com:apps:codestorage",
-      "name": "CodeStorage",
+      "name": "Forge",
       "category": "developer",
       "description": "Git repositories, one per file: browse, commit and branch here; clone and push with git.",
       "icon": "codestorage/icon.svg",

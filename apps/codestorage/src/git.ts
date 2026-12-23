@@ -1,4 +1,4 @@
-// One CodeStorage file = one bare git repository, real git objects through
+// One Forge file = one bare git repository, real git objects through
 // isomorphic-git on a file system: a RepoFs (fs.ts, the browser's IndexedDB)
 // for a repository on this device, a SqlFs (backend/sqlfs.ts, the
 // LiveWorker's SQLite) for one on the server. Nothing is checked out: the app

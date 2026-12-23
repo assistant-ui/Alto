@@ -43,6 +43,7 @@ type Target =
   | { kind: "create"; className: string }
   | { kind: "server"; path: string }
   | { kind: "network" }
+  | { kind: "agree" }
   | InstanceTarget;
 
 /** Parses an app path; undefined if it names nothing. */
@@ -54,6 +55,7 @@ export function parseTarget(pathname: string): Target | undefined {
   if (parts[0] === "trash" && parts.length === 1) return { kind: "trash" };
   if (parts[0] === "actors" && parts.length === 2 && CLASS_RE.test(parts[1])) return { kind: "create", className: parts[1] };
   if (parts[0] === "network" && parts.length === 1) return { kind: "network" };
+  if (parts[0] === "agree" && parts.length === 1) return { kind: "agree" };
   if (parts[0] === "server" && parts.length >= 2) return { kind: "server", path: `/${parts.slice(1).join("/")}` };
   const restOf = (from: number) => {
     const rest = parts.slice(from);

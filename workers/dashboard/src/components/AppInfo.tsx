@@ -30,14 +30,14 @@ import { launch, sandboxOrigin } from "../lib/sandbox";
 import { frameAllowFor, grantsOf } from "../lib/permissions";
 import { classesOf } from "../lib/picker";
 import { mayListFiles } from "../lib/public-apps";
-import { appFileText, appManifest } from "../lib/hosted";
+import { appManifest, builtListing } from "../lib/hosted";
 import { runsOn } from "../lib/origins";
 import { holdsBack as deviceHold, onOldKey, type Hold } from "../lib/device-moves";
 import { appsElsewhere, holdsBack, moveStatus, type DidMove } from "../lib/did-moves";
 import { releaseLabel } from "../lib/swbn/release";
 import { GrantList, useGrants } from "./Settings";
 import { backendApp, mcpListing } from "../lib/backend";
-import { parseMcpListing, type McpListing } from "../lib/swbn/mcp-listing";
+import type { McpListing } from "../lib/swbn/mcp-listing";
 import type { UpdateMode } from "../lib/swbn/updates";
 import { heritageLine, type FramePermission } from "../lib/swbn/manifest";
 import {
@@ -802,14 +802,6 @@ function useInstalled(app: AppSummary): { full: InstalledApp; serves: boolean } 
     };
   }, [app.id, app.bundleHash, app.version, app.build]);
   return found;
-}
-
-/** The build's own listing (alto.mcpListing), or null when it has none or it can't be read: then a file's server answers. */
-async function builtListing(app: InstalledApp): Promise<McpListing | null> {
-  const path = appManifest(app).mcpListing;
-  const text = path && (await appFileText(app, `/${path}`));
-  const listing = path && text !== undefined ? parseMcpListing(text, path) : null;
-  return listing && !("error" in listing) ? listing : null;
 }
 
 /** Whether what `ref` holds has come into sight yet: once it has, it stays so. */

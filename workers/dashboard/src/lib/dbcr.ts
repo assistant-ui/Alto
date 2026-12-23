@@ -6,7 +6,7 @@
 
 import { DBCR_CALLBACK } from "../../client-metadata";
 import { promptQueue } from "./prompt-queue";
-import { shownName } from "./shown-name";
+import { plainName, shownName } from "./shown-name";
 
 const KEY = "alto:dbcr:";
 /** As long as the host keeps a sign-in in progress. */
@@ -79,7 +79,7 @@ export const answerLeavePrompt = leavePrompts.answer;
 
 /** "Mail wants to sign you in with Google": asks before the tab leaves Alto for a sign-in; true once it went. */
 export async function askToLeave({ did, ...prompt }: Omit<LeavePrompt, "id" | "answer"> & { did: string }): Promise<boolean> {
-  const file = prompt.file && { name: shownName(prompt.file.name, undefined), host: prompt.file.host };
+  const file = prompt.file && { name: plainName(prompt.file.name), host: prompt.file.host };
   const [went] = await leavePrompts.ask({ ...prompt, appName: shownName(prompt.appName, did), ...(file ? { file } : {}) });
   return went;
 }

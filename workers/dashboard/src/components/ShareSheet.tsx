@@ -14,6 +14,7 @@ import { Skeleton, SkeletonWait } from "./SkeletonReveal";
 import { getApp } from "../lib/apps";
 import { backendApp, shareCall, type BackendApp } from "../lib/backend";
 import { personByHandle, shareLink, useAccount } from "../lib/cloud";
+import { leaveAsk } from "../lib/delete-question";
 import { appHash } from "../lib/hosted";
 import { deleteLiveWorkerLiveFiles, liveFilesOf, liveFileTitle } from "../lib/live-files";
 import { parseLiveWorkerId, type GrantRole, type Role } from "../lib/live-workers/model";
@@ -523,9 +524,7 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
       {sheet}
       {leaving && (
         <ConfirmDialog
-          title={title ? `Leave ${title}?` : "Leave this file?"}
-          text="You lose access to it. To come back, the owner adds you again or sends you its link."
-          action="Leave"
+          {...leaveAsk(title)}
           onClose={() => setLeaving(false)}
           onConfirm={() => void leave()}
         />

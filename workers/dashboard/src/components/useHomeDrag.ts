@@ -19,7 +19,7 @@ interface Options {
   layout: HomeLayout;
   /** The most the dock holds: icons dragged over a dock without room for them stay in the grid. */
   dockMax: number;
-  /** The icons that are picked (useMarquee.ts): a drag on one of them moves them all. */
+  /** The icons that are picked (alto-ui/marquee): a drag on one of them moves them all. */
   picked: string[];
   /** A touch held still long enough: the icon is up, show its menu. */
   onLift: (id: string, x: number, y: number) => void;

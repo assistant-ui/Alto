@@ -17,14 +17,19 @@ export { default } from "../packages/sdk/src/index.ts";
 
 /**
  * Whether the app has a LiveWorker (app-stub.mjs defines it): its file is then the stub's LiveWorker, else a local one.
- * ?local=<id> opens the file of that id that was made on this device (as CodeStorage's v1 ones). As the shell does
+ * ?local=<id> opens the file of that id that was made on this device (as Forge's v1 ones). As the shell does
  * signed in, it has moved to the stub's LiveWorker under its own id; ?signedout keeps it on the device. New
  * (alto.newLiveFile()) then opens the stub's LiveWorker as the new file.
  */
 declare const __ALTO_STUB_ACTOR__: boolean;
+/** Whether the app draws its own start page (alto.startPage): it opens on that, with no file, and ?file=<id> is one of its files. */
+declare const __ALTO_STUB_START__: boolean;
+const opened = __ALTO_STUB_START__ ? new URLSearchParams(location.search).get("file") : null;
 const localId = new URLSearchParams(location.search).get("local");
 const signedOut = new URLSearchParams(location.search).has("signedout");
-const file: LiveFile = localId
+const file: LiveFile = opened
+  ? { id: opened, kind: "cloud", primary: false, actor: opened }
+  : localId
   ? __ALTO_STUB_ACTOR__ && !signedOut
     ? { id: localId, kind: "cloud", primary: true, actor: "stub" }
     : { id: localId, kind: "local", primary: true }
@@ -106,10 +111,27 @@ backend.connect = async (path: string, protocols: string | string[] = []) => {
   }
   return new WebSocket(u.href, list);
 };
-alto.liveFile = async () => file;
+alto.liveFile = async () => (__ALTO_STUB_START__ && !opened && !localId ? undefined : file);
 alto.files.open = (async () => ({ ids: [file.actor ?? file.id] })) as typeof alto.files.open;
 alto.liveWorkers.open = async (id) => Object.assign(new LiveWorker(id), { roles: [shared ?? ("owner" as const)] });
 alto.markSpace = async () => 0;
+if (__ALTO_STUB_START__) {
+  /** A file of the app in this tab, with the rest of the address (?role) as it is. */
+  const go = (id: string) => {
+    const to = new URL(location.href);
+    to.searchParams.set("file", id);
+    location.assign(to);
+  };
+  alto.files.list = async () => {
+    const { files } = (await (await fetch("/__alto/actors")).json()) as { files: { id: string; title: string }[] };
+    return files.map((f) => ({ name: f.title, folder: "", host: "Alto cloud", shared: false, address: f.id, actor: f.id }));
+  };
+  alto.files.open = (async (address?: unknown) => (typeof address === "string" ? go(address) : null)) as typeof alto.files.open;
+  alto.setTitle = async (title) => {
+    document.title = title;
+    if (opened) await fetch(`/__alto/actors/${opened}`, { method: "PUT", body: JSON.stringify({ title }) });
+  };
+}
 if (localId && __ALTO_STUB_ACTOR__)
   alto.newLiveFile = async () => {
     location.search = "";

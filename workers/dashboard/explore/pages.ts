@@ -1,8 +1,7 @@
-// The landing page's own pages, by path: Explore, and what Library, Bots and Chats are before sign-in. One list for the
-// page (Explore.tsx), the worker that serves it (../members-only.ts) and pnpm dev (../vite.config.ts). They are under
-// /explore, a reserved handle, so no file's address is at any of them; the privacy policy and the terms (legal.ts) are at
-// addresses of their own, reserved too.
-export const PAGES = { "/explore": "explore", "/explore/library": "library", "/explore/bots": "bots", "/explore/chats": "chats", "/privacy": "privacy", "/terms": "terms" } as const;
+// The landing page's own pages, by path: Explore, the privacy policy and the terms (legal.ts). One list for the page
+// (Explore.tsx), the worker that serves it (../members-only.ts) and pnpm dev (../vite.config.ts). Each is a reserved
+// handle, so no file's address is at any of them.
+export const PAGES = { "/explore": "explore", "/privacy": "privacy", "/terms": "terms" } as const;
 export type Page = (typeof PAGES)[keyof typeof PAGES];
 
 /** A page that is a text of ours (legal.ts). */

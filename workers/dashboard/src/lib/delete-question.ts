@@ -36,6 +36,13 @@ export function deleteAsk(files: readonly HomeFile[]): { title: string; text: st
   return { title: `Delete ${what}?`, text: text.filter(Boolean).join(" "), action: "Delete" };
 }
 
+/** What Leave asks first, here and in the Share sheet (components/ShareSheet.tsx). */
+export const leaveAsk = (title: string) => ({
+  title: title ? `Leave ${title}?` : "Leave this file?",
+  text: "You lose access to it. To come back, the owner adds you again or sends you its link.",
+  action: "Leave",
+});
+
 /**
  * What the question said, sent with the delete (files-app.ts): what Delete does to the file and, for one on this
  * device, when it was last opened. When that's no longer so (shared or unshared meanwhile, or a new file took its id),
@@ -52,7 +59,7 @@ export interface Asker {
   publisher: string;
 }
 
-/** The question on screen for an app's delete (PermissionPrompts shows it). */
+/** The question on screen for an app's delete, or for Browse's Leave and Remove app (PermissionPrompts shows it). */
 export interface DeletePrompt extends Asker {
   id: number;
   title: string;
@@ -67,8 +74,8 @@ export const onDeletePrompts = prompts.on;
 /** The dialog's answer; dismissed is a no. */
 export const answerDeletePrompt = prompts.answer;
 
-/** Asks the person whether to delete `file` for the app `by`, saying what that does, and waits for their answer. */
-export async function askDelete(file: HomeFile, { did, ...by }: Asker & { did: string }): Promise<boolean> {
-  const [yes] = await prompts.ask({ ...deleteAsk([file]), ...by, appName: shownName(by.appName, did) });
+/** Asks the person `question` for the app `by`, and waits for their answer. */
+export async function askGone({ title, text, action }: Pick<DeletePrompt, "title" | "text" | "action">, { did, ...by }: Asker & { did: string }): Promise<boolean> {
+  const [yes] = await prompts.ask({ title, text, action, ...by, appName: shownName(by.appName, did) });
   return yes;
 }

@@ -31,7 +31,12 @@ export interface Folder {
   name: string;
   /** ROOT ("") at the top. */
   parent: string;
+  /** How its picture looks, by the names in alto-ui/folder. Absent: as a folder nobody changed. */
+  color?: string;
+  icon?: string;
 }
+/** A look to give a folder: "" takes it off, and what isn't there stays as it is. */
+type Look = { color?: unknown; icon?: unknown };
 
 export interface DriveFile {
   /** The LiveWorker's id ("cloud-Board-<key>"). */
@@ -70,6 +75,13 @@ function cleanName(raw: unknown): string {
   return name;
 }
 
+/** A look's name, or null for none. Which there are is alto-ui/folder's to say: one it doesn't know is drawn as none. */
+function cleanLook(raw: unknown): string | null {
+  if (raw === undefined || raw === "") return null;
+  if (typeof raw !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(raw)) throw new DriveError("That isn't a color or an icon a folder can have.", "bad-look");
+  return raw;
+}
+
 /** A name to start from that may not be clean (an app's name, a title): cleaned, or the fallback. */
 export function baseName(raw: unknown, fallback = "Untitled"): string {
   try {
@@ -105,13 +117,15 @@ export class Tree {
     );
     const cols = new Set(sql.exec(`SELECT name FROM pragma_table_info('files')`).toArray().map((c) => c.name as string));
     if (!cols.has("draft")) sql.exec(`ALTER TABLE files ADD COLUMN draft INTEGER`);
+    const looks = new Set(sql.exec(`SELECT name FROM pragma_table_info('folders')`).toArray().map((c) => c.name as string));
+    for (const col of ["color", "icon"]) if (!looks.has(col)) sql.exec(`ALTER TABLE folders ADD COLUMN ${col} TEXT`);
   }
 
   list(): { folders: Folder[]; files: DriveFile[] } {
     const folders = this.sql
-      .exec(`SELECT id, parent, name FROM folders ORDER BY created`)
+      .exec(`SELECT id, parent, name, color, icon FROM folders ORDER BY created`)
       .toArray()
-      .map((r) => ({ id: r.id as string, name: r.name as string, parent: r.parent as string }));
+      .map((r) => this.#placed(r));
     const files = this.sql
       .exec(`SELECT app, id, folder, name, named, draft, trashed FROM files ORDER BY created`)
       .toArray()
@@ -137,8 +151,12 @@ export class Tree {
   }
 
   #folder(id: string): Folder | undefined {
-    const r = this.sql.exec(`SELECT id, parent, name FROM folders WHERE id = ?`, id).toArray()[0];
-    return r && { id: r.id as string, name: r.name as string, parent: r.parent as string };
+    const r = this.sql.exec(`SELECT id, parent, name, color, icon FROM folders WHERE id = ?`, id).toArray()[0];
+    return r && this.#placed(r);
+  }
+
+  #placed(r: Record<string, unknown>): Folder {
+    return { id: r.id as string, name: r.name as string, parent: r.parent as string, ...(r.color ? { color: r.color as string } : {}), ...(r.icon ? { icon: r.icon as string } : {}) };
   }
 
   /** The names in a folder, lowercased: its folders and the saved files in it that aren't in Trash, but `except` (app, id or folder id). */
@@ -278,19 +296,20 @@ export class Tree {
     this.sql.exec(`DELETE FROM files WHERE app = ? AND id = ?`, app, id);
   }
 
-  mkdir(raw: unknown, parent: string, now: number): Folder {
+  mkdir(raw: unknown, parent: string, now: number, look: Look = {}): Folder {
     const base = cleanName(raw);
+    const [color, icon] = [cleanLook(look.color), cleanLook(look.icon)];
     this.#needFolder(parent);
     this.#needRoom(parent, 1);
     const n = this.sql.exec(`SELECT count(*) AS n FROM folders`).toArray()[0]!.n as number;
     if (n >= DRIVE_LIMITS.folders) throw new DriveError(`You can have at most ${DRIVE_LIMITS.folders} folders here.`, "too-many", 429);
     const id = newId();
-    this.sql.exec(`INSERT INTO folders (id, parent, name, created) VALUES (?, ?, ?, ?)`, id, parent, freeName(base, this.#taken(parent)), now);
+    this.sql.exec(`INSERT INTO folders (id, parent, name, created, color, icon) VALUES (?, ?, ?, ?, ?, ?)`, id, parent, freeName(base, this.#taken(parent)), now, color, icon);
     return this.#folder(id)!;
   }
 
-  /** Renames a folder and/or moves it under another (never under itself). Refused on a taken name there. */
-  updateFolder(id: string, { name: raw, parent }: { name?: unknown; parent?: string }): Folder {
+  /** Renames a folder, changes how it looks and/or moves it under another (never under itself). Refused on a taken name there. */
+  updateFolder(id: string, { name: raw, parent, ...look }: { name?: unknown; parent?: string } & Look): Folder {
     const f = this.#folder(id);
     if (!f) throw new DriveError("That folder is gone.", "no-folder", 404);
     const name = raw === undefined ? f.name : cleanName(raw);
@@ -303,7 +322,9 @@ export class Tree {
     if ((name !== f.name || to !== f.parent) && this.#taken(to, { id }).has(key(name))) {
       throw new DriveError(`There's already "${name}" ${to === f.parent ? "here" : "there"}.`, "name-taken", 409);
     }
-    this.sql.exec(`UPDATE folders SET name = ?, parent = ? WHERE id = ?`, name, to, id);
+    const color = look.color === undefined ? (f.color ?? null) : cleanLook(look.color);
+    const icon = look.icon === undefined ? (f.icon ?? null) : cleanLook(look.icon);
+    this.sql.exec(`UPDATE folders SET name = ?, parent = ?, color = ?, icon = ? WHERE id = ?`, name, to, color, icon, id);
     return this.#folder(id)!;
   }
 

@@ -3,11 +3,23 @@
 // resource), and open their files in it: each open file's own MCP server (alto.mcp, its /mcp) is relayed, its tools as
 // <alias>.<tool> and its events into the session's one lane, so one cursor orders them all.
 
+import { toBase64Url } from "../dashboard/src/lib/swbn/keys";
+
 /** The `app` an OAuth code, refresh token or access token names for a session (oauth.ts formatSecret, the token's `app`): never a DID. */
 export const SESSION_APP = "agent-session";
 
 /** A session's id: "as_" and 16 random bytes. */
 export const SESSION_ID = /^as_[A-Za-z0-9_-]{22}$/;
+
+/**
+ * The id an app knows session `id` by: the same for that app and session, another in every other app, so two apps in one
+ * session can't tell it is one, nor that it is one person's (people.ts). `app`: the DID its data is kept by, as the
+ * session names an open file's. Nobody finds `id` from it: that is 16 random bytes no app hears.
+ */
+export async function sessionIdIn(app: string, id: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`alto:app-session\n${app}\n${id}`)));
+  return `as_${toBase64Url(digest.slice(0, 16))}`;
+}
 
 /** The session's MCP server's path on the shell's origin. */
 export const sessionPath = (id: string) => `/agents/${id}/mcp`;

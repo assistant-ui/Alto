@@ -39,8 +39,10 @@ const folderPath = (folders: readonly HostFolder[], id: string | undefined, host
 /**
  * The app's files the person can reach, from its Home files (appHomeFiles): its type (DID), and on a host only those a
  * host lists for them (a LiveWorker this device only remembers may be gone or no longer shared). No workspaces.
+ * `known`: the app may know who the person is (first-open.ts); else their own files' addresses, which start with their
+ * handle, are stand-ins.
  */
-async function ownFiles(did: string, files: readonly HomeFile[], folders: readonly HostFolder[], origin: string): Promise<Own[]> {
+async function ownFiles(did: string, known: boolean, files: readonly HomeFile[], folders: readonly HostFolder[], origin: string): Promise<Own[]> {
   const reachable = files.filter((f) => f.app.bundleId === did && !f.workspace && !f.install && (!f.liveWorker || f.role !== undefined));
   return Promise.all(
     reachable.map(async (f) => ({
@@ -53,7 +55,7 @@ async function ownFiles(did: string, files: readonly HomeFile[], folders: readon
         ...(f.updated !== undefined ? { updatedAt: f.updated } : {}),
         ...(f.liveFile && f.at !== undefined ? { openedAt: f.at } : {}),
         shared: !!(f.liveFile?.live || f.shared || (f.role && f.role !== "owner")),
-        address: fileUrl(f, origin) ?? (await standIn(did, f.key)),
+        address: (known || f.role !== "owner" ? fileUrl(f, origin) : undefined) ?? (await standIn(did, f.key)),
         // On a host: the LiveWorker the app reads it through, for its own start page.
         ...(f.liveWorker ? { actor: f.liveWorker } : {}),
       },
@@ -167,7 +169,7 @@ export async function loadOwnFiles(app: InstalledApp, got?: (soFar: OwnFiles) =>
     const missing = lists.map((l) => l.host).filter((h) => !loading.includes(h) && (!answered.get(h) || (h === CLOUD && tree!.unread)));
     const entries = [...answered.values()].flatMap((e) => e ?? []);
     const [liveFiles, hidden] = await Promise.all([liveFilesOf(app.id), hiddenLiveWorkers()]);
-    const own = await ownFiles(app.bundleId, appHomeFiles(app, liveFiles, entries, hidden, tree?.named ?? new Map()), tree?.hostFolders ?? [], location.origin);
+    const own = await ownFiles(app.bundleId, !app.fromLink, appHomeFiles(app, liveFiles, entries, hidden, tree?.named ?? new Map()), tree?.hostFolders ?? [], location.origin);
     return { own: own.filter((o) => !missing.includes(o.file.host) && !loading.includes(o.file.host)), missing, loading };
   };
   // Only the newest is heard, and none after the whole.

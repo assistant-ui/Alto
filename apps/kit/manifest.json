@@ -6,8 +6,12 @@
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
   "alto": {
-    "apis": [],
+    "apis": ["files"],
     "did": "did:web:alto-os.com:apps:kit",
-    "update": "https://alto-os.com/apps/kit/feed.json"
+    "extension": "kit",
+    "startPage": true,
+    "update": "https://alto-os.com/apps/kit/feed.json",
+    "embeddableFiles": true,
+    "actors": { "Kit": { "main": "backend.js" } }
   }
 }

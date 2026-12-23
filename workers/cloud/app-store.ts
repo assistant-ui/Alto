@@ -1,6 +1,6 @@
 // AppStore: the Durable Object that keeps the cloud's apps (one per DID): bundle records and code, each app's files,
 // its feed poll, server secrets, uploads in parts, the App Store feed and the catalog cache. Moved out of worker.ts as it was.
-import { appRunner, appStore, keptDid, storageDid } from "./did-alias";
+import { appRunner, appStore, keptDid, storageDid, setAside } from "./did-alias";
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import type { Upload } from "../dashboard/store-uploads";
 import { BUNDLE_MAX_BYTES, type UpdateEntry } from "../dashboard/src/lib/swbn/updates";
@@ -25,7 +25,8 @@ import { BUNDLE_HASH } from "../dashboard/src/lib/swbn/integrity";
 import { hex } from "../dashboard/src/lib/swbn/digest";
 import { compareReleases, releaseLabel } from "../dashboard/src/lib/swbn/release";
 import { canOpenCached, checkIdentity, IdentityError, KEYS_RECHECK_MS, PublisherUnavailableError, type VerifiedIdentity } from "../dashboard/src/lib/swbn/identity";
-import { allowNetwork, unallowedHosts } from "./server-network";
+import { People, type AppPerson } from "./people";
+import { allowNetwork, knowsNetwork, unallowedHosts } from "./server-network";
 import { type InstanceTarget } from "./routing";
 import { liveWorkerId, purgeAt, trashExpired, type GrantRole, type Role } from "../dashboard/src/lib/live-workers/model";
 import { loggedAlarm } from "./alarm-error";
@@ -123,6 +124,44 @@ export class AppStore extends DurableObject<Env> {
     for (const col of ["deleted INTEGER", "title TEXT", "size INTEGER", "open_web INTEGER", "updated INTEGER", "storage INTEGER", "link_until INTEGER"]) {
       if (!has.has(col.split(" ")[0]!)) sql.exec(`ALTER TABLE rooms ADD COLUMN ${col}`);
     }
+    this.#people = new People(sql, (user) => this.#knew(user));
+  }
+
+  // --- Who each person is to this app (people.ts)
+
+  readonly #people: People;
+
+  /** Whether anything here is about `user` already: each write below asks for their id first, so only one from before ids is. */
+  #knew(user: string): boolean {
+    const sql = this.ctx.storage.sql;
+    const any = (query: string) => sql.exec(`${query} LIMIT 1`, user).toArray().length > 0;
+    return (
+      any(`SELECT 1 FROM rooms WHERE owner = ?`) ||
+      any(`SELECT 1 FROM grants WHERE user = ?`) ||
+      any(`SELECT 1 FROM homes WHERE owner = ?`) ||
+      any(`SELECT 1 FROM accepted WHERE ?1 IN (owner, user)`) ||
+      knowsNetwork(this.ctx.storage.kv, user)
+    );
+  }
+
+  /** Each of `users` as this app may know them; those in `known`, people a file of its knew before ids, by their account's. */
+  peopleOf(users: string[], known: string[] = []): Record<string, AppPerson> {
+    return Object.fromEntries(users.map((u) => [u, this.#people.give(u, known.includes(u))]));
+  }
+
+  /** `user` forks a file of another app into this one, or joins such a copy: the id its data names them by (people.ts adopt). */
+  adoptPerson(user: string, id: string): void {
+    this.#people.adopt(user, id);
+  }
+
+  /** Whose id in this app `id` is, or null. */
+  userOf(id: string): string | null {
+    return this.#people.userOf(id);
+  }
+
+  /** `user` said yes to this app knowing who they are. */
+  agree(user: string): void {
+    this.#people.agree(user);
   }
 
   /**
@@ -281,6 +320,7 @@ export class AppStore extends DurableObject<Env> {
 
   /** Marks a LiveWorker the user's home file, unless one is already; returns the one that is. */
   setHome(owner: string, className: string, name: string): { className: string; name: string } {
+    this.#people.of(owner);
     this.ctx.storage.sql.exec(`INSERT OR IGNORE INTO homes (owner, class, name) VALUES (?, ?, ?)`, owner, className, name);
     return this.homeOf(owner)!;
   }
@@ -288,6 +328,7 @@ export class AppStore extends DurableObject<Env> {
   /** Records (or with role null, drops) a user's role in a LiveWorker. */
   setGrant(className: string, name: string, user: string, role: GrantRole | null) {
     const sql = this.ctx.storage.sql;
+    this.#people.of(user);
     if (role === null) sql.exec(`DELETE FROM grants WHERE class = ? AND name = ? AND user = ?`, className, name, user);
     else sql.exec(`INSERT OR REPLACE INTO grants (class, name, user, role) VALUES (?, ?, ?, ?)`, className, name, user, role);
   }
@@ -319,6 +360,8 @@ export class AppStore extends DurableObject<Env> {
 
   /** `user` accepted an invite of `owner`'s to one of this app's files (AppRunner platformAnswerInvite). */
   acceptInvite(owner: string, user: string) {
+    this.#people.of(owner);
+    this.#people.of(user);
     this.ctx.storage.sql.exec(`INSERT OR IGNORE INTO accepted (owner, user) VALUES (?, ?)`, owner, user);
   }
 
@@ -556,6 +599,7 @@ export class AppStore extends DurableObject<Env> {
 
   /** The person's shell runs a build with this alto.network: allowed for their server calls from now on (server-network.ts). */
   allowServerNetwork(user: string, network: "public" | string[]): void {
+    this.#people.of(user);
     allowNetwork(this.ctx.storage.kv, user, network);
   }
 
@@ -886,6 +930,51 @@ export class AppStore extends DurableObject<Env> {
     return build;
   }
 
+  /** How many files this store has, the ones in Trash too: what a move would leave behind in it (did-moves.ts). */
+  fileCount(): number {
+    return Number(this.ctx.storage.sql.exec(`SELECT count(*) AS n FROM rooms`).one().n);
+  }
+
+  /** The newest build this store lists for `did`, whole, for the store its app moved to (join). */
+  newestListed(did: string): { upload: Upload; record: Deployed; code: Uint8Array; server?: Uint8Array } | null {
+    const upload = this.published(did)[0];
+    const record = upload && this.get(upload.hash);
+    const code = record && this.#read(record.bundleHash, "code");
+    return record && code ? { upload, record, code, server: this.#read(record.bundleHash, "server") } : null;
+  }
+
+  /**
+   * `did` is this app's DID now: takes over the newest build published under it before the move (did-alias.ts
+   * storeOf), as it was listed, with its record and its backend's code; its bytes are public under `did` already. Once,
+   * and only while this store lists nothing of `did`'s. Not one older than what the app runs here: a device that moved to
+   * it would step back, so it waits for the next publish instead. Throws while a full store has no room for it: asked again.
+   */
+  async join(did: string): Promise<void> {
+    const kv = this.ctx.storage.kv;
+    if (kv.get(`joined:${did}`)) return;
+    const none = () => !this.published(did).length;
+    const theirs = none() ? ((await setAside(this.ctx.exports, did).newestListed(did)) as ReturnType<AppStore["newestListed"]>) : null;
+    const wanted = () => {
+      const here = this.latest();
+      return !!theirs && none() && !(here && releaseLess(releaseOf(theirs.record), releaseOf(here)));
+    };
+    if (wanted() && this.#full()) await this.#makeRoom(did);
+    // Read again: another join or a publish may have come meanwhile.
+    if (kv.get(`joined:${did}`)) return;
+    if (theirs && wanted()) {
+      if (this.#full()) throw new Error("The store is full, and none of its builds could go.");
+      const { upload, record, code, server } = theirs;
+      this.#write(record.bundleHash, "code", code);
+      if (server) this.#write(record.bundleHash, "server", server);
+      this.ctx.storage.sql.exec(`INSERT OR IGNORE INTO bundles (hash, record) VALUES (?, ?)`, record.bundleHash, JSON.stringify(record));
+      this.#raiseServerFloor(record);
+      kv.put("store-feed", [upload, ...this.published()].slice(0, STORE_FEED_KEPT));
+      this.#feedChanged(did);
+      log("store-joined", { app: did, build: upload.build, hash: upload.hash.slice(0, 16) });
+    }
+    kv.put(`joined:${did}`, true);
+  }
+
   /** Puts a stored build at the head of the App Store's feed. */
   #list(record: Deployed, did: string): Upload {
     const feed = this.published();
@@ -1047,6 +1136,7 @@ export class AppStore extends DurableObject<Env> {
     if (held) return held.owner === owner;
     const n = sql.exec(`SELECT count(*) AS n FROM rooms WHERE owner = ? AND deleted IS NULL`, owner).one().n as number;
     if (n >= LIMITS.liveWorkersPerUser) return false;
+    this.#people.of(owner);
     sql.exec(`INSERT INTO rooms (class, name, owner, updated) VALUES (?, ?, ?, ?)`, className, name, owner, Date.now());
     return true;
   }

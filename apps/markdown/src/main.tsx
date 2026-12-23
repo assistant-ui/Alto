@@ -36,6 +36,10 @@ let lastTitle: string | undefined;
 let live: LiveText | undefined;
 /** The file's LiveWorker, when the file is on a host: it holds the text, and this device keeps none. */
 let worker: LiveWorker | undefined;
+/** Writes on their way (flush). */
+let writes = 0;
+/** The text couldn't be stored, or its host refused it: only this page has it. */
+let unstored = false;
 /** False for a viewer of a file on a host (Page says, following role changes): the text is theirs to read only. */
 let writable = true;
 /** The LiveWorker's revision of the text this page last read or wrote, and that text: what the typing here is over. */
@@ -157,6 +161,16 @@ async function flush(now = false): Promise<boolean> {
   clearTimeout(saveTimer);
   saveTimer = undefined;
   if (held) return say(HELD, 0), false;
+  writes++;
+  try {
+    return await write();
+  } finally {
+    writes--;
+  }
+}
+
+/** One save of the text as it is now (flush). */
+async function write(): Promise<boolean> {
   let stored = true;
   /** Why the file refused the text (a viewer's write, too long): trying again won't help. */
   let refused: string | undefined;
@@ -177,6 +191,7 @@ async function flush(now = false): Promise<boolean> {
   } else await saveDoc(id, text).catch(() => (stored = false));
   live?.save(text);
   nameFile();
+  unstored = !stored;
   if (stored) return say("Saved"), true;
   // Not tried again: the next edit tries once more, and someone else's text goes under it meanwhile (hear).
   if (refused) return say(`Couldn't save. ${refused}`, 0), false;
@@ -330,6 +345,11 @@ document.addEventListener("drop", (e) => {
 });
 
 addEventListener("pagehide", () => void flush());
+// Alto wants to restart the page: what is typed is saved first.
+alto.onRestart(async () => {
+  await flush();
+  return !saveTimer && !writes && !unstored && !held && !live?.saving;
+});
 
 // A file made by Import in another tab, or this file saved elsewhere.
 channel.addEventListener("message", (e: MessageEvent<{ type: string; id: string }>) => {

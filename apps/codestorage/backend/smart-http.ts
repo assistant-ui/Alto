@@ -407,7 +407,7 @@ async function fetchPack(s: Server, args: string[]): Promise<Response> {
   }
   const { count, stream } = made;
   out.push(pkt("packfile\n"));
-  if (!args.includes("no-progress")) out.push(...sideband(enc.encode(`codestorage: ${count} objects\n`), 2));
+  if (!args.includes("no-progress")) out.push(...sideband(enc.encode(`forge: ${count} objects\n`), 2));
   // The pack on side-band 1 as it's made, after what's above; if it can't be made, why, on side-band 3 (git prints
   // "remote error: …").
   const reader = stream.getReader();

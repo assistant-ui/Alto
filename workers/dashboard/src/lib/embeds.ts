@@ -21,7 +21,8 @@
 // which of its pages make sense inside another app's. A file is shown only where its app says its files may be
 // (alto.embeddableFiles: true, checked in embed-file.ts once the shell knows the app), the shell finds it and the
 // person may open it (EmbedShell.openFile); and it is read-only (EmbedOf.role), whatever their role, so nothing clicked
-// in the slot changes it. The showing app names an address and gets nothing back, not the file's data, its app or
+// in the slot changes it. A shell may open one to use for an app of its own, which it knows by its DID: Alto does for
+// Browse (sandbox.ts embedShell). The showing app names an address and gets nothing back, not the file's data, its app or
 // whether it opened. So a file's slot keeps the size the showing app gives it (its height would say whether the file
 // opened), and a file that won't open shows why in it ("Can't open this file"), never as an error in the showing app.
 // One level: a shown page shows no other app's. The pages go with the showing app's document (a reload, a new page)
@@ -224,7 +225,7 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
     };
     if (s.address !== undefined) {
       if (!shell.openFile) return refused(id, s, "Files don't open inside apps here.");
-      // Read-only, always: nothing clicked in the slot changes the file (above).
+      // Read-only: nothing clicked in the slot changes the file, but for the shell's own app (above).
       const stop = await shell.openFile(s.box, s.address, { by, selection: selected, onSize, role: "viewer" }, { loaded, fail, refuse: (why) => refused(id, s, why) });
       if (shown.get(id) !== s) return stop();
       s.stop = stop;

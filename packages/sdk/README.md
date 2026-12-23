@@ -200,7 +200,7 @@ What has a field of its own is declared there, as before: `alto.network`
 sharing their files), `alto.server`, `alto.connections`, `alto.storage`,
 `alto.openWeb`, `alto.mcp`, and `alto.permissions` (`clipboard-read`,
 `local-network`). What every app has needs no entry: the file it runs
-(`liveFile`, `liveText`), `setTitle`, `reportError`, updates, `restart`,
+(`liveFile`, `liveText`), `setTitle`, `reportError`, updates, `restart`, `onRestart`,
 `openSettings`, `openExternal`, `embed` and `embedFile`.
 
 A manifest without `alto.apis` is from before it: Alto leaves every API open

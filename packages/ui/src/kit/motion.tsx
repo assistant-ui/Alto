@@ -82,8 +82,8 @@ export function IconSwap({ name, size = 16 }: { name: AnyIcon; size?: number }) 
 }
 
 const RAYS = [0, 1, 2, 3, 4, 5, 6, 7];
-/** A heart that fills with a pop and a burst. With a `count`, its digits pop too. */
-export function LikeButton({ liked, count, label = "Like", onChange }: { liked: boolean; count?: number; label?: string; onChange: (liked: boolean) => void }) {
+/** A heart that fills with a pop and a burst. With a `count`, its digits pop too. The rest of its props are the button's, so a `Tip` can be around it. */
+export function LikeButton({ liked, count, label = "Like", onChange, ...props }: { liked: boolean; count?: number; label?: string; onChange: (liked: boolean) => void } & Omit<ComponentProps<"button">, "onChange" | "onClick">) {
   // Only a press bursts: one that opens liked, or that somebody else changed, just shows.
   const [pops, setPops] = useState(0);
   const popping = liked && pops > 0;
@@ -93,6 +93,7 @@ export function LikeButton({ liked, count, label = "Like", onChange }: { liked: 
       className="like"
       aria-pressed={liked}
       aria-label={count === undefined ? label : `${label}, ${count}`}
+      {...props}
       onClick={() => {
         if (!liked) setPops(pops + 1);
         onChange(!liked);

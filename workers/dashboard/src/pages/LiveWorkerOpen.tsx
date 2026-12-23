@@ -69,7 +69,7 @@ export function LiveWorkerOpen({ id, page }: { id: string; page?: string }) {
       }
       const file = files.find((f) => f.id === id);
       if (!file) return { kind: "error", message: `Nothing at this link on ${hostInSentence(ref.host)}, or it isn't yours.` };
-      const app = (await listApps()).find((a) => a.bundleId === file.app.did) ?? (await installRef(file.app));
+      const app = (await listApps()).find((a) => a.bundleId === file.app.did) ?? (await installRef(file.app, true));
       if (dead) return;
       return go(await liveFileForLiveWorker(app, id, "link", file.title));
     })().then(

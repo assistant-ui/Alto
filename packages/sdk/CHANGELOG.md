@@ -8,6 +8,10 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## 0.0.4 (unreleased)
 
+- `alto.onRestart(fn)`: Alto asks the app before it restarts its page by itself, for a new build or a move to a new
+  address. `fn` can save first (up to 10 seconds) and answers `true` (all is saved, go ahead), `false` (not now: Alto
+  keeps the page and asks again) or nothing (Alto goes by its own look, as for an app that never calls it). An Alto from
+  before this never asks.
 - `cloudTransport` goes over a WebSocket where the file's host takes one (the Alto cloud, with a backend built with this
   version), and over HTTP, as before, where it doesn't: altod, nomOS, an older backend, a network that blocks sockets.
   The page sees no difference: refusals in the host's words, the same sheets, commands kept through a restart and never
@@ -15,7 +19,11 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   `"no-caller"` over a socket, as any WebSocket's messages do: make that a method and call it with `liveWorker.call()`.
 - `statewireFile` keeps a client's row unless it says something new, so a page that only attaches again isn't a change to
   the file.
-
+- `alto.files.list()`, `recent()` and opening an address reject with CloudError `"unreachable"` while Alto can't read the
+  person's cloud files, rather than leave files out or say `"no-file"`.
+- `alto.openExternal(url)` opens only from the person's tap, click or key press in the app: CloudError
+  `"needs-user-gesture"` otherwise. Alto shows `alto.setBadge(count)` on the app's tab.
+- `next/server`: a cookie's name is read as the browser sent it.
 - `alto.agents.start({ provider })`: the agent to start, `"claude"`, `"codex"` or `"antigravity"`, which Alto's sheet
   offers first and the person may change there. One no Agentbase host runs yet (only Claude Code today) rejects with
   CloudError `"unsupported"` before the sheet, so the app can do without. Alto from before this ignores it and starts

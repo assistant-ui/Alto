@@ -43,6 +43,34 @@ export function appStore(exports: any, did: StorageDid): any {
   return exports.AppStore.getByName(did);
 }
 
+/**
+ * The store a DID had before its move committed: what was published and made under the new DID while the old one still
+ * had the app. Nothing reads it as the app's any more. AppStore.join takes its newest build over, once.
+ */
+export const setAside = (exports: any, did: string): any => exports.AppStore.getByName(did);
+
+/** The new DIDs whose builds this isolate knows joined their app's store. */
+const joined = new Set<string>();
+
+/**
+ * `did`'s app's store, for its builds and feed. The first time one is asked for a DID that others moved to, the build
+ * published under that DID before the move joins it (AppStore.join), so the DID's feed isn't empty from the commit until
+ * the next publish. A store that can't take it now answers all the same, and is asked again.
+ */
+export async function storeOf(exports: any, did: string): Promise<any> {
+  const kept = await storageDid(exports, did);
+  const store = appStore(exports, kept);
+  if (kept !== did && !joined.has(did)) {
+    try {
+      await store.join(did);
+      joined.add(did);
+    } catch (e) {
+      console.log(JSON.stringify({ src: "alto-cloud", event: "store-join-failed", app: did, message: e instanceof Error ? e.message.slice(0, 200) : String(e) }));
+    }
+  }
+  return store;
+}
+
 /** One of the app's files (an AppRunner). The one way to it: a fresh stub each call, as toRunner takes it. */
 export function appRunner(exports: any, did: StorageDid, file: { className: string; name: string }): any {
   return exports.AppRunner.getByName(instanceName(did, file));

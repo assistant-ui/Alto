@@ -23,7 +23,7 @@
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { NEW_HOST, newDid, newFeedPath, oldDid } from "../workers/dashboard/app-moves.ts";
+import { NEW_HOST, newDid, newFeedPath } from "../workers/dashboard/app-moves.ts";
 
 const NAME = /^[a-z][a-z0-9]{0,15}$/;
 // Letters in any script, digits, spaces and punctuation that is plain text in every file the title lands in (JSON and

@@ -24,7 +24,7 @@ import { HistoryButtons } from "./components/HistoryButtons";
 import { HeaderMenus } from "./components/HeaderMenus";
 import { SkeletonWait } from "./components/SkeletonReveal";
 import { AddMenu, NewAppMenu, useNewApp } from "./components/NewApp";
-import { OPEN_HISTORY, OPEN_LIVE_FILE, OPEN_QUICK, OPEN_SETTINGS, OPEN_SHARE, type SettingsPane } from "./lib/sandbox";
+import { OPEN_FORK, OPEN_HISTORY, OPEN_LIVE_FILE, OPEN_NEW_APP, OPEN_QUICK, OPEN_SETTINGS, OPEN_SHARE, type ForkAsk, type SettingsPane } from "./lib/sandbox";
 import { OPEN_AGENT_SESSION } from "./lib/agent-start";
 import { anyPrompt, onAnyPrompt } from "./lib/prompt-kinds";
 import { toggleTheme } from "./lib/theme";
@@ -155,6 +155,20 @@ export function Layout() {
     return () => sw.removeEventListener("message", open);
   }, [navigate]);
   const add = useNewApp();
+  // New › App in Browse.
+  useEffect(() => {
+    window.addEventListener(OPEN_NEW_APP, add.start);
+    return () => window.removeEventListener(OPEN_NEW_APP, add.start);
+  }, [add.start]);
+  // Fork in Browse.
+  useEffect(() => {
+    const fork = (e: Event) => {
+      const { app, answer } = (e as CustomEvent<ForkAsk>).detail;
+      answer(add.fork(app));
+    };
+    window.addEventListener(OPEN_FORK, fork);
+    return () => window.removeEventListener(OPEN_FORK, fork);
+  }, [add.fork]);
   const [share, setShare] = useState<{ appId: string; liveWorker: string; title?: string } | null>(null);
   const [history, setHistory] = useState<{ appId: string; liveWorker: string; title: string } | null>(null);
   // ⌘K or Ctrl+K: quick open, and again to close it; not over another sheet. Only keys the shell's own page gets: one

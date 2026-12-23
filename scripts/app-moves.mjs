@@ -205,9 +205,13 @@ async function readiness({ app, doc }) {
   lines.push(`new document (https://${NEW_HOST}/apps/${app}/did.json): ${next ? `${!keysOk ? "OTHER KEYS" : made ? "the P-384 key Mint made, alone" : "the old document's keys"}, ${backed ? "names the old DID" : "DOESN'T NAME the old DID"}${expected ? "" : ", not what this checkout makes"}` : "couldn't read it"}`);
   const build = await newestOnFeed(app, to);
   lines.push(`new feed (https://${NEW_HOST}${newFeedPath(app)}): ${build}`);
+  // A copy held on the old DID refuses the new one's builds, so its feed never lists one.
+  const feed = await fetch(`https://${OLD_HOST}/apps/${app}/updates.json`).then((r) => (r.ok ? r.json() : undefined), () => undefined);
+  const strays = (feed?.versions ?? []).filter((v) => !v.src.includes(encodeURIComponent(from)));
+  lines.push(`old feed: ${!feed ? "couldn't read it" : strays.length ? `LISTS builds of another DID: ${strays.map((v) => v.build).join(", ")}` : `${feed.versions.length} build(s), all the old DID's`}`);
   // What the host would find once the old document says it moved: the documents pointing at each other.
   const check = after ? await checkMove(from, to, async (u) => (new URL(u, "https://x").searchParams.get("id") === from ? Response.json(after) : fetcher(u))) : undefined;
-  const ok = !!check?.ok && proofOk && keysOk && backed && expected && build.startsWith("build ");
+  const ok = !!check?.ok && proofOk && keysOk && backed && expected && build.startsWith("build ") && !!feed && !strays.length;
   if (check && !check.ok) lines.push(`host check: ${check.why}`);
   lines.push(`=> ${ok ? "ready" : "NOT ready"}`);
   return { ok, text: `${app}  ${from} -> ${to}\n  ${lines.join("\n  ")}\n` };

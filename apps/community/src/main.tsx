@@ -14,7 +14,7 @@ import { Avatar, ChoiceField, Confirm, GooeyPlus, IconButton, Item, Line, Menu, 
 import { ago } from "alto-ui/ago";
 import { Panels, usePanels } from "alto-ui/kit/panels";
 import { useCanWrite } from "alto-ui/live";
-import { useEffect, useRef, useState, type DragEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { StatewireSendError, useStatewire, type Statewire } from "statewire";
 import { channelName, LIMITS, quoted, SLOW, suggestedTitle, type Agent, type Category, type Channel, type Member, type Message, type Removed, type State, type Thread, type Unread } from "../backend/src/community";
@@ -27,7 +27,7 @@ import type { Documents } from "./history";
 import type { Mentionable } from "./mentions";
 import { EVERYONE } from "../backend/src/mentions";
 import { AgentDialog, AgentFace, hearsWords, useAgents } from "./agents";
-import { putBack, StreamView, when, type Pending } from "./stream";
+import { draftsOf, dropDrafts, keepDrafts, putBack, StreamView, when, type Pending } from "./stream";
 
 const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
 
@@ -149,6 +149,12 @@ function CommunityPage({ worker, state, send, documents, me, canEdit, connection
   const [pending, setPending] = useState<Pending[]>([]);
   /** Counts the messages put back in a composer, which then reads its draft again. */
   const [returned, setReturned] = useState(0);
+  // Whose page it is comes a moment after it opens: their kept drafts then come into the composers.
+  useLayoutEffect(() => {
+    if (!me) return;
+    draftsOf(worker.id, me);
+    setReturned((n) => n + 1);
+  }, [me, worker]);
 
   const member = state.members.find((m) => m.id === me);
   const rank = me ? rankOf(member) : canEdit ? "member" : "guest";
@@ -196,7 +202,10 @@ function CommunityPage({ worker, state, send, documents, me, canEdit, connection
   function post(p: Pending) {
     setPending((all) => [...all.filter((x) => x.id !== p.id), { ...p, failed: false }]);
     // The file has it. Still waiting a moment later, it was deleted before this page saw it.
-    const sent = () => void setTimeout(() => setPending((all) => all.filter((x) => x.id !== p.id)), 2000);
+    const sent = () => {
+      setPending((all) => all.map((x) => (x.id === p.id ? { ...x, sent: true } : x)));
+      setTimeout(() => setPending((all) => all.filter((x) => x.id !== p.id)), 2000);
+    };
     send.send(p.channel, p.id, p.text, p.replyTo, p.files?.map((f) => f.id), p.thread).then(sent, (e: unknown) => {
       if (p.files && e instanceof StatewireSendError && "code" in e.failure && e.failure.code === "no-file") {
         // Its files waited too long and were dropped, so no retry can send it: it goes back to be sent again, with the files uploaded anew.
@@ -212,6 +221,11 @@ function CommunityPage({ worker, state, send, documents, me, canEdit, connection
     });
   }
   const uploads = useUploads(worker, (id) => send.discard(id), problem);
+  // Alto wants to restart the page. Only the page has a message the file hasn't taken, and the files attached to one not
+  // sent; drafts are kept in this browser. For what else is open, a message being changed, say, Alto looks for itself.
+  const onlyHere = useRef(false);
+  onlyHere.current = pending.some((p) => !p.sent) || uploads.uploads.length > 0;
+  useEffect(() => alto.onRestart(() => (onlyHere.current || !keepDrafts() ? false : undefined)), []);
   /** Says what is going on while it takes long, and then what went wrong, if anything did. */
   function busy(text: string, work: Promise<unknown>) {
     const id = Date.now();
@@ -1150,7 +1164,10 @@ async function start(): Promise<{ worker?: LiveWorker; problem?: string }> {
     if (!id) return { problem: "Open a community from Alto's Home." };
     return { worker: await alto.liveWorkers.open(id) };
   } catch (e) {
-    if (e instanceof CloudError && e.code === "signed-out") return { problem: "Sign in to open a community: it lives in your account, with its members." };
+    if (e instanceof CloudError && e.code === "signed-out") {
+      dropDrafts();
+      return { problem: "Sign in to open a community: it lives in your account, with its members." };
+    }
     return { problem: errorText(e) };
   }
 }

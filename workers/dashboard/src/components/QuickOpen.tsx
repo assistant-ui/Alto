@@ -18,6 +18,7 @@ import { openAt, type OpenAt } from "../lib/opening";
 import { hostsThat, useFiles } from "../lib/use-files";
 import { BROWSE_ENTRY } from "../lib/public-apps";
 import { copyOf } from "../../app-moves";
+import { searchName } from "../../former-names";
 import { openSettings, type SettingsPane } from "../lib/sandbox";
 import { SETTINGS_FINDS } from "../lib/settings-panes";
 import { BUILTIN_APPS, STORE_ID } from "../lib/tab-ids";
@@ -40,10 +41,10 @@ const PLACES: ({ key: string; name: string; within?: string; meta: string; glyph
 
 /** Where a pick goes: a tab (an app's file, or its start page), a page of the shell, or a pane of Settings (with a setting in it in view). */
 type Where = { tab: string | OpenAt } | { path: string } | { settings: SettingsPane; setting?: string };
-const tabOf = (tab: string | OpenAt | undefined): Where | undefined => tab && { tab };
+const tabOf = (tab: string | OpenAt | undefined): Where | undefined => (tab ? { tab } : undefined);
 
 /** Something found: its kind, its name, what it is (for a file, where), what Enter does in a word, and where it goes. */
-type Hit = { key: string; group: string; name: string; ext?: string; within?: string; meta: string; does: string; icon: { name: string; icon?: string; appKey: string } | IconName; open: () => Promise<Where | undefined> };
+type Hit = { key: string; group: string; name: string; /** What a name typed is matched to, when not its name alone. */ finds?: string; ext?: string; within?: string; meta: string; does: string; icon: { name: string; icon?: string; appKey: string } | IconName; open: () => Promise<Where | undefined> };
 
 /** An app's picture, or for one of Alto's places its icon, in the room the picture would take. */
 function HitIcon({ icon, large }: { icon: Hit["icon"]; large?: boolean }) {
@@ -101,7 +102,7 @@ export function QuickOpen({ onClose }: { onClose: () => void }) {
   // By kind, in the order the list has them: files last, as there are the most of them.
   const kinds: Hit[][] = [
     [
-      ...(apps instanceof Error ? [] : apps).map((a): Hit => ({ ...app, key: `app:${a.id}`, name: a.name, meta: a.description && a.description !== a.name ? a.description : "An app.", icon: { name: a.name, icon: a.icon, appKey: a.key }, open: async () => tabOf(await openApp(a.id)) })),
+      ...(apps instanceof Error ? [] : apps).map((a): Hit => ({ ...app, key: `app:${a.id}`, name: a.name, finds: searchName(a.name, a.bundleId), meta: a.description && a.description !== a.name ? a.description : "An app.", icon: { name: a.name, icon: a.icon, appKey: a.key }, open: async () => tabOf(await openApp(a.id)) })),
       // The shell's own App Store (src/store), for the store's members.
       ...(store ? [{ ...app, key: "app:store", name: BUILTIN_APPS.store.name, meta: "An app.", icon: BUILTIN_APPS.store, open: async () => ({ path: `/apps/${STORE_ID}` }) }] : []),
     ],
@@ -116,7 +117,7 @@ export function QuickOpen({ onClose }: { onClose: () => void }) {
   ];
   // Each kind keeps its own order (Home's for files: the last opened first) until a name is typed, then its best match
   // is first.
-  const found = kinds.flatMap((kind) => (typed ? findByName<Hit>(kind, typed, (h) => h.name) : kind));
+  const found = kinds.flatMap((kind) => (typed ? findByName<Hit>(kind, typed, (h) => h.finds ?? h.name) : kind));
   const shown = found.slice(0, SHOWN);
   // The pick follows its row as files join the list; the top one until another is picked.
   const pick = Math.max(0, shown.findIndex((h) => h.key === picked));

@@ -65,6 +65,7 @@ written under it.
 | show numbers | a chart from `diagrammatic`, in `Chart` from `alto-ui/kit/chart`: `Column`, `Line`, `Bar`, `Pie` with `inner`; `Sparkline` and `ProgressRing` on their own. Never drawn by hand, its colors are set, one measure to a chart |
 | lay out an app with a sidebar, details or a drawer | `Panels` from `alto-ui/kit/panels`: `left`, `right`, `bottom`, and `headers`. It has the toggles, ⌘B ⌘I ⌘J, and sheets on a phone |
 | go from place to place | `Sidebar` in `left` of `Panels`: pages with an icon in `nav`, then a `SidebarSection` for each kind of thing, its rows without icons, `SidebarGroup` for days, and `SidebarAccount` in `foot`. The open one is gray, not blue |
+| go between what is open in a side panel | `TabStrip` in one of `Panels`' `headers`, its `add` the plus: an `IconButton`, or a `Menu` with one |
 | open something under the row that was pressed | `Fold`, so it slides open. Never there at once |
 | fill in a few things over the page | `Dialog`, its buttons in `foot`. For what can't be undone, `Confirm` |
 | show code | `Code` from `alto-ui/kit/code`, always with its `language`; `CopyButton` beside anything else to copy. Never code in one color |
