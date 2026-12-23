@@ -6,7 +6,9 @@
 // A copy is made at two moments (AppRunner #keepCopy): before a newer build of the app first runs on the file, so before
 // its constructor and its onUpgrade, and before a restore, which is how one is undone. The fork copier makes it
 // (fork-copy.ts), with the app stopped, into a facet of the file's own runner that no app code ever runs as. So it is one
-// moment of the data, and needs nothing of its host but the copier.
+// moment of the data, and needs nothing of its host but the copier. A restore puts one back in a single
+// transaction of the file's facet: cut off anywhere, by a deploy or a revert of one, the file is as it was. One may stay
+// open for 30 seconds, which is time for some 10 million rows; a file of more, the most small rows 256 MB hold, can't go back.
 //
 // Not for an app that works with an outside service (usesServices: Mail, Calendar, AI Gateway, what reads GitHub). What its
 // files hold is mostly that service's, which has a trash of its own, or the keys to it, and signing out or removing a key
