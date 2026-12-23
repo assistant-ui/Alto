@@ -1,4 +1,4 @@
-// A request's body for CodeStorage's LiveWorker, read with a cap. A Worker has 128 MB, and the platform's limit is on
+// A request's body for Forge's LiveWorker, read with a cap. A Worker has 128 MB, and the platform's limit is on
 // the bytes that arrive, not on what they gunzip to: a few kilobytes of gzip can stand for gigabytes. So the body is
 // read part by part, gunzipped as it streams, and refused as soon as it passes `max`, gunzipped or not. Nothing past
 // `max` is ever held, and nothing is set aside before its bytes arrive. A push's body isn't held at all: each part goes

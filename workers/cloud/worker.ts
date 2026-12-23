@@ -592,9 +592,9 @@ export class Drive extends DurableObject<Env> {
         case "save":
           return { file: t.save(op.app, op.id, op.name, op.folder) };
         case "mkdir":
-          return { folder: t.mkdir(op.name, op.parent, Date.now()) };
+          return { folder: t.mkdir(op.name, op.parent, Date.now(), { color: op.color, icon: op.icon }) };
         case "folder":
-          return { folder: t.updateFolder(op.id, { name: op.name, parent: op.parent }) };
+          return { folder: t.updateFolder(op.id, { name: op.name, parent: op.parent, color: op.color, icon: op.icon }) };
         case "rmdir":
           t.rmdir(op.id);
           return {};
@@ -610,8 +610,8 @@ export type DriveOp =
   | { op: "rename"; app: string; id: string; name: unknown; auto?: boolean; from?: string }
   | { op: "move"; app: string; id: string; folder: string; from?: string }
   | { op: "save"; app: string; id: string; name: unknown; folder: string }
-  | { op: "mkdir"; name: unknown; parent: string }
-  | { op: "folder"; id: string; name?: unknown; parent?: string }
+  | { op: "mkdir"; name: unknown; parent: string; color?: unknown; icon?: unknown }
+  | { op: "folder"; id: string; name?: unknown; parent?: string; color?: unknown; icon?: unknown }
   | { op: "rmdir"; id: string };
 
 // --- Directory: handles (handles.ts). One for the host ("all").

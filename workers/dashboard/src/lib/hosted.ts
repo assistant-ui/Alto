@@ -16,6 +16,7 @@ import { labelForId, parseDid, type Trust } from "./swbn/identity";
 import { checkUpdateUrl } from "./swbn/updates";
 import { innerBundle, isSigned, parseSignedBundle, verifySignatures } from "./swbn/integrity";
 import { manifestInfo, readManifest, type ManifestInfo } from "./swbn/manifest";
+import { parseMcpListing, type McpListing } from "./swbn/mcp-listing";
 import { compareReleases, releaseLabel } from "./swbn/release";
 import { HttpRangeSource, KeptSource, RangeBundle, rangeHash, rangeManifest, readHead, verifyHead } from "./swbn/range";
 import { readWbn } from "./swbn/wbn";
@@ -114,6 +115,14 @@ export async function appFileText(app: Pick<InstalledApp, "bundle" | "bundleUrl"
   }
 }
 
+/** The build's own listing (alto.mcpListing), or null when it has none or it can't be read: then a file's server answers. */
+export async function builtListing(app: InstalledApp): Promise<McpListing | null> {
+  const path = appManifest(app).mcpListing;
+  const text = path && (await appFileText(app, `/${path}`));
+  const listing = path && text !== undefined ? parseMcpListing(text, path) : null;
+  return listing && !("error" in listing) ? listing : null;
+}
+
 /**
  * Reads the head, manifest, name, and icon of the signed bundle at `url` (readBundleAt), then checks the head as its
  * sandbox checks it (verifyRangeHead): every signature, alto.did, and a signer among the keys its DID lists. The
@@ -138,7 +147,7 @@ export async function readHosted(url: string, didHint?: string, { trust }: { tru
 export async function saveHosted(
   read: BundleAt,
   source: AppSource,
-  { followsUrl: asked = false, updating, installing = false }: { followsUrl?: boolean; updating?: InstalledApp; installing?: boolean } = {},
+  { followsUrl: asked = false, updating, installing = false, fromLink = false }: { followsUrl?: boolean; updating?: InstalledApp; installing?: boolean; fromLink?: boolean } = {},
 ): Promise<InstalledApp> {
   // Not over one being removed (appToInstallOver). An update of it goes on: it only rewrites the record, which the
   // removal then deletes all the same.
@@ -171,6 +180,8 @@ export async function saveHosted(
     const app: InstalledApp = {
       ...(prev ?? { id: crypto.randomUUID(), addedAt: Date.now(), size: 0 }),
       ...(prev && !installing ? {} : { install: crypto.randomUUID() }),
+      // Brought by a link, or added by the person, who then has it as any app they added (first-open.ts).
+      ...(fromLink ? (prev ? {} : { fromLink: "new" as const }) : installing ? { fromLink: undefined } : {}),
       // Nothing stored: an app installed here from its bundle gives its copy up (its sandbox drops its own as it
       // loads this build by range, and keeps the app's data).
       bundle: new ArrayBuffer(0),
@@ -202,7 +213,7 @@ export async function saveHosted(
       Object.assign(app, await (await import("./origins")).newPlacement(app));
       // Another install of this DID got here first (a second open, another tab): this build moves that app instead.
       const same = await addApp(app);
-      return same ? saveHosted(read, source, { followsUrl: asked, installing }) : app;
+      return same ? saveHosted(read, source, { followsUrl: asked, installing, fromLink }) : app;
     }
     await committed(target!.put(app));
     notifyAppsChanged();
@@ -224,14 +235,14 @@ function mustBe(url: string, want: { did?: string; hash?: string }, got: { did: 
  */
 export async function installHosted(
   url: string,
-  source: AppSource = { kind: "url", value: url },
-  did?: string,
-  { followsUrl = false, expectedHash, allowed }: { followsUrl?: boolean; expectedHash?: string; allowed?: (did: string) => Promise<void> } = {},
+  source: AppSource,
+  did: string | undefined,
+  { followsUrl = false, expectedHash, allowed, fromLink = false }: { followsUrl?: boolean; expectedHash?: string; allowed: (did: string) => Promise<void>; fromLink?: boolean },
 ): Promise<AppSummary> {
   const read = await readHosted(url, did);
   mustBe(url, { did, hash: expectedHash }, read);
-  await allowed?.(read.did);
-  const { bundle: _, ...summary } = await saveHosted(read, source, { followsUrl, installing: true });
+  await allowed(read.did);
+  const { bundle: _, ...summary } = await saveHosted(read, source, { followsUrl, installing: true, fromLink });
   return summary;
 }
 
@@ -239,18 +250,20 @@ export async function installHosted(
  * The one way an app is got from a URL: read by range where its host serves apps (installHosted), so nothing is
  * downloaded; else downloaded whole (`download`, fetchBundle by default) and installed. Either way it must be the app
  * `did` names and the build `hash` names, when they are given (mustBe). `fallBack`: a range
- * read that fails is downloaded whole instead (else its error is the answer). `allowed` throws for an app this person may not add, before anything is kept.
+ * read that fails is downloaded whole instead (else its error is the answer). `allowed`
+ * throws for an app this person may not add, before anything is kept (offered.ts: `offered`, or `alreadyOffered`).
+ * `fromLink`: a link brings it here, not the person (first-open.ts).
  */
 export async function installFrom(
   url: string,
-  options: { did?: string; hash?: string; source?: AppSource; followsUrl?: boolean; fallBack?: boolean; download?: () => Promise<ArrayBuffer>; allowed?: (did: string) => Promise<void> } = {},
+  options: { allowed: (did: string) => Promise<void>; did?: string; hash?: string; source?: AppSource; followsUrl?: boolean; fallBack?: boolean; download?: () => Promise<ArrayBuffer>; fromLink?: boolean },
 ): Promise<AppSummary> {
-  const { did, hash, source = { kind: "url", value: url }, followsUrl, fallBack = false, download = () => fetchBundle(url), allowed } = options;
+  const { did, hash, source = { kind: "url", value: url }, followsUrl, fallBack = false, download = () => fetchBundle(url), allowed, fromLink } = options;
   // The DID an app here moved from: that app, as it moved (did-moves.ts), not a second copy on the old DID.
   const moved = did ? (await (await import("./did-moves")).movedApp(did)).app : undefined;
   if (moved && moved.bundleId !== did) return moved;
   if (servedFrom(url)) {
-    const hosted = installHosted(url, source, did, { followsUrl, expectedHash: hash, allowed });
+    const hosted = installHosted(url, source, did, { followsUrl, expectedHash: hash, allowed, fromLink });
     const got = await (fallBack ? hosted.catch(() => null) : hosted);
     if (got) return got;
   }
@@ -259,6 +272,6 @@ export async function installFrom(
     const signed = isSigned(new Uint8Array(bytes));
     mustBe(url, { did, hash }, { did: signed ? parseSignedBundle(new Uint8Array(bytes)).did : "", hash: signed && hash ? await bundleHash(bytes) : undefined });
   }
-  if (allowed && isSigned(new Uint8Array(bytes))) await allowed(parseSignedBundle(new Uint8Array(bytes)).did);
-  return installBundle(bytes, source);
+  if (isSigned(new Uint8Array(bytes))) await allowed(parseSignedBundle(new Uint8Array(bytes)).did);
+  return installBundle(bytes, source, { fromLink });
 }

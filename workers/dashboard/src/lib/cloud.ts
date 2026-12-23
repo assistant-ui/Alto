@@ -13,7 +13,7 @@ import { HttpRangeSource } from "./swbn/range";
 import { BUNDLE_MAX_BYTES } from "./swbn/updates";
 import { bundleUrl } from "./bundle-url";
 import type { AppRef, HostFile } from "./live-workers/hosts";
-import { CLOUD } from "./live-workers/model";
+import { CLOUD, type Role } from "./live-workers/model";
 import { dpopProof, dpopThumbprint, newDpopKey } from "./live-workers/host-client";
 import { FILE_KEY_HEADER } from "../livefile/protocol";
 import { forgetKeys } from "./kept";
@@ -238,6 +238,9 @@ async function cloudAnswer<T>(res: Response): Promise<T> {
   return body;
 }
 
+/** Whether this person may add the app (workers/cloud/offers.ts): a CloudError when not. */
+export const askOffered = (did: string): Promise<unknown> => cloudJson(`/offers?${new URLSearchParams({ app: did })}`);
+
 // Keyed by app and hash, as the cloud keeps bundles: two apps can share one hash.
 const uploaded = new Set<string>();
 // A redial while the bundle is still going up waits on that upload instead of sending it again.
@@ -421,6 +424,9 @@ export interface CloudFolder {
   id: string;
   name: string;
   parent: string;
+  /** How its picture looks (alto-ui/folder). */
+  color?: string;
+  icon?: string;
 }
 
 const CLOUD_TREE_TTL_MS = 5_000;
@@ -470,6 +476,41 @@ export async function cloudTree(user: string): Promise<CloudTree> {
   pendingCloudTree = entry;
   return copy(await promise);
 }
+
+/** Who is in a shared cloud file, its owner first: the first few, of `peopleCount` (GET /api/cloud/actors/people). */
+export interface FilePeople {
+  people: { name: string; image?: string; role: Role; you?: true }[];
+  peopleCount: number;
+}
+/** What is known of the people in the person's shared cloud files, by the file's id. */
+export interface PeopleRead {
+  user: string;
+  drops: number;
+  began: number;
+  ended?: number;
+  /** The last answer's until this one comes. */
+  files: Record<string, FilePeople>;
+}
+let peopleRead: PeopleRead | undefined;
+/** After this long (the cloud answers in 2 s) the people aren't said to be on their way any more: the next listing has them. */
+const PEOPLE_WAIT_MS = 3_000;
+
+/**
+ * Who is in the signed-in person's shared cloud files, as far as it is known now; asks when it isn't, or no longer is.
+ * Never waited for (`peopleComing`): a listing goes on without it, and one that failed, or a cloud without the route, names nobody.
+ */
+export function cloudPeople(user: string): PeopleRead {
+  const had = peopleRead?.user === user ? peopleRead : undefined;
+  if (had && had.drops === treeDrops && (had.ended === undefined || Date.now() - had.ended < CLOUD_TREE_TTL_MS)) return had;
+  const read: PeopleRead = { user, drops: treeDrops, began: Date.now(), files: had?.files ?? {} };
+  void (async () => {
+    read.files = (await cloudAnswer<{ files: PeopleRead["files"] }>(await signedInFetch("/api/cloud/actors/people", { cache: "no-store" }))).files;
+  })()
+    .catch(() => {})
+    .finally(() => (read.ended = Date.now()));
+  return (peopleRead = read);
+}
+export const peopleComing = (read: PeopleRead): boolean => read.ended === undefined && Date.now() - read.began < PEOPLE_WAIT_MS;
 
 /**
  * The signed-in person's cloud tree, or an empty one (signed out, or when it can't be read just now: a lookup that must

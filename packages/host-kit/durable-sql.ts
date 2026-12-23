@@ -16,7 +16,7 @@ type Row = Record<string, unknown>;
 interface Cursor extends Iterator<Row>, Iterable<Row> {
   toArray(): Row[];
   one(): Row;
-  raw(): Iterator<unknown[]> & Iterable<unknown[]> & { toArray(): unknown[][] };
+  raw(): RawIterator<unknown[]>;
   readonly columnNames: string[];
   readonly rowsRead: number;
   readonly rowsWritten: number;
@@ -34,6 +34,62 @@ interface KvListOptions {
   limit?: number;
 }
 
+// Workerd also has join() and includes(), which Node 24 lacks. Keep them on the iterators the native helpers return.
+class RawIterator<T> extends Iterator<T> {
+  next: () => IteratorResult<T, undefined>;
+
+  constructor(source: Iterator<T, undefined>) {
+    super();
+    this.next = source.next.bind(source);
+    if (source.return) this.return = source.return.bind(source);
+  }
+
+  map<U>(fn: (value: T, index: number) => U): RawIterator<U> {
+    return new RawIterator(super.map(fn));
+  }
+
+  filter<S extends T>(fn: (value: T, index: number) => value is S): RawIterator<S>;
+  filter(fn: (value: T, index: number) => unknown): RawIterator<T>;
+  filter(fn: (value: T, index: number) => unknown): RawIterator<T> {
+    return new RawIterator(super.filter(fn));
+  }
+
+  take(limit: number): RawIterator<T> {
+    return new RawIterator(super.take(limit));
+  }
+
+  drop(count: number): RawIterator<T> {
+    return new RawIterator(super.drop(count));
+  }
+
+  flatMap<U>(fn: (value: T, index: number) => Iterator<U> | Iterable<U>): RawIterator<U> {
+    return new RawIterator(super.flatMap(fn));
+  }
+
+  join(separator?: string) {
+    let sep: string;
+    try {
+      sep = separator === undefined ? "," : `${separator}`;
+    } catch (e) {
+      this.return?.();
+      throw e;
+    }
+    return this.reduce((out, value, i) => `${out}${i ? sep : ""}${value ?? ""}`, "");
+  }
+
+  includes(value: T, skip = 0) {
+    if (!Number.isInteger(skip) && skip !== Infinity && skip !== -Infinity) {
+      this.return?.();
+      throw new TypeError("skippedElements argument must be undefined or an integer");
+    }
+    if (skip < 0) {
+      this.return?.();
+      throw new RangeError(`${skip} must be positive`);
+    }
+    return this.some((item, i) => i >= skip && (item === value || Object.is(item, value)));
+  }
+}
+
 /** A Durable Object's cursor over `rows` (each in `columnNames`' order): each row is read once, whichever way. */
 function cursor(columnNames: string[], rows: unknown[][], rowsWritten: number): Cursor {
   let at = 0;
@@ -44,7 +100,6 @@ function cursor(columnNames: string[], rows: unknown[][], rowsWritten: number): 
   };
   const rest = () => rows.slice(at, (at = rows.length));
   const next = () => (at < rows.length ? { done: false as const, value: rows[at++]! } : { done: true as const, value: undefined });
-  const raw = { next, toArray: rest, [Symbol.iterator]: () => raw };
   const self: Cursor = {
     next() {
       const r = next();
@@ -58,7 +113,7 @@ function cursor(columnNames: string[], rows: unknown[][], rowsWritten: number): 
       if (left.length !== 1) throw new Error(left.length ? "Expected exactly one result from SQL query, but got multiple results." : "Expected exactly one result from SQL query, but got no results.");
       return object(left[0]!);
     },
-    raw: () => raw,
+    raw: () => new RawIterator({ next }),
     columnNames,
     // Node's SQLite has no counter for rows visited. The numeric fallback counts result rows.
     rowsRead: rows.length,

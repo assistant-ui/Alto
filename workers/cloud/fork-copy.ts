@@ -73,6 +73,8 @@ const skipped = (name) => name.startsWith("sqlite_") || name.startsWith("_cf_") 
 const q = (name) => '"' + name.replaceAll('"', '""') + '"';
 const PAGE_BYTES = 4 * 1024 * 1024;
 const PAGE_ROWS = 5000;
+// The most values one statement takes in a Durable Object.
+const PARAMS = 100;
 const sizeOf = (v) => (typeof v === "string" ? v.length * 2 : v instanceof ArrayBuffer ? v.byteLength : 8);
 
 export class Copier extends DurableObject {
@@ -110,21 +112,33 @@ export class Copier extends DurableObject {
     return { tables, after, sequences };
   }
 
+  // The read under way: the pages of a table come from one cursor, so a page never looks for its start again.
+  #reading;
+
   rows(table, after) {
     if (skipped(table.name)) return { items: [] };
-    const cols = table.columns.map(q).join(", ");
-    const cursor = table.rowid
-      ? this.ctx.storage.sql.exec("SELECT rowid, " + cols + " FROM " + q(table.name) + " WHERE rowid > ? ORDER BY rowid LIMIT ?", after ?? -9223372036854775807, PAGE_ROWS)
-      : this.ctx.storage.sql.exec("SELECT " + cols + " FROM " + q(table.name) + " LIMIT ? OFFSET ?", PAGE_ROWS, after ?? 0);
+    let reading = this.#reading;
+    // Not the page after the last one: this copier was started again meanwhile, or another table's turn came.
+    if (!reading || reading.name !== table.name || reading.next !== after) {
+      const cols = table.columns.map(q).join(", ");
+      const cursor = table.rowid
+        ? this.ctx.storage.sql.exec("SELECT rowid, " + cols + " FROM " + q(table.name) + " WHERE rowid > ? ORDER BY rowid", after ?? -9223372036854775807)
+        : this.ctx.storage.sql.exec("SELECT " + cols + " FROM " + q(table.name) + " LIMIT -1 OFFSET ?", after ?? 0);
+      this.#reading = reading = { name: table.name, rows: cursor.raw() };
+    }
     const items = [];
     let bytes = 0;
-    for (const row of cursor.raw()) {
-      items.push(row);
-      for (const v of row) bytes += sizeOf(v);
-      if (bytes >= PAGE_BYTES) break;
+    while (items.length < PAGE_ROWS && bytes < PAGE_BYTES) {
+      const row = reading.rows.next();
+      if (row.done) {
+        this.#reading = undefined;
+        return { items };
+      }
+      items.push(row.value);
+      for (const v of row.value) bytes += sizeOf(v);
     }
-    if (!items.length) return { items };
-    return { items, next: table.rowid ? items[items.length - 1][0] : (after ?? 0) + items.length };
+    reading.next = table.rowid ? items[items.length - 1][0] : (after ?? 0) + items.length;
+    return { items, next: reading.next };
   }
 
   async entries(after) {
@@ -143,9 +157,15 @@ export class Copier extends DurableObject {
     if (skipped(table.name) || !rows.length) return;
     this.ctx.storage.sql.exec("PRAGMA foreign_keys = OFF");
     const cols = (table.rowid ? ["rowid", ...table.columns] : table.columns).map((c) => (c === "rowid" ? c : q(c)));
-    const insert = "INSERT INTO " + q(table.name) + " (" + cols.join(", ") + ") VALUES (" + cols.map(() => "?").join(", ") + ")";
+    const insert = "INSERT INTO " + q(table.name) + " (" + cols.join(", ") + ") VALUES ";
+    const values = "(" + cols.map(() => "?").join(", ") + ")";
+    // Many rows a statement: with one each, a file of many small rows took minutes.
+    const most = Math.max(1, Math.floor(PARAMS / cols.length));
+    const full = insert + Array(most).fill(values).join(", ");
     this.ctx.storage.transactionSync(() => {
-      for (const row of rows) this.ctx.storage.sql.exec(insert, ...row);
+      let at = 0;
+      for (; at + most <= rows.length; at += most) this.ctx.storage.sql.exec(full, ...rows.slice(at, at + most).flat());
+      for (; at < rows.length; at++) this.ctx.storage.sql.exec(insert + values, ...rows[at]);
     });
   }
 

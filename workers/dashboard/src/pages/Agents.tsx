@@ -844,7 +844,9 @@ const hostOf = (u: string) => {
 /** An open file or connection: its app, role, who opened it, its tools (switches behind the chevron) and Close. */
 function OpenRow({ f, app, ended, onClose, onSwitch }: { f: SessionFile; app?: AppSummary; ended: boolean; onClose: () => void; onSwitch: (sw: { readOnly?: boolean; off?: string[]; refresh?: true }) => void }) {
   const [tools, setTools] = useState(false);
-  const on = f.tools.filter((t) => !f.off.includes(t) && (!f.readOnly || f.readOnlyTools.includes(t))).length;
+  // As the session relays them (workers/cloud/session-core.ts visible).
+  const reads = f.readOnly || f.viewing === true;
+  const on = f.tools.filter((t) => !f.off.includes(t) && (!reads || f.readOnlyTools.includes(t))).length;
   const name = f.kind ? f.name : (app?.name ?? f.name);
   return (
     <li className={agentsItem}>
@@ -876,16 +878,17 @@ function OpenRow({ f, app, ended, onClose, onSwitch }: { f: SessionFile; app?: A
             </button>
           </p>
           <label>
-            <input type="checkbox" checked={f.readOnly} onChange={(e) => onSwitch({ readOnly: e.target.checked })} /> Read-only tools only
+            <input type="checkbox" checked={reads} disabled={f.viewing} onChange={(e) => onSwitch({ readOnly: e.target.checked })} /> Read-only tools only
+            {f.viewing && <span className="agents-tool-writes text-muted-foreground text-[length:11px]">opened to view</span>}
           </label>
           {f.tools.map((t) => {
             const writes = !f.readOnlyTools.includes(t);
             return (
-              <label key={t} className={f.readOnly && writes ? "agents-tool-hidden text-muted-foreground" : undefined}>
+              <label key={t} className={reads && writes ? "agents-tool-hidden text-muted-foreground" : undefined}>
                 <input
                   type="checkbox"
-                  checked={!f.off.includes(t)}
-                  disabled={f.readOnly && writes}
+                  checked={!f.off.includes(t) && !(f.viewing && writes)}
+                  disabled={reads && writes}
                   onChange={(e) => onSwitch({ off: e.target.checked ? f.off.filter((x) => x !== t) : [...f.off, t] })}
                 />{" "}
                 <code>{t}</code>

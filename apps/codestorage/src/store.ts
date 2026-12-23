@@ -1,4 +1,4 @@
-// What CodeStorage keeps on this device: this origin's IndexedDB, keyed by
+// What Forge keeps on this device: this origin's IndexedDB, keyed by
 // the Alto file id, since every file of the app shares the origin.
 //   repos   one record per file opened here: its name, when it changed, and
 //           where the repository is (on the server, or here, or moved)

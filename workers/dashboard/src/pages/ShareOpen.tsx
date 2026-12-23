@@ -10,7 +10,9 @@ import {
   liveWorkerStartPath,
 } from "../lib/cloud";
 import { findOrCreateLiveFile } from "../lib/live-files";
-import { parseLiveWorkerId } from "../lib/live-workers/model";
+import { CLOUD, parseLiveWorkerId } from "../lib/live-workers/model";
+import { loadHosts } from "../lib/live-workers/saved-hosts";
+import { pressedInAlto } from "../lib/first-open";
 import { launchLinks } from "../lib/sandbox";
 import { parseDid } from "../lib/swbn/identity";
 import { fromDidFeeds } from "../lib/app-source";
@@ -20,6 +22,7 @@ import { checkUpdateUrl, fetchPublished } from "../lib/swbn/updates";
 import { relaunchTab } from "../lib/tabs";
 import { installCloudBuild } from "../lib/updates";
 import { appHash, installFrom } from "../lib/hosted";
+import { alreadyOffered, offered } from "../lib/offered";
 import { bundleUrl } from "../lib/bundle-url";
 import { backendApp, noteShellJoin, shareCall } from "../lib/backend";
 import { signIn } from "../lib/sign-in";
@@ -44,15 +47,17 @@ import { pageWait, shareOpen } from "../components/looks";
 // An app link, /a/<app DID>, opens the app on this device's file for it (made on first open); with #/<page>, on that
 // page of the app (its own hash route: /a/<gallery's DID>#/what-is-alto opens the examples gallery's What is Alto page).
 
+type Allowed = (did: string) => Promise<void>;
+
 /**
  * The app by its DID (app-source.ts fromDidFeeds): the highest build its document's AltoUpdates feeds list, the next
  * feed's when one's can't be got, read by range from its URL where it can be (src/lib/hosted.ts), else downloaded
  * straight from its host (which must send CORS).
  */
-function fromFeed(did: string, link: string): Promise<AppSummary | undefined> {
+function fromFeed(did: string, link: string, allowed: Allowed): Promise<AppSummary | undefined> {
   return fromDidFeeds(did, (best) => {
     const bundleUrl = checkUpdateUrl(best.src);
-    return linkedApp(did, best.src, best.hash, link, async () => {
+    return linkedApp(did, best.src, best.hash, link, allowed, async () => {
       if (typeof bundleUrl === "string") throw new Error(bundleUrl);
       const b = await fetchPublished(bundleUrl, "bundle");
       return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
@@ -64,14 +69,16 @@ function fromFeed(did: string, link: string): Promise<AppSummary | undefined> {
  * A link's app from `url` (installFrom: by range, else downloaded by `download`), checked as the build `hash` names and
  * run under `did`. Undefined when it couldn't be got there; a bundle that isn't the app the link names is an error.
  */
-async function linkedApp(did: string, url: string, hash: string | undefined, link: string, download: () => Promise<ArrayBuffer>): Promise<AppSummary | undefined> {
+async function linkedApp(did: string, url: string, hash: string | undefined, link: string, allowed: Allowed, download: () => Promise<ArrayBuffer>): Promise<AppSummary | undefined> {
   let failed: unknown;
   try {
     return await installFrom(url, {
+      allowed,
       did,
       hash,
       source: { kind: "url", value: link },
       fallBack: true,
+      fromLink: true,
       download: () => download().catch((e: unknown) => ((failed = e), Promise.reject(e))),
     });
   } catch (e) {
@@ -84,9 +91,11 @@ async function linkedApp(did: string, url: string, hash: string | undefined, lin
 /**
  * The app a link names, ready to run: the copy on this device (updated first
  * when the cloud holds a newer build), else a verified bundle from the cloud
- * or the publisher's feed, cached out of sight (its file goes to Recent).
+ * or the publisher's feed, cached out of sight (its file goes to Recent). `file`: the link names a file, which its app
+ * comes with; one that names the app alone brings only an app the person may add (offered.ts).
  */
-export async function appForLink(linked: string, linkedHint: string | undefined, link: string): Promise<Pick<AppSummary, "id" | "bundleId" | "name">> {
+export async function appForLink(linked: string, linkedHint: string | undefined, link: string, { file }: { file: boolean }): Promise<Pick<AppSummary, "id" | "bundleId" | "name">> {
+  const allowed = file ? alreadyOffered : offered;
   // A link to an app's old DID (from before a move: did-moves.ts) opens the app as it moved; its hint names an old build.
   const did = (await movedApp(linked)).did;
   const hint = did === linked ? linkedHint : undefined;
@@ -117,10 +126,10 @@ export async function appForLink(linked: string, linkedHint: string | undefined,
         : (hint ?? latest?.hash);
     // The cloud's copy, read by range: nothing downloaded. Downloaded whole only when that read fails.
     const cloud = best
-      ? await linkedApp(did, bundleUrl(did, best), best, link, () => fetchCloudBundle(did, best))
+      ? await linkedApp(did, bundleUrl(did, best), best, link, allowed, () => fetchCloudBundle(did, best))
       : undefined;
     // Checked as its sandbox checks it (installBundle). Cached, not on Home: the live file below goes to Recent.
-    app = cloud ?? (await fromFeed(did, link));
+    app = cloud ?? (await fromFeed(did, link, allowed));
     if (!app) throw new Error("The app for this link can't be found.");
   }
   return app;
@@ -164,7 +173,11 @@ export function ShareOpen() {
       if (!parseDid(did)) throw new Error("This link is broken. Ask for it again.");
       if (hint !== undefined && !BUNDLE_HASH.test(hint)) throw new Error("This link is broken. Ask for it again.");
       if (id && !parseLiveWorkerId(id)) throw new Error("This link is broken. Ask for it again.");
-      const app = await appForLink(did, hint, link);
+      // A file on a host this Alto isn't signed in to opens only once the person adds the host: that page offers it, and
+      // nothing asks the host anything before.
+      const host = parseLiveWorkerId(id)?.host;
+      if (host && host !== CLOUD && !(await loadHosts()).hosts.some((h) => h.id === host)) return void navigate(`/apps/${encodeURIComponent(id)}`, { replace: true });
+      const app = await appForLink(did, hint, link, { file: !!id });
       if (key && id) {
         if (dead) return;
         const yes = await new Promise<boolean>((answer) => setAsking({ app: app.name ?? "this app", answer }));
@@ -177,6 +190,7 @@ export function ShareOpen() {
           throw e;
         }
         noteShellJoin(id, key);
+        await pressedInAlto(app.id);
       }
       // Found or made in one step: this effect runs twice in development, and two at once made two files of one link.
       const liveFile = id

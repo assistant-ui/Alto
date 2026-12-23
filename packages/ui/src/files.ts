@@ -2,15 +2,12 @@
 // the rules both follow, so their lists and menus can't drift apart. A file's name and folder are what its host keeps.
 import type { FileIndex, IndexedFile, IndexedFolder } from "@alto-os/sdk";
 
-/** How the person may sort files: Files offers name and date, Browse all four. */
-export type FileSort = "name" | "kind" | "date" | "size";
-
 /** Names in the order people read them: numbers by value ("2" before "10"), case and accents not counting. */
 export const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 
-/** Files in the order the person chose; two that tie go by name. Dates and sizes run from the newest and the largest. */
-export const fileOrder = (sort: FileSort) => (a: IndexedFile, b: IndexedFile) =>
-  (sort === "date" ? (b.at ?? 0) - (a.at ?? 0) : sort === "size" ? (b.size ?? 0) - (a.size ?? 0) : sort === "kind" ? byName(a.app.name, b.app.name) : 0) || byName(a.title, b.title) || a.key.localeCompare(b.key);
+/** Files by name, or from the newest, where two that tie go by name. (Browse orders folders and apps with them, its own way.) */
+export const fileOrder = (sort: "name" | "date") => (a: IndexedFile, b: IndexedFile) =>
+  (sort === "date" ? (b.at ?? 0) - (a.at ?? 0) : 0) || byName(a.title, b.title) || a.key.localeCompare(b.key);
 
 /** The folder a file is in on its host. One the host doesn't list (someone else's, shared with the person) is the top (""). */
 export const folderOf = (index: FileIndex, f: IndexedFile) => (f.folder && index.folders.some((d) => d.host === f.host && d.id === f.folder) ? f.folder : "");

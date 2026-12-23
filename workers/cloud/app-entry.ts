@@ -1,6 +1,6 @@
 // AppEntry: the Worker entrypoint for an app's own origin and a file's address: who calls, and the way to its
 // LiveWorker (AppRunner). Moved out of worker.ts as it was.
-import { appRunner, appStore, keptDid, storageDid } from "./did-alias";
+import { appRunner, appStore, keptDid, storageDid, type StorageDid } from "./did-alias";
 import { randomId } from "./b64";
 import { NOT_OFFERED, isOffered } from "./offers";
 import { BUNDLE_HASH } from "../dashboard/src/lib/swbn/integrity";
@@ -15,7 +15,7 @@ import { isDisplayVersion, parseBuild } from "../dashboard/src/lib/swbn/release"
 import { hostsText } from "../dashboard/src/lib/swbn/network";
 import { APP_PROTOCOL, API_PREFIX, BEARER_PROTOCOL, DPOP_PROTOCOL, OriginError, bearerOf, checkShell, parseTarget, proofOf, type InstanceTarget } from "./routing";
 import { proofKey } from "./auth";
-import { liveWorkerId, type Role } from "../dashboard/src/lib/live-workers/model";
+import { liveWorkerId, parseLiveWorkerId, type Role } from "../dashboard/src/lib/live-workers/model";
 import { parseResource, parseResourcePath, resourceMetadataUrl, underResource } from "./oauth";
 import { COMPATIBILITY_DATE, configVersion } from "./runtime";
 import { toRunner } from "./runner-reset";
@@ -27,6 +27,7 @@ import { SIG_PARAM, canonicalPath, checkSig, sealAnswer, signedAnswer } from "./
 import { withoutCookies } from "./cookies";
 import { FILE_TOKEN_TYPE, TOKEN_ISSUER, TokenError, carriesPlatformToken, peekTokenType, verifyFileToken, verifyAppToken } from "./token";
 import { NO_STORE, fail, json } from "./answers";
+import { isOldStore, type AppPerson } from "./people";
 import type { AppStore, KeysRefusal } from "./app-store";
 import { sessionOfPath, sessionPath, sessionTokenFits } from "./agent-sessions";
 import { AGENT_REFUSED } from "./names";
@@ -75,7 +76,7 @@ function clientBuild(raw: string): number | undefined {
  * Alto file token as `Bearer <token>` or as git's Basic password or user (`alto git-credential`). Any other bearer is
  * "refused", and so is anything that carries one of Alto's tokens or an accounts one, however it is written
  * (another scheme, a tab, two headers joined, `Bearer <token>` as a Basic password, base64url: token.ts jwtsIn),
- * since the rest (undefined: an app's own Basic login, CodeStorage's git tokens) reaches an app its owner opened to
+ * since the rest (undefined: an app's own Basic login, Forge's git tokens) reaches an app its owner opened to
  * the web as it came. `issuers`: whose JWTs are the platform's (isPlatformJwt).
  */
 function credentialOf(auth: string | null, issuers: ReadonlySet<string>): { kind: "alto"; token: string } | { kind: "refused" } | undefined {
@@ -141,6 +142,9 @@ function forwardedHeaders(request: Request): Headers {
   return headers;
 }
 
+/** Whose id in an app a token named (people.ts), by app and id: a pair never changes. */
+const ownIds = new Map<string, string>();
+
 /** What the shell names its browser (DEVICE_HEADER). */
 const DEVICE = /^[0-9a-f-]{36}$/;
 
@@ -150,7 +154,12 @@ const CLIENT_PARAMS = new Set(["alto_v", "alto_b", "alto_h", ROLE_CAP_PARAM]);
 export class AppEntry extends WorkerEntrypoint<Env> {
   async fetch(request: Request): Promise<Response> {
     // Every answer here is app code's or carries it: none sets a cookie at Alto's origin (cookies.ts).
-    return withoutCookies(await leaving(request, () => this.#answer(request), () => streamedOn.has(request)));
+    const answer = () =>
+      this.#answer(request).catch((e: unknown) => {
+        if (!isOldStore(e)) throw e;
+        return fail("try-again", "Alto is being updated. Try again in a moment.", 503);
+      });
+    return withoutCookies(await leaving(request, answer, () => streamedOn.has(request)));
   }
 
   async #answer(request: Request): Promise<Response> {
@@ -168,6 +177,18 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       try {
         const c = await verifyDbatToken(token, [await dbatVerifyingKey(this.ctx.exports)], shellOrigins(this.env));
         claims = { sub: c.sub, aud: c.aud, exp: c.exp, lbl: await labelForId(c.aud) };
+        if (c.own) {
+          // It names the person by their id in the app: whose that is, only the app's store says.
+          const key = `${c.aud} ${c.sub}`;
+          let user = ownIds.get(key);
+          if (!user) {
+            user = (await appStore(this.ctx.exports, await storageDid(this.ctx.exports, c.aud)).userOf(c.sub)) ?? undefined;
+            if (!user) return fail("bad-token", "This token names nobody here.", 401);
+            if (ownIds.size >= 10_000) ownIds.clear();
+            ownIds.set(key, user);
+          }
+          claims.sub = user;
+        }
         // Only from the origin the broker handed it to: the browser's Origin, which a page can't set.
         if (request.headers.get("origin") !== c.origin) return fail("wrong-origin", "This token was handed to another origin.", 403);
       } catch (e) {
@@ -206,13 +227,26 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     if (direct && shellOnlyCall(url.pathname.slice(API_PREFIX.length - 1), request.method)) {
       return fail("shell-only", "Only Alto itself makes this call. An app can't delete, restore, fork, join or share a file, or change its web access, storage, agents or network.", 403);
     }
-    if (target.kind === "whoami") return json({ user: claims.sub, app: claims.aud });
+    if (target.kind === "whoami") return json({ user: await this.#idIn(app, claims.sub), app: claims.aud });
+    if (target.kind === "agree") {
+      // Who the person is, for the app to know (people.ts): they added it, or (`file`) pressed in a file someone shared.
+      if (claims.via === "cli") return fail("shell-only", "Only Alto itself says what a person agreed to.", 403);
+      if (request.method !== "POST") return fail("method", "POST.", 405);
+      const store = appStore(this.ctx.exports, app);
+      const file = parseLiveWorkerId(url.searchParams.get("file") ?? undefined);
+      if (url.searchParams.has("file")) {
+        const role: Role | null = file?.host === "cloud" ? await store.roleOf(file.name, file.key, claims.sub) : null;
+        if (!role || role === "owner") return json({ agreed: false });
+      }
+      await store.agree(claims.sub);
+      return json({ agreed: true });
+    }
     if (target.kind === "actors") {
       if (request.method !== "GET") return fail("method", "GET.", 405);
       const liveWorkers: ReturnType<AppStore["liveWorkersOf"]> = await appStore(this.ctx.exports, app).liveWorkersOf(claims.sub);
       // So the user's other devices list them without the app (ShellEntry GET /actors).
       if (liveWorkers.length) await this.ctx.exports.Inbox.getByName(claims.sub).noteApp(app);
-      // Whose a shared one is, who is in it and whether a link to it works stay the shell's (GET /actors names them).
+      // Whose a shared one is, who is in it and whether a link to it works stay the shell's (its GET /actors and /actors/people).
       return json({ actors: liveWorkers.map(({ owner: _, people: _p, peopleCount: _n, link: _l, ...a }) => a) });
     }
     if (target.kind === "trash") {
@@ -245,6 +279,9 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     if (target.kind === "create") {
       // A new LiveWorker in the cloud with a fresh key, owned by the caller.
       if (request.method !== "POST") return fail("method", "POST.", 405);
+      // An app asks its shell for a new file (alto.liveWorkers.create), which makes one only once the person pressed in
+      // an app a link brought (dashboard first-open.ts): a page's own token makes none past it.
+      if (direct) return fail("shell-only", "Ask Alto for a new file (alto.liveWorkers.create()): a page's own token makes none.", 403);
       const record: Deployed | null = BUNDLE_HASH.test(hash) ? await appStore(this.ctx.exports, app).get(hash) : null;
       if (!record) return fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash });
       if (!record.backend?.classes.includes(target.className)) {
@@ -328,6 +365,11 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     }
     const out = new Response(res.body, res);
     return sealAnswer(out);
+  }
+
+  /** The person's id in the app whose data is kept under `app` (people.ts). */
+  async #idIn(app: StorageDid, user: string): Promise<string> {
+    return ((await appStore(this.ctx.exports, app).peopleOf([user])) as Record<string, AppPerson>)[user]!.id;
   }
 
   /**
@@ -557,13 +599,14 @@ export class AppEntry extends WorkerEntrypoint<Env> {
   /**
    * The app's server Worker: its alto.server module, the build the client runs,
    * one stateless Worker per build, secrets revision, runtime version and user (the loader's key). It gets the app's
-   * secrets as env, the verified user as x-alto-user, and the network its
+   * secrets as env, the verified user's id in the app (people.ts) as x-alto-user, and the network its
    * manifest lists plus Alto's AI gateway (Gateway, props.user). A call its person's shell didn't send (`fromShell`)
    * runs only a build whose network adds no host to what they allowed (server-network.ts).
    */
   async #server(request: Request, url: URL, claims: { aud: string; lbl: string; sub: string }, hash: string, path: string, fromShell: boolean): Promise<Response> {
     const started = Date.now();
-    const store = appStore(this.ctx.exports, await storageDid(this.ctx.exports, claims.aud));
+    const kept = await storageDid(this.ctx.exports, claims.aud);
+    const store = appStore(this.ctx.exports, kept);
     const stored: { record: Deployed; code: string } | { retired: number } | { refused: KeysRefusal } | null = BUNDLE_HASH.test(hash) ? await store.serverCode(hash) : null;
     if (stored && "retired" in stored) return fail("build-retired", `The publisher retired this build's server: update the app to build ${stored.retired} or later.`, 409);
     if (stored && "refused" in stored) return fail(stored.refused.error, stored.refused.message, stored.refused.status);
@@ -601,7 +644,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       tails: [this.ctx.exports.Tail({ props: { app: record.did } })],
     }));
     const headers = forwardedHeaders(request);
-    headers.set("x-alto-user", claims.sub);
+    headers.set("x-alto-user", await this.#idIn(kept, claims.sub));
     const target = new URL(path + url.search, `https://${claims.lbl}.apps.auiusercontent.com`);
     const write = !["GET", "HEAD"].includes(request.method);
     let res: Response;

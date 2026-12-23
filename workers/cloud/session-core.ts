@@ -230,6 +230,8 @@ export interface OpenFile {
    * the app does with the role it is told. A file the person themself only views has no such cut: what a viewer may do there is the app's.
    */
   viewing?: true;
+  /** Its app knows the session by an id of its own (agent-sessions.ts sessionIdIn). None: opened before there were any, by the session's. */
+  own?: true;
   /** The agent that opened it (files.open), by its name; none: the person did. */
   by?: string;
   /** The person set its switches (setSwitches), whatever they are now: it is theirs to close from then on. */
@@ -383,7 +385,9 @@ export class SessionCore {
         at: f.at,
         ...(f.kind ? { kind: f.kind, connection: f.connection, url: f.url } : {}),
         ...(f.by ? { by: f.by } : {}),
+        ...(f.own ? { own: f.own } : {}),
         readOnly: f.readOnly === true,
+        ...(f.viewing ? { viewing: true as const } : {}),
         off: f.off ?? [],
         tools: f.tools.map((t) => t.name),
         readOnlyTools: f.tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name),

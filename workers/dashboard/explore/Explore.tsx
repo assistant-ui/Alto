@@ -11,7 +11,6 @@ import { DocReader, Docs, docIcon, docName, type Doc } from "./Docs";
 import { SearchPreview, type Found } from "./SearchPreview";
 import { PAGES, isLegal, pageAt, type Page } from "./pages";
 import { LANGUAGES, choose, chosen, detected, setTheme, theme } from "./strings";
-import { setHomeView } from "../src/lib/home-view";
 import { leave, signIn } from "../src/lib/sign-in";
 import { STARTERS } from "../src/lib/public-apps";
 
@@ -49,16 +48,6 @@ function open(app?: { name: string }) {
 /** The apps a signed-out Home starts with (src/lib/public-apps.ts). */
 const GUEST_APPS = new Set<string>(STARTERS.map((a) => a.name));
 
-/** Where Library, Bots and Chats are in the shell. The library is Home showing every app of the person's (the View menu's Library, src/lib/home-view.ts). */
-const SHELL = { library: "/", bots: "/agents", chats: "/dev/chat" };
-
-/** Into the shell at one of them: there for a member, else through sign-in. */
-function enter(page: keyof typeof SHELL) {
-  if (page === "library") setHomeView({ sets: ["library"] });
-  if (member) leave(SHELL[page]);
-  else signIn(SHELL[page]);
-}
-
 /** What search finds, by the id of its row in the dialog. */
 const FOUND = new Map<string, Found>([...apps.map((app, i) => [`app-${i}`, { app }] as const), ...docs.map((doc) => [`doc-${doc.slug}`, { doc }] as const), ...demos.map((demo) => [`demo-${demo.slug}`, { demo }] as const)]);
 
@@ -70,14 +59,14 @@ export function Explore() {
   const [tab, setTab] = useState<Tab>(DOCS_LINK ? "docs" : "apps");
   const [demo, setDemo] = useState<{ slug: string }>();
   const [dark, setDark] = useState(() => theme() === "dark");
-  // Which of the page's own pages this is (pages.ts): Explore, or what Library, Bots and Chats are before sign-in.
+  // Which of the page's own pages this is (pages.ts): Explore, the privacy policy or the terms.
   const [page, setPage] = useState<Shown>(shownAt);
   useEffect(() => {
     const back = () => setPage(shownAt());
     addEventListener("popstate", back);
     return () => removeEventListener("popstate", back);
   }, []);
-  /** A link to one of them, shown without a page load. A member's goes to the real thing in the shell. */
+  /** A link to one of them, shown without a page load. */
   const link = (path: keyof typeof PAGES, name: string) => ({
     label: name,
     href: path,
@@ -85,7 +74,6 @@ export function Explore() {
     onClick: (e: MouseEvent) => {
       e.preventDefault();
       const next = PAGES[path];
-      if (member && next !== "explore" && !isLegal(next)) return enter(next);
       if (next !== page) history.pushState(null, "", path);
       setPage(next);
       scrollTo(0, 0);
@@ -127,19 +115,14 @@ export function Explore() {
           </>
         }
         brandHref="/explore"
-        links={[
-          link("/explore", t.explore),
-          link("/explore/library", t.library),
-          link("/explore/bots", t.bots),
-          link("/explore/chats", t.chats),
-        ]}
+        links={[link("/explore", t.explore)]}
         sticky
         search={{
           label: t.searchAlto,
           placeholder: t.searchAlto,
           emptyLabel: t.noMatch,
           groups: [
-            { label: t.apps, items: apps.map((app, i) => ({ id: `app-${i}`, label: app.name, keywords: [app.description], media: <AppIcon name={app.name} {...(app.icon && { icon: app.icon })} size={20} /> })) },
+            { label: t.apps, items: apps.map((app, i) => ({ id: `app-${i}`, label: app.name, keywords: [app.description, app.finds ?? ""], media: <AppIcon name={app.name} {...(app.icon && { icon: app.icon })} size={20} /> })) },
             { label: t.docs, items: docs.map((d) => ({ id: `doc-${d.slug}`, label: docName(d), keywords: [d.summary], media: <Icon name={docIcon(d)} size={20} /> })) },
             { label: t.demos, items: demos.map((d) => ({ id: `demo-${d.slug}`, label: d.title, keywords: [d.summary], media: <Icon name={d.icon} size={20} /> })) },
           ],
@@ -193,23 +176,7 @@ export function Explore() {
               )}
             </div>
           </section>
-        ) : (
-          // Signed out there is nothing of the person's to show: the page's name, what will be here, and the ways on.
-          <section key={page} className="ex-empty" aria-labelledby="ex-empty-name">
-            <h1 id="ex-empty-name">{t[page]}</h1>
-            <p>{t[`${page}Empty`]}</p>
-            <div>
-              {page === "library" ? (
-                <Button variant="outline" onClick={link("/explore", t.explore).onClick}>
-                  {t.explore}
-                </Button>
-              ) : null}
-              <Button variant="outline" onClick={() => enter(page)}>
-                {label}
-              </Button>
-            </div>
-          </section>
-        )}
+        ) : null}
         <DocReader doc={doc} onOpen={setDoc} onClose={() => setDoc(undefined)} />
         <AppDetails app={detail} t={t} add={() => open(detail)} onClose={() => setDetail(undefined)} />
       </main>

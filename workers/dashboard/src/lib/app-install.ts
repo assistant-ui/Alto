@@ -18,6 +18,7 @@ import { sha256Hex } from "./swbn/digest";
 import { installBundle, listApps, verifySigned, type AppSummary, type InstalledApp } from "./apps";
 import { readBundleMeta } from "./bundle-meta";
 import { CloudError } from "./cloud";
+import { addedByPerson } from "./first-open";
 import { isSigned } from "./swbn/integrity";
 import { type ManifestInfo } from "./swbn/manifest";
 import { BUNDLE_MAX_BYTES } from "./swbn/updates";
@@ -94,5 +95,6 @@ export async function requestInstall(asker: InstalledApp, bytes: unknown): Promi
   const [install] = await prompts.ask({ appName: shownName(asker.name, asker.bundleId), icon: asker.icon, appKey: asker.key, publisher: authorLine(asker), ...what, name: shownName(what.name, what.did), ...(what.installed ? { installed: { ...what.installed, name: shownName(what.installed.name, what.did) } } : {}) });
   if (!install || what.installed?.kind === "current" || what.installed?.kind === "moving") throw new CloudError("declined", `${what.name} wasn't installed.`);
   const same = what.installed?.kind === "open" && (await listApps()).find((a) => a.bundleId === what.did);
+  if (same) await addedByPerson(same.id);
   return same || installBundle(bytes as ArrayBuffer, { kind: "file", value: `${what.name}.wbn` });
 }

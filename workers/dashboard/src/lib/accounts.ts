@@ -25,7 +25,7 @@ export interface ShellAccount {
 }
 
 /** The signed-in accounts, the Alto Cloud first, then hosts in the order they were added. */
-function accountsOf(cloud: Account, saved: SavedHosts | null): ShellAccount[] {
+export function accountsOf(cloud: Account, saved: SavedHosts | null): ShellAccount[] {
   const out: ShellAccount[] = [];
   if (cloud.status === "signed-in") {
     const u = cloud.user;

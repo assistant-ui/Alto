@@ -1,4 +1,4 @@
-// CodeStorage's LiveWorker (alto.actors.Repo): each file is one git
+// Forge's LiveWorker (alto.actors.Repo): each file is one git
 // repository, held in this LiveWorker's own SQLite (sqlfs.ts), and this
 // class's fetch() is its git server.
 //
@@ -334,9 +334,9 @@ export class Repo extends DurableObject<Env> {
       const token = basicPassword(request.headers.get("authorization"));
       const row = token?.startsWith(TOKEN_PREFIX) ? this.#rows(`SELECT id, user FROM tokens WHERE hash = ? AND file = ?`, await sha256(token), this.#file())[0] : undefined;
       if (!row) {
-        return new Response("Sign in with a git access token from CodeStorage (Clone → Git access tokens) as the password.\n", {
+        return new Response("Sign in with a git access token from Forge (Clone → Git access tokens) as the password.\n", {
           status: 401,
-          headers: { "www-authenticate": 'Basic realm="CodeStorage", charset="UTF-8"', "content-type": "text/plain" },
+          headers: { "www-authenticate": 'Basic realm="Forge", charset="UTF-8"', "content-type": "text/plain" },
         });
       }
       const m = await this.env.alto.members();
@@ -506,7 +506,7 @@ export class Repo extends DurableObject<Env> {
     if (parts[0] === "tokens") {
       // A git token acts with its person's whole role, for as long as they hold it: only they make one, on this page,
       // never an agent or a CLI acting for them (it would outlast its grant and its cap).
-      if (caller.via || caller.agent) return error(403, "forbidden", "Git access tokens are made on CodeStorage's page, by their person.");
+      if (caller.via || caller.agent) return error(403, "forbidden", "Git access tokens are made on Forge's page, by their person.");
       if (parts[1] === "people") return this.#peoplesTokens(request, parts[2], caller);
       return this.#tokens(request, parts[1], caller.user);
     }

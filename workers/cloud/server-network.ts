@@ -23,6 +23,9 @@ export function allowNetwork(kv: NetworkKv, user: string, network: Network): voi
   if (added.length || !kept) kv.put(key(user), [...(kept ?? []), ...added]);
 }
 
+/** Whether the person's shell ever ran a build here (people.ts). */
+export const knowsNetwork = (kv: NetworkKv, user: string): boolean => kv.get(key(user)) !== undefined;
+
 /** The hosts a build with `network` adds to what the person allowed ("public": any). None: it runs. */
 export function unallowedHosts(kv: NetworkKv, user: string, network: Network): string[] {
   return addedHosts(kv.get<Network>(key(user)) ?? [], network);

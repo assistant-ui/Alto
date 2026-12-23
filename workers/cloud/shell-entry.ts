@@ -1,7 +1,7 @@
 // ShellEntry: the Worker entrypoint the shell (the dashboard) calls: the cloud's API for the person signed in there.
 // Moved out of worker.ts as it was.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { appRunner, appStore, forAccount, forDevices, keptDid, movedTo, publicDid, storageDid } from "./did-alias";
+import { appRunner, appStore, forAccount, forDevices, keptDid, movedTo, publicDid, storageDid, storeOf } from "./did-alias";
 import { BUNDLE_HASH } from "../dashboard/src/lib/swbn/integrity";
 import { MEMBERS_ONLY, NotAMember, SignInUnavailable, accountsAuth, sharedVerify, membershipOf } from "./auth";
 import { labelForId, labelForUrl, parseDid } from "../dashboard/src/lib/swbn/identity";
@@ -34,6 +34,7 @@ import { type AiDecision, type AiSummary, type SpendLimit } from "../dashboard/s
 import { MAX_UPLOAD_BYTES, SECRETS_TOO_BIG } from "./secrets";
 import { fromBase64 } from "../dashboard/src/lib/swbn/keys";
 import { ROOT, type DriveFile } from "./drive";
+import { filePeople } from "./file-people";
 import { cleanHandle } from "../dashboard/src/lib/handles";
 import { addressPath } from "../dashboard/src/lib/address";
 import { MAX_REPORTS_BYTES, SHELL_APP, errorReportLines, isReportApp, reportEvent, urlAppReportId } from "../dashboard/src/lib/error-reports";
@@ -41,6 +42,7 @@ import { MAX_PERF, MAX_PERF_BYTES, readPerfReports, reportVersion } from "../das
 import { TOKEN_LIFETIME_S, importSigningKey, isJkt, mintAppToken, type SigningKey } from "./token";
 import { closeBroker, cloudDbatStore, mintFor, openBroker, type MintResult, type Requester } from "./dbat";
 import type { By } from "./decided";
+import { isOldStore, type AppPerson } from "./people";
 import { fail, json } from "./answers";
 import { RECOVERY_LOG_PAGE } from "./recovery-log-page";
 import { agentsRoute } from "./agent-sessions-routes";
@@ -120,8 +122,10 @@ function driveOp(body: Record<string, unknown> | null): DriveOp | undefined {
     if (op === "save") return { op, app, id, name: body!.name, folder: str(body!.folder) ?? ROOT };
     return { op, app, id, folder: str(body!.folder) ?? ROOT, ...(from !== undefined ? { from } : {}) };
   }
-  if (op === "mkdir") return { op, name: body!.name, parent: str(body!.parent) ?? ROOT };
-  if (op === "folder" && id) return { op, id, ...(body!.name !== undefined ? { name: body!.name } : {}), ...(str(body!.parent) !== undefined ? { parent: str(body!.parent) } : {}) };
+  // A folder's look goes along as it came: drive.ts says what one is.
+  const look = { ...(body?.color !== undefined ? { color: body.color } : {}), ...(body?.icon !== undefined ? { icon: body.icon } : {}) };
+  if (op === "mkdir") return { op, name: body!.name, parent: str(body!.parent) ?? ROOT, ...look };
+  if (op === "folder" && id) return { op, id, ...(body!.name !== undefined ? { name: body!.name } : {}), ...(str(body!.parent) !== undefined ? { parent: str(body!.parent) } : {}), ...look };
   if (op === "rmdir" && id) return { op, id };
   return undefined;
 }
@@ -568,7 +572,27 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
   async dbatMint(input: { via: "refresh" | "broker"; cookie: string; requester: Requester; issuer: string; ownShell: boolean; current?: string | null }): Promise<MintResult> {
     if (!shellOrigins(this.env).includes(input.issuer)) return { ok: false, error: "invalid_request" };
     const { current, ...mint } = input;
-    const r = await mintFor((sub) => cloudDbatStore(this.#dbatStore(sub), current), (await this.#dbatKey()).signing, mint);
+    // An app's token names the person by their id in that app (people.ts).
+    const idIn = async (sub: string, did: string) => {
+      const store = await this.#storeOf(did);
+      for (let tries = 1; ; tries++) {
+        try {
+          return ((await store.peopleOf([sub])) as Record<string, AppPerson>)[sub]!.id;
+        } catch (e) {
+          // As before ids, for the minutes a deploy takes to reach the app's store.
+          if (isOldStore(e)) return undefined;
+          if (tries === 3) throw e;
+        }
+      }
+    };
+    let r: MintResult;
+    try {
+      r = await mintFor((sub) => cloudDbatStore(this.#dbatStore(sub), current), (await this.#dbatKey()).signing, mint, undefined, idIn);
+    } catch (e) {
+      // No token rather than one naming the account: the broker asks again from its own cookie.
+      log("dbat-error", { error: e instanceof Error ? e.message.slice(0, 200) : String(e) });
+      r = { ok: false, error: "no_refresh" };
+    }
     if (r.ok) log("dbat-token", { via: input.via, kind: "client_id" in input.requester ? "shell" : "app" });
     else log("dbat-refused", { via: input.via, error: r.error });
     return r;
@@ -641,7 +665,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
 
   /** `did`'s app's store, under the DID its data is kept by (did-alias.ts). */
   async #storeOf(did: string): Promise<any> {
-    return appStore(this.ctx.exports, await storageDid(this.ctx.exports, did));
+    return storeOf(this.ctx.exports, did);
   }
 
   /**
@@ -860,7 +884,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
 
   /**
    * The person's file tree (workers/cloud/drive.ts). GET /drive: their folders and files' names. POST /drive { op, … }:
-   * rename, move, save, mkdir, folder (rename or move one), rmdir.
+   * rename, move, save, mkdir, folder (rename or move one, or change its look), rmdir.
    */
   async #drive(request: Request, path: string, user: string): Promise<Response> {
     const drive = this.ctx.exports.Drive.getByName(user);
@@ -1236,6 +1260,8 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       // The user's LiveWorkers of every app, each with its app (its newest build here, for a device without it),
       // its name and folder (their Drive; a shared one's name is its owner's), and their folders.
       // And their Trash in every app, so a device without an app still lists (and restores) its deleted files.
+      // Home and opening a file wait for this answer: who is in the shared ones is /actors/people.
+      const began = Date.now();
       const per = await Promise.all(
         ((await this.ctx.exports.Inbox.getByName(user).apps()) as string[]).map(async (kept) => {
           // Noted under the DID the app's data is kept by; listed under its newest (did-alias.ts).
@@ -1290,29 +1316,22 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
           got.forEach((d) => d && named.set(`${d.app} ${d.id}`, { name: d.name, path: pathOf(theirHandle, d.path) }));
         }),
       );
-      // Who is in each shared one, as Alto last saw them: a name (else their handle), a picture and their role. Never an email.
-      const ids = [...new Set(files.flatMap((f) => f.people?.map((p) => p.id) ?? []))];
-      const seen = new Map(await Promise.all(ids.map(async (id) => [id, (await this.ctx.exports.Inbox.getByName(id).profile().catch(() => null)) as Profile | null] as const)));
-      const nameless = ids.filter((id) => !seen.get(id)?.name);
-      const handles: Record<string, string> = nameless.length ? await directory.handlesOf(nameless).catch(() => ({})) : {};
-      const shown = ({ id, role }: { id: string; role: Role }) => {
-        const p = seen.get(id);
-        return { name: p?.name ?? (handles[id] ? `@${handles[id]}` : "Someone"), role, ...(p?.image ? { image: p.image } : {}), ...(id === user ? { you: true as const } : {}) };
-      };
+      log("files-listed", { ms: Date.now() - began, apps: per.length, files: files.length, owners: others.length });
       return json({
         handle,
         folders: mine.folders,
         trash: per.flatMap((p) => p.trash),
-        files: files.map(({ owner, kept, people, ...f }) => {
+        files: files.map(({ owner, kept, people: _p, peopleCount: _n, ...f }) => {
           const d = named.get(`${kept} ${f.id}`);
           return {
             ...f,
-            ...(people ? { people: people.map(shown) } : {}),
             ...(d ? { title: d.name, ...(d.draft ? { draft: true as const } : { ...(owner === user && d.folder && d.folder !== ROOT ? { folder: d.folder } : {}), ...(d.path ? { path: d.path } : {}) }) } : {}),
           };
         }),
       });
     }
+    // Who is in each of the user's shared files, by the file's id: Browse alone asks (file-people.ts).
+    if (path === "/actors/people" && request.method === "GET") return json({ files: await filePeople(this.ctx.exports, user) });
     // A change made under one account (the shell's grant outbox names it, ?as=) never lands in another's.
     const as = new URL(request.url).searchParams.get("as");
     if (as !== null && as !== user) return fail("other-user", "Someone else is signed in here now. This change waits for its own account.", 409);

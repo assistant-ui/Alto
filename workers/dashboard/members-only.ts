@@ -30,7 +30,7 @@ export const EXPLORE = "/explore/";
 export function isLandingFile(pathname: string): boolean {
   return normalize(pathname).startsWith(EXPLORE);
 }
-/** One of the landing page's own pages (explore/pages.ts): /explore, and Library, Bots and Chats as they are signed out. */
+/** One of the landing page's own pages (explore/pages.ts): /explore, the privacy policy and the terms. */
 export const isLandingPage = (pathname: string): boolean => pageAt(pathname) !== undefined;
 
 /**

@@ -3,10 +3,9 @@
 // their password, and the shell trades the code (PKCE S256) for an opaque host token bound to its DPoP key.
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { validateHeaderValue } from "node:http";
-import { cookieOf } from "../../../workers/cloud/cookies.ts";
 import { checkedGet, systemLookup, type Lookup } from "./egress.ts";
 import { b64url, dpopKey, sha256, type ReplayStore } from "./dpop.ts";
-import { HOST_API } from "./kit.ts";
+import { HOST_API, cookieOf } from "./kit.ts";
 import { checkPassword, lockout } from "./password.ts";
 import type { Sessions } from "./session.ts";
 import type { Store, TokenRow } from "./store.ts";

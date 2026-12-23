@@ -26,7 +26,7 @@ let revealed = false;
 export type Place = { id: string; label: string; hint: string; slow: { channel: string; seconds: number } };
 
 /** A message on its way: shown at once, under its stream's newest, until the file has it. */
-export type Pending = { id: string; channel: string; thread?: string; text: string; replyTo?: string; files?: Upload[]; at: number; failed?: boolean };
+export type Pending = { id: string; channel: string; thread?: string; text: string; replyTo?: string; files?: Upload[]; at: number; failed?: boolean; /** The file has it. */ sent?: boolean };
 
 /** Messages by one author within this long of the one before show under one name. */
 const RUN_MS = 5 * 60_000;
@@ -476,8 +476,73 @@ function EditField({ text, blank, onSave, onCancel }: { text: string; blank: boo
   );
 }
 
-/** What the person writes in a stream, kept per stream while the page is open. */
+/** What the person writes in a stream, as this page has it. */
 const drafts = new Map<string, string>();
+// This browser keeps them too, so a restart of the page loses none: by the community's file and the person, whom the page
+// knows a moment after it opens (draftsOf). Nobody else's are ever shown, and they go once someone else opens a community
+// on the same host, or one opens signed out (dropDrafts).
+const DRAFTS = "community:draft:";
+/** Where this page's are kept: "<file>:<person>:". Unset until the person is known. */
+let mine: string | undefined;
+const keptKeys = () => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!).filter((k) => k.startsWith(DRAFTS));
+const draftOf = (stream: string) => drafts.get(stream) ?? "";
+function setDraft(stream: string, text: string) {
+  drafts.set(stream, text);
+  if (mine === undefined) return;
+  try {
+    if (text) localStorage.setItem(DRAFTS + mine + stream, text);
+    else localStorage.removeItem(DRAFTS + mine + stream);
+  } catch {
+    // Storage full or blocked: keepDrafts says so.
+  }
+}
+/** Two drafts of one stream as one: neither twice. */
+const both = (one: string, two: string) => (one.includes(two) ? one : two.includes(one) ? two : `${one}\n${two}`);
+
+/**
+ * The page is `person`'s, in the community `file`: the drafts this browser kept for them are here again, before what they
+ * wrote since it opened, and anyone else's on this file's host go. The composers read theirs again after it.
+ */
+export function draftsOf(file: string, person: string) {
+  const next = `${file}:${person}:`;
+  if (mine === next) return;
+  // Someone else signed in while the page stayed: what it has was theirs.
+  if (mine !== undefined) drafts.clear();
+  mine = next;
+  try {
+    // "<host>-<class>-<key>": a person's id is the host's, so another host's drafts are left alone.
+    const host = `${DRAFTS}${file.replace(/-[A-Z].*$/, "")}-`;
+    for (const key of keptKeys()) {
+      if (key.startsWith(DRAFTS + mine)) {
+        const stream = key.slice((DRAFTS + mine).length);
+        setDraft(stream, both(localStorage.getItem(key)!, draftOf(stream)));
+      } else if ((key.startsWith(host) || key.startsWith(`${DRAFTS}${file}:`)) && !key.includes(`:${person}:`)) localStorage.removeItem(key);
+    }
+  } catch {
+    // Storage blocked: the page's own drafts are all there are.
+  }
+  for (const [stream, text] of drafts) setDraft(stream, text);
+}
+/** Nobody is signed in: every draft kept here goes. */
+export function dropDrafts() {
+  try {
+    for (const key of keptKeys()) localStorage.removeItem(key);
+  } catch {
+    // Storage blocked: none were kept.
+  }
+}
+/** Before the page restarts: whether this browser has every draft of this page. Another window's in the same stream is kept too. */
+export function keepDrafts(): boolean {
+  const written = [...drafts].filter(([, text]) => text.trim());
+  if (!written.length) return true;
+  if (mine === undefined) return false;
+  try {
+    for (const [stream, text] of written) localStorage.setItem(DRAFTS + mine + stream, both(localStorage.getItem(DRAFTS + mine + stream) ?? "", text));
+    return true;
+  } catch {
+    return false;
+  }
+}
 /** When the person last wrote from this page in each channel in slow mode, for its wait. The file keeps its own. */
 const sentAt = new Map<string, number>();
 
@@ -496,7 +561,7 @@ function useSlow(channel: string, slow: number): number {
 /** Puts a message's words back in its stream's composer, before what was typed since. It never went, so slow mode doesn't count it. */
 export function putBack(p: Pending) {
   const stream = p.thread ?? p.channel;
-  drafts.set(stream, [p.text, drafts.get(stream)].filter(Boolean).join("\n"));
+  setDraft(stream, [p.text, draftOf(stream)].filter(Boolean).join("\n"));
   sentAt.delete(p.channel);
 }
 
@@ -518,7 +583,7 @@ function Composer({ place, returned, mentionable, replying, replyName, replyAgen
   onSend: (text: string) => void;
 }) {
   const { channel, seconds: slow } = place.slow;
-  const [text, setText] = useState(() => drafts.get(place.id) ?? "");
+  const [text, setText] = useState(() => draftOf(place.id));
   const wait = useSlow(channel, slow);
   const hint = wait ? `Slow mode: you can write again in ${wait} s` : slow ? `${place.hint} (slow mode: one every ${slow < 60 ? `${slow} s` : `${slow / 60} min`})` : place.hint;
   const box = useRef<HTMLTextAreaElement>(null);
@@ -529,9 +594,9 @@ function Composer({ place, returned, mentionable, replying, replyName, replyAgen
   // Words put back before a draft may be too many: they stay here to be cut.
   const long = [...text].length > LIMITS.chars;
   const ready = !uploading && !long && !wait && (!!text.trim() || uploads.length > 0);
-  useEffect(() => void drafts.set(place.id, text), [place.id, text]);
+  useEffect(() => setDraft(place.id, text), [place.id, text]);
   // A message put back is in the draft by now.
-  useEffect(() => setText(drafts.get(place.id) ?? ""), [returned]);
+  useEffect(() => setText(draftOf(place.id)), [returned]);
   useEffect(() => {
     if (!replying) return;
     box.current?.focus();

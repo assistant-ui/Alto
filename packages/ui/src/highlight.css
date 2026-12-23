@@ -1,5 +1,5 @@
 /* Code in color, for highlight.ts's HTML: highlight.js's classes in GitHub's colors, light and dark. An app that shows
-   code imports it beside styles.css (CodeStorage, Bakeoff). */
+   code imports it beside styles.css (Forge, Bakeoff). */
 :root {
   --hl-keyword: #cf222e;
   --hl-string: #0a3069;

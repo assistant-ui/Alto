@@ -99,10 +99,10 @@ export function parseRefreshCookie(v: string | undefined): RefreshCookie | undef
 /** A DBAT token for `aud`, to the window on `origin`. */
 export async function mintDbatToken(
   key: SigningKey,
-  c: { iss: string; aud: string; sub: string; origin: string; scope: string },
+  c: { iss: string; aud: string; sub: string; origin: string; scope: string; own?: true },
   now = Date.now(),
 ): Promise<string> {
-  const { token } = await signPlatformJwt(key, DBAT_TOKEN_TYPE, { iss: c.iss, aud: c.aud, sub: c.sub, origin: c.origin, scope: c.scope }, DBAT_TOKEN_S, now);
+  const { token } = await signPlatformJwt(key, DBAT_TOKEN_TYPE, { iss: c.iss, aud: c.aud, sub: c.sub, origin: c.origin, scope: c.scope, ...(c.own ? { own: true } : {}) }, DBAT_TOKEN_S, now);
   return token;
 }
 
@@ -112,6 +112,8 @@ export interface DbatClaims {
   /** The app's DID. */
   aud: string;
   sub: string;
+  /** `sub` is the person's id in this app alone (mintFor subFor), never the account's. */
+  own?: true;
   /** The origin the broker handed it to: the app's. */
   origin: string;
   scope: "app";
@@ -316,13 +318,15 @@ export async function closeBroker(store: (sub: string) => DbatStoreLike, value: 
 /**
  * A token for `requester`, from a refresh cookie (`via: "refresh"`) or a broker cookie (`"broker"`), and the refresh
  * cookie to hold next. The requester was checked by the caller (its origin against its DID and chain, or a shell's
- * against its CIMD); `ownShell` says the shell is this host's own.
+ * against its CIMD); `ownShell` says the shell is this host's own. `subFor`: the id an app's token names the person by, on
+ * a host whose people have one for each app; undefined names them as the host does.
  */
 export async function mintFor(
   store: (sub: string) => DbatStoreLike,
   key: SigningKey,
   input: { via: "refresh" | "broker"; cookie: string; requester: Requester; issuer: string; ownShell: boolean },
   now = Date.now(),
+  subFor?: (sub: string, did: string) => Promise<string | undefined>,
 ): Promise<MintResult> {
   const r = input.requester;
   const aud = "client_id" in r ? r.client_id : r.did;
@@ -344,6 +348,7 @@ export async function mintFor(
     if (!used.ok) return used;
     sub = c.sub;
   }
-  const token = await mintDbatToken(key, { iss: input.issuer, aud, sub, origin: r.origin, scope: "client_id" in r ? "shell" : "app" }, now);
+  const own = "client_id" in r ? undefined : await subFor?.(sub, r.did);
+  const token = await mintDbatToken(key, { iss: input.issuer, aud, sub: own ?? sub, origin: r.origin, scope: "client_id" in r ? "shell" : "app", ...(own !== undefined ? { own: true as const } : {}) }, now);
   return { ok: true, token, expires_in: DBAT_TOKEN_S, refresh: ["r1", subOut(sub), family, next].join(".") };
 }

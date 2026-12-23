@@ -6,7 +6,7 @@ import { Menu, MenuItem, MenuSeparator, MenuSub } from "../components/Menu";
 import { Icon } from "../components/Icon";
 import { Skeleton, SkeletonWait } from "../components/SkeletonReveal";
 import { ago } from "alto-ui/ago";
-import { getApp, isDevBuild, onAppsChanged, type InstalledApp } from "../lib/apps";
+import { asQueued, getApp, isDevBuild, onAppsChanged, type InstalledApp } from "../lib/apps";
 import { loadOwnFiles, ownFolders, startLists, type Own, type OwnFiles } from "../lib/app-files";
 import { filesChange } from "../lib/files-app";
 import { filesUnread, useAccount } from "../lib/cloud";
@@ -108,7 +108,7 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
   const pane = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const read = () => void getApp(appId).then((a) => setApp(a ?? null));
+    const read = () => void getApp(appId).then((a) => setApp(a ? asQueued(a) : null));
     read();
     return onAppsChanged(read);
   }, [appId]);
@@ -228,7 +228,7 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
         open: () => {},
         askFork: async () => false,
         // The page asked already, of every file selected, and says so (deleteGuards).
-        askDelete: async () => true,
+        askGone: async () => true,
       },
       true,
     );

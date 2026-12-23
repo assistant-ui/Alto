@@ -56,6 +56,7 @@ import { sha256Hex, sha512Hex } from "./swbn/digest";
 import { confirmTrust, hiddenBootFrame } from "./sandbox-frame";
 import { bootTarget } from "./origins";
 import { DEV_ORIGINS } from "./remote-apps";
+import { readBundleMeta } from "./bundle-meta";
 import { isSigned, namedBundle, parseSignedBundle, type SignedBundle } from "./swbn/integrity";
 import { didFeeds, pinRefuses } from "./app-source";
 import { readCapped } from "./swbn/did-fetch";
@@ -340,8 +341,12 @@ async function download(app: InstalledApp, entry: UpdateEntry): Promise<ArrayBuf
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 }
 
-/** A late feed answer must never undo a channel change, manual install, or newer queued build. */
-async function queueUpdate(app: InstalledApp, pending: NonNullable<UpdateState["pending"]>, pendingBundle: InstalledApp["pendingBundle"]): Promise<CheckResult> {
+/**
+ * A late feed answer must never undo a channel change, manual install, or newer queued build. `meta`: the queued
+ * build's name and icon, which the app's lists show until it applies (apps.ts asQueued).
+ */
+async function queueUpdate(app: InstalledApp, build: NonNullable<UpdateState["pending"]>, meta: { name?: string; icon?: string }, pendingBundle?: InstalledApp["pendingBundle"]): Promise<CheckResult> {
+  const pending = { ...build, name: meta.name ?? app.name, icon: meta.icon };
   await updateApp(app.id, { pendingBundle, updates: { pending, available: undefined, lastError: undefined } }, {
     notify: true,
     when: (fresh) => fresh.hash === app.hash && fresh.bundleId === app.bundleId && feedUrl(fresh) === feedUrl(app) &&
@@ -363,7 +368,7 @@ async function apply(app: InstalledApp, entry: UpdateEntry, defer = false): Prom
   }
   const bundle = await download(app, entry);
   const staged = await stage(app, bundle, !defer);
-  if (defer) return queueUpdate(app, { ...releaseOf(staged), hash: staged.hash }, bundle);
+  if (defer) return queueUpdate(app, { ...releaseOf(staged), hash: staged.hash }, readBundleMeta(staged.verified.inner), bundle);
   await swapIn(app, bundle, staged);
   return { status: "updated", version: staged.version, build: staged.build };
 }
@@ -376,7 +381,7 @@ async function moveHosted(app: InstalledApp, entry: UpdateEntry, defer: boolean)
   const got = releaseOf(read.manifest);
   checkUpdate({ did: read.did, hash: read.hash, release: got, network: read.manifest.network, signed: read.head.signed }, app, { from: "feed", src: entry.src }, entry);
   if (defer) {
-    return queueUpdate(app, { ...got, src: entry.src, hash: read.hash }, undefined);
+    return queueUpdate(app, { ...got, src: entry.src, hash: read.hash }, read);
   }
   await saveHosted(read, app.source ?? { kind: "url", value: entry.src }, { updating: app });
   return { status: "updated", version: got.version, build: got.build };
@@ -688,7 +693,7 @@ function installHostBuild(id: string, url: string, now: () => boolean): Promise<
       const bundle = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
       const swapNow = now();
       const staged = await stage(app, bundle, swapNow);
-      if (!swapNow) return queueUpdate(app, { ...releaseOf(staged), hash: staged.hash }, bundle);
+      if (!swapNow) return queueUpdate(app, { ...releaseOf(staged), hash: staged.hash }, readBundleMeta(staged.verified.inner), bundle);
       await swapIn(app, bundle, staged);
       return { status: "updated", version: staged.version, build: staged.build };
     } catch (error) {

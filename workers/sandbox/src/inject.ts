@@ -375,12 +375,22 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     if (new URL(was).hash !== location.hash) window.dispatchEvent(new HashChangeEvent("hashchange", { oldURL: was, newURL: location.href }));
   });
 
-  // The shell has a newer build for this frame: what the page still holds (in-use.ts).
+  // The shell has a newer build for this frame: what the page still holds (in-use.ts), and whether the app wants a say
+  // (`asks`: alto.onRestart, which leaves its answer at "alto:on-restart"). Then, once nothing else waits, its word:
+  // `saved` true or false, or none when it threw or left it to Alto.
   const inUse = use();
+  const onRestart = () => (window as unknown as Record<string, unknown>)["alto:on-restart"];
   window.addEventListener("message", (e) => {
     if (e.source !== window.parent || e.origin !== target) return;
     const d = e.data as { type?: unknown; id?: unknown } | null;
-    if (d && d.type === "alto:use" && typeof d.id === "string") post({ type: "alto:use:reply", id: d.id, ...inUse() });
+    if (d && d.type === "alto:use" && typeof d.id === "string") post({ type: "alto:use:reply", id: d.id, ...inUse(), asks: typeof onRestart() === "function" });
+    if (d && d.type === "alto:may-restart" && typeof d.id === "string") {
+      const { id } = d;
+      const answer = (saved?: unknown) => post({ type: "alto:may-restart:reply", id, ...(typeof saved === "boolean" && { saved }) });
+      void Promise.resolve()
+        .then(() => (onRestart() as () => unknown)())
+        .then(answer, () => answer());
+    }
   });
 
   // A pinch over this frame that the browser gave the shell instead (workers/dashboard/src/lib/frame-pinch.ts):

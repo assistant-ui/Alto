@@ -1,6 +1,6 @@
 // How two versions of a text differ, line by line, and those lines drawn as a code diff (DiffRows): both line numbers,
 // added lines green and removed red, a changed line's changed words darker. For apps that show code or text changing
-// (CodeStorage's commits, Bakeoff's runs against a base, Blueprints' changes: the unified diff its LiveWorker makes, and
+// (Forge's commits, Bakeoff's runs against a base, Blueprints' changes: the unified diff its LiveWorker makes, and
 // the Board's pull requests: a patch GitHub made, patchLines, side by side too, splitRows). The `diff` package does the
 // diffing. What a page knows of a change before it diffs it is alto-ui/diff-counts'.
 import { diffWordsWithSpace, structuredPatch } from "diff";
@@ -232,7 +232,7 @@ const INK = { add: "text-emerald-800 dark:text-emerald-200", del: "text-rose-800
 export const DIFF_ROWS = 2000;
 
 /**
- * A diff's rows, the one way Alto draws a code diff (CodeStorage's commits, Bakeoff's runs, Blueprints' changes): each
+ * A diff's rows, the one way Alto draws a code diff (Forge's commits, Bakeoff's runs, Blueprints' changes): each
  * hunk under a header saying where it starts, each line with both its numbers, tinted, a changed line's changed words
  * marked (wordsIn), long lines wrapped. Every row says its kind (data-kind: hunk, add, del, same); a line says its place
  * in the new text (data-line; a removed line, the place it left), which Blueprints quotes a selection by. No rows at all

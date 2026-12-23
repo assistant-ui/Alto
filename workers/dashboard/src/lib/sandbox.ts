@@ -1,7 +1,7 @@
-import { getApp, onAppsChanged, replaced, sameInstall, sandboxTrust, updateApp, type InstalledApp, type VerifiedSummary } from "./apps";
+import { getApp, onAppsChanged, replaced, sameInstall, sandboxTrust, updateApp, type AppSummary, type InstalledApp, type VerifiedSummary } from "./apps";
 import { authorLine } from "./publisher";
 import { asTrust, canOpenCached, PUBLISHER_REQUIRED, type Trust } from "./swbn/identity";
-import { backendApp, serveBackend, uploadedBuild, warmBackend } from "./backend";
+import { backendApp, serveBackend, tellAgreed, uploadedBuild, warmBackend } from "./backend";
 import { appHash, isHosted, readHosted, saveHosted } from "./hosted";
 import { checkLoadedBuild } from "./loaded-build";
 import { hex, sha256, sha256Hex } from "./swbn/digest";
@@ -24,11 +24,11 @@ import { DEVICE, hostLabel, moveToHost, newOf, openHomeFile } from "./files";
 import { findOwnFile, listOwn, loadOwnFiles, ownFolderId, recentOwn } from "./app-files";
 import { saveTab } from "./drafts";
 import { createFile, isCloudDraft, pickFiles, saveFile } from "./picker";
-import { allFiles, BROWSE_ASKS_AGAIN, closeOpenWebOf, filesChange, liveFileToOpen } from "./files-app";
+import { addLocation, allFiles, BROWSE_ASKS_AGAIN, closeOpenWebOf, DROP, dropListed, FAVORITE, favorite, filesChange, FORK, forkListed, LEAVE, leave, liveFileToOpen, NEW_APP, NEW_LOCATION, OFF_HOME, offHome, REMOVE, removeListed, TOOLS, toolsOf, UNFAVORITE } from "./files-app";
 import { isBrowseApp, mayListFiles } from "./public-apps";
 import { say } from "./say";
 import { askOwner } from "./owner-prompts";
-import { askDelete } from "./delete-question";
+import { askGone } from "./delete-question";
 import { requestOpenWeb } from "./open-web";
 import { requestInstall } from "./app-install";
 import { openApp } from "./files";
@@ -39,6 +39,7 @@ import { serveLiveFile } from "../livefile/serve";
 import { logFromMessage, markRunning, pushLog } from "./logs";
 import { appForLaunch, noteOpen, updateNow } from "./updates";
 import { whenQuiet } from "./build-moves";
+import { firstPress, nextPress, pressedIn, unpressed, waitsForPress } from "./first-open";
 import { holds } from "./let-go";
 import { PRODUCT_NAME } from "../name";
 import { appVisible } from "./pwa";
@@ -63,6 +64,7 @@ import { serveEmbeds, type EmbedOf, type EmbedShell } from "./embeds";
 import { fileToEmbed } from "./embed-file";
 import { addShellPart, askToLeave } from "./dbcr";
 import { brokerHello, brokerHelloFor, connectHost, hostOffline } from "./dbat";
+import { loadHosts } from "./live-workers/saved-hosts";
 import { onShellHost } from "../../../../packages/sdk/src/dbat";
 import { hostSignIn } from "./sign-in-start";
 import { CHUNK_FAILED, waited } from "./stale-chunks";
@@ -92,6 +94,15 @@ export const openSettings = (pane: SettingsPane = "ai", setting?: string) => voi
 export const OPEN_QUICK = "alto:quick-open";
 /** Opens Quick open over the page that is open, as ⌘K does. */
 export const openQuickOpen = () => void window.dispatchEvent(new Event(OPEN_QUICK));
+/** Asks the shell for its New app dialog, the header's Create (Layout listens). */
+export const OPEN_NEW_APP = "alto:open-new-app";
+/** Asks the shell to fork an app, by its one fork flow: detail is a ForkAsk (Layout listens). */
+export const OPEN_FORK = "alto:open-fork";
+export interface ForkAsk {
+  app: AppSummary;
+  /** How it went: the flow's own answer, false when the person said no. */
+  answer: (forked: Promise<boolean>) => void;
+}
 /** Asks the shell to show a file's Share sheet: detail { appId, LiveWorker } (Layout listens). */
 export const OPEN_SHARE = "alto:open-share";
 /**
@@ -118,6 +129,7 @@ export const FILE_RESTORED = "alto:file-restored";
 
 const NEEDS_GESTURE = "Settings opens only from the person's click or key press in the app, within a few seconds of it.";
 const NEEDS_OPEN_GESTURE = "A web page opens only from the person's click or key press in the app, within a few seconds of it.";
+const NEEDS_SIGN_IN_GESTURE = "Alto's sign-in opens only from the person's click or key press in the app, within a few seconds of it.";
 const NEEDS_REDIRECT_GESTURE = "A sign-in takes the tab only from the person's click or key press in the app.";
 /** How long after the person's click in the app its sign-in may still take the tab (sandbox's tappedAt). */
 const TAP_MS = 2 * 60_000;
@@ -128,11 +140,12 @@ const NEEDS_SHOW_GESTURE = "alto.agents.show opens Agents only from the person's
 /**
  * Whether the person just clicked or typed in `iframe`: this page has transient user activation (a click or key press
  * in a frame gives it to every frame above, for a few seconds) and the focus is in that frame, not elsewhere in the
- * shell. A browser without navigator.userActivation goes by the focus alone.
+ * shell; on a touch screen Safari moves no focus, and first-open.ts pressedIn tells. A browser without
+ * navigator.userActivation goes by the focus alone.
  */
 function clickedIn(iframe: HTMLIFrameElement): boolean {
   const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
-  return (activation?.isActive ?? true) && document.activeElement === iframe;
+  return ((activation?.isActive ?? true) && document.activeElement === iframe) || pressedIn(iframe);
 }
 
 /**
@@ -197,6 +210,9 @@ function told(e: unknown): { error: string; message: string } {
   return { error, message: e instanceof Error ? e.message : String(e) };
 }
 
+/** The app that asks, as Alto's question before something goes names it. */
+const askerOf = (app: InstalledApp) => ({ did: app.bundleId, appName: app.name, icon: app.icon, appKey: app.key, publisher: authorLine(app) });
+
 /** What the @alto-os/sdk SDK in an app's frame asks its shell. `embed`: the frame is a page another app shows. */
 async function cloudRequest(
   app: InstalledApp,
@@ -224,8 +240,8 @@ async function cloudRequest(
     if (preflight && removed.length) return { preflightSkipped: true };
     // A file on this device of an app with LiveWorkers moves to the person's host before the app learns which file it
     // runs (files.ts moveToHost), so the app only ever opens file.actor. No host, or none that answers in time: it
-    // stays here for this launch.
-    if (liveFile && !embed && liveFile.kind === "local" && !liveFile.actor && !liveFile.live && !liveFile.actors) {
+    // stays here for this launch. An app a link brought waits for the first press (first-open.ts): launch moves it then.
+    if (liveFile && !embed && !unpressed(current) && liveFile.kind === "local" && !liveFile.actor && !liveFile.live && !liveFile.actors) {
       const actor = await Promise.race([
         moveToHost(current, liveFile.id).catch(() => {
           fileShellError("move-failed", "A file on this device didn't move to a host");
@@ -412,7 +428,7 @@ async function cloudRequest(
         history: openHistory,
         open: (id) => window.dispatchEvent(new CustomEvent(OPEN_LIVE_FILE, { detail: id })),
         askFork: (fork, fileName) => askOwner({ did: fork.bundleId, appName: fork.name, icon: fork.icon, appKey: fork.key, publisher: authorLine(fork), fileName, fork: true }),
-        askDelete: (file) => askDelete(file, { did: current.bundleId, appName: current.name, icon: current.icon, appKey: current.key, publisher: authorLine(current) }),
+        askGone: (question) => askGone(question, askerOf(current)),
       }, !files);
     }
     case "alto:files-all":
@@ -420,6 +436,41 @@ async function cloudRequest(
       // The Files app only: every file's place, never its data (src/lib/files-app.ts).
       if (!mayListFiles(did)) throw new CloudError("forbidden", "Only the Files app lists every file.");
       if (msg.type === "alto:files-all") return { ...(await allFiles(did, isBrowseApp(did) && (current.build ?? 0) >= BROWSE_ASKS_AGAIN)) };
+      // New › App in Browse.
+      if (msg.key === NEW_APP) {
+        window.dispatchEvent(new Event(OPEN_NEW_APP));
+        return {};
+      }
+      if (typeof msg.key === "string" && msg.key.startsWith(OFF_HOME)) {
+        await offHome(msg.key.slice(OFF_HOME.length));
+        return {};
+      }
+      if (typeof msg.key === "string" && (msg.key.startsWith(FAVORITE) || msg.key.startsWith(UNFAVORITE))) {
+        const on = msg.key.startsWith(FAVORITE);
+        await favorite(msg.key.slice((on ? FAVORITE : UNFAVORITE).length), on);
+        return {};
+      }
+      if (typeof msg.key === "string" && msg.key.startsWith(LEAVE)) {
+        await leave(msg.key.slice(LEAVE.length), (question) => askGone(question, askerOf(current)), eraseAppData);
+        return {};
+      }
+      if (typeof msg.key === "string" && msg.key.startsWith(REMOVE)) {
+        await removeListed(msg.key.slice(REMOVE.length), (question) => askGone(question, askerOf(current)));
+        return {};
+      }
+      if (typeof msg.key === "string" && msg.key.startsWith(DROP)) {
+        await dropListed(msg.key.slice(DROP.length), (question) => askGone(question, askerOf(current)), eraseAppData);
+        return {};
+      }
+      if (typeof msg.key === "string" && msg.key.startsWith(FORK)) {
+        await forkListed(msg.key.slice(FORK.length), (forked) => new Promise((answer) => window.dispatchEvent(new CustomEvent<ForkAsk>(OPEN_FORK, { detail: { app: forked, answer } }))));
+        return {};
+      }
+      if (typeof msg.key === "string" && msg.key.startsWith(TOOLS)) return { ...(await toolsOf(msg.key.slice(TOOLS.length))) };
+      if (typeof msg.key === "string" && msg.key.startsWith(NEW_LOCATION)) {
+        await addLocation(msg.key.slice(NEW_LOCATION.length));
+        return {};
+      }
       const id = typeof msg.key === "string" ? await liveFileToOpen(msg.key) : undefined;
       if (!id) throw new CloudError("no-file", "That file is gone.");
       window.dispatchEvent(new CustomEvent(OPEN_LIVE_FILE, { detail: id }));
@@ -487,14 +538,14 @@ async function cloudRequest(
     }
     case "alto:dbat-broker": {
       // An app's own call to a file on another host, or to its server: that host's broker, framed here the first time.
-      const dbat = await brokerHelloFor(callActor(msg.to, liveFile?.actor));
+      const dbat = await brokerHelloFor(await callActor(msg.to, liveFile?.actor));
       return dbat ? { dbat } : {};
     }
     case "alto:dbat-connect":
       // An app whose target's host refused its token (login_required, consent_required): "Connect <host>", then its
       // broker again. Only the shell's question and the host's own page: the app learns only whether to ask again.
       {
-        const actor = callActor(msg.to, liveFile?.actor);
+        const actor = await callActor(msg.to, liveFile?.actor);
         const connected = await connectHost(actor);
         // Out of reach for no reason the person can fix here: the app shows its plain offline state, not a sheet.
         return connected ? { connected } : { connected, ...((await hostOffline(actor)) ? { offline: true } : {}) };
@@ -504,7 +555,7 @@ async function cloudRequest(
       // the app's origin with its own token, never through here.
       {
         // A file on another host: that host holds the build (host-client.ts), not the cloud.
-        const named = parseLiveWorkerId(callActor(msg.to, liveFile?.actor))?.host;
+        const named = parseLiveWorkerId(await callActor(msg.to, liveFile?.actor))?.host;
         const other = named && named !== CLOUD ? liveWorkerHost(named) : undefined;
         if (other?.holdBuild) return { hash: await other.holdBuild(backendApp(current), msg.again === true) };
         return { hash: await uploadedBuild(backendApp(current), msg.again === true) };
@@ -708,6 +759,8 @@ interface LaunchOptions {
   embed?: EmbedOf;
   /** Keeps the hosting tab awake while background work (AI stream, voice capture, prompts/pickers) runs. */
   hold?: () => () => void;
+  /** Whether the person can see the frame now. Default: whenever the window shows. */
+  looked?: () => boolean;
   /**
    * Settles once the person sees the frame: a frame that loads behind what shows (a hover or a press warming it up,
    * src/lib/opening.ts, or a tab launched in the background) puts no question to them till then (permission prompts,
@@ -814,25 +867,55 @@ async function keepOnBuild(target: InstalledApp, start: (app: InstalledApp, hold
   };
 }
 
+/** What Browse puts before a file's key, in place of an address, for the file to use and not only see. `opensHere` in alto.files.all() says this shell has it. */
+const USE = "use:";
+
 /**
  * How Alto shows another app's page in `app`'s frame (embeds.ts): an app installed here, launched in a frame of its
  * own with its grants, on the app's file the person opened last here (none: the page runs without one; never a new
  * one). A file (alto.embedFile) is the cloud's file at its address, for the person here (embed-file.ts), in the app
  * that opens it, as opening the address gets that app (ShareOpen's appForLink); it runs on this device's live file for
  * it, else on one made for this frame alone, kept nowhere: shown in another app, it isn't opened, so it isn't in Recent.
+ * Browse alone opens one to use (USE): the file as its own tab runs it, with the person's role. Browse is Alto's own, by
+ * its DID, as Home is, so it asks the file's app nothing and can't be the app whose trick a click is (embeds.ts).
  * A page that didn't show goes to `app`'s log.
  */
 function embedShell(app: InstalledApp, hold?: () => () => void): EmbedShell<InstalledApp> {
-  const frameIn = (box: HTMLDivElement, app: InstalledApp, embed: EmbedOf, on: { loaded(on: boolean): void; fail(why: string): void }, opts: { startPath?: string; liveFile?: LiveFile }) => keepOnBuild(app, async (target, hold) => {
+  // With no `embed` it is a file to use, which a permission it is given starts again (onRestart).
+  const frameIn = (box: HTMLDivElement, app: InstalledApp, embed: EmbedOf | undefined, on: { loaded(on: boolean): void; fail(why: string): void; restart?(): void }, opts: { startPath?: string; liveFile?: LiveFile }) => keepOnBuild(app, async (target, hold) => {
     const grants = await grantsOf(target.bundleId);
     const frame = document.createElement("iframe");
     frame.referrerPolicy = "no-referrer";
     frame.title = target.name;
-    // Without the clipboard: a shown page can't ask for it, and nothing restarts it.
-    frame.allow = frameAllowFor(target.permissions, { ...grants, clipboard: undefined }, target.apis);
+    // Without the clipboard for a shown page: it can't ask for it, and nothing restarts it.
+    frame.allow = frameAllowFor(target.permissions, embed ? { ...grants, clipboard: undefined } : grants, target.apis);
     box.append(frame);
-    return { frame, stop: launch(frame, target, { onError: on.fail, onAppLoaded: () => on.loaded(true), onHide: () => on.loaded(false) }, { ...opts, ...(opts.liveFile && { liveFile: { ...opts.liveFile, did: target.bundleId } }), embed, hold }) };
+    return { frame, stop: launch(frame, target, { onError: on.fail, onAppLoaded: () => on.loaded(true), onHide: () => on.loaded(false), ...(on.restart && { onRestart: on.restart }) }, { ...opts, ...(opts.liveFile && { liveFile: { ...opts.liveFile, did: target.bundleId } }), embed, hold }) };
   }, { hold, onPause: () => on.loaded(false) });
+  /** The file Browse lists by this key, opened in `box` as pressing it on Home opens it in a tab. */
+  const openToUse = async (box: HTMLDivElement, key: string, on: { loaded(on: boolean): void; fail(why: string): void }): Promise<() => void> => {
+    const id = await liveFileToOpen(key);
+    let ended = false;
+    let stop = () => {};
+    const run = async () => {
+      const liveFile = id === undefined ? undefined : await getLiveFile(id);
+      const target = liveFile && (await appForLaunch(liveFile.app));
+      if (!target) throw new CloudError("no-file", "That file is gone.");
+      const restart = () => {
+        stop();
+        on.loaded(false);
+        run().catch((e: unknown) => on.fail(told(e).message));
+      };
+      const end = await frameIn(box, target, undefined, { ...on, restart }, { liveFile });
+      if (ended) end();
+      else stop = end;
+    };
+    await run();
+    return () => {
+      ended = true;
+      stop();
+    };
+  };
   return {
     async find(did) {
       // By its DID, or one it moved from or is to move to (did-moves.ts): the page names the app as it knew it.
@@ -843,12 +926,13 @@ function embedShell(app: InstalledApp, hold?: () => () => void): EmbedShell<Inst
       return frameIn(box, target, embed, on, { startPath: path, liveFile: (await liveFilesOf(target.id))[0] });
     },
     async openFile(box, address, embed, on) {
+      if (isBrowseApp(app.bundleId) && address.startsWith(USE)) return openToUse(box, address.slice(USE.length), on);
       const file = await fileToEmbed(address, {
         origin: location.origin,
         resolve: resolvePath,
         app: async (did, hash) => {
           const { appForLink } = await import("../pages/ShareOpen");
-          const got = await appForLink(did, hash, address);
+          const got = await appForLink(did, hash, address, { file: true });
           return (await appForLaunch(got.id)) ?? null;
         },
       });
@@ -917,7 +1001,7 @@ export function launch(
   iframe: HTMLIFrameElement,
   app: InstalledApp,
   { onError: shown, onAppLoaded, onHide, onLocation, onBadge, onRestart, onIdentity, onAccess, onOpenFile }: LaunchHandlers,
-  { startPath, persist = true, liveFile, embed, early, paints = false, hold, seen: shows = Promise.resolve() }: LaunchOptions = {},
+  { startPath, persist = true, liveFile, embed, early, paints = false, hold, looked = () => document.visibilityState === "visible", seen: shows = Promise.resolve() }: LaunchOptions = {},
 ): () => void {
   // Settles once the person sees the frame (LaunchOptions.seen); stopped unseen, it is refused, ending every wait on it.
   let unseen = (_: Error) => {};
@@ -926,6 +1010,33 @@ export function launch(
     void shows.then(resolve);
   });
   seen.catch(() => {});
+  const abort = new AbortController();
+  // An app a link brought waits for the person's first press in it for whatever needs one (first-open.ts).
+  const waiting = unpressed(app);
+  const pressed = waiting ? firstPress(iframe, app, abort.signal) : Promise.resolve();
+  pressed.catch(() => {});
+  let stopMove: (() => void) | undefined;
+  // A press in a file someone shared with the person is their yes to its app knowing who they are, as Join is.
+  const file = app.fromLink && !embed && parseLiveWorkerId(liveFile?.actor)?.host === CLOUD ? liveFile!.actor : undefined;
+  if (file) void nextPress(iframe, abort.signal).then(() => currentApp()).then((a) => tellAgreed(backendApp(a), file)).catch(() => {});
+  // Its hosts are allowed from then on, for a page that was told its build before.
+  if (waiting && app.network?.length) void pressed.then(() => currentApp()).then((a) => uploadedBuild(backendApp(a))).catch(() => {});
+  // A file on this device it began on moves to the person's host after that, as a first open's does before the page
+  // loads. The frame starts again on it, so only where nobody sees: once its pane or the window is out of sight and
+  // nothing in it waits to be saved. Else the next open moves it (alto:hello), or Share, which needs it there.
+  const local = !embed && app.movesIn && liveFile?.kind === "local" && !liveFile.live ? liveFile.id : undefined;
+  const moveIn = async (): Promise<string | undefined> => {
+    if (!local || !onRestart || disposed) return undefined;
+    const [a, file] = await Promise.all([currentApp(), getLiveFile(local)]);
+    const actor = file?.kind === "local" ? await moveToHost(a, local) : file?.actor;
+    if (actor && !disposed) onRestart();
+    return actor;
+  };
+  if (waiting && local) {
+    void pressed.then(() => {
+      if (!disposed) stopMove = whenQuiet({ frames: () => [iframe], working: () => capPorts.size > 0 || looked(), looked, move: () => void moveIn().catch(() => {}) });
+    }, () => {});
+  }
   /**
    * Runs `act`, which puts something of the shell's before the person (a dialog, a sheet, a tab, its words) for this
    * app: once they see the frame, and within the app's limit (shell-actions.ts). Every message that does so goes through
@@ -966,7 +1077,6 @@ export function launch(
   };
   const start = takeOpenStart();
   let disposed = false;
-  const abort = new AbortController();
   let path: OpenPath = "boot-cached";
   let revealed = false;
   let hash = app.hash;
@@ -1327,13 +1437,34 @@ export function launch(
         reply({ error: "needs-user-gesture", message: NEEDS_SHARE_GESTURE });
         return;
       }
+      // So does the sign-in, which takes the whole tab.
+      if (msg.type === "alto:sign-in" && !clickedIn(iframe)) {
+        reply({ error: "needs-user-gesture", message: NEEDS_SIGN_IN_GESTURE });
+        return;
+      }
       // So does an agent session's page in Agents, which takes the person away from the app.
       if (msg.type === "alto:agents-show" && !clickedIn(iframe)) {
         reply({ error: "needs-user-gesture", message: NEEDS_SHOW_GESTURE });
         return;
       }
+      if (waitsForPress(app, msg, liveFile?.actor)) {
+        try {
+          await pressed;
+        } catch {
+          return;
+        }
+      }
       const releaseHold = msg.type === "alto:hello" && msg.preflight === true ? undefined : hold?.();
-      const answer = () => cloudRequest(app, liveFile, msg, embed, currentApp, onOpenFile, agentsWatch);
+      const answer = async (): Promise<Record<string, unknown>> => {
+        // Sharing a file still on this device moves it first, for a person who has a host for it: Alto's sheet shares it
+        // from there, over its page starting again. Without one, its link alone shares it (alto:share-file).
+        const shares = (msg.type === "alto:share-sheet" && !msg.actor) || msg.type === "alto:share-file";
+        const actor = shares ? await moveIn() : undefined;
+        if (!actor) return cloudRequest(app, liveFile, msg, embed, currentApp, onOpenFile, agentsWatch);
+        await openShare(app.id, actor, liveFile && liveFileTitle(liveFile, app));
+        if (msg.type === "alto:share-file") throw new CloudError("moved", "This file is in your files now: share it in Alto's Share sheet.");
+        return {};
+      };
       void (isShellAction(msg) ? showing(answer) : answer())
         .then((body) => {
           reply(body);
@@ -1461,6 +1592,7 @@ export function launch(
               );
             },
             embed?.role,
+            pressed,
           ),
         );
         post({ type: "alto:backend:reply", id: typeof id === "string" ? id : "" });
@@ -1489,6 +1621,7 @@ export function launch(
         // permission check, and its prompt, run on the first request.
         const port = event.ports[0];
         if (!port) break;
+        await pressed;
         const a = await currentApp();
         if (disposed) {
           port.close();
@@ -1511,6 +1644,7 @@ export function launch(
       case "alto:voice": {
         const port = event.ports[0];
         if (!port) break;
+        await pressed;
         const [a, voice] = await Promise.all([currentApp(), waited(import("./capabilities/voice")).catch(() => undefined)]);
         if (!voice) {
           port.postMessage({ event: "error", code: "unavailable", message: CHUNK_FAILED });
@@ -1545,6 +1679,7 @@ export function launch(
         //   remove { id }           one this app added; { removed }
         const msg = event.data as { id?: unknown; op?: unknown; connection?: unknown; request?: unknown; url?: unknown; label?: unknown; liveWorker?: unknown };
         const reply = (body: Record<string, unknown>) => post({ type: `${data.type}:reply`, id: typeof msg.id === "string" ? msg.id : "", ...body });
+        await pressed;
         const a = await currentApp();
         const declared = a.remote ? undefined : a.connections;
         const { op, connection: id } = msg;
@@ -1626,6 +1761,7 @@ export function launch(
           reply({ error: "bad-request", message: "Unknown capability." });
           break;
         }
+        if (msg.request) await pressed;
         const a = await currentApp();
         // "ai" and "microphone" only for an app that lists them in alto.apis (or has none): a call to one it doesn't
         // list fails, as the API itself does.
@@ -1675,7 +1811,10 @@ export function launch(
       case "alto:embed-end":
       case "alto:selection":
         // Another app's page shown in this one, and what is selected here (src/lib/embeds.ts). One level only.
+        // Which apps the person has, and which files they may open, show in what it answers.
         if (embed || app.remote) break;
+        await pressed;
+        if (disposed) break;
         (embeds ??= serveEmbeds(iframe, { did: app.bundleId, name: app.name }, post, embedShell(app, hold))).handle(data as Record<string, unknown>);
         break;
       case "alto:embed-size": {
@@ -1738,7 +1877,9 @@ export function launch(
           break;
         }
         // The file's host's start of a sign-in for this app, which goes on to the provider: a cloud file's says which host (signInPage), for the question.
-        const url = hostSignIn(msg.url, app.bundleId, liveFile?.actor, location.origin);
+        // Only this Alto's own host or one the person saved: a link can name a file on any.
+        const at = parseLiveWorkerId(liveFile?.actor)?.host;
+        const url = !at || at === CLOUD || liveWorkerHost(at) ? hostSignIn(msg.url, app.bundleId, liveFile?.actor, location.origin) : undefined;
         if (!url) {
           post({ type: "alto:sign-in-redirect:reply", id, error: "bad-request", message: "A sign-in starts only at the file's own host, at /dbcr/<the app's DID>/start." });
           break;
@@ -1811,7 +1952,8 @@ export function launch(
     onDocumentLoad: () => embeds?.reset(),
     onAppLoad,
     refuseOpen: () => refusal(clickedIn(iframe), NEEDS_OPEN_GESTURE),
-    onMessage: (type, data, event, post) => void onMessage(type, data, event, post),
+    // What still waits for a press as the frame goes ends with it.
+    onMessage: (type, data, event, post) => void onMessage(type, data, event, post).catch((e: unknown) => disposed || Promise.reject(e)),
   };
   const frame = early?.frame ?? createSandboxFrame(iframe, handlers);
   // A frame booted early (store-boot.ts) started on "system".
@@ -1886,6 +2028,7 @@ export function launch(
     mine.delete(iframe);
     if (!mine.size && appFrames.get(app.id) === mine) appFrames.delete(app.id);
     abort.abort();
+    stopMove?.();
     stopChecking?.();
     unmark();
     offApps();
@@ -1911,14 +2054,16 @@ export function launch(
 /**
  * The LiveWorker an app's own call goes to, as its page names it (`to`, @alto-os/sdk's callTarget): a file id, or
  * "server" for the app's server, on this shell's own host (undefined here). A page that names none (an older client)
- * means its own file. The shell frames a broker only for a host it already knows: its own, the frame's own file's, or
- * one the person saved; any other id is refused ("bad-target"), so a page can't make the shell frame a host of its choosing.
+ * means its own file. The shell looks up and frames a broker only for its own host or one the person saved: any other
+ * is refused ("bad-target"), the frame's own file's too, since a link can name a file on any host.
  */
-export function callActor(to: unknown, own: string | undefined): string | undefined {
-  if (to === undefined) return own;
+export async function callActor(to: unknown, own: string | undefined): Promise<string | undefined> {
   if (to === "server") return undefined;
-  const p = typeof to === "string" ? parseLiveWorkerId(to) : undefined;
+  const actor = to === undefined ? own : typeof to === "string" ? to : "";
+  if (actor === undefined) return undefined;
+  const p = parseLiveWorkerId(actor);
   if (!p) throw new CloudError("bad-target", "Name a file or the app's server.");
-  if (p.host === CLOUD || p.host === parseLiveWorkerId(own)?.host || liveWorkerHost(p.host)) return to as string;
+  // Read from what is saved: just after Alto starts, a saved host may not be registered yet.
+  if (p.host === CLOUD || liveWorkerHost(p.host) || (await loadHosts()).hosts.some((h) => h.id === p.host)) return actor;
   throw new CloudError("bad-target", "This Alto doesn't know that file's host.");
 }

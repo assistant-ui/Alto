@@ -3,8 +3,8 @@
 // Approving a shell with the password signs the owner in here too, and so does /login, where dbat_signin_endpoint
 // sends someone who isn't.
 import { randomBytes } from "node:crypto";
-import { cookieOf } from "../../../workers/cloud/cookies.ts";
 import { b64url, sha256 } from "./dpop.ts";
+import { cookieOf } from "./kit.ts";
 import type { Store } from "./store.ts";
 
 export const SESSION_COOKIE = "__Host-altod_session";

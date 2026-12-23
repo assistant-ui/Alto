@@ -1,6 +1,6 @@
 // What a page of many changed files knows of each before it diffs any (alto-ui/diff does that): its lines added and
-// removed (lineCounts), and whether its box starts open (openAtFirst), the one rule for CodeStorage's commits and
-// Bakeoff's runs. No React and no diffing here, so a LiveWorker counts a commit's lines with it (CodeStorage's
+// removed (lineCounts), and whether its box starts open (openAtFirst), the one rule for Forge's commits and
+// Bakeoff's runs. No React and no diffing here, so a LiveWorker counts a commit's lines with it (Forge's
 // changesIn) without carrying either.
 
 /** Past this many characters of the two texts together, lineDiff doesn't try: its cheap check before its time limit. */
@@ -8,7 +8,7 @@ const DIFF_MAX = 1024 * 1024;
 
 /**
  * Whether two texts are too large to diff, by size alone (past DIFF_MAX together): lineDiff's own check, so a page that
- * counts a file first (CodeStorage's changesIn, Bakeoff's runs) knows it as lineDiff will.
+ * counts a file first (Forge's changesIn, Bakeoff's runs) knows it as lineDiff will.
  */
 export const tooLargeToDiff = (before: string, after: string) => before.length + after.length > DIFF_MAX;
 

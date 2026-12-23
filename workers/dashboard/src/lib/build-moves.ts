@@ -3,21 +3,27 @@
 // where nobody looks and nothing waits, else at its first quiet moment. What waits, the page's agent says
 // (workers/sandbox/src/in-use.ts), asked again every ASK_MS; offline, the new build may not load, so nothing moves.
 
-/** What holds a frame on the build it runs: the agent's words, work the shell does for it ("call"), no network ("offline"), or a page that doesn't say ("unknown"). */
-export type Waits = "typing" | "drag" | "text" | "call" | "unsent" | "recording" | "playing" | "touched" | "offline" | "unknown";
+/** What holds a frame on the build it runs: the agent's words ("dropped": text whose field went, never seen sent), work the shell does for it ("call"), no network ("offline"), the app's own "not now" ("app", alto.onRestart), or a page that doesn't say ("unknown"). */
+export type Waits = "typing" | "drag" | "text" | "call" | "unsent" | "dropped" | "recording" | "playing" | "touched" | "offline" | "app" | "unknown";
 
 /** A page someone looks at is quiet once it wasn't touched for this long. */
 const QUIET_MS = 5000;
 /** One nobody looks at, once what was typed last had this long to be saved. */
 const AWAY_MS = 2000;
 const ASK_MS = 1000;
-/** Text that has held an update this long, with no touch since, is told (`held`): the page's agent may have it wrong. */
+/** An app that said "not now" is asked again this much later: it may save each time. */
+const APP_ASK_MS = 5000;
+/** How long an app may take to save and answer; past it, Alto's own look decides. */
+const APP_ANSWER_MS = 10_000;
+/** Text, or an app's "not now", that has held an update this long, with no touch since, is told (`held`): the page's agent may have it wrong. */
 const HELD_MS = 10 * 60_000;
 /** A page that runs answers at once; one served by a sandbox from before this never does. */
 const ANSWER_MS = 1000;
+/** How long Update waits for the app to save. */
+const LAST_WORD_MS = 3000;
 
-/** What the page in `frame` holds; undefined when it doesn't say. */
-function askUse(frame: HTMLIFrameElement): Promise<{ idle: number; waiting?: Waits; owes: boolean } | undefined> {
+/** Asks the page in `frame` one thing (`type`), which its agent answers; undefined when it doesn't in `ms`. */
+function askPage(frame: HTMLIFrameElement, type: string, ms: number): Promise<Record<string, unknown> | undefined> {
   return new Promise((resolve) => {
     const id = crypto.randomUUID();
     let origin: string;
@@ -26,23 +32,47 @@ function askUse(frame: HTMLIFrameElement): Promise<{ idle: number; waiting?: Wai
     } catch {
       return resolve(undefined);
     }
-    const done = (use?: { idle: number; waiting?: Waits; owes: boolean }) => {
+    const done = (answer?: Record<string, unknown>) => {
       clearTimeout(timer);
       window.removeEventListener("message", heard);
-      resolve(use);
+      resolve(answer);
     };
     const heard = (e: MessageEvent) => {
-      const d = e.data as { type?: unknown; id?: unknown; idle?: unknown; waiting?: unknown; owes?: unknown } | null;
-      if (e.source !== frame.contentWindow || e.origin !== origin || d?.type !== "alto:use:reply" || d.id !== id) return;
-      // One from before it could say what it owes its host doesn't know: it stays.
-      if (typeof d.owes !== "boolean") return done();
-      done({ idle: Number(d.idle), owes: d.owes, ...(typeof d.waiting === "string" && { waiting: d.waiting as Waits }) });
+      const d = e.data as Record<string, unknown> | null;
+      if (e.source === frame.contentWindow && e.origin === origin && d?.type === `${type}:reply` && d.id === id) done(d);
     };
-    const timer = setTimeout(done, ANSWER_MS);
+    const timer = setTimeout(done, ms);
     window.addEventListener("message", heard);
-    frame.contentWindow?.postMessage({ type: "alto:use", id }, origin);
+    frame.contentWindow?.postMessage({ type, id }, origin);
   });
 }
+
+/** What a page holds: `waiting` and `owes` as in-use.ts says ("dropped": all it owes is text whose field went); `asks`: its app has a say (alto.onRestart). */
+type Use = { idle: number; waiting?: Waits; owes?: "unsent" | "dropped"; asks: boolean };
+
+/** What the page in `frame` holds; undefined when it doesn't say. */
+async function askUse(frame: HTMLIFrameElement): Promise<Use | undefined> {
+  const d = await askPage(frame, "alto:use", ANSWER_MS);
+  // One from before it could say what it owes its host doesn't know: it stays.
+  if (typeof d?.owes !== "boolean") return undefined;
+  return { idle: Number(d.idle), asks: d.asks === true, ...(d.owes && { owes: d.dropped === true ? "dropped" : "unsent" }), ...(typeof d.waiting === "string" && { waiting: d.waiting as Waits }) };
+}
+
+/** The app's own word (alto.onRestart), after it had a moment to save: true, all is saved; false, not now; undefined, it leaves it to Alto. */
+async function askApp(frame: HTMLIFrameElement, ms = APP_ANSWER_MS): Promise<boolean | undefined> {
+  const saved = (await askPage(frame, "alto:may-restart", ms))?.saved;
+  return typeof saved === "boolean" ? saved : undefined;
+}
+
+/** The person pressed Update: each app in `frames` that wants one gets a moment to save, and they go whatever it says. */
+export async function lastWord(frames: HTMLIFrameElement[]): Promise<void> {
+  await Promise.all(frames.map(async (f) => (await askUse(f))?.asks && askApp(f, LAST_WORD_MS)));
+}
+
+/** What holds a page whatever its app says, and though it owes text besides: a drag, a call, a recording. */
+const busy = ({ waiting }: Use): Waits | undefined => (waiting === "text" || waiting === "unsent" ? undefined : waiting);
+/** What Alto takes for unsaved, which an app that says "all is saved" knows better. */
+const guess = ({ waiting, owes }: Use): Waits | undefined => waiting ?? owes;
 
 interface Held {
   frames: () => HTMLIFrameElement[];
@@ -53,10 +83,18 @@ interface Held {
 async function heldBy(o: Held, quiet: number): Promise<{ why?: Waits; idle: number }> {
   if (!navigator.onLine) return { why: "offline", idle: 0 };
   if (o.working()) return { why: "call", idle: 0 };
-  const uses = await Promise.all(o.frames().map(askUse));
-  const why = uses.map((use): Waits | undefined => (!use ? "unknown" : (use.waiting ?? (use.owes ? "unsent" : use.idle >= quiet ? undefined : "touched")))).find(Boolean);
+  const frames = o.frames();
+  const look = async (said: (boolean | undefined)[]) => {
+    const uses = await Promise.all(frames.map(askUse));
+    const why = uses.map((use, i): Waits | undefined => (!use ? "unknown" : (busy(use) ?? (said[i] === false ? "app" : said[i] || (use.asks && !said.length) ? undefined : guess(use)) ?? (use.idle >= quiet ? undefined : "touched")))).find(Boolean);
+    return { uses, why, idle: Math.min(...uses.map((use) => use?.idle ?? 0)) };
+  };
+  let now = await look([]);
+  // Nothing else holds them: an app that wants a say is asked, and may save first. Then the pages once more, as the
+  // person may have come back meanwhile.
+  if (!now.why && now.uses.some((use) => use?.asks)) now = await look(await Promise.all(now.uses.map((use, i) => (use?.asks ? askApp(frames[i]!) : undefined))));
   // Work that began while the pages answered counts too.
-  return { why: why ?? (o.working() ? "call" : undefined), idle: Math.min(...uses.map((use) => use?.idle ?? 0)) };
+  return { why: now.why ?? (o.working() ? "call" : undefined), idle: now.idle };
 }
 
 /** What holds `frames` on what they run: undefined once none waits and none was touched for `quiet` ms. */
@@ -65,31 +103,60 @@ export const blockedBy = async (o: Held, quiet: number): Promise<Waits | undefin
 /**
  * Calls `move`, once, at the first moment none of `frames` holds something a new page wouldn't have. `working`: the
  * shell has work of theirs in flight. `looked`: the person sees them. `waits` hears what holds them, till then, and
- * `held`, once, that text has held them for HELD_MS without a touch. Answers how to stop.
+ * `held`, once, that text or the app's word has held them for HELD_MS without a touch. Answers how to stop.
  */
-export function whenQuiet(o: { frames: () => HTMLIFrameElement[]; working: () => boolean; looked: () => boolean; move: () => void; waits?: (why: Waits) => void; held?: () => void }): () => void {
+export function whenQuiet(o: { frames: () => HTMLIFrameElement[]; working: () => boolean; looked: () => boolean; move: () => void; waits?: (why: Waits) => void; held?: (why: Waits) => void }): () => void {
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let told = false;
-  /** Since when text alone has held them, with no touch. */
+  /** Since when text or the app's word has held them, with no touch. */
   let since: number | undefined;
   const look = async () => {
     const { why, idle } = await heldBy(o, o.looked() ? QUIET_MS : AWAY_MS);
     if (stopped) return;
     const now = Date.now();
-    since = why === "text" ? Math.max(since ?? now, now - idle) : undefined;
+    since = why === "text" || why === "app" ? Math.max(since ?? now, now - idle) : undefined;
     if (!told && since !== undefined && now - since >= HELD_MS) {
       told = true;
-      o.held?.();
+      o.held?.(why!);
     }
     if (!why) {
       stopped = true;
       return o.move();
     }
     o.waits?.(why);
-    timer = setTimeout(() => void look(), ASK_MS);
+    timer = setTimeout(() => void look(), why === "app" ? APP_ASK_MS : ASK_MS);
   };
   void look();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+}
+
+/** Not known to be saved: text shown in a field ("text"), or on its way with no field that shows it ("unsent"), or what the app says isn't ("app"). */
+export type Unsaved = "text" | "unsent" | "app";
+export const isUnsaved = (why: Waits | undefined): why is Unsaved => why === "text" || why === "unsent" || why === "app";
+
+/**
+ * Asks `frames` every ASK_MS, from a moment they held something not known to be saved, for as long as they do. `say` hears
+ * which, each time, once it has lasted `after` ms; `end`, once, that they hold none any more. Answers how to stop.
+ */
+export function whileUnsaved(o: Held & { after: number; say: (why: Unsaved) => void; end: () => void }): () => void {
+  const since = Date.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  const look = async () => {
+    // An app is asked only while nobody uses its page: till then "touched" says nothing of what is saved.
+    const { why } = await heldBy(o, QUIET_MS);
+    if (stopped) return;
+    // Still at it, or saving it: the next answer says.
+    const busy = why === "typing" || why === "drag" || why === "call" || why === "offline" || why === "touched";
+    if (!isUnsaved(why) && !busy) return o.end();
+    if (isUnsaved(why) && Date.now() - since >= o.after) o.say(why);
+    timer = setTimeout(() => void look(), why === "app" ? APP_ASK_MS : ASK_MS);
+  };
+  timer = setTimeout(() => void look(), ASK_MS);
   return () => {
     stopped = true;
     clearTimeout(timer);

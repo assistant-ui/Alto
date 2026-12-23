@@ -137,6 +137,14 @@ function ask<T>(
 }
 
 /** Tells the shell something it doesn't answer (alto:badge). Outside a shell, nothing. */
+const ON_RESTART = "alto:on-restart";
+const restartListeners = new Set<() => boolean | void | Promise<boolean | void>>();
+/** Every listener's word on a restart (alto.onRestart): false when one says so, true when all do, else nothing. */
+async function mayRestart(): Promise<boolean | undefined> {
+  const said = await Promise.all([...restartListeners].map(async (fn) => fn()));
+  return said.includes(false) ? false : said.length > 0 && said.every((s) => s === true) ? true : undefined;
+}
+
 function tell(type: string, data: Record<string, unknown>) {
   if (window.parent === window) return;
   try {
@@ -256,6 +264,9 @@ export interface IndexedFolder {
   host: string;
   name: string;
   parent: string;
+  /** The color and icon the person gave it, by their names in Alto. */
+  color?: string;
+  icon?: string;
 }
 
 /**
@@ -1228,7 +1239,8 @@ export class LiveWorker {
   /**
    * The owner and members to show: [{ id, role, name?, image? }]. `name` and
    * `image` (an https avatar URL) come from each person's assistant-ui
-   * account; someone who never signed in to Alto has only id and role.
+   * account; someone who never signed in to Alto, or hasn't said yes to this app knowing them, has only id and role.
+   * An id is the person's in this app alone.
    * The backend reads the same list with env.alto.profiles(). Cloud LiveWorkers only.
    */
   async profiles(): Promise<LiveWorkerProfile[]> {
@@ -2126,11 +2138,13 @@ export const alto = {
       async addToHome(host: string, id: string): Promise<boolean> {
         return (await ask<{ added: boolean }>("alto:files-do", { op: "home", host, id }, 60_000)).added;
       },
-      async create(host: string, name: string, parent = ""): Promise<IndexedFolder> {
-        return (await ask<{ folder: IndexedFolder }>("alto:files-do", { op: "mkdir", host, name, parent }, 60_000)).folder;
+      /** `look`: its color and icon, by their names in Alto. */
+      async create(host: string, name: string, parent = "", look: Pick<IndexedFolder, "color" | "icon"> = {}): Promise<IndexedFolder> {
+        return (await ask<{ folder: IndexedFolder }>("alto:files-do", { op: "mkdir", host, name, parent, color: look.color, icon: look.icon }, 60_000)).folder;
       },
-      async rename(host: string, id: string, name: string): Promise<IndexedFolder> {
-        return (await ask<{ folder: IndexedFolder }>("alto:files-do", { op: "folder", host, id, name }, 60_000)).folder;
+      /** With `look`, how it looks changes too: "" takes its color or its icon off, and one left out stays. */
+      async rename(host: string, id: string, name: string, look: Pick<IndexedFolder, "color" | "icon"> = {}): Promise<IndexedFolder> {
+        return (await ask<{ folder: IndexedFolder }>("alto:files-do", { op: "folder", host, id, name, color: look.color, icon: look.icon }, 60_000)).folder;
       },
       async move(host: string, id: string, parent: string): Promise<IndexedFolder> {
         return (await ask<{ folder: IndexedFolder }>("alto:files-do", { op: "folder", host, id, parent }, 60_000)).folder;
@@ -2251,7 +2265,7 @@ export const alto = {
   },
   /**
    * Starts the app again in a fresh frame, on the page it is on: what a grant that the frame gets only as it loads
-   * needs (the "clipboard" permission). Save what must survive first; nothing else carries over. The promise never
+   * needs (the "clipboard" permission). Save what must survive first (Alto doesn't ask alto.onRestart here); nothing else carries over. The promise never
    * resolves; it rejects where nothing can restart the app. Outside Alto it reloads the page.
    */
   restart(): Promise<never> {
@@ -2260,6 +2274,33 @@ export const alto = {
       return new Promise<never>(() => {});
     }
     return ask<never>("alto:restart", {}, 10_000);
+  },
+  /**
+   * Alto is about to start the app again by itself (a new build of it, or its move to a new address) and asks whether it
+   * may: `fn` can save first, and its answer is the app's word on what the person did here.
+   *
+   *   alto.onRestart(async () => {
+   *     await saveDrafts();
+   *     return allSaved;
+   *   });
+   *
+   * true: everything is saved, go ahead. false: not now; Alto keeps the page, says there is an update, and asks again.
+   * Nothing (undefined): the app can't tell, and Alto goes by its own look at the page, as it does for an app that never
+   * calls this; so it does when `fn` throws or takes over 10 seconds. With true, that look no longer counts: say it only
+   * when it covers all the person wrote, in an open dialog too. Alto asks only when nobody is using the page: while they
+   * type, drag or record, or a call runs, it waits whatever the app says. It may ask several times, so `fn` can run
+   * again. The person can always press Update: `fn` then gets a moment to save, and the page goes whatever it answers.
+   * Several listeners: all must say true. Returns how to stop listening. Outside Alto, `fn` is never called.
+   */
+  onRestart(fn: () => boolean | void | Promise<boolean | void>): () => void {
+    const listener = () => fn();
+    restartListeners.add(listener);
+    // Where Alto's agent on the page asks (workers/sandbox/src/inject.ts).
+    (window as unknown as Record<string, unknown>)[ON_RESTART] = mayRestart;
+    return () => {
+      restartListeners.delete(listener);
+      if (!restartListeners.size) delete (window as unknown as Record<string, unknown>)[ON_RESTART];
+    };
   },
   /**
    * Holds the app off the screen while it gets ready: Alto shows the app's frame once its page has painted, and, after

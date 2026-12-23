@@ -409,13 +409,13 @@ interface LaunchParams {
 }
 
 /** Bundle files opened with Alto (file_handlers in the manifest, Chromium
- * installed apps): hands them to `install`, the drop-to-install path. */
-export function consumeLaunchQueue(install: (files: File[]) => void) {
+ * installed apps): hands them to `open`. */
+export function consumeLaunchQueue(open: (files: File[]) => void) {
   const queue = (window as Window & {
     launchQueue?: { setConsumer(consumer: (params: LaunchParams) => void): void };
   }).launchQueue;
   queue?.setConsumer(async (params) => {
     if (!params.files?.length) return;
-    install(await Promise.all(params.files.map((h) => h.getFile())));
+    open(await Promise.all(params.files.map((h) => h.getFile())));
   });
 }

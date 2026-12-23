@@ -28,7 +28,7 @@ import { EXPLORE, isLandingFile, isLandingPage, isProgramFile, refusal } from ".
 import { isLegal, pageAt } from "./explore/pages";
 import { parseMintPath } from "../cloud/mint-core";
 import { NEW_HOST, newDid, oldDocument, servedOnNew } from "./app-moves";
-import { appFileAt, catalogFor, feedPath, storeCatalog, uploadsFeed, type Upload } from "./store-uploads";
+import { appFileAt, catalogFor, feedPath, mayListNone, storeCatalog, uploadsFeed, type Upload } from "./store-uploads";
 import { BUNDLE_BY_HASH, BUNDLE_FILES, bundleUrl } from "./src/lib/bundle-url";
 import { CLIENT_IP_HEADER, isPlatformHeader } from "./src/lib/cloud-headers";
 import { FILE_KEY_HEADER } from "./src/livefile/protocol";
@@ -466,7 +466,7 @@ async function appFile(request: Request, env: Env): Promise<Response> {
       console.error("store feed", file.did, e instanceof Error ? e.message : String(e));
       return Response.json({ error: "cloud-error", message: "The App Store didn't answer. Try again." }, { status: 503, headers: { "Retry-After": "2" } });
     }
-    if (file.kind === "feed") return uploads.length ? Response.json(uploadsFeed(uploads, file.did)) : NOT_FOUND();
+    if (file.kind === "feed") return uploads.length || mayListNone(file.did) ? Response.json(uploadsFeed(uploads, file.did)) : NOT_FOUND();
     const upload = file.kind === "build" ? uploads.find((u) => u.build === file.build) : uploads[0];
     if (!upload) return NOT_FOUND();
     if (file.kind === "cli") return (await cliFile(file.did, upload.hash, file.file)) ?? NOT_FOUND();
@@ -590,7 +590,7 @@ async function shellFile(request: Request, env: Env, ctx: Ctx): Promise<Response
   // / is Home, the shell: for someone signed out too, as a guest.
   const atHome = pathname === "/" && read && isPageLoad(request);
   // /explore is the landing page, for everyone (its Open Alto goes to Home for a member, and to sign-in for anyone
-  // else), with its pages for Library, Bots and Chats under it; /explore/ is where its files are.
+  // else); /explore/ is where its files are.
   // The privacy policy and the terms are pages of it, for whatever asks: a program that reads them says nothing of itself.
   const atLanding = isLandingPage(pathname) && read && (isPageLoad(request) || isLegal(pageAt(pathname)));
   if (!env.ALTO_MEMBERS_ONLY && !discordGateOn(env) && !atLanding) return appFile(request, env);

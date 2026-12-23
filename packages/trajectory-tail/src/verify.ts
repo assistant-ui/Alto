@@ -14,7 +14,7 @@ export interface VerifyOptions {
   slice?: number;
   /** How many chunked reads, each with its own cuts. */
   runs: number;
-  /** Add a rewind past the slice: a prompt whose parent is a step line this far into the log (0..1). */
+  /** Add a prompt under the first user line at or after this fraction (0..1), or the last usable one. */
   rewind?: number;
   /** After the rewind, go back to the branch it left (the fold replays the log for that). */
   revive?: boolean;
@@ -46,29 +46,43 @@ function readLog(path: string, slice: number | undefined): Buffer {
   }
 }
 
-/**
- * A rewind: a new prompt under a user line `at` of the way in, so every line after it leaves the path; `revive`: then
- * a prompt under the log's last line, which brings the branch the rewind left back.
- */
+/** A rewind branches from a user line. To revive the original tip, branch before it whenever possible. */
 function withRewind(bytes: Buffer, at: number, revive: boolean): Buffer {
   const lines = bytes.toString("utf8").split("\n");
   let last: string | undefined;
-  for (let i = lines.length - 1; i >= 0 && !last; i--) {
+  let skipUuid: string | undefined;
+  let lastUserIndex: number | undefined;
+  for (let i = lines.length - 1; i >= 0; i--) {
     try {
       const o = JSON.parse(lines[i]!);
-      if (["user", "assistant", "system"].includes(o.type) && typeof o.uuid === "string") last = o.uuid;
+      if (typeof o?.uuid !== "string" || !o.uuid) continue;
+      if (revive && !last) {
+        const attachment = o.type === "attachment" ? o.attachment : undefined;
+        const prompt = attachment?.type === "queued_command" ? attachment.prompt : undefined;
+        const queued = typeof prompt === "string" || Array.isArray(prompt);
+        if (!queued && !["user", "assistant", "system"].includes(o.type)) continue;
+        last = o.uuid;
+        // The fold keeps a system line with its parent, so branching there would leave nothing to restore.
+        skipUuid = o.type === "system" ? o.parentUuid : last;
+      }
+      if (o.type !== "user") continue;
+      lastUserIndex = i;
+      if (o.uuid !== skipUuid) break;
     } catch {
       continue;
     }
   }
-  for (let i = Math.floor(lines.length * at); i < lines.length; i++) {
+  if (lastUserIndex === undefined) return bytes;
+  const start = Math.min(Math.floor(lines.length * at), lastUserIndex);
+  for (let i = start; i <= lastUserIndex; i++) {
     let o: { type?: string; uuid?: string; sessionId?: string; timestamp?: string };
     try {
       o = JSON.parse(lines[i]!);
     } catch {
       continue;
     }
-    if (o.type !== "user" || typeof o.uuid !== "string") continue;
+    if (o?.type !== "user" || typeof o.uuid !== "string" || !o.uuid) continue;
+    if (i < lastUserIndex && o.uuid === skipUuid) continue;
     const prompt = (parentUuid: string | undefined, content: string) => JSON.stringify({ type: "user", uuid: crypto.randomUUID(), parentUuid, sessionId: o.sessionId, timestamp: new Date(Date.parse(o.timestamp ?? "") + 1000 || 0).toISOString(), message: { role: "user", content } });
     const added = [prompt(o.uuid, "(trajectory-tail verify: a rewind)"), ...(revive ? [prompt(last, "(trajectory-tail verify: back)")] : [])];
     return Buffer.concat([bytes, Buffer.from(`${added.join("\n")}\n`)]);
@@ -91,7 +105,8 @@ export async function verify(options: VerifyOptions): Promise<boolean> {
   const whole = claudeCodeFold({ path, session, persisted: (name) => results.get(name)?.toString("utf8") });
   if (bytes.length < 400e6) foldText(whole, bytes.toString("utf8"));
   else throw new Error("verify reads at most 400 MB whole: give --slice");
-  const wholeDocument = claudeCodeSessionDocument([whole.trajectory()], session, whole.title, whole.cost);
+  // The tailer sends nothing until the first newline, so the host has no log yet.
+  const wholeDocument = claudeCodeSessionDocument(bytes.length ? [whole.trajectory()] : [], session, whole.title, whole.cost);
   const expected = JSON.stringify(wholeDocument);
   const wholeMs = performance.now() - t;
   process.stdout.write(`whole: ${(bytes.length / 1e6).toFixed(1)} MB, ${whole.steps.length} steps, ${wholeMs.toFixed(0)} ms\n`);

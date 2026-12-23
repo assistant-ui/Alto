@@ -1,6 +1,6 @@
 // A run's files, against its base (compare.ts): the run's files beside the snapshot they're compared with, as a tree
 // beside each file's change, PR style. Which boxes start open is alto-ui/diff-counts' rule (openAtFirst), as in
-// CodeStorage; a file's line diff is made when its box opens, in a task of its own, never for a closed one.
+// Forge; a file's line diff is made when its box opens, in a task of its own, never for a closed one.
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, cn } from "alto-ui";
 import { DiffRows, LineCounts, lineDiff, type DiffLine } from "alto-ui/diff";
 import { collapsedBecause, isGenerated, LONG_LINES, openAtFirst, tooLargeToDiff, type Counted } from "alto-ui/diff-counts";

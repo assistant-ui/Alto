@@ -229,7 +229,7 @@ export const negotiations = new Slots({
 });
 
 /** What a request that didn't get its turn is told. */
-export const BUSY = "CodeStorage is busy with another push or clone here: try again in a moment.";
+export const BUSY = "Forge is busy with another push or clone here: try again in a moment.";
 
 /** No turn came in time. */
 export class NoTurn extends Error {

@@ -8,6 +8,7 @@
 //       Code's ~/.claude/projects/<cwd, / and . as ->), followed to the next session when a newer log appears. So
 //       from ~/.nomos/coordinator it shows nom's live session. Read-only: the logs are opened for reading, never
 //       locked or written; nothing of them leaves this machine or is kept on disk.
+//       With --port 0, the OS picks a port once and the viewer keeps that URL across sessions.
 //   trajectory-tail serve [--port 4417] [--warm <name>=<project folder | session JSON>]… [--subagents]
 //       Many sessions on one port, for this machine's server to pass on (serve.ts): /<name>/ for each warm trace
 //       (`--warm nom=~/Library/Application\ Support/nomOS\ Server/nom-session.json`: nom's session as nomOS Server
@@ -19,6 +20,7 @@
 // Runs from source on Node 24+ (type stripping): `node packages/trajectory-tail/src/cli.ts watch`.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { defaultStores, findSession, kinds, sessionOfLog, type Found } from "./agents.ts";
@@ -66,7 +68,8 @@ async function serveCommand(args: string[]) {
     values.warm.map((w) => {
       const at = w.indexOf("=");
       if (at < 1) throw new Error(`--warm ${w}: <name>=<project folder | session JSON>`);
-      return [w.slice(0, at), resolve(w.slice(at + 1))];
+      const source = w.slice(at + 1).replace(/^~(?=\/|$)/, homedir);
+      return [w.slice(0, at), resolve(source)];
     }),
   );
   buildViewer();
@@ -77,7 +80,7 @@ async function serveCommand(args: string[]) {
 
 async function watch(args: string[]) {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { port: { type: "string", default: "4417" }, subagents: { type: "boolean", default: false } } });
-  const port = Number(values.port);
+  let port = Number(values.port);
   buildViewer();
   const follow = positionals[0] === undefined;
   const find = (): Found | undefined => {
@@ -91,6 +94,7 @@ async function watch(args: string[]) {
     const session = sessionOfLog(found);
     const trace = createTrace(session, kind);
     const host = await listen(trace, { port, viewer, fonts });
+    if (follow && port === 0) port = Number(new URL(host.url).port);
     const tailer = tail({ url: host.url, token: host.token, root, log, parts: kind.parts(log, values.subagents), onError: (error) => process.stderr.write(`trajectory-tail: a chunk failed (${error instanceof Error ? error.message : "unknown"}); sending again\n`) });
     process.stdout.write(`Session ${session}: ${host.url}\n`);
     current = { log, close: async () => (tailer.close(), await host.close()) };

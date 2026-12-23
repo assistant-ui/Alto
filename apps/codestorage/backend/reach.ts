@@ -44,7 +44,7 @@ const RESERVE = READ_BUDGET / 4;
 /** The walk of what the refs reach isn't done yet: ask again in a moment. */
 export class StillWalking extends Error {
   constructor() {
-    super("CodeStorage is still finding what this repository's branches and tags reach: try again in a moment.");
+    super("Forge is still finding what this repository's branches and tags reach: try again in a moment.");
   }
 }
 

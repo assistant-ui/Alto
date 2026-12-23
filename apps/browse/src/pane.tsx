@@ -4,23 +4,35 @@
 // The arrow keys move through them; only one is in the tab order.
 import {
   ArrowUpRight01Icon,
+  Cancel01Icon,
   Clock01Icon,
   CloudIcon,
   Copy01Icon,
+  CursorRectangleSelection01Icon,
   DashboardSquare01Icon,
+  DashboardSquareAddIcon,
   Delete02Icon,
   Edit02Icon,
+  FavouriteIcon,
   FileAddIcon,
   Files01Icon,
+  FilterIcon,
   Folder01Icon,
   FolderAddIcon,
   FolderExportIcon,
+  GalleryThumbnailsIcon,
   GitForkIcon,
+  GridViewIcon,
+  HardDriveIcon,
   HistoryIcon,
   Home01Icon,
   InformationCircleIcon,
   LaptopIcon,
+  LayoutThreeColumnIcon,
+  LibraryIcon,
   Link01Icon,
+  ListViewIcon,
+  Logout03Icon,
   Search01Icon,
   ServerStack01Icon,
   SmartPhone01Icon,
@@ -31,30 +43,32 @@ import {
   UserAdd01Icon,
   UserMultipleIcon,
 } from "@hugeicons/core-free-icons";
-import { alto, type FileIndex, type IndexedFile, type TrashedFile } from "@alto-os/sdk";
+import type { IconSvgElement } from "@hugeicons/react";
+import { alto, type FileIndex, type IndexedFile, type IndexedFolder, type TrashedFile } from "@alto-os/sdk";
 import { Menu as MenuRoot, MenuContent, MenuContextTrigger } from "@ui-sdk/react/menu";
 import { ago } from "alto-ui/ago";
-import { Avatar, AvatarGroup, cx, Icon, Item, Line, ScrollFade, Skeleton, SkeletonReveal, Sub, useNarrow, type AnyIcon } from "alto-ui/kit";
-import { CopyButton } from "alto-ui/kit/code";
+import { Avatar, AvatarGroup, cx, Fold, Icon, Item, LikeButton, Line, ScrollFade, Menu, Skeleton, SkeletonReveal, Sub, Switch, Tip, useNarrow, type AnyIcon } from "alto-ui/kit";
+import { drivePicture, folderPicture } from "alto-ui/folder";
+import { chooses, useMarquee } from "alto-ui/marquee";
 import { usePanels } from "alto-ui/kit/panels";
-import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
-import { flushSync } from "react-dom";
-import { canMove, daysLeft, fileKind, formatSize, ownsFile, pathTo } from "alto-ui/files";
-import { awaited, countIn, entryOf, filesOf, folderEntries, groupsOf, hasLink, hostLabel, items, liveUrl, missingFrom, peopleIn, placeName, placeOf, samePlace, sharing, whereFile, whereIs, type Entry, type Place, type SortBy } from "./files";
+import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { createPortal, flushSync } from "react-dom";
+import { canMove, daysLeft, fileKind, formatSize, isDraft, ownsFile, pathTo } from "alto-ui/files";
+import { appFiles, appsOf, authorOf, awaited, changedAt, countIn, countOf, didDocument, dropWord, dropWordOf, entryOf, favoritesIn, filesOf, filters, folderId, folderInOrder, groupsOf, hasLink, hostLabel, items, keepsLooks, liveUrl, makesApps, missingFrom, moveTargets, onHome, takesOffHome, NO_FILTER, peopleIn, placeName, placeOf, roleOf, ROLES, samePlace, sharedTargets, sharingOf, sortsOf, whereFile, whereIs, youIn, readTools, saysTools, toolName, toolsKnown, toolWords, type Choices, type Entry, type FileEntry, type Filter, type Order, type Place, type SortBy, type AppTool, type ListedApp } from "./files";
+import { sheetPicture } from "./sheet";
 
 export type View = "icons" | "list" | "columns" | "gallery";
-/** In the order of the list's columns, by the same words. */
-export const SORTS: { value: SortBy; label: string }[] = [
-  { value: "name", label: "Name" },
-  { value: "kind", label: "Kind" },
-  { value: "size", label: "Size" },
-  { value: "date", label: "Opened" },
+export const VIEWS: { value: View; label: string; icon: AnyIcon }[] = [
+  { value: "icons", label: "Icons", icon: GridViewIcon },
+  { value: "list", label: "List", icon: ListViewIcon },
+  { value: "columns", label: "Columns", icon: LayoutThreeColumnIcon },
+  { value: "gallery", label: "Gallery", icon: GalleryThumbnailsIcon },
 ];
 
 /** A tap opens on a touch screen, where there is no double press. */
 export const touch = matchMedia("(hover: none)").matches;
 
-const LISTS = { recents: Clock01Icon, apps: DashboardSquare01Icon, home: Home01Icon, files: Files01Icon, shared: UserMultipleIcon, trash: Delete02Icon };
+const LISTS = { library: LibraryIcon, recents: Clock01Icon, apps: DashboardSquare01Icon, home: Home01Icon, files: Files01Icon, shared: UserMultipleIcon, trash: Delete02Icon };
 /** What a place is: a list of its own, or a host (the device in the person's hands, the cloud, a computer of someone's) and its folders. */
 export function placeIcon(place: Place): AnyIcon {
   if (place.at !== "folder") return LISTS[place.at];
@@ -75,18 +89,30 @@ export interface Browse {
   place: Place;
   /** What is typed in Search. While there is any, `entries` are the apps and files it finds, on every host. */
   query: string;
+  /** What is shown: what the filter lets through, in order. */
   entries: Entry[];
+  /** How many there are without the filter. */
+  total: number;
   /** Searches for what was typed. */
   find: (query: string) => void;
   selected: string;
   /** The selected thing, when it is one of `entries`. */
   picked: Entry | undefined;
+  /** The selected things, when there are two or more: `selected` is "" then. */
+  several: Entry[];
+  /** The ids of all that is selected, one or several. */
+  marked: string[];
+  mark: (ids: string[]) => void;
   /** The view in use: columns only on a page wide enough. */
   view: View;
-  /** What the things are in order of. */
-  order: SortBy;
-  /** Whether the person may choose the order here. */
-  canSort: boolean;
+  setView: (view: View) => void;
+  /** What the things are in order of. What Search found is best match first. */
+  order: Order;
+  setOrder: (order: Order) => void;
+  filter: Filter;
+  setFilter: (filter: Filter) => void;
+  /** What there is to filter by here. */
+  choices: Choices[];
   /** What is here comes from folders everywhere, so each file says where it is instead of what. */
   gathered: boolean;
   /** The folder, crumb or column something is being dragged over. */
@@ -99,12 +125,19 @@ export interface Browse {
   select: (id: string) => void;
   /** The keyboard's focus goes to what is selected once the page has drawn, or to the first thing. */
   focusSoon: () => void;
-  setSort: (sort: SortBy) => void;
   open: (entry: Entry) => void;
   canRename: (entry: Entry) => boolean;
   rename: (entry: Entry) => void;
   move: (entry: Entry) => void;
+  /** Into a folder on its host, by the folder's id. */
+  moveTo: (entry: Entry, folder: string) => void;
   remove: (entry: Entry) => void;
+  /** The same for several at once. */
+  moveAll: (entries: Entry[]) => void;
+  removeAll: (entries: Entry[]) => void;
+  putBackAll: (entries: Entry[]) => void;
+  /** Makes an app the person's own, as another one: Alto asks first, and opens it. */
+  forkApp: (app: ListedApp) => void;
   share: (file: IndexedFile) => void;
   history: (file: IndexedFile) => void;
   copyLink: (file: IndexedFile) => void;
@@ -113,12 +146,29 @@ export interface Browse {
   putBack: (file: TrashedFile) => void;
   /** Puts a file or a folder on Alto's Home, as an icon among the apps' that opens it. */
   addToHome: (entry: Entry) => void;
+  /** Takes it off: it stays where it is. */
+  offHome: (entry: Entry) => void;
+  /** Makes it one of the sidebar's Favorites, or takes it out of them. */
+  favorite: (entry: Entry, on: boolean) => void;
+  /** The files open to use in the right panel, each a tab beside Info. */
+  tabs: FileEntry[];
+  /** The right panel's tabs by their ids, the one shown first, then by when each last was. Info is "". */
+  shown: string[];
+  showTab: (id: string) => void;
+  openHere: (entry: FileEntry) => void;
+  closeTab: (id: string) => void;
   emptyTrash: () => void;
+  /** Opens Alto's Settings, over Browse. */
+  openSettings: () => void;
   /** Opens Alto's App Store, from Applications, for a person who has it. */
   openStore: (() => void) | undefined;
-  /** New folder and New file, where this place takes them. */
+  /** New, on every page: in this folder, or at the top of the host that keeps folders. Undefined with no such host here. */
   newFolder: (() => void) | undefined;
   newFile: (() => void) | undefined;
+  /** Alto's New app dialog. */
+  newApp: () => void;
+  /** Library's alone, as it has every location's things. */
+  newLocation: (() => void) | undefined;
   dragOf: (entry: Entry) => HTMLAttributes<HTMLElement>;
   dropOn: (id: string, host: string, folder: string) => HTMLAttributes<HTMLElement>;
 }
@@ -141,12 +191,24 @@ function Plate({ size, icon, letter }: { size: number; icon?: AnyIcon; letter?: 
   );
 }
 
-/** A folder, or an app's icon, for the app or a file of its: the app's first letter when it has none. */
+export const Picture = ({ src, size }: { src: string; size: number }) => <img className="glyph" src={src} alt="" width={size} height={size} draggable={false} />;
+
+/** An app's icon: its first letter when it has none. */
+const AppPicture = ({ app, size }: { app: { name: string; icon?: string }; size: number }) => (app.icon ? <Picture src={app.icon} size={size} /> : <Plate size={size} letter={[...app.name][0]?.toUpperCase()} />);
+
+/** A location's drive, a folder, an app's icon, or for a file a page with its app's icon on the corner. */
 export function Glyph({ entry, size }: { entry: Entry; size: number }) {
-  if (entry.kind === "folder") return <Plate size={size} icon={Folder01Icon} />;
-  const { name, icon } = entry.kind === "app" ? entry.app : entry.file.app;
-  if (icon) return <img className="glyph" src={icon} alt="" width={size} height={size} draggable={false} />;
-  return <Plate size={size} letter={[...name][0]?.toUpperCase()} />;
+  // Too small a one has no room for its icon, and keeps its color.
+  if (entry.kind === "folder") return <Picture src={folderPicture(size < 32 ? { color: entry.folder.color } : entry.folder)} size={size} />;
+  if (entry.kind === "location") return <Picture src={drivePicture(size < 32 ? undefined : (placeIcon({ at: "folder", host: entry.folder.host, folder: "" }) as IconSvgElement))} size={size} />;
+  if (entry.kind === "app") return <AppPicture app={entry.app} size={size} />;
+  const small = size < 32;
+  return (
+    <span className="glyph is-file" style={{ width: size, height: size }} aria-hidden>
+      <Picture src={sheetPicture(entry.file.app, small)} size={size} />
+      <AppPicture app={entry.file.app} size={Math.round(size * (small ? 0.58 : 0.53))} />
+    </span>
+  );
 }
 
 /** A file's name, with its app's extension after it: for show, never part of the name. */
@@ -180,11 +242,13 @@ function SharedMark({ entry, brief }: { entry: Entry; brief?: boolean }) {
   );
 }
 
-const kindOf = (entry: Entry) => (entry.kind === "folder" ? "Folder" : entry.kind === "app" ? "Application" : entry.kind === "file" ? fileKind(entry.file) : entry.file.app.name);
-const openedOf = (entry: Entry) => (entry.kind === "file" && entry.file.at !== undefined ? ago(entry.file.at) : "");
+const kindOf = (entry: Entry) => (entry.kind === "location" ? "Location" : entry.kind === "folder" ? "Folder" : entry.kind === "app" ? "Application" : entry.kind === "file" ? fileKind(entry.file) : entry.file.app.name);
+/** The same for Details, where the app a file is of has a row of its own. */
+const typeOf = (entry: Entry) => (entry.kind === "file" && isDraft(entry.file) ? "Draft" : "file" in entry ? "File" : kindOf(entry));
+const openedOf = (entry: Entry) => (entry.kind === "app" ? `added ${ago(entry.app.added)}` : entry.kind === "file" && entry.file.at !== undefined ? ago(entry.file.at) : "");
 /** A file's size, or how much there is in a folder or of an app. */
 function sizeOf(index: FileIndex, entry: Entry): string {
-  if (entry.kind === "folder") return items(countIn(index, entry.folder));
+  if ("folder" in entry) return items(countIn(index, entry.folder));
   if (entry.kind === "file") return entry.file.size === undefined ? "" : formatSize(entry.file.size);
   const files = entry.kind === "app" ? filesOf(index, entry.app) : 0;
   return files ? `${files} ${files === 1 ? "file" : "files"}` : "";
@@ -199,7 +263,7 @@ const sentence = (s: string) => s.slice(0, 1).toUpperCase() + s.slice(1);
 const inApps = (b: Browse) => b.place.at === "apps" && !b.query;
 /** What a thing is, or where it is in a place that gathers them. */
 const whatOf = (b: Browse, entry: Entry) =>
-  entry.kind === "app" ? (inApps(b) && entry.app.description) || (b.gathered ? "Applications" : kindOf(entry)) : b.gathered && entry.kind === "file" ? whereFile(b.index!, entry.file) : kindOf(entry);
+  entry.kind === "app" ? (inApps(b) && entry.app.description) || (b.gathered ? "Applications" : kindOf(entry)) : b.gathered && entry.kind === "file" ? whereFile(b.index!, entry.file) : b.gathered && entry.kind === "folder" ? whereIs(b.index!, entry.folder.host, entry.folder.parent) : kindOf(entry);
 
 /** What a list says of a thing, a column each. */
 const cellsOf = (b: Browse, entry: Entry): string[] =>
@@ -209,19 +273,98 @@ const cellsOf = (b: Browse, entry: Entry): string[] =>
 const lineOf = (b: Browse, entry: Entry): string =>
   (entry.kind === "app" && inApps(b) ? [whatOf(b, entry)] : entry.kind === "trashed" ? [kindOf(entry), `deleted ${ago(entry.file.deleted)}`, `${leftOf(entry.file)} left`] : [whatOf(b, entry), sizeOf(b.index!, entry), openedOf(entry)]).filter(Boolean).join(" · ");
 
-/** The one thing a tile has room for: how much a folder holds or an app has, a thing's kind, or the folder a file is in. */
-const tileNote = (b: Browse, entry: Entry): string =>
-  entry.kind === "folder" || (entry.kind === "app" && inApps(b)) ? sizeOf(b.index!, entry) : b.gathered && entry.kind === "file" ? placeName(b.index, placeOf(b.index!, entry.file)) : kindOf(entry);
+// --- The menus. The bar has each of them, and a right press on the page all of them; a right press on a thing, and the
+// bar's More, have what can be done with it.
 
-// --- What can be done with a thing: the same rows in the menu of a right press and in the bar's More.
-
-export function SortItems() {
+export function ViewItems() {
   const b = useBrowse();
-  return SORTS.map((s) => (
-    <Item key={s.value} checked={b.order === s.value} onSelect={() => b.setSort(s.value)}>
-      {s.label}
+  const narrow = useNarrow();
+  return VIEWS.filter((v) => !narrow || v.value !== "columns").map((v) => (
+    <Item key={v.value} icon={v.icon} checked={b.view === v.value} onSelect={() => b.setView(v.value)}>
+      {v.label}
     </Item>
   ));
+}
+
+/** What to go by, then which way. */
+export function SortItems() {
+  const b = useBrowse();
+  const { by, back } = b.order;
+  const sorts = sortsOf(b.place);
+  return (
+    <>
+      {sorts.map((s) => (
+        <Item key={s.value} checked={by === s.value} onSelect={() => b.setOrder({ by: s.value, back: by === s.value && back })}>
+          {s.label}
+        </Item>
+      ))}
+      <Line />
+      {sorts.find((s) => s.value === by)!.ways.map((way, i) => (
+        <Item key={way} checked={back === (i === 1)} onSelect={() => b.setOrder({ by, back: i === 1 })}>
+          {way}
+        </Item>
+      ))}
+    </>
+  );
+}
+
+/** Whether there is anything to filter by, or a filter to take off. */
+export const canFilter = ({ choices, filter }: Browse) => choices.some((c) => c.tells) || filters(filter);
+
+/** All there is to filter by, each with its choices beside it: any number of them, and the menu stays for the next. One that says the same of everything here is off. */
+export function FilterItems() {
+  const b = useBrowse();
+  return (
+    <>
+      {b.choices.map(({ by, label, choices, tells }) => {
+        const chosen = b.filter[by] ?? [];
+        const [first, ...more] = choices.filter((c) => chosen.includes(c.value));
+        return (
+          <Fragment key={by}>
+            {(by === "role" || by === "date") && <Line />}
+            {tells || chosen.length > 0 ? (
+              <Sub label={first ? `${label}: ${first.label}${more.length ? ` +${more.length}` : ""}` : label}>
+                {choices.map((c) => (
+                  <Item
+                    key={c.value}
+                    icon={by === "host" ? placeIcon({ at: "folder", host: c.value, folder: "" }) : undefined}
+                    media={by !== "app" ? undefined : c.icon ? <img src={c.icon} alt="" width={16} height={16} /> : <Plate size={16} letter={[...c.label][0]?.toUpperCase()} />}
+                    checked={chosen.includes(c.value)}
+                    keepOpen
+                    onSelect={() => b.setFilter({ ...b.filter, [by]: chosen.includes(c.value) ? chosen.filter((v) => v !== c.value) : [...chosen, c.value] })}
+                  >
+                    {c.label}
+                  </Item>
+                ))}
+              </Sub>
+            ) : (
+              <Item disabled end={<Icon name="chevron-right" size={16} />}>
+                {label}
+              </Item>
+            )}
+          </Fragment>
+        );
+      })}
+      <Line />
+      <Item disabled={!filters(b.filter)} onSelect={() => b.setFilter(NO_FILTER)}>
+        Clear filter
+      </Item>
+    </>
+  );
+}
+
+/** What New makes. `named`: in a menu with other things in it, so each says New itself. */
+export function NewItems({ named }: { named?: boolean }) {
+  const b = useBrowse();
+  const label = (what: string) => (named ? `New ${what}` : what[0]!.toUpperCase() + what.slice(1));
+  return (
+    <>
+      <Item icon={FolderAddIcon} disabled={!b.newFolder} onSelect={b.newFolder}>{label("folder")}</Item>
+      <Item icon={FileAddIcon} disabled={!b.newFile} onSelect={b.newFile}>{label("file")}</Item>
+      {(!b.index || makesApps(b.index)) && <Item icon={DashboardSquareAddIcon} disabled={!b.index} onSelect={b.newApp}>{label("app")}</Item>}
+      {b.newLocation && <Item icon={HardDriveIcon} onSelect={b.newLocation}>{label("location")}</Item>}
+    </>
+  );
 }
 
 /** Shows the Info panel about what is selected. */
@@ -233,6 +376,7 @@ function InfoItem({ select }: { select: string }) {
       icon={InformationCircleIcon}
       onSelect={() => {
         b.select(select);
+        b.showTab("");
         if (!panels.isOpen("right")) panels.toggle("right");
       }}
     >
@@ -240,6 +384,45 @@ function InfoItem({ select }: { select: string }) {
     </Item>
   );
 }
+
+function HomeItem({ entry, thing }: { entry: Entry; thing: object }) {
+  const b = useBrowse();
+  const off = onHome(thing) && takesOffHome(b.index!);
+  return (
+    <Item icon={Home01Icon} onSelect={() => (off ? b.offHome(entry) : b.addToHome(entry))}>
+      {off ? "Remove from Home" : "Add to Home"}
+    </Item>
+  );
+}
+
+/** Whether it can be a favorite: a file, a folder or an app, with a shell that keeps them. */
+const canFavorite = (index: FileIndex, entry: Entry) => !!favoritesIn(index) && (entry.kind === "file" || entry.kind === "folder" || entry.kind === "app");
+
+function FavoriteItem({ entry }: { entry: Entry }) {
+  const b = useBrowse();
+  if (!canFavorite(b.index!, entry)) return null;
+  const on = favoritesIn(b.index!)!.includes(entry.id);
+  return (
+    <Item icon={FavouriteIcon} onSelect={() => b.favorite(entry, !on)}>
+      {on ? "Remove from Favorites" : "Add to Favorites"}
+    </Item>
+  );
+}
+
+/** Takes it away, in the word for it. Alto asks first, or Browse for what is in Trash; an empty folder just goes. */
+function DropItem({ entry }: { entry: Entry }) {
+  const b = useBrowse();
+  const word = dropWord(entry);
+  return (
+    word && (
+      <>
+        <Line />
+        <Item icon={dropIcon(word)} danger shortcut="mod+delete" onSelect={() => b.remove(entry)}>{entry.kind === "folder" ? word : `${word}…`}</Item>
+      </>
+    )
+  );
+}
+const dropIcon = (word: string) => (word === "Leave" ? Logout03Icon : Delete02Icon);
 
 function EntryItems({ entry }: { entry: Entry }) {
   const b = useBrowse();
@@ -249,8 +432,14 @@ function EntryItems({ entry }: { entry: Entry }) {
       <>
         <Item icon={Undo02Icon} onSelect={() => b.putBack(entry.file)}>Put back</Item>
         <InfoItem select={entry.id} />
-        <Line />
-        <Item icon={Delete02Icon} danger shortcut="mod+delete" onSelect={() => b.remove(entry)}>Delete forever…</Item>
+        <DropItem entry={entry} />
+      </>
+    );
+  if (entry.kind === "location")
+    return (
+      <>
+        <Item icon={ArrowUpRight01Icon} shortcut="enter" onSelect={() => b.open(entry)}>Open</Item>
+        <InfoItem select={entry.id} />
       </>
     );
   if (entry.kind === "folder")
@@ -258,12 +447,12 @@ function EntryItems({ entry }: { entry: Entry }) {
       <>
         <Item icon={ArrowUpRight01Icon} shortcut="enter" onSelect={() => b.open(entry)}>Open</Item>
         <InfoItem select={entry.id} />
-        <Item icon={Home01Icon} onSelect={() => b.addToHome(entry)}>Add to Home</Item>
+        <HomeItem entry={entry} thing={entry.folder} />
+        <FavoriteItem entry={entry} />
         <Line />
-        <Item icon={Edit02Icon} shortcut="f2" onSelect={() => b.rename(entry)}>Rename…</Item>
+        <Item icon={Edit02Icon} shortcut="f2" onSelect={() => b.rename(entry)}>{keepsLooks(index, entry.folder.host) ? "Edit…" : "Rename…"}</Item>
         <Item icon={FolderExportIcon} onSelect={() => b.move(entry)}>Move to…</Item>
-        <Line />
-        <Item icon={Delete02Icon} danger shortcut="mod+delete" onSelect={() => b.remove(entry)}>Delete</Item>
+        <DropItem entry={entry} />
       </>
     );
   if (entry.kind === "app")
@@ -272,18 +461,23 @@ function EntryItems({ entry }: { entry: Entry }) {
         <Item icon={ArrowUpRight01Icon} shortcut="enter" onSelect={() => b.open(entry)}>Open</Item>
         {!inApps(b) && <Item icon={DashboardSquare01Icon} onSelect={() => b.go({ at: "apps" }, entry.id)}>Show in Applications</Item>}
         <InfoItem select={entry.id} />
+        <FavoriteItem entry={entry} />
+        {entry.app.forkable && <Item icon={GitForkIcon} onSelect={() => b.forkApp(entry.app)}>Fork…</Item>}
+        <DropItem entry={entry} />
       </>
     );
   const f = entry.file;
   const owner = ownsFile(index, f);
   const inCloud = f.host === "cloud" && !f.install && !f.workspace;
-  const elsewhere = !samePlace(b.place, placeOf(index, f)) || !!b.query;
+  const at = placeOf(index, f);
+  const elsewhere = !samePlace(b.place, at) || !!b.query;
   return (
     <>
       <Item icon={ArrowUpRight01Icon} shortcut="enter" onSelect={() => b.open(entry)}>Open in {f.app.name}</Item>
-      {elsewhere && <Item icon={Folder01Icon} onSelect={() => b.go(placeOf(index, f), entry.id)}>Show in folder</Item>}
+      {elsewhere && <Item icon={placeIcon(at)} onSelect={() => b.go(at, entry.id)}>Show in {at.at === "folder" && at.folder ? `“${placeName(index, at)}”` : placeName(index, at)}</Item>}
       <InfoItem select={entry.id} />
-      <Item icon={Home01Icon} onSelect={() => b.addToHome(entry)}>Add to Home</Item>
+      <HomeItem entry={entry} thing={f} />
+      <FavoriteItem entry={entry} />
       <Line />
       {b.canRename(entry) && <Item icon={Edit02Icon} shortcut="f2" onSelect={() => b.rename(entry)}>Rename…</Item>}
       {canMove(index, f) && <Item icon={FolderExportIcon} onSelect={() => b.move(entry)}>Move to…</Item>}
@@ -297,9 +491,7 @@ function EntryItems({ entry }: { entry: Entry }) {
       {inCloud && <Item icon={UserAdd01Icon} onSelect={() => b.share(f)}>Share…</Item>}
       {f.url && <Item icon={Link01Icon} onSelect={() => b.copyLink(f)}>Copy link</Item>}
       {f.openWeb && <Item icon={SquareLock02Icon} onSelect={() => b.closeWeb(f)}>Close to the web</Item>}
-      <Line />
-      {/* Alto asks first, saying what Delete does to this file: Trash, for good, or only off this view. */}
-      <Item icon={Delete02Icon} danger shortcut="mod+delete" onSelect={() => b.remove(entry)}>Delete…</Item>
+      <DropItem entry={entry} />
     </>
   );
 }
@@ -307,18 +499,29 @@ function EntryItems({ entry }: { entry: Entry }) {
 /** What can be done with the place itself. */
 function PlaceItems() {
   const b = useBrowse();
+  const narrow = useNarrow();
   return (
     <>
-      {b.newFolder && <Item icon={FolderAddIcon} onSelect={b.newFolder}>New folder</Item>}
-      {b.newFile && <Item icon={FileAddIcon} onSelect={b.newFile}>New file…</Item>}
+      <NewItems named />
       {b.openStore && <Item icon={Store01Icon} onSelect={b.openStore}>Open App Store</Item>}
-      {(b.newFolder || b.newFile || b.openStore) && <Line />}
-      {b.canSort && (
+      <Line />
+      <Sub icon={VIEWS.find((v) => v.value === b.view)!.icon} label="View" width={180}>
+        <ViewItems />
+      </Sub>
+      {!b.query && (
         <Sub icon={SortByDown02Icon} label="Sort by" width={180}>
           <SortItems />
         </Sub>
       )}
+      {/* On a phone the bar's alone: a third menu has nowhere to go there. */}
+      {!narrow && canFilter(b) && (
+        <Sub icon={FilterIcon} label="Filter">
+          <FilterItems />
+        </Sub>
+      )}
+      <Line />
       <InfoItem select="" />
+      {b.view !== "gallery" && b.entries.length > 1 && <Item icon={CursorRectangleSelection01Icon} shortcut="mod+a" onSelect={() => b.mark(b.entries.map((e) => e.id))}>Select all</Item>}
       {b.place.at === "trash" && b.trash.length > 0 && (
         <>
           <Line />
@@ -329,9 +532,37 @@ function PlaceItems() {
   );
 }
 
-/** What can be done with what is selected, else with the place. */
+/** What can be done with several things at once: only what can be with every one of them. */
+function SeveralItems({ entries }: { entries: Entry[] }) {
+  const b = useBrowse();
+  const index = b.index!;
+  const drop = dropWordOf(index, entries);
+  const kept = favoritesIn(index);
+  const on = entries.every((e) => kept?.includes(e.id));
+  return (
+    <>
+      {entries.every((e) => e.kind === "trashed") && <Item icon={Undo02Icon} onSelect={() => b.putBackAll(entries)}>Put back</Item>}
+      {entries.every((e) => canFavorite(index, e)) && (
+        <Item icon={FavouriteIcon} onSelect={() => entries.forEach((e) => kept!.includes(e.id) === on && b.favorite(e, !on))}>
+          {on ? "Remove from Favorites" : "Add to Favorites"}
+        </Item>
+      )}
+      {sharedTargets(index, entries) && <Item icon={FolderExportIcon} onSelect={() => b.moveAll(entries)}>Move to…</Item>}
+      <Item icon={Cancel01Icon} onSelect={() => b.mark([])}>Deselect</Item>
+      {drop && (
+        <>
+          <Line />
+          <Item icon={dropIcon(drop)} danger shortcut="mod+delete" onSelect={() => b.removeAll(entries)}>{entries.every((e) => e.kind === "folder") ? drop : `${drop}…`}</Item>
+        </>
+      )}
+    </>
+  );
+}
+
+/** What can be done with what is selected, else with the page. */
 export function MenuItems() {
-  const { picked } = useBrowse();
+  const { picked, several } = useBrowse();
+  if (several.length) return <SeveralItems entries={several} />;
   return picked ? <EntryItems entry={picked} /> : <PlaceItems />;
 }
 
@@ -346,11 +577,13 @@ function useOption(entry: Entry, lead: boolean, { column, tapPicks }: { column?:
   const b = useBrowse();
   const panels = usePanels();
   const narrow = useNarrow();
-  const on = b.selected === entry.id;
+  const on = b.marked.includes(entry.id);
+  /** Whether a press takes it in among the selected, or lets it go: with Shift or ⌘, and not in the gallery, which shows one. */
+  const turns = (e: MouseEvent) => chooses(e) && b.view !== "gallery" && b.entries.includes(entry);
   const pick = () => {
-    if (on) return;
+    if (b.selected === entry.id) return;
     if (column === undefined || entry.kind === "app" || (b.place.at === "folder" && column === b.place.folder)) b.select(entry.id);
-    else b.go({ at: "folder", host: entry.kind === "folder" ? entry.folder.host : entry.file.host, folder: column }, entry.id);
+    else b.go({ at: "folder", host: "folder" in entry ? entry.folder.host : entry.file.host, folder: column }, entry.id);
   };
   return {
     role: "option",
@@ -358,16 +591,19 @@ function useOption(entry: Entry, lead: boolean, { column, tapPicks }: { column?:
     tabIndex: lead ? 0 : -1,
     "aria-selected": on,
     "data-over": b.over === entry.id || undefined,
+    // Focus selects one alone, so such a press gives it none.
+    onMouseDown: (e: MouseEvent) => void (turns(e) && e.preventDefault()),
     onClick: (e: MouseEvent<HTMLElement>) => {
+      if (turns(e)) return b.mark(on ? b.marked.filter((id) => id !== entry.id) : [...b.marked, entry.id]);
       if (touch && !tapPicks && entry.kind !== "trashed") return b.open(entry);
       pick();
       e.currentTarget.focus({ preventScroll: true });
       // On a narrow page the panel is a sheet, over the gallery's own large one.
-      if (entry.kind !== "folder" && !panels.isOpen("right") && !(narrow && b.view === "gallery")) panels.toggle("right");
+      if (!("folder" in entry) && !panels.isOpen("right") && !(narrow && b.view === "gallery")) panels.toggle("right");
     },
-    onFocus: (e: { target: EventTarget; currentTarget: EventTarget }) => void (e.target === e.currentTarget && pick()),
+    onFocus: (e: { target: EventTarget; currentTarget: EventTarget }) => void (e.target === e.currentTarget && !on && pick()),
     ...b.dragOf(entry),
-    ...(entry.kind === "folder" ? b.dropOn(entry.id, entry.folder.host, entry.folder.id) : {}),
+    ...("folder" in entry ? b.dropOn(entry.id, entry.folder.host, entry.folder.id) : {}),
   } as const;
 }
 
@@ -383,7 +619,7 @@ function useDoublePress() {
     let first: { entry: Entry; x: number; y: number; at: number } | undefined;
     let opened = false;
     // As it goes down, before a sheet's backdrop takes it: there it is never a click, or a second one.
-    const down = (e: PointerEvent) => {
+    const down = (e: globalThis.PointerEvent) => {
       opened = !!first && e.button === 0 && e.timeStamp - first.at < 500 && Math.hypot(e.clientX - first.x, e.clientY - first.y) < 6;
       if (!opened) return;
       e.preventDefault();
@@ -394,7 +630,7 @@ function useDoublePress() {
     const press = (e: globalThis.MouseEvent) => {
       if (opened) return e.preventDefault(), e.stopPropagation();
       const at = e.target as Element;
-      const id = !at.closest("button, a") && at.closest<HTMLElement>(".pane [data-id]")?.dataset.id;
+      const id = !chooses(e) && !at.closest("button, a") && at.closest<HTMLElement>(".pane [data-id]")?.dataset.id;
       const { entries, index } = now.current;
       const entry = id ? (entries.find((one) => one.id === id) ?? (index && entryOf(index, id))) : undefined;
       first = entry && { entry, x: e.clientX, y: e.clientY, at: e.timeStamp };
@@ -412,7 +648,7 @@ const leadOf = (entries: Entry[], selected: string) => (entries.some((e) => e.id
 function Grouped({ entries, children }: { entries: Entry[]; children: (entry: Entry) => ReactNode }) {
   const b = useBrowse();
   if (b.query) return entries.map(children);
-  return groupsOf(entries, b.order).map(({ label, entries }) =>
+  return groupsOf(b.index!, entries, b.order.by).map(({ label, entries }) =>
     label ? (
       <div key={label} className="group" role="group" aria-label={label}>
         <p aria-hidden>{label}</p>
@@ -425,17 +661,13 @@ function Grouped({ entries, children }: { entries: Entry[]; children: (entry: En
 }
 
 function Tile({ entry, lead }: { entry: Entry; lead: boolean }) {
-  const b = useBrowse();
   return (
     <div className="tile" {...useOption(entry, lead)}>
       <Glyph entry={entry} size={48} />
       <span className="tile-name">
         <Name entry={entry} />
       </span>
-      <span className="tile-meta">
-        <span>{tileNote(b, entry)}</span>
-        <SharedMark entry={entry} brief />
-      </span>
+      <SharedMark entry={entry} brief />
     </div>
   );
 }
@@ -445,7 +677,7 @@ function Tiles() {
   const lead = leadOf(b.entries, b.selected);
   return (
     <ScrollFade className="pane-scroll">
-      <div className="tiles" role="listbox" aria-label={b.query ? "Found" : placeName(b.index, b.place)}>
+      <div className="tiles" role="listbox" aria-multiselectable aria-label={b.query ? "Found" : placeName(b.index, b.place)}>
         <Grouped entries={b.entries}>{(entry) => <Tile key={entry.id} entry={entry} lead={entry.id === lead} />}</Grouped>
       </div>
     </ScrollFade>
@@ -482,34 +714,29 @@ function Rows() {
   const lead = leadOf(b.entries, b.selected);
   const heads: { label: string; value?: SortBy }[] =
     b.place.at === "trash" && !b.query
-      ? [{ label: "Name" }, { label: "Kind" }, { label: "Deleted", value: "date" }, { label: "Gone for good in" }]
+      ? [...sortsOf(b.place), { label: "Gone for good in" }]
       : inApps(b)
-        ? [{ label: "Name", value: "name" }, { label: "About" }, { label: "Files" }, { label: "Added" }]
-        : SORTS.map((s) => (b.gathered && s.value === "kind" ? { label: "Where" } : s));
+        ? sortsOf(b.place).flatMap((s) => (s.value === "name" ? [s, { label: "About" }] : [s]))
+        : sortsOf(b.place).map((s) => (b.gathered && s.value === "kind" ? { label: "Where" } : s));
+  const { by, back } = b.order;
   return (
     <div className="rows" data-wide={b.gathered || inApps(b) || undefined}>
       <div className="rows-head">
         {heads.map(({ label, value }) => {
-          const on = value === b.order;
-          const words = (
-            <>
+          const on = value === by;
+          // Pressed again, it runs the other way. What Search found has no order to choose.
+          return value && !b.query ? (
+            <button key={label} type="button" aria-pressed={on} onClick={() => b.setOrder({ by: value, back: on && !back })}>
               {label}
-              {on && <Icon name="chevron-down" size={14} />}
-            </>
-          );
-          return value && b.canSort ? (
-            <button key={label} type="button" aria-pressed={on} onClick={() => b.setSort(value)}>
-              {words}
+              {on && <Icon name={back ? "chevron-up" : "chevron-down"} size={14} />}
             </button>
           ) : (
-            <span key={label} data-on={on || undefined}>
-              {words}
-            </span>
+            <span key={label}>{label}</span>
           );
         })}
       </div>
       <ScrollFade className="pane-scroll">
-        <div className="rows-body" role="listbox" aria-label={b.query ? "Found" : placeName(b.index, b.place)}>
+        <div className="rows-body" role="listbox" aria-multiselectable aria-label={b.query ? "Found" : placeName(b.index, b.place)}>
           <Grouped entries={b.entries}>{(entry) => <Row key={entry.id} entry={entry} lead={entry.id === lead} />}</Grouped>
         </div>
       </ScrollFade>
@@ -525,14 +752,14 @@ function ColumnRow({ entry, lead, column, open }: { entry: Entry; lead: boolean;
         <Name entry={entry} />
       </span>
       <SharedMark entry={entry} brief />
-      {entry.kind === "folder" && <Icon name="chevron-right" size={14} />}
+      {"folder" in entry && <Icon name="chevron-right" size={14} />}
     </div>
   );
 }
 
 /**
  * Columns: the host's top, then each folder on the way down to this one, then what the selected thing holds: a folder's
- * things. A list of its own (Home, Recents, what Search found) is one column, and a folder selected in it the next.
+ * things. A list of its own (Library, Recents, what Search found) is one column, and a folder selected in it the next.
  */
 function Columns() {
   const b = useBrowse();
@@ -540,11 +767,10 @@ function Columns() {
   const place = b.place.at === "folder" && !b.query ? b.place : undefined;
   const levels = place ? ["", ...pathTo(index, place.host, place.folder).map((d) => d.id)] : [];
   const picked = b.picked;
-  const next = picked?.kind === "folder" ? picked.folder : undefined;
+  const next = picked && "folder" in picked ? picked.folder : undefined;
   const all = next ? [...levels, next.id] : levels;
   const host = place?.host ?? next?.host ?? "";
-  const here = place ? folderEntries(index, place.host, place.folder, b.order) : b.entries;
-  const lead = leadOf(here, b.selected);
+  const lead = leadOf(b.entries, b.selected);
   // Its right end is where the person is: it comes into view as they go deeper.
   const node = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -563,15 +789,15 @@ function Columns() {
     <div className="columns" ref={node}>
       <ScrollFade x>
         {!place && (
-          <div className="column" role="listbox" aria-label={b.query ? "Found" : placeName(index, b.place)}>
-            <Grouped entries={here}>{(entry) => <ColumnRow key={entry.id} entry={entry} lead={entry.id === lead} open={entry.id === picked?.id && !!next} />}</Grouped>
+          <div className="column" role="listbox" aria-multiselectable aria-label={b.query ? "Found" : placeName(index, b.place)}>
+            <Grouped entries={b.entries}>{(entry) => <ColumnRow key={entry.id} entry={entry} lead={entry.id === lead} open={entry.id === picked?.id && !!next} />}</Grouped>
           </div>
         )}
         {all.map((folder, i) => {
-          const list = folder === place?.folder ? here : folderEntries(index, host, folder, b.order);
+          const list = folder === place?.folder ? b.entries : folderInOrder(index, host, folder, b.order);
           const id = `column:${folder}`;
           return (
-            <div key={i} className="column" role="listbox" aria-label={folder ? (index.folders.find((d) => d.host === host && d.id === folder)?.name ?? "") : hostLabel(index, host)} data-over={b.over === id || undefined} {...b.dropOn(id, host, folder)}>
+            <div key={i} className="column" data-folder={folder} role="listbox" aria-multiselectable aria-label={folder ? (index.folders.find((d) => d.host === host && d.id === folder)?.name ?? "") : hostLabel(index, host)} data-over={b.over === id || undefined} {...b.dropOn(id, host, folder)}>
               <Grouped entries={list}>{(entry) => <ColumnRow key={entry.id} entry={entry} lead={entry.id === lead} column={folder} open={entry.kind === "folder" && entry.folder.id === all[i + 1]} />}</Grouped>
               {!list.length && <p className="column-none">Empty</p>}
             </div>
@@ -658,79 +884,141 @@ function Gallery() {
 
 // --- The Info panel: what a thing looks like, then what there is to say about it.
 
-const Fact = ({ name, children }: { name: string; children: ReactNode }) => (
+/** A row, as a settings page has them: what it is, with more to say of it under that (`note`), then what it is set to or what changes it. */
+const Fact = ({ name, note, children }: { name: string; note?: ReactNode; children?: ReactNode }) => (
   <div>
-    <dt>{name}</dt>
+    <dt>
+      {name}
+      {note && <small>{note}</small>}
+    </dt>
     <dd>{children}</dd>
   </div>
 );
-const ROLES = { owner: "Owner", editor: "Can edit", viewer: "Can view" };
+const Facts = ({ label, children }: { label: string; children: ReactNode }) => (
+  <section>
+    <h4>{label}</h4>
+    <dl>{children}</dl>
+  </section>
+);
 
-/** Whether a menu or a dialog that `slot` isn't in is open. */
+/** Whether a dialog that `slot` isn't in is open, or a menu over the box it is in. */
 function useCovered(slot: RefObject<HTMLElement | null>) {
   const [covered, setCovered] = useState(false);
   useEffect(() => {
-    const look = () => setCovered([...document.querySelectorAll(".menu:popover-open, .dialog:popover-open, dialog[open]")].some((over) => !over.contains(slot.current)));
+    const over = (el: Element) => {
+      if (el.contains(slot.current)) return false;
+      if (!el.matches(".menu")) return true;
+      const [a, b] = [el, slot.current!.parentElement!].map((x) => x.getBoundingClientRect()) as [DOMRect, DOMRect];
+      return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+    };
+    const look = () => slot.current && setCovered([...document.querySelectorAll(".menu:popover-open, .dialog:popover-open, dialog[open]")].some(over));
+    // A menu has its place a moment after it opens.
+    const toggled = () => (look(), requestAnimationFrame(look));
     // One taken out of the page while it is open says nothing as it goes.
     const gone = new MutationObserver(look);
     gone.observe(document.body, { childList: true, subtree: true, attributeFilter: ["open"] });
-    document.addEventListener("toggle", look, true);
+    document.addEventListener("toggle", toggled, true);
     look();
-    return () => (gone.disconnect(), document.removeEventListener("toggle", look, true));
+    return () => (gone.disconnect(), document.removeEventListener("toggle", toggled, true));
   }, [slot]);
   return covered;
 }
 
 /**
- * The file itself, live and read-only, in its own app. Alto lays that app's page over this one, so it steps aside for a
- * menu or a dialog, and it starts once the panel is still and the person has stopped on the file.
+ * The file itself, live, in its own app: at its address only to see, at its key after "use:" to use (opensHere). Alto lays
+ * that app's page over this one, so it steps aside for a menu or a dialog, or while `away`, and it starts once the panel
+ * is still and the person has stopped on the file. Aside it keeps its size, so its page doesn't move.
  */
-function LiveFile({ url }: { url: string }) {
+export function LiveFile({ address, away = false }: { address: string; away?: boolean }) {
   const slot = useRef<HTMLDivElement>(null);
-  const covered = useCovered(slot);
+  const aside = useCovered(slot) || away;
   useEffect(() => {
     let shown: { remove(): void } | undefined;
-    const start = setTimeout(() => (shown = alto.embedFile(slot.current!, url)), 350);
+    const start = setTimeout(() => (shown = alto.embedFile(slot.current!, address)), 350);
     return () => (clearTimeout(start), shown?.remove());
-  }, [url]);
-  return <div ref={slot} className="preview-live" hidden={covered} />;
+  }, [address]);
+  // Alto follows the slot as it scrolls or sizes, and this is neither.
+  useLayoutEffect(() => void slot.current!.dispatchEvent(new Event("scroll")), [aside]);
+  return <div ref={slot} className="preview-live" data-aside={aside || undefined} />;
 }
 
-/** The Info panel, about what is selected, else about the place. The preview stays at its top, and what there is to say scrolls under it. */
+/** Whether it is one of the sidebar's Favorites, and a press away from being one. */
+function Heart({ entry }: { entry: Entry }) {
+  const b = useBrowse();
+  const on = favoritesIn(b.index!)!.includes(entry.id);
+  return (
+    <Tip label={on ? "Remove from Favorites" : "Add to Favorites"} side="top">
+      <LikeButton liked={on} label="Favorite" onChange={(next) => b.favorite(entry, next)} />
+    </Tip>
+  );
+}
+
+/** The Info tab, about what is selected, else about the place: its picture, its name and who it is by, the file itself where its app shows it, both staying at the top, what there is to say scrolling under them, and at the foot what forks an app and what takes a thing away. */
 export function Info() {
   const b = useBrowse();
+  const { index } = b;
   const open = usePanels().isOpen("right");
   const entry = b.picked;
   const url = entry?.kind === "file" ? liveUrl(entry.file) : undefined;
+  // With nothing picked it is about the place: a folder looks as it does in its own.
+  const shown = entry ?? (b.index && !b.query && b.place.at === "folder" ? entryOf(b.index, folderId(b.place.host, b.place.folder)) : undefined);
+  const by = index && shown && authorOf(index, shown);
+  if (b.several.length) return <SeveralInfo entries={b.several} />;
+  const drop = entry && dropWord(entry);
+  const fork = entry?.kind === "app" && entry.app.forkable ? entry.app : undefined;
   return (
     <div className="info">
-      {b.index && (
+      {index && (
+        <header className="info-head">
+          {shown ? <Glyph entry={shown} size={56} /> : <Plate size={56} icon={b.query ? Search01Icon : placeIcon(b.place)} />}
+          <div>
+            <h3>{entry ? <Name entry={entry} /> : b.query ? "Search" : placeName(index, b.place)}</h3>
+            <p>{by ? sentence(by) : shown ? (shown.kind === "location" ? sizeOf(index, shown) : typeOf(shown)) : b.query ? `${b.total} found` : items(b.total)}</p>
+          </div>
+          {shown && canFavorite(index, shown) && <Heart key={shown.id} entry={shown} />}
+        </header>
+      )}
+      {entry?.kind === "app" && entry.app.description && <p className="info-words">{entry.app.description}</p>}
+      {url && (
         <div className="preview">
-          {entry ? <Glyph entry={entry} size={72} /> : <Plate size={72} icon={b.query ? Search01Icon : placeIcon(b.place)} />}
-          {open && url && <LiveFile key={url} url={url} />}
+          <Glyph entry={entry!} size={72} />
+          {open && <LiveFile key={url} address={url} />}
         </div>
       )}
       <ScrollFade className="info-about">
-        <About entry={entry} />
+        <About entry={entry} place={shown} />
       </ScrollFade>
+      {(fork || drop) && (
+        <footer className="info-foot">
+          {fork && (
+            <button type="button" className="muted-btn" onClick={() => b.forkApp(fork)}>
+              <Icon name={GitForkIcon} />
+              Fork
+            </button>
+          )}
+          {drop && (
+            <button type="button" className="solid-btn is-danger" onClick={() => b.remove(entry!)}>
+              <Icon name={dropIcon(drop)} />
+              {drop}
+            </button>
+          )}
+        </footer>
+      )}
     </div>
   );
 }
 
-/** Its name, what it is, what to do with it, then what else there is to say. With no entry it is about the place. */
-function About({ entry }: { entry: Entry | undefined }) {
+/** What there is to say of it, and who is in it. With no entry it is about the place: `place`, where that is a thing too. */
+function About({ entry, place }: { entry: Entry | undefined; place: Entry | undefined }) {
   const b = useBrowse();
   const index = b.index;
   if (!index) return null;
   const within = entry?.kind === "file" ? peopleIn(entry.file) : undefined;
   return (
     <div className="about">
-      <h3>{entry ? <Name entry={entry} /> : b.query ? "Search" : placeName(index, b.place)}</h3>
-      <p>{entry ? [kindOf(entry), sizeOf(index, entry)].filter(Boolean).join(" · ") : b.query ? `${b.entries.length} found` : items(b.entries.length)}</p>
-      {entry && <MainButton entry={entry} className="solid-btn" />}
-      <Facts entry={entry} />
+      <Details entry={entry ?? place} picked={!!entry} />
       {within && (
-        <section className="about-people">
+        <section>
           <h4>People</h4>
           <ul aria-label="People">
             {within.people.map((p, i) => (
@@ -751,61 +1039,381 @@ function About({ entry }: { entry: Entry | undefined }) {
   );
 }
 
-function Facts({ entry }: { entry: Entry | undefined }) {
+/** A fact that is somewhere to go: its picture and its name, a press away. */
+function Goes({ icon, onClick, children }: { icon: ReactNode; onClick?: () => void; children: ReactNode }) {
+  const { closeSheet } = usePanels();
+  const inside = (
+    <>
+      {icon}
+      <span>{children}</span>
+    </>
+  );
+  return onClick ? (
+    <button type="button" className="about-goes" onClick={() => (onClick(), closeSheet())}>
+      {inside}
+    </button>
+  ) : (
+    <span className="about-goes">{inside}</span>
+  );
+}
+
+/** When something was, as people say it, and to the minute under the pointer. */
+const When = ({ at }: { at: number }) => <time dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString("en", { dateStyle: "long", timeStyle: "short" })}>{sentence(ago(at))}</time>;
+
+/** The folder a thing is in, and the others it could be in: choosing one moves it there. */
+function FolderPick({ entry, host, folder, unsaved }: { entry: Entry; host: string; folder: string; unsaved?: boolean }) {
+  const b = useBrowse();
+  const targets = moveTargets(b.index!, host, entry.kind === "folder" ? entry.folder.id : undefined).map((t) => (t.value ? t : { ...t, label: "None" }));
+  const now = unsaved ? undefined : targets.find((t) => t.value === folder);
+  return (
+    <Menu
+      label="Folder"
+      align="end"
+      trigger={
+        <button type="button" className="outline-btn" aria-label={`Folder: ${now?.label ?? "not saved yet"}`}>
+          {now && <TargetIcon folder={now.folder} />}
+          <span>{now ? (now.folder?.name ?? now.label) : "Choose"}</span>
+          <Icon name="chevron-down" size={14} />
+        </button>
+      }
+    >
+      {targets.map((t) => (
+        <Item key={t.value} media={<TargetIcon folder={t.folder} />} checked={t === now} onSelect={() => t !== now && b.moveTo(entry, t.value)}>
+          {t.label}
+        </Item>
+      ))}
+    </Menu>
+  );
+}
+const TargetIcon = ({ folder }: { folder?: IndexedFolder }) => (folder ? <Picture src={folderPicture({ color: folder.color })} size={16} /> : null);
+
+/** How many of a long list show before Show all. */
+const FEW = 5;
+/** A list's first few, and a button for the rest. `rows` draws some of them. */
+function Few<T>({ of, rows }: { of: T[]; rows: (some: T[]) => ReactNode }) {
+  const [all, setAll] = useState(false);
+  // One more row is no longer than the button to show it.
+  if (of.length <= FEW + 1) return rows(of);
+  return (
+    <>
+      {rows(of.slice(0, FEW))}
+      <Fold open={all}>{rows(of.slice(FEW))}</Fold>
+      <button type="button" className="outline-btn about-all" aria-expanded={all} onClick={() => setAll(!all)}>
+        {all ? "Show fewer" : `Show all ${of.length}`}
+      </button>
+    </>
+  );
+}
+
+/** Things in the Info panel, the first few until all are asked for, each a press away from what `onPress` does. */
+function Things({ entries, onPress }: { entries: Entry[]; onPress: (entry: Entry) => void }) {
+  return (
+    <Few
+      of={entries}
+      rows={(some) => (
+        <ul>
+          {some.map((entry) => (
+            <li key={entry.id}>
+              <button type="button" className="about-file" onClick={() => onPress(entry)}>
+                <Glyph entry={entry} size={24} />
+                <span>
+                  <Name entry={entry} />
+                </span>
+                <small>{sentence(openedOf(entry))}</small>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    />
+  );
+}
+
+/** Info about several things: how many, which, and what takes them all away. */
+function SeveralInfo({ entries }: { entries: Entry[] }) {
+  const b = useBrowse();
+  const drop = dropWordOf(b.index!, entries);
+  return (
+    <div className="info">
+      <header className="info-head">
+        <Plate size={56} icon={Files01Icon} />
+        <div>
+          <h3>{items(entries.length)} selected</h3>
+          <p>{countOf(entries)}</p>
+        </div>
+      </header>
+      <ScrollFade className="info-about">
+        <div className="about">
+          <section>
+            <h4>Selected</h4>
+            <Things entries={entries} onPress={(e) => b.select(e.id)} />
+          </section>
+        </div>
+      </ScrollFade>
+      {drop && (
+        <footer className="info-foot">
+          <button type="button" className="solid-btn is-danger" onClick={() => b.removeAll(entries)}>
+            <Icon name={dropIcon(drop)} />
+            {drop}
+          </button>
+        </footer>
+      )}
+    </div>
+  );
+}
+
+/** The files of an app, each a press away from open. */
+function AppFiles({ app }: { app: ListedApp }) {
+  const b = useBrowse();
+  const files = appFiles(b.index!, app);
+  return (
+    <section>
+      <h4>Files</h4>
+      {files.length ? (
+        <Things entries={files} onPress={b.open} />
+      ) : (
+        <p>No files yet</p>
+      )}
+    </section>
+  );
+}
+
+/** What agents can do with a file, through its app. An app that gives them nothing to do has no such part. */
+function Tools({ app }: { app: ListedApp }) {
+  const b = useBrowse();
+  const can = saysTools(b.index!);
+  const [tools, setTools] = useState(() => toolsKnown(app));
+  useEffect(() => {
+    if (!can || tools) return;
+    let gone = false;
+    void readTools(app).then(
+      (read) => !gone && setTools(read),
+      () => !gone && setTools([]),
+    );
+    return () => {
+      gone = true;
+    };
+  }, [can, app, tools]);
+  if (!can || tools?.length === 0) return null;
+  const rows = (list: AppTool[]) => (
+    <dl>
+      {list.map((t) => (
+        <Fact key={t.name} name={toolName(t)} note={toolWords(t)}>
+          {t.does === "reads" ? "Read-only" : t.does === "destroys" ? "Destructive" : undefined}
+        </Fact>
+      ))}
+    </dl>
+  );
+  return (
+    <section aria-label="Tools">
+      <h4>Tools</h4>
+      <p>What agents can do in {app.name}</p>
+      <SkeletonReveal
+        loading={!tools}
+        skeleton={
+          <div className="about-wait">
+            <Skeleton width="40%" />
+            <Skeleton width="55%" />
+            <Skeleton width="35%" />
+          </div>
+        }
+      >
+        {tools && <Few of={tools} rows={rows} />}
+      </SkeletonReveal>
+    </section>
+  );
+}
+
+/** An app's DID, and the document its publisher keeps at it. A plain link: alto.openExternal refuses Alto's own pages, where most of them are. */
+function AppId({ did }: { did: string }) {
+  const url = didDocument(did);
+  return (
+    <Fact name="App ID" note={did}>
+      {url && (
+        <a className="outline-btn" href={url} target="_blank" rel="noopener noreferrer">
+          {did.startsWith("did:web:") ? "did.json" : "Document"}
+          <Icon name={ArrowUpRight01Icon} size={14} />
+        </a>
+      )}
+    </Fact>
+  );
+}
+
+/** All there is to say of a thing, laid out as settings are, with what can be changed changed right there. What isn't known of it is left out. */
+function Details({ entry, picked }: { entry: Entry | undefined; picked: boolean }) {
   const b = useBrowse();
   const index = b.index!;
-  if (!entry) {
-    const { place } = b;
-    if (b.query || place.at !== "folder" || !place.folder) return null;
+  if (!entry) return null;
+  const home = (thing: object) =>
+    appsOf(index) && (
+      <Fact name="On Home">
+        {takesOffHome(index) && entry.kind !== "app" ? <Switch label="On Home" on={onHome(thing)} onChange={(on) => (on ? b.addToHome(entry) : b.offHome(entry))} /> : onHome(thing) ? "Yes" : "No"}
+      </Fact>
+    );
+  const location = (host: string) => {
+    const top: Place = { at: "folder", host, folder: "" };
     return (
-      <dl>
-        <Fact name="Where">{whereIs(index, place.host, index.folders.find((d) => d.host === place.host && d.id === place.folder)?.parent ?? "")}</Fact>
-      </dl>
+      <Fact name="Location">
+        <Goes icon={<Icon name={placeIcon(top)} size={16} />} onClick={() => b.go(top)}>
+          {hostLabel(index, host)}
+        </Goes>
+      </Fact>
+    );
+  };
+  /** What its double press does. With nothing picked it is the place that is open already. */
+  const main = picked && (
+    <Fact name={entry.kind === "trashed" ? "Take out of Trash" : entry.kind === "file" ? `Open in ${entry.file.app.name}` : `Open ${entry.kind}`}>
+      <MainButton entry={entry} className="outline-btn" />
+    </Fact>
+  );
+  const type = <Fact name="Type">{typeOf(entry)}</Fact>;
+  const app = (of: { did: string; name: string; icon?: string }, note?: string) => {
+    const here = appsOf(index)?.find((a) => a.did === of.did);
+    return (
+      <Fact name="App" note={note}>
+        <Goes icon={<AppPicture app={of} size={16} />} onClick={here && (() => b.go({ at: "apps" }, here.key))}>
+          {of.name}
+        </Goes>
+      </Fact>
+    );
+  };
+  if (entry.kind === "trashed") {
+    const f = entry.file;
+    return (
+      <Facts label="Details">
+        {main}
+        {type}
+        {app(f.app)}
+        {location(f.host)}
+        <Fact name="Deleted">
+          <When at={f.deleted} />
+        </Fact>
+        <Fact name="Gone for good">In {leftOf(f)}</Fact>
+      </Facts>
     );
   }
-  if (entry.kind === "trashed")
+  if (entry.kind === "location") {
+    const { host } = entry.folder;
+    const you = host === "cloud" ? youIn(index) : undefined;
     return (
-      <dl>
-        <Fact name="Where">Trash, from {hostLabel(index, entry.file.host)}</Fact>
-        <Fact name="Deleted">{sentence(ago(entry.file.deleted))}</Fact>
-        <Fact name="Gone for good">In {leftOf(entry.file)}</Fact>
-      </dl>
+      <Facts label="Details">
+        {main}
+        {type}
+        {you && (
+          <Fact name="Account">
+            <Goes icon={<Avatar name={you.name} image={you.image} size={16} />}>{you.name}</Goes>
+          </Fact>
+        )}
+        <Fact name="Files">{index.files.filter((f) => f.host === host).length}</Fact>
+        {index.hosts.some((h) => h.id === host && h.folders) && <Fact name="Folders">{index.folders.filter((d) => d.host === host).length}</Fact>}
+      </Facts>
     );
-  if (entry.kind === "folder")
+  }
+  if (entry.kind === "folder") {
+    const d = entry.folder;
     return (
-      <dl>
-        <Fact name="Where">{whereIs(index, entry.folder.host, entry.folder.parent)}</Fact>
-      </dl>
+      <>
+        <Facts label="Details">
+          {main}
+          {type}
+          <Fact name="Items">{countIn(index, d)}</Fact>
+          {location(d.host)}
+          <Fact name="Folder">
+            <FolderPick entry={entry} host={d.host} folder={d.parent} />
+          </Fact>
+          <Fact name={keepsLooks(index, d.host) ? "Name, color and icon" : "Name"}>
+            <button type="button" className="outline-btn" onClick={() => b.rename(entry)}>
+              Edit
+            </button>
+          </Fact>
+          {home(d)}
+        </Facts>
+        <Facts label="Access">
+          <Fact name="Role">{ROLES.owner}</Fact>
+        </Facts>
+      </>
     );
+  }
   if (entry.kind === "app") {
-    const { description, version, added } = entry.app;
+    const { version, added } = entry.app;
     return (
-      <dl>
-        {description && <Fact name="About">{description}</Fact>}
-        {version && <Fact name="Version">{version}</Fact>}
-        <Fact name="Added">{sentence(ago(added))}</Fact>
-      </dl>
+      <>
+        <Facts label="Details">
+          {main}
+          {type}
+          {version && <Fact name="Version">{version}</Fact>}
+          <Fact name="Added">
+            <When at={added} />
+          </Fact>
+          {home(entry.app)}
+          <AppId did={entry.app.did} />
+        </Facts>
+        <AppFiles key={`files:${entry.id}`} app={entry.app} />
+        <Tools key={entry.id} app={entry.app} />
+      </>
     );
   }
   const f = entry.file;
-  const shared = sharing(f);
+  const changed = changedAt(f);
+  const role = roleOf(f);
+  const at = placeOf(index, f) as Extract<Place, { at: "folder" }>;
+  const owner = ownsFile(index, f);
+  const serves = appsOf(index)?.find((a) => a.did === f.app.did);
+  const shared = sharingOf(f, true).map((c, i) => (i ? c.label.toLowerCase() : c.label));
   return (
-    <dl>
-      <Fact name="Where">{whereFile(index, f)}</Fact>
-      {f.at !== undefined && <Fact name="Opened">{sentence(ago(f.at))}</Fact>}
-      {shared && <Fact name="Sharing">{sentence(shared)}</Fact>}
-      {f.role && !peopleIn(f)?.people.some((p) => p.you) && <Fact name="You">{ROLES[f.role]}</Fact>}
-      {f.workspace !== undefined && <Fact name="Holds">{f.workspace} {f.workspace === 1 ? "file" : "files"}</Fact>}
-      {f.install && <Fact name="App">{f.app.name} isn't on this device yet. Opening the file gets it.</Fact>}
-      {f.url && (
-        <Fact name="Link">
-          <span className="about-link">
-            <span>{f.url}</span>
-            <CopyButton text={f.url} label="Copy link" />
-          </span>
+    <>
+      <Facts label="Details">
+        {main}
+        {type}
+        {app(f.app, f.install && "Not on this device yet. Opening the file gets it.")}
+        {location(f.host)}
+        {canMove(index, f) && (
+          <Fact name="Folder" note={isDraft(f) && "A draft. Choosing one saves it."}>
+            <FolderPick entry={entry} host={f.host} folder={at.folder} unsaved={isDraft(f)} />
+          </Fact>
+        )}
+        {f.size !== undefined && <Fact name="Size">{formatSize(f.size)}</Fact>}
+        {f.workspace !== undefined && <Fact name="Holds">{f.workspace} {f.workspace === 1 ? "file" : "files"}</Fact>}
+        {changed !== undefined && (
+          <Fact name="Changed">
+            <When at={changed} />
+          </Fact>
+        )}
+        {f.at !== undefined && (
+          <Fact name="Opened">
+            <When at={f.at} />
+          </Fact>
+        )}
+        {home(f)}
+      </Facts>
+      <Facts label="Access">
+        {role && <Fact name="Role">{ROLES[role]}</Fact>}
+        <Fact name="Sharing" note={shared.join(", ") || "Not shared with people or by link"}>
+          {f.host === "cloud" && !f.install && !f.workspace && (
+            <button type="button" className="outline-btn" onClick={() => b.share(f)}>
+              Share
+            </button>
+          )}
         </Fact>
-      )}
-    </dl>
+        {f.openWeb && (
+          <Fact name="Open to the web" note="Anyone can reach it">
+            {owner && (
+              <button type="button" className="outline-btn" onClick={() => b.closeWeb(f)}>
+                Close
+              </button>
+            )}
+          </Fact>
+        )}
+        {f.url && (
+          <Fact name="Link" note={f.url}>
+            <button type="button" className="outline-btn" onClick={() => b.copyLink(f)}>
+              Copy
+            </button>
+          </Fact>
+        )}
+      </Facts>
+      {serves && <Tools key={serves.key} app={serves} />}
+    </>
   );
 }
 
@@ -893,6 +1501,15 @@ function Nothing() {
   const b = useBrowse();
   const place = b.place;
   const index = b.index!;
+  if (b.total)
+    return (
+      <>
+        <p>Nothing here matches the filter.</p>
+        <button type="button" className="outline-btn" onClick={() => b.setFilter(NO_FILTER)}>
+          Clear filter
+        </button>
+      </>
+    );
   // A host out of reach isn't empty.
   const unreachable = missingFrom(index, place, b.query, "unreachable").map((h) => h.label);
   if (place.at === "trash" && !b.query && b.trashFailed && !unreachable.length) unreachable.push(hostLabel(index, "cloud"));
@@ -925,7 +1542,7 @@ function Nothing() {
   if (place.at === "trash") return <p>Trash is empty.</p>;
   return (
     <>
-      <p>{place.at === "files" ? "No files yet." : place.folder ? "This folder is empty." : `No files on ${placeName(b.index, place)} yet.`}</p>
+      <p>{place.at === "library" || place.at === "files" ? "No files yet." : place.folder ? "This folder is empty." : `No files on ${placeName(b.index, place)} yet.`}</p>
       {b.newFile && (
         <button type="button" className="outline-btn" onClick={b.newFile}>
           New file
@@ -937,14 +1554,15 @@ function Nothing() {
 
 export function Pane() {
   const b = useBrowse();
-  // With nothing to show yet, a host not heard from isn't empty.
-  const waiting = !b.index || (!b.entries.length && ((b.place.at === "trash" && !b.query && !b.trashRead) || awaited(b.index, b.place, b.query).length > 0));
+  // With nothing to show yet but the locations, a host not heard from isn't empty.
+  const waiting = !b.index || (!b.entries.some((e) => e.kind !== "location") && ((b.place.at === "trash" && !b.query && !b.trashRead) || awaited(b.index, b.place, b.query).length > 0));
   useDoublePress();
   /** A right press selects the thing it was on, as a press does, or none: the menu is about what is selected. */
   const pick = (target: EventTarget | null | undefined) => {
     if (!(target instanceof Element)) return;
     const on = target.closest<HTMLElement>("[data-id]");
-    if (on?.dataset.id === b.selected) return;
+    // On one of several, the menu is for them all.
+    if (on?.dataset.id && b.marked.includes(on.dataset.id)) return;
     // Its focus selects it, and in the columns goes to its column's folder.
     flushSync(() => {
       // The gallery's large one takes no focus.
@@ -958,20 +1576,47 @@ export function Pane() {
     const mod = e.metaKey || e.ctrlKey;
     const entry = b.picked;
     const done = () => (e.preventDefault(), e.stopPropagation());
-    if (e.key === "Enter" || (mod && e.key === "ArrowDown")) return entry && (done(), b.open(entry), entry.kind === "folder" && b.focusSoon());
+    if (e.key === "Enter" || (mod && e.key === "ArrowDown")) return entry && (done(), b.open(entry), "folder" in entry && b.focusSoon());
     if (e.key === "F2") return entry && b.canRename(entry) && (done(), b.rename(entry));
     if (e.key === "Delete" || (mod && e.key === "Backspace")) return entry && (done(), b.remove(entry));
     if (mod || e.altKey) return;
     const to = optionFrom(from, e.key);
-    if (to) return done(), to.focus();
+    if (to) return done(), to.focus(), b.select(to.dataset.id!);
     if (b.view !== "columns") return;
     // In the columns, right goes into the selected folder and left goes back out of this one.
-    if (e.key === "ArrowRight" && entry?.kind === "folder") done(), b.open(entry), b.focusSoon();
+    if (e.key === "ArrowRight" && entry && "folder" in entry) done(), b.open(entry), b.focusSoon();
     else if (e.key === "ArrowLeft" && !b.query && b.place.at === "folder" && b.place.folder) done(), b.up(), b.focusSoon();
   }
   const here = b.place.at === "folder" && !b.query ? b.place : undefined;
+  /** The list the band is in: in the columns it picks from one. */
+  const ground = useRef<Element | null>(null);
+  const band = useMarquee(
+    b.marked,
+    (ids) => {
+      const column = ground.current instanceof HTMLElement ? ground.current.dataset.folder : undefined;
+      // In another column than this folder's, it goes to that one, as a press on a thing there does.
+      if (ids.length && here && column !== undefined && column !== here.folder) b.go({ ...here, folder: column });
+      b.mark(ids);
+    },
+    () => ground.current?.querySelectorAll<HTMLElement>("[role=option]") ?? [],
+  );
+  /** A mouse drag from between the things, or from anywhere in a list's row but its picture and name, draws a band. */
+  function onPointerDown(e: PointerEvent<HTMLElement>) {
+    const at = e.target as Element;
+    const on = at.closest("[data-id]");
+    if (b.view === "gallery" || at.closest("button, a") || (on && (!on.classList.contains("row") || at.closest(".glyph, .row-words")))) return;
+    // The scrollbar's own drag scrolls.
+    const box = at.getBoundingClientRect();
+    if (!on && (e.clientX - box.left > at.clientLeft + at.clientWidth || e.clientY - box.top > at.clientTop + at.clientHeight)) return;
+    const column = at.closest<HTMLElement>(".column");
+    // Beside a list of its own, a folder's column is a look inside it.
+    if (b.view === "columns" && (!column || (!here && column.dataset.folder !== undefined))) return;
+    ground.current = column ?? e.currentTarget;
+    band.onPointerDown(e);
+  }
   return (
     <div className="pane-frame">
+      {band.rect && createPortal(<div className="marquee" style={band.rect} aria-hidden />, document.body)}
       {b.failed ? (
         <div className="alone" role="alert">
           <p>{b.failed}</p>
@@ -988,11 +1633,12 @@ export function Pane() {
                 data-over={(here && b.over === "pane") || undefined}
                 onContextMenuCapture={(e) => pick(e.target)}
                 onKeyDown={onKeyDown}
+                onPointerDown={onPointerDown}
                 // A press between the things selects none.
                 onClick={(e: MouseEvent) => void ((e.target as Element).closest("[data-id], button, a") || b.select(""))}
                 {...(here && b.view !== "columns" ? b.dropOn("pane", here.host, here.folder) : {})}
               >
-                {!b.entries.length && !(here && b.view === "columns") ? (
+                {!b.entries.length && (b.total > 0 || !(here && b.view === "columns")) ? (
                   <div className="alone">
                     <Nothing />
                   </div>
@@ -1006,7 +1652,7 @@ export function Pane() {
                   <Columns />
                 )}
               </MenuContextTrigger>
-              <MenuContent className="menu" aria-label={b.picked?.name ?? placeName(b.index, b.place)} style={{ width: 220 }}>
+              <MenuContent className="menu" aria-label={b.several.length ? items(b.several.length) : (b.picked?.name ?? placeName(b.index, b.place))} style={{ width: 220 }}>
                 <MenuItems />
               </MenuContent>
             </MenuRoot>
@@ -1017,10 +1663,10 @@ export function Pane() {
   );
 }
 
-/** What a drag carries: a file or a folder, by what its host calls it. */
+/** What a drag carries: files and folders, each by what its host calls it. */
 export const DRAG = "application/x-alto-file";
 export type Dragged = { kind: "file" | "folder"; key: string; host: string };
-export const dragged = (e: DragEvent): Dragged | undefined => {
+export const dragged = (e: DragEvent): Dragged[] | undefined => {
   const raw = e.dataTransfer.getData(DRAG);
-  return raw ? (JSON.parse(raw) as Dragged) : undefined;
+  return raw ? (JSON.parse(raw) as Dragged[]) : undefined;
 };

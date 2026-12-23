@@ -1,4 +1,4 @@
-/* Pieces with a file of their own: code, sidebar, waterfall and dialog. */
+/* Pieces with a file of their own: code, sidebar, tabs, waterfall and dialog. */
 
 .code-block {
   width: 100%;
@@ -85,6 +85,9 @@
   flex: none;
   gap: 2px;
   padding: 0 8px;
+}
+.sidebar-nav:last-child {
+  padding-bottom: 8px;
 }
 .sidebar-list {
   flex: 1;
@@ -230,7 +233,7 @@
   border-radius: 12px;
   transition: background-color 120ms ease-out;
 }
-.sidebar-account:is(:hover, :focus-visible, [aria-expanded="true"]) {
+button.sidebar-account:is(:hover, :focus-visible, [aria-expanded="true"]) {
   background: var(--hover);
 }
 .sidebar-account > span:not(.avatar) {
@@ -568,4 +571,76 @@ button.waterfall-row:is(:hover, :focus-visible, [aria-expanded="true"]) {
     transition: none !important;
     -webkit-text-fill-color: currentColor;
   }
+}
+.tabstrip {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+}
+/* The tabs shrink first, and scroll once they are at their narrowest. */
+.tabstrip > .scroll-fade.is-x > div {
+  width: 100%;
+}
+.tabstrip > .scroll-fade.is-x > div > div {
+  flex: 1;
+  min-width: 0;
+}
+.tabstrip [role="tablist"] {
+  display: flex;
+  gap: 4px;
+}
+.doctab {
+  display: flex;
+  align-items: center;
+  width: 238px;
+  min-width: 88px;
+  height: 28px;
+  border-radius: 10px;
+  color: var(--ink-3);
+}
+.doctab.is-fixed {
+  flex: none;
+  width: auto;
+  min-width: 0;
+}
+.doctab[data-open] {
+  background: var(--hover);
+  color: var(--ink);
+}
+.doctab > [role="tab"] {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 4px 0 10px;
+  border-radius: 10px;
+}
+.doctab.is-fixed > [role="tab"] {
+  padding-right: 10px;
+}
+.doctab > [role="tab"]:focus-visible {
+  background: var(--hover);
+  color: var(--ink);
+}
+.doctab > [role="tab"] > :is(svg, img) {
+  flex: none;
+}
+.doctab > [role="tab"] > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.doctab > .ib {
+  width: 20px;
+  height: 20px;
+  margin-right: 4px;
+  color: var(--ink-2);
+}
+.doctab > .ib:is(:hover, :focus-visible) {
+  background: var(--press);
+  color: var(--ink);
 }

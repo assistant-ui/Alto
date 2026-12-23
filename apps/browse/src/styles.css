@@ -46,7 +46,83 @@
   gap: 2px;
 }
 
-/* The sidebar's hosts, before they are known. */
+/* The sidebar's tree. Its rows are the sidebar's own, each level 14px further in, and it opens as a Fold does. */
+.tree [role="treeitem"] {
+  outline: none;
+}
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  margin-bottom: 2px;
+  padding: 0 10px 0 calc(4px + (var(--tree-level) - 1) * 14px);
+  border-radius: 12px;
+  cursor: default;
+  user-select: none;
+  transition: background-color 120ms ease-out;
+}
+.tree-row > svg {
+  flex: none;
+  color: var(--ink-2);
+}
+.tree-row:hover,
+[role="treeitem"]:focus-visible > .tree-row {
+  background: color-mix(in srgb, var(--hover) 70%, transparent);
+}
+[role="treeitem"][data-current] > .tree-row {
+  background: var(--hover);
+}
+.tree-arrow {
+  flex: none;
+  width: 16px;
+  margin-right: -4px;
+  color: var(--ink-2);
+}
+.tree-arrow > * {
+  display: grid;
+  place-items: center;
+  height: 32px;
+}
+.tree-arrow svg {
+  transition: rotate 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+[role="treeitem"][data-expanded] > .tree-row .tree-arrow svg {
+  rotate: 90deg;
+}
+.tree-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tree-row small {
+  color: var(--ink-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.tree-group {
+  height: var(--tree-group-height);
+  overflow: hidden;
+  transition:
+    height 220ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 160ms ease-out;
+}
+.tree-group:is([data-starting-style], [data-ending-style]) {
+  height: 0;
+  opacity: 0;
+}
+
+/* Its shape while it is read. */
+.you-wait {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 8px;
+}
+/* The sidebar's tree, before it is known. */
 .places-wait {
   display: grid;
   gap: 22px;
@@ -96,8 +172,17 @@
 :is(.tile, .row, .column-row, .thumb)[aria-selected="true"] {
   background: var(--pick);
 }
+/* The band of a drag that selects, as Home's. */
+.marquee {
+  position: fixed;
+  z-index: 5;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--blue) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 55%, transparent);
+  pointer-events: none;
+}
 /* What a dragged file would go into has the outline of what is selected. */
-:is(.tile, .row, .column-row, .thumb, .column, .pane, .path-crumb > *)[data-over] {
+:is(.tile, .row, .column-row, .thumb, .column, .pane, .tree-row, .path-crumb > *)[data-over] {
   box-shadow: inset 0 0 0 1.5px var(--navy);
 }
 
@@ -112,7 +197,7 @@
   padding-top: 18px;
 }
 
-/* A file is its app's icon, or the app's first letter on a plate like one. A folder is on that plate too. */
+/* A file is its app's icon, or the app's first letter on a plate like one. A folder is a picture of its own (alto-ui/folder.svg). */
 .glyph {
   display: grid;
   place-items: center;
@@ -125,8 +210,21 @@
   font-weight: 500;
   line-height: 1;
 }
+/* A file: a page, white in dark too, and its app's icon over the corner. */
+.glyph.is-file {
+  position: relative;
+}
+.is-file > .glyph + .glyph {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+}
+.is-file > .is-plate {
+  background: #6b7280;
+  color: #fff;
+}
 /* On gray it is the page's own color, or it would be gone. */
-:is(.tile, .row, .column-row, .thumb):is(:hover, :focus-visible, [data-open]):not([aria-selected="true"]) .is-plate {
+:is(.tile, .row, .column-row, .thumb):is(:hover, :focus-visible, [data-open]):not([aria-selected="true"]) .is-plate:not(.is-file > *) {
   background: var(--surface);
 }
 .ext,
@@ -172,22 +270,6 @@
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-}
-.tile-meta {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  margin-top: -4px;
-  color: var(--ink-2);
-  font-size: 12px;
-  line-height: 16px;
-}
-.tile-meta > span:first-child {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* A list: a name, then what it is, how large and when it was opened. Its head stays while the rows scroll. */
@@ -235,7 +317,7 @@
   height: 100%;
 }
 .rows-head > button:is(:hover, :focus-visible),
-.rows-head > :is([aria-pressed="true"], [data-on]) {
+.rows-head > [aria-pressed="true"] {
   color: var(--ink);
 }
 .rows-body {
@@ -437,6 +519,36 @@
   flex-direction: column;
   height: 100%;
 }
+.info-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 16px 0;
+}
+.info-head > div {
+  flex: 1;
+  min-width: 0;
+}
+.info-head > .like {
+  flex: none;
+  margin-right: -4px;
+}
+.info-head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+.info-head p {
+  margin: 0;
+  color: var(--ink-2);
+}
+.info-words {
+  flex: none;
+  margin: 12px 16px 0;
+}
 .preview {
   position: relative;
   display: grid;
@@ -444,7 +556,7 @@
   place-items: center;
   aspect-ratio: 4 / 3;
   max-height: 50%;
-  margin: 4px 12px 0;
+  margin: 16px 16px 0;
   overflow: hidden;
   border-radius: 12px;
   box-shadow: inset 0 0 0 1px var(--line);
@@ -454,112 +566,225 @@
   position: absolute;
   inset: 4px;
 }
-.preview-live[hidden] {
-  display: none;
+/* Out of sight at its own size: the page Alto has over it is where it is. */
+.preview-live[data-aside] {
+  transform: translateX(-300vw);
 }
 .info-about {
   flex: 1;
 }
 .info-about > div {
-  padding: 16px 16px 24px;
+  padding: 20px 16px 24px;
+}
+/* What takes it away. */
+.info-foot {
+  display: flex;
+  gap: 8px;
+  flex: none;
+  padding: 12px 16px;
+  box-shadow: inset 0 1px var(--line);
+}
+.info-foot > button {
+  flex: 1;
+}
+
+/* A file open in the right panel: one out of sight keeps its size, as its page keeps running. */
+.side {
+  position: relative;
+  height: 100%;
+}
+.side-file {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.side-file[hidden] {
+  visibility: hidden;
+}
+.side-file > .preview-live {
+  inset: 0;
 }
 .about {
   display: grid;
   justify-items: start;
-  gap: 4px;
   min-width: 0;
   user-select: text;
   -webkit-user-select: text;
 }
-.about > h3 {
-  max-width: 100%;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 20px;
-  overflow-wrap: anywhere;
-}
-.about > p {
-  color: var(--ink-2);
-}
-.about > button {
-  margin-top: 12px;
-}
-.about > dl {
-  display: grid;
-  gap: 8px;
+/* Laid out as settings are: a name over each group, and a line between its rows. */
+.about > section {
   width: 100%;
-  margin: 16px 0 0;
-  padding-top: 16px;
-  box-shadow: inset 0 1px var(--line);
+}
+.about > section + section {
+  margin-top: 24px;
+}
+.about h4 {
+  margin: 0;
+  padding-bottom: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+}
+.about dl {
+  margin: 0;
 }
 .about dl > div {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 12px;
+  min-height: 44px;
+  padding: 8px 0;
+  box-shadow: inset 0 1px var(--line);
 }
 .about dt {
-  flex: none;
-  width: 64px;
-  color: var(--ink-2);
+  flex: 1 0 auto;
+  max-width: 100%;
 }
-.about dd {
-  flex: 1;
+.about dt:has(> small) {
+  flex: 1 1 0;
   min-width: 0;
-  margin: 0;
+}
+.about dt > small {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 16px;
   overflow-wrap: anywhere;
 }
-.about-link {
-  display: flex;
-  align-items: flex-start;
-  gap: 4px;
-}
-.about-link > span {
-  flex: 1;
+.about dd {
+  flex: 0 1 auto;
   min-width: 0;
+  margin: 0;
+  color: var(--ink-2);
+  text-align: end;
 }
-.about-link > .ib {
-  margin: -5px -6px -5px 0;
-  color: var(--ink-3);
+.about dd:empty {
+  display: none;
+}
+.about dd > .outline-btn {
+  max-width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  color: var(--ink);
+}
+.about dd > .outline-btn > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.about dd > .outline-btn > :is(svg, img) {
+  flex: none;
+}
+.about dd > .outline-btn > svg:last-child {
+  margin-inline: -2px -3px;
+  color: var(--ink-2);
+}
+.about dd > .switch {
+  display: block;
+}
+.about section > p {
+  margin: -6px 0 8px;
+}
+.about-wait {
+  display: grid;
+  align-content: start;
+  gap: 24px;
+  padding: 16px 0;
+  box-shadow: inset 0 1px var(--line);
+}
+.about-all {
+  height: 28px;
+  margin-top: 8px;
+  padding: 0 10px;
+}
+.about-goes {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--ink);
+}
+.about-goes > :is(svg, img, .glyph, .avatar) {
+  flex: none;
+}
+.about-goes > svg {
+  color: var(--ink-2);
+}
+.about-goes > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+button.about-goes:is(:hover, :focus-visible) > span:last-child {
+  text-decoration: underline;
+  text-decoration-color: var(--ink-3);
+  text-underline-offset: 3px;
 }
 
 /* Who a shared file is shared with: their picture, their name and what they may do. */
-.about-people {
-  width: 100%;
-  margin-top: 16px;
-  padding-top: 16px;
-  box-shadow: inset 0 1px var(--line);
-}
-.about-people > :is(h4, p),
-.about-people small {
-  margin: 0;
+.about section > p,
+.about li small {
   color: var(--ink-2);
   font-size: 12px;
-  font-weight: 400;
   line-height: 16px;
 }
-.about-people > ul {
-  display: grid;
-  gap: 10px;
-  margin: 10px 0 0;
+.about ul {
+  margin: 0;
   padding: 0;
   list-style: none;
 }
-.about-people > ul + p {
-  margin-top: 10px;
+.about ul + p {
+  margin: 8px 0 0;
 }
-.about-people li {
+.about li {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-height: 44px;
+  box-shadow: inset 0 1px var(--line);
 }
-.about-people li > span:not(.avatar) {
+.about li > span:not(.avatar) {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.about-people li > small {
+.about li > small {
   flex: none;
+}
+/* One of an app's files: the row is the button. */
+.about-file {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+  text-align: start;
+}
+.about-file > .glyph {
+  flex: none;
+}
+.about-file > span:not(.glyph) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.about-file > small {
+  flex: none;
+}
+.about-file:is(:hover, :focus-visible) > span:not(.glyph) {
+  text-decoration: underline;
+  text-decoration-color: var(--ink-3);
+  text-underline-offset: 3px;
 }
 
 /* The path, under the pane: each folder on the way here, and how many things this one holds. */
@@ -615,4 +840,61 @@
 }
 .path-count {
   font-variant-numeric: tabular-nums;
+}
+
+/* What a folder is called and how it looks. */
+.ask {
+  display: grid;
+  gap: 14px;
+}
+.ask > p {
+  color: var(--ink-2);
+}
+.look-picture {
+  justify-self: center;
+  margin: -6px 0 -4px;
+}
+.look-colors,
+.look-icons {
+  display: grid;
+  justify-content: space-between;
+}
+.look-colors {
+  grid-template-columns: repeat(9, 24px);
+}
+.look-colors > button {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+}
+.look-colors > button > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  transition: scale 80ms var(--ease);
+}
+.look-colors > button:is(:hover, :focus-visible) > span {
+  scale: 1.1;
+}
+.look-colors > button[aria-checked="true"] > span {
+  outline: 1.5px solid var(--navy);
+  outline-offset: 2px;
+}
+.look-icons {
+  grid-template-columns: repeat(8, 34px);
+  row-gap: 4px;
+}
+.look-icons > button {
+  display: grid;
+  place-items: center;
+  height: 34px;
+  border-radius: 10px;
+  color: var(--ink-2);
+}
+.look-icons > button:hover {
+  background: var(--hover);
+}
+.look-icons > button[aria-checked="true"] {
+  background: var(--tint);
+  color: var(--on-tint);
 }

@@ -11,10 +11,12 @@ import { forksOf, mayFork } from "./file-fork";
 import { CLOUD, parseLiveWorkerId, type Role } from "./live-workers/model";
 import { askHostsAgain, keepsHistory, liveWorkerHosts, defaultLiveWorkerHost, type LiveWorkerEntry, type LiveWorkerHost, type AppRef, type HostFile } from "./live-workers/hosts";
 import { getApp, listApps, type AppSummary, type InstalledApp } from "./apps";
+import { pressedInAlto } from "./first-open";
 import { liveWorkerCall, backendApp, listLiveWorkers, listTrash, liveWorkersByHost, newLiveWorker, callByDid, type HostList, type TrashEntry } from "./backend";
-import { cloudTreeDrops, CloudError, filesUnread, dropCloudTreeCache, loadAccount, ownCloudTree, type CloudFolder, type CloudTrashed } from "./cloud";
+import { cloudTreeDrops, CloudError, filesUnread, dropCloudTreeCache, loadAccount, ownCloudTree, type CloudFolder, type CloudTrashed, type FilePeople } from "./cloud";
 import { createLiveFile, deleteLiveWorkerLiveFiles, deleteLiveFile, findLiveWorkerLiveFile, getLiveFile, liveFilesOf, hiddenLiveWorkers, hideLiveWorker, listLiveFiles, moveLiveFileTo, newLiveFile, appsOnHosts, noteHostApps, rememberHome, updateLiveFile, type Eraser, type LiveFile } from "./live-files";
 import { appManifest, installFrom, servedFrom } from "./hosted";
+import { alreadyOffered } from "./offered";
 import { askWithout, tellOther, type WithoutQuestion } from "./home-question";
 import { firstPartyDids } from "../../app-moves";
 import { SO_FAR_MS } from "./so-far";
@@ -58,9 +60,6 @@ export interface HomeFile {
   storage?: number;
   /** Someone besides its owner holds a role in it. */
   shared?: true;
-  /** Who is in a shared cloud file, its owner first: the first few, of `peopleCount`. */
-  people?: HostFile["people"];
-  peopleCount?: number;
   /** The user's own cloud file, with a share link that works now. */
   link?: true;
   /** The folder it is in on its host, by id (at the top when absent). */
@@ -73,8 +72,8 @@ export interface HomeFile {
   updated?: number;
 }
 
-/** What a host says of a file besides its entry: its name there, its folder, its address, whether it is a draft, who is in it, and whether a link to it works. */
-export type HostName = Pick<HostFile, "title" | "folder" | "path" | "draft" | "people" | "peopleCount" | "link">;
+/** What a host says of a file besides its entry: its name there, its folder, its address, whether it is a draft, and whether a link to it works. */
+export type HostName = Pick<HostFile, "title" | "folder" | "path" | "draft" | "link">;
 
 export const hostLabel = (host: FileHost) => (host === DEVICE ? "This device" : host === CLOUD ? "Alto cloud" : host);
 /** The same inside a sentence: "on this device", "on the Alto cloud". */
@@ -162,11 +161,10 @@ const hostFacts = (e: LiveWorkerEntry): Pick<HomeFile, "size" | "openWeb" | "sto
   ...(typeof e.updated === "number" ? { updated: e.updated } : {}),
 });
 
-const placed = (f: HostName): Pick<HomeFile, "folder" | "path" | "draft" | "people" | "peopleCount" | "link"> => ({
+const placed = (f: HostName): Pick<HomeFile, "folder" | "path" | "draft" | "link"> => ({
   ...(f.folder ? { folder: f.folder } : {}),
   ...(f.path ? { path: f.path } : {}),
   ...(f.draft ? { draft: true as const } : {}),
-  ...(f.people ? { people: f.people, peopleCount: f.peopleCount } : {}),
   ...(f.link ? { link: true as const } : {}),
 });
 
@@ -260,7 +258,7 @@ function together(apps: AppSummary[], cloud: CloudListed | undefined, hosts: Lis
     trash: new Map(cloud?.trash),
     trashElsewhere: cloud?.trashElsewhere ?? [],
     others: files.filter((f) => !installed.has(f.app.did)),
-    named: new Map<string, HostName>(files.filter((f) => f.title || f.folder || f.path).map((f) => [f.id, { title: f.title, folder: f.folder, path: f.path, draft: f.draft, people: f.people, peopleCount: f.peopleCount, link: f.link }])),
+    named: new Map<string, HostName>(files.filter((f) => f.title || f.folder || f.path).map((f) => [f.id, { title: f.title, folder: f.folder, path: f.path, draft: f.draft, link: f.link }])),
     // Other hosts keep no folders yet.
     folders: cloud?.folders ?? [],
   };
@@ -326,21 +324,22 @@ const bundlePath = (url: string) => /(\.wbn|\/bundles\/[^/]+\/[0-9a-f]{64})$/i.t
 /**
  * Gets the app a host named for one of its files: the build the host keeps, its bundle, or the newest build its update
  * feed lists. Read by range where it is served (src/lib/hosted.ts), so nothing is downloaded; else installed whole.
+ * `fromLink`: a link or a file someone shared brings it here, so it isn't one the person added (first-open.ts).
  */
-export async function installRef(ref: AppRef): Promise<AppSummary> {
+export async function installRef(ref: AppRef, fromLink: boolean): Promise<AppSummary> {
   // Only the app the host named: its file runs under that DID.
-  if (ref.bundle && servedFrom(ref.bundle)) return installFrom(ref.bundle, { did: ref.did });
+  if (ref.bundle && servedFrom(ref.bundle)) return installFrom(ref.bundle, { allowed: alreadyOffered, did: ref.did, fromLink });
   const src = ref.src;
-  if (bundlePath(src) && servedFrom(src)) return installFrom(src, { did: ref.did });
+  if (bundlePath(src) && servedFrom(src)) return installFrom(src, { allowed: alreadyOffered, did: ref.did, fromLink });
   const res = await fetch(src, { credentials: "omit" });
   if (!res.ok) throw new Error(`Couldn't get ${ref.name ?? "the app"} from ${src} (${res.status}).`);
   if ((res.headers.get("content-type") ?? "").includes("json")) {
     const newest = pickUpdate(parseUpdateManifest(await res.json(), src), undefined);
     if (!newest) throw new Error(`${src} lists no build of ${ref.name ?? "the app"}.`);
-    return installFrom(newest.src, { did: ref.did, hash: newest.hash });
+    return installFrom(newest.src, { allowed: alreadyOffered, did: ref.did, fromLink, hash: newest.hash });
   }
   const bytes = await res.arrayBuffer();
-  return installFrom(src, { did: ref.did, download: async () => bytes });
+  return installFrom(src, { allowed: alreadyOffered, did: ref.did, fromLink, download: async () => bytes });
 }
 
 // --- Delete
@@ -383,6 +382,21 @@ export async function deleteFile(f: HomeFile, erase: Eraser): Promise<void> {
   await deleteLiveWorkerLiveFiles(f.liveWorker, erase);
 }
 
+/** Whether the person can leave a file: someone else's in the Alto cloud, which they were given a role in. */
+export const canLeave = (f: HomeFile): boolean => f.host === CLOUD && !!f.liveWorker && !f.workspace && !!f.role && f.role !== "owner";
+
+/**
+ * Leaves someone else's file, as the Share sheet's Leave does: the person's role goes on its host, and the file goes from
+ * this device. Its app needn't be here.
+ */
+export async function leaveFile(f: HomeFile, erase: Eraser): Promise<void> {
+  const account = await loadAccount();
+  if (account.status !== "signed-in") throw new CloudError("signed-out", `Sign in to ${hostLabel(f.host)} to leave.`);
+  await callByDid(f.app.bundleId, f.liveWorker!, "_members", { user: account.user.id }, "DELETE");
+  dropCloudTreeCache();
+  await deleteLiveWorkerLiveFiles(f.liveWorker!, erase);
+}
+
 /** A file in the cloud's Trash. */
 export interface TrashFile {
   key: string;
@@ -412,7 +426,7 @@ export function trashFiles(apps: AppSummary[], trash: Map<string, TrashEntry[]>,
 
 /** The installed app of a file Restore brings back: installed now when it isn't on this device (as opening one of its files does). */
 async function trashApp(t: TrashFile): Promise<InstalledApp> {
-  const id = t.install ? (await installRef(t.install)).id : t.app.id;
+  const id = t.install ? (await installRef(t.install, false)).id : t.app.id;
   if (t.install) dropCloudTreeCache();
   const app = await getApp(id);
   if (!app) throw new Error("That app is gone.");
@@ -437,10 +451,14 @@ export async function liveFileForLiveWorker(app: Pick<InstalledApp, "id" | "bund
   return ((await findLiveWorkerLiveFile(app.id, liveWorker)) ?? (await createLiveFile(app, { kind: "cloud", actor: liveWorker, from, ...(title ? { title } : {}) }))).id;
 }
 
-/** Opens a Home file: the live file id to navigate to. */
+/**
+ * Opens a Home file: the live file id to navigate to. Someone else's file brings an app the person didn't add, which
+ * this press counts for (first-open.ts); a file of their own, one they had.
+ */
 export async function openHomeFile(f: HomeFile): Promise<string> {
   if (f.liveFile) return f.liveFile.id;
-  const app = f.install ? await installRef(f.install) : f.app;
+  const app = f.install ? await installRef(f.install, f.role !== "owner") : f.app;
+  if (f.install) await pressedInAlto(app.id);
   return liveFileForLiveWorker(app, f.liveWorker!, "home", f.title !== app.name ? f.title : undefined);
 }
 
@@ -478,6 +496,7 @@ export function openApp(appId: string): Promise<string | undefined> {
     // The person asks anew: a host that just ran out of time may be on by now.
     askHostsAgain();
     run = (async () => {
+      await pressedInAlto(appId);
       const id = await whereAppOpens(appId, true);
       const app = id === undefined ? undefined : await getApp(appId);
       if (id && app && !app.extension) void sayOther(app, id).catch(() => {});
@@ -853,7 +872,9 @@ export const hasHistory = (f: HomeFile): boolean => keepsHistory(f.host) && !!f.
 
 /**
  * What alto.files.all() answers: every file, read-only, and every host, this device first. `states`: the hosts whose
- * files aren't all in it, which only Browse reads (`state` on the host; apps/browse/src/files.ts), so it is in no SDK type.
+ * files aren't all in it, which only Browse reads (`state` on the host; apps/browse/src/files.ts), so it is in no SDK type;
+ * nor is `looks`: the host keeps a folder's color and icon.
+ * `people`: who is in the shared cloud files, by id, for Browse alone too.
  */
 export function fileIndex(
   files: HomeFile[],
@@ -861,12 +882,13 @@ export function fileIndex(
   folders: HostFolder[],
   apps: Pick<AppSummary, "bundleId" | "name" | "source" | "signedHere" | "heritage">[] = [],
   states: ReadonlyMap<FileHost, ListingState> = new Map(),
+  people: Record<string, FilePeople> = {},
 ): FileIndex {
   const ids = [DEVICE, CLOUD, ...savedHosts];
   for (const f of files) if (!ids.includes(f.host)) ids.push(f.host);
   return {
-    hosts: ids.map((id) => ({ id, label: hostLabel(id), ...(id === CLOUD ? { folders: true as const, trash: true as const } : {}), ...(states.has(id) ? { state: states.get(id) } : {}) })),
-    folders: folders.map((f) => ({ id: f.id, host: f.host, name: f.name, parent: f.parent })),
+    hosts: ids.map((id) => ({ id, label: hostLabel(id), ...(id === CLOUD ? { folders: true as const, trash: true as const, looks: true } : {}), ...(states.has(id) ? { state: states.get(id) } : {}) })),
+    folders: folders.map(({ id, host, name, parent, color, icon }) => ({ id, host, name, parent, ...(color ? { color } : {}), ...(icon ? { icon } : {}) })),
     files: files.map((f) => ({
       key: f.key,
       title: f.title,
@@ -874,13 +896,15 @@ export function fileIndex(
       host: f.host,
       hostLabel: hostLabel(f.host),
       location: fileLocation(f),
+      // When it last changed: read by Browse (changedAt), in no SDK type yet.
+      ...(f.updated !== undefined ? { updated: f.updated } : {}),
       // Read by alto-ui/files (isDraft), in no SDK type yet.
       ...(f.draft ? { draft: true } : {}),
       ...(f.size !== undefined ? { size: f.size } : {}),
       ...(f.at !== undefined ? { at: f.at } : {}),
       ...(f.liveFile?.live || f.shared || (f.host === CLOUD && f.link) || (f.role && f.role !== "owner") ? { shared: true as const } : {}),
       // Read by Browse (apps/browse/src/files.ts peopleIn, hasLink), in no SDK type yet. The cloud's word alone, not another host's.
-      ...(f.host === CLOUD && f.people ? { people: f.people, peopleCount: f.peopleCount } : {}),
+      ...(f.host === CLOUD && f.shared ? people[f.key] : {}),
       ...(f.host === CLOUD && f.link ? { link: true } : {}),
       // Its app lets other apps show its files (alto.embedFile): Browse shows it at its `url`. In no SDK type yet, too.
       ...(f.host === CLOUD && !f.draft && f.app.embeddableFiles ? { embeds: true } : {}),

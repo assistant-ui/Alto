@@ -934,6 +934,7 @@ export interface OpenFile {
   name: string;
   role: Role;
   viewing?: true;
+  own?: true;
   by?: string;
   touched?: true;
   aud: string;
@@ -1011,7 +1012,9 @@ export declare class SessionCore {
       connection?: string;
       url?: string;
       by?: string;
+      own?: true;
       readOnly: boolean;
+      viewing?: true;
       off: string[];
       tools: string[];
       readOnlyTools: string[];

@@ -22,6 +22,7 @@ export * from "./motion";
 export * from "./notice";
 export { ScrollFade } from "./scroll-fade";
 export * from "./sidebar";
+export * from "./tabs";
 export * from "./trace";
 export * from "./waterfall";
 export { cx } from "./cx";
@@ -343,8 +344,9 @@ export function NumberField({ label, value, unit, min = 0, max = 10_000, options
 }
 
 /** A choice from a menu, in a field. */
-export function ChoiceField<T extends string>({ label, value, text, icon, options, onChange }: { label: string; value: T | undefined; text?: ReactNode; icon?: AnyIcon; options: { value: T; label: string; icon?: AnyIcon; style?: CSSProperties }[]; onChange: (value: T) => void }) {
-  const chosen = options.find((o) => o.value === value)?.label;
+export function ChoiceField<T extends string>({ label, value, text, icon, options, onChange }: { label: string; value: T | undefined; text?: ReactNode; icon?: AnyIcon; options: { value: T; label: string; icon?: AnyIcon; media?: ReactNode; style?: CSSProperties }[]; onChange: (value: T) => void }) {
+  const picked = options.find((o) => o.value === value);
+  const chosen = picked?.label;
   return (
     <Menu
       label={label}
@@ -352,14 +354,15 @@ export function ChoiceField<T extends string>({ label, value, text, icon, option
       offset={2}
       trigger={
         <button type="button" className="field" aria-label={`${label}: ${chosen ?? "mixed"}`}>
-          {icon && <Icon name={icon} size={16} />}
+          {/* What the choices have beside them, the field has too, unless it has an icon of its own. */}
+          {icon ? <Icon name={icon} size={16} /> : picked?.media}
           <span className="field-text">{text ?? chosen ?? "Mixed"}</span>
           <Icon name="chevron-down" />
         </button>
       }
     >
       {options.map((o) => (
-        <Item key={o.value} icon={o.icon} checked={o.value === value} style={o.style} onSelect={() => onChange(o.value)}>
+        <Item key={o.value} icon={o.icon} media={o.media} checked={o.value === value} style={o.style} onSelect={() => onChange(o.value)}>
           {o.label}
         </Item>
       ))}

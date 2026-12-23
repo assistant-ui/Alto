@@ -1,4 +1,4 @@
-// Syntax highlighting for apps that show code (CodeStorage, Bakeoff): highlight.js's core, with each language's grammar in
+// Syntax highlighting for apps that show code (Forge, Bakeoff): highlight.js's core, with each language's grammar in
 // its own chunk of the bundle, loaded the first time a file needs it. Nothing
 // comes from the network. Output is highlight.js's escaped HTML.
 import hljs from "highlight.js/lib/core";

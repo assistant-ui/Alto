@@ -152,13 +152,13 @@ function tips(touch: boolean): Tip[] {
     },
     {
       title: "Drop an app file",
-      text: "Drag an app file onto Alto from your computer to add the app.",
+      text: "Drag an app file onto Alto from your computer to add and open the app.",
       // A file comes in, in hand, and the window says what a drop does (DropToInstall.tsx).
       art: (
         <span className={`${tipArt} ${tipDrop}`}>
           {/* Drop an app file: a file comes in, in hand, and the dashed line of a drop (.drop-overlay) shows with its
              words. */}
-          <span className="tip-drop-zone absolute inset-1.5 flex items-end justify-center pb-1 [border:1.5px_dashed_var(--kit-ink-2)] rounded-[6px] text-kit-ink-2 [.home-tips[data-on]_.home-tip:not([aria-hidden])_&]:[--from-o:0] [.home-tips[data-on]_.home-tip:not([aria-hidden])_&]:[animation:tip-in_200ms_var(--kit-ease)_800ms_both]">Drop to install</span>
+          <span className="tip-drop-zone absolute inset-1.5 flex items-end justify-center pb-1 [border:1.5px_dashed_var(--kit-ink-2)] rounded-[6px] text-kit-ink-2 [.home-tips[data-on]_.home-tip:not([aria-hidden])_&]:[--from-o:0] [.home-tips[data-on]_.home-tip:not([aria-hidden])_&]:[animation:tip-in_200ms_var(--kit-ease)_800ms_both]">Drop to open</span>
           <span className="tip-file relative grid place-items-center w-6 h-7 mb-4 rounded-[6px] bg-kit-surface shadow-kit-pill [&>svg]:text-kit-ink-2 [.home-tips[data-on]_.home-tip:not([aria-hidden])_&]:[--from-t:-72px_-30px] [.home-tips[data-on]_.home-tip:not([aria-hidden])_&]:[--from-r:-8deg] [.home-tips[data-on]_.home-tip:not([aria-hidden])_&]:[animation:tip-in_800ms_var(--kit-ease)_500ms_both]">
             <Icon name="file-01" size={14} />
             {pointer}

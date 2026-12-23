@@ -273,7 +273,7 @@ export interface FileAsk {
  * The file `user` asks to open, as AgentSession.openFile takes it: only one they may open, at most at their own role
  * on it (the page's open and an agent's files.open alike). Undefined: nothing there, or not theirs to open.
  */
-export async function fileToOpen(ask: FileAsk, user: string, origin: string, exports: any): Promise<{ alias: string; suggested?: true; app: string; lw: string; name: string; role: Role; viewing?: true; aud: string } | undefined> {
+export async function fileToOpen(ask: FileAsk, user: string, origin: string, exports: any): Promise<{ alias: string; suggested?: true; app: string; lw: string; name: string; role: Role; viewing?: true; own: true; aud: string } | undefined> {
   let app: string | undefined;
   let lw: string | undefined;
   let name = cleanText(ask.name, 120);
@@ -299,7 +299,7 @@ export async function fileToOpen(ask: FileAsk, user: string, origin: string, exp
   const role = RANK[asked] <= RANK[mine] ? asked : mine;
   // An alias nobody asked for is the file's name, and the session takes the next free one if that is taken (openFile).
   const named = typeof ask.alias === "string" && ask.alias ? ask.alias : undefined;
-  return { alias: named ?? aliasFrom(name ?? ref.name), ...(named ? {} : { suggested: true as const }), app, lw, name: name ?? ref.name, role, ...(role === "viewer" && mine !== "viewer" ? { viewing: true as const } : {}), aud: `${origin}/api/cloud/cli/app/${encodeURIComponent(app)}/actor/${lw}/mcp` };
+  return { alias: named ?? aliasFrom(name ?? ref.name), ...(named ? {} : { suggested: true as const }), app, lw, name: name ?? ref.name, role, ...(role === "viewer" && mine !== "viewer" ? { viewing: true as const } : {}), own: true, aud: `${origin}/api/cloud/cli/app/${encodeURIComponent(app)}/actor/${lw}/mcp` };
 }
 
 async function fileAtPath(raw: string, exports: any): Promise<{ app: string; lw: string; name: string } | undefined> {

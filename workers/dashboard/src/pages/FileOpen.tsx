@@ -39,7 +39,7 @@ export function FileOpen() {
       if (!parseDid(info.app)) throw new Error("This link is broken. Ask for it again.");
       // The link without its key: what the app record remembers as its source.
       const where = `${window.location.origin}/f/${id}`;
-      const app = await appForLink(info.app, info.hash ?? undefined, where);
+      const app = await appForLink(info.app, info.hash ?? undefined, where, { file: true });
       // Found or made in one step: this effect runs twice in development.
       const liveFile = await findOrCreateLiveFile(app, (files) => files.find((g) => g.live?.id === id), { live: { id, key }, from: "link" });
       if (liveFile.live?.key !== key) await updateLiveFile(liveFile.id, { live: { id, key } });

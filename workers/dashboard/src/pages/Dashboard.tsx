@@ -18,7 +18,7 @@ import { SkeletonReveal } from "../components/SkeletonReveal";
 import { useHomeDrag, type HomeLayout } from "../components/useHomeDrag";
 import { usePullToRefresh } from "../components/usePullToRefresh";
 import { SelectBar } from "../components/SelectBar";
-import { choosesAll, useMarquee } from "../components/useMarquee";
+import { choosesAll, useMarquee } from "alto-ui/marquee";
 import { IconButton } from "../components/Button";
 import { Icon } from "../components/Icon";
 import { openApp } from "../lib/files";
@@ -28,6 +28,7 @@ import { forkRefusal } from "../lib/fork";
 import { catalogEntry, loadCatalog, openStoreApp, storeApp, useStoreAccess, type CatalogApp } from "../lib/catalog";
 import { BROWSE_ENTRY, CANVAS_ENTRY, SLOTS, STARTERS, mayListFiles, slotKeys, standInKeys, starterKey } from "../lib/public-apps";
 import { openBrowse } from "../lib/open-browse";
+import { pressedInAlto } from "../lib/first-open";
 import { useFiles } from "../lib/use-files";
 import { useOpenApp } from "../lib/use-open-app";
 import { copyOf, firstPartyDids } from "../../app-moves";
@@ -225,7 +226,7 @@ export function Dashboard() {
   const closeMenu = useCallback(() => setMenu(null), []);
   /** The icons that are picked, by their keys: what a drag over the ground touched, or a press with Shift or ⌘ took in. */
   const [picked, setPicked] = useState<string[]>([]);
-  const marquee = useMarquee(picked, setPicked);
+  const marquee = useMarquee(picked, setPicked, () => document.querySelectorAll<HTMLElement>(".app-grid > li[data-id]"));
   /** While icons are in hand, and until they have settled where they were let go. */
   const [dragging, setDragging] = useState(false);
   /** Every app on Home now, in its order: what ⌘A picks. */
@@ -365,7 +366,9 @@ export function Dashboard() {
     const open = goFromHere();
     setRelist((n) => n + 1);
     const { appForLink, fileForLink } = await import("./ShareOpen");
-    const file = await fileForLink(await appForLink(i.app, undefined, `${window.location.origin}/a/${encodeURIComponent(i.app)}/${encodeURIComponent(i.id)}`), i.id);
+    const app = await appForLink(i.app, undefined, `${window.location.origin}/a/${encodeURIComponent(i.app)}/${encodeURIComponent(i.id)}`, { file: true });
+    await pressedInAlto(app.id);
+    const file = await fileForLink(app, i.id);
     if (!last()) return;
     // A tab it has already, refused before the invite was accepted, launches again.
     relaunchTab(file.id);
@@ -568,14 +571,15 @@ export function Dashboard() {
   for (const pin of pins) {
     if (pin.kind === "folder") {
       const inside = [
-        ...folders.filter((d) => d.host === pin.host && d.parent === pin.id).map((d) => ({ key: d.id, name: d.name, appKey: d.id, folder: true as const })),
+        ...folders.filter((d) => d.host === pin.host && d.parent === pin.id).map((d) => ({ key: d.id, name: d.name, appKey: d.id, folder: { color: d.color } })),
         ...files.filter((f) => f.host === pin.host && f.folder === pin.id).map((f) => ({ key: f.key, name: f.title, icon: f.app.icon, appKey: f.app.key, file: true as const })),
       ];
+      const folder = folders.find((d) => d.host === pin.host && d.id === pin.id);
       icons.set(pin.key, {
         key: pin.key,
-        name: folders.find((d) => d.host === pin.host && d.id === pin.id)?.name ?? pin.name,
+        name: folder?.name ?? pin.name,
         appKey: pin.key,
-        folder: true,
+        folder: folder ?? pin.look ?? {},
         running: false,
         description: `Folder · ${hostLabel(pin.host ?? "")}`,
         open: () => openPin(pin),

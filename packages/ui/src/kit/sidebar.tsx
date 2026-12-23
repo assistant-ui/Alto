@@ -7,8 +7,8 @@ import { Icon, type AnyIcon } from "./icons";
 import { Fold } from "./motion";
 import { ScrollFade } from "./scroll-fade";
 
-/** `end`: a button beside the name, such as Search. `nav`: the pages, which stay put while what is under them scrolls. `foot`: a `SidebarAccount`, or rows. */
-export function Sidebar({ label, name, end, nav, foot, children }: { label: string; name?: ReactNode; end?: ReactNode; nav?: ReactNode; foot?: ReactNode; children?: ReactNode }) {
+/** `end`: a button beside the name, such as Search. `nav`: the pages, which stay put while what is under them scrolls. `last`: rows that stay put under that, such as Settings. `foot`: a `SidebarAccount`, or rows. */
+export function Sidebar({ label, name, end, nav, last, foot, children }: { label: string; name?: ReactNode; end?: ReactNode; nav?: ReactNode; last?: ReactNode; foot?: ReactNode; children?: ReactNode }) {
   return (
     <nav className="sidebar" aria-label={label}>
       {(name || end) && (
@@ -19,6 +19,7 @@ export function Sidebar({ label, name, end, nav, foot, children }: { label: stri
       )}
       {nav && <div className="sidebar-nav">{nav}</div>}
       <ScrollFade className="sidebar-list">{children}</ScrollFade>
+      {last && <div className="sidebar-nav">{last}</div>}
       {foot && <div className="sidebar-foot">{foot}</div>}
     </nav>
   );
@@ -50,8 +51,8 @@ export const SidebarGroup = ({ label, children }: { label: string; children: Rea
   </div>
 );
 
-/** A row: a link with `href`, else a button. Pages have an `icon`; what a person named doesn't. `note`: a count. `badge`: a word such as "Beta". `end`: a button that shows under the pointer, and always on a touch screen. */
-export function SidebarItem({ icon, selected, note, badge, end, href, onClick, children }: { icon?: AnyIcon; selected?: boolean; note?: ReactNode; badge?: string; end?: ReactNode; href?: string; onClick?: () => void; children: ReactNode }) {
+/** A row: a link with `href`, else a button. Pages have an `icon`; what a person named doesn't, but for `media`, its own picture. `note`: a count. `badge`: a word such as "Beta". `end`: a button that shows under the pointer, and always on a touch screen. */
+export function SidebarItem({ icon, media, selected, note, badge, end, href, onClick, onDoubleClick, children }: { icon?: AnyIcon; media?: ReactNode; selected?: boolean; note?: ReactNode; badge?: string; end?: ReactNode; href?: string; onClick?: () => void; onDoubleClick?: () => void; children: ReactNode }) {
   // A name too long for its row slides along to show the rest of itself under the pointer.
   const [slide, setSlide] = useState(0);
   const enter = (e: PointerEvent<HTMLElement>) => {
@@ -60,7 +61,7 @@ export function SidebarItem({ icon, selected, note, badge, end, href, onClick, c
   };
   const inside = (
     <>
-      {icon && <Icon name={icon} />}
+      {icon ? <Icon name={icon} /> : media}
       <span className="sidebar-text" data-slides={slide > 0 || undefined} style={{ "--slide": `${slide}px`, "--slide-time": `${Math.max(600, slide * 25)}ms` } as CSSProperties}>
         <span>{children}</span>
       </span>
@@ -68,7 +69,7 @@ export function SidebarItem({ icon, selected, note, badge, end, href, onClick, c
       {note != null && <small>{note}</small>}
     </>
   );
-  const row = { "aria-current": selected ? ("page" as const) : undefined, onClick, onPointerEnter: enter, onPointerLeave: () => setSlide(0) };
+  const row = { "aria-current": selected ? ("page" as const) : undefined, onClick, onDoubleClick, onPointerEnter: enter, onPointerLeave: () => setSlide(0) };
   return (
     <div className={cx("sidebar-item", !!end && "has-end")}>
       {href ? (
@@ -85,14 +86,22 @@ export function SidebarItem({ icon, selected, note, badge, end, href, onClick, c
   );
 }
 
-/** Who is here, at the foot: the `trigger` of a `Menu` that opens upward. */
-export const SidebarAccount = ({ name, detail, image, ref, ...props }: { name: string; detail?: string; image?: string; ref?: Ref<HTMLButtonElement> } & ButtonHTMLAttributes<HTMLButtonElement>) => (
-  <button type="button" className="sidebar-account" ref={ref} {...props}>
-    <Avatar name={name} image={image} size={20} />
-    <span>
-      {name}
-      {detail && <small> · {detail}</small>}
-    </span>
-    <Icon name={UnfoldMoreIcon} />
-  </button>
-);
+/** Who is here, at the foot: the `trigger` of a `Menu` that opens upward, or with `still` their name alone. */
+export function SidebarAccount({ name, detail, image, still, ref, ...props }: { name: string; detail?: string; image?: string; still?: boolean; ref?: Ref<HTMLButtonElement> } & ButtonHTMLAttributes<HTMLButtonElement>) {
+  const who = (
+    <>
+      <Avatar name={name} image={image} size={20} />
+      <span>
+        {name}
+        {detail && <small> · {detail}</small>}
+      </span>
+    </>
+  );
+  if (still) return <div className="sidebar-account">{who}</div>;
+  return (
+    <button type="button" className="sidebar-account" ref={ref} {...props}>
+      {who}
+      <Icon name={UnfoldMoreIcon} />
+    </button>
+  );
+}

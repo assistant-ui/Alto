@@ -6,7 +6,7 @@
 import "./styles.css";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
-import { useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
 import { apply, diff, readEdit, type Block, type Edit } from "../backend/src/doc";
@@ -44,6 +44,9 @@ function Doc({ worker }: { worker: LiveWorker }) {
   const canEdit = worker.roles.includes("owner") || worker.roles.includes("editor");
   const [saving, setSaving] = useState(0);
   const [problem, setProblem] = useState<string>();
+  // Every edit goes to the file as it is made. A name being typed in the bar isn't one yet: Alto looks for itself.
+  const unsent = useRef(0);
+  useEffect(() => alto.onRestart(() => (unsent.current ? false : document.activeElement instanceof HTMLInputElement ? undefined : true)), []);
   /** How many edits the file refused, and the block of the last one, shown again once the editor is drawn anew. */
   const [refused, setRefused] = useState({ times: 0, block: "" });
   const [outline, setOutline] = useState(true);
@@ -69,14 +72,14 @@ function Doc({ worker }: { worker: LiveWorker }) {
       return setProblem(errorText(e));
     }
     if (!Object.keys(edit).length) return;
-    setSaving((n) => n + 1);
+    setSaving(++unsent.current);
     commands
       .edit(edit)
       .then(
         () => setProblem(undefined),
         (e: unknown) => setProblem(errorText(e)),
       )
-      .finally(() => setSaving((n) => n - 1));
+      .finally(() => setSaving(--unsent.current));
   }
 
   return (

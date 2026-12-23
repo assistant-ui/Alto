@@ -65,7 +65,7 @@ export function didSource(source: AppSource, did: string, bundleFeed?: string): 
 
 /**
  * An app's source as read: an old install's URL, or its file with a feed to follow, is its DID. A file this
- * device signed (an unsigned .wbn) stays a file: dropping it again updates it (apps.ts installOrUpdate).
+ * device signed (an unsigned .wbn) stays a file: dropping the same one again finds it (apps.ts alreadyHere).
  */
 export function asDidSource(app: Sourced): AppSource | undefined {
   if (app.source?.kind !== "url" && (app.source?.kind !== "file" || app.signedHere)) return app.source;

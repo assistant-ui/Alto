@@ -1,4 +1,4 @@
-// The small pieces CodeStorage's pages share: avatars, times and counts.
+// The small pieces Forge's pages share: avatars, times and counts.
 import { ago } from "alto-ui/ago";
 
 function hash(text: string): number {

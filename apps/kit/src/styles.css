@@ -57,8 +57,8 @@ code {
   position: relative;
   display: flex;
   flex-wrap: wrap;
+  place-content: center;
   align-items: center;
-  justify-content: center;
   gap: 8px;
   min-height: 144px;
   padding: 32px 16px;
@@ -69,6 +69,7 @@ code {
   min-height: 160px;
 }
 .stage.is-layout {
+  align-content: stretch;
   height: 400px;
   padding: 0;
 }
@@ -85,6 +86,46 @@ code {
 }
 .shown > .code-block {
   border-top: 1px solid var(--line);
+}
+.shown-end {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* A piece in a file of its own: more room, and it is what the page is. */
+.about + .shown {
+  margin-top: 12px;
+}
+:root:not([data-shown]) .column > section:only-child > .shown > .stage:not(.is-layout) {
+  min-height: min(40vh, 320px);
+}
+/* Shown inside another page (main.tsx): the piece alone, over all of it. */
+:root[data-shown] :is(.page + .bar, .column > section > .about, .shown-foot, .shown > .code-block) {
+  display: none;
+}
+:root[data-shown] .page {
+  padding: 0;
+  overflow: hidden;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+:root[data-shown] :is(.column, .column > section, .shown, .stage) {
+  height: 100%;
+  max-width: none;
+  margin: 0;
+  border-radius: 0;
+}
+/* Whatever shows takes the window, the page and its skeleton alike. */
+#root > .skeleton-reveal {
+  height: 100%;
+  grid-template-rows: minmax(0, 1fr);
+}
+#root > .skeleton-reveal > * {
+  height: 100%;
+}
+.page .skeleton + .skeleton {
+  margin-top: 12px;
 }
 
 .row {
