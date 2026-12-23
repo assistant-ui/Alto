@@ -318,6 +318,8 @@ export function fileObject(o: FilesOptions) {
     /** A restore cut off half way (altod stopped, a disk error) is finished before a box starts on the file. */
     const finishRestore = async () => {
       if (o.store.history(id).restoring) await goOnRestoring();
+      // One cut off before it was on record changed nothing, but the copy it brought in still takes disk space.
+      else await clearStaged(boxDir(o.dataDir, id)).catch(() => {});
     };
 
     const start = async (row: FileRow): Promise<Live> => {
