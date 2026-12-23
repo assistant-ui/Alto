@@ -7,13 +7,14 @@ import { accountNow, loadAccount, signedInFetch } from "./cloud";
 import type { InstalledApp } from "./apps";
 import { CLOUD, parseLiveWorkerId } from "./live-workers/model";
 import { liveWorkerHosts } from "./live-workers/hosts";
-import { GUEST_REPORTS, SHELL_APP, errorFiler, urlAppReportId, type ErrorDest, type CountCode, type ErrorReport, type ShellCode } from "./error-reports";
+import { GUEST_REPORTS, SHELL_APP, errorFiler, guestReport, urlAppReportId, type ErrorDest, type CountCode, type ErrorReport, type ShellCode } from "./error-reports";
 import { perfFiler, type PerfDest, type PerfReport } from "./perf-reports";
 import { watchSlowSpots } from "../../../sandbox/src/slow-spots";
 import { watchPageReports } from "../../../sandbox/src/page-reports";
 import { watchCommits } from "./react-commits";
 import { withKeepalive } from "./keepalive";
 import { isStaleChunk } from "./chunk-retry";
+import { StorageBlocked } from "./db";
 import { watchStaleChunks } from "./stale-chunks";
 
 const hostOf = (id: string) => liveWorkerHosts().find((h) => h.id === id);
@@ -37,7 +38,8 @@ async function send(dest: ErrorDest, reports: ErrorReport[]): Promise<void> {
   // address there. An app's stay here: signed out, an app's name is anyone's to claim.
   if (status === "signed-out") {
     if (dest.app !== SHELL_APP) return;
-    await withKeepalive(body, (keepalive) => fetch(GUEST_REPORTS, { method: "POST", headers: { "content-type": "application/json" }, body, cache: "no-store", credentials: "omit", keepalive }));
+    const guest = JSON.stringify({ app: dest.app, ...(dest.version && { version: dest.version }), reports: reports.map(guestReport) });
+    await withKeepalive(guest, (keepalive) => fetch(GUEST_REPORTS, { method: "POST", headers: { "content-type": "application/json" }, body: guest, cache: "no-store", credentials: "omit", keepalive }));
     return;
   }
   if (status !== "signed-in") return;
@@ -165,7 +167,8 @@ export function watchShellErrors(): void {
   // A chunk that failed to load is stale-chunks.ts's: it files the ones that aren't a deploy or the network. The rest
   // by the rule an app's page follows too (page-reports.ts).
   watchStaleChunks((message) => fileShellError("chunk", message));
-  watchPageReports(fileShellError, isStaleChunk);
+  // Storage that is blocked is told and filed once (main.tsx), not for everyone who asked for it.
+  watchPageReports(fileShellError, (reason) => isStaleChunk(reason) || reason instanceof StorageBlocked);
   // The shell's own slow spots, as an app page's are (sandbox/src/slow-spots.ts), with the React work in each (react-commits.ts).
   watchSlowSpots((report) => perf.file({ app: SHELL_APP, version: shellBuild().slice(0, 12) }, report), watchCommits());
   const flushAll = () => {

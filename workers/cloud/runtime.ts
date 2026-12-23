@@ -182,7 +182,8 @@ function makeOAuth(state, later) {
     const body = new URLSearchParams(params);
     body.set("client_id", client.id);
     if (client.secret) body.set("client_secret", client.secret);
-    const res = await fetch(def.token, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" }, body });
+    // Never on to where a redirect points: a 307 or 308 would send the body, and the client's secret in it, to that host.
+    const res = await fetch(def.token, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" }, body });
     let answer = {};
     try {
       answer = await res.json();
@@ -203,7 +204,7 @@ function makeOAuth(state, later) {
     drop("error:" + keyOf(def));
     if (t && def.revoke) {
       try {
-        await fetch(def.revoke, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: t.refresh ?? t.access }) });
+        await fetch(def.revoke, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: t.refresh ?? t.access }) });
       } catch {}
     }
   };

@@ -349,8 +349,13 @@ async function unhide(liveWorker: string) {
   if (list.includes(liveWorker)) await committed(s.put(list.filter((a) => a !== liveWorker), HIDDEN));
 }
 
-/** Deletes this device's live files of a LiveWorker (it was deleted on its host, or removed from Files). */
+/** The LiveWorkers that went from this page's lists, each by the one way there is (below): a list from before doesn't bring one back. */
+const went = new Set<string>();
+export const wentFromHere = (liveWorker: string | undefined): boolean => liveWorker !== undefined && went.has(liveWorker);
+
+/** Deletes this device's live files of a LiveWorker (it was deleted on its host, left, or removed from Files). */
 export async function deleteLiveWorkerLiveFiles(liveWorker: string, erase: Eraser): Promise<void> {
+  went.add(liveWorker);
   for (const g of await listLiveFiles()) if (g.actor === liveWorker) await deleteLiveFile(g.id, erase);
   notifyLiveFilesChanged();
 }

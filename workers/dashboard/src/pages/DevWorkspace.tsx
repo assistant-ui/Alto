@@ -48,7 +48,7 @@ export function Tool({ icon, label, ...props }: { icon: IconName; label: string 
   );
 }
 
-/** The dev app at /dev/<id>, kept up to date: undefined while it loads (and at /dev), null when there is none. */
+/** The dev app at /dev/<id>, kept up to date: undefined while it loads (and with no id), null when there is none. */
 export function useDevApp(id: string | undefined): [DevApp | null | undefined, (app: DevApp) => void] {
   const [loaded, setLoaded] = useState<{ id: string; app: DevApp | null }>();
   useEffect(() => {

@@ -9,7 +9,7 @@
 # tailwind.css, gives a toast a class toasts.css lacks, or sets the kit's dark tokens apart for a dark device and the
 # shell's dark (scripts/check-kit-tokens.mjs), or writes a Tailwind utility against a template's ${…} where Tailwind
 # can't read it (scripts/check-class-words.mjs), or lists an app (catalog.json, store-uploads.ts) whose DID no longer
-# parses, or whose manifest names a DID its move isn't committed to. No
+# parses, or whose manifest names a DID its move isn't committed to, or takes away what the deploy's check waits for. No
 # typecheck (Simon, Dec 12): a build error is caught when the release builds.
 # A push to Alto's main that passes tells this Mac's deploy runner (infra/deploy-runner) its commit, so it deploys it
 # the moment GitHub has it; never waited on, and a runner that isn't there changes nothing.
@@ -115,6 +115,14 @@ while read -r _ local_sha remote_ref remote_sha; do
   node scripts/check-kit-tokens.mjs || status=1
   # No Tailwind utility written against a template's ${…} or after its }: Tailwind never makes one it can't read as a word.
   node scripts/check-class-words.mjs || status=1
+  # What the deploy's check waits for on each page (scripts/verify-live.mjs PAGES) is still marked on one: a page whose
+  # mark went would fail that check, and a good deploy would be rolled back.
+  for name in $(sed -n '/^const PAGES = {/,/^};/p' scripts/verify-live.mjs | grep -oE '(draws|then): \[[^]]*\]' | grep -oE '"[a-z-]+"' | sort -u); do
+    if ! grep -rqF -e "data-deploy-check=$name" workers/dashboard/src workers/dashboard/explore workers/dashboard/members-only.ts; then
+      echo "pre-push: nothing in workers/dashboard has data-deploy-check=$name any more, which the deploy's check waits for (scripts/verify-live.mjs PAGES): keep it on what says that page is there, or the deploy is rolled back" >&2
+      status=1
+    fi
+  done
   # Every app the catalog and store-uploads.ts list (the Board before its did:web among them) still parses as a DID:
   # an app whose DID stops parsing leaves the catalog and stops opening for everyone who has it.
   node --input-type=module -e '

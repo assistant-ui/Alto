@@ -35,8 +35,8 @@ import { STORE_ID } from "./tab-ids";
  * all there is, so it still gets the whole list, once every host has answered or been given up on.
  */
 export const BROWSE_ASKS_AGAIN = 10;
-/** The first build of Browse that knows of the cloud's apps that are still being asked (`filesComing`). To an older one the cloud isn't in until all are. */
-export const BROWSE_PARTS = 46;
+/** The first build of Browse that knows which of the cloud's apps are still being asked, and which didn't answer (`filesComing`, `silentDids`). To an older one the cloud isn't in until all are. */
+export const BROWSE_PARTS = 52;
 
 /** What the key of an app in alto.files.all() begins with, before its id here. The App Store's is STORE_ID. */
 const APP = "app:";
@@ -72,9 +72,9 @@ interface ListedApp {
  * until that is known `peopleComing` says so, and Browse lists again. The cloud's state stays its files' own: Browse keeps
  * what it had of a host still being asked, so a rename or a delete wouldn't show. So `parts` doesn't call the cloud loading
  * once some of its apps' files are in: `filesComing` has the apps, by DID, whose store is still being asked, and
- * `filesSilent`, in words, and `silentDids` the ones whose store didn't answer.
+ * `silentDids` the ones whose store didn't answer.
  */
-export async function allFiles(self: string, soFar = false, parts = false): Promise<FileIndex & { apps: ListedApp[]; newApp: true; newLocation: true; offHome: true; tools: true; opensHere: true; several: true; favorites: string[]; peopleComing?: true; filesComing?: string[]; filesSilent?: string; silentDids?: string[]; store?: true; you?: { name: string; image?: string }; account?: { name: string; image?: string } | null }> {
+export async function allFiles(self: string, soFar = false, parts = false): Promise<FileIndex & { apps: ListedApp[]; newApp: true; newLocation: true; offHome: true; tools: true; opensHere: true; several: true; favorites: string[]; peopleComing?: true; filesComing?: string[]; silentDids?: string[]; store?: true; you?: { name: string; image?: string }; account?: { name: string; image?: string } | null }> {
   // Who is signed in isn't waited for: until that is read the cloud is still being asked too.
   const people = () => {
     const account = accountNow();
@@ -113,10 +113,10 @@ export async function allFiles(self: string, soFar = false, parts = false): Prom
     opensHere: true,
     several: true,
     favorites: [...new Set(favorites.map((id) => keys.get(id) ?? id))],
-    // Nor is it known who is in the files still to come, and a Browse that doesn't read `filesComing` lists again on this.
-    ...(coming || late?.size ? { peopleComing: true as const } : {}),
+    ...(coming ? { peopleComing: true as const } : {}),
     ...(late?.size ? { filesComing: [...late] } : {}),
-    ...(late && !late.size && t.silentApps ? { filesSilent: t.silentApps, silentDids: [...t.silent!] } : {}),
+    // At once, whatever is still being asked: an app is coming, silent, or in, never neither.
+    ...(late ? { silentDids: [...t.silent!] } : {}),
     ...((await storeOpen()) ? { store: true } : {}),
     // Who is signed in, named there when `account` is left out.
     ...(you && (you.name ?? you.email) ? { you: { name: (you.name ?? you.email)!, ...(you.image ? { image: you.image } : {}) } } : {}),
@@ -184,7 +184,7 @@ export async function removeListed(key: string, ask: Ask): Promise<void> {
 
 /** What Browse's Delete and Remove open for several things at once, before their keys as JSON: files alone, or apps alone. `several` in alto.files.all() says this shell has it. */
 export const DROP = "drop:";
-/** Deletes files, or removes apps, once the person says yes here to one question for them all. Says which couldn't be. */
+/** Deletes files, or removes apps, once the person says yes here to one question for them all. Says which couldn't be, by their keys too (`still`): the others went. */
 export async function dropListed(list: string, ask: Ask, erase: Eraser): Promise<void> {
   const keys: unknown = JSON.parse(list);
   if (!Array.isArray(keys) || !keys.length || !keys.every((k) => typeof k === "string")) throw new CloudError("bad-request", "Name what to delete.");
@@ -202,9 +202,9 @@ export async function dropListed(list: string, ask: Ask, erase: Eraser): Promise
   const files = tree.files.filter((f) => keys.includes(f.key) && !mayListFiles(f.app.bundleId));
   if (files.length !== keys.length) throw new CloudError("changed", "One of them is gone. Nothing was deleted.");
   if (!(await ask(deleteAsk(files)))) throw new CloudError("cancelled", "Nothing was deleted.");
-  const failed: string[] = [];
-  for (const f of files) await deleteFile(f, erase).catch(() => failed.push(f.title));
-  if (failed.length) throw new CloudError("failed", `Still there: ${failed.join(", ")}.`);
+  const failed: HomeFile[] = [];
+  for (const f of files) await deleteFile(f, erase).catch(() => failed.push(f));
+  if (failed.length) throw new CloudError("failed", `Still there: ${failed.map((f) => f.title).join(", ")}.`, { still: failed.map((f) => f.key) });
 }
 
 /** What Browse's Fork opens, before the app's key. `forkable` on an app in alto.files.all() says it can be. */
@@ -306,6 +306,12 @@ function owned(f: HomeFile, what: string): string {
 }
 
 /**
+ * When each file in Trash was deleted, as this page told each app (alto.files.trash()), by the app and the file; NaN once
+ * it told two times. purge() names a file by its key alone, so this is how it is known which deletion the person saw.
+ */
+const toldDeleted = new Map<string, number>();
+
+/**
  * alto.files.rename / move / delete / share / history / fork / trash / restore / purge / addToHome, and folders (mkdir, folder,
  * rmdir), for the Files app only. A file is named by the key alto.files.all() gave it. Throws a CloudError the app shows.
  * `own`: any other app, on one of its own files (src/lib/sandbox.ts gives its key): rename, move, delete and share alone.
@@ -328,6 +334,10 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
           deleted: t.deleted,
           purgeAt: purgeAt(t.deleted),
         }));
+      for (const t of list) {
+        const told = toldDeleted.get(`${self} ${t.key}`);
+        toldDeleted.set(`${self} ${t.key}`, told === undefined || told === t.deleted ? t.deleted : NaN);
+      }
       return { files: list };
     }
     if (op === "empty") {
@@ -343,7 +353,10 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
     }
     const t = trash.find((x) => x.key === msg.key);
     if (!t) throw gone();
-    await (op === "restore" ? restoreFile(t) : purgeFile(t));
+    if (op === "restore") await restoreFile(t);
+    // Put back and deleted again since the app listed it, or never listed: which deletion the person saw isn't known.
+    else if (toldDeleted.get(`${self} ${t.key}`) !== t.deleted) throw new CloudError("changed", "Trash changed since it was listed. Nothing was deleted. Reload Alto to try again.");
+    else await purgeFile(t);
     return {};
   }
   if (op === "mkdir" || op === "folder" || op === "rmdir") {

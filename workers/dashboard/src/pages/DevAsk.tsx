@@ -28,7 +28,7 @@ import { AllowAiCard, SettingsCard } from "../components/SettingsCard";
 import { Trace, TraceStep } from "../components/Trace";
 import type { SettingsPane } from "../lib/sandbox";
 import type { WireMessage } from "../lib/dev-assistant";
-import { deleteChat, getChat, keepMessage, listChats, updateChat, type ChatMessage } from "../lib/chats";
+import { deleteChat, getChat, keepMessage, listChats, onChatDeleted, updateChat, type ChatMessage } from "../lib/chats";
 import { someIdeas } from "../lib/dev-ideas";
 import { chatModel, DEFAULT_CHAT_MODEL } from "../lib/dev-models";
 import { loadRoles, onRolesChanged } from "../lib/roles-account";
@@ -177,7 +177,7 @@ const threadApp = (runtime: AssistantRuntime) => {
 
 /**
  * The Developer page's conversations with its assistant (lib/dev-assistant.ts), as an assistant-ui runtime: a list
- * of threads, the current one shown whole by the Chat page (DevChat.tsx) and small by the critter in the corner
+ * of threads, the current one shown whole by the Chat page (DevChat.tsx) and small by the face in the corner
  * (DevAsk). They are kept on this device (lib/chats.ts), so they outlast the page and are the same ones on Home and in
  * Developer; assistant-ui runs a thread inside the provider its runtime is given to, so that provider is around all of
  * Developer (Dev.tsx).
@@ -301,6 +301,16 @@ export function useDevAssistant(inChat: boolean) {
   const options = useMemo(() => ({ runtimeHook: () => useLocalRuntime(adapter, { adapters }), adapter: CHATS }), [adapter, adapters]);
   const runtime = useRemoteThreadListRuntime(options);
   self.current = runtime;
+  // One deleted elsewhere (the sidebar's Recents, another window) goes from here too, and a new thread is in its place.
+  useEffect(
+    () =>
+      onChatDeleted((id) => {
+        const { mainThreadId, threadIds } = runtime.threads.getState();
+        const thread = [mainThreadId, ...threadIds].find((t) => threadSlug(t) === id);
+        if (thread) void runtime.threads.getItemById(thread).delete().catch(() => {});
+      }),
+    [runtime],
+  );
 
   /** A new thread, for the corner's panel: the conversation is empty again. The one left stays in the list, and goes on if it was answering. */
   const startNew = useCallback(() => void runtime.threads.switchToNewThread(), [runtime]);
@@ -485,10 +495,10 @@ function Turn() {
 }
 
 /**
- * The Developer page's assistant as a critter in its bottom right corner: the current thread (useDevAssistant), small,
- * beside an app. In the shell's sidebar it is Alto (components/AltoChat.tsx), by that name and with that face, `docked` there.
+ * The Developer page's assistant as Alto's face in its bottom right corner: the current thread (useDevAssistant), small,
+ * beside an app. In the shell's sidebar it is Alto (components/AltoChat.tsx), by that name, `docked` there.
  */
-export function DevAsk({ app, onNew, title = "Assistant", face, docked }: { app?: { id: string; name: string }; onNew: () => void; title?: string; face?: (size: number) => ReactNode; docked?: Parameters<typeof AskAI>[0]["docked"] }) {
+export function DevAsk({ app, onNew, title = "Assistant", docked }: { app?: { id: string; name: string }; onNew: () => void; title?: string; docked?: Parameters<typeof AskAI>[0]["docked"] }) {
   const aui = useAui();
   // Read whole, so the panel is drawn again as an answer comes in and keeps its newest line in view.
   const asked = useAuiState((s) => s.thread.messages).length > 0;
@@ -502,7 +512,6 @@ export function DevAsk({ app, onNew, title = "Assistant", face, docked }: { app?
     <AskAI
       title={title}
       name={name}
-      face={face}
       docked={docked}
       greeting={app ? `What should ${app.name} do next?` : "Ask Alto"}
       suggestions={app ? ["Explain how this app works", "Add a dark mode", "Fix the errors in the logs"] : ideas.map((i) => i.label)}

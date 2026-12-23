@@ -105,9 +105,10 @@ export function checkPlace(path: string, ifMissing?: Error): void {
 
 /**
  * Only init may create a database, and only as altod.sqlite: apposd.sqlite opens only where it exists. Other callers
- * pass their error for a missing host.
+ * pass their error for a missing host. A command waits up to a second for another process's write. The running host
+ * (`serving`) doesn't, once it is open: DatabaseSync would hold up every request.
  */
-export function openStore(path: string, ifMissing?: Error) {
+export function openStore(path: string, ifMissing?: Error, serving = false) {
   checkPlace(path, ifMissing);
   const dir = dirname(path);
   const present = (name: string) => lstatSync(join(dir, name), { throwIfNoEntry: false });
@@ -129,8 +130,7 @@ export function openStore(path: string, ifMissing?: Error) {
   }
   try {
     const store = initializeStore(db);
-    // Only init needs to wait after setup, when two commands race to insert the owner.
-    if (ifMissing) db.exec("PRAGMA busy_timeout = 0");
+    if (serving) db.exec("PRAGMA busy_timeout = 0");
     return store;
   } catch (e) {
     try {
@@ -168,6 +168,9 @@ function migrate(db: DatabaseSync) {
     }
   }
 }
+
+/** The owner's password hash, in a statement that makes a sign-in only while it is the one that was typed. */
+const OWNER_PASSWORD = "(SELECT json_extract(v, '$.password') FROM meta WHERE k = 'owner')";
 
 function initializeStore(db: DatabaseSync) {
   try {
@@ -270,16 +273,16 @@ function initializeStore(db: DatabaseSync) {
       const r = db.prepare("SELECT secret, expires FROM sessions WHERE id = ?").get(id);
       return r ? { secret: r.secret as string, expires: r.expires as number } : undefined;
     },
-    addSession(id: string, secret: string, created: number, expires: number) {
+    /**
+     * A sign-in made with the password whose hash is `password`; false, and none made, once that isn't the owner's: `altod
+     * passwd` runs in another process, and may have changed it since it was checked.
+     */
+    addSession(password: string, id: string, secret: string, created: number, expires: number): boolean {
       db.prepare("DELETE FROM sessions WHERE expires <= ?").run(created);
-      db.prepare("INSERT INTO sessions (id, secret, created, expires) VALUES (?, ?, ?, ?)").run(id, secret, created, expires);
+      return db.prepare(`INSERT INTO sessions (id, secret, created, expires) SELECT ?, ?, ?, ? WHERE ${OWNER_PASSWORD} = ?`).run(id, secret, created, expires, password).changes === 1;
     },
     endSession(id: string) {
       db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
-    },
-    /** Every sign-in on the host's pages ends, and every app token's cookie with it (a new password). */
-    endAllSessions() {
-      db.exec("DELETE FROM sessions; DELETE FROM brokers; DELETE FROM families; DELETE FROM spent; DELETE FROM shells");
     },
     /** Whether a shell on `origin` is signed in over alto-host/v1: the owner approved it with their password. */
     shellSignedIn(origin: string): boolean {
@@ -303,21 +306,32 @@ function initializeStore(db: DatabaseSync) {
         .run(JSON.stringify(owner));
       return changes === 1;
     },
-    setOwner(owner: Owner) {
-      db.prepare("INSERT INTO meta (k, v) VALUES ('owner', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v").run(JSON.stringify(owner));
+    /**
+     * The owner with a new password. Every shell is signed out with it, and every sign-in on the host's pages and every
+     * app token's cookie ends: all of it, or nothing changes.
+     */
+    changePassword(owner: Owner) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        db.prepare("UPDATE meta SET v = ? WHERE k = 'owner'").run(JSON.stringify(owner));
+        db.exec("DELETE FROM tokens; DELETE FROM sessions; DELETE FROM brokers; DELETE FROM families; DELETE FROM spent; DELETE FROM shells");
+        db.exec("COMMIT");
+      } catch (e) {
+        if (db.isTransaction) db.exec("ROLLBACK");
+        throw e;
+      }
     },
 
     token(hash: string): TokenRow | undefined {
       const r = db.prepare("SELECT jkt, client_id, client_origin, created FROM tokens WHERE hash = ?").get(hash);
       return r ? { jkt: r.jkt as string, clientId: r.client_id as string, clientOrigin: r.client_origin as string, created: r.created as number } : undefined;
     },
-    addToken(hash: string, row: TokenRow) {
-      db.prepare("INSERT INTO tokens (hash, jkt, client_id, client_origin, created) VALUES (?, ?, ?, ?, ?)").run(
-        hash,
-        row.jkt,
-        row.clientId,
-        row.clientOrigin,
-        row.created,
+    /** A shell's token, approved with the password whose hash is `password`; false, and none made, once that isn't the owner's (addSession). */
+    addToken(password: string, hash: string, row: TokenRow): boolean {
+      return (
+        db
+          .prepare(`INSERT INTO tokens (hash, jkt, client_id, client_origin, created) SELECT ?, ?, ?, ?, ? WHERE ${OWNER_PASSWORD} = ?`)
+          .run(hash, row.jkt, row.clientId, row.clientOrigin, row.created, password).changes === 1
       );
     },
     usedToken(hash: string, at: number) {
@@ -355,9 +369,6 @@ function initializeStore(db: DatabaseSync) {
         created: r.created as number,
         used: (r.used as number | null) ?? null,
       }));
-    },
-    revokeAllTokens() {
-      db.exec("DELETE FROM tokens");
     },
 
     build(hash: string): BuildRow | undefined {

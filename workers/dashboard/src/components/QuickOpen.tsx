@@ -197,7 +197,7 @@ export function QuickOpen({ onClose }: { onClose: () => void }) {
       {!on ? (
         // Files still on their way may yet have the name.
         <div className="find-none min-h-28.5 py-12 px-4 text-(color:--find-ink-2) text-center">
-          {tree && !hostsThat(loaded, "loading").length && <p>Nothing here is called “{typed}”. Search looks at names, not at what's in files.</p>}
+          {tree && !hostsThat(loaded, "loading").length && (!loaded || unlisted(loaded) ? <p>Nothing found so far for “{typed}”.</p> : <p>Nothing here is called “{typed}”. Search looks at names, not at what's in files.</p>)}
           {notes}
         </div>
       ) : (

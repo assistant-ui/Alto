@@ -1,7 +1,6 @@
 // A carousel on the explore page: a heading with arrows, then a track of items that goes a view at a time, by a swipe,
-// a mouse drag or the arrows. An app shelf (Apps.tsx), a category of the docs (Docs.tsx) and the demos (Demos.tsx) are
-// each one; `className` lays the track out (explore.css .ex-carousel), in columns that are whole parts of its width.
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+// a mouse drag or the arrows. A category of the docs (Docs.tsx) and the demos (Demos.tsx) are each one; `className` lays the track out (explore.css .ex-carousel), in columns that are whole parts of its width.
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { IconButton } from "./ds";
 import type { Strings } from "./strings";
 
@@ -9,7 +8,7 @@ import type { Strings } from "./strings";
  * `label`: its heading; without one, `name` says what it is. `drag`: a mouse drags it as a finger does; off where its
  * items hold text to select. `children`: its items, each an <li>.
  */
-export function Carousel({ id, label, name, t, className, style, drag = true, children }: { id?: string; label?: string; name?: string; t: Strings; className: string; style?: CSSProperties; drag?: boolean; children: ReactNode }) {
+export function Carousel({ id, label, name, t, className, drag = true, children }: { id?: string; label?: string; name?: string; t: Strings; className: string; drag?: boolean; children: ReactNode }) {
   const track = useRef<HTMLUListElement>(null);
   const [edge, setEdge] = useState({ start: true, end: true });
   useEffect(() => {
@@ -87,7 +86,7 @@ export function Carousel({ id, label, name, t, className, style, drag = true, ch
           </div>
         )}
       </div>
-      <ul className={`ex-carousel ${className}`} ref={track} style={style}>
+      <ul className={`ex-carousel ${className}`} ref={track}>
         {children}
       </ul>
     </section>

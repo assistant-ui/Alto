@@ -45,6 +45,29 @@ function notSaved(error: DOMException | null): Error {
   return new Error(error?.message ? `Not saved: ${error.message}` : "Not saved");
 }
 
+/** What a browser that keeps nothing for Alto (blocked for the site, or failing) answers every ask of a database with. */
+export class StorageBlocked extends Error {}
+const BLOCKED = new Set(["SecurityError", "UnknownError", "InvalidStateError"]);
+let tell: (name: string) => void;
+/** Settles, with the browser's name for it, once a database couldn't be opened for that, twice unless it was refused. */
+export const storageBlocked = new Promise<string>((resolve) => (tell = resolve));
+/** How long after an open that failed it is tried again. */
+const AGAIN_MS = 300;
+/** `open`, once more where it failed for what may pass (anything but a refusal, SecurityError); StorageBlocked when that is no use. */
+async function opened(open: () => Promise<IDBDatabase>, again = true): Promise<IDBDatabase> {
+  try {
+    return await open();
+  } catch (e) {
+    if (!(e instanceof DOMException && BLOCKED.has(e.name))) throw e;
+    if (again && e.name !== "SecurityError") {
+      await new Promise((resolve) => setTimeout(resolve, AGAIN_MS));
+      return opened(open, false);
+    }
+    tell(e.name);
+    throw new StorageBlocked("This browser's storage is blocked or failing", { cause: e });
+  }
+}
+
 /**
  * A database's one connection in this tab, opened by `open` on first use and again once it is gone: closed for a newer
  * tab's upgrade (versionchange, which it lets go of instead of blocking), or by the browser (site data cleared, its
@@ -60,7 +83,7 @@ export function connection(open: () => IDBOpenDBRequest, { failBlocked = false }
   const db = (): Promise<IDBDatabase> => {
     if (held) return held;
     // The databases under their names from before the Alto rename move first (storage-move.ts).
-    const opening: Promise<IDBDatabase> = moveShellStorage().then(() => new Promise((resolve, reject) => {
+    const opening: Promise<IDBDatabase> = opened(() => moveShellStorage().then(() => new Promise((resolve, reject) => {
       const r = open();
       r.onsuccess = () => {
         const d = r.result;
@@ -73,7 +96,7 @@ export function connection(open: () => IDBOpenDBRequest, { failBlocked = false }
       };
       r.onerror = () => reject(r.error ?? new Error("IndexedDB failed."));
       if (failBlocked) r.onblocked = () => reject(new Error("IndexedDB is blocked."));
-    }));
+    })));
     held = opening;
     opening.catch(() => forget(opening));
     return opening;

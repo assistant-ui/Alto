@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { SkeletonWait } from "../components/SkeletonReveal";
-import { Navigate, useLocation, useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { CloudError, resolvePath, useAccount } from "../lib/cloud";
 import { signIn } from "../lib/sign-in";
-import { cleanHandle } from "../lib/handles";
+import { isAddress } from "../lib/shell-paths";
 import { splitAddress, tabAt } from "../lib/file-addresses";
 import { cleanAppPath, withParam } from "../lib/app-url";
 import { AppRoute } from "./AppView";
@@ -15,18 +15,6 @@ function decodedOnce(path: string): string | undefined {
     return path.split("/").map(decodeURIComponent).join("/");
   } catch {
     return undefined;
-  }
-}
-
-/** Whether a path can be a file's address: a handle, then at least a name. Anything else goes home, as before. */
-function isAddress(pathname: string): boolean {
-  const [handle, ...rest] = pathname.split("/").filter(Boolean);
-  if (!rest.length) return false;
-  try {
-    cleanHandle(handle);
-    return true;
-  } catch {
-    return false;
   }
 }
 
@@ -72,7 +60,18 @@ export function PathOpen() {
   }, [address, account.status, pathname, search, hash, navigate]);
 
   if (tab) return <AppRoute tab={tab} />;
-  if (!address) return <Navigate to="/" replace />;
+  // A wrong address: a page Alto doesn't have, or a handle alone.
+  if (!address) {
+    return (
+      <div className={shareOpen} role="alert">
+        <h2>Nothing is here</h2>
+        <p>Alto has no page at this address.</p>
+        <button type="button" onClick={() => navigate("/", { replace: true })}>
+          Go to Home
+        </button>
+      </div>
+    );
+  }
   if (account.status === "signed-out") {
     return (
       <div className={shareOpen} role="alert">

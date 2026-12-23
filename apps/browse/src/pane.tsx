@@ -54,7 +54,7 @@ import { usePanels } from "alto-ui/kit/panels";
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { canMove, daysLeft, fileKind, formatSize, isDraft, ownsFile, pathTo } from "alto-ui/files";
-import { appAwaited, appFiles, appsOf, appUnlisted, authorOf, awaited, changedAt, countIn, countOf, didDocument, dropWord, dropWordOf, entryOf, favoritesIn, filesOf, filters, folderId, folderInOrder, groupsOf, hasLink, hostLabel, isCounted, items, keepsLooks, liveUrl, makesApps, moveTargets, onHome, takesOffHome, NO_FILTER, peopleIn, placeName, placeOf, roleOf, ROLES, samePlace, sharedTargets, sharingOf, sortsOf, whereFile, whereIs, youIn, readTools, saysTools, toolName, toolsKnown, toolWords, unlisted, type Choices, type Entry, type FileEntry, type Filter, type Order, type Place, type SortBy, type AppTool, type ListedApp } from "./files";
+import { appAwaited, appFiles, appsOf, appUnlisted, authorOf, awaited, changedAt, countIn, countOf, didDocument, dropWord, dropWordOf, entryOf, favoritesIn, filesOf, filters, folderId, folderInOrder, groupsOf, hasLink, hostLabel, isCounted, items, keepsLooks, liveUrl, makesApps, moveTargets, onHome, takesOffHome, NO_FILTER, peopleIn, placeName, placeOf, roleOf, ROLES, samePlace, sharedTargets, sharingOf, sharingUnknown, sortsOf, whereFile, whereIs, youIn, readTools, saysTools, toolName, toolsKnown, toolWords, unlisted, type Choices, type Entry, type FileEntry, type Filter, type Order, type Place, type SortBy, type AppTool, type ListedApp } from "./files";
 import { sheetPicture } from "alto-ui/sheet";
 
 export type View = "icons" | "list" | "columns" | "gallery";
@@ -250,7 +250,7 @@ const openedOf = (entry: Entry) => (entry.kind === "app" ? `added ${ago(entry.ap
 function sizeOf(index: FileIndex, entry: Entry): string {
   if ("folder" in entry) return !isCounted(index, entry.folder.host) ? "" : items(countIn(index, entry.folder));
   if (entry.kind === "file") return entry.file.size === undefined ? "" : formatSize(entry.file.size);
-  const files = entry.kind === "app" && !appAwaited(index, entry.app.did) ? filesOf(index, entry.app) : 0;
+  const files = entry.kind === "app" && !appAwaited(index, entry.app.did) && !appUnlisted(index, entry.app.did) ? filesOf(index, entry.app) : 0;
   return files ? `${files} ${files === 1 ? "file" : "files"}` : "";
 }
 const leftOf = (file: TrashedFile) => {
@@ -1180,6 +1180,13 @@ function AppFiles({ app }: { app: ListedApp }) {
   );
 }
 
+/** How many there are on a host, once all of them are here. */
+function Count({ host, n }: { host: string; n: number }) {
+  const index = useBrowse().index!;
+  const place = { at: "folder", host, folder: "" } as const;
+  return awaited(index, place, "").length ? <Skeleton width={14} /> : <>{isCounted(index, host) ? n : "Not all listed"}</>;
+}
+
 /** What agents can do with a file, through its app. An app that gives them nothing to do has no such part. */
 function Tools({ app }: { app: ListedApp }) {
   const b = useBrowse();
@@ -1306,7 +1313,7 @@ function Details({ entry, picked }: { entry: Entry | undefined; picked: boolean 
             <Goes icon={<Avatar name={you.name} image={you.image} size={16} />}>{you.name}</Goes>
           </Fact>
         )}
-        <Fact name="Files">{isCounted(index, host) ? index.files.filter((f) => f.host === host).length : <Skeleton width={14} />}</Fact>
+        <Fact name="Files"><Count host={host} n={index.files.filter((f) => f.host === host).length} /></Fact>
         {index.hosts.some((h) => h.id === host && h.folders) && <Fact name="Folders">{index.folders.filter((d) => d.host === host).length}</Fact>}
       </Facts>
     );
@@ -1318,7 +1325,7 @@ function Details({ entry, picked }: { entry: Entry | undefined; picked: boolean 
         <Facts label="Details">
           {main}
           {type}
-          <Fact name="Items">{isCounted(index, d.host) ? countIn(index, d) : <Skeleton width={14} />}</Fact>
+          <Fact name="Items"><Count host={d.host} n={countIn(index, d)} /></Fact>
           {location(d.host)}
           <Fact name="Folder">
             <FolderPick entry={entry} host={d.host} folder={d.parent} />
@@ -1390,7 +1397,7 @@ function Details({ entry, picked }: { entry: Entry | undefined; picked: boolean 
       </Facts>
       <Facts label="Access">
         {role && <Fact name="Role">{ROLES[role]}</Fact>}
-        <Fact name="Sharing" note={shared.join(", ") || "Not shared with people or by link"}>
+        <Fact name="Sharing" note={shared.join(", ") || (f.openWeb ? "Not shared with people or by link" : sharingUnknown(index, f))}>
           {f.host === "cloud" && !f.install && !f.workspace && (
             <button type="button" className="outline-btn" onClick={() => b.share(f)}>
               Share
@@ -1503,17 +1510,17 @@ function Nothing() {
   const b = useBrowse();
   const place = b.place;
   const index = b.index!;
+  const missing = unlisted(index, place, b.query) ?? (place.at === "trash" && !b.query && b.trashFailed ? `Couldn't list the files on ${hostLabel(index, "cloud")}.` : undefined);
   if (b.total)
     return (
       <>
-        <p>Nothing here matches the filter.</p>
+        <p>Nothing here matches the filter. {missing}</p>
         <button type="button" className="outline-btn" onClick={() => b.setFilter(NO_FILTER)}>
           Clear filter
         </button>
       </>
     );
   // A host out of reach isn't empty.
-  const missing = unlisted(index, place, b.query) ?? (place.at === "trash" && !b.query && b.trashFailed ? `Couldn't list the files on ${hostLabel(index, "cloud")}.` : undefined);
   if (missing)
     return (
       <>

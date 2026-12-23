@@ -7,7 +7,7 @@ import { useAppFilePicker } from "../components/DropToInstall";
 import { GooeyPlus, type GooeyAction } from "../components/GooeyPlus";
 import { ConfirmDialog } from "../components/HomeSheets";
 import { Menu, MenuItem, MenuSeparator } from "../components/Menu";
-import { Panels, usePanels } from "../components/Panels";
+import { Panels } from "../components/Panels";
 import { downloadApp, getApp, listApps, onAppsChanged, type AppSummary, type InstalledApp } from "../lib/apps";
 import { loadCatalog, loadUnpublished, useStoreAccess, type CatalogApp } from "../lib/catalog";
 import { createDevApp, forkToDraft, removeDevApp, zipToDraft } from "../lib/dev-apps";
@@ -28,8 +28,8 @@ import { DevAsk, useChatAddress, useDevAssistant } from "./DevAsk";
 import { DevChat } from "./DevChat";
 import { AppBar, AppCode, AppPreview, DevBar, DevCode, DevLogs, DevLogsHead, DevPreview, Tool, useDevApp, useLogs } from "./DevWorkspace";
 
-/** A menu under the button that opened it: Add's, the Chat page's Add tab's, a dev app's, an installed app's or a store app's. `side`: opened from the sidebar, not the page. */
-type DevMenu = { anchor: HTMLElement; side: boolean } & ({ kind: "add" } | { kind: "tabs" } | { kind: "app"; id: string } | { kind: "home"; id: string });
+/** A menu under the button that opened it: Add's, the Chat page's Add tab's, a dev app's, an installed app's or a store app's. */
+type DevMenu = { anchor: HTMLElement } & ({ kind: "add" } | { kind: "tabs" } | { kind: "app"; id: string } | { kind: "home"; id: string });
 
 const AppInfo = lazy(() => import("../components/AppInfo").then((m) => ({ default: m.AppInfo })));
 const CreateAppDialog = lazy(() => import("../components/CreateAppDialog"));
@@ -212,7 +212,7 @@ export function Dev() {
   const infoApp = info && homeApps.find((a) => a.id === info);
 
   const toggleMenu = (anchor: HTMLElement, what: { kind: "add" } | { kind: "tabs" } | { kind: "app"; id: string } | { kind: "home"; id: string }) =>
-    setMenu((current) => (current?.anchor === anchor ? null : { ...what, anchor, side: anchor.closest(".dev-side") !== null }));
+    setMenu((current) => (current?.anchor === anchor ? null : { ...what, anchor }));
   const addMenu = (anchor: HTMLElement) => toggleMenu(anchor, { kind: "add" });
   const appMenu = (appId: string, anchor: HTMLElement) => toggleMenu(anchor, { kind: "app", id: appId });
   const homeMenu = (appId: string, anchor: HTMLElement) => toggleMenu(anchor, { kind: "home", id: appId });
@@ -227,16 +227,16 @@ export function Dev() {
       status={status}
       onReload={() => setRestart((n) => n + 1)}
       onMenu={(anchor) => appMenu(app.id, anchor)}
-      menuOpen={menu?.kind === "app" && !menu.side && menu.id === app.id}
+      menuOpen={menu?.kind === "app" && menu.id === app.id}
     />
   );
 
   return (
     // Around every page of Developer: assistant-ui keeps the thread inside its provider, and the conversation outlasts a page.
     <AssistantRuntimeProvider runtime={assistant.runtime}>
-      <div className="dev relative flex-1 min-w-0 min-h-0 flex text-ui leading-ui [&_:where(.dev-side-row,_.dev-side-fold,_.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:h-auto [&_:where(.dev-side-row,_.dev-side-fold,_.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:p-0 [&_:where(.dev-side-row,_.dev-side-fold,_.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[border:none] [&_:where(.dev-side-row,_.dev-side-fold,_.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[background:none] [&_:where(.dev-side-row,_.dev-side-fold,_.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:text-inherit [&_:where(.dev-side-row,_.dev-side-fold,_.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[font-family:inherit] [&_:where(.dev-side-row,_.dev-side-fold,_.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:text-[length:inherit] [&_:where(.dev-side-row,_.dev-side-fold,_.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[font-weight:inherit] [&_:where(.dev-side-row,_.dev-side-fold,_.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[font-style:inherit] [&_:where(.dev-side-row,_.dev-side-fold,_.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:leading-[inherit] [&_:where(.dev-side-row,_.dev-side-fold,_.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:text-left [&_:is(.dev-side-item,_.dev-card,_.dev-file)>.icon-button]:absolute [&_:is(.dev-side-item,_.dev-card,_.dev-file)>.icon-button]:top-1/2 [&_:is(.dev-side-item,_.dev-card,_.dev-file)>.icon-button]:right-[3px] [&_:is(.dev-side-item,_.dev-card,_.dev-file)>.icon-button]:[transform:translateY(-50%)] [&_:is(.dev-side-item,_.dev-card,_.dev-file)>.icon-button]:opacity-0 [&_:is(.dev-side-item,_.dev-card,_.dev-file):is(:hover,_:focus-within)>.icon-button]:opacity-100 [&&_:is(.dev-side-item,_.dev-card,_.dev-file)>.icon-button[aria-expanded='true']]:opacity-100 no-hover:[&_:is(.dev-side-item,_.dev-card,_.dev-file)>.icon-button]:opacity-100 [&_.panel-header-title>.icon-tile]:[--icon:20px] [&_.panel-header-title>.icon-tile]:my-0 [&_.panel-header-title>.icon-tile]:mx-1 [&_.panel-header-title>.icon-tile]:rounded-sm [.about-code>&]:h-full [.about-code>&>*]:flex-1 [.about-code>&>*]:min-w-0">
+      <div className="dev relative flex-1 min-w-0 min-h-0 flex text-ui leading-ui [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:h-auto [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:p-0 [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[border:none] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[background:none] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:text-inherit [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[font-family:inherit] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:text-[length:inherit] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[font-weight:inherit] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[font-style:inherit] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:leading-[inherit] [&_:where(.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:text-left [&_:is(.dev-card,_.dev-file)>.icon-button]:absolute [&_:is(.dev-card,_.dev-file)>.icon-button]:top-1/2 [&_:is(.dev-card,_.dev-file)>.icon-button]:right-[3px] [&_:is(.dev-card,_.dev-file)>.icon-button]:[transform:translateY(-50%)] [&_:is(.dev-card,_.dev-file)>.icon-button]:opacity-0 [&_:is(.dev-card,_.dev-file):is(:hover,_:focus-within)>.icon-button]:opacity-100 [&&_:is(.dev-card,_.dev-file)>.icon-button[aria-expanded='true']]:opacity-100 no-hover:[&_:is(.dev-card,_.dev-file)>.icon-button]:opacity-100 [&_.panel-header-title>.icon-tile]:[--icon:20px] [&_.panel-header-title>.icon-tile]:my-0 [&_.panel-header-title>.icon-tile]:mx-1 [&_.panel-header-title>.icon-tile]:rounded-sm [.about-code>&]:h-full [.about-code>&>*]:flex-1 [.about-code>&>*]:min-w-0">
         <Panels
-          names={{ left: "apps", right: inChat ? "preview" : "code", bottom: "logs" }}
+          names={{ right: inChat ? "preview" : "code", bottom: "logs" }}
           // The code opens wide enough for its files beside the one open, and can be drawn out past the preview.
           sizes={{ right: ["520px", "280px", "75%"] }}
           defaultOpen={{ right: true }}
@@ -263,7 +263,7 @@ export function Dev() {
                 onFiles={homeFile ? () => setHomeFile(undefined) : undefined}
                 onReload={() => setRestart((n) => n + 1)}
                 onMenu={(anchor) => homeMenu(home.id, anchor)}
-                menuOpen={menu?.kind === "home" && !menu.side && menu.id === home.id}
+                menuOpen={menu?.kind === "home" && menu.id === home.id}
               />
             ) : inChat ? undefined : devBar,
             // On the Chat page the app is in the right panel, under its own bar.
@@ -303,7 +303,7 @@ export function Dev() {
             <div className="dev-missing flex-1 flex flex-col items-center justify-center gap-1 p-4 text-center text-muted-foreground [&_h2]:m-0 [&_h2]:text-heading [&_h2]:font-book [&_h2]:text-foreground [&_p]:m-0 [&_.button]:mt-3">
               <h2>This app isn&apos;t here</h2>
               <p>It may have been deleted, or the link may be wrong.</p>
-              <Button className="secondary" onClick={() => navigate("/chat")}>
+              <Button className="secondary" onClick={() => navigate("/library/apps")}>
                 All apps
               </Button>
             </div>
@@ -318,7 +318,7 @@ export function Dev() {
 
         {appFile.input}
         {menu?.kind === "add" && (
-          <Menu label="Add" anchor={menu.anchor} align={menu.side ? "start" : "end"} onClose={() => setMenu(null)}>
+          <Menu label="Add" anchor={menu.anchor} align="end" onClose={() => setMenu(null)}>
             <MenuItem icon="pencil-edit-02" onClick={() => setCreating(true)}>Create…</MenuItem>
             <MenuItem icon="file-01" onClick={appFile.pick}>App file…</MenuItem>
             <MenuItem icon="folder-01" onClick={() => setZipping(true)}>Zip file…</MenuItem>
@@ -442,17 +442,15 @@ function ChatPreview({ app, restart, hidden }: { app: DevApp; restart: number; h
   );
 }
 
-/** Add and Quick open as a gooey plus beside the assistant, while the sidebar is put away. */
+/** Add and Quick open as a gooey plus beside the assistant. */
 function DevGoo({ onOpen, onAdd }: {
   onOpen: () => void;
   onAdd: (anchor: HTMLElement) => void;
 }) {
-  const { isOpen } = usePanels();
-  if (isOpen("left")) return null;
   const actions: GooeyAction[] = [
     { icon: "add-01", label: "Add", onClick: (plus) => plus && onAdd(plus) },
     { icon: "search-01", label: "Search", onClick: openQuickOpen },
   ];
-  return /* Developer's: beside the assistant's critter (.ask-ai, 48px at 16px from the right), level with its middle, while the sidebar is put away. */ <GooeyPlus className="dev-goo [&.dev-goo]:fixed right-19 bottom-[calc(30px_+_var(--safe-bottom))] z-30" label="Developer menu" actions={actions} onOpen={onOpen} />;
+  return /* Developer's: beside the assistant's critter (.ask-ai, 48px at 16px from the right), level with its middle. */ <GooeyPlus className="dev-goo [&.dev-goo]:fixed right-19 bottom-[calc(30px_+_var(--safe-bottom))] z-30" label="Developer menu" actions={actions} onOpen={onOpen} />;
 }
 

@@ -173,6 +173,8 @@ function tabInfoOf(
     name,
     icon: shown.icon,
     appKey: shown.key,
+    // Not an app's home file, as the sidebar's Recents tells one (NavSidebar.tsx).
+    ...(liveFile && !liveFile.home && { file: { bundleId: shown.bundleId, name: shown.name, extension: shown.extension } }),
     error: extra?.error ?? undefined,
     dev: isDevBuild(shown),
     title: [
@@ -691,8 +693,8 @@ function AppPane({ id, active, side, behind }: PaneProps) {
     atState.current = null;
     const origin = sandboxOrigin(runsOn(app));
     let ran = false;
-    /** Where the app's page was when it was sent on as it loaded (onLocation), until it says where it is again. */
-    let leaving: string | undefined;
+    /** The app's page was sent on as it loaded (onLocation), and hasn't answered yet that the shell owns its history. */
+    let leaving = false;
     const seenNow = () => {
       let settle = () => {};
       const promise = new Promise<void>((r) => (settle = r));
@@ -718,11 +720,13 @@ function AppPane({ id, active, side, behind }: PaneProps) {
         onAccess: setAccess,
         onLocation: (path, step) => {
           const first = at.current === undefined;
-          const left = leaving;
-          leaving = undefined;
           at.current = cleanAppPath(path);
-          // Sent on as it loaded, the page first says where it was, on hearing who owns its history: the address stays.
-          if (left !== undefined && left === at.current) return;
+          // Sent on as it loaded, the page says where it was, on hearing who owns its history, and before that whenever its
+          // router moves: the address stays. Its next word is from where it was sent.
+          if (leaving) {
+            if (step.owned) leaving = false;
+            return;
+          }
           atState.current = step.state;
           setTabPath(id, at.current);
           // The address named another page while the app launched: it goes there, and the address stays.
@@ -734,7 +738,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
           const tellsOwner = step.owned !== undefined && step.owned !== ownsHistory.current;
           if (tellsOwner) iframe.contentWindow?.postMessage({ type: "alto:own-history", own: ownsHistory.current }, origin);
           if (asked) {
-            leaving = tellsOwner ? at.current : undefined;
+            leaving = tellsOwner;
             iframe.contentWindow?.postMessage({ type: "alto:navigate", path: asked.path, state: asked.state }, origin);
           } else showInUrl(id, at.current, navigateNow.current, step);
         },

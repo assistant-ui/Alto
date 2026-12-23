@@ -7,7 +7,7 @@ import { pathTo } from "alto-ui/files";
 import { Icon, Skeleton } from "alto-ui/kit";
 import { usePanels } from "alto-ui/kit/panels";
 import { useEffect, useState, type HTMLAttributes, type ReactNode } from "react";
-import { awaited, entryOf, folderId, folderInOrder, wayTo, type Entry, type Place } from "./files";
+import { awaited, entryOf, folderId, folderInOrder, isCounted, wayTo, type Entry, type Place } from "./files";
 import { Glyph, placeIcon, useBrowse } from "./pane";
 
 const nodeOf = (place: Place) => (place.at === "folder" ? folderId(place.host, place.folder) : place.at);
@@ -112,7 +112,7 @@ export function PlaceTree({ index }: { index: FileIndex }) {
             id={nodeOf(top)}
             label={h.label}
             icon={<Icon name={placeIcon(top)} />}
-            note={awaited(index, top, "").length ? <Skeleton width={14} /> : within.length || undefined}
+            note={awaited(index, top, "").length ? <Skeleton width={14} /> : (isCounted(index, h.id) && within.length) || undefined}
             inside={within.length > 0}
             row={{ ...b.dropOn(over, h.id, ""), "data-over": b.over === over || undefined } as HTMLAttributes<HTMLElement>}
           >

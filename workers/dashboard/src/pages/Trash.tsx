@@ -5,10 +5,9 @@ import { useEffect, useRef, useState } from "react";
 import { Button, IconButton, ghostButton } from "../components/Button";
 import { FileGlyph } from "../components/Glyph";
 import { ConfirmDialog } from "../components/HomeSheets";
-import { Icon } from "../components/Icon";
 import { Menu, MenuItem } from "../components/Menu";
 import { Skeleton, SkeletonReveal } from "../components/SkeletonReveal";
-import { errorLine } from "../components/looks";
+import { alone, errorLine } from "../components/looks";
 import { dropCloudTreeCache } from "../lib/cloud";
 import { loadTrash, onTrashChanged, purgeFiles, restoreFile, type TrashFile } from "../lib/files";
 import { TRASH_DAYS, purgeAt } from "../lib/live-workers/model";
@@ -103,15 +102,9 @@ export function Trash() {
                 })}
               </ul>
             ) : (
-              <section className="flex flex-col items-center gap-4 pt-18 text-center max-desk:pt-12">
-                <span className="flex-none grid place-items-center size-10 rounded-md bg-muted text-ink-secondary">
-                  <Icon name="delete-02" size={20} />
-                </span>
-                <div className="flex flex-col gap-2 max-w-120">
-                  <h2 className="m-0 text-heading leading-heading font-medium">Trash is empty</h2>
-                  <p className="m-0 text-muted-foreground text-balance">A file you delete can be put back from here.</p>
-                </div>
-              </section>
+              <div className={alone}>
+                <p>Trash is empty.</p>
+              </div>
             )}
           </SkeletonReveal>
         )}

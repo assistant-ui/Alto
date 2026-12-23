@@ -40,7 +40,7 @@ export interface CatalogApp {
   name: string;
   /** One line. */
   description: string;
-  /** The shelf it is on in the explore page: "create", "voice", "accounts", "agents", "developer" or "system". */
+  /** The shelf it is on in the explore page: "start", "create", "voice", "accounts", "agents", "developer" or "system". */
   category?: string;
   /** What it needs before it works, to finish "Needs …": "sign-in", "GitHub connected". Not in the description. */
   needs?: string;

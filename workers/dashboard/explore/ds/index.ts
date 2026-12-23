@@ -9,4 +9,4 @@ import "./bundle.js";
 
 type DS = typeof import("./types");
 const ds = (window as unknown as { Alto: DS }).Alto;
-export const { NavBar, Footer, Button, Icon, IconSwap, IconButton, Tabs, CodeBlock, AppExample, SegmentedControl, Message, SearchDialog } = ds;
+export const { NavBar, Footer, Button, Icon, IconSwap, IconButton, ListRow, Tabs, CodeBlock, AppExample, SegmentedControl, Message, SearchDialog } = ds;

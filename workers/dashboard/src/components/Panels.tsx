@@ -1,26 +1,25 @@
-// Panels: a main area with up to three collapsible panels (left, right, bottom) on react-resizable-panels, each with a
-// 40px header and its own show/hide toggle. ⌘B, ⌘I and ⌘J toggle them; dragging a panel past its minimum snaps it
-// shut. On a phone the left and right panels are sheets over the page. Opening and closing ease the panel's size over
+// Panels: a main area with up to two collapsible panels (right, bottom) on react-resizable-panels, each with a 40px
+// header and its own show/hide toggle. ⌘I and ⌘J toggle them (⌘B is Alto's sidebar's, NavSidebar.tsx); dragging a panel
+// past its minimum snaps it shut. On a phone the right panel is a sheet over the page. Opening and closing ease the panel's size over
 // 200ms; reduced motion snaps. Split is one such panel beside the rest, for a split inside a panel, or around the
 // whole shell (Sidebar.tsx, which takes a panel's header, body and sheet from here too).
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { Group, Panel, Separator, usePanelRef, type Layout, type LayoutChangedMeta } from "react-resizable-panels";
 import { IconButton } from "./Button";
+import { besideDialog } from "../lib/beside-dialog";
 import { useKept } from "../lib/use-kept";
 import { IconSwap, type IconName } from "./Icon";
 import { panelHandle, panelTitle } from "./looks";
 
 const panelLook = "panel flex flex-col relative h-full bg-background";
 
-export type Side = "left" | "right" | "bottom";
+type Side = "right" | "bottom";
 /** A panel's size when it opens, its smallest and its largest. */
 type Size = readonly [open: string, min: string, max: string];
 
-// `fill` is whether a panel's toggle takes a fill while the panel is open.
-const PANELS: Record<Side, { size: Size; key: string; openIcon: IconName; closedIcon: IconName; fill: boolean }> = {
-  left: { size: ["18rem", "12rem", "28rem"], key: "b", openIcon: "sidebar-left", closedIcon: "layout-align-left", fill: false },
-  right: { size: ["24rem", "16rem", "42rem"], key: "i", openIcon: "sidebar-right", closedIcon: "layout-align-right", fill: true },
-  bottom: { size: ["16rem", "8rem", "70%"], key: "j", openIcon: "sidebar-bottom", closedIcon: "layout-align-bottom", fill: true },
+const PANELS: Record<Side, { size: Size; key: string; openIcon: IconName; closedIcon: IconName }> = {
+  right: { size: ["24rem", "16rem", "42rem"], key: "i", openIcon: "sidebar-right", closedIcon: "layout-align-right" },
+  bottom: { size: ["16rem", "8rem", "70%"], key: "j", openIcon: "sidebar-bottom", closedIcon: "layout-align-bottom" },
 };
 const SIDES = Object.keys(PANELS) as Side[];
 
@@ -28,7 +27,7 @@ const SIDES = Object.keys(PANELS) as Side[];
 const DURATION = 200;
 const EASE_MOVE = "cubic-bezier(0.4, 0, 0.2, 1)";
 
-/** A phone, or a window as narrow: the side panels are sheets (the sheets' utilities have the same width). */
+/** A phone, or a window as narrow: the right panel is a sheet, as Alto's sidebar is (the sheets' utilities have the same width). */
 export const NARROW = "(max-width: 760px)";
 const watchNarrow = (changed: () => void) => {
   const query = matchMedia(NARROW);
@@ -37,25 +36,9 @@ const watchNarrow = (changed: () => void) => {
 };
 export const useIsMobile = () => useSyncExternalStore(watchNarrow, () => matchMedia(NARROW).matches);
 
-// How many Panels on the page have a left panel, and who is told as that changes.
-let lefts = 0;
-const leftsHeard = new Set<() => void>();
-const countLeft = (by: 1 | -1) => {
-  lefts += by;
-  for (const tell of leftsHeard) tell();
-};
-/** Whether the page has a left panel of its own, which then has ⌘B, not Alto's sidebar (NavSidebar.tsx). */
-export const useLeftPanelOnPage = () =>
-  useSyncExternalStore(
-    (tell) => (leftsHeard.add(tell), () => void leftsHeard.delete(tell)),
-    () => lefts > 0,
-  );
-
 type PanelsContextValue = {
   isOpen: (side: Side) => boolean;
   toggle: (side: Side) => void;
-  /** Closes a side panel's sheet on a phone. Does nothing on a wide screen. */
-  closeSheet: () => void;
   names: Record<Side, string>;
 };
 
@@ -69,7 +52,7 @@ export function usePanels() {
 
 function PanelToggle({ side, close = false }: { side: Side; close?: boolean }) {
   const { isOpen, toggle, names } = usePanels();
-  const { key, openIcon, closedIcon, fill } = PANELS[side];
+  const { key, openIcon, closedIcon } = PANELS[side];
   const open = isOpen(side);
   const label = `${open ? "Hide" : "Show"} ${names[side]}`;
   return (
@@ -79,7 +62,7 @@ function PanelToggle({ side, close = false }: { side: Side; close?: boolean }) {
       shortcut={`mod+${key}`}
       className="panel-toggle [button&.icon-button]:w-7 [button&.icon-button]:h-7 data-filled:bg-accent data-filled:text-foreground"
       aria-pressed={close ? undefined : open}
-      data-filled={open && !close && fill ? "" : undefined}
+      data-filled={open && !close ? "" : undefined}
       onClick={() => toggle(side)}
     >
       <IconSwap name={close ? "cancel-01" : open ? openIcon : closedIcon} />
@@ -87,11 +70,10 @@ function PanelToggle({ side, close = false }: { side: Side; close?: boolean }) {
   );
 }
 
-export function PanelHeader({ title, start, end }: { title: ReactNode; start?: ReactNode; end?: ReactNode }) {
+export function PanelHeader({ title, end }: { title: ReactNode; end?: ReactNode }) {
   return (
     // Over the panel's body; and what's in it can go by the header's own width.
     <header className="panel-header relative z-1 flex-none h-10 flex items-center gap-2 py-0 px-2 text-body leading-body text-foreground [container-type:inline-size]">
-      {start}
       <div className="panel-header-title flex-1 min-w-0 flex items-center gap-1">{typeof title === "string" ? title && <span className={panelTitle}>{title}</span> : title}</div>
       {end ? <div className="panel-header-end flex-none flex items-center gap-1">{end}</div> : null}
     </header>
@@ -111,7 +93,7 @@ export function PanelBody({ scroll = true, children }: { scroll?: boolean; child
 function CollapsiblePanel({ id, side, size, open, children }: {
   /** Its own in the page: `panel-<side>` in Panels. */
   id: string;
-  side: Side;
+  side: "left" | Side;
   size: Size;
   open: boolean;
   children: ReactNode;
@@ -206,15 +188,10 @@ export function PanelSheet({ side, label, header, close, open, onClose, children
     // A side panel on a phone: a sheet that slides in from its edge, over a scrim.
     <dialog
       ref={dialog}
-      className={`panel-sheet fixed top-0 right-auto bottom-0 left-0 w-[min(18rem,100vw_-_48px)] h-full max-w-none max-h-none m-0 pt-[var(--safe-top)] px-0 pb-[var(--safe-bottom)] border-0 bg-background text-foreground flex-col [transform:translateX(-100%)] [transition:transform_200ms_cubic-bezier(0.4,0,0.2,1),overlay_200ms_allow-discrete,display_200ms_allow-discrete] open:flex open:[transform:none] backdrop:bg-scrim backdrop:opacity-0 backdrop:[transition:opacity_200ms_ease-in-out,overlay_200ms_allow-discrete,display_200ms_allow-discrete] open:backdrop:opacity-100 starting:open:[transform:translateX(-100%)] starting:open:backdrop:opacity-0 motion-reduce:[transition:none]! [&.panel-sheet]:motion-reduce:backdrop:[transition:none]! ${side === "right" ? "panel-sheet-right [&.panel-sheet-right]:top-0 [&.panel-sheet-right]:right-0 [&.panel-sheet-right]:bottom-0 [&.panel-sheet-right]:left-auto [&.panel-sheet-right]:w-[min(26rem,100vw_-_48px)] [&.panel-sheet-right]:[transform:translateX(100%)] [&.panel-sheet-right]:starting:open:[transform:translateX(100%)]" : "panel-sheet-left"}`}
+      className={`panel-sheet fixed top-0 right-auto bottom-0 left-0 w-[min(18rem,100vw_-_48px)] h-full max-w-none max-h-none m-0 pt-[var(--safe-top)] px-0 pb-[var(--safe-bottom)] border-0 bg-background text-foreground flex-col [transform:translateX(-100%)] [transition:transform_200ms_cubic-bezier(0.4,0,0.2,1),overlay_200ms_allow-discrete,display_200ms_allow-discrete] open:flex open:[transform:none] backdrop:bg-scrim backdrop:opacity-0 backdrop:[transition:opacity_200ms_ease-in-out,overlay_200ms_allow-discrete,display_200ms_allow-discrete] open:backdrop:opacity-100 starting:open:[transform:translateX(-100%)] starting:open:backdrop:opacity-0 motion-reduce:[transition:none]! [&.panel-sheet]:motion-reduce:backdrop:[transition:none]! ${side === "right" ? "panel-sheet-right [&.panel-sheet-right]:top-0 [&.panel-sheet-right]:right-0 [&.panel-sheet-right]:bottom-0 [&.panel-sheet-right]:left-auto [&.panel-sheet-right]:w-[min(26rem,100vw_-_48px)] [&.panel-sheet-right]:[transform:translateX(100%)] [&.panel-sheet-right]:open:[transform:none] [&.panel-sheet-right]:starting:open:[transform:translateX(100%)]" : "panel-sheet-left"}`}
       aria-label={label}
       onClose={onClose}
-      onClick={(e) => {
-        // The backdrop's presses target the dialog.
-        if (e.target !== e.currentTarget) return;
-        const { left, right } = e.currentTarget.getBoundingClientRect();
-        if (e.clientX < left || e.clientX > right) onClose();
-      }}
+      onClick={(e) => besideDialog(e) && onClose()}
     >
       {shown && (
         <>
@@ -309,8 +286,7 @@ export function Split({ id, side, at = "left", size, open, onOpenChange, childre
   );
 }
 
-export function Panels({ left, right, bottom, headers = {}, names, sizes, defaultOpen, keep, children }: {
-  left?: ReactNode;
+export function Panels({ right, bottom, headers = {}, names, sizes, defaultOpen, keep, children }: {
   right?: ReactNode;
   bottom?: ReactNode;
   /** What each header shows. */
@@ -318,26 +294,20 @@ export function Panels({ left, right, bottom, headers = {}, names, sizes, defaul
   /** What each panel is called in its toggle: "Hide preview". */
   names?: Partial<Record<Side, string>>;
   sizes?: Partial<Record<Side, Size>>;
-  /** The left panel alone, by default. */
+  /** None, by default. */
   defaultOpen?: Partial<Record<Side, boolean>>;
   /** Where the panels that are open are kept on this device (useKept's key), so a reload finds them as they were left. */
   keep?: string;
   children: ReactNode;
 }) {
   const isMobile = useIsMobile();
-  const hasLeft = left != null;
   const hasRight = right != null;
   const hasBottom = bottom != null;
-  useEffect(() => {
-    if (!hasLeft) return;
-    countLeft(1);
-    return () => countLeft(-1);
-  }, [hasLeft]);
-  const has = useMemo(() => ({ left: hasLeft, right: hasRight, bottom: hasBottom }), [hasLeft, hasRight, hasBottom]);
-  const [open, setOpen] = useKept(keep, { left: true, right: false, bottom: false, ...defaultOpen });
-  // The side sheet that is up, on a phone. It is separate from the rails so a sheet never pops open by itself on the
-  // way down from a wide screen.
-  const [sheet, setSheet] = useState<"left" | "right" | null>(null);
+  const has = useMemo(() => ({ right: hasRight, bottom: hasBottom }), [hasRight, hasBottom]);
+  const [open, setOpen] = useKept(keep, { right: false, bottom: false, ...defaultOpen });
+  // Whether the right panel's sheet is up, on a phone. It is separate from the panel so the sheet never pops open by
+  // itself on the way down from a wide screen.
+  const [sheet, setSheet] = useState(false);
   const [animating, setAnimating] = useState(false);
   // Read by the snap animation, which a toggle's own transition already covers.
   const animatingRef = useRef(false);
@@ -345,14 +315,14 @@ export function Panels({ left, right, bottom, headers = {}, names, sizes, defaul
   useEffect(() => () => clearTimeout(timer.current), []);
   const rowSnap = useSnapAnimation(animatingRef);
   const columnSnap = useSnapAnimation(animatingRef);
-  const { left: leftName = "left panel", right: rightName = "right panel", bottom: bottomName = "bottom panel" } = names ?? {};
+  const { right: rightName = "right panel", bottom: bottomName = "bottom panel" } = names ?? {};
 
   const value = useMemo<PanelsContextValue>(
     () => ({
-      isOpen: (side) => (isMobile && side !== "bottom" ? sheet === side : open[side]),
+      isOpen: (side) => (isMobile && side === "right" ? sheet : open[side]),
       toggle: (side) => {
-        if (isMobile && side !== "bottom") {
-          setSheet((current) => (current === side ? null : side));
+        if (isMobile && side === "right") {
+          setSheet((up) => !up);
           return;
         }
         clearTimeout(timer.current);
@@ -364,14 +334,13 @@ export function Panels({ left, right, bottom, headers = {}, names, sizes, defaul
         }, DURATION);
         setOpen((current) => ({ ...current, [side]: !current[side] }));
       },
-      closeSheet: () => setSheet(null),
-      names: { left: leftName, right: rightName, bottom: bottomName },
+      names: { right: rightName, bottom: bottomName },
     }),
-    [isMobile, open, sheet, leftName, rightName, bottomName],
+    [isMobile, open, sheet, rightName, bottomName],
   );
 
-  // Growing past a phone's width drops the sheets; forget them too, or shrinking back would bring one straight back.
-  if (!isMobile && sheet) setSheet(null);
+  // Growing past a phone's width drops the sheet; forget it too, or shrinking back would bring it straight back.
+  if (!isMobile && sheet) setSheet(false);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -401,27 +370,21 @@ export function Panels({ left, right, bottom, headers = {}, names, sizes, defaul
       });
     };
 
-  const leftOpen = has.left && open.left && !isMobile;
   const rightOpen = has.right && open.right && !isMobile;
   const size = (side: Side) => sizes?.[side] ?? PANELS[side].size;
   const bottomToggle = has.bottom ? <PanelToggle side="bottom" /> : null;
 
   return (
     <PanelsContext.Provider value={value}>
-      {/* Panels: a main area with up to three panels that open and close, split by hairlines. */}
+      {/* Panels: a main area with up to two panels that open and close, split by hairlines. */}
       <Group
         {...rowSnap}
         className="panels flex-1 min-w-0 min-h-0 bg-background [&[data-animating]>*]:[transition:flex-grow_200ms_cubic-bezier(0.4,0,0.2,1)] [&:has([data-separator='active'])_iframe]:pointer-events-none motion-reduce:[&[data-animating]>*]:[transition:none]!"
         data-animating={animating || undefined}
-        onLayoutChanged={syncFrom(isMobile ? [] : ["left", "right"])}
+        onLayoutChanged={syncFrom(isMobile ? [] : ["right"])}
       >
         {/* A panel with nothing to show stays in its group, closed: the library keeps a layout for each set of panels,
             so one that came and went would take the others' sizes with it. */}
-        <CollapsiblePanel id="panel-left" side="left" size={size("left")} open={leftOpen}>
-          <PanelHeader title={headers.left} end={<PanelToggle side="left" />} />
-          {/* On a phone `left` is in its sheet, so it isn't mounted twice. */}
-          <PanelBody>{isMobile ? null : left}</PanelBody>
-        </CollapsiblePanel>
         <Panel id="panel-content">
           <Group
             {...columnSnap}
@@ -433,7 +396,6 @@ export function Panels({ left, right, bottom, headers = {}, names, sizes, defaul
             <Panel id="panel-main" className={panelLook} style={{ overflow: "hidden" }}>
               <PanelHeader
                 title={headers.main}
-                start={has.left && !leftOpen ? <PanelToggle side="left" /> : null}
                 end={
                   rightOpen ? null : (
                     <>
@@ -465,13 +427,8 @@ export function Panels({ left, right, bottom, headers = {}, names, sizes, defaul
         </CollapsiblePanel>
       </Group>
 
-      {isMobile && has.left ? (
-        <PanelSheet side="left" label={leftName} header={headers.left} close={<PanelToggle side="left" close />} open={sheet === "left"} onClose={() => setSheet(null)}>
-          {left}
-        </PanelSheet>
-      ) : null}
       {isMobile && has.right ? (
-        <PanelSheet side="right" label={rightName} header={headers.right} close={<PanelToggle side="right" close />} open={sheet === "right"} onClose={() => setSheet(null)}>
+        <PanelSheet side="right" label={rightName} header={headers.right} close={<PanelToggle side="right" close />} open={sheet} onClose={() => setSheet(false)}>
           {right}
         </PanelSheet>
       ) : null}

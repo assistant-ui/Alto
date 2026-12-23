@@ -156,7 +156,7 @@
     {
       "id": "did:web:alto-os.com:apps:mint",
       "name": "Mint",
-      "category": "system",
+      "category": "start",
       "description": "Your own app store: deploy Alto apps, share each build by link, promote to production, roll back.",
       "icon": "mint/icon.svg",
       "publisher": "alto-os.com",
@@ -216,7 +216,7 @@
     {
       "id": "did:web:appos.assistant-ui.workers.dev:mint:assistant-ui:examples",
       "name": "Alto examples",
-      "category": "developer",
+      "category": "start",
       "description": "Every Alto example, each running as an app inside this one, with its source beside it.",
       "icon": "examples/icon.svg",
       "publisher": "assistant-ui",
@@ -277,7 +277,7 @@
     {
       "id": "did:web:alto-os.com:apps:baseline",
       "name": "Baseline",
-      "category": "create",
+      "category": "start",
       "description": "Notes in one file. Live for everyone on it and for their agents. Every Alto app starts as a copy of it.",
       "icon": "baseline/icon.svg",
       "publisher": "alto-os.com",
@@ -315,6 +315,16 @@
       "publisher": "alto-os.com",
       "feed": "community/feed.json",
       "bundle": "community/community.wbn"
+    },
+    {
+      "id": "did:web:alto-os.com:apps:tictactoe",
+      "name": "Tic-tac-toe",
+      "category": "agents",
+      "description": "Tic-tac-toe against your agent. Tap your pinned agent in the top bar and it plays you.",
+      "icon": "tictactoe/icon.svg",
+      "publisher": "alto-os.com",
+      "feed": "tictactoe/feed.json",
+      "bundle": "tictactoe/tictactoe.wbn"
     }
   ]
 }

@@ -43,10 +43,9 @@ export const SIGN_IN_SCRIPT = `${EXPLORE}members-only.js`;
 const escape = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /**
- * The refusal as a page of its own, for where the landing page isn't what answers (dbat.ts's routes): the shell's own
- * page loads get the landing page saying the same (worker.ts landingPage `refused`). Drawn as the empty states are (explore/explore.css .ex-empty, the shell's
- * .home-empty): in the middle, Alto's name, a line in the muted ink, and the ways on as outlined pills. Installed apps'
- * sign-in hand-off (handoff.ts) draws its pages with it too.
+ * The refusal as a page of its own, in place of the shell's page (worker.ts shellFile) and on dbat.ts's routes. Drawn
+ * as the empty states are (the shell's .home-empty): in the middle, Alto's name, a line in the muted ink, and the ways on
+ * as outlined pills. Installed apps' sign-in hand-off (handoff.ts) draws its pages with it too.
  */
 export function page(status: number, body: string): Response {
   const html = `<!doctype html>
@@ -94,5 +93,5 @@ export function refusal(request: Request, session: Session | null | undefined, e
   }
   const url = new URL(request.url);
   const back = encodeURIComponent(url.pathname + url.search);
-  return page(401, `<p>Alto is private for now. Sign in with an account that has access.</p>\n<nav><a href="/explore">Explore</a><a id="sign-in" href="/api/auth/login?return=${back}">Sign in</a></nav>\n<script type="module" src="${SIGN_IN_SCRIPT}"></script>`);
+  return page(401, `<p>Alto is private for now. Sign in with an account that has access.</p>\n<nav><a href="/explore">Explore</a><a id="sign-in" data-deploy-check="refused" href="/api/auth/login?return=${back}">Sign in</a></nav>\n<script type="module" src="${SIGN_IN_SCRIPT}"></script>`);
 }

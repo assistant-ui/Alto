@@ -8,7 +8,7 @@
 //      by itself, so each address is asked again for up to ASK_MS from its first try (ask()): one that answers in the
 //      end leaves a line here, and only one that doesn't is a problem. A 404 for a built file names the version that
 //      answered (Alto-Version, worker.ts), and this deploy's is ALTO_VERSION_ID: another's is "not-everywhere-yet",
-//      this one's "asset-missing".
+//      this one's "asset-missing", asked again for OWN_MS alone, as waiting won't bring it.
 //   2. In a headless Chromium, when there is one (ALTO_VERIFY_CHROMIUM, else /usr/bin/chromium as the deploy runner's
 //      image has it, else Playwright's own): each page loads, throws nothing (an uncaught error or rejection) and draws
 //      its own content within 15 s (a page of the shell that crashes leaves the shell up, and may throw nothing here). A
@@ -16,6 +16,7 @@
 //      logs what it saw: the page's size, failed requests, console errors and a screenshot's path. A page that stops
 //      answering (a hung main thread) fails at once as hung, and every browser call has its own limit (Playwright's
 //      don't fire on a hung page). Without a browser it says so, and only the fetches count.
+// The first problem is the result: nothing more is waited for, as the rollback it brings is what a broken site needs.
 // A deploy that passes spends ~5-8 s here. Only one that lags or fails waits: ASK_MS an address, then up to
 // two loads a page of ~62 s each at their limits. All of it fits in ALTO_VERIFY_DEADLINE (a time in ms; deploy.mjs
 // gives its step's deadline less a margin for the rollback; else 200 s from the start): no wait is planned past it, a
@@ -35,22 +36,26 @@ import { join } from "node:path";
 const SITE = (process.argv[2] ?? "https://alto-os.com").replace(/\/$/, "");
 const BUILD = (process.env.ALTO_DEPLOY_SHA ?? "").slice(0, 12);
 /**
- * Each page's address, by address: the element its own content is in, and the build it is of ("shell", or "landing":
- * its files are in /explore/assets/). `program`: asked for as a program does, not as a page load, which gets the landing
- * page's own whoever else has the shell there (worker.ts shellFile). `press`: then this, which draws `then`.
+ * Each page's address, by address: what it draws, and the build it is of ("shell", or "landing": its files are in
+ * /explore/assets/). What it draws is the element marked with that name, data-deploy-check="…", an attribute that is
+ * for this check alone: whoever redraws a page keeps it on what says the page is there (scripts/pre-push.sh looks).
+ * `program`: asked for as a program does, not as a page load, which gets the landing page's own whoever else has the
+ * shell there (worker.ts shellFile). `next`: then this page of it, without a page load, which draws `then`.
  */
 const PAGES = {
-  "/": { build: "shell", draws: ".home-dashboard" },
-  "/explore": { build: "shell", draws: ".explore-page .ex-explore" },
+  "/": { build: "shell", draws: ["home"] },
+  "/explore": { build: "shell", draws: ["explore"] },
   // The landing page's build: the text, then its Explore.
-  "/privacy": { build: "landing", program: true, draws: ".ex-legal", press: 'a.hs-navbar-link[href="/explore"]', then: ".ex-explore" },
-  // Where a stranger is refused: the landing page saying so, or the shell once Alto isn't for members only.
-  "/settings": { draws: ".ex-empty, .shell" },
+  "/privacy": { build: "landing", program: true, draws: ["legal"], next: "/explore", then: ["explore"] },
+  // Where a stranger is refused: the refusal's plain page (members-only.ts page), or the shell once Alto isn't for members only.
+  "/settings": { draws: ["refused", "shell"] },
 };
 /** Which build a page's HTML is of, by the script it names. */
 const buildOf = (html) => (/<script\b[^>]*\bsrc="\/explore\/assets\//.test(html) ? "landing" : "shell");
 /** How long an address is asked again: the version before may still answer somewhere, and 15 s wasn't enough once in 135 deploys (ER-3932). */
 const ASK_MS = 60_000;
+/** The same for a 404 by the version this deploy put live. */
+const OWN_MS = 15_000;
 /** The dashboard version this deploy put live. */
 const VERSION = process.env.ALTO_VERSION_ID;
 const started = Date.now();
@@ -70,20 +75,23 @@ setTimeout(() => {
   problems.push(`${current ?? "verify"} out-of-time`);
   report();
 }, Math.max(0, DEADLINE - Date.now()));
+/** A fetch's problem, which ends the check. */
 const problem = (page, code, detail) => {
   problems.push(`${page} ${code}`);
   console.log(`verify ${page}: ${code}${detail ? `: ${detail}` : ""}`);
+  report();
 };
 
 /**
  * What `url`, of `page`, answers: its text, once `faultOf` finds nothing wrong with an answer (its problem's code). A
- * request that fails, a body that stalls or is cut off, a redirect and a fault are all asked again, for ASK_MS from the
- * first try; then the last fault is a problem, and there is no text.
+ * request that fails, a body that stalls or is cut off, a redirect and a fault are all asked again, for as long as
+ * ASK_MS and OWN_MS say; then the last fault is a problem.
  */
 async function ask(page, url, faultOf) {
   const first = Date.now();
   const words = ({ status, type, to, version, error }) => error ?? `${status} (${type || "no type"}${to ? `, to ${to}` : ""}${version ? `, version ${version}` : ""})`;
   let failed;
+  let own;
   for (let tries = 1, pause = 250; ; tries++, pause = Math.min(pause * 2, 2_000)) {
     // The 8 s are for the body too.
     const got = await fetch(url, { headers: { "cache-control": "no-cache" }, redirect: "manual", signal: AbortSignal.timeout(8_000) })
@@ -96,7 +104,8 @@ async function ask(page, url, faultOf) {
       return got.text;
     }
     failed ??= `${fault}: ${words(got)}`;
-    if (Date.now() + pause > Math.min(first + ASK_MS, DEADLINE - 5_000)) return void problem(page, fault, `${url} answered ${words(got)} after ${took}`);
+    if (got.status === 404 && VERSION && got.version === VERSION) own ??= Date.now();
+    if (Date.now() + pause > Math.min(first + ASK_MS, (own ?? Infinity) + OWN_MS, DEADLINE - 5_000)) problem(page, fault, `${url} answered ${words(got)} after ${took}`);
     await new Promise((r) => setTimeout(r, pause));
   }
 }
@@ -111,7 +120,7 @@ const read = async (page) => {
     if (page === "/" && BUILD && build !== BUILD) return build ? "not-everywhere-yet" : "build-mismatch";
     return expected && buildOf(text) !== expected ? "wrong-build" : undefined;
   });
-  if (text !== undefined) html[page] = text;
+  html[page] = text;
 };
 await read("/");
 await Promise.all(Object.keys(PAGES).filter((page) => page !== "/").map(read));
@@ -157,7 +166,7 @@ const STUCK = Symbol("stuck");
  */
 const DRAW_MS = 15_000;
 async function loadOnce(page, attempt) {
-  const { program, draws, press, then } = PAGES[page];
+  const { program, draws, next, then } = PAGES[page];
   const context = await within(3_000, browser.newContext(), STUCK);
   if (context === STUCK) return { loaded: false, drawn: false, thrown: [], hung: true };
   const say = (words) => console.log(`verify ${page} (load ${attempt}): ${words}`);
@@ -198,9 +207,12 @@ async function loadOnce(page, attempt) {
     if (!loaded) say(went);
     // Drawn: the page's own content is there (a blocked or broken entry leaves #root empty). A cold isolate or a
     // file still reaching the edge can hold the first paint back for seconds, so it has DRAW_MS.
-    const draw = (selector) => within(DRAW_MS + 1_000, tab.waitForFunction((s) => !!document.querySelector(s), selector, { timeout: DRAW_MS, polling: 200 }).then(() => true), false);
+    const draw = (names) => within(DRAW_MS + 1_000, tab.waitForFunction((names) => names.some((name) => document.querySelector(`[data-deploy-check="${name}"]`)), names, { timeout: DRAW_MS, polling: 200 }).then(() => true), false);
     let drawn = loaded && (await draw(draws));
-    if (drawn && press) drawn = (await within(4_000, tab.click(press, { timeout: 3_000 }).then(() => true), false)) && (await draw(then));
+    if (drawn && next) {
+      const go = (to) => (history.pushState(null, "", to), dispatchEvent(new PopStateEvent("popstate")), true);
+      drawn = (await within(4_000, tab.evaluate(go, next), false)) && (await draw(then));
+    }
     // What throws a moment after the first render.
     if (drawn) await new Promise((r) => setTimeout(r, 1_000));
     let hung = false;
@@ -234,7 +246,6 @@ async function loadOnce(page, attempt) {
 if (browser) {
   try {
     for (const page of Object.keys(PAGES)) {
-      if (!html[page]) continue;
       current = page;
       // A load that didn't draw or threw is tried once more, fresh: only both failing counts (a healthy build was
       // rolled back once for a first load that drew nothing in 8 s, 1495eb4c). A page that stopped answering isn't the
@@ -246,6 +257,7 @@ if (browser) {
       else if (!r.loaded) problems.push(`${page} load-failed`);
       else if (!r.drawn) problems.push(`${page} ${r.lagged ? "blank not-everywhere-yet" : "blank"}`);
       if (r.thrown.length) problems.push(`${page} page-error x${r.thrown.length}`);
+      if (problems.length) break;
     }
   } catch (e) {
     console.log(`verify ${current}: the browser broke: ${String(e?.message ?? e).split("\n")[0]}`);

@@ -5,6 +5,7 @@ import docs from "virtual:docs";
 import { Carousel } from "./Carousel";
 import { Icon } from "./ds";
 import type { Strings } from "./strings";
+import { besideDialog } from "../src/lib/beside-dialog";
 
 export type Doc = (typeof docs)[number];
 
@@ -74,7 +75,7 @@ export function DocReader({ doc, onOpen, onClose }: { doc: Doc | undefined; onOp
       aria-labelledby="ex-reader-title"
       onClose={onClose}
       onClick={(e) => {
-        if (e.target === e.currentTarget) return onClose();
+        if (besideDialog(e)) return onClose();
         const slug = (e.target as Element).closest("a[data-doc]")?.getAttribute("data-doc");
         const next = docs.find((d) => d.slug === slug);
         if (!next) return;

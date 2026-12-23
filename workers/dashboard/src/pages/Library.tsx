@@ -2,7 +2,7 @@
 // (components/Glyph.tsx): every location (this device, the Alto cloud, a computer of someone's), every folder, every app
 // and every file, each told from the others by its picture. A location or a folder opens here, on what it holds
 // (/library/at/<host>/<folder>). Under tabs with addresses of their own (/library/files): the apps by name; the folders and
-// files at the top; the drafts, the apps being made, the last edited first; the assistant's skills; and for the App
+// files at the top; the apps being made, the last edited first, each a draft until it is on Home; the assistant's skills; and for the App
 // Store's members the repository's apps the store doesn't list yet. "library" is a reserved handle.
 import { ago } from "alto-ui/ago";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -11,19 +11,20 @@ import { AppIcon } from "../components/AppIcon";
 import { Button, ghostButton } from "../components/Button";
 import { Dialog } from "../components/Dialog";
 import { FileGlyph, FolderGlyph, HostGlyph } from "../components/Glyph";
-import { Icon, type IconName } from "../components/Icon";
+import { Icon } from "../components/Icon";
 import { useAddMenu } from "../components/NewApp";
 import { SkillBody } from "../components/SkillBody";
 import { Skeleton, SkeletonReveal } from "../components/SkeletonReveal";
 import { Tabs } from "../components/Tabs";
-import { errorLine } from "../components/looks";
-import { listApps, onAppsChanged, type AppSummary } from "../lib/apps";
+import { alone, errorLine } from "../components/looks";
+import { getHomeLayout, listApps, onAppsChanged, setHomeHidden, type AppSummary } from "../lib/apps";
 import { loadUnpublished, useStoreAccess, type CatalogApp } from "../lib/catalog";
-import { listDevApps, onDevAppsChanged, type DevAppSummary } from "../lib/dev-store";
+import { listDevApps, onDevAppsChanged, promotedApp, type DevAppSummary } from "../lib/dev-store";
 import { SKILLS, type Skill } from "../lib/dev-skills";
 import { DEVICE, fileLocation, hostLabel, openHomeFile, unlisted, type FileTree, type HomeFile, type HostFolder } from "../lib/files";
 import { CLOUD } from "../lib/live-workers/model";
 import { useRemovals } from "../lib/remove-app";
+import { slotKeys, standInKeys } from "../lib/public-apps";
 import { listRepoApps, runRepoApp, type RepoApp } from "../lib/repo-apps";
 import { say } from "../lib/say";
 import { hostsThat, useFiles } from "../lib/use-files";
@@ -75,8 +76,8 @@ const rowGrid = "grid grid-cols-2 gap-x-8 gap-y-1 @max-[640px]:grid-cols-1 m-0 p
 
 const rowLook = "group/row w-full h-auto flex items-center gap-3 py-1.5 px-0 border-0 rounded-sm bg-transparent text-inherit text-start no-underline [--icon:40px] focus-visible:[outline:2px_solid_var(--fg)] focus-visible:outline-offset-2";
 
-/** One thing: its picture (40px), its name over a line about it. The row opens it: the page at `to`, or what `onClick` does; with neither there is nothing to open yet. */
-function Row({ media, name, line, to, onClick }: { media: ReactNode; name: string; line: string; to?: string; onClick?: () => void }) {
+/** One thing: its picture (40px), its name over a line about it. The row opens it: the page at `to`, or what `onClick` does; with neither there is nothing to open yet. `end`: a button after it. */
+function Row({ media, name, line, to, onClick, end }: { media: ReactNode; name: string; line: string; to?: string; onClick?: () => void; end?: ReactNode }) {
   const words = (
     <>
       {media}
@@ -86,7 +87,7 @@ function Row({ media, name, line, to, onClick }: { media: ReactNode; name: strin
       </span>
     </>
   );
-  return to ? (
+  const row = to ? (
     <Link className={rowLook} to={to}>
       {words}
     </Link>
@@ -95,15 +96,23 @@ function Row({ media, name, line, to, onClick }: { media: ReactNode; name: strin
       {words}
     </button>
   );
+  return end ? (
+    <div className="flex items-center gap-2 [&>:first-child]:flex-1 [&>:first-child]:min-w-0 [&>:first-child]:w-auto">
+      {row}
+      {end}
+    </div>
+  ) : (
+    row
+  );
 }
 
-/** Rows of one kind under its name, with how many there are. Nothing when there are none. */
-function Kind({ name, children, count }: { name: string; count: number; children: ReactNode }) {
+/** Rows of one kind under its name, with how many there are, but while there may be more (`partly`). Nothing when there are none. */
+function Kind({ name, children, count, partly }: { name: string; count: number; partly?: boolean; children: ReactNode }) {
   if (!count) return null;
   return (
     <section className="mt-8 first:mt-0" aria-label={name}>
       <h2 className="mt-0 mx-0 mb-2 text-body leading-body font-medium tracking-normal">
-        {name} <span className="font-normal text-muted-foreground tabular-nums">{count}</span>
+        {name} {!partly && <span className="font-normal text-muted-foreground tabular-nums">{count}</span>}
       </h2>
       <ul className={rowGrid}>{children}</ul>
     </section>
@@ -111,6 +120,8 @@ function Kind({ name, children, count }: { name: string; count: number; children
 }
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+/** What a row of a location or a folder says: how much is in it only once all of its host's files are here, so one is never empty because an app hasn't answered. */
+const holding = (tree: FileTree, host: string, what: string, n: number, one: string) => (tree.states.has(host) ? what : `${what} · ${count(n, one)}`);
 const tidy = (tree: FileTree | Error | undefined) => (tree && !(tree instanceof Error) ? tree : undefined);
 /** The hosts a tree has: this device and the cloud first, then every other that answered or holds a file. */
 const hostsOf = (tree: FileTree) => [...new Set([DEVICE, CLOUD, ...tree.states.keys(), ...tree.files.map((f) => f.host)])];
@@ -120,16 +131,47 @@ const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompar
 const listed = (f: HomeFile) => !f.home && !f.liveFile?.home;
 
 function FolderRow({ folder, tree }: { folder: HostFolder; tree: FileTree }) {
-  const inside = tree.folders.filter((d) => d.host === folder.host && d.parent === folder.id).length + tree.files.filter((f) => f.host === folder.host && f.folder === folder.id).length;
-  return <Row media={<FolderGlyph look={folder} size={40} />} name={folder.name} line={`Folder · ${count(inside, "item")}`} to={at(folder.host, folder.id)} />;
+  const inside = tree.folders.filter((d) => d.host === folder.host && d.parent === folder.id).length + tree.files.filter((f) => listed(f) && f.host === folder.host && f.folder === folder.id).length;
+  return <Row media={<FolderGlyph look={folder} size={40} />} name={folder.name} line={holding(tree, folder.host, "Folder", inside, "item")} to={at(folder.host, folder.id)} />;
 }
 
 function FileRow({ file, open }: { file: HomeFile; open: (file: HomeFile) => void }) {
   return <Row media={<FileGlyph app={file.app} size={40} />} name={file.title} line={`${file.app.name} · ${fileLocation(file)}`} onClick={() => open(file)} />;
 }
 
-function AppRow({ app, launch }: { app: AppSummary; launch: (id: string) => void }) {
-  return <Row media={<AppIcon name={app.name} icon={app.icon} appKey={app.key} />} name={app.name} line={snippet(app.description) ?? "App"} onClick={() => launch(app.id)} />;
+/** An app the person took off Home (`hidden`: the keys its icon is hidden under there) says so, and Add to Home puts it back, under every one of them: Home had its own library for that once. */
+function AppRow({ app, launch, hidden = [] }: { app: AppSummary; launch: (id: string) => void; hidden?: string[] }) {
+  return (
+    <Row
+      media={<AppIcon name={app.name} icon={app.icon} appKey={app.key} />}
+      name={app.name}
+      line={hidden.length ? "Not on Home" : (snippet(app.description) ?? "App")}
+      onClick={() => launch(app.id)}
+      end={
+        hidden.length > 0 && (
+          <Button className="secondary" onClick={() => void setHomeHidden(hidden, false).catch(failed)}>
+            Add to Home
+          </Button>
+        )
+      }
+    />
+  );
+}
+
+/**
+ * For each app, the keys its icon is hidden under on Home, if the person took it off: read again as the apps change (a
+ * change to Home's layout tells of one). An app's icon there goes by its slot's key when it is one of Home's own
+ * (lib/public-apps.ts SLOTS), else by its id, and by what stood in for it before it was here.
+ */
+function useHidden(apps: AppSummary[] | Error | undefined): (app: AppSummary) => string[] {
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    const read = () => void getHomeLayout().then((home) => setHidden(new Set(home.hidden ?? [])), () => {});
+    read();
+    return onAppsChanged(read);
+  }, []);
+  const slots = useMemo(() => slotKeys(Array.isArray(apps) ? apps : []), [apps]);
+  return (app) => [slots.get(app.id), app.id, ...standInKeys(app.bundleId)].filter((key): key is string => !!key && hidden.has(key));
 }
 
 /** The person's apps, as they change, without the ones being removed: undefined while they are read. */
@@ -144,6 +186,7 @@ function Everything() {
   const { launch, goFromHere } = useOpenApp(failed);
   const tree = useFiles();
   const apps = useApps();
+  const hidden = useHidden(apps);
   if (tree instanceof Error) return <Problem text={tree.message} />;
   const open = (file: HomeFile) => void openHomeFile(file).then(goFromHere(), failed);
   const files = tree ? tree.files.filter(listed).sort(byOpened) : [];
@@ -151,17 +194,18 @@ function Everything() {
   return (
     <>
       {missing && <Problem text={`Some files aren't shown: ${missing}`} />}
+      {apps instanceof Error && <Problem text={apps.message} />}
       <SkeletonReveal loading={!tree} skeleton={<RowsSkeleton />}>
         {tree && (
           <>
             <Kind name="Locations" count={hostsOf(tree).length}>
               {hostsOf(tree).map((host) => (
                 <li key={host}>
-                  <Row media={<HostGlyph host={host} size={40} />} name={hostLabel(host)} line={`Location · ${count(tree.files.filter((f) => f.host === host).length, "file")}`} to={at(host)} />
+                  <Row media={<HostGlyph host={host} size={40} />} name={hostLabel(host)} line={holding(tree, host, "Location", files.filter((f) => f.host === host).length, "file")} to={at(host)} />
                 </li>
               ))}
             </Kind>
-            <Kind name="Folders" count={tree.folders.length}>
+            <Kind name="Folders" count={tree.folders.length} partly={tree.states.has(CLOUD) && !tree.late}>
               {[...tree.folders].sort(byName).map((d) => (
                 <li key={`${d.host}:${d.id}`}>
                   <FolderRow folder={d} tree={tree} />
@@ -171,11 +215,11 @@ function Everything() {
             <Kind name="Apps" count={Array.isArray(apps) ? apps.length : 0}>
               {(Array.isArray(apps) ? apps : []).map((a) => (
                 <li key={a.id}>
-                  <AppRow app={a} launch={(id) => void launch(id)} />
+                  <AppRow app={a} launch={(id) => void launch(id)} hidden={hidden(a)} />
                 </li>
               ))}
             </Kind>
-            <Kind name="Files" count={files.length}>
+            <Kind name="Files" count={files.length} partly={tree.states.size > 0}>
               {files.map((f) => (
                 <li key={f.key}>
                   <FileRow file={f} open={open} />
@@ -192,6 +236,7 @@ function Everything() {
 function Apps() {
   const { launch } = useOpenApp(failed);
   const apps = useApps();
+  const hidden = useHidden(apps);
   if (apps instanceof Error) return <Problem text={apps.message} />;
   return (
     <SkeletonReveal loading={!apps} skeleton={<RowsSkeleton />}>
@@ -199,12 +244,12 @@ function Apps() {
         <ul className={rowGrid} aria-label="Apps">
           {apps.map((a) => (
             <li key={a.id}>
-              <AppRow app={a} launch={(id) => void launch(id)} />
+              <AppRow app={a} launch={(id) => void launch(id)} hidden={hidden(a)} />
             </li>
           ))}
         </ul>
       ) : (
-        <Empty icon="library" title="No apps yet" line="Apps you make or add are listed here." />
+        <Empty line="No apps yet." create />
       )}
     </SkeletonReveal>
   );
@@ -248,7 +293,7 @@ function Files({ top, host, folder = "" }: { top?: boolean; host?: string; folde
             ))}
           </ul>
         ) : (
-          !missing && <Empty icon="file-01" title={top ? "No files yet" : "Nothing here yet"} line={top ? "Files you make in your apps are listed here." : "Files and folders put here are listed here."} />
+          !missing && <Empty line={top ? "No files yet." : "Nothing here yet."} create={top} />
         )}
       </SkeletonReveal>
     </>
@@ -314,20 +359,24 @@ function useList<T>(list: () => Promise<T[]>, on?: (changed: () => void) => () =
 /** The apps being made with the assistant, where a row opens its draft. */
 function Drafts() {
   const drafts = useList<DevAppSummary>(listDevApps, onDevAppsChanged);
+  const here = useList<AppSummary>(listApps, onAppsChanged);
+  const installed = new Set(Array.isArray(here) ? here.map((a) => a.id) : []);
+  // Which of them are on Home is known with the apps.
+  const loading = !drafts || !here;
   if (drafts instanceof Error) return <Problem text={drafts.message} />;
   const shown = [...(drafts ?? [])].sort((a, b) => b.updatedAt - a.updatedAt);
   return (
-    <SkeletonReveal loading={!drafts} skeleton={<RowsSkeleton />}>
-      {!drafts ? null : shown.length ? (
+    <SkeletonReveal loading={loading} skeleton={<RowsSkeleton />}>
+      {loading ? null : shown.length ? (
         <ul className={rowGrid} aria-label="Drafts">
           {shown.map((a) => (
             <li key={a.id}>
-              <Row media={<AppIcon name={a.name} icon={a.icon} appKey={a.id} />} name={a.name} line={`Draft · edited ${ago(a.updatedAt)}`} to={`/dev/${a.id}`} />
+              <Row media={<AppIcon name={a.name} icon={a.icon} appKey={a.id} />} name={a.name} line={`${promotedApp(a, installed) ? "On the home screen" : "Draft"} · edited ${ago(a.updatedAt)}`} to={`/dev/${a.id}`} />
             </li>
           ))}
         </ul>
       ) : (
-        <Empty icon="pencil-edit-02" title="No drafts yet" line="An app you are making is a draft here until it is on Home." />
+        <Empty line="No drafts yet." create />
       )}
     </SkeletonReveal>
   );
@@ -386,7 +435,7 @@ function Unpublished() {
           })}
         </ul>
       ) : (
-        <Empty icon="store-01" title="Nothing unpublished" line="Apps in the repository that the store doesn't list yet are here." />
+        <Empty line="Nothing unpublished." />
       )}
     </SkeletonReveal>
   );
@@ -417,22 +466,14 @@ function Repository() {
   );
 }
 
-/** Where there is nothing to list yet: what would be here, and Create, the way to the first one. */
-function Empty({ icon, title, line }: { icon: IconName; title: string; line: string }) {
+/** Where there is nothing to list yet, as the kit's empty page is: a quiet line, and Create under it where that makes the first one. */
+function Empty({ line, create }: { line: string; create?: boolean }) {
   const add = useAddMenu();
   return (
-    <section className="flex flex-col items-center gap-4 pt-18 text-center max-desk:pt-12">
-      <span className="flex-none grid place-items-center size-10 rounded-md bg-muted text-ink-secondary">
-        <Icon name={icon} size={20} />
-      </span>
-      <div className="flex flex-col gap-2 max-w-120">
-        <h2 className="m-0 text-heading leading-heading font-medium">{title}</h2>
-        <p className="m-0 text-muted-foreground text-balance">{line}</p>
-      </div>
-      <Button className="secondary" onClick={add.start}>
-        Create
-      </Button>
-    </section>
+    <div className={alone}>
+      <p>{line}</p>
+      {create && <Button onClick={add.start}>Create</Button>}
+    </div>
   );
 }
 

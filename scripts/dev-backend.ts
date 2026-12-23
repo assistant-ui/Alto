@@ -19,6 +19,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
+import { stripVTControlCharacters } from "node:util";
 import type { Plugin, ProxyOptions } from "vite";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -36,10 +38,16 @@ export const devBackendProxy: Record<string, ProxyOptions> = Object.fromEntries(
 
 const WRANGLER = join(dirname(createRequire(import.meta.url).resolve("wrangler/package.json")), "bin/wrangler.js");
 
+/** A line of the table wrangler prints as it starts and each time a Worker it is bound to connects. */
+const BINDINGS = /^(Your Worker has access to the following bindings:|Binding\s+Resource\s+Mode|env\.\w+ .*)\s*$/;
+
 function wrangler(config: string, port: number, vars: Record<string, string>, more: string[] = []): ChildProcess {
   const args = [WRANGLER, "dev", "-c", config, "--port", String(port), "--inspector-port", "0", "--show-interactive-dev-session=false", ...more];
   for (const [k, v] of Object.entries(vars)) args.push("--var", `${k}:${v}`);
-  return spawn(process.execPath, args, { cwd: ROOT, stdio: ["ignore", "inherit", "inherit"] });
+  const child = spawn(process.execPath, args, { cwd: ROOT, stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, ...(process.stdout.isTTY && !process.env.NO_COLOR && { FORCE_COLOR: "1" }) } });
+  // Without its table of bindings: their names are Cloudflare's to know (many from before Alto had its name).
+  createInterface({ input: child.stdout! }).on("line", (line) => BINDINGS.test(stripVTControlCharacters(line)) || console.log(line));
+  return child;
 }
 
 export function devBackend(): Plugin {

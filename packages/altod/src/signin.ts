@@ -16,6 +16,7 @@ const KNOWN_COOKIE = "__Host-altod_known";
 const KNOWN_S = 365 * 24 * 60 * 60;
 
 const CODE_MS = 60_000;
+const PASSWORD_CHANGED = "The password changed just now. Type the new one.";
 const PENDING_MS = 10 * 60_000;
 const CLIENT_CACHE_MS = 5 * 60_000;
 export const CLIENT_DOC_BYTES = 16 * 1024;
@@ -62,6 +63,8 @@ interface Code {
   redirectUri: string;
   challenge: string;
   expires: number;
+  /** The hash of the password it was approved with: no token once the owner has another. */
+  password: string;
 }
 
 export type Authorized = { hash: string; row: TokenRow };
@@ -83,7 +86,7 @@ export function createSignIn(options: SignInOptions) {
   const requestKey = randomBytes(32);
 
   // Keyed by the owner's kept password: a new password makes every browser a stranger again.
-  const knownMac = (id: string) => createHmac("sha256", store.owner()?.password ?? requestKey).update(`known ${id}`).digest();
+  const knownMac = (id: string, password = store.owner()?.password) => createHmac("sha256", password ?? requestKey).update(`known ${id}`).digest();
   /**
    * The count of wrong passwords this request falls under: its own, from a browser the owner signed in on before, else
    * the one everyone shares, so a stranger's guesses never keep the owner out where they've signed in before.
@@ -257,19 +260,24 @@ export function createSignIn(options: SignInOptions) {
       else guard.wrong();
     }
     if (!right) return page(401, approvePage(id, p.client, owner.name, "That isn't the password."), new URL(p.redirectUri).origin);
-    const code = b64url(randomBytes(32));
-    codes.set(code, { clientId: p.client.id, redirectUri: p.redirectUri, challenge: p.challenge, expires: now() + CODE_MS });
     // The owner typed the password on this host's own page: signed in here too, so the shell's apps get their tokens.
-    return back(p.redirectUri, { code, state: p.state }, await signInHere(request));
+    const cookies = await signInHere(request, owner.password);
+    if (!cookies) return page(401, approvePage(id, p.client, owner.name, PASSWORD_CHANGED), new URL(p.redirectUri).origin);
+    const code = b64url(randomBytes(32));
+    codes.set(code, { clientId: p.client.id, redirectUri: p.redirectUri, challenge: p.challenge, expires: now() + CODE_MS, password: owner.password });
+    return back(p.redirectUri, { code, state: p.state }, cookies);
   }
 
-  async function signInHere(request: Request): Promise<string[]> {
+  /** The cookies of a sign-in on this host's own pages, or undefined once `password`, the hash the typed one matched, has changed. */
+  async function signInHere(request: Request, password: string): Promise<string[] | undefined> {
     // A browser holds one sign-in here: the one it had ends, so signing out ends everything it can do.
     const had = await options.sessions.current(request);
     if (had) options.sessions.end(had.sid);
-    const { sid, cookie } = await options.sessions.open();
+    const opened = await options.sessions.open(password);
+    if (!opened) return undefined;
+    const { sid, cookie } = opened;
     const id = b64url(randomBytes(16));
-    const mark = `${KNOWN_COOKIE}=${id}.${knownMac(id).toString("base64url")}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${KNOWN_S}`;
+    const mark = `${KNOWN_COOKIE}=${id}.${knownMac(id, password).toString("base64url")}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${KNOWN_S}`;
     return [cookie, mark, ...((await options.signedIn?.(request, sid)) ?? [])];
   }
 
@@ -303,7 +311,9 @@ export function createSignIn(options: SignInOptions) {
       else guard.wrong();
     }
     if (!right) return page(401, loginPage(to, owner.name, "That isn't the password."));
-    return seeOther(`${origin}${to}`, await signInHere(request));
+    const cookies = await signInHere(request, owner.password);
+    if (!cookies) return page(401, loginPage(to, owner.name, PASSWORD_CHANGED));
+    return seeOther(`${origin}${to}`, cookies);
   }
 
   /** POST /logout: the owner's sign-in here ends, and every app token's cookie made from it. */
@@ -338,7 +348,8 @@ export function createSignIn(options: SignInOptions) {
     if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) || (await sha256(verifier)) !== entry.challenge)
       return fail("invalid_grant", "The code_verifier doesn't match.");
     const accessToken = b64url(randomBytes(32));
-    store.addToken(await sha256(accessToken), { jkt, clientId: entry.clientId, clientOrigin, created: now() });
+    if (!store.addToken(entry.password, await sha256(accessToken), { jkt, clientId: entry.clientId, clientOrigin, created: now() }))
+      return fail("invalid_grant", "This host's password changed after the sign-in was approved. Sign in again.");
     const name = store.owner()?.name;
     return Response.json(
       { access_token: accessToken, token_type: "DPoP", ...(name ? { account: { name } } : {}) },
@@ -480,6 +491,7 @@ function shell(title: string, inner: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)}</title><style>${STYLE}</style></head><body><main>${inner}</main></body></html>`;
 }
 
+/** Deny's form is its own: Enter in the password box presses its form's first submit button, which has to be Approve. */
 function approvePage(id: string, client: { name: string; origin: string }, owner: string, error?: string): string {
   return shell(
     "Approve Alto · altod",
@@ -492,10 +504,11 @@ function approvePage(id: string, client: { name: string; origin: string }, owner
       <input id="password" name="password" type="password" autocomplete="current-password" autofocus>
       ${error ? `<p class="error" role="alert">${escape(error)}</p>` : ""}
       <div class="row">
-        <button class="no" type="submit" name="decision" value="deny" formnovalidate>Deny</button>
+        <button class="no" type="submit" form="deny" name="decision" value="deny">Deny</button>
         <button class="yes" type="submit" name="decision" value="approve">Approve</button>
       </div>
-    </form>`,
+    </form>
+    <form id="deny" method="post" action="${AUTHORIZE_PATH}"><input type="hidden" name="request" value="${escape(id)}"></form>`,
   );
 }
 

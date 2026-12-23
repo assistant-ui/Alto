@@ -3,7 +3,7 @@
   "name": "Alto",
   "short_name": "Alto",
   "version": "0.0.1",
-  "description": "A home screen for signed web apps.",
+  "description": "Apps for Alto. Each one is a screen over data you own.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
