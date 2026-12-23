@@ -1805,9 +1805,9 @@ export class AppRunner extends DurableObject<Env> {
       try {
         if (tries >= COPY_TRIES) throw new Error(`It was cut off ${tries} times.`);
         this.#kv.put("copy-tries", tries + 1);
-        // Written with "ran" since there are copies; before that, the store may know the build still.
-        const before: Deployed | null = ran.copies === undefined ? await this.#store(this.#meta()!.app).get(ran.bundleHash).catch(() => null) : null;
-        if (ran.copies ?? (!before || keepsCopies(before))) {
+        // For a build from before "ran" recorded this, only its store record can rule out service data.
+        const before: Deployed | null = ran.copies === undefined ? await this.#store(this.#meta()!.app).get(ran.bundleHash) : null;
+        if (ran.copies ?? (before && keepsCopies(before))) {
           await this.#keepCopy("update", running);
           await this.#tendCopies();
         }
