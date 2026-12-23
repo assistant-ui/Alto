@@ -30,20 +30,16 @@ function storedBuild(store: Store, hash: string) {
   return BUNDLE_HASH.test(hash) ? store.build(hash) : undefined;
 }
 
-/**
- * A missing or damaged module counts as a missing build, so the host answers bundle-unknown and the shell
- * sends the build again (keepBundle).
- */
+/** Try local recovery before asking the shell to resend a kept build. */
 export async function keptBuild(o: BundleStore, hash: string): Promise<BuildRow | undefined> {
   const build = storedBuild(o.store, hash);
-  if (!build || !(await moduleMatches(codePath(o.dataDir, hash), build.record))) return;
-  if (onDisk(bundlePath(o.dataDir, hash)) || (await recoverBundle(o.dataDir, build))) return build;
+  if (!build) return;
+  const hasModule = await moduleMatches(codePath(o.dataDir, hash), build.record);
+  if (hasModule && onDisk(bundlePath(o.dataDir, hash))) return build;
+  if (await recoverBundle(o.dataDir, build)) return build;
 }
 
-/**
- * A new device may need the signed bundle itself to resend a build whose extracted module is gone.
- * Check a kept .wbn once per file before handing it out.
- */
+/** Check a kept .wbn once per file before handing it out. */
 export async function bundleForDownload(o: BundleStore, hash: string): Promise<Blob | undefined> {
   const build = storedBuild(o.store, hash);
   if (!build) return;

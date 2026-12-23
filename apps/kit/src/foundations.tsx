@@ -36,11 +36,11 @@ const MOTION: [ms: number, use: string][] = [[80, "Hover, and a popup leaving"],
 
 export function Foundations() {
   return (
-    <>
+    <div className="grid is-roomy">
       {COLORS.map(([title, of]) => (
-        <section key={title} className="piece">
+        <section key={title} className="cell">
           <h2>{title}</h2>
-          <ul className="card">
+          <ul className="rows">
             {of.map((name) => (
               <li key={name} className="row">
                 <Swatch color={light.get(name)!} on={light.get("--ground")!} />
@@ -55,10 +55,10 @@ export function Foundations() {
           </ul>
         </section>
       ))}
-      <section className="piece">
+      <section className="cell">
         <h2>Type</h2>
         <p className="about">Geist, in two weights: 400 and 500, and Geist Mono for code. Rank by place and ink, not by size.</p>
-        <ul className="card">
+        <ul className="rows">
           {TYPE.map(([size, line, weight, use]) => (
             <li key={use} className="row is-type">
               <span style={{ flex: 1, font: `${weight} ${size}px/${line}px var(--font)` }}>{use}</span>
@@ -73,10 +73,10 @@ export function Foundations() {
           </li>
         </ul>
       </section>
-      <section className="piece">
+      <section className="cell">
         <h2>Highlight</h2>
         <p className="about">What a person selects with the pointer turns light blue, in light and dark. Try it on these words.</p>
-        <div className="card highlight">
+        <div className="highlight">
           <p>
             Five days in Lisbon, <mark>four friends and one flat</mark> near the river.
           </p>
@@ -85,7 +85,7 @@ export function Foundations() {
           </span>
         </div>
       </section>
-      <section className="piece">
+      <section className="cell">
         <h2>Corners</h2>
         <p className="about">Corners share a center: what lies inside has its corner less the gap. A menu's 18 less 6 is a row's 12.</p>
         <ul className="tiles">
@@ -98,7 +98,7 @@ export function Foundations() {
           ))}
         </ul>
       </section>
-      <section className="piece">
+      <section className="cell">
         <h2>Shadows</h2>
         <p className="about">Only on what floats.</p>
         <ul className="tiles">
@@ -110,10 +110,10 @@ export function Foundations() {
           ))}
         </ul>
       </section>
-      <section className="piece">
+      <section className="cell">
         <h2>Space</h2>
         <p className="about">A control is 28px high in a 32px pill, or a 32px field.</p>
-        <ul className="card">
+        <ul className="rows">
           {GAPS.map(([px, use]) => (
             <li key={px} className="row">
               <span className="gap">
@@ -125,10 +125,10 @@ export function Foundations() {
           ))}
         </ul>
       </section>
-      <section className="piece">
+      <section className="cell">
         <h2>Motion</h2>
         <p className="about">Nothing moves by itself, and what a press brings in goes out the same way. Point at a row to see it.</p>
-        <ul className="card">
+        <ul className="rows">
           {MOTION.map(([ms, use]) => (
             <li key={ms} className="row is-motion" tabIndex={0}>
               <span className="track">
@@ -140,6 +140,6 @@ export function Foundations() {
           ))}
         </ul>
       </section>
-    </>
+    </div>
   );
 }

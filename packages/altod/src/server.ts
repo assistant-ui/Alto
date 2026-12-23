@@ -85,7 +85,7 @@ export function nodeTooOld(version = process.versions.node): string | undefined 
   return `Boxes need Node 24 or later; this is Node ${version}. Upgrade it: nodejs.org's build, \`nvm install 24\`, or \`brew upgrade node\` on a Mac.`;
 }
 
-async function closeAfterFailure(close: () => void | Promise<void>) {
+export async function closeAfterFailure(close: () => void | Promise<void>) {
   try {
     await close();
   } catch {

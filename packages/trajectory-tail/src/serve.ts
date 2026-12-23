@@ -60,7 +60,7 @@ interface Running {
 
 /** The newest session log of the project for `cwd`. */
 export function newestLog(projects: string, cwd: string): string | undefined {
-  const project = cwd.replace(/[/.]/g, "-");
+  const project = cwd.replace(/[^A-Za-z0-9]/g, "-");
   const dir = join(projects, project);
   const ifPresent = <T>(read: () => T) => {
     try {

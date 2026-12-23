@@ -56,6 +56,9 @@ on a page drawn with the kit. Read the four files below before you change them, 
   text). And whoever can write the shared text can write any number: bound every number read from it (Canvas takes
   whole-number stamps up to 1e15). Bound a merged stamp by a constant, never by this page's clock, which may be far
   behind the others'.
+- A page or a tool that saves a whole text also says which version of it it changed, and the host refuses a stale one or
+  merges it (`alto-ui/merge-lines`, as IDE does): else typing erases what an agent wrote in the same moment. Try that in
+  the stub, an agent's write between the last key and the save.
 - A command names things by id, changes as little as it can, and gives the same result when it is sent twice: the page makes a new thing's id, so adding
   it again adds nothing (baseline's `add` is simpler than that).
 - ⌘S is Alto's: it asks a draft's name and folder, and says Saved. An app with text of its own still to write holds the
@@ -107,7 +110,7 @@ most 1 MB sends each in one request, with no parts. A model call is `alto.Langua
 
 **Code.** Less is more correct: no option nobody asked for, no dependency the repo doesn't have. Match the comments in
 `apps/baseline`. No tests in the repo: write checks in a temporary folder. A helper a second app needs goes in
-`packages/ui` as a module of its own (`alto-ui/find`, `alto-ui/ago`, `alto-ui/files`), imported by both, never
+`packages/ui` as a module of its own (`alto-ui/find`, `alto-ui/ago`, `alto-ui/files`, `alto-ui/line-hunks` for where two texts differ), imported by both, never
 copied: two copies of a rule drift. Before storing something that can be worked out (an origin, a key, a label), check
 whether code in the same change already works it out from what is stored: keep the inputs, and compute the rest.
 When a change makes a rule do something else, rewrite the comment that says what it does; never add a second comment

@@ -53,12 +53,15 @@ Anything else is refused at `start`, before altod serves.
   the download returns 404. altod removes a damaged or oversized `<hash>.wbn` so the shell can resend it.
   If a restore leaves the LiveWorker module (`<hash>.js`) missing or incomplete in `builds/`, a new device can still
   download the signed bundle. For an app without an update feed, `GET /files` lists that URL as the app's `src`.
-  If `<hash>.js` is missing or its hash differs from the one saved at deploy, the download restores it from the
-  verified bundle. altod reuses the checks while both files are unchanged. It waits 10 minutes before checking a
-  failed `<hash>.swbn` again unless that file changes. Any change that can leave a damaged file must also repair the
-  hosts already in that state. Until the bundle is present and the module matches, requests to run the build get
-  `bundle-unknown` (409). The shell sends the build again. altod leaves an intact `<hash>.wbn` in place for active
-  downloads and replaces a damaged one before restoring the module.
+  A run uses `<hash>.js` directly when its hash matches the one saved at deploy and `<hash>.wbn` is present.
+  Otherwise, it tries the same recovery as a download. Either request can restore a missing or damaged module
+  from the verified bundle. The run then continues without a separate download or resend. If recovery fails,
+  the run returns `bundle-unknown` (409) and the shell sends the build again.
+  On a resend, altod leaves an intact `<hash>.wbn` in place for active downloads and replaces a damaged one
+  before restoring the module.
+  altod reuses the checks while both files are unchanged. It waits 10 minutes before checking a failed
+  `<hash>.swbn` again unless that file changes. Any change that can leave a damaged file must also repair the
+  hosts already in that state.
   A file whose own build lost its files moves to the build the shell
   runs, unless that build is older than the newest one the file already ran: then it answers `build-gone` (409) until
   a shell that runs the file's build sends it again, since older code never runs on data a newer build upgraded.

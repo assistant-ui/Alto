@@ -21,7 +21,7 @@ import { askWithout, tellOther, type WithoutQuestion } from "./home-question";
 import { firstPartyDids } from "../../app-moves";
 import { say } from "./say";
 import { SO_FAR_MS } from "./so-far";
-import { usesServices } from "./swbn/manifest";
+import { keepsCopies } from "../../../cloud/history";
 import { parseUpdateManifest, pickUpdate } from "./swbn/updates";
 import { canMakeOnHosts, classesOf, createFile, lastPlace, newHosts } from "./picker";
 import { noteDraft, startsAsDraft, takeBlank } from "./drafts";
@@ -1013,8 +1013,11 @@ export function fileUrl(f: Pick<HomeFile, "path" | "host" | "app">, origin: stri
   return `${origin}${f.path}${ext && !f.path.toLowerCase().endsWith(`.${ext}`) ? `.${ext}` : ""}`;
 }
 
-/** Whether a file has a History sheet: its owner's, on a host that keeps history, of an app that works with no outside service (workers/cloud/history.ts). */
-export const hasHistory = (f: HomeFile): boolean => keepsHistory(f.host) && !!f.liveWorker && f.role === "owner" && !f.workspace && !f.install && !usesServices(f.app);
+/** The shell and the host agree on which apps keep history. Only the file's owner sees it. */
+export function hasHistory(f: HomeFile): boolean {
+  if (!keepsHistory(f.host) || !f.liveWorker || f.role !== "owner" || f.workspace || f.install) return false;
+  return keepsCopies({ did: f.app.bundleId, network: f.app.network ?? [], connections: f.app.connections });
+}
 
 /**
  * What alto.files.all() answers: every file, read-only, and every host, this device first. `states`: the hosts whose

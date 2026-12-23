@@ -46,13 +46,14 @@ export const MOTION: Pieces = [
   ["avatar-group", "Avatar group", "Who is here. The one you point at lifts and says their name."],
 ];
 
-export const CHARTS: Pieces = [
+export const DATA: Pieces = [
   ["column-chart", "Columns", "How much, over a few days or groups. Point at one for its number."],
   ["line-chart", "Lines", "How something changes over time. Two or more say which is which."],
   ["bar-chart", "Bars", "Which is the biggest, when the names are long."],
   ["pie-chart", "Ring", "Parts of a whole, for two to five of them. For more, use bars."],
   ["small-charts", "Small charts", "Beside a number, in a card or a row. No axes and no tooltip."],
+  ["activity-graph", "Activity graph", "How much happened on each day, over weeks: a square a day, darker for more. Point at one for its number."],
 ];
 
 /** Every piece, for a file to find its own. */
-export const PIECES: Pieces = [...COMPONENTS, ...MOTION, ...CHARTS];
+export const PIECES: Pieces = [...COMPONENTS, ...MOTION, ...DATA];

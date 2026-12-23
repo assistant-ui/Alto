@@ -1,10 +1,9 @@
 // A file of the app: one piece of the kit, by itself.
-import { Layers01Icon } from "@hugeicons/core-free-icons";
 import { alto } from "@alto-os/sdk";
-import { Icon } from "alto-ui/kit";
 import { ThemeToggle } from "alto-ui/kit/theme";
 import { useEffect } from "react";
 import { Shown } from "./components";
+import { Mark } from "./mark";
 import { PIECES } from "./pieces";
 
 export function PieceFile({ piece }: { piece: string }) {
@@ -20,7 +19,7 @@ export function PieceFile({ piece }: { piece: string }) {
           <div className="column">
             <section aria-labelledby="name">
               <p className="about">{about}</p>
-              <Shown alone file={file} stage={stage} />
+              <Shown file={file} stage={stage} />
             </section>
           </div>
         </main>
@@ -32,7 +31,7 @@ export function PieceFile({ piece }: { piece: string }) {
       <header className="bar">
         <div className="bar-side">
           <h1 id="name" className="pill is-words">
-            <Icon name={Layers01Icon} />
+            <Mark />
             <span>{name ?? "Kit"}</span>
           </h1>
         </div>

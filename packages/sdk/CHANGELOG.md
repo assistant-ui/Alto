@@ -16,7 +16,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   `onAccess` and `onSessionEnded` were told since the copy is told again, in order and with the same `rev`. All copies
   of the last 24 hours are kept, then the newest of each day for 30 days, at most 1 GB together. An app that works with
   an outside service (its manifest lists a host in `alto.network`, or has `alto.connections`) has no history: nothing of
-  its files is copied.
+  its files is copied. Forge is also excluded because restoring its database could undo a Git token revocation.
+  If Alto can't tell whether the previous build qualified, it skips that copy and opens the file.
 - `alto.files.history(key)` (the Files app only) opens that sheet, for a file `alto.files.all()` gives with
   `history: true`: its owner's, on the Alto cloud or a host whose sign-in metadata says `alto_history`.
 

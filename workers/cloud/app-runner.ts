@@ -44,7 +44,7 @@ import { NO_STORE, fail, json } from "./answers";
 import { forkAsk, forkCaller, forkTarget } from "./fork";
 import { shellOnlyCall } from "../dashboard/src/lib/shell-calls";
 import { COPIER, COPIER_CLASS, copyDatabase, type CopierStub, type CopySink, type CopySource, type CopyTable, type ReplaceSource } from "./fork-copy";
-import { COPY_MS, historyCaller, keepsCopies, keptCopies, shownCopy, type FileCopy, type Ran } from "./history";
+import { copiesDue, historyCaller, keepsCopies, keptCopies, shownCopy, type FileCopy, type Ran } from "./history";
 import type { KeysRefusal } from "./app-store";
 import { AGENT_REFUSED } from "./names";
 import { isOldStore, type AppPerson } from "./people";
@@ -458,8 +458,8 @@ export class AppRunner extends DurableObject<Env> {
     return (this.#schedulesOnce ??= new Schedules({
       exec: (query, ...params) => storage.sql.exec(query, ...params).toArray() as Record<string, unknown>[],
       setAlarm: (at) => {
-        // This object's one alarm is its oldest copy's last day too (history.ts).
-        const due = this.#copiesDue();
+        // The app's schedules and the next copy to expire share this object's one alarm.
+        const due = copiesDue(this.#copies());
         const next = at === null || (due !== undefined && due < at) ? due : at;
         return next === undefined ? storage.deleteAlarm() : storage.setAlarm(next);
       },
@@ -1638,12 +1638,6 @@ export class AppRunner extends DurableObject<Env> {
     return this.#kv.get<FileCopy[]>("copies") ?? [];
   }
 
-  /** When the oldest copy's days are over. */
-  #copiesDue(): number | undefined {
-    const oldest = this.#copies().at(-1);
-    return oldest && oldest.at + COPY_MS;
-  }
-
   /** GET _history: the file's copies. POST { restore }: its data is that copy's again, for everyone on it, and `undo` is the copy of what it was. */
   async #historyCall(request: Request, meta: Meta, isOwner: boolean): Promise<Response> {
     const refused = historyCaller(request.method, isOwner, this.#running());
@@ -1784,9 +1778,9 @@ export class AppRunner extends DurableObject<Env> {
     this.#kv.delete("copies-gone");
   }
 
-  /** Sets this object's alarm for its oldest copy's last day, unless it wakes sooner (alarm). */
+  /** Wakes for the next copy to expire unless the app already wakes sooner. */
   async #wakeForCopies(): Promise<void> {
-    const due = this.#copiesDue();
+    const due = copiesDue(this.#copies());
     if (due === undefined) return;
     const at = await this.ctx.storage.getAlarm();
     if (at !== null && at <= due) return;
@@ -1811,9 +1805,9 @@ export class AppRunner extends DurableObject<Env> {
       try {
         if (tries >= COPY_TRIES) throw new Error(`It was cut off ${tries} times.`);
         this.#kv.put("copy-tries", tries + 1);
-        // Written with "ran" since there are copies; before that, the store may know the build still.
-        const before: Deployed | null = ran.copies === undefined ? await this.#store(this.#meta()!.app).get(ran.bundleHash).catch(() => null) : null;
-        if (ran.copies ?? (!before || keepsCopies(before))) {
+        // For a build from before "ran" recorded this, only its store record can rule out service data.
+        const before: Deployed | null = ran.copies === undefined ? await this.#store(this.#meta()!.app).get(ran.bundleHash) : null;
+        if (ran.copies ?? (before && keepsCopies(before))) {
           await this.#keepCopy("update", running);
           await this.#tendCopies();
         }
@@ -2912,11 +2906,12 @@ export class AppRunner extends DurableObject<Env> {
 
   /**
    * A ticket for env.alto.connections, host.call and files.fetch in `call`, which `user` makes as `role`, when the
-   * running build declares alto.connections or "file-fetch" (or is Mint's).
+   * running build declares alto.connections or "file-fetch" (or the file is Mint's: by meta.app, the DID its storage
+   * is under, as platformHostCall asks, since a moved app's build names its new DID).
    */
   #callerTicket(user: string, role: Role, call: Call): string | undefined {
     const running = this.#running();
-    if (!running || !(running.connections || this.#isMint(running.did) || declares(running.apis, "file-fetch"))) return undefined;
+    if (!running || !(running.connections || this.#isMint(this.#meta()?.app ?? "") || declares(running.apis, "file-fetch"))) return undefined;
     const now = Date.now();
     for (const [t, v] of this.#callerTickets) if (v.exp < now) this.#callerTickets.delete(t);
     const ticket = randomId(24);

@@ -10,7 +10,7 @@
 // At most one chunk per file is in flight, and PARALLEL over all: bytes written meanwhile go in the next one, so a
 // slow host gets fewer, bigger chunks. A file whose send failed waits before it tries again (BACKOFF, doubling). fs.watch tells it a file changed; a look every LOOK_MS catches what the watch misses and new files.
 import { closeSync, fstatSync, openSync, readSync, readdirSync, statSync, watch, type FSWatcher } from "node:fs";
-import { join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import type { Part } from "./agents.ts";
 import { PREFIX, prefixDigest } from "./ingest.ts";
 
@@ -218,11 +218,16 @@ export function tail(options: TailerOptions): { close(): void } {
 
   look();
   const timer = setInterval(look, LOOK_MS);
+  const logName = basename(log);
   for (const target of [log, ...parts.map((p) => p.dir)]) {
+    // Watch the parent so an atomic replacement doesn't leave us watching the old inode.
+    const isLog = target === log;
+    const dir = isLog ? dirname(log) : target;
     try {
-      const watcher = watch(target, { recursive: target !== log }, (_, name) => {
-        if (target === log) send(log);
-        else if (name && /\.(jsonl|txt|json)$/.test(name)) look();
+      const watcher = watch(dir, { recursive: !isLog }, (_, name) => {
+        if (isLog) {
+          if (!name || name === logName) send(log);
+        } else if (name && /\.(jsonl|txt|json)$/.test(name)) look();
       });
       watchers.add(watcher);
       watcher.on("error", () => {

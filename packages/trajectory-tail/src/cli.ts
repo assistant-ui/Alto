@@ -4,9 +4,10 @@
 //
 //   trajectory-tail watch [<session id | log path>] [--port 4417] [--subagents]
 //       Serves the session at http://127.0.0.1:<port>: a trace host (host.ts) and a tailer (tailer.ts) sending it the
-//       session's files as they grow. With no session: the newest log of the project the current folder is (Claude
-//       Code's ~/.claude/projects/<cwd, / and . as ->), followed to the next session when a newer log appears. So
-//       from ~/.nomos/coordinator it shows nom's live session. Read-only: the logs are opened for reading, never
+//       session's files as they grow. With no session, it follows the current folder's newest Claude Code log in
+//       ~/.claude/projects/<project>, switching when a newer log appears. The project name is the absolute path
+//       with each character outside [A-Za-z0-9] replaced by a dash. For example, running `watch`
+//       from ~/.nomos/coordinator shows nom's live session. Read-only: the logs are opened for reading, never
 //       locked or written; nothing of them leaves this machine or is kept on disk.
 //       With --port 0, the OS picks a port once and the viewer keeps that URL across sessions.
 //   trajectory-tail serve [--port 4417] [--warm <name>=<project folder | session JSON>]… [--subagents]

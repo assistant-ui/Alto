@@ -70,7 +70,7 @@ export const noMethod = (answer: unknown): string | undefined => {
 const RUNTIME = String.raw`
 import { AsyncLocalStorage } from "node:async_hooks";
 import { DurableObject } from "cloudflare:workers";
-import { OBJECT_PROTO, PROMISE, REJECT, ERROR, ALS_GET, ALS_RUN, IS_ARRAY, JSON_PARSE, JSON_STRINGIFY, DATE_NOW, SLICE, STARTS_WITH, WS_CLOSE, WS_LISTEN, WS_STATE, HEADERS_GET, REQUEST_HEADERS, STRING_SPLIT, REGEXP_EXEC, acceptedSockets, apply, construct, create, defineProperty, freeze, getOwnPropertyDescriptor, getPrototypeOf, hasOwn, ownKeys, setPrototypeOf } from "./alto-prims.js";
+import { OBJECT_PROTO, ITERATOR_PROTO, ITERATOR_TO_ARRAY, SYMBOL_ITERATOR, SYMBOL_DISPOSE, PROMISE, REJECT, ERROR, ALS_GET, ALS_RUN, IS_ARRAY, JSON_PARSE, JSON_STRINGIFY, DATE_NOW, SLICE, STARTS_WITH, WS_CLOSE, WS_LISTEN, WS_STATE, HEADERS_GET, REQUEST_HEADERS, STRING_SPLIT, REGEXP_EXEC, acceptedSockets, apply, construct, create, defineProperty, freeze, getOwnPropertyDescriptor, getPrototypeOf, hasOwn, ownKeys, setPrototypeOf } from "./alto-prims.js";
 import * as app from "./app.js";
 
 const RESERVED = new Set(__RESERVED__);
@@ -366,11 +366,11 @@ function sizeReader(sql) {
 
 /**
  * A cursor read to its end: its rows, column names and counts, as a cursor over them (next, the iterator, toArray,
- * one, raw, columnNames, rowsRead, rowsWritten).
+ * one, raw, close, Symbol.dispose, columnNames, rowsRead, rowsWritten).
  */
 function readCursor(cursor) {
   const columnNames = cursor.columnNames;
-  const raw = cursor.raw().toArray();
+  const raw = apply(ITERATOR_TO_ARRAY, cursor.raw(), []);
   const rowsRead = cursor.rowsRead;
   const rowsWritten = cursor.rowsWritten;
   const rows = [];
@@ -379,29 +379,36 @@ function readCursor(cursor) {
     for (let j = 0; j < columnNames.length; j++) row[columnNames[j]] = raw[i][j];
     rows[i] = row;
   }
-  const over = (list) => {
-    let at = 0;
-    const it = {
-      next: () => (at < list.length ? { done: false, value: list[at++] } : { done: true, value: undefined }),
-      [Symbol.iterator]: () => it,
-      toArray: () => {
-        const rest = [];
-        while (at < list.length) rest[rest.length] = list[at++];
-        return rest;
-      },
-      columnNames,
-      rowsRead,
-      rowsWritten,
-    };
-    return it;
+  // Only the iterators have workerd's helpers. They all share the cursor's position.
+  let at = 0;
+  const next = (list) => (at < list.length ? { done: false, value: list[at++] } : { done: true, value: undefined });
+  const over = (list) => ({ __proto__: ITERATOR_PROTO, next: () => next(list), columnNames, rowsRead, rowsWritten });
+  const close = () => {
+    raw.length = 0;
+    rows.length = 0;
+    at = 0;
   };
-  const cursor2 = over(rows);
-  cursor2.raw = () => over(raw);
-  cursor2.one = () => {
-    if (rows.length !== 1) throw new ERROR(rows.length ? "Expected exactly one result from SQL query, but got multiple results." : "Expected exactly one result from SQL query, but got no results.");
-    return rows[0];
+  return {
+    next: () => next(rows),
+    [SYMBOL_ITERATOR]: () => over(rows),
+    raw: () => over(raw),
+    toArray: () => {
+      const rest = [];
+      while (at < rows.length) rest[rest.length] = rows[at++];
+      return rest;
+    },
+    one: () => {
+      const remaining = rows.length - at;
+      at = rows.length;
+      if (remaining !== 1) throw new ERROR(remaining ? "Expected exactly one result from SQL query, but got multiple results." : "Expected exactly one result from SQL query, but got no results.");
+      return rows[at - 1];
+    },
+    close,
+    [SYMBOL_DISPOSE]: close,
+    columnNames,
+    rowsRead,
+    rowsWritten,
   };
-  return cursor2;
 }
 
 /**
@@ -1479,6 +1486,10 @@ import { AsyncLocalStorage } from "node:async_hooks";
 export const { apply, construct, getPrototypeOf, setPrototypeOf, ownKeys, getOwnPropertyDescriptor, defineProperty } = Reflect;
 export const { hasOwn, freeze, create } = Object;
 export const OBJECT_PROTO = Object.prototype;
+export const ITERATOR_PROTO = Iterator.prototype;
+export const ITERATOR_TO_ARRAY = ITERATOR_PROTO.toArray;
+export const SYMBOL_ITERATOR = Symbol.iterator;
+export const SYMBOL_DISPOSE = Symbol.dispose;
 export const PROMISE = Promise;
 export const REJECT = Promise.reject;
 export const ERROR = Error;

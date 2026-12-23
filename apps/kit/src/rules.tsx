@@ -87,26 +87,25 @@ const PAIRS: { rule: string; yes: ReactNode; no: ReactNode }[] = [
 export function Rules() {
   return (
     <>
-      <section className="piece">
-        <h2>Right and wrong</h2>
-        <ul className="pairs">
-          {PAIRS.map(({ rule, yes, no }) => (
-            <li key={rule}>
-              <h3>{rule}</h3>
-              {[yes, no].map((what, i) => (
-                <div key={i} className={cx("pair", i === 1 && "is-no")}>
-                  <div className="pair-stage">{what}</div>
-                  <p>
-                    <Icon name={i ? Cancel01Icon : Tick02Icon} />
-                    {i ? "Don't" : "Do"}
-                  </p>
-                </div>
-              ))}
-            </li>
-          ))}
-        </ul>
-      </section>
-      <Doc source={design} name="design.md" />
+      <ul className="grid is-roomy pairs">
+        {PAIRS.map(({ rule, yes, no }) => (
+          <li key={rule} className="cell">
+            <h3>{rule}</h3>
+            {[yes, no].map((what, i) => (
+              <div key={i} className={cx("pair", i === 1 && "is-no")}>
+                <div className="pair-stage">{what}</div>
+                <p>
+                  <Icon name={i ? Cancel01Icon : Tick02Icon} />
+                  {i ? "Don't" : "Do"}
+                </p>
+              </div>
+            ))}
+          </li>
+        ))}
+      </ul>
+      <div className="column">
+        <Doc source={design} name="design.md" />
+      </div>
     </>
   );
 }

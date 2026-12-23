@@ -15,7 +15,7 @@
 //
 // Not for an app that works with an outside service (usesServices: Mail, Calendar, AI Gateway, what reads GitHub). What its
 // files hold is mostly that service's, which has a trash of its own, or the keys to it, and signing out or removing a key
-// must leave none of it here.
+// must leave none of it here. Forge keeps its own Git tokens in the file, so it is left out too.
 //
 // Only the file's owner, and only from Alto's own page (never an app, a CLI or an agent): what a copy holds may be gone
 // from the file since, and nobody else on it could tell that it is still here.
@@ -25,6 +25,7 @@
 // contentless FTS5 table's index) comes back empty. What the app was told since of people's access and of agent sessions
 // that ended, it is told again (AppRunner #noteTold). The app doesn't go back to an older build: data from before an
 // update has the running build's onUpgrade run on it again.
+import { firstPartyDids, newDid } from "../dashboard/app-moves";
 import { usesServices } from "../dashboard/src/lib/swbn/manifest";
 import type { Release } from "../dashboard/src/lib/swbn/release";
 import type { Deployed } from "./deploy";
@@ -34,8 +35,17 @@ const DAY_MS = 86400_000;
 const COPIES_BYTES = 1024 ** 3;
 /** And the most copies. A stop, far above what the rule leaves (keptCopies). */
 const COPIES = 200;
-/** A copy is deleted this long after it was made (AppRunner alarm). */
-export const COPY_MS = 30 * DAY_MS;
+/** Only the newest copy of a UTC day stays past its first 24 hours. */
+function expiresAt(at: number, newer?: number): number {
+  const sameDay = newer !== undefined && Math.floor(at / DAY_MS) === Math.floor(newer / DAY_MS);
+  return at + (sameDay ? 1 : 30) * DAY_MS;
+}
+
+/** The next copy to expire, even if the file has no more updates or schedules. */
+export function copiesDue(copies: readonly Pick<FileCopy, "at">[]): number | undefined {
+  if (!copies.length) return undefined;
+  return Math.min(...copies.map((c, i) => expiresAt(c.at, copies[i - 1]?.at)));
+}
 
 /** The build that last ran on some data, its onUpgrade done (AppRunner "ran"); `copies`: whether its files are copied (keepsCopies). */
 export type Ran = { bundleHash: string; version: string; build?: number; copies?: boolean };
@@ -65,8 +75,7 @@ export const shownCopy = ({ id, at, why, to }: Pick<FileCopy, "id" | "at" | "why
  * stays whatever its size, for Undo to put back. Those in `held` do whatever the limits say: a restore is reading them.
  */
 export function keptCopies<T extends Pick<FileCopy, "id" | "at" | "bytes">>(copies: readonly T[], now: number, held: readonly string[] = []): T[] {
-  const day = (c: T) => Math.floor(c.at / DAY_MS);
-  const due = copies.filter((c, i) => c.at > now - COPY_MS && (c.at > now - DAY_MS || i === 0 || day(c) !== day(copies[i - 1]!)));
+  const due = copies.filter((c, i) => expiresAt(c.at, copies[i - 1]?.at) > now);
   let bytes = 0;
   const past = due.findIndex((c, i) => (bytes += c.bytes) > COPIES_BYTES && i > 0);
   const kept = due.slice(0, past < 0 ? COPIES : Math.min(past, COPIES));
@@ -75,16 +84,20 @@ export function keptCopies<T extends Pick<FileCopy, "id" | "at" | "bytes">>(copi
 
 type Refusal = { code: string; message: string; status: number };
 
+type HistoryBuild = Pick<Deployed, "did" | "network" | "connections">;
+// Restoring Forge's database would undo a person's revocation of a Git token.
+const forge = firstPartyDids(newDid("codestorage"));
+
 /** Whether a file is copied before `build` first runs on it, and before a restore. For an update, the build before must say so too: what its service gave it is in the file still. */
-export const keepsCopies = (build: Pick<Deployed, "network" | "connections">): boolean => !usesServices(build);
+export const keepsCopies = (build: HistoryBuild): boolean => !!build.did && !forge.includes(build.did) && !usesServices(build);
 
 /**
  * Who may see and restore a file's copies: its owner (from Alto's own page: the runner refuses any other caller,
  * shellOnlyCall), while the build it runs is one whose files are copied.
  */
-export function historyCaller(method: string, isOwner: boolean, running?: Pick<Deployed, "network" | "connections">): Refusal | undefined {
+export function historyCaller(method: string, isOwner: boolean, running?: HistoryBuild): Refusal | undefined {
   if (method !== "GET" && method !== "POST") return { code: "method", message: "GET or POST.", status: 405 };
   if (!isOwner) return { code: "forbidden", message: "Only the file's owner can see its history and restore it.", status: 403 };
-  if (running && !keepsCopies(running)) return { code: "no-history", message: "This file's app works with an outside service, so Alto keeps no copies of the file.", status: 409 };
+  if (!running || !keepsCopies(running)) return { code: "no-history", message: "Version history isn't available for this app.", status: 409 };
   return undefined;
 }
