@@ -1460,7 +1460,7 @@ export class AppRunner extends DurableObject<Env> {
       try {
         const sink: CopySink = {
           create: (...args) => target.platformForkCopy(from, "create", args),
-          insert: (...args) => target.platformForkCopy(from, "insert", args),
+          write: (...args) => target.platformForkCopy(from, "write", args),
           put: (...args) => target.platformForkCopy(from, "put", args),
           finish: (...args) => target.platformForkCopy(from, "finish", args),
         };

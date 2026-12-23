@@ -9,32 +9,33 @@
 //
 // What is copied: every table, index, trigger and view the app made, every row, and the KV API's entries. Never the
 // vault: _alto_oauth (_appos_oauth before the Alto rename), where the host keeps the file's sign-ins (runtime.ts),
-// stays behind, and so does anything else of the platform's (_cf_*). What the app itself sealed (env.alto.sealKey()) is copied as bytes, and opens only under
-// the same app's key.
+// stays behind, and so does anything else of the platform's (_cf_*). What the app itself sealed (env.alto.sealKey()) is
+// copied as bytes, and opens only under the same app's key.
+//
+// Every value arrives as it was. A Durable Object's SQL gives a JS number for an integer, which past 2^53 is another one,
+// and binds one as a real, which a column with no type keeps. So such integers travel as text with a mark (CODE).
 //
 // Limits: a virtual table (FTS5) is copied through the table itself, so a contentless one comes out empty; alarms the
 // app set on its facet are not copied.
 
-/** One table of a dump: how to make it and how to page its rows. */
+/** One table of a dump: how to make it, and what its rows hold. */
 export interface CopyTable {
   name: string;
   /** Its CREATE statement. */
   sql: string;
-  /** The columns that are written (none generated or hidden). */
-  columns: string[];
-  /** Whether it has a rowid: its rows keep theirs, and are paged by it. */
-  rowid: boolean;
+  /** What a row's values are, in order: the name to write each to, how to read it, and whether it may be coded (CODE). */
+  values: { to: string; read: string; coded: boolean }[];
 }
 
 export interface CopySchema {
   tables: CopyTable[];
   /** Indexes, triggers and views, made once the rows are in. */
   after: string[];
-  /** sqlite_sequence's rows (AUTOINCREMENT counters). */
-  sequences: [string, number][];
+  /** sqlite_sequence's rows (AUTOINCREMENT counters), the number as text. */
+  sequences: [string, string][];
 }
 
-/** A page of rows (each [rowid?, ...columns]) or KV entries, and where the next one starts; none: that was the last. */
+/** A page of rows (each a table's values) or KV entries, and which comes next; none: that was the last. */
 export interface CopyPage<T> {
   items: T[];
   next?: number | string;
@@ -43,10 +44,11 @@ export interface CopyPage<T> {
 /** The copier's methods, as the supervisor calls them on the facet's stub. */
 export interface CopierStub {
   schema(): Promise<CopySchema>;
-  rows(table: CopyTable, after?: number): Promise<CopyPage<unknown[]>>;
+  rows(table: CopyTable, page?: number): Promise<CopyPage<unknown[]>>;
   entries(after?: string): Promise<CopyPage<[string, unknown]>>;
   create(schema: CopySchema): Promise<void>;
-  insert(table: CopyTable, rows: unknown[][]): Promise<void>;
+  /** Named so that a runner of another version, which reads and writes rows its own way, refuses a fork's rather than mix them up. */
+  write(table: CopyTable, rows: unknown[][]): Promise<void>;
   put(entries: [string, unknown][]): Promise<void>;
   finish(schema: CopySchema): Promise<void>;
   /** The database's size in bytes. */
@@ -59,7 +61,7 @@ export interface CopierStub {
 
 /** What a copy is read from, and what it goes into (copyDatabase). */
 export type CopySource = Pick<CopierStub, "schema" | "rows" | "entries">;
-export type CopySink = Pick<CopierStub, "create" | "insert" | "put" | "finish">;
+export type CopySink = Pick<CopierStub, "create" | "write" | "put" | "finish">;
 
 /** The copier's class name in COPIER. */
 export const COPIER_CLASS = "Copier";
@@ -77,55 +79,82 @@ const PAGE_ROWS = 5000;
 const PARAMS = 100;
 const sizeOf = (v) => (typeof v === "string" ? v.length * 2 : v instanceof ArrayBuffer ? v.byteLength : 8);
 
+// How a value that JS or its binding would change travels: this character, then "i" and an integer's digits, or "t" and
+// a text that itself starts with it.
+const CODE = String.fromCharCode(1);
+const integer = (c) => "char(1) || 'i' || " + c;
+const SAFE = "BETWEEN -9007199254740991 AND 9007199254740991";
+const PLAIN = { coded: false, read: (c) => c };
+const reading = (type, strict) => {
+  const t = type.toUpperCase();
+  const untyped = strict ? t === "ANY" : t === "" || (t.includes("BLOB") && !t.includes("INT"));
+  // By SQLite's rules for a column's affinity: no integer stays one in a text or a real column.
+  if (!untyped && !t.includes("INT") && /CHAR|CLOB|TEXT|REAL|FLOA|DOUB/.test(t)) return PLAIN;
+  if (strict && t === "BLOB") return PLAIN;
+  return {
+    coded: true,
+    read: (c) => "CASE typeof(" + c + ") WHEN 'integer' THEN " + (untyped ? integer(c) : "iif(" + c + " " + SAFE + ", " + c + ", " + integer(c) + ")")
+      + " WHEN 'text' THEN iif(unicode(" + c + ") = 1, char(1) || 't' || " + c + ", " + c + ") ELSE " + c + " END",
+  };
+};
+
 export class Copier extends DurableObject {
   #all(query, ...params) {
     return this.ctx.storage.sql.exec(query, ...params).toArray();
   }
 
   schema() {
-    const kinds = new Map(this.#all("SELECT name, type FROM pragma_table_list WHERE schema = 'main'").map((r) => [r.name, r.type]));
+    const kinds = new Map(this.#all("SELECT name, type, strict FROM pragma_table_list WHERE schema = 'main'").map((r) => [r.name, r]));
     const tables = [];
     const after = [];
     for (const m of this.#all("SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY rowid")) {
       if (skipped(m.name) || skipped(m.tbl_name) || !m.sql) continue;
       // An FTS table's shadow tables are made with it, and the runtime refuses writes to them.
-      if (kinds.get(m.name) === "shadow" || kinds.get(m.tbl_name) === "shadow") continue;
+      if (kinds.get(m.name)?.type === "shadow" || kinds.get(m.tbl_name)?.type === "shadow") continue;
       if (m.type !== "table") {
         after.push(m.sql);
         continue;
       }
-      const columns = this.#all("SELECT name FROM pragma_table_xinfo(?) WHERE hidden = 0 ORDER BY cid", m.name).map((r) => r.name);
-      let rowid = true;
-      try {
-        this.#all("SELECT rowid FROM " + q(m.name) + " LIMIT 0");
-      } catch {
-        rowid = false;
-      }
-      tables.push({ name: m.name, sql: m.sql, columns, rowid });
+      const columns = this.#all("SELECT name, type, pk FROM pragma_table_xinfo(?) WHERE hidden = 0 ORDER BY cid", m.name);
+      const values = columns.map((c) => {
+        const { coded, read } = reading(c.type, kinds.get(m.name)?.strict === 1);
+        return { to: q(c.name), read: read(q(c.name)), coded };
+      });
+      // A row keeps its rowid. Where a column is the rowid (INTEGER PRIMARY KEY, which has no index of its own), that one has it.
+      const key = columns.filter((c) => c.pk);
+      const own = key.length === 1 && key[0].type.toUpperCase() === "INTEGER" && !this.#all("SELECT 1 FROM pragma_index_list(?) WHERE origin = 'pk'", m.name).length;
+      const rowid = own ? undefined : ["rowid", "_rowid_", "oid"].find((n) => !columns.some((c) => c.name.toLowerCase() === n));
+      // With 100 columns, the most a table may have, a statement has no room for it.
+      if (rowid && columns.length < PARAMS && this.#has(m.name, rowid)) values.unshift({ to: rowid, read: "iif(" + rowid + " " + SAFE + ", " + rowid + ", " + integer(rowid) + ")", coded: true });
+      tables.push({ name: m.name, sql: m.sql, values });
     }
     let sequences = [];
     try {
-      sequences = this.#all("SELECT name, seq FROM sqlite_sequence").filter((r) => !skipped(r.name)).map((r) => [r.name, r.seq]);
+      sequences = this.#all("SELECT name, CAST(seq AS TEXT) AS seq FROM sqlite_sequence").filter((r) => !skipped(r.name)).map((r) => [r.name, r.seq]);
     } catch {
       // No AUTOINCREMENT table: no sqlite_sequence.
     }
     return { tables, after, sequences };
   }
 
+  // Whether a table has a rowid: one made WITHOUT ROWID doesn't.
+  #has(table, rowid) {
+    try {
+      this.#all("SELECT " + rowid + " FROM " + q(table) + " LIMIT 0");
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   // The read under way: the pages of a table come from one cursor, so a page never looks for its start again.
   #reading;
 
-  rows(table, after) {
+  rows(table, page = 0) {
     if (skipped(table.name)) return { items: [] };
-    let reading = this.#reading;
-    // Not the page after the last one: this copier was started again meanwhile, or another table's turn came.
-    if (!reading || reading.name !== table.name || reading.next !== after) {
-      const cols = table.columns.map(q).join(", ");
-      const cursor = table.rowid
-        ? this.ctx.storage.sql.exec("SELECT rowid, " + cols + " FROM " + q(table.name) + " WHERE rowid > ? ORDER BY rowid", after ?? -9223372036854775807)
-        : this.ctx.storage.sql.exec("SELECT " + cols + " FROM " + q(table.name) + " LIMIT -1 OFFSET ?", after ?? 0);
-      this.#reading = reading = { name: table.name, rows: cursor.raw() };
-    }
+    if (page === 0) this.#reading = { name: table.name, page, rows: this.ctx.storage.sql.exec("SELECT " + table.values.map((v) => v.read).join(", ") + " FROM " + q(table.name)).raw() };
+    const reading = this.#reading;
+    if (reading?.name !== table.name || reading.page !== page) throw new Error("This copy was cut off.");
     const items = [];
     let bytes = 0;
     while (items.length < PAGE_ROWS && bytes < PAGE_BYTES) {
@@ -137,8 +166,7 @@ export class Copier extends DurableObject {
       items.push(row.value);
       for (const v of row.value) bytes += sizeOf(v);
     }
-    reading.next = table.rowid ? items[items.length - 1][0] : (after ?? 0) + items.length;
-    return { items, next: reading.next };
+    return { items, next: ++reading.page };
   }
 
   async entries(after) {
@@ -153,19 +181,44 @@ export class Copier extends DurableObject {
     for (const t of schema.tables) if (!skipped(t.name)) this.ctx.storage.sql.exec(t.sql);
   }
 
-  insert(table, rows) {
+  write(table, rows) {
     if (skipped(table.name) || !rows.length) return;
     this.ctx.storage.sql.exec("PRAGMA foreign_keys = OFF");
-    const cols = (table.rowid ? ["rowid", ...table.columns] : table.columns).map((c) => (c === "rowid" ? c : q(c)));
-    const insert = "INSERT INTO " + q(table.name) + " (" + cols.join(", ") + ") VALUES ";
-    const values = "(" + cols.map(() => "?").join(", ") + ")";
-    // Many rows a statement: with one each, a file of many small rows took minutes.
-    const most = Math.max(1, Math.floor(PARAMS / cols.length));
-    const full = insert + Array(most).fill(values).join(", ");
+    const insert = "INSERT INTO " + q(table.name) + " (" + table.values.map((v) => v.to).join(", ") + ") VALUES ";
+    const coded = table.values.flatMap((v, i) => (v.coded ? [i] : []));
+    // Many rows a statement: with one each, a file of many small rows took minutes. Those of one statement have their
+    // integers in the same places.
+    const most = Math.max(1, Math.floor(PARAMS / table.values.length));
+    const one = table.values.map(() => "?");
+    let marks = "";
+    let values = "(" + one.join(", ") + ")";
+    let full = insert + Array(most).fill(values).join(", ");
+    let batch = [];
+    const flush = () => {
+      if (batch.length === most) this.ctx.storage.sql.exec(full, ...batch.flat());
+      else if (batch.length) this.ctx.storage.sql.exec(insert + Array(batch.length).fill(values).join(", "), ...batch.flat());
+      batch = [];
+    };
     this.ctx.storage.transactionSync(() => {
-      let at = 0;
-      for (; at + most <= rows.length; at += most) this.ctx.storage.sql.exec(full, ...rows.slice(at, at + most).flat());
-      for (; at < rows.length; at++) this.ctx.storage.sql.exec(insert + values, ...rows[at]);
+      for (const row of rows) {
+        let mine = "";
+        for (const i of coded) {
+          const v = row[i];
+          if (typeof v !== "string" || v[0] !== CODE) continue;
+          if (v[1] === "i") mine += i + ",";
+          row[i] = v.slice(2);
+        }
+        if (mine !== marks) {
+          flush();
+          marks = mine;
+          const at = mine.split(",");
+          values = "(" + one.map((p, i) => (at.includes(String(i)) ? "CAST(? AS INTEGER)" : p)).join(", ") + ")";
+          full = insert + Array(most).fill(values).join(", ");
+        }
+        batch.push(row);
+        if (batch.length === most) flush();
+      }
+      flush();
     });
   }
 
@@ -178,7 +231,7 @@ export class Copier extends DurableObject {
     for (const [name, seq] of schema.sequences) {
       if (skipped(name)) continue;
       this.ctx.storage.sql.exec("DELETE FROM sqlite_sequence WHERE name = ?", name);
-      this.ctx.storage.sql.exec("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", name, seq);
+      this.ctx.storage.sql.exec("INSERT INTO sqlite_sequence (name, seq) VALUES (?, CAST(? AS INTEGER))", name, seq);
     }
     this.ctx.storage.sql.exec("PRAGMA foreign_keys = ON");
   }
@@ -219,12 +272,11 @@ export async function copyDatabase(from: CopySource, to: CopySink): Promise<{ ta
   await to.create(schema);
   let rows = 0;
   for (const table of schema.tables) {
-    for (let after: number | undefined; ; ) {
-      const page = await from.rows(table, after);
-      if (page.items.length) await to.insert(table, page.items);
+    for (let next: number | undefined = 0; next !== undefined; ) {
+      const page: CopyPage<unknown[]> = await from.rows(table, next);
+      if (page.items.length) await to.write(table, page.items);
       rows += page.items.length;
-      if (page.next === undefined) break;
-      after = page.next as number;
+      next = page.next as number | undefined;
     }
   }
   let entries = 0;
