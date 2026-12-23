@@ -192,7 +192,11 @@ function initializeStore(db: DatabaseSync) {
     END;
     CREATE TABLE IF NOT EXISTS copies (id TEXT PRIMARY KEY, file TEXT NOT NULL, at INTEGER NOT NULL, why TEXT NOT NULL, to_release TEXT, ran TEXT NOT NULL, bytes INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS copies_file ON copies (file, at);
-    CREATE TABLE IF NOT EXISTS file_history (file TEXT PRIMARY KEY, restoring TEXT, undo TEXT, kept_ran TEXT);
+    CREATE TABLE IF NOT EXISTS file_history (file TEXT PRIMARY KEY, kept_ran TEXT);
+    CREATE TABLE IF NOT EXISTS restores (file TEXT PRIMARY KEY, copy TEXT NOT NULL, undo TEXT NOT NULL, marks TEXT NOT NULL);
+    CREATE TRIGGER IF NOT EXISTS forget_restore AFTER DELETE ON files BEGIN
+      DELETE FROM restores WHERE file = OLD.id;
+    END;
     CREATE TRIGGER IF NOT EXISTS forget_file_history AFTER DELETE ON files BEGIN
       DELETE FROM copies WHERE file = OLD.id;
       DELETE FROM file_history WHERE file = OLD.id;
@@ -233,10 +237,11 @@ function initializeStore(db: DatabaseSync) {
   });
   const copies = (file: string) => db.prepare("SELECT * FROM copies WHERE file = ? ORDER BY at DESC, rowid DESC").all(file).map(copyOf);
   const history = (file: string) => {
-    const r = db.prepare("SELECT restoring, undo, kept_ran FROM file_history WHERE file = ?").get(file);
+    const kept = db.prepare("SELECT kept_ran FROM file_history WHERE file = ?").get(file);
+    const r = db.prepare("SELECT copy, undo, marks FROM restores WHERE file = ?").get(file);
     return {
-      restoring: r?.restoring ? { copy: r.restoring as string, undo: r.undo as string } : undefined,
-      keptRan: (r?.kept_ran as string | null | undefined) ?? null,
+      restoring: r && { copy: r.copy as string, undo: r.undo as string, marks: JSON.parse(r.marks as string) as string[] },
+      keptRan: (kept?.kept_ran as string | null | undefined) ?? null,
     };
   };
 
@@ -437,18 +442,29 @@ function initializeStore(db: DatabaseSync) {
       for (const c of gone) db.prepare("DELETE FROM copies WHERE id = ?").run(c.id);
       return gone;
     },
-    /** `restoring`: the copy a restore under way is putting back, and the one of the file as it was before. `keptRan`: the build that ran on the data, once that data is kept in a copy. */
+    /** `restoring`: the copy a restore under way is putting back, the one of the file as it was before, and the marks of the files either leaves in the box's folder (history.ts marksOf). `keptRan`: the build that ran on the data, once that data is kept in a copy. */
     history,
     setKeptRan(file: string, ran: string) {
       db.prepare("INSERT INTO file_history (file, kept_ran) VALUES (?, ?) ON CONFLICT (file) DO UPDATE SET kept_ran = excluded.kept_ran").run(file, ran);
     },
-    /** From here the copy is what the file's data is to be, however far putting it there gets. False if it is off the list. */
-    beginRestore(file: string, copy: string, undo: string): boolean {
-      return (
-        db
-          .prepare("INSERT INTO file_history (file, restoring, undo) SELECT file, id, ? FROM copies WHERE file = ? AND id = ? ON CONFLICT (file) DO UPDATE SET restoring = excluded.restoring, undo = excluded.undo")
-          .run(undo, file, copy).changes === 1
-      );
+    /**
+     * From here the copy is what the file's data is to be, however far putting it there gets. False if it is off the list.
+     * The file's `ran` is the copy's from here too: should an altod that knows no restores open it half way, older data
+     * has its onUpgrade run, and newer data at worst once more.
+     */
+    beginRestore(file: string, copy: string, undo: string, marks: string[]): boolean {
+      db.exec("BEGIN");
+      try {
+        const known = db
+          .prepare("INSERT INTO restores (file, copy, undo, marks) SELECT file, id, ?, ? FROM copies WHERE file = ? AND id = ? ON CONFLICT (file) DO UPDATE SET copy = excluded.copy, undo = excluded.undo, marks = excluded.marks")
+          .run(undo, JSON.stringify(marks), file, copy).changes === 1;
+        if (known) db.prepare("UPDATE files SET ran = (SELECT ran FROM copies WHERE id = ?) WHERE id = ?").run(copy, file);
+        db.exec("COMMIT");
+        return known;
+      } catch (e) {
+        if (db.isTransaction) db.exec("ROLLBACK");
+        throw e;
+      }
     },
     /** The file's data is the copy's: the next box runs onUpgrade from the build that data last ran on, if that isn't the file's. */
     finishRestore(c: CopyRow, at: number) {
@@ -456,7 +472,8 @@ function initializeStore(db: DatabaseSync) {
       try {
         db.prepare("UPDATE files SET ran = ?, updated = ? WHERE id = ?").run(c.ran, at, c.file);
         // Data on its way to a newer build is kept as it is already, in the copy it came from.
-        db.prepare("UPDATE file_history SET restoring = NULL, undo = NULL, kept_ran = (SELECT ran FROM files WHERE id = ?1 AND ran <> build) WHERE file = ?1").run(c.file);
+        db.prepare("INSERT INTO file_history (file, kept_ran) VALUES (?1, (SELECT ran FROM files WHERE id = ?1 AND ran <> build)) ON CONFLICT (file) DO UPDATE SET kept_ran = excluded.kept_ran").run(c.file);
+        db.prepare("DELETE FROM restores WHERE file = ?").run(c.file);
         db.exec("COMMIT");
       } catch (e) {
         if (db.isTransaction) db.exec("ROLLBACK");

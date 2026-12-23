@@ -75,12 +75,26 @@ export async function checkRoom(dir: string, bytes: number): Promise<void> {
   if (bavail * bsize - bytes < Math.min(KEEP_FREE, (blocks * bsize) / 10)) throw new NoRoom("It would leave too little free disk space.");
 }
 
-/** Copies a stopped box's database into `dir`; its size. Nothing of a copy that fails stays. */
-export async function takeCopy(box: string, dir: string): Promise<number> {
+/**
+ * The database's files in a stopped box's folder as they are now, and those of a copy staged beside them (`staged`): each
+ * one's own mark, which a rename leaves as it is and any write changes.
+ */
+export async function marksOf(box: string, staged: boolean): Promise<string[]> {
+  const marks: string[] = [];
+  for (const name of FILES)
+    for (const at of staged ? [name, STAGED + name] : [name]) {
+      const file = await lstat(join(box, at)).catch(() => undefined);
+      if (file) marks.push(`${name} ${file.ino} ${file.size} ${file.mtimeMs}`);
+    }
+  return marks;
+}
+
+/** Copies a stopped box's database into `dir`; its size. Nothing of a copy that fails stays. `lastRoom`: it may take the room KEEP_FREE leaves. */
+export async function takeCopy(box: string, dir: string, lastRoom = false): Promise<number> {
   try {
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const { names, bytes } = await filesIn(box);
-    await checkRoom(dir, bytes);
+    if (!lastRoom) await checkRoom(dir, bytes);
     await copyFiles(names, box, dir);
     return bytes;
   } catch (e) {

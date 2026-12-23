@@ -15,7 +15,7 @@ import { SandboxError, createSandbox, type Sandbox } from "@assistant-ui/pinboar
 import { Hono } from "hono";
 import { codePath, keptBuild } from "./bundles.ts";
 import { boxOutbound, type Lookup } from "./egress.ts";
-import { BOX_DATABASE, NoRoom, checkRoom, clearStaged, copyDir, dropCopy, stageCopy, swapStaged, takeCopy } from "./history.ts";
+import { BOX_DATABASE, NoRoom, checkRoom, clearStaged, copyDir, dropCopy, marksOf, stageCopy, swapStaged, takeCopy } from "./history.ts";
 import { BOX_PLATFORM, Blobs, NoMethodError, boxModules, boxPlatform, boxedLiveWorker, fileBlobObjects, keepsCopies, releaseLess, releaseOf, shownCopy, type BoxedLiveWorker, type Deployed, type Release } from "./kit.ts";
 import type { CopyRow, FileRow, Store } from "./store.ts";
 import { isPlatformHeader, roleCapOf } from "../../../workers/dashboard/src/lib/cloud-headers.ts";
@@ -262,10 +262,10 @@ export function fileObject(o: FilesOptions) {
 
     // --- History (history.ts). All of it in a turn, with no box running.
 
-    const keepCopy = async (why: CopyRow["why"], ran: string, to?: Release): Promise<CopyRow> => {
+    const keepCopy = async (why: CopyRow["why"], ran: string, to?: Release, lastRoom = false): Promise<CopyRow> => {
       const copy: CopyRow = { id: randomBytes(12).toString("base64url"), file: id, at: o.now(), why, ran, bytes: 0, ...(to ? { to } : {}) };
       const dir = copyDir(own, copy.id);
-      copy.bytes = await takeCopy(boxDir(o.dataDir, id), dir);
+      copy.bytes = await takeCopy(boxDir(o.dataDir, id), dir, lastRoom);
       try {
         o.store.addCopy(copy);
       } catch (e) {
@@ -281,12 +281,15 @@ export function fileObject(o: FilesOptions) {
         o.onLog?.(id, `Could not delete old copies (${messageOf(e)}). The next start of altod does.`);
       }
     };
-    /** Puts a copy (`staged`: already beside the database) in place of the file's data, and the restore is over. */
-    const putBack = async (copyId: string, staged: boolean) => {
+    /** Puts a copy in place of the file's data, and the restore is over. `staged`: it is beside the database already, and on record. */
+    const putBack = async (copyId: string, undo: string, staged: boolean) => {
       const box = boxDir(o.dataDir, id);
       const copy = o.store.copies(id).find((c) => c.id === copyId);
       if (!copy) throw new Error("That copy isn't kept any more.");
-      if (!staged) await stageCopy(copyDir(own, copy.id), copy.bytes, box);
+      if (!staged) {
+        await stageCopy(copyDir(own, copy.id), copy.bytes, box);
+        if (!o.store.beginRestore(id, copy.id, undo, await marksOf(box, true))) throw new Error("That copy isn't kept any more.");
+      }
       await swapStaged(box);
       o.store.finishRestore(copy, o.now());
       seenCommits = commitsOf(boxDb);
@@ -297,23 +300,35 @@ export function fileObject(o: FilesOptions) {
      * restore stays on record and no box starts.
      */
     const goOnRestoring = async (staged = false): Promise<boolean> => {
-      const { copy, undo } = o.store.history(id).restoring!;
       try {
+        if (!staged) await keepWritten();
+        const { copy, undo } = o.store.history(id).restoring!;
         try {
-          await putBack(copy, staged);
+          await putBack(copy, undo, staged);
           return copy !== undo;
         } catch (e) {
           if (copy === undo) throw e;
           o.onLog?.(id, `Could not put a copy back, so the file goes back to how it was before that restore: ${messageOf(e)}`);
         }
-        o.store.beginRestore(id, undo, undo);
-        await putBack(undo, false);
+        await putBack(undo, undo, false);
         return false;
       } catch (e) {
         // Its words may name this machine's folders, and an app's own call can be the one that hears.
         o.onLog?.(id, `Could not finish a restore: ${messageOf(e)}`);
         throw new FileError("restore-failed", "A restore of this file couldn't be finished yet; altod's log says why. The next call tries again.", 503);
       }
+    };
+    /**
+     * An altod from before there were restores may have run between one that was cut off and now, and the file been written
+     * to in it. It is copied then, once, before the restore goes over it: that copy is the file as it was from here on. The
+     * file doesn't open without it, so it may take the last of the disk's room.
+     */
+    const keepWritten = async () => {
+      const { copy, marks } = o.store.history(id).restoring!;
+      const now = await marksOf(boxDir(o.dataDir, id), false);
+      if (now.every((m) => marks.includes(m))) return;
+      const written = await keepCopy("restore", file().ran ?? file().build, undefined, true);
+      o.store.beginRestore(id, copy, written.id, now);
     };
     /** A restore cut off half way (altod stopped, a disk error) is finished before a box starts on the file. */
     const finishRestore = async () => {
@@ -471,7 +486,7 @@ export function fileObject(o: FilesOptions) {
           await checkRoom(box, copy.bytes);
           await stageCopy(copyDir(own, copy.id), copy.bytes, box);
           undo = await keepCopy("restore", ran);
-          if (!o.store.beginRestore(id, copy.id, undo.id)) throw new Error("That copy isn't kept any more.");
+          if (!o.store.beginRestore(id, copy.id, undo.id, await marksOf(box, true))) throw new Error("That copy isn't kept any more.");
         } catch (e) {
           await clearStaged(box).catch(() => {});
           o.onLog?.(id, `Could not restore a copy: ${messageOf(e)}`);
