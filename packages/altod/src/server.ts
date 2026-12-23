@@ -146,15 +146,17 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
     }
   }
   // Copies of files past their days, and at the start, before any file is open, folders no list names (a copy cut off).
+  // One that can't be deleted keeps none of the others: the next start tries it again.
+  const deleteCopy = (file: string, copy: string) =>
+    dropCopy(copyDir(hostDir(dataDir, file), copy)).catch((e: unknown) => log(`could not delete an old copy of ${printable(file)}: ${printable(String(e))}`));
   async function dropCopies() {
-    for (const c of store.dropCopies(now())) await dropCopy(copyDir(hostDir(dataDir, c.file), c.id));
+    for (const c of store.dropCopies(now())) await deleteCopy(c.file, c.id);
   }
   try {
     await dropCopies();
     for (const { id } of store.files()) {
-      const own = hostDir(dataDir, id);
       const kept = new Set(store.copies(id).map((c) => c.id));
-      for (const name of await readdir(join(own, "copies")).catch(() => [])) if (!kept.has(name)) await dropCopy(copyDir(own, name));
+      for (const name of await readdir(join(hostDir(dataDir, id), "copies")).catch(() => [])) if (!kept.has(name)) await deleteCopy(id, name);
     }
   } catch (e) {
     log(`could not delete old copies: ${printable(String(e))}`);

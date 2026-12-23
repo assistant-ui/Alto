@@ -134,19 +134,22 @@ and the host's record are separate commits. If the host stops after an app write
 ### File history
 
 A copy is the file's `liveworker.sqlite`, with the `-wal` or `-journal` SQLite left beside it, taken while the box is
-stopped and kept in `host/<id>/copies/`. A file keeps its last 20 copies, at most 1 GB together, each for 30 days. altod
-deletes older ones when it makes a copy, when it starts and once a day. Deleting a file deletes its copies.
+stopped and kept in `host/<id>/copies/`. A file keeps its last 20 copies, at most 1 GB together (the newest stays
+whatever its size), each for 30 days. altod deletes older ones when it makes a copy, when it starts and once a day.
+Deleting a file deletes its copies.
 
 A restore waits for the calls in the box to answer, stops the box, copies the file as it is now (which is what Undo puts
 back) and then puts the chosen copy in its place. Attachments and the sealing key stay as they are. The app keeps its
 current build, so data from before an update has `onUpgrade` run on it again. If altod stops halfway, the file's next
-call finishes the restore before the app runs.
+call finishes the restore before the app runs. If the chosen copy can't be read by then, the file goes back to how it was
+before the restore.
 
 An app that works with an outside service has no history here, as in the cloud: one whose manifest lists a host in
 `alto.network` or has `alto.connections`. Its files can hold that service's data or the keys to it, which signing out or
 removing a key must leave nowhere.
 
-If a copy can't be made (a full disk), an update goes on without it and the log says so, and a restore doesn't start.
+A copy is only made if it leaves 1 GB of the disk free (a tenth of a disk under 10 GB), so that copies never take the room
+the apps' own saves need. If one can't be made, an update goes on without it and the log says so, and a restore doesn't start.
 Copies are on the same disk as the file, so they don't replace a backup.
 
 ### Attachment storage and backups

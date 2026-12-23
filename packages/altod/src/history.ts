@@ -4,7 +4,7 @@
 // host's folder for the file, which the box can't reach and which goes with the file. The host never opens an app's
 // database, so it copies bytes and reads none of them.
 import { constants } from "node:fs";
-import { copyFile, lstat, mkdir, open, rename, rm } from "node:fs/promises";
+import { copyFile, lstat, mkdir, open, rename, rm, statfs } from "node:fs/promises";
 import { join } from "node:path";
 
 /** The LiveWorker's storage in its box's folder (the kit's box-entry.ts DATABASE). */
@@ -19,6 +19,11 @@ const FILES = [BOX_DATABASE, ...SIDECARS.map((s) => BOX_DATABASE + s)];
 const SHARED_MEMORY = `${BOX_DATABASE}-shm`;
 /** A copy on its way back into the box's folder, until it is whole there. */
 const STAGED = ".restore-";
+/** What a copy leaves free on its disk, which the apps' own saves need: this much, or a tenth of a disk under 10 GB. */
+const KEEP_FREE = 1024 ** 3;
+
+/** A copy that would leave too little free disk space isn't made. */
+export class NoRoom extends Error {}
 
 /** The folder one copy of a file is kept in. `own`: the host's folder for the file. */
 export const copyDir = (own: string, id: string) => join(own, "copies", id);
@@ -33,32 +38,51 @@ async function sync(path: string) {
 }
 
 /**
- * Copies the database's files from one folder into another, on disk before it returns; the bytes they take. On a
- * filesystem that shares blocks (APFS, Btrfs, XFS), a copy takes no room until one of the two changes. A box can't make
- * links, but one from before Pinboard refused them may hold one, so only plain files are copied.
+ * The database's files in a folder, and their bytes together. A box can't make links, but one from before Pinboard
+ * refused them may hold one, so only plain files count.
  */
-async function copyFiles(from: string, to: string, prefix = ""): Promise<number> {
+async function filesIn(dir: string): Promise<{ names: string[]; bytes: number }> {
+  const names: string[] = [];
   let bytes = 0;
   for (const name of FILES) {
-    const file = await lstat(join(from, name)).catch((e: NodeJS.ErrnoException) => {
+    const file = await lstat(join(dir, name)).catch((e: NodeJS.ErrnoException) => {
       if (e.code === "ENOENT" && name !== BOX_DATABASE) return undefined;
       throw e;
     });
     if (!file) continue;
     if (!file.isFile()) throw new Error(`${name} isn't a plain file.`);
-    await copyFile(join(from, name), join(to, prefix + name), constants.COPYFILE_FICLONE);
-    await sync(join(to, prefix + name));
+    names.push(name);
     bytes += file.size;
   }
+  return { names, bytes };
+}
+
+/**
+ * Copies files from one folder into another, on disk before it returns. On a filesystem that shares blocks (APFS,
+ * Btrfs, XFS), a copy takes no room until one of the two changes.
+ */
+async function copyFiles(names: string[], from: string, to: string, prefix = "") {
+  for (const name of names) {
+    await copyFile(join(from, name), join(to, prefix + name), constants.COPYFILE_FICLONE);
+    await sync(join(to, prefix + name));
+  }
   await sync(to);
-  return bytes;
+}
+
+/** Throws NoRoom where `bytes` more would leave the disk `dir` is on less than KEEP_FREE. */
+export async function checkRoom(dir: string, bytes: number): Promise<void> {
+  const { bavail, blocks, bsize } = await statfs(dir);
+  if (bavail * bsize - bytes < Math.min(KEEP_FREE, (blocks * bsize) / 10)) throw new NoRoom("It would leave too little free disk space.");
 }
 
 /** Copies a stopped box's database into `dir`; its size. Nothing of a copy that fails stays. */
 export async function takeCopy(box: string, dir: string): Promise<number> {
   try {
     await mkdir(dir, { recursive: true, mode: 0o700 });
-    return await copyFiles(box, dir);
+    const { names, bytes } = await filesIn(box);
+    await checkRoom(dir, bytes);
+    await copyFiles(names, box, dir);
+    return bytes;
   } catch (e) {
     await dropCopy(dir).catch(() => {});
     throw e;
@@ -67,18 +91,24 @@ export async function takeCopy(box: string, dir: string): Promise<number> {
 
 export const dropCopy = (dir: string) => rm(dir, { recursive: true, force: true });
 
-/** Brings a copy into a stopped box's folder beside its database, which stays as it is: what can fail (a full disk) fails here. */
-export async function stageCopy(dir: string, box: string): Promise<void> {
+/**
+ * Brings a copy of `bytes` into a stopped box's folder beside its database, which stays as it is: what can fail (a full
+ * disk, a copy that lost some of its bytes) fails here.
+ */
+export async function stageCopy(dir: string, bytes: number, box: string): Promise<void> {
   await clearStaged(box);
   try {
-    await copyFiles(dir, box, STAGED);
+    const files = await filesIn(dir);
+    if (files.bytes !== bytes) throw new Error("The copy isn't whole.");
+    await copyFiles(files.names, dir, box, STAGED);
   } catch (e) {
     await clearStaged(box).catch(() => {});
     throw e;
   }
 }
 
-async function clearStaged(box: string) {
+/** Deletes a copy brought in that isn't going to be put in place. */
+export async function clearStaged(box: string): Promise<void> {
   for (const name of FILES) await rm(join(box, STAGED + name), { force: true });
 }
 

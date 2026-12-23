@@ -192,7 +192,7 @@ function initializeStore(db: DatabaseSync) {
     END;
     CREATE TABLE IF NOT EXISTS copies (id TEXT PRIMARY KEY, file TEXT NOT NULL, at INTEGER NOT NULL, why TEXT NOT NULL, to_release TEXT, ran TEXT NOT NULL, bytes INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS copies_file ON copies (file, at);
-    CREATE TABLE IF NOT EXISTS file_history (file TEXT PRIMARY KEY, restoring TEXT, kept_ran TEXT);
+    CREATE TABLE IF NOT EXISTS file_history (file TEXT PRIMARY KEY, restoring TEXT, undo TEXT, kept_ran TEXT);
     CREATE TRIGGER IF NOT EXISTS forget_file_history AFTER DELETE ON files BEGIN
       DELETE FROM copies WHERE file = OLD.id;
       DELETE FROM file_history WHERE file = OLD.id;
@@ -233,8 +233,11 @@ function initializeStore(db: DatabaseSync) {
   });
   const copies = (file: string) => db.prepare("SELECT * FROM copies WHERE file = ? ORDER BY at DESC, rowid DESC").all(file).map(copyOf);
   const history = (file: string) => {
-    const r = db.prepare("SELECT restoring, kept_ran FROM file_history WHERE file = ?").get(file);
-    return { restoring: (r?.restoring as string | null | undefined) ?? null, keptRan: (r?.kept_ran as string | null | undefined) ?? null };
+    const r = db.prepare("SELECT restoring, undo, kept_ran FROM file_history WHERE file = ?").get(file);
+    return {
+      restoring: r?.restoring ? { copy: r.restoring as string, undo: r.undo as string } : undefined,
+      keptRan: (r?.kept_ran as string | null | undefined) ?? null,
+    };
   };
 
   return {
@@ -428,23 +431,23 @@ function initializeStore(db: DatabaseSync) {
       const gone = files.flatMap((f) => {
         const all = copies(f);
         const { restoring } = history(f);
-        const kept = new Set(keptCopies(all, now, restoring ? [restoring] : []));
+        const kept = new Set(keptCopies(all, now, restoring ? [restoring.copy, restoring.undo] : []));
         return all.filter((c) => !kept.has(c));
       });
       for (const c of gone) db.prepare("DELETE FROM copies WHERE id = ?").run(c.id);
       return gone;
     },
-    /** `restoring`: the copy a restore that was cut off is putting back. `keptRan`: the build that ran on the data, once that data is kept in a copy. */
+    /** `restoring`: the copy a restore under way is putting back, and the one of the file as it was before. `keptRan`: the build that ran on the data, once that data is kept in a copy. */
     history,
     setKeptRan(file: string, ran: string) {
       db.prepare("INSERT INTO file_history (file, kept_ran) VALUES (?, ?) ON CONFLICT (file) DO UPDATE SET kept_ran = excluded.kept_ran").run(file, ran);
     },
     /** From here the copy is what the file's data is to be, however far putting it there gets. False if it is off the list. */
-    beginRestore(file: string, copy: string): boolean {
+    beginRestore(file: string, copy: string, undo: string): boolean {
       return (
         db
-          .prepare("INSERT INTO file_history (file, restoring) SELECT file, id FROM copies WHERE file = ? AND id = ? ON CONFLICT (file) DO UPDATE SET restoring = excluded.restoring")
-          .run(file, copy).changes === 1
+          .prepare("INSERT INTO file_history (file, restoring, undo) SELECT file, id, ? FROM copies WHERE file = ? AND id = ? ON CONFLICT (file) DO UPDATE SET restoring = excluded.restoring, undo = excluded.undo")
+          .run(undo, file, copy).changes === 1
       );
     },
     /** The file's data is the copy's: the next box runs onUpgrade from the build that data last ran on, if that isn't the file's. */
@@ -453,7 +456,7 @@ function initializeStore(db: DatabaseSync) {
       try {
         db.prepare("UPDATE files SET ran = ?, updated = ? WHERE id = ?").run(c.ran, at, c.file);
         // Data on its way to a newer build is kept as it is already, in the copy it came from.
-        db.prepare("UPDATE file_history SET restoring = NULL, kept_ran = (SELECT ran FROM files WHERE id = ?1 AND ran <> build) WHERE file = ?1").run(c.file);
+        db.prepare("UPDATE file_history SET restoring = NULL, undo = NULL, kept_ran = (SELECT ran FROM files WHERE id = ?1 AND ran <> build) WHERE file = ?1").run(c.file);
         db.exec("COMMIT");
       } catch (e) {
         if (db.isTransaction) db.exec("ROLLBACK");

@@ -674,7 +674,7 @@ export declare function fileBlobObjects(dir: string): BlobObjects;
 export declare function keepsCopies(build: Pick<Deployed, "network" | "connections">): boolean;
 /** Why a call to GET or POST _history is refused, or undefined: only the file's owner, from Alto's own page (shellOnlyCall), while the build it runs is one keepsCopies says yes to. */
 export declare function historyCaller(method: string, isOwner: boolean, running?: Pick<Deployed, "network" | "connections">): { code: string; message: string; status: number } | undefined;
-/** Which of `copies` (newest first) stay at `now`: at most 20, 1 GB together, each for 30 days. Those in `held` stay whatever the limits say. */
+/** Which of `copies` (newest first) stay at `now`: at most 20, 1 GB together (the newest whatever its size), each for 30 days. Those in `held` stay whatever the limits say. */
 export declare function keptCopies<T extends { id: string; at: number; bytes: number }>(copies: readonly T[], now: number, held?: readonly string[]): T[];
 /** A copy as the shell reads it. `to`: for an update, the build that was about to run. */
 export declare function shownCopy(copy: { id: string; at: number; why: "update" | "restore"; to?: Release }): { id: string; at: number; why: "update" | "restore"; to?: Release };
