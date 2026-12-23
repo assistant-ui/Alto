@@ -1,0 +1,13 @@
+{
+  "name": "Shortcuts",
+  "short_name": "Shortcuts",
+  "description": "Turn notes into checklists and links into reading lists. Save the steps and run them again.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "alto": {
+    "apis": ["ai"],
+    "movesIn": true,
+    "actors": { "Shortcuts": { "main": "backend.js" } }
+  }
+}
