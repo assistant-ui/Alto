@@ -264,8 +264,10 @@ const BLANK_KNOWN_MS = 7 * 86400_000;
 /** The person has every file of the app they may own (AppStore.claimLiveWorker); those in Trash don't count. */
 const full = () => `You have ${LIMITS.liveWorkersPerUser} files of this app, the most you can own. Blank drafts count too. Move some to Trash, then try again.`;
 
-/** A restore under way (AppRunner #goOnRestoring): the copy going in, and the one of the file as it was before. */
-type Restoring = { copy: string; undo: string };
+/** A restore under way (AppRunner #goOnRestoring): the copy going in, the one of the file as it was before, and how often that copy was started on. */
+type Restoring = { copy: string; undo: string; tries?: number };
+/** A copy cut off this many times (a deploy, an eviction, a limit of the runtime's) isn't started again: the file opens without it. */
+const COPY_TRIES = 3;
 /** The facet a copy of the file is kept in (history.ts), beside its own, "app". */
 const copyFacet = (id: string) => `copy:${id}`;
 
@@ -867,6 +869,8 @@ export class AppRunner extends DurableObject<Env> {
       // Trash closes it to the web, as closing does: restored, it is closed, its webhook URL and signed URLs gone.
       this.#kv.delete("open-web");
       this.#kv.delete("hook");
+      // A copy or a restore under way ends first, as it would have: ending the facet would cut it off.
+      while (this.#copying) await this.#copyingNow();
       // Its live connections end with it, and its invites: nobody can answer one now.
       this.#stopFacet();
       await this.#endAllInvites(meta);
@@ -1562,9 +1566,16 @@ export class AppRunner extends DurableObject<Env> {
     return this.#kv.get<FileCopy[]>("copies") ?? [];
   }
 
-  /** When the oldest copy's days are over. */
+  /** The copies a restore under way reads: they stay until it is over, whatever the limits say. */
+  #heldCopies(): string[] {
+    const restoring = this.#kv.get<Restoring>("restoring");
+    return restoring ? [restoring.copy, restoring.undo] : [];
+  }
+
+  /** When the days of the oldest copy that may go are over. Never a held one's: past its days, it would wake this object at once, again and again. */
   #copiesDue(): number | undefined {
-    const oldest = this.#copies().at(-1);
+    const held = this.#heldCopies();
+    const oldest = this.#copies().filter((c) => !held.includes(c.id)).at(-1);
     return oldest && oldest.at + COPY_MS;
   }
 
@@ -1577,6 +1588,8 @@ export class AppRunner extends DurableObject<Env> {
     if (typeof body?.restore !== "string") return fail("bad-request", "Send { restore: <a copy's id> }.", 400);
     await this.#finishRestore();
     return this.#asCopier(async () => {
+      // Again after the waits above: the file may have gone to Trash meanwhile.
+      this.#mayRun();
       const copy = this.#copies().find((c) => c.id === body.restore);
       if (!copy) return fail("no-copy", "That copy isn't kept any more.", 404);
       let undo: FileCopy;
@@ -1588,11 +1601,12 @@ export class AppRunner extends DurableObject<Env> {
       } catch (e) {
         log("restore-refused", { app: meta.app, message: e instanceof Error ? e.message : String(e) });
         return fail("restore-failed", "Couldn't restore that copy. Nothing was changed. Try again.", 500);
+      } finally {
+        this.#stopCopier(copyFacet(copy.id));
       }
       this.#kv.put("restoring", { copy: copy.id, undo: undo.id } satisfies Restoring);
       const restored = await this.#goOnRestoring();
-      this.#dropCopies();
-      await this.#wakeForCopies();
+      await this.#tendCopies();
       return restored ? json({ restored: shownCopy(copy), undo: shownCopy(undo) }) : fail("restore-failed", "Couldn't restore that copy. The file is as it was.", 500);
     });
   }
@@ -1623,18 +1637,22 @@ export class AppRunner extends DurableObject<Env> {
     if (!this.#kv.get("restoring")) return;
     await this.#asCopier(async () => {
       // Another call may have finished it while this one waited.
-      if (this.#kv.get("restoring")) await this.#goOnRestoring();
+      if (!this.#kv.get("restoring")) return;
+      await this.#goOnRestoring();
+      await this.#tendCopies();
     });
   }
 
   /**
    * Puts the copy a restore names ("restoring") in place of the file's data, from the start however far it got before.
-   * One that can't go in leaves the file as it was, from the copy made of that; false then. Until one of the two is
-   * in, "restoring" stays and the app doesn't start (#dataFirst).
+   * One that can't go in, or was cut off COPY_TRIES times, leaves the file as it was, from the copy made of that; false
+   * then. Until one of the two is in, "restoring" stays and the app doesn't start (#dataFirst).
    */
   async #goOnRestoring(): Promise<boolean> {
-    const { copy, undo } = this.#kv.get<Restoring>("restoring")!;
+    const { copy, undo, tries = 0 } = this.#kv.get<Restoring>("restoring")!;
     try {
+      if (copy !== undo && tries >= COPY_TRIES) throw new Error(`It was cut off ${tries} times.`);
+      this.#kv.put("restoring", { copy, undo, tries: tries + 1 } satisfies Restoring);
       await this.#putBack(copy);
       return copy !== undo;
     } catch (e) {
@@ -1671,11 +1689,16 @@ export class AppRunner extends DurableObject<Env> {
     this.#tellUpdated();
   }
 
+  /** After a copy is made or a restore is over: what a file doesn't keep goes, and this object wakes for the next one. */
+  async #tendCopies(): Promise<void> {
+    this.#dropCopies();
+    await this.#wakeForCopies();
+  }
+
   /** Drops the copies past what a file keeps (keptCopies). */
   #dropCopies() {
     const copies = this.#copies();
-    const restoring = this.#kv.get<Restoring>("restoring");
-    const kept = keptCopies(copies, Date.now(), restoring ? [restoring.copy, restoring.undo] : []);
+    const kept = keptCopies(copies, Date.now(), this.#heldCopies());
     if (kept.length < copies.length) {
       // Off the list first: no copy on it is ever without its data.
       this.#kv.put("copies-gone", [...(this.#kv.get<string[]>("copies-gone") ?? []), ...copies.filter((c) => !kept.includes(c)).map((c) => c.id)]);
@@ -1704,22 +1727,27 @@ export class AppRunner extends DurableObject<Env> {
 
   /**
    * What comes before the app starts on the file's data, or nothing: a restore that was cut off is finished, and before
-   * a newer build's first run the file is copied as the build before left it (keepsCopies). Once per build that ran ("ran-kept"): a
-   * hook that throws has written some of its changes when it runs again. A copy that can't be made doesn't hold the
-   * update back.
+   * a newer build's first run the file is copied as the build before left it (keepsCopies). Once per build that ran
+   * ("ran-kept"): a hook that throws has written some of its changes when it runs again. A copy that can't be made, or
+   * is cut off COPY_TRIES times ("copy-tries"), doesn't hold the update back.
    */
   #dataFirst(running: Deployed): Promise<void> | undefined {
     if (this.#kv.get("restoring")) return this.#finishRestore();
     const ran = this.#kv.get<Ran>("ran");
     if (!ran || !releaseLess(releaseOf(ran), releaseOf(running)) || this.#kv.get("ran-kept") || !keepsCopies(running)) return undefined;
     return this.#asCopier(async () => {
+      // Counted before it starts: whatever cuts it off leaves no other word of it.
+      const tries = this.#kv.get<number>("copy-tries") ?? 0;
       try {
+        if (tries >= COPY_TRIES) throw new Error(`It was cut off ${tries} times.`);
+        this.#kv.put("copy-tries", tries + 1);
         await this.#keepCopy("update", running);
-        this.#dropCopies();
-        await this.#wakeForCopies();
+        await this.#tendCopies();
       } catch (e) {
         log("copy-failed", { app: running.did, message: e instanceof Error ? e.message : String(e) });
+        this.#deleteGoneCopies();
       }
+      this.#kv.delete("copy-tries");
       this.#kv.put("ran-kept", true);
     });
   }

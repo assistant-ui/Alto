@@ -78,11 +78,11 @@ export function HistorySheet({ appId, liveWorker, title, onClose }: { appId: str
       window.dispatchEvent(new CustomEvent(FILE_RESTORED, { detail: liveWorker }));
       setUndo(undoing ? null : done.undo);
       setNote(undoing ? "Back to how it was before the restore" : `Restored from ${when(copy)}`);
-      // It is restored whether the list can be read again or not.
-      await load().catch(() => {});
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      // Whether it went in or not: a copy may be gone from the list, and what it did to the file stands if the list can't be read.
+      await load().catch(() => {});
       setBusy(false);
       setAsking(null);
     }

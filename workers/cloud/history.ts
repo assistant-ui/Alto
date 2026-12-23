@@ -23,7 +23,7 @@ import { usesServices } from "../dashboard/src/lib/swbn/manifest";
 import type { Release } from "../dashboard/src/lib/swbn/release";
 import type { Deployed } from "./deploy";
 
-/** The most copies one file keeps, and their bytes together: past either, the oldest go. */
+/** The most copies one file keeps, and their bytes together: past either, the oldest go. The newest stays whatever its size: it is what Undo puts back. */
 const COPIES = 20;
 const COPIES_BYTES = 1024 ** 3;
 /** A copy is deleted this long after it was made (AppRunner alarm). */
@@ -54,7 +54,7 @@ export function keptCopies(copies: FileCopy[], now: number, held: readonly strin
   let bytes = 0;
   return copies.filter((c, i) => {
     bytes += c.bytes;
-    return held.includes(c.id) || (i < COPIES && bytes <= COPIES_BYTES && c.at > now - COPY_MS);
+    return held.includes(c.id) || (i < COPIES && (i === 0 || bytes <= COPIES_BYTES) && c.at > now - COPY_MS);
   });
 }
 
