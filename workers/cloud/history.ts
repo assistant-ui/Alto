@@ -31,8 +31,17 @@ const DAY_MS = 86400_000;
 const COPIES_BYTES = 1024 ** 3;
 /** And the most copies. A stop, far above what the rule leaves (keptCopies). */
 const COPIES = 200;
-/** A copy is deleted this long after it was made (AppRunner alarm). */
-export const COPY_MS = 30 * DAY_MS;
+/** Only the newest copy of a UTC day stays past its first 24 hours. */
+function expiresAt(at: number, newer?: number): number {
+  const sameDay = newer !== undefined && Math.floor(at / DAY_MS) === Math.floor(newer / DAY_MS);
+  return at + (sameDay ? 1 : 30) * DAY_MS;
+}
+
+/** The next copy to expire, even if the file has no more updates or schedules. */
+export function copiesDue(copies: readonly Pick<FileCopy, "at">[]): number | undefined {
+  if (!copies.length) return undefined;
+  return Math.min(...copies.map((c, i) => expiresAt(c.at, copies[i - 1]?.at)));
+}
 
 /** The build that last ran on some data, its onUpgrade done (AppRunner "ran"); `copies`: whether its files are copied (keepsCopies). */
 export type Ran = { bundleHash: string; version: string; build?: number; copies?: boolean };
@@ -62,8 +71,7 @@ export const shownCopy = ({ id, at, why, to }: FileCopy) => ({ id, at, why, ...(
  * stays whatever its size, for Undo to put back. Those in `held` do whatever the limits say: a restore is reading them.
  */
 export function keptCopies(copies: FileCopy[], now: number, held: readonly string[] = []): FileCopy[] {
-  const day = (c: FileCopy) => Math.floor(c.at / DAY_MS);
-  const due = copies.filter((c, i) => c.at > now - COPY_MS && (c.at > now - DAY_MS || i === 0 || day(c) !== day(copies[i - 1]!)));
+  const due = copies.filter((c, i) => expiresAt(c.at, copies[i - 1]?.at) > now);
   let bytes = 0;
   const past = due.findIndex((c, i) => (bytes += c.bytes) > COPIES_BYTES && i > 0);
   const kept = due.slice(0, past < 0 ? COPIES : Math.min(past, COPIES));

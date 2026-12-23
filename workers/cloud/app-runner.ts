@@ -44,7 +44,7 @@ import { NO_STORE, fail, json } from "./answers";
 import { forkAsk, forkCaller, forkTarget } from "./fork";
 import { shellOnlyCall } from "../dashboard/src/lib/shell-calls";
 import { COPIER, COPIER_CLASS, copyDatabase, type CopierStub, type CopySink, type CopySource, type CopyTable, type ReplaceSource } from "./fork-copy";
-import { COPY_MS, historyCaller, keepsCopies, keptCopies, shownCopy, type FileCopy, type Ran } from "./history";
+import { copiesDue, historyCaller, keepsCopies, keptCopies, shownCopy, type FileCopy, type Ran } from "./history";
 import type { KeysRefusal } from "./app-store";
 import { AGENT_REFUSED } from "./names";
 import { isOldStore, type AppPerson } from "./people";
@@ -458,8 +458,8 @@ export class AppRunner extends DurableObject<Env> {
     return (this.#schedulesOnce ??= new Schedules({
       exec: (query, ...params) => storage.sql.exec(query, ...params).toArray() as Record<string, unknown>[],
       setAlarm: (at) => {
-        // This object's one alarm is its oldest copy's last day too (history.ts).
-        const due = this.#copiesDue();
+        // The app's schedules and the next copy to expire share this object's one alarm.
+        const due = copiesDue(this.#copies());
         const next = at === null || (due !== undefined && due < at) ? due : at;
         return next === undefined ? storage.deleteAlarm() : storage.setAlarm(next);
       },
@@ -1638,12 +1638,6 @@ export class AppRunner extends DurableObject<Env> {
     return this.#kv.get<FileCopy[]>("copies") ?? [];
   }
 
-  /** When the oldest copy's days are over. */
-  #copiesDue(): number | undefined {
-    const oldest = this.#copies().at(-1);
-    return oldest && oldest.at + COPY_MS;
-  }
-
   /** GET _history: the file's copies. POST { restore }: its data is that copy's again, for everyone on it, and `undo` is the copy of what it was. */
   async #historyCall(request: Request, meta: Meta, isOwner: boolean): Promise<Response> {
     const refused = historyCaller(request.method, isOwner, this.#running());
@@ -1784,9 +1778,9 @@ export class AppRunner extends DurableObject<Env> {
     this.#kv.delete("copies-gone");
   }
 
-  /** Sets this object's alarm for its oldest copy's last day, unless it wakes sooner (alarm). */
+  /** Wakes for the next copy to expire unless the app already wakes sooner. */
   async #wakeForCopies(): Promise<void> {
-    const due = this.#copiesDue();
+    const due = copiesDue(this.#copies());
     if (due === undefined) return;
     const at = await this.ctx.storage.getAlarm();
     if (at !== null && at <= due) return;
