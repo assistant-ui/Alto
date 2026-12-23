@@ -62,6 +62,8 @@ export const REFUSAL_HEADER = "pinned-refusal";
 export const CAPACITY_REFUSAL = "instance-capacity";
 /** The LiveWorker's storage in its box's folder (box-entry.ts DATABASE). */
 const BOX_DATABASE = "liveworker.sqlite";
+/** The most a file's own SQLite may hold: the cloud's (workers/cloud/worker.ts LIMITS.storageBytes). */
+const STORAGE_BYTES = 256 * 1024 * 1024;
 
 /**
  * Where a box's SQLite is in its commits: its header's change counter, which SQLite bumps on each commit and never on a
@@ -285,7 +287,7 @@ export function fileObject(o: FilesOptions) {
       }
       const code = await readFile(codePath(o.dataDir, row.build), "utf8");
       const box = await createSandbox({
-        ...boxModules(code, row.className),
+        ...boxModules(code, row.className, { storageBytes: STORAGE_BYTES }),
         files: boxDir(o.dataDir, id),
         bindings: { [BOX_PLATFORM]: platform },
         outbound: boxOutbound(record.network, o.lookup),
@@ -476,12 +478,13 @@ const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 function answer(e: unknown, appCode: string, appStatus: number): Response {
   if (e instanceof FileError) return Response.json({ error: e.code, message: e.message }, { status: e.status });
   if (e instanceof NoMethodError) return Response.json({ error: "no-method", message: e.message }, { status: 404 });
-  if (e instanceof SandboxError) {
-    if (e.code === "handler-error") return Response.json({ error: appCode, message: e.message }, { status: appStatus });
+  if (e instanceof SandboxError && e.code !== "handler-error") {
     return Response.json({ error: `box-${e.code}`, message: `This file's box ended: ${e.message}` }, { status: 503, headers: { "retry-after": "1" } });
   }
   const message = messageOf(e);
-  // A write over the storage quota keeps the platform's code (the cloud's storage-full).
-  if (message.startsWith("storage-full: ")) return Response.json({ error: "storage-full", message: message.slice("storage-full: ".length) }, { status: 507 });
+  // A write over the storage quota keeps the platform's code (the cloud's storage-full), also one the app's fetch() or
+  // constructor let through, which Pinboard gives as its own words and the error's stack.
+  const full = /^(?:the box's fetch handler threw: Error: )?storage-full: (.*)/.exec(message);
+  if (full) return Response.json({ error: "storage-full", message: full[1] }, { status: 507 });
   return Response.json({ error: appCode, message }, { status: appStatus });
 }

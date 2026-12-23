@@ -70,12 +70,13 @@ export type BoxedLiveWorker = {
 /**
  * The modules, for a box, that run `className` out of `code` (a verified bundle's backend module), with `mainModule`
  * the one to start. The box runs Node 22.18 or later, which loads TypeScript, and starts in its own folder, where the
- * LiveWorker's storage is kept (liveworker.sqlite).
+ * LiveWorker's storage is kept (liveworker.sqlite). `storageBytes`: its storage quota, as backendModules takes it; none
+ * without it. It is checked in the box, beside the app's code, which can write its folder's files past it.
  */
-export function boxModules(code: string, className: string): { modules: Record<string, string>; mainModule: string } {
+export function boxModules(code: string, className: string, options: { storageBytes?: number } = {}): { modules: Record<string, string>; mainModule: string } {
   if (!CLASS_NAME.test(className)) throw new TypeError(`boxModules: ${JSON.stringify(className)} isn't a class name; pass the one the manifest's alto.actors names.`);
   const modules: Record<string, string> = { "box-entry.ts": entry, "box-wire.ts": boxWire, "cloudflare-workers.ts": cloudflareWorkers, "durable-sql.ts": durableSql };
-  for (const [path, { js }] of Object.entries(backendModules(code, [className], { attachFirst: true }))) modules[path] = js;
+  for (const [path, { js }] of Object.entries(backendModules(code, [className], { ...options, attachFirst: true }))) modules[path] = js;
   return { modules, mainModule: "box-entry.ts" };
 }
 

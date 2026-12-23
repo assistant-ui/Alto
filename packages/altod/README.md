@@ -99,6 +99,11 @@ Anything else is refused at `start`, before altod serves.
     For `Content-Encoding: gzip` or `Content-Encoding: br`, the box reads the decoded body and sees the original
     headers. The box's response limit applies to the decoded bytes.
   - It has memory and time limits. A box that crashes or passes a limit is started again on the next call.
+  - Its SQLite holds at most 256 MB, as in the cloud. A write that would grow it past that is undone and fails with
+    `storage-full` (507). Reads, deletes and writes that don't grow it still work, so a full file can be cleaned up.
+    Blobs don't count towards it; they have a limit of their own (1 GB).
+  - Group writes with `ctx.storage.transactionSync()`. A raw `BEGIN` fails, and a raw `SAVEPOINT` ends with its
+    `exec()` call. The cloud refuses both.
 - **Streams answers.** A body reaches the caller as the app writes it, so Statewire's HTTP transport stays live
   through the shell. An open stream can outlast a call's time limit, and its box makes it on a tenth of a core. A stream ends,
   in an error, at its first chunk after the sign-in it was opened with ends: `altod revoke` or `passwd`, or for an
@@ -418,6 +423,13 @@ characters shown as escapes, so it can't write your clipboard or forge a log lin
 
 Known limits:
 
+- The storage limit is checked in the box, beside the app's code. It stops a buggy app, not a hostile one: code in a
+  box can write files of any size in its own folder (with `node:fs`, `node:sqlite` or SQL's `ATTACH`) and fill the
+  disk.
+- A single SQL statement is checked after it runs, so until it's undone it can take more disk than the limit: 3 GB in
+  one test, before `--call-ms` stopped it. After such a stop, the space is freed at the file's next call.
+- A file that passed 256 MB before altod had the limit still opens. But if an update's `onUpgrade` or constructor needs
+  more room in it, every call fails with `upgrade-failed`, deletes included.
 - A new device can read a kept bundle without signing in at `/apps/<hash>.wbn`. GET serves
   the whole bundle or a single byte range. HEAD gives the full size. Someone who knows a public app's hash can tell
   whether this host keeps it.
