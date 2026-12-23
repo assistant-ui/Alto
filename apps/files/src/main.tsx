@@ -758,7 +758,8 @@ function Trash({ v }: { v: typeof shown }) {
             size="sm"
             onClick={async () => {
               if (!(await confirmIt(`Delete ${t.title} forever?`, "It's deleted for good, for everyone who had access. This can't be undone.", "Delete forever"))) return;
-              await run(() => alto.files.purge(t.key), `Couldn't delete ${t.title}`);
+              // As it was shown: put back and deleted again meanwhile, it stays.
+              await run(() => alto.files.emptyTrash([t]), `Couldn't delete ${t.title}`);
               await loadTrash();
             }}
           >

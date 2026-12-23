@@ -3,6 +3,8 @@
 // else when the page is hidden and its work done),
 // and the install affordances (beforeinstallprompt on Chromium, a Share-sheet hint on iOS Safari).
 import { useSyncExternalStore } from "react";
+import { fileShellError } from "./error-filing";
+import { errorMessage } from "./error-reports";
 import { appsInUse } from "./tabs";
 import { onActivity, workInFlight } from "./work";
 
@@ -92,7 +94,12 @@ export function appVisible(did: string) {
 }
 
 async function register() {
-  const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+  // Refused where the browser blocks workers, and failed when sw.js didn't load: Alto runs without it, and the next
+  // load tries again.
+  const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch((e: unknown) => {
+    if (navigator.onLine) fileShellError("service-worker", errorMessage(e));
+  });
+  if (!reg) return;
   registration = reg;
   const fill = () => reg.active?.postMessage({ type: "CACHE_LAZY" });
   void navigator.serviceWorker.ready.then(() => {

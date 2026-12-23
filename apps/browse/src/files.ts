@@ -113,53 +113,73 @@ export const missingFrom = (index: FileIndex, place: Place, query: string, state
 const shows = (place: Place, query: string, host: string) => !!query || (place.at === "folder" ? host === place.host : place.at === "trash" ? host === "cloud" : place.at !== "recents" && place.at !== "apps");
 
 /**
- * What of the Alto cloud isn't in the index while the rest is (the shell's, in no SDK type yet): `filesComing`, the apps, by
- * DID, whose store is still being asked, and `filesSilent`, in words, and `silentDids` the ones whose store didn't answer.
+ * What of the Alto cloud isn't in the index while the rest is (the shell's, in no SDK type yet): the apps, by DID, whose store
+ * is still being asked (`filesComing`), and the ones whose store didn't answer (`silentDids`; a shell from before Dec 23,
+ * 2026, 10 AM PT has them in words alone, `filesSilent`). `kept`: the hosts still being asked whose files were all here before.
  */
-type CloudParts = { filesComing?: string[]; filesSilent?: string; silentDids?: string[]; kept?: true };
-export const filesComing = (index: FileIndex) => (index as CloudParts).filesComing ?? [];
-export const filesSilent = (index: FileIndex) => (index as CloudParts).filesSilent;
+type CloudParts = { filesComing?: string[]; filesSilent?: string; silentDids?: string[]; kept?: string[] };
+const partsOf = (index: FileIndex) => index as CloudParts;
+export const filesComing = (index: FileIndex) => partsOf(index).filesComing ?? [];
+/** The cloud's apps that didn't answer, in words: "Canvas and 1 other app". Undefined when all did. */
+export function silentApps(index: FileIndex): string | undefined {
+  const dids = partsOf(index).silentDids;
+  if (!dids) return partsOf(index).filesSilent;
+  const names = (appsOf(index) ?? []).filter((a) => dids.includes(a.did)).map((a) => a.name);
+  const others = dids.length - names.length;
+  return dids.length ? new Intl.ListFormat("en").format([...names, ...(others > 0 ? [`${others} ${names.length ? "other " : ""}${others > 1 ? "apps" : "app"}`] : [])]) : undefined;
+}
 
-/**
- * The hosts of what a place, or a search, shows that have nothing of theirs here yet, or not all: it isn't empty, nor to be
- * counted. One asked again keeps its files till it answers (keepingWhile).
- */
-export const awaited = (index: FileIndex, place: Place, query: string) => {
-  const more = filesComing(index).length > 0 && !(index as CloudParts).kept;
-  return index.hosts.filter((h) =>
-    stateOf(index, h.id) === "loading" ? ![...index.files, ...index.folders].some((x) => x.host === h.id) : more && h.id === "cloud",
-  ).filter((h) => shows(place, query, h.id));
-};
+/** Whether a host's files were all here when it was last asked, or are now. */
+const isWhole = (index: FileIndex, host: string) => partsOf(index).kept?.includes(host) || (!stateOf(index, host) && !(host === "cloud" && filesComing(index).length));
+const isAsked = (index: FileIndex, host: string) => stateOf(index, host) === "loading" || (host === "cloud" && filesComing(index).length > 0);
+
+/** The hosts of what a place, or a search, shows that may have more than is here: it isn't empty, nor to be counted. One asked again keeps its files till it answers (keepingWhile). */
+export const awaited = (index: FileIndex, place: Place, query: string) => index.hosts.filter((h) => isAsked(index, h.id) && !isWhole(index, h.id) && shows(place, query, h.id));
 /** Whether all there is on a host is here to be counted. */
-export const isCounted = (index: FileIndex, host: string) => !awaited(index, { at: "folder", host, folder: "" }, "").length;
+export function isCounted(index: FileIndex, host: string): boolean {
+  const place: Place = { at: "folder", host, folder: "" };
+  return !awaited(index, place, "").length && !unlisted(index, place, "");
+}
 
 /** What to say of the files that couldn't be listed of what a place, or a search, shows. Undefined when none. */
 export function unlisted(index: FileIndex, place: Place, query: string): string | undefined {
   const hosts = missingFrom(index, place, query, "unreachable").map((h) => h.label);
-  const apps = shows(place, query, "cloud") && place.at !== "trash" ? filesSilent(index) : undefined;
+  const apps = shows(place, query, "cloud") && place.at !== "trash" ? silentApps(index) : undefined;
   if (!hosts.length) return apps && `Couldn't list the files of ${apps}.`;
   return `Couldn't list the files on ${new Intl.ListFormat("en").format(hosts)}${apps ? `, nor those of ${apps}` : ""}.`;
 }
 
 /** The same two for one app's files, wherever each is: whether some may still come, and what to say of those that couldn't be listed. */
 export const appAwaited = (index: FileIndex, did: string) =>
-  (filesComing(index).includes(did) && !(index as CloudParts).kept) || hostsThat(index, "loading").some((h) => ![...index.files, ...index.folders].some((x) => x.host === h.id));
+  index.hosts.some((h) => !isWhole(index, h.id) && (stateOf(index, h.id) === "loading" || (h.id === "cloud" && filesComing(index).includes(did))));
 export function appUnlisted(index: FileIndex, did: string): string | undefined {
   const hosts = hostsThat(index, "unreachable").map((h) => h.label);
   if (hosts.length) return `Couldn't list the files on ${new Intl.ListFormat("en").format(hosts)}.`;
-  return (index as CloudParts).silentDids?.includes(did) ? "Couldn't list its files." : undefined;
+  const { silentDids, filesSilent } = partsOf(index);
+  return (silentDids ? silentDids.includes(did) : filesSilent) ? "Couldn't list its files." : undefined;
 }
 
-/** `next`, with what was listed before (`was`) of the hosts, and of the cloud's apps, still being asked again: their files stay until they answer. */
+/**
+ * `next`, with what was listed before (`was`) of the hosts, and of the cloud's apps, still being asked again: their files stay
+ * until they answer, and those of an app that doesn't stay too, which is said.
+ */
 export function keepingWhile(next: FileIndex, was: FileIndex | undefined): FileIndex {
+  if (!was) return next;
   const asked = new Set(hostsThat(next, "loading").map((h) => h.id));
-  const apps = filesComing(next);
-  if (!was || (!asked.size && !apps.length)) return next;
-  const files = was.files.filter((f) => asked.has(f.host) || (f.host === "cloud" && apps.includes(f.app.did)));
-  const kept = new Set(files.map((f) => f.key));
-  // All of the cloud's were here before, so these are too; one that didn't answer then still hasn't.
-  const whole = !stateOf(was, "cloud") && (!filesComing(was).length || (was as CloudParts).kept);
-  return { ...next, ...(apps.length && whole ? { kept: true, filesSilent: filesSilent(was), silentDids: (was as CloudParts).silentDids } : {}), files: [...next.files.filter((f) => !kept.has(f.key)), ...files], folders: [...next.folders.filter((d) => !asked.has(d.host)), ...was.folders.filter((d) => asked.has(d.host))] };
+  const coming = filesComing(next);
+  // One that didn't answer before still hasn't while it is asked again.
+  const silent = [...new Set([...(partsOf(next).silentDids ?? []), ...(partsOf(was).silentDids ?? []).filter((did) => coming.includes(did) || asked.has("cloud"))])];
+  if (!asked.size && !coming.length && !silent.length) return next;
+  const files = was.files.filter((f) => asked.has(f.host) || (f.host === "cloud" && (coming.includes(f.app.did) || silent.includes(f.app.did))));
+  const keys = new Set(files.map((f) => f.key));
+  const kept = next.hosts.map((h) => h.id).filter((h) => isAsked(next, h) && isWhole(was, h));
+  return {
+    ...next,
+    ...(partsOf(next).silentDids || silent.length ? { silentDids: silent } : {}),
+    ...(kept.length ? { kept } : {}),
+    files: [...next.files.filter((f) => !keys.has(f.key)), ...files],
+    folders: [...next.folders.filter((d) => !asked.has(d.host)), ...was.folders.filter((d) => asked.has(d.host))],
+  } as FileIndex;
 }
 
 /** Whether a host keeps a folder's color and icon (the shell's `looks`, in no SDK type yet): an older shell drops them. */
@@ -270,7 +290,9 @@ export function sharingOf(f: IndexedFile, named = false): Choice[] {
   const link = hasLink(f);
   // One shared with nobody named and by no link is shared all the same: its host says so and no more.
   const people = (peopleIn(f)?.count ?? 0) > 1 || (!!f.role && f.role !== "owner") || (!!f.shared && !link);
-  return say(!people && !link && !f.openWeb && SHARING.none, people && SHARING.people, link && SHARING.link, !named && f.openWeb && SHARING.web);
+  // Only its host's word makes it theirs alone: a cloud file its app hasn't listed says nothing of who is in it.
+  const listed = f.host === "device" || f.role !== undefined;
+  return say(listed && !people && !link && !f.openWeb && SHARING.none, people && SHARING.people, link && SHARING.link, !named && f.openWeb && SHARING.web);
 }
 /** Whose a file shared with the person is. */
 const sharerOf = (f: IndexedFile) => peopleIn(f)?.people.find((p) => p.role === "owner" && !p.you)?.name;

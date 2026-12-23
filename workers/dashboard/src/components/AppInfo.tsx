@@ -257,8 +257,8 @@ function Held({ app, files: all, tree, onOpen, keeps }: { app: AppSummary; files
   return (
     <section>
       <h4>
-        {/* No count while there may be more. */}
-        Files {(whole || missing || failed) && <span>{files.length}</span>}
+        {/* No count while there may be more, or some couldn't be listed. */}
+        Files {whole && <span>{files.length}</span>}
       </h4>
       {problem && (
         <p className={aboutProblem} role="alert">

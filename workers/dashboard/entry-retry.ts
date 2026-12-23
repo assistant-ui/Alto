@@ -12,8 +12,8 @@ const PAUSES = [500, 1000, 2000, 4000, 8000];
 // deploy, and after a rollback, some of Cloudflare's machines still run the other version: one answers the page and
 // another, which doesn't have its files, answers 404 for its script or stylesheet.
 // - Its script: the page would stay blank, so it loads itself again after a pause: from either version, a page whose
-//   files are there. Never once something is drawn. Tries over a minute old don't count; without sessionStorage nothing
-//   counts them, so there are none.
+//   files are there. Never once something is drawn. Tries over a minute old don't count; without sessionStorage (or with
+//   startup.ts's stand-in, which a reload empties) nothing counts them, so there are none.
 // - Its stylesheet: the page draws without it, so the sheet alone is asked for again, never the page.
 // Only what the page's HTML names, until the page has loaded: a lazy chunk is asked for again on its own
 // (src/lib/chunk-retry.ts).
@@ -42,6 +42,7 @@ export const ENTRY_RETRY = `{
     if (window.altoRetrying || !(t instanceof HTMLScriptElement && t.type === "module")) return;
     let tries = PAUSES.length;
     try {
+      if (window.altoNoStorage) throw 0;
       const last = JSON.parse(sessionStorage.getItem(KEY) || "{}");
       tries = Date.now() - last.at < 60000 ? last.tries : 0;
       sessionStorage.setItem(KEY, JSON.stringify({ tries: tries + 1, at: Date.now() }));

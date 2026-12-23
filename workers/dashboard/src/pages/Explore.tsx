@@ -9,16 +9,59 @@ import "../../explore/ds/bundle.css?scoped";
 import "../../explore/explore.css?scoped";
 import "../../../../apps/examples/gallery/diagram.css?scoped";
 import "../../explore/dark.css?scoped";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router";
-import { Explore as LandingPage } from "../../explore/Explore";
+import { copyOf } from "../../app-moves";
+import { Explore as LandingPage, type InShell } from "../../explore/Explore";
 import type { Page } from "../../explore/pages";
+import { listApps, onAppsChanged, type AppSummary } from "../lib/apps";
+import { loadCatalog, storeApp, useStoreAccess, type CatalogApp } from "../lib/catalog";
 import { useAccount } from "../lib/cloud";
+import { say } from "../lib/say";
+import { useOpenApp } from "../lib/use-open-app";
 import { onThemeChanged, setTheme, shellScheme } from "../lib/theme";
+
+const failed = (e: unknown) => say(e instanceof Error ? e.message : String(e), true);
+
+/**
+ * The App Store behind Explore's list, for its members: an app's + adds it to the person's apps, right there, and says
+ * so; one that is here has a tick, which opens it. By name, as Explore's list has no DIDs. Undefined for anyone else,
+ * whose + goes to Home or to sign-in as on the landing page.
+ */
+function useStore(): InShell["store"] {
+  const access = useStoreAccess();
+  const { launch } = useOpenApp(failed);
+  const [catalog, setCatalog] = useState<CatalogApp[]>();
+  const [apps, setApps] = useState<AppSummary[]>([]);
+  useEffect(() => {
+    if (!access) return;
+    let stale = false;
+    void loadCatalog().then((list) => !stale && setCatalog(list), () => {});
+    const read = () => void listApps().then((list) => !stale && setApps(list), () => {});
+    read();
+    const off = onAppsChanged(read);
+    return () => {
+      stale = true;
+      off();
+    };
+  }, [access]);
+  if (!access || !catalog) return undefined;
+  const listed = (name: string) => catalog.find((c) => c.name === name);
+  const copy = (name: string) => {
+    const c = listed(name);
+    return c && copyOf(apps, c.id);
+  };
+  return {
+    has: (name) => (listed(name) ? !!copy(name) : undefined),
+    add: (name) => void storeApp(listed(name)!).then(() => say(`${name} added`), failed),
+    open: (name) => void launch(copy(name)!.id),
+  };
+}
 
 export function Explore({ page }: { page: Page }) {
   const navigate = useNavigate();
   const member = useAccount().status === "signed-in";
+  const store = useStore();
   const dark = useSyncExternalStore(onThemeChanged, shellScheme) === "dark";
   // Each of the three starts at its top: the shell's page is what scrolls.
   useEffect(() => void document.querySelector(".main")?.scrollTo(0, 0), [page]);
@@ -26,7 +69,7 @@ export function Explore({ page }: { page: Page }) {
     // The landing page says of its document that it scrolls and is as tall as the window: here the shell's page scrolls, and this fills it.
     // Its ground runs up under the shell's bars, which float over the page. Each with !, as the page's own styles are outside a layer and would win.
     <div className="explore-page flex-1 min-w-0 box-border! min-h-[calc(100%_+_var(--header-h))]! overflow-visible! -mt-[var(--header-h)]! pt-[var(--header-h)]!" data-ds-root data-theme={dark ? "dark" : "light"}>
-      <LandingPage shell={{ page, member, dark, setDark: (on) => setTheme(on ? "dark" : "light"), go: (path) => void navigate(path) }} />
+      <LandingPage shell={{ page, member, dark, setDark: (on) => setTheme(on ? "dark" : "light"), go: (path) => void navigate(path), store }} />
     </div>
   );
 }

@@ -5,7 +5,7 @@ import { useAccounts } from "../lib/accounts";
 import { deleteChat, listChats, type Chat } from "../lib/chats";
 import { listDevApps, onDevAppsChanged, type DevAppSummary } from "../lib/dev-store";
 import { openHomeFile, type HomeFile } from "../lib/files";
-import { isIosSafari, isStandalone, promptInstall, usePwa } from "../lib/pwa";
+import { applyUpdate, isIosSafari, isStandalone, promptInstall, usePwa } from "../lib/pwa";
 import { setHomeView, useHomeView } from "../lib/home-view";
 import { openQuickOpen } from "../lib/sandbox";
 import { say } from "../lib/say";
@@ -19,7 +19,7 @@ import { AgentDots } from "./AgentDots";
 import { AppIcon } from "./AppIcon";
 import { Avatar } from "./Avatar";
 import { Button, IconButton } from "./Button";
-import { AltoMenu, ViewMenu } from "./HeaderMenus";
+import { AltoMenu } from "./HeaderMenus";
 import { ConfirmDialog } from "./HomeSheets";
 import { Menu, MenuItem, MenuLabel, MenuSeparator, MenuSub } from "./Menu";
 import { useHelp } from "./Help";
@@ -40,15 +40,14 @@ const RECENTS = 20;
 
 /**
  * Alto's sidebar, in a left panel along the window's start: whether it is open, kept for this device. On a `phone` it is
- * a sheet instead, over every page but an open app, which has the whole of it, and going anywhere puts it away, as does
+ * a sheet instead, over any page, and going anywhere puts it away, as does
  * what acts on the page under it: Tips, a pick in View, the iOS install hint. ⌘B or Ctrl+B opens and closes it, but on a
  * page with a left panel of its own (Developer), which has the key.
  */
 export function useNavSidebar(phone: boolean) {
-  const { pathname, key } = useLocation();
+  const { key } = useLocation();
   const [kept, set] = useKept("alto:nav-sidebar", true);
   const [up, setUp] = useState(false);
-  const shown = !phone || !activeAppId(pathname);
   const hasKey = !useLeftPanelOnPage();
   const view = useHomeView();
   useEffect(() => setUp(false), [key, phone, view]);
@@ -59,7 +58,7 @@ export function useNavSidebar(phone: boolean) {
   }, []);
   const toggle = () => (phone ? setUp((was) => !was) : set((was) => !was));
   useEffect(() => {
-    if (!shown || !hasKey) return;
+    if (!hasKey) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key?.toLowerCase() !== "b" || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.defaultPrevented) return;
       if (document.querySelector("dialog:modal")) return;
@@ -80,7 +79,7 @@ export function useNavSidebar(phone: boolean) {
     if (pressed.current) document.querySelector<HTMLElement>(`${open ? ".nav-sidebar" : ".header"} .nav-toggle`)?.focus();
     pressed.current = false;
   }, [open]);
-  return { shown, hasKey, phone, open, sheet: phone && up, set, setSheet: setUp, press };
+  return { hasKey, phone, open, sheet: phone && up, set, setSheet: setUp, press };
 }
 
 /** The sidebar's toggle: at the header's start, or at the end of the sidebar's top while it is open. */
@@ -89,8 +88,8 @@ export function NavToggle({ nav: { open, hasKey, press } }: { nav: ReturnType<ty
   return <IconButton className="nav-toggle" label={label} tip={label} shortcut={hasKey ? "mod+b" : undefined} icon={open ? "sidebar-left" : "layout-align-left"} onClick={press} />;
 }
 
-// The kit's sidebar (alto-ui/kit/sidebar.css) in the shell: its type, its hairline, and the shell's own icons and faces at the kit's sizes.
-const navLook = "nav-sidebar flex-1 min-h-0 text-ui leading-ui [--icon:16px] [&_.sidebar-name>span]:overflow-visible! [&_.sidebar-foot]:[--line:var(--border)] [&_.icon-tile]:rounded-xs [&_.sidebar-account>.avatar]:w-5 [&_.sidebar-account>.avatar]:h-5 [&_.sidebar-account>.avatar]:border-none [&_.sidebar-account>.avatar]:bg-foreground [&_.sidebar-account>.avatar]:text-background [&_.sidebar-account>.avatar]:text-[length:9px]";
+// The kit's sidebar (alto-ui/kit/sidebar.css) in the shell: its type, its hairline, and the shell's own icons and faces at the kit's sizes. A section's button that has its blue dot (a filter is set) shows without the pointer, so the dot is seen.
+const navLook = "nav-sidebar flex-1 min-h-0 text-ui leading-ui [--icon:16px] [&_.sidebar-end:has([data-badge=on])]:opacity-100! [&_.sidebar-name>span]:overflow-visible! [&_.sidebar-foot]:[--line:var(--border)] [&_.icon-tile]:rounded-xs [&_.sidebar-account>.avatar]:w-5 [&_.sidebar-account>.avatar]:h-5 [&_.sidebar-account>.avatar]:border-none [&_.sidebar-account>.avatar]:bg-foreground [&_.sidebar-account>.avatar]:text-background [&_.sidebar-account>.avatar]:text-[length:9px]";
 
 /**
  * The header and the page (`children`) with the sidebar in a left panel beside them (Panels.tsx Split). While it is open
@@ -220,22 +219,25 @@ function Places({ onHome, sheet }: { onHome: boolean; sheet?: boolean }) {
         </SidebarItem>
       }
       foot={
-        start ? (
-          <div className="flex flex-col gap-2 p-2">
-            <Button className={wide} onClick={add.start}>
-              Create
-            </Button>
-            <Button className={`${wide} bg-transparent! text-foreground! [box-shadow:inset_0_0_0_1px_var(--border)] hover:bg-hover!`} onClick={() => signIn()}>
-              Log in
-            </Button>
-          </div>
-        ) : (
-          // The person, and beside them Install, where this browser can install Alto as an app of its own.
+        <>
+          {/* The person, and beside them Update, while a new version waits, and Install, where this browser can install Alto as an app of its own. */}
           <div className="flex items-center gap-1 [&>.sidebar-account]:flex-1 [&>.sidebar-account]:min-w-0">
             <Person onHome={onHome} />
+            <Update />
             <Install />
           </div>
-        )
+          {/* Signed out, in a phone's sheet: Create and Log in under them, each as wide as the sheet. */}
+          {start && (
+            <div className="flex flex-col gap-2 pt-2">
+              <Button className={wide} onClick={add.start}>
+                Create
+              </Button>
+              <Button className={`${wide} bg-transparent! text-foreground! [box-shadow:inset_0_0_0_1px_var(--border)] hover:bg-hover!`} onClick={() => signIn()}>
+                Log in
+              </Button>
+            </div>
+          )}
+        </>
       }
     >
       <Recents />
@@ -276,11 +278,11 @@ const SearchButton = ({ onPick }: { onPick?: () => void }) => (
 
 const failed = (e: unknown) => say(e instanceof Error ? e.message : String(e), true);
 
-/** The person: the first signed-in account's face and name, or a guest's. A press opens Alto's menu over it, as the header's face does: on Home its View opens the View menu, and Help is rows beside it. */
+/** The person: the first signed-in account's face and name, or a guest's. A press opens Alto's menu over it, as the header's face does, with Help as rows beside it. */
 function Person({ onHome }: { onHome: boolean }) {
   const first = useAccounts().accounts[0];
   const button = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState<"alto" | "view" | null>(null);
+  const [open, setOpen] = useState(false);
   const help = useHelp();
   const who = first?.label ?? "Guest";
   return (
@@ -292,14 +294,28 @@ function Person({ onHome }: { onHome: boolean }) {
         media={<Avatar label={who} image={first?.image} text={who.slice(0, 2)} />}
         aria-label={first ? `${PRODUCT_NAME} menu: ${who}` : `${PRODUCT_NAME} menu: not signed in`}
         aria-haspopup="menu"
-        aria-expanded={open !== null}
-        onClick={() => setOpen((o) => (o ? null : "alto"))}
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
       />
-      {open === "view" && <ViewMenu anchor={button.current} align="start" onClose={() => setOpen(null)} />}
       {/* Help's rows: the tips are Home's, and Install is the button beside the person. */}
-      {open === "alto" && <AltoMenu anchor={button.current} align="start" onHome={onHome} onClose={() => setOpen(null)} onView={() => setOpen("view")} help={help.actions.filter((a) => a.icon !== "download-01" && (onHome || a.icon !== "bulb"))} />}
+      {open && <AltoMenu anchor={button.current} align="start" onHome={onHome} onClose={() => setOpen(false)} help={help.actions.filter((a) => a.icon !== "download-01" && (onHome || a.icon !== "bulb"))} />}
       {help.video}
     </>
+  );
+}
+
+/** Update available, while a new version of Alto waits: a press loads it. In a gradient, so it is seen beside the quiet buttons. */
+function Update() {
+  const { updateReady } = usePwa();
+  if (!updateReady) return null;
+  return (
+    <IconButton
+      icon="refresh"
+      label="Update available"
+      tip={`Update available: reload ${PRODUCT_NAME}`}
+      className="size-7! text-white! [background:linear-gradient(135deg,#4a79d8,#a855f7_55%,#ec4899)]! [transition:filter_150ms_ease-in-out] hover:[filter:brightness(1.1)] [&_svg]:size-4"
+      onClick={applyUpdate}
+    />
   );
 }
 
@@ -333,10 +349,9 @@ function More({ name, children }: { name: string; children: ReactNode }) {
 /** One of Recents: a file opened here, a draft, or a conversation with the assistant that has a name. */
 type Recent = { at: number; name: string } & ({ kind: "file"; file: HomeFile } | { kind: "draft"; draft: DevAppSummary } | { kind: "chat"; chat: Chat });
 
-/** How Recents shows, kept on this device, after Agentbase's Filter and sort: which kind, how far back, its groups and its order. */
-type RecentsView = { kind: "all" | Recent["kind"]; since: "any" | "day" | "week" | "month"; group: "none" | "date" | "kind"; sort: "recent" | "name" };
-const KINDS: { value: RecentsView["kind"]; label: string }[] = [
-  { value: "all", label: "Everything" },
+/** How Recents shows, kept on this device, after Agentbase's Filter and sort: which kinds (any number of them; none is every kind), how far back, its groups and its order. */
+type RecentsView = { kinds: Recent["kind"][]; since: "any" | "day" | "week" | "month"; group: "none" | "date" | "kind"; sort: "recent" | "name" };
+const KINDS: { value: Recent["kind"]; label: string }[] = [
   { value: "file", label: "Files" },
   { value: "draft", label: "Drafts" },
   { value: "chat", label: "Chats" },
@@ -385,7 +400,8 @@ function Recents() {
   const [chats, setChats] = useState<Chat[]>([]);
   const readChats = () => void listChats().then(setChats, () => {});
   useEffect(readChats, [pathname]);
-  const [view, setView] = useKept<RecentsView>("alto:recents", { kind: "all", since: "any", group: "none", sort: "recent" });
+  const [view, setView] = useKept<RecentsView>("alto:recents", { kinds: [], since: "any", group: "none", sort: "recent" });
+  const filtered = view.kinds.length > 0 || view.since !== "any";
   const [filter, setFilter] = useState<HTMLElement | null>(null);
   const [deleting, setDeleting] = useState<DevAppSummary>();
   const tab = activeAppId(pathname);
@@ -399,7 +415,7 @@ function Recents() {
     ];
     const since = SINCE.find((s) => s.value === view.since)!.days;
     return all
-      .filter((r) => (view.kind === "all" || r.kind === view.kind) && (since === Infinity || now - r.at < since * DAY))
+      .filter((r) => (!view.kinds.length || view.kinds.includes(r.kind)) && (since === Infinity || now - r.at < since * DAY))
       .sort((a, b) => b.at - a.at)
       .slice(0, RECENTS)
       .sort((a, b) => (view.sort === "name" ? a.name.localeCompare(b.name) : b.at - a.at));
@@ -505,9 +521,9 @@ function Recents() {
     ));
   return (
     <>
-      <SidebarSection label="Recents" end={<IconButton size="sm" icon="filter-horizontal" label="Filter and sort" tip="Filter and sort" aria-haspopup="menu" aria-expanded={!!filter} onClick={(e) => setFilter(filter ? null : e.currentTarget)} />}>
-        {/* The files opened on this device are all in the first answer. */}
-        {tree && !(tree instanceof Error) && shown.length === 0 && <p className="m-0 py-1.5 px-2.5 text-kit-ink-2">{view.kind === "all" && view.since === "any" ? "Nothing yet." : "Nothing matches."}</p>}
+      <SidebarSection label="Recents" end={<IconButton size="sm" icon="filter-horizontal" label={filtered ? "Filter and sort: a filter is set" : "Filter and sort"} tip="Filter and sort" data-badge={filtered ? "on" : "off"} aria-haspopup="menu" aria-expanded={!!filter} onClick={(e) => setFilter(filter ? null : e.currentTarget)} />}>
+        {/* Only the files opened on this device, all in the first answer: the person may have others. */}
+        {tree && !(tree instanceof Error) && shown.length === 0 && <p className="m-0 py-1.5 px-2.5 text-kit-ink-2">{filtered ? "Nothing matches." : "What you open shows up here."}</p>}
         {groups
           ? groups.map((g) => (
               <SidebarGroup key={g.name} label={g.name}>
@@ -519,8 +535,13 @@ function Recents() {
       {filter && (
         <Menu label="Filter and sort" anchor={filter} align="start" width={224} className={headerMenu} onClose={() => setFilter(null)}>
           <MenuLabel>Filter</MenuLabel>
-          <MenuSub label="Kind" value={label(KINDS, view.kind)}>
-            {choices(KINDS, view.kind, (kind) => setView({ ...view, kind }))}
+          {/* Any number of kinds: none picked is every kind, which is how it starts. */}
+          <MenuSub label="Kind" value={view.kinds.length === 0 ? "Any" : view.kinds.length === 1 ? label(KINDS, view.kinds[0]!) : `${view.kinds.length} kinds`}>
+            {KINDS.map((k) => (
+              <MenuItem key={k.value} checked={view.kinds.includes(k.value)} keepOpen onClick={() => setView({ ...view, kinds: view.kinds.includes(k.value) ? view.kinds.filter((v) => v !== k.value) : [...view.kinds, k.value] })}>
+                {k.label}
+              </MenuItem>
+            ))}
           </MenuSub>
           <MenuSub label="Last activity" value={label(SINCE, view.since)}>
             {choices(SINCE, view.since, (since) => setView({ ...view, since }))}
@@ -533,6 +554,10 @@ function Recents() {
           <MenuSub label="Sort by" value={label(SORTS, view.sort)}>
             {choices(SORTS, view.sort, (sort) => setView({ ...view, sort }))}
           </MenuSub>
+          <MenuSeparator />
+          <MenuItem icon="cancel-01" disabled={!filtered} onClick={() => setView({ ...view, kinds: [], since: "any" })}>
+            Clear filters
+          </MenuItem>
         </Menu>
       )}
       {deleting && (

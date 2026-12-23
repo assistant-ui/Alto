@@ -19,7 +19,7 @@ import { createRoot } from "react-dom/client";
 import { canMove, dropMoves, isDraft, ownsFile, pathTo } from "alto-ui/files";
 import { choosesAll } from "alto-ui/marquee";
 import { folderPicture, type FolderLook } from "alto-ui/folder";
-import { accountIn, addsLocations, appsOf, awaited, choicesIn, countOf, dropWord, dropWordOf, entriesIn, entryOf, facetsOf, favoritesIn, filesComing, filesSilent, filters, findEntries, folderId, gathers, hasStore, hostLabel, hostsThat, inOrder, isTimed, items, keepingWhile, keepsLooks, moveTargets, nearest, NO_FILTER, passes, peopleComing, placeName, placeOf, samePlace, sharedTargets, sortsOf, unlisted, wayTo, withFavorite, type Entry, type FileEntry, type Order, type Place, type SortBy } from "./files";
+import { accountIn, addsLocations, appsOf, awaited, choicesIn, countOf, dropWord, dropWordOf, entriesIn, entryOf, facetsOf, favoritesIn, filesComing, filters, findEntries, folderId, gathers, hasStore, hostLabel, hostsThat, inOrder, isTimed, items, keepingWhile, keepsLooks, moveTargets, nearest, NO_FILTER, passes, peopleComing, placeName, placeOf, samePlace, sharedTargets, silentApps, sortsOf, unlisted, wayTo, withFavorite, type Entry, type FileEntry, type Order, type Place, type SortBy } from "./files";
 import { LookFields, LookPicture } from "./look";
 import { Side, SideTabs } from "./side";
 import { PlaceTree } from "./tree";
@@ -598,7 +598,7 @@ function App() {
   useEffect(() => {
     if (!listed || failed) return;
     const coming = hostsThat(listed, "loading").length > 0 || filesComing(listed).length > 0 || peopleComing(listed);
-    if (!coming && !filesSilent(listed)) return void (tries.current = 0);
+    if (!coming && !silentApps(listed)) return void (tries.current = 0);
     if (!coming && tries.current === 5) return;
     const again = setTimeout(list, coming ? 300 : 5000 * 2 ** tries.current++);
     return () => clearTimeout(again);
@@ -810,7 +810,8 @@ function App() {
           title: `Delete ${entry.name} forever?`,
           text: "It is deleted for good, for everyone who had access. This can't be undone.",
           action: "Delete forever",
-          done: () => run(() => alto.files.purge(entry.file.key), `Couldn't delete ${entry.name}.`),
+          // As it was shown: put back and deleted again meanwhile, it stays.
+          done: () => run(() => alto.files.emptyTrash([entry.file]), `Couldn't delete ${entry.name}.`),
         });
     },
     moveAll(entries) {
@@ -837,7 +838,7 @@ function App() {
           title: `Delete ${items(entries.length)} forever?`,
           text: "They are deleted for good, for everyone who had access. This can't be undone.",
           action: "Delete forever",
-          done: () => run(() => each(entries, (e) => (e.kind === "trashed" ? alto.files.purge(e.file.key) : undefined)), failing),
+          done: () => run(() => alto.files.emptyTrash(entries.flatMap((e) => (e.kind === "trashed" ? [e.file] : []))), failing),
         });
       const keys = entries.flatMap((e) => (e.kind === "app" ? [e.app.key] : e.kind === "file" ? [e.file.key] : []));
       // The deepest first, so one goes before the one it is in.

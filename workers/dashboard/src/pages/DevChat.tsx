@@ -30,7 +30,8 @@ import { chatShimmer, pageSkeletonLines, pageSkeletonRow } from "../components/l
 
 const chatMic = "chat-mic w-7 h-7 rounded-[50%]";
 
-const chatAdd = "chat-add w-7 h-7 rounded-[50%]";
+// On a phone, under a conversation, the text has a row of its own over the buttons, and Add is at that row's start with the rest at its end: beside them it had no room, and broke a letter a line.
+const chatAdd = "chat-add w-7 h-7 rounded-[50%] max-desk:[.chat:not([data-empty])_&]:mr-auto";
 
 
 const chatMsgBody = "chat-msg-body min-w-0 max-w-full text-ink leading-[22.5px] wrap-anywhere [.chat-msg-user_&]:max-w-[min(643px,100%)] [.chat-msg-user_&]:py-2.5 [.chat-msg-user_&]:px-4 [.chat-msg-user_&]:rounded-xl [.chat-msg-user_&]:bg-selected [.chat-msg-user_&]:whitespace-pre-wrap [.chat-msg-assistant_&]:flex-1 [&_p]:mt-0 [&_p]:mx-0 [&_p]:mb-3.5 [&_p]:whitespace-pre-wrap [&>:last-child]:mb-0";
@@ -178,13 +179,13 @@ export function ChatComposer({ placeholder, autoFocus, model, onModel, gateway, 
   /** The model menu's button, while it is open. */
   const [models, setModels] = useState<HTMLElement | null>(null);
   return (
-    // Composer: the card on a new thread, one line under a conversation.
+    // Composer: the card on a new thread, one line under a conversation (two on a phone: the text, then the buttons).
     <ComposerPrimitive.Root className="chat-composer [.chat-float_&]:mt-0 [.chat-float_&]:mx-3 [.chat-float_&]:mb-3 [.chat-float_&]:border-[color-mix(in_srgb,var(--fg)_12%,transparent)] [.chat-float_&]:bg-[color-mix(in_srgb,var(--bg)_45%,transparent)] [.panel_.chat-side_&]:mr-[max(16px,var(--safe-right))] [.panel_.chat-side_&]:mb-[calc(16px_+_var(--safe-bottom))] [.ask-ai-dock_&]:flex-none [.ask-ai-dock_&]:w-auto [.ask-ai-dock_&]:mt-0 [.ask-ai-dock_&]:mx-4 [.ask-ai-dock_&]:mb-4 [.ask-ai-dock_&]:shadow-none relative z-1 flex flex-col w-full max-w-160 min-h-24.5 p-2 border border-line rounded-xl bg-popover [box-shadow:0_1px_2px_#00000008,0_4px_12px_#00000008,0_16px_56px_#0000000a] [.chat:not([data-empty])_&]:[flex-flow:row_wrap] [.chat:not([data-empty])_&]:items-end [.chat:not([data-empty])_&]:gap-[0_8px] [.chat:not([data-empty])_&]:max-w-184 [.chat:not([data-empty])_&]:min-h-11 [.chat:not([data-empty])_&]:p-[7px]">
       {/* What is attached, over the text: Attachment's chips, which wrap. Without any it takes no room. */}
       <div className={chatAttachments}>
         <ComposerPrimitive.Attachments>{() => <Attached remove />}</ComposerPrimitive.Attachments>
       </div>
-      <ComposerPrimitive.Input className="chat-input [.chat-composer_&]:block [.chat-composer_&]:flex-1 [.chat-composer_&]:w-full [.chat-composer_&]:min-h-8 [.chat-composer_&]:py-1.5 [.chat-composer_&]:px-1 [.chat-composer_&]:border-0 [.chat-composer_&]:[outline:0] [.chat-composer_&]:rounded-none [.chat-composer_&]:bg-transparent [.chat-composer_&]:shadow-none [.chat-composer_&]:text-ink [.chat-composer_&]:[font-family:inherit] [.chat-composer_&]:text-[length:inherit] [.chat-composer_&]:[font-weight:inherit] [.chat-composer_&]:[font-style:inherit] [.chat-composer_&]:leading-[inherit] [.chat-composer_&]:resize-none [.chat:not([data-empty])_&]:order-1 [.chat:not([data-empty])_&]:[flex:1_0_0] [.chat:not([data-empty])_&]:w-auto [.chat:not([data-empty])_&]:min-w-0 [.chat:not([data-empty])_&]:min-h-7 [.chat:not([data-empty])_&]:py-1 [.chat:not([data-empty])_&]:px-0" rows={1} maxRows={10} autoFocus={autoFocus} placeholder={placeholder} aria-label="Message" />
+      <ComposerPrimitive.Input className="chat-input [.chat-composer_&]:block [.chat-composer_&]:flex-1 [.chat-composer_&]:w-full [.chat-composer_&]:min-h-8 [.chat-composer_&]:py-1.5 [.chat-composer_&]:px-1 [.chat-composer_&]:border-0 [.chat-composer_&]:[outline:0] [.chat-composer_&]:rounded-none [.chat-composer_&]:bg-transparent [.chat-composer_&]:shadow-none [.chat-composer_&]:text-ink [.chat-composer_&]:[font-family:inherit] [.chat-composer_&]:text-[length:inherit] [.chat-composer_&]:[font-weight:inherit] [.chat-composer_&]:[font-style:inherit] [.chat-composer_&]:leading-[inherit] [.chat-composer_&]:resize-none [.chat:not([data-empty])_&]:order-1 [.chat:not([data-empty])_&]:[flex:1_0_0] max-desk:[.chat:not([data-empty])_&]:-order-1 max-desk:[.chat:not([data-empty])_&]:[flex:1_0_100%] [.chat:not([data-empty])_&]:w-auto [.chat:not([data-empty])_&]:min-w-0 [.chat:not([data-empty])_&]:min-h-7 [.chat:not([data-empty])_&]:py-1 [.chat:not([data-empty])_&]:px-0" rows={1} maxRows={10} autoFocus={autoFocus} placeholder={placeholder} aria-label="Message" />
       <div className="chat-composer-bar flex-none flex items-center gap-2 h-7 mt-auto [.chat:not([data-empty])_&]:contents">
         {add ? (
           <>

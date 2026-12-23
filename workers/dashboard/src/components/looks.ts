@@ -39,6 +39,9 @@ export const floatBar = "float-bar flex-none h-8 flex items-center gap-0.5 py-0 
 /** What one of those bars holds, flat in a panel (the sidebar's top): no surface or edge, its icons as quiet as the panel's rows until the pointer is on one. */
 export const flatBar = "float-bar flex-none flex items-center gap-0.5 [--bar-icon:var(--kit-ink-2)] [&_button:hover]:[--bar-icon:var(--kit-ink)]";
 
+/** Alone on the page, where there is nothing to list yet, as the kit has it (packages/ui/src/kit/kit.css .alone): a quiet line in the middle, and under it the one button that makes the first. */
+export const alone = "alone grid place-content-center justify-items-center gap-3 min-h-60 p-6 text-kit-ink-2 text-center [&>p]:m-0";
+
 export const newAppProblem = "new-app-problem mt-0 mx-0 mb-2 text-danger";
 
 export const newAppHead = "new-app-head flex items-center gap-2 m-0 text-[length:14px] [font-weight:inherit] leading-[20px] h-18 [&.new-app-head]:-ml-1 pb-4 [&.new-app-head]:[&_h2]:m-0 [&_h2]:[font-family:inherit] [&_h2]:text-[length:inherit] [&_h2]:[font-weight:inherit] [&_h2]:[font-style:inherit] [&_h2]:leading-[inherit] [&_svg]:w-4 [&_svg]:h-4";

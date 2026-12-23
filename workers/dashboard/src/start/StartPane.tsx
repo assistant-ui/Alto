@@ -456,7 +456,7 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
                   </li>
                   {shown.map((o) => card(app, o))}
                 </ul>
-                {all.length > 0 && shown.length === 0 && <p className="start-empty mt-4 mx-0 mb-0 text-muted-foreground text-ui">Nothing matches.</p>}
+                {all.length > 0 && shown.length === 0 && !waiting.length && <p className="start-empty mt-4 mx-0 mb-0 text-muted-foreground text-ui">Nothing matches.</p>}
                 {chosen.length > 0 && (
                   // The selection's bar: how many, and what happens to them together. It floats over the foot of the
                   // page.

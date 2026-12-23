@@ -6,7 +6,8 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { useStoreAccess } from "./catalog";
 
-export const HOME_SETS = ["library", "store"] as const;
+/** The library was one too, until it had a page of its own (pages/Library.tsx): one kept from then is dropped. */
+export const HOME_SETS = ["store"] as const;
 export type HomeSet = (typeof HOME_SETS)[number];
 /** `sets`: the set shown, which takes Home over while there is one: one at a time, by the View menu's rows (HeaderMenus.tsx ViewRows). `tips`: Home's tips are on. */
 export type HomeView = { show: "grid" | "list"; sets: HomeSet[]; sort: "manual" | "name"; size: "small" | "medium" | "large"; tips: boolean };

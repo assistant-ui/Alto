@@ -906,10 +906,12 @@ export class AppRunner extends DurableObject<Env> {
       const named = await this.#finishRestore(rest);
       return json({ restored: true, ...(named ? { title: named.name } : {}) });
     }
-    // Only what is in Trash once the body is in, whatever list the caller saw; and, when they say since when it was there
-    // (`deleted`), not a file put back and deleted again since. Nothing is awaited between these checks and #purge's mark,
-    // so a restore comes either before (refused here) or after (refused above).
+    // Only what is in Trash once the body is in, whatever list the caller saw, and since when they saw it there
+    // (`deleted`): not a file put back and deleted again since. Nothing is awaited between these checks and #purge's
+    // mark, so a restore comes either before (refused here) or after (refused above).
     const asked = (await jsonBody(request)) as { deleted?: unknown } | null | undefined;
+    // A tab from before the shell sent it, or a body cut short.
+    if (typeof asked?.deleted !== "number") return fail("no-time", "Reload Alto and try again. The file wasn't deleted.", 400);
     const now = this.#meta();
     if (!now) return fail("no-actor", "This file was deleted.", 404);
     if (now.deleted === undefined) {
@@ -917,7 +919,7 @@ export class AppRunner extends DurableObject<Env> {
       await this.#finishRestore(now).catch((e) => log("restore-unfinished", { app: now.app, message: e instanceof Error ? e.message : String(e) }));
       return fail("not-in-trash", "This file isn't in Trash, so it wasn't deleted.", 409);
     }
-    if (typeof asked?.deleted === "number" && asked.deleted !== now.deleted) return fail("trashed-again", "This file was put back and deleted again since, so it wasn't deleted for good.", 409);
+    if (asked.deleted !== now.deleted) return fail("trashed-again", "This file was put back and deleted again since, so it wasn't deleted for good.", 409);
     await this.#purge(now);
     await store.forget(meta.className, meta.name);
     await this.#drive(meta).forget(meta.app, this.#id(meta));

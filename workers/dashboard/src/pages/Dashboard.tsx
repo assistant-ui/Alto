@@ -11,7 +11,7 @@ import {
   useLongPress,
   type AppsItem,
 } from "../components/HomeSheets";
-import { ViewRows } from "../components/HeaderMenus";
+import { ViewMenu, ViewRows } from "../components/HeaderMenus";
 import { Menu, MenuChoices, MenuItem, MenuLabel, MenuSeparator } from "../components/Menu";
 import { FileWidgets, type FileWidget, type WidgetState } from "../components/FileWidgets";
 import { SkeletonReveal } from "../components/SkeletonReveal";
@@ -22,6 +22,7 @@ import { choosesAll, useMarquee } from "alto-ui/marquee";
 import { IconButton } from "../components/Button";
 import { Icon } from "../components/Icon";
 import { openApp } from "../lib/files";
+import { StorageBlocked } from "../lib/db";
 import { getTabInfo, openTab, relaunchTab, useTabInfoVersion, useTabs } from "../lib/tabs";
 import { PIN, WELCOME_FILE, addHomePin, downloadApp, getApp, getHomeLayout, getHomePins, listApps, onAppsChanged, removeHomePins, setHomeHidden, setHomeLayout, setHomePinView, welcomeHome, type AppSummary, type HomePin, type SavedHome } from "../lib/apps";
 import { forkRefusal } from "../lib/fork";
@@ -57,7 +58,7 @@ import {
 } from "../lib/files";
 import { findOrCreateLiveFile, hiddenLiveWorkers, listLiveFiles, onLiveFilesChanged, removeAppsConfirm, type LiveFile } from "../lib/live-files";
 import { removeApps, takeRemoveFailure, useRemovals } from "../lib/remove-app";
-import { setHomeView, useHomeView } from "../lib/home-view";
+import { useHomeView } from "../lib/home-view";
 import { BUILTIN_APPS, STORE_ID } from "../lib/tab-ids";
 import { hover, press, unhover, unpress, type OpenAt } from "../lib/opening";
 import { releaseLabel } from "../lib/swbn/release";
@@ -185,6 +186,10 @@ export function Dashboard() {
   /** Home's layout as last saved (`saved`, below, names its icons as they are now), and, while an icon is dragged, as the drag has it. */
   const [kept, setSaved] = useState<SavedHome>({ order: [] });
   const view = useHomeView();
+  /** Home isn't shown as it starts: View, in the picked apps' bar, has the kit's blue dot. */
+  const viewChanged = view.sets.length > 0 || view.show !== "grid" || view.sort !== "manual" || view.size !== "medium";
+  /** The View button in the picked apps' bar, while its menu is open. */
+  const [viewAt, setViewAt] = useState<HTMLElement | null>(null);
   const [dragged, setDragged] = useState<HomeLayout | null>(null);
   /** The store's catalog, for the icons of its apps that aren't here (SLOTS), and for the View menu's Store. */
   const [catalog, setCatalog] = useState<CatalogApp[]>();
@@ -279,7 +284,12 @@ export function Dashboard() {
           setLiveFiles(all);
           setHidden(hide);
         },
-        (e: Error) => setError({ title: e.message }),
+        (e: Error) => {
+          if (stale) return;
+          if (!(e instanceof StorageBlocked)) return setError({ title: e.message });
+          // Nothing is kept here (main.tsx says so): Home as it is with nothing on it yet.
+          setApps((had) => had ?? new Map());
+        },
       );
     readHome.current = refresh;
     void refresh();
@@ -514,7 +524,6 @@ export function Dashboard() {
   // for its members (useHomeView drops it for anyone else).
   const sets = view.sets;
   const showAs = sets.length ? "sets" : view.show;
-  const showLibrary = sets.includes("library");
   const showStore = sets.includes("store");
   useEffect(() => {
     if (!store) return;
@@ -653,7 +662,7 @@ export function Dashboard() {
   // and a drag on one of them moves. Every icon Home shows can be, from when it shows, as aiellie.apps' Apps has it
   // (apps/apps/src/select.ts everyApp): an app, one that isn't here until its first open, one of the shell's own, and
   // in the library the ones taken off Home. Not the dock's end, which is no part of the layout.
-  pickable.current = [...layout.grid, ...layout.dock, ...(showLibrary ? off : [])].filter((id) => icons.has(id));
+  pickable.current = [...layout.grid, ...layout.dock].filter((id) => icons.has(id));
   const selected = pickable.current.filter((id) => picked.includes(id));
   /** Whether one of the picked is off Home: then the bar puts them all on it. */
   const pickedOff = selected.some((id) => off.includes(id));
@@ -684,7 +693,7 @@ export function Dashboard() {
     const what = ids.some((id) => pinOf(id)) ? "item" : "app";
     const count = ids.length === 1 ? `1 ${what}` : `${ids.length} ${what}s`;
     setOff(ids, hide);
-    if (hide && !showLibrary) setPicked([]);
+    if (hide) setPicked([]);
     setAlert({ id: Date.now(), text: hide ? `${count} hidden from Home` : `${count} on Home`, ...(hide && { action: { label: "Undo", run: () => setOff(ids, false) } }) });
   };
   /** Takes a file or a folder off Home: it stays where it is, Browse puts it back, and so does the toast. */
@@ -696,9 +705,7 @@ export function Dashboard() {
   // The App Store's apps, for its members (the View menu's Store): a press opens the one here, or adds it first.
   const inStore: AppsItem[] =
     showStore && catalog
-      ? storeList(catalog, homeApps, "")
-          .items.filter((item) => !(showLibrary && item.added))
-          .map(({ app: c, open }) => ({ key: `store:${c.id}`, name: c.name, icon: c.icon, appKey: c.id, open }))
+      ? storeList(catalog, homeApps, "").items.map(({ app: c, open }) => ({ key: `store:${c.id}`, name: c.name, icon: c.icon, appKey: c.id, open }))
       : [];
   // Each with its press with Shift or ⌘, which takes it in among the picked ones or lets it go.
   const iconsAt = (keys: string[]) =>
@@ -707,7 +714,7 @@ export function Dashboard() {
       const choose = pickable.current.includes(k) ? () => setPicked((was) => (was.includes(k) ? was.filter((id) => id !== k) : [...was, k])) : undefined;
       return [{ ...icons.get(k)!, selected: selected.includes(k), running: icons.get(k)!.running ?? running.has(icons.get(k)!.appKey), choose, menu: (x: number, y: number) => setMenu({ kind: "icon", key: k, x, y }) }];
     });
-  const notOnHome = [...(showLibrary ? iconsAt(tucked) : []), ...inStore];
+  const notOnHome = inStore;
   /** What the tips' top tip has Home put up (components/Tips.tsx `shows`): its drop prompt, for Drop an app file. */
   const [tipShows, setTipShows] = useState<TipShows>();
   /** What the page shows is still being read: the apps here, or with the View menu's Store on, the store's. Its skeleton stands for it (SkeletonReveal), and nothing says the page is empty meanwhile. */
@@ -722,11 +729,11 @@ export function Dashboard() {
     void Promise.all([readHome.current(), new Promise((r) => setTimeout(r, 700))]).finally(() => setReloading(false));
   });
   /** How many icons the page shows, the dock's aside: with none, it says how apps get here (.home-empty). */
-  const onPage = showAs === "sets" ? (showLibrary ? layout.grid.length + layout.dock.length : 0) + notOnHome.length : layout.grid.length;
+  const onPage = showAs === "sets" ? notOnHome.length : layout.grid.length;
 
   // The files shown as widgets where Home's grid has them now: not in the dock or the list, which show icons.
   const fileWidgets: FileWidget[] =
-    apps && !waiting && (showAs === "grid" || showLibrary)
+    apps && !waiting && showAs === "grid"
       ? pins.flatMap((pin) => (pin.kind === "file" && pin.view && layout.grid.includes(pin.key) ? [{ key: pin.key, size: pin.view, show: () => pinShown(pin) }] : []))
       : [];
   // A drag moves an icon, or all the picked ones when it is one of them; a touch held still on an app opens its menu.
@@ -865,8 +872,6 @@ export function Dashboard() {
           // then what isn't on Home: what Home leaves to the library or the person took off Home. The store's are
           // the store's apps. Only Home's own are the drag's.
           <div key={sets[0]} className={`${appGrid} ${homeGridCells} ${homeSwap}`}>
-            {showLibrary && <AppGrid items={iconsAt(layout.grid)} className={homeGrid} drag={drag} listRef={drag.grid} />}
-            {showLibrary && <AppGrid items={iconsAt(layout.dock)} className={homeGrid} label="In the Dock" />}
             <AppGrid items={notOnHome} className={homeGrid} label="Not on Home" />
           </div>
         )}
@@ -887,7 +892,8 @@ export function Dashboard() {
             <button type="button" className={outlineBtn} onClick={add.start}>
               Create
             </button>
-            <button type="button" className={outlineBtn} onClick={() => setHomeView({ sets: ["library"] })}>
+            {/* Every app of the person's, on Home or not: its page (pages/Library.tsx). */}
+            <button type="button" className={outlineBtn} onClick={() => navigate("/library")}>
               Library
             </button>
           </div>
@@ -919,9 +925,12 @@ export function Dashboard() {
           <IconButton label="Open" tip="Open" icon="arrow-up-right-01" onClick={() => void openPicked(selected).catch(fail)} />
           {removable && <IconButton label="Remove" tip="Remove" icon="delete-02" className="danger" onClick={() => void removeIcons(selected).catch(fail)} />}
           <span className={selectLine} />
+          {/* How Home shows its apps (the View menu, HeaderMenus.tsx): as icons or a list, their order and their size. */}
+          <IconButton label={viewChanged ? "View: changed from how Home starts" : "View"} tip="View" icon="filter-horizontal" data-badge={viewChanged ? "on" : "off"} aria-haspopup="menu" aria-expanded={!!viewAt} onClick={(e) => setViewAt(viewAt ? null : e.currentTarget)} />
           <IconButton label="Deselect" tip="Deselect" icon="cancel-01" onClick={() => setPicked([])} />
         </SelectBar>
       )}
+      {viewAt && viewAt.isConnected && <ViewMenu anchor={viewAt} align="start" onClose={() => setViewAt(null)} />}
       {/* A tour of how to get around, while Help's Tips are on (components/Help.tsx): a card a tip, beside what it is about. */}
       <Tips on={view.tips} onShows={setTipShows} />
       {/* The dock: at the bottom of the pane while Home scrolls behind it. */}

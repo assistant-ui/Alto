@@ -943,6 +943,9 @@ export async function newFile(app: InstalledApp, host?: string): Promise<string>
 /** A host that can't take a new file now: signed out, no cloud here, or it doesn't answer. */
 const NO_HOST = new Set(["signed-out", "no-cloud", "unreachable", "cloud-unavailable", "unavailable", "no-host"]);
 
+/** The class a file on this device becomes on a host, for an app whose files move there once the person is signed in; undefined for one whose files stay. */
+export const classMovedTo = (app: InstalledApp): string | undefined => (app.remote || !app.movesIn ? undefined : firstClass(app));
+
 /**
  * A file on this device of an app with LiveWorkers moves to a host when it opens (sandbox.ts, at the app's hello): the
  * host new files go to (the person's default host; the app has no say). A LiveWorker of the app's first class is made
@@ -953,7 +956,7 @@ const NO_HOST = new Set(["signed-out", "no-cloud", "unreachable", "cloud-unavail
  * a second finds the first's.
  */
 export async function moveToHost(app: InstalledApp, id: string): Promise<string | undefined> {
-  const cls = app.remote || !app.movesIn ? undefined : firstClass(app);
+  const cls = classMovedTo(app);
   if (!cls || !(await canMakeOnHosts())) return undefined;
   const move = async () => {
     const g = await getLiveFile(id);
@@ -1150,9 +1153,9 @@ export const followListed = (got: (now: Awaited<ReturnType<typeof listedSoFar>>)
 /** Whether an app's files on a host are still being asked for. */
 export const stillComing = (tree: Missing, host: FileHost, did: string): boolean => tree.states.get(host) === "loading" && (host !== CLOUD || !tree.late || tree.late.has(did));
 
-/** `next`, with what was listed before (`was`) and is still being asked for again: it stays until it is in. */
+/** `next`, with what was listed before (`was`) and is still being asked for again: it stays until it is in, and that of an app that doesn't answer stays too. */
 export function keepingFiles(next: FileTree, was: FileTree | undefined): FileTree {
-  const files = (was?.files ?? []).filter((f) => stillComing(next, f.host, f.app.bundleId));
+  const files = (was?.files ?? []).filter((f) => stillComing(next, f.host, f.app.bundleId) || (f.host === CLOUD && next.silent?.has(f.app.bundleId)));
   const folders = (was?.folders ?? []).filter((d) => next.states.get(d.host) === "loading" && !(d.host === CLOUD && next.late));
   if (!files.length && !folders.length) return next;
   const kept = new Set(files.map((f) => f.key));

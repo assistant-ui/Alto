@@ -45,6 +45,19 @@ function notSaved(error: DOMException | null): Error {
   return new Error(error?.message ? `Not saved: ${error.message}` : "Not saved");
 }
 
+/** What a browser that keeps nothing for Alto (blocked for the site, or failing) answers every ask of a database with. */
+export class StorageBlocked extends Error {}
+const BLOCKED = new Set(["SecurityError", "UnknownError", "InvalidStateError"]);
+let tell: (name: string) => void;
+/** Settles, with the browser's name for it, once a database couldn't be opened for that. */
+export const storageBlocked = new Promise<string>((resolve) => (tell = resolve));
+/** A database's failed open: `e`, or StorageBlocked. */
+function openFailed(e: unknown): unknown {
+  if (!(e instanceof DOMException && BLOCKED.has(e.name))) return e;
+  tell(e.name);
+  return new StorageBlocked("This browser's storage is blocked or failing", { cause: e });
+}
+
 /**
  * A database's one connection in this tab, opened by `open` on first use and again once it is gone: closed for a newer
  * tab's upgrade (versionchange, which it lets go of instead of blocking), or by the browser (site data cleared, its
@@ -73,7 +86,9 @@ export function connection(open: () => IDBOpenDBRequest, { failBlocked = false }
       };
       r.onerror = () => reject(r.error ?? new Error("IndexedDB failed."));
       if (failBlocked) r.onblocked = () => reject(new Error("IndexedDB is blocked."));
-    }));
+    })).catch((e: unknown) => {
+      throw openFailed(e);
+    }) as Promise<IDBDatabase>;
     held = opening;
     opening.catch(() => forget(opening));
     return opening;

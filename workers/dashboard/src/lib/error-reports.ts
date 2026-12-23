@@ -9,8 +9,9 @@
 // (POST /api/cloud/error-reports, with "app" and the app's "version" the shell ran in the body):
 //   { reports: [{ code, message, route?, count }] }   at most MAX_REPORTS → 202 { kept }
 //
-// Signed out, the shell's own go to the alto Worker's guest path instead (GUEST_REPORTS), which keeps only a code the
-// shell files (SHELL_CODES, else "other"), the shell's build and a count: anyone can send one.
+// Signed out, the shell's own go to the alto Worker's guest path instead (GUEST_REPORTS): the error's name for its
+// message and no route (guestReport). It keeps only a code the shell files (SHELL_CODES, else "other"), a name of
+// ERROR_NAMES (else "other"), the shell's build and a count: anyone can send one.
 //
 // Pure: the cloud worker reads the wire with readErrorReports; the shell's sending is error-filing.ts.
 import { parseDid } from "./swbn/identity.ts";
@@ -38,7 +39,7 @@ export const SHELL_APP = "alto-shell";
  * The codes the shell files: its pages' (workers/sandbox/src/page-reports.ts PageCode) and its own (fileShellError
  * takes a ShellCode, so a new one fails the typecheck until it is here).
  */
-export const SHELL_CODES = ["uncaught", "rejection", "console-error", "console-warn", "csp", "resource", "chunk", "shell-css", "open-failed", "move-failed", "remove-failed", "storage-move", "key-move"] as const;
+export const SHELL_CODES = ["uncaught", "rejection", "console-error", "console-warn", "csp", "resource", "chunk", "shell-css", "open-failed", "move-failed", "remove-failed", "storage-move", "key-move", "service-worker", "storage-blocked"] as const;
 export type ShellCode = (typeof SHELL_CODES)[number];
 /**
  * What the shell counts, no error: they come the same way, and are logged as "shell-count", apart from the errors
@@ -114,6 +115,15 @@ export function errorMessage(e: unknown): string {
   return text.split("\n", 1)[0].slice(0, MAX_MESSAGE);
 }
 
+/** The errors' names a guest's report may say, the browser's own: which kind it was, and nothing of what it was about. */
+const ERROR_NAMES = ["TypeError", "ReferenceError", "RangeError", "SyntaxError", "SecurityError", "QuotaExceededError", "NetworkError", "AbortError", "NotAllowedError", "NotFoundError", "InvalidStateError", "DataError", "DataCloneError", "TimeoutError", "UnknownError", "Error"];
+
+/** The name an error's message starts with ("TypeError: …", or the name alone), else "other". */
+const nameIn = (message: string): string => ERROR_NAMES.find((n) => message === n || message.startsWith(`${n}:`)) ?? "other";
+
+/** A report as a signed-out shell sends it: its code, count and the error's name, never its words or the page's path. */
+export const guestReport = ({ code, message, count }: ErrorReport): ErrorReport => ({ code, message: nameIn(message), count });
+
 /**
  * A request's `{ reports }`, checked: undefined unless it is an array of at most MAX_REPORTS; of those, only the
  * well-formed ones (a code of [a-z0-9/_-], a message and route within their lengths, the route a bare path, a whole
@@ -138,8 +148,8 @@ type Refused = { refused: { code: string; message: string; status: number } };
 /**
  * A POST of error reports (`raw`: its body, undefined past MAX_REPORTS_BYTES), checked: one client-error line's fields
  * per report, or why it's refused. The cloud's /api/cloud/error-reports (signed in) and the alto Worker's guest path
- * (signed out: `guest`, which takes the shell's own reports only, SHELL_APP, keeps only a code of SHELL_CODES (else
- * "other"), the shell's build and a count, and marks it guest) both log these.
+ * (signed out: `guest`, which takes the shell's own reports only, SHELL_APP, keeps only a code of SHELL_CODES and an
+ * error's name of ERROR_NAMES (each else "other"), the shell's build and a count, and marks it guest) both log these.
  */
 export function errorReportLines(raw: Uint8Array | undefined, guest = false): { lines: Record<string, unknown>[] } | Refused {
   const no = (code: string, message: string, status = 400): Refused => ({ refused: { code, message, status } });
@@ -155,10 +165,11 @@ export function errorReportLines(raw: Uint8Array | undefined, guest = false): { 
   const reports = readErrorReports(body);
   if (!reports) return no("bad-request", `Send { app, reports }, at most ${MAX_REPORTS} reports.`);
   const version = reportVersion(body?.version);
-  // A guest's are anyone's to send: a code and a count only, no text and no path, so nothing of theirs is read as words.
+  // A guest's are anyone's to send: a code, an error's name and a count only, no text and no path, so nothing of theirs
+  // is read as words. A tab from before guestReport sends the whole message: only the name is taken from it.
   if (guest) {
     const build = typeof body?.version === "string" && SHELL_BUILD.test(body.version) ? body.version : undefined;
-    return { lines: reports.map((r) => ({ app, ...(build && { version: build }), guest: true, code: isShellCode(r.code) ? r.code : "other", count: r.count })) };
+    return { lines: reports.map((r) => ({ app, ...(build && { version: build }), guest: true, code: isShellCode(r.code) ? r.code : "other", name: nameIn(r.message), count: r.count })) };
   }
   return { lines: reports.map((r) => ({ app, ...(version && { version }), code: r.code, message: r.message, route: r.route, count: r.count })) };
 }

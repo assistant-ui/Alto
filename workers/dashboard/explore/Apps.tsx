@@ -12,8 +12,8 @@ import type { Strings } from "./strings";
 /** The shelves, in order: an app's `category` in the catalog, and the shelf's name. An app with another category is on the last. */
 const CATEGORIES = ["create", "voice", "accounts", "agents", "developer", "system"] as const;
 
-/** `open`: where an app's add button goes (Home, or sign-in first: the store is in Home; Explore.tsx open). `onDetails`: its row was pressed. */
-type Shows = { t: Strings; open: (app: App) => void; onDetails: (app: App) => void };
+/** `open`: where an app's add button goes (Home, or sign-in first: the store is in Home; Explore.tsx open). `onDetails`: its row was pressed. `added`: whether an app is the person's already, where that is known (the shell): its button is a tick, and opens it. */
+type Shows = { t: Strings; open: (app: App) => void; onDetails: (app: App) => void; added?: (app: App) => boolean };
 
 export type Tab = "apps" | "docs" | "demos";
 
@@ -67,7 +67,7 @@ export function Apps({ tab, onTab, docs, demos, end, ...shows }: Shows & { tab: 
 }
 
 /** One category's apps: a carousel of rows, three rows by two columns a view (one column on a phone). */
-function Shelf({ id, label, apps, t, open, onDetails }: Shows & { id: string; label: string; apps: App[] }) {
+function Shelf({ id, label, apps, t, open, onDetails, added }: Shows & { id: string; label: string; apps: App[] }) {
   return (
     // Up to three rows: a shelf that fits one view fills its rows evenly across both columns.
     <Carousel id={id} label={label} t={t} className="ex-catalog-rows" style={{ "--rows": Math.min(3, Math.ceil(apps.length / 2)), "--rows-narrow": Math.min(3, apps.length) } as CSSProperties}>
@@ -78,7 +78,7 @@ function Shelf({ id, label, apps, t, open, onDetails }: Shows & { id: string; la
             <span className="ex-catalog-name">{app.name}</span>
             <span className="ex-catalog-desc">{app.description}</span>
           </button>
-          {app.soon ? null : <IconButton icon="add-01" label={`${t.add} ${app.name}`} onClick={() => open(app)} />}
+          {app.soon ? null : added?.(app) ? <IconButton icon="tick-02" label={`${t.added}: ${app.name}`} onClick={() => open(app)} /> : <IconButton icon="add-01" label={`${t.add} ${app.name}`} onClick={() => open(app)} />}
         </li>
       ))}
     </Carousel>

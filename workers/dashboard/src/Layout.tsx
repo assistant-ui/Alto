@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore, type
 import { useReorder } from "./components/useReorder";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { AppIcon } from "./components/AppIcon";
+import { FileGlyph } from "./components/Glyph";
 import { Icon } from "./components/Icon";
 import { ErrorBoundary, LazyPart, errorText } from "./components/ErrorBoundary";
 import { DropToInstall } from "./components/DropToInstall";
@@ -260,9 +261,9 @@ export function Layout() {
            (.main's padding keeps their start clear), and an app's pane starts below (.app-host). The bars are 32px
            with 8px around them; in an app on a desktop, the active tab is 42px and runs down into the app window's
            frame. --header-h is the header's height, with the status bar's inset. */}
-        <header className="header absolute top-0 left-0 right-0 z-10 h-[var(--header-h)] min-w-0 flex items-center gap-1.5 pt-[var(--safe-top)] pr-[max(8px,var(--safe-right))] pb-0 pl-[max(8px,var(--safe-left))] pointer-events-none [&.header]:[&>*]:pointer-events-auto">
+        <header className="header absolute top-0 left-0 right-0 z-10 h-[var(--header-h)] min-w-0 flex items-center gap-1.5 max-desk:gap-0.5 max-desk:[--bar-surface:transparent] max-desk:[--bar-shadow:none] pt-[var(--safe-top)] pr-[max(8px,var(--safe-right))] pb-0 pl-[max(8px,var(--safe-left))] pointer-events-none [&.header]:[&>*]:pointer-events-auto">
           {/* Bars that float over the page: the sidebar's toggle, Back and Forward, Home and the open apps' tabs, then at the end Update (while a new version waits), Create (Home only), the agents pinned to the top bar (PinnedAgents), Search and the person, whose menu has Agents and Home's View and Help (HeaderMenus). While the sidebar is open it has its toggle, Back and Forward, Home, Create, Search and the person, and the header has the rest. A phone has fewer: no Back and Forward (its own back does that), and Home and the open apps under one button (PhoneTabs). */}
-          {nav.shown && !nav.open && (
+          {!nav.open && (
             <div className={floatBar}>
               <NavToggle nav={nav} />
             </div>
@@ -285,7 +286,7 @@ export function Layout() {
             {/* Signed out, Create is beside Sign in (HeaderMenus). */}
             {onHome && !nav.open && !signedOut && <NewAppMenu start={add.start} />}
             <PinnedAgents />
-            <HeaderMenus onHome={onHome} nav={nav.open} />
+            <HeaderMenus onHome={onHome} nav={nav.open} phone={sidebar.phone} />
           </div>
         </header>
         {/* On a phone, Home pulls down to load again, drawn by Home itself (components/usePullToRefresh.ts), so it
@@ -377,6 +378,11 @@ export function Layout() {
   );
 }
 
+/** A tab's picture: its app's icon, or for a file of the app a page with that icon on its corner, as the sidebar, Library and Search draw a file (components/Glyph.tsx). */
+function TabIcon({ info, name, appKey, size }: { info: ReturnType<typeof useTabInfo>; name: string; appKey: string; size: number }) {
+  return info?.file ? <FileGlyph app={{ ...info.file, icon: info.icon }} size={size} /> : <AppIcon name={name} icon={info?.icon} appKey={info?.appKey ?? appKey} />;
+}
+
 /** A badge in words, for a screen reader, as iOS says an app's. */
 const badgeWords = (count: number) => (count > 99 ? "more than 99 new items" : count === 1 ? "1 new item" : `${count} new items`);
 
@@ -410,13 +416,8 @@ function PhoneTabs() {
   const navigate = useNavigate();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const count = useTabBadge(...tabs);
-  if (!tabs.length) {
-    return (
-      <div className={floatBar}>
-        <HomeTab />
-      </div>
-    );
-  }
+  // With no app open there is nothing here: Home is Alto's name in the sidebar's sheet.
+  if (!tabs.length) return null;
   const name = active ? (info?.name ?? "…") : "Home";
   // As a tab's press does: one that is asleep paints behind what shows first, so switching never flashes a blank pane.
   const go = (id: string) => openAt({ id }, navigate);
@@ -431,7 +432,7 @@ function PhoneTabs() {
       {/* A phone's Home and tabs under one button: Home's mark, or the open app's icon and name, then a chevron for the
          menu of them. A button, where the Home tab is a link. */}
       <button type="button" className={`${homeTab} tabs-button max-w-[44vw] border-none bg-transparent [font-family:inherit] [font-style:inherit] leading-[inherit] text-ui font-book [&>svg]:flex-none [&>svg]:text-(color:--bar-icon) max-desk:w-auto max-desk:py-0 max-desk:pr-1.5 max-desk:pl-1`} aria-haspopup="menu" aria-expanded={!!anchor} aria-label={`${name}: open apps${count ? `, ${badgeWords(count)}` : ""}`} onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}>
-        {active ? <AppIcon name={name} icon={info?.icon} appKey={info?.appKey ?? active} /> : <AltoFace size={20} />}
+        {active ? <TabIcon info={info} name={name} appKey={active} size={20} /> : <AltoFace size={20} />}
         {active && <span className={appTabName}>{name}</span>}
         <Icon name="arrow-down-01" size={14} />
         {/* After the chevron: every open app's together, not the shown one's alone. */}
@@ -477,7 +478,7 @@ function PhoneTab({ id, active, onOpen }: { id: string; active: boolean; onOpen:
   const count = useTabBadge(id);
   const name = info?.name ?? "…";
   return (
-    <MenuItem media={<AppIcon name={name} icon={info?.icon} appKey={info?.appKey ?? id} />} checked={active} onClick={onOpen}>
+    <MenuItem media={<TabIcon info={info} name={name} appKey={id} size={20} />} checked={active} onClick={onOpen}>
       <span className="flex items-center gap-2">
         <span className="min-w-0 overflow-hidden text-ellipsis">{name}</span>
         <TabBadge count={count} />
@@ -635,7 +636,7 @@ function AppTab({ id, active, reorder, onMenu }: { id: string; active: boolean; 
         }}
         onAuxClick={(e) => e.button === 1 && close(e)}
       >
-        <AppIcon name={name} icon={info?.icon} appKey={info?.appKey ?? id} />
+        <TabIcon info={info} name={name} appKey={id} size={16} />
         <span className={appTabName}>{name}</span>
         {info?.dev && <span className="dev-tag flex-none h-4 py-0 px-1.5 rounded-full bg-accent-soft text-caption leading-[16px] font-book text-accent-ink select-none">dev</span>}
         <TabBadge count={count} />

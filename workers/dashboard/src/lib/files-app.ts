@@ -116,7 +116,8 @@ export async function allFiles(self: string, soFar = false, parts = false): Prom
     // Nor is it known who is in the files still to come, and a Browse that doesn't read `filesComing` lists again on this.
     ...(coming || late?.size ? { peopleComing: true as const } : {}),
     ...(late?.size ? { filesComing: [...late] } : {}),
-    ...(late && !late.size && t.silentApps ? { filesSilent: t.silentApps, silentDids: [...t.silent!] } : {}),
+    // At once, whatever is still being asked: an app is coming, silent, or in, never neither. The words are for a Browse from before Dec 23, 2026, 10 AM PT.
+    ...(late ? { silentDids: [...t.silent!], ...(t.silentApps ? { filesSilent: t.silentApps } : {}) } : {}),
     ...((await storeOpen()) ? { store: true } : {}),
     // Who is signed in, named there when `account` is left out.
     ...(you && (you.name ?? you.email) ? { you: { name: (you.name ?? you.email)!, ...(you.image ? { image: you.image } : {}) } } : {}),
@@ -306,6 +307,12 @@ function owned(f: HomeFile, what: string): string {
 }
 
 /**
+ * When each file in Trash was deleted, as this page told each app (alto.files.trash()), by the app and the file; NaN once
+ * it told two times. purge() names a file by its key alone, so this is how it is known which deletion the person saw.
+ */
+const toldDeleted = new Map<string, number>();
+
+/**
  * alto.files.rename / move / delete / share / history / fork / trash / restore / purge / addToHome, and folders (mkdir, folder,
  * rmdir), for the Files app only. A file is named by the key alto.files.all() gave it. Throws a CloudError the app shows.
  * `own`: any other app, on one of its own files (src/lib/sandbox.ts gives its key): rename, move, delete and share alone.
@@ -328,6 +335,10 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
           deleted: t.deleted,
           purgeAt: purgeAt(t.deleted),
         }));
+      for (const t of list) {
+        const told = toldDeleted.get(`${self} ${t.key}`);
+        toldDeleted.set(`${self} ${t.key}`, told === undefined || told === t.deleted ? t.deleted : NaN);
+      }
       return { files: list };
     }
     if (op === "empty") {
@@ -343,7 +354,10 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
     }
     const t = trash.find((x) => x.key === msg.key);
     if (!t) throw gone();
-    await (op === "restore" ? restoreFile(t) : purgeFile(t));
+    if (op === "restore") await restoreFile(t);
+    // Put back and deleted again since the app listed it, or never listed: which deletion the person saw isn't known.
+    else if (toldDeleted.get(`${self} ${t.key}`) !== t.deleted) throw new CloudError("changed", "Trash changed since it was listed. Nothing was deleted. Reload Alto to try again.");
+    else await purgeFile(t);
     return {};
   }
   if (op === "mkdir" || op === "folder" || op === "rmdir") {
