@@ -1712,7 +1712,7 @@ export class AppRunner extends DurableObject<Env> {
         // hook allows for. The other way round, older data would never have it. The next call runs the running build's from
         // the build this data last ran on (#upgraded); the data as it is then is in the copy already (#dataFirst).
         if (copy.ran) this.#kv.put("ran", copy.ran);
-        if (copy.ran && copy.ran.bundleHash !== this.#running()?.bundleHash) this.#kv.put("ran-kept", true);
+        if (copy.ran && copy.ran.bundleHash !== this.#running()?.bundleHash) this.#kv.put("ran-kept", copy.ran.bundleHash);
         else this.#kv.delete("ran-kept");
         this.#tellAgain(copy.told);
         ready();
@@ -1792,15 +1792,15 @@ export class AppRunner extends DurableObject<Env> {
 
   /**
    * What comes before the app starts on the file's data, or nothing: before a newer build's first run the file is copied
-   * as the build before left it (keepsCopies). Once per build that ran ("ran-kept"): a hook that throws has written
-   * some of its changes when it runs again. A copy that can't be made, or is cut off COPY_TRIES times
+   * as the build before left it (keepsCopies). Once per build that ran, which "ran-kept" names: a hook that throws has
+   * written some of its changes when it runs again. A copy that can't be made, or is cut off COPY_TRIES times
    * ("copy-tries"), doesn't hold the update back.
    */
   #dataFirst(running: Deployed): Promise<void> | undefined {
     // Nothing is being copied now (#facet): what one that was cut off left goes.
     this.#deleteGoneCopies();
     const ran = this.#kv.get<Ran>("ran");
-    if (!ran || !releaseLess(releaseOf(ran), releaseOf(running)) || this.#kv.get("ran-kept") || !keepsCopies(running)) return undefined;
+    if (!ran || !releaseLess(releaseOf(ran), releaseOf(running)) || this.#kv.get("ran-kept") === ran.bundleHash || !keepsCopies(running)) return undefined;
     return this.#asCopier(async () => {
       // Counted before it starts: whatever cuts it off leaves no other word of it.
       const tries = this.#kv.get<number>("copy-tries") ?? 0;
@@ -1814,7 +1814,7 @@ export class AppRunner extends DurableObject<Env> {
         this.#dropCopies();
       }
       this.#kv.delete("copy-tries");
-      this.#kv.put("ran-kept", true);
+      this.#kv.put("ran-kept", ran.bundleHash);
     });
   }
 
