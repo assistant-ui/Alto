@@ -1,6 +1,6 @@
 {
   "name": "@alto-os/host",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "description": "Embed Alto apps in a website: embedApp, loadApp (./loader), <AltoApp src> (./react), host services (./server), default permissions. Formerly @assistant-ui/appos-host.",
   "license": "MIT",
   "repository": {

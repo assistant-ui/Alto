@@ -523,8 +523,17 @@ const servingOf = (v) => {
   return m ? { serving: freeze({ role: m[1], app: m[2] }) } : {};
 };
 
+// The program behind an agent's call (x-alto-client, "<published|unverified> <name, percent-encoded>"): the name its client
+// gave itself. unverified: nobody checked it, as the Share sheet says of it.
+const CLIENT_RE = /^(published|unverified) (\S{1,1000})$/;
+const DECODE = decodeURIComponent;
+const clientOf = (v) => {
+  const m = typeof v === "string" ? apply(REGEXP_EXEC, CLIENT_RE, [v]) : null;
+  return m ? { client: freeze({ name: DECODE(m[2]), unverified: m[1] === "unverified" }) } : {};
+};
+
 /**
- * Who the platform says sent a request: { user, roles, via?, agent? } from the x-alto-* headers the supervisor set
+ * Who the platform says sent a request: { user, roles, via?, agent?, client? } from the x-alto-* headers the supervisor set
  * (it strips every x-alto-* a client sent), or undefined when it set none (the open web).
  */
 function stampOf(headers) {
@@ -554,6 +563,7 @@ function stampOf(headers) {
     ...sessionOf(via, get("x-alto-session")),
     ...agentOf(headers.get("x-alto-agent")),
     ...servingOf(get("x-alto-serving")),
+    ...clientOf(get("x-alto-client")),
     ...(grant && matches(GRANT_RE, grant) ? { grant } : {}),
     ...(ticket && matches(TICKET_RE, ticket) ? { ticket } : {}),
     ...(typeof origin === "string" && origin ? { origin } : {}),
@@ -726,7 +736,7 @@ function makeAlto(state) {
         credential: { header: "x-alto-user" },
         sub: stamp.user,
         scopes: [...stamp.roles],
-        claims: { app: state.info?.app, roles: [...stamp.roles], ...(stamp.via ? { via: stamp.via } : {}), ...(stamp.agent ? { agent: stamp.agent } : {}), ...(stamp.session ? { session: { id: stamp.session.id } } : {}) },
+        claims: { app: state.info?.app, roles: [...stamp.roles], ...(stamp.via ? { via: stamp.via } : {}), ...(stamp.agent ? { agent: stamp.agent } : {}), ...(stamp.session ? { session: { id: stamp.session.id } } : {}), ...(stamp.client ? { client: stamp.client } : {}) },
       };
     },
   });
@@ -768,7 +778,9 @@ function makeAlto(state) {
      * (role "ai-gateway"): the app it serves, as the host knows it. via "file" with from: { file } when another file of
      * this app called this one's fetch() as the person whose request it served: that file's LiveWorker id. via "mcp"
      * with session: { id } when an agent session of the person's relayed the call or event stream to the file's MCP
-     * server (onMcp): that session's id, the one alto.agents names on the page.
+     * server (onMcp): that session's id, the one alto.agents names on the page. client: { name, unverified } on an
+     * agent's call, the program it runs in by the name it gave itself ("Claude"), never a person's. Its person and the
+     * file's owner may see that name (the Share sheet shows it to them alone); an app shows it to nobody else.
      */
     caller() {
       const c = current();
@@ -793,7 +805,7 @@ function makeAlto(state) {
     },
     /**
      * The platform's stamp on a request, as a Passport provider (harness-sdk pinboard/passport): validate(request)
-     * answers { provider: "appos", credential, sub, scopes, claims: { app, roles, via?, agent?, session? } }, scopes being the roles,
+     * answers { provider: "appos", credential, sub, scopes, claims: { app, roles, via?, agent?, session?, client? } }, scopes being the roles,
      * or null when no verified user stands behind the request (the open web, whose caller() says web: true; a
      * webhook). It reads the x-alto-* headers the supervisor set, never a token: the platform checked that before
      * the app ran, and a token never reaches it.

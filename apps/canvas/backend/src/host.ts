@@ -26,7 +26,8 @@ import { StatewireReject, useStatewireCommands, useStatewireState, type Statewir
 import { useEffect, useState } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 
-import { addItems, changeItems, COLORS, DEFAULTS, FAR, FILLS, itemOf, KINDS, MAX_BOARD_POINTS, MAX_IMAGE_CHARS, MAX_IMAGES, MAX_ITEMS, MAX_PRESENT, pointsOf, removeItems, settingsOf, SHAPES, type Color, type Item, type LiveBox, type Patch, type Peer, type Presence, type Settings, type State } from "./board";
+import { endsOf, middle, turn, type Pt } from "../../src/geometry";
+import { addItems, changeItems, COLORS, DEFAULTS, FAR, FILLS, itemOf, KINDS, MAX_BOARD_POINTS, MAX_IMAGE_CHARS, MAX_IMAGES, MAX_ITEMS, MAX_PRESENT, pointsOf, removeItems, settingsOf, SHAPES, type Color, type Item, type LiveBox, type AgentNames, type Patch, type Peer, type Presence, type Settings, type State } from "./board";
 
 export type { State };
 export type Commands = {
@@ -43,6 +44,24 @@ const PEER_COLORS: readonly Color[] = ["blue", "purple", "teal", "orange", "pink
 const leastUsed = (peers: readonly Peer[]): Color => PEER_COLORS.map((color) => ({ color, n: peers.filter((p) => p.color === color).length })).reduce((a, b) => (b.n < a.n ? b : a)).color;
 /** How often the others hear of cursors, selections and drags, all at once: about 30 times a second. */
 const PRESENCE_MS = 33;
+
+/** How long an agent stays on the board after its last change there: longer than most take to think of the next. */
+const AGENT_MS = 8_000;
+/** The agents that worked on the board since this LiveWorker started, each with the person it acts as and what it calls itself. */
+export type Agents = Map<string, { user: string; says?: AgentNames[string]; peer: Peer; gone?: ReturnType<typeof setTimeout> }>;
+
+/**
+ * Where an agent's cursor is once it changed `ids`: on the corner of the last of them, as if dragged open by hand, so its
+ * name covers no words. A line alone has it at its middle, since its ends are at what it joins. Undefined when none is there.
+ */
+function tipOf(ids: readonly string[], items: readonly Item[]): Pt | undefined {
+  const of = items.filter((i) => ids.includes(i.id));
+  const item = of.filter((i) => i.kind !== "line").at(-1) ?? of.at(-1);
+  if (!item) return undefined;
+  const ends = item.kind === "line" ? endsOf(item, new Map(items.map((i) => [i.id, i]))) : undefined;
+  const at = ends ? { x: (ends.a.x + ends.b.x) / 2, y: (ends.a.y + ends.b.y) / 2 } : turn({ x: item.x + item.w, y: item.y + item.h }, middle(item), item.rot);
+  return { x: Math.round(at.x), y: Math.round(at.y) };
+}
 
 /** `v` to a hundredth, or undefined when it is no number within `max` of 0. */
 const near = (v: unknown, max = FAR): number | undefined => (typeof v === "number" && Math.abs(v) <= max ? Math.round(v * 100) / 100 : undefined);
@@ -136,6 +155,7 @@ interface CanvasFile {
   board: Store;
   /** The file's events (@alto-os/sdk/statewire's fileEvents): every change raises its own through it. */
   events: FileEvents;
+  agents: Agents;
 }
 
 /** An item as an agent is told of it: a stroke with the count of its points, which `get` gives. */
@@ -164,6 +184,9 @@ const CanvasHost = resource((file: CanvasFile) => {
   const { emit } = added;
   useEffect(() => file.events.attach({ added: emit }), [file, emit]);
 
+  /** Whose colors are taken: everyone's here, and those of the agents that may come back. */
+  const everyone = () => [...here.peers.values(), ...[...file.agents.values()].map((a) => a.peer)];
+
   // Who is on the board now, from what each page says of itself (Presence). It is Statewire's context, not a command: a
   // command is recorded in the file's SQLite so that it never runs twice, and this comes many times a second, only the
   // newest counts, and none of it is kept. A page says it again whenever it attaches.
@@ -173,7 +196,7 @@ const CanvasHost = resource((file: CanvasFile) => {
       here.timer = undefined;
       here.told = Date.now();
       const shown = (state.peers ??= []);
-      const now = new Map([...here.peers.values()].map((p) => [p.id, p]));
+      const now = new Map([...here.peers.values(), ...[...file.agents.values()].flatMap((a) => (a.gone ? [a.peer] : []))].map((p) => [p.id, p]));
       for (let i = shown.length - 1; i >= 0; i--) if (!now.has(shown[i]!.id)) shown.splice(i, 1);
       for (const peer of now.values()) {
         const seen = shown.find((p) => p.id === peer.id);
@@ -191,11 +214,35 @@ const CanvasHost = resource((file: CanvasFile) => {
   const contextChanged = (_protocol: string, said: Readonly<Record<string, unknown>>, attach: StatewireHost.Attach, id?: string) => {
     const { auth, claims } = attach.caller;
     const was = here.peers.get(attach);
-    here.peers.set(attach, { ...presenceOf(said, canWrite((claims as AltoClaims).roles)), id: was?.id ?? id ?? crypto.randomUUID(), user: auth!, name: "Guest", color: was?.color ?? leastUsed([...here.peers.values()]) });
+    here.peers.set(attach, { ...presenceOf(said, canWrite((claims as AltoClaims).roles)), id: was?.id ?? id ?? crypto.randomUUID(), user: auth!, name: "Guest", color: was?.color ?? leastUsed(everyone()) });
     tell();
   };
   const detached = (attach: StatewireHost.Attach) => {
     if (here.peers.delete(attach)) tell();
+  };
+
+  /**
+   * An agent changed the board: it is there for the others to see, its cursor at `at` and `ids` picked, until AGENT_MS
+   * after its last change. One agent is one program of one person's (in one session): a program's calls say no more.
+   */
+  const worked = ({ auth, claims }: StatewireHost.Caller, ids: string[], at?: Pt) => {
+    const cursor = at ?? tipOf(ids, state.items);
+    if (!cursor) return;
+    const { client, session } = claims as AltoClaims;
+    const key = JSON.stringify([auth, client?.name, client?.unverified, session?.id]);
+    const was = file.agents.get(key);
+    clearTimeout(was?.gone);
+    const agent = {
+      user: auth!,
+      says: client,
+      peer: { id: was?.peer.id ?? crypto.randomUUID(), user: "", name: "Agent", color: was?.peer.color ?? leastUsed(everyone()), agent: true as const, tab: "", selection: ids.slice(-MAX_PRESENT), cursor },
+      gone: setTimeout(() => {
+        agent.gone = undefined;
+        tell();
+      }, AGENT_MS) as ReturnType<typeof setTimeout> | undefined,
+    };
+    file.agents.set(key, agent);
+    tell();
   };
 
   /** A command's list, or its refusal. */
@@ -305,20 +352,31 @@ const CanvasHost = resource((file: CanvasFile) => {
         execute: async ({ items }, { caller }) => {
           const named = (Array.isArray(items) ? items : []).map((item) => ({ ...(item as object), id: (item as { id?: string } | null)?.id ?? crypto.randomUUID() }));
           await commands.as(caller).add(named as Item[]);
-          return { ids: named.map((i) => i.id) };
+          const ids = named.map((i) => i.id);
+          worked(caller, ids);
+          return { ids };
         },
       }),
       change: tool({
         description: "Changes items: each change is an item's id and the fields to change, such as { id, x, y } to move it or { id, text } to rewrite it. null takes group, lock, from or to away. A change for an item that is gone does nothing. Answers the ids changed.",
         parameters: { type: "object", properties: { changes: { type: "array", items: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } } }, required: ["changes"] },
         annotations: { idempotentHint: true },
-        execute: ({ changes }, { caller }) => commands.as(caller).change(changes as Patch[]),
+        execute: async ({ changes }, { caller }) => {
+          const made = await commands.as(caller).change(changes as Patch[]);
+          worked(caller, made.ids);
+          return made;
+        },
       }),
       remove: tool({
         description: "Takes items off the board, by their ids. They are gone for everyone on it.",
         parameters: { type: "object", properties: { ids: { type: "array", items: { type: "string" } } }, required: ["ids"] },
         annotations: { destructiveHint: true, idempotentHint: true },
-        execute: ({ ids }, { caller }) => commands.as(caller).remove(ids as string[]),
+        execute: async ({ ids }, { caller }) => {
+          const at = Array.isArray(ids) ? tipOf(ids, state.items) : undefined;
+          const removed = await commands.as(caller).remove(ids as string[]);
+          worked(caller, [], at);
+          return removed;
+        },
       }),
       settings: tool({
         description: "The board's settings, after changing those sent: bg (plain, dots, grid, lines), grid (its step), snap, guides, and what new items start as (penColor, penSize, markerColor, markerSize, fill, stroke, strokeSize, noteFill, textSize, font, lineColor, lineRoute, lineEnd). With none sent it only reads them.",

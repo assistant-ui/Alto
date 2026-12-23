@@ -29,6 +29,7 @@ import { catalogEntry, loadCatalog, openStoreApp, storeApp, useStoreAccess, type
 import { BROWSE_ENTRY, CANVAS_ENTRY, SLOTS, STARTERS, mayListFiles, slotKeys, standInKeys, starterKey } from "../lib/public-apps";
 import { openBrowse } from "../lib/open-browse";
 import { pressedInAlto } from "../lib/first-open";
+import { alreadyOffered } from "../lib/offered";
 import { useFiles } from "../lib/use-files";
 import { useOpenApp } from "../lib/use-open-app";
 import { copyOf, firstPartyDids } from "../../app-moves";
@@ -361,19 +362,21 @@ export function Dashboard() {
   }, [removeFailure]);
   const { go, goFromHere, launch, openFromStore, storeList } = useOpenApp(fail);
 
-  /** A file whose invite was just accepted: opened as a joined one is (pages/ShareOpen.tsx), its app got first where it isn't here. Only while the person is still on Home, and it is the `last` they accepted. */
-  async function openAccepted(i: Invite, last: () => boolean) {
+  /** Taken at the press of an invite's Accept, what opens its file once it is accepted: as a joined one is (pages/ShareOpen.tsx), its app got first where it isn't here. Only while the person is still on Home, and it is the `last` they accepted. */
+  const openerOfAccepted = () => {
     const open = goFromHere();
-    setRelist((n) => n + 1);
-    const { appForLink, fileForLink } = await import("./ShareOpen");
-    const app = await appForLink(i.app, undefined, `${window.location.origin}/a/${encodeURIComponent(i.app)}/${encodeURIComponent(i.id)}`, { file: true });
-    await pressedInAlto(app.id);
-    const file = await fileForLink(app, i.id);
-    if (!last()) return;
-    // A tab it has already, refused before the invite was accepted, launches again.
-    relaunchTab(file.id);
-    open(file.id);
-  }
+    return async (i: Invite, last: () => boolean) => {
+      setRelist((n) => n + 1);
+      const { appForLink, fileForLink } = await import("./ShareOpen");
+      const app = await appForLink(i.app, undefined, `${window.location.origin}/a/${encodeURIComponent(i.app)}/${encodeURIComponent(i.id)}`, alreadyOffered);
+      await pressedInAlto(app.id);
+      const file = await fileForLink(app, i.id);
+      if (!last()) return;
+      // A tab it has already, refused before the invite was accepted, launches again.
+      relaunchTab(file.id);
+      open(file.id);
+    };
+  };
 
   async function makeNew(appId: string) {
     // Made either way; opened only when the person is still where they asked.
@@ -818,7 +821,7 @@ export function Dashboard() {
       onPointerMove={held.onPointerMove}
     >
       <Toasts toasts={error ? [error] : []} top="calc(var(--header-h) + 8px)" onClose={() => setError(null)} />
-      <Invited account={account} onAccepted={openAccepted} />
+      <Invited account={account} onAccept={openerOfAccepted} />
       {/* Home's own shape once it is known, loading again (a pull): its icons and widgets where they are; until then, any. */}
       <SkeletonReveal
         loading={waiting}

@@ -23,9 +23,11 @@ import { usesServices } from "../dashboard/src/lib/swbn/manifest";
 import type { Release } from "../dashboard/src/lib/swbn/release";
 import type { Deployed } from "./deploy";
 
-/** The most copies one file keeps, and their bytes together: past either, the oldest go. The newest stays whatever its size: it is what Undo puts back. */
+/** The most copies one file keeps, and their bytes together (keptCopies says which). */
 const COPIES = 20;
 const COPIES_BYTES = 1024 ** 3;
+/** The newest ones, which stay before any older day's. */
+const RECENT = 3;
 /** A copy is deleted this long after it was made (AppRunner alarm). */
 export const COPY_MS = 30 * 86400_000;
 
@@ -49,13 +51,24 @@ export interface FileCopy {
 /** A copy as the owner's page sees it. */
 export const shownCopy = ({ id, at, why, to }: FileCopy) => ({ id, at, why, ...(to ? { to } : {}) });
 
-/** Which of `copies` (newest first) stay at `now`. Those in `held` do whatever the limits say: a restore is reading them. */
+/**
+ * Which of `copies` (newest first) stay at `now`: the newest few, then the newest of each day (UTC), then the others, newest
+ * first, until COPIES or COPIES_BYTES is reached. The newest alone would not do: an app that ships ten builds a day would
+ * push last week's copy out in two days. The very newest stays whatever its size, for Undo to put back. Those in `held` do
+ * whatever the limits say: a restore is reading them.
+ */
 export function keptCopies(copies: FileCopy[], now: number, held: readonly string[] = []): FileCopy[] {
+  const day = (c: FileCopy) => Math.floor(c.at / 86400_000);
+  const live = copies.filter((c) => c.at > now - COPY_MS);
+  const first = live.filter((c, i) => i < RECENT || day(c) !== day(live[i - 1]!));
+  const kept = new Set<FileCopy>();
   let bytes = 0;
-  return copies.filter((c, i) => {
+  for (const c of [...first, ...live.filter((c) => !first.includes(c))]) {
     bytes += c.bytes;
-    return held.includes(c.id) || (i < COPIES && (i === 0 || bytes <= COPIES_BYTES) && c.at > now - COPY_MS);
-  });
+    if (kept.size === COPIES || (kept.size > 0 && bytes > COPIES_BYTES)) break;
+    kept.add(c);
+  }
+  return copies.filter((c) => kept.has(c) || held.includes(c.id));
 }
 
 type Refusal = { code: string; message: string; status: number };

@@ -165,6 +165,17 @@ export function grantVia(clientId: string, segments: readonly string[]): Via {
   return segments.some((s) => s.toLowerCase().endsWith(".git")) ? "git" : "mcp";
 }
 
+/**
+ * What an app hears of the program behind an agent's call (x-alto-client): the name its client gave, and whether Alto
+ * can say where it comes from. As in the Share sheet, only one with a metadata document of its own is; any other
+ * registered itself here, under a name nobody checked. Nothing for Alto's own clients: "A command-line tool" names no agent.
+ */
+export function clientHeader(client: string | undefined, name: string | undefined): string | undefined {
+  if (!client || !name || Object.hasOwn(ALTO_CLIENTS, client)) return undefined;
+  // A name cut to its length (cleanText) can end in half an emoji, which encodeURIComponent throws at.
+  return `${clientDocUrl(client) ? "published" : "unverified"} ${encodeURIComponent(name.replace(/[\ud800-\udfff]/gu, ""))}`;
+}
+
 /** How `client` reaches `resource`, as the app sees it (grantVia). */
 export const viaFor = (resource: ResourcePath, client: ClientInfo): Via => grantVia(client.client_id, resource.segments);
 

@@ -22,9 +22,11 @@ import { checkUpdateUrl, fetchPublished } from "../lib/swbn/updates";
 import { relaunchTab } from "../lib/tabs";
 import { installCloudBuild } from "../lib/updates";
 import { appHash, installFrom } from "../lib/hosted";
-import { alreadyOffered, offered } from "../lib/offered";
+import { offered, offeredWith } from "../lib/offered";
 import { bundleUrl } from "../lib/bundle-url";
-import { backendApp, noteShellJoin, shareCall } from "../lib/backend";
+import { backendApp, callByDid, noteShellJoin, shareCall } from "../lib/backend";
+import { copyOf } from "../../app-moves";
+import { isTeamOnly } from "../../team-apps";
 import { signIn } from "../lib/sign-in";
 import { Button } from "../components/Button";
 import { useArmed } from "../components/useArmed";
@@ -91,11 +93,11 @@ async function linkedApp(did: string, url: string, hash: string | undefined, lin
 /**
  * The app a link names, ready to run: the copy on this device (updated first
  * when the cloud holds a newer build), else a verified bundle from the cloud
- * or the publisher's feed, cached out of sight (its file goes to Recent). `file`: the link names a file, which its app
- * comes with; one that names the app alone brings only an app the person may add (offered.ts).
+ * or the publisher's feed, cached out of sight (its file goes to Recent). `allowed`: whether the link may bring it
+ * (offered.ts): `offered` for one that names the app alone, `offeredWith` its file, `alreadyOffered` once a host said the
+ * file is this person's.
  */
-export async function appForLink(linked: string, linkedHint: string | undefined, link: string, { file }: { file: boolean }): Promise<Pick<AppSummary, "id" | "bundleId" | "name">> {
-  const allowed = file ? alreadyOffered : offered;
+export async function appForLink(linked: string, linkedHint: string | undefined, link: string, allowed: (did: string) => Promise<void>): Promise<Pick<AppSummary, "id" | "bundleId" | "name">> {
   // A link to an app's old DID (from before a move: did-moves.ts) opens the app as it moved; its hint names an old build.
   const did = (await movedApp(linked)).did;
   const hint = did === linked ? linkedHint : undefined;
@@ -177,18 +179,30 @@ export function ShareOpen() {
       // nothing asks the host anything before.
       const host = parseLiveWorkerId(id)?.host;
       if (host && host !== CLOUD && !(await loadHosts()).hosts.some((h) => h.id === host)) return void navigate(`/apps/${encodeURIComponent(id)}`, { replace: true });
-      const app = await appForLink(did, hint, link, { file: !!id });
-      if (key && id) {
-        if (dead) return;
-        const yes = await new Promise<boolean>((answer) => setAsking({ app: app.name ?? "this app", answer }));
+      // Asks, then joins by `call`; whether they are in.
+      const join = async (name: string, call: () => Promise<unknown>) => {
+        if (dead) return false;
+        const yes = await new Promise<boolean>((answer) => setAsking({ app: name, answer }));
         setAsking(null);
-        if (!yes) return void navigate("/", { replace: true });
-        try {
-          await shareCall(backendApp((await getApp(app.id))!), id, "_join", "POST", { key });
-        } catch (e) {
-          if (e instanceof CloudError && e.code === "signed-out") return void setSignedOut(true);
-          throw e;
+        if (!yes) {
+          void navigate("/", { replace: true });
+          return false;
         }
+        try {
+          await call();
+        } catch (e) {
+          if (!(e instanceof CloudError && e.code === "signed-out")) throw e;
+          setSignedOut(true);
+          return false;
+        }
+        return true;
+      };
+      // An app for the team alone comes only with a file that is theirs, so they join that first, by the app's DID.
+      const first = !!key && !!id && isTeamOnly(did) && !copyOf(await listApps(), did);
+      if (first && !(await join("its app", () => callByDid(did, id, "_join", { key })))) return;
+      const app = await appForLink(did, hint, link, id ? offeredWith(id) : offered);
+      if (key && id) {
+        if (!first && !(await join(app.name ?? "this app", async () => shareCall(backendApp((await getApp(app.id))!), id, "_join", "POST", { key })))) return;
         noteShellJoin(id, key);
         await pressedInAlto(app.id);
       }

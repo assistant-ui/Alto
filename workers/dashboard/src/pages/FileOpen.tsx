@@ -3,6 +3,7 @@ import { SkeletonWait } from "../components/SkeletonReveal";
 import { useNavigate, useParams } from "react-router";
 import { liveFileInfo } from "../lib/cloud";
 import { findOrCreateLiveFile, updateLiveFile } from "../lib/live-files";
+import { alreadyOffered } from "../lib/offered";
 import { launchLinks } from "../lib/sandbox";
 import { parseDid } from "../lib/swbn/identity";
 import { relaunchTab } from "../lib/tabs";
@@ -39,7 +40,7 @@ export function FileOpen() {
       if (!parseDid(info.app)) throw new Error("This link is broken. Ask for it again.");
       // The link without its key: what the app record remembers as its source.
       const where = `${window.location.origin}/f/${id}`;
-      const app = await appForLink(info.app, info.hash ?? undefined, where, { file: true });
+      const app = await appForLink(info.app, info.hash ?? undefined, where, alreadyOffered);
       // Found or made in one step: this effect runs twice in development.
       const liveFile = await findOrCreateLiveFile(app, (files) => files.find((g) => g.live?.id === id), { live: { id, key }, from: "link" });
       if (liveFile.live?.key !== key) await updateLiveFile(liveFile.id, { live: { id, key } });

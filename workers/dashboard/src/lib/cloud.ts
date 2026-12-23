@@ -635,6 +635,8 @@ export interface CloudNotice {
   path?: string;
   /** Alto's line for an app the person never answered about notifications: what it sent shows once they allow it. */
   held?: true;
+  /** Alto's own words, not the app's. */
+  own?: true;
 }
 
 export async function notifications(): Promise<CloudNotice[]> {

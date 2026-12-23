@@ -1,9 +1,10 @@
 import { lazy, useEffect, useRef, useState } from "react";
 import { LazyPart } from "./ErrorBoundary";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { installFromFile, openFile } from "../lib/apps";
 import { openApp } from "../lib/files";
-import { openAt } from "../lib/opening";
+import { tabAt } from "../lib/file-addresses";
+import { openAt, useShowing } from "../lib/opening";
 import { consumeLaunchQueue } from "../lib/pwa";
 import { say } from "../lib/say";
 
@@ -13,6 +14,9 @@ const INSTALL_FILES = "alto:install-files";
 function installFiles(files: File[]) {
   window.dispatchEvent(new CustomEvent<File[]>(INSTALL_FILES, { detail: files }));
 }
+
+/** The longest the overlay stays once the app's tab is open: a slow one then shows as it loads, as any open does. */
+const COVER_MS = 5_000;
 
 const AppFileDialog = lazy(() => import("./AppFileDialog"));
 
@@ -45,14 +49,43 @@ function leftWindow(e: DragEvent) {
  * Adds and opens a .wbn dropped anywhere on the page, or picked in Add's
  * "App file…" (useAppFilePicker), or opened with installed Alto (the
  * manifest's file_handlers, Chromium). Shows a full-page overlay
- * while a file is dragged over; what was there stays until the app shows. A
+ * while a file is dragged over, which stays after the drop until the app shows. A
  * drag that starts in the page (an image, a link) is never an app file, though
  * Chromium and WebKit give a dragged image "Files" too.
  */
 export function DropToInstall() {
   const [dragging, setDragging] = useState(false);
+  // The drop being opened: `from`, the place in history it was dropped at. The overlay stays over the way from there: the
+  // app's start page, which goes on to a new file, and that file's tab until its app has painted.
+  const [opening, setOpening] = useState<{ from: string; words: string }>();
   const depth = useRef(0);
   const navigate = useNavigate();
+  const { key, pathname } = useLocation();
+  const tab = tabAt(pathname)?.id;
+  const showing = useShowing(tab ?? "");
+  const moved = !!opening && opening.from !== key;
+  const over = moved && (!tab || showing);
+  useEffect(() => {
+    if (over) setOpening(undefined);
+  }, [over]);
+  useEffect(() => {
+    if (!moved) return;
+    const timer = setTimeout(() => setOpening(undefined), COVER_MS);
+    return () => clearTimeout(timer);
+  }, [moved]);
+  useEffect(() => {
+    if (!opening) return;
+    // The person goes on with something else.
+    const done = () => setOpening(undefined);
+    addEventListener("pointerdown", done, true);
+    addEventListener("keydown", done, true);
+    return () => {
+      removeEventListener("pointerdown", done, true);
+      removeEventListener("keydown", done, true);
+    };
+  }, [opening]);
+  const here = useRef(key);
+  here.current = key;
 
   useEffect(() => {
     const failed = (error: unknown) => say(error instanceof Error ? error.message : String(error), true);
@@ -87,7 +120,8 @@ export function DropToInstall() {
       if (depth.current === 0 || leftWindow(e)) clear();
     };
     // A drop or "App file…": one app opens, as a click on its icon on Home does. Several are put on Home, which shows them.
-    const install = async (files: File[]) => {
+    // Whether an open is on its way, which moves to another place in history (openAt).
+    const install = async (files: File[]): Promise<boolean> => {
       const at = window.location.pathname;
       const added: string[] = [];
       const here: string[] = [];
@@ -98,8 +132,9 @@ export function DropToInstall() {
           if (files.length === 1) {
             const id = await openApp(app.id);
             // Not over a person who went elsewhere meanwhile.
-            if (id && window.location.pathname === at) openAt({ id }, navigate);
-            return;
+            if (!id || window.location.pathname !== at) return false;
+            openAt({ id }, navigate);
+            return true;
           }
           (isNew ? added : here).push(app.name);
         } catch (error) {
@@ -115,6 +150,7 @@ export function DropToInstall() {
         ...problems,
       ].filter(Boolean).join(". ");
       if (said) say(said, problems.length > 0);
+      return false;
     };
     // A file opened with installed Alto just runs: its live file goes to Recent.
     const open = async (files: File[]) => {
@@ -132,7 +168,12 @@ export function DropToInstall() {
       if (inside || !hasFiles(e)) return;
       if (e.defaultPrevented) return;
       e.preventDefault();
-      void install([...(e.dataTransfer?.files ?? [])]);
+      const files = [...(e.dataTransfer?.files ?? [])];
+      const drop = { from: here.current, words: files.length > 1 ? "Adding…" : "Opening…" };
+      setOpening(drop);
+      void install(files).then((opens) => {
+        if (!opens) setOpening((now) => (now === drop ? undefined : now));
+      });
     };
     const onInstall = (e: Event) => void install((e as CustomEvent<File[]>).detail);
     // A .wbn opened with installed Alto (manifest file_handlers).
@@ -155,10 +196,11 @@ export function DropToInstall() {
     };
   }, [navigate]);
 
+  const words = dragging ? "Drop to open" : over ? undefined : opening?.words;
   return (
-    dragging && (
+    words && (
       <div className="drop-overlay fixed inset-0 z-30 grid place-items-center p-3 bg-[color-mix(in_srgb,var(--bg)_82%,transparent)] [backdrop-filter:blur(6px)] pointer-events-none [&_span]:grid [&_span]:place-items-center [&_span]:w-full [&_span]:h-full [&_span]:[border:1.5px_dashed_var(--muted)] [&_span]:rounded-lg [&_span]:text-foreground [&_span]:text-[length:15px] [&_span]:font-book" aria-hidden>
-        <span>Drop to open</span>
+        <span>{words}</span>
       </div>
     )
   );

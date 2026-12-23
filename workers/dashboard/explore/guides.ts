@@ -12,7 +12,6 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { Plugin } from "vite";
 import { docPages, iconName, readme, render, type DocAssets, type DocHtml } from "../../../apps/examples/gallery/doc-pages.ts";
-import { ALTO_INSTALL } from "../../../packages/cli/src/connect.ts";
 
 const gallery = join(import.meta.dirname, "../../../apps/examples/gallery");
 const examples = join(gallery, "../examples");
@@ -116,8 +115,8 @@ function markdown(p: Page, here: Set<string>): string {
 }
 
 /**
- * /llms.txt (served at the root by worker.ts): what Alto is, the four steps an agent needs, and every page of the docs
- * as Markdown at /explore/docs/<slug>.md. People read the same pages on Explore's Docs tab (/explore#docs/<slug>).
+ * /llms.txt (served at the root by worker.ts): what Alto is, how an agent gets to a person's files, and every page of the
+ * docs as Markdown at /explore/docs/<slug>.md. People read the same pages on Explore's Docs tab (/explore#docs/<slug>).
  */
 function llms(all: Page[]): string {
   const line = (p: Page) => `- [${p.group ? `${p.group}: ${p.title}` : p.title}](${SITE}/explore/docs/${p.slug}.md)`;
@@ -129,20 +128,20 @@ function llms(all: Page[]): string {
     "",
     "## Start here",
     "",
-    "Connect a coding agent (Claude Code, Codex) to Alto with the Alto CLI (Node.js 22.18 or later):",
+    "Agentbase for Mac runs a coding agent (Claude Code) on a person's Mac, with the Alto files they add as its tools:",
     "",
-    `1. Install it: \`${ALTO_INSTALL}\``,
-    "2. Add Alto to your agent: `alto setup` (Claude Code), or `alto setup --codex`",
-    "3. Attach a file, which signs you in the first time: `alto attach <the file's link, from Share in Alto>`",
+    `1. Get it from Alto's Agents page, ${SITE}/agents, which has the steps to open it (the download alone: ${SITE}/agentbase/Agentbase-mac.zip). It needs an Apple silicon Mac, macOS 13 or later, and Node.js 22.18 or later.`,
+    "2. In Agentbase, choose Sign in with Alto.",
+    "3. Open a file in Alto and choose Add agent in its tab's menu, or start an agent on the Agents page and open files in its session.",
     "",
-    "`alto help` lists every command.",
+    `Any other agent can use a file whose app serves MCP: connect an MCP client to the file's address plus \`/mcp\` and sign in with OAuth ([What is Alto](${SITE}/explore/docs/what-is-alto.md) says more).`,
     "",
     ...section("Docs", "concepts"),
     ...section("Reference", "api"),
     ...section("Examples", "examples"),
     "## Boards",
     "",
-    `- [The HTTP routes a board serves its CLI](${SITE}/explore/docs/board-contract.md): for an agent without a shell`,
+    `- [A board's HTTP routes](${SITE}/explore/docs/board-contract.md): for an agent without a shell`,
     "",
   ].join("\n");
 }

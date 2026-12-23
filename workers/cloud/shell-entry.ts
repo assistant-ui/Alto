@@ -1365,11 +1365,13 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       const app = typeof body?.app === "string" ? body.app : "";
       const ref = typeof body?.id === "string" ? parseLiveWorkerId(body.id) : null;
       if (!parseDid(app) || !ref || ref.host !== "cloud" || typeof body?.accept !== "boolean") return fail("bad-request", "Send { app, id, accept }.", 400);
-      const runner = appRunner(this.ctx.exports, await storageDid(this.ctx.exports, app), { className: ref.name, name: ref.key });
+      // The DID the invite is kept under (did-alias.ts): an app that moved is listed by its newest.
+      const kept = await storageDid(this.ctx.exports, app);
+      const runner = appRunner(this.ctx.exports, kept, { className: ref.name, name: ref.key });
       const r: { ok: true } | { error: string; message: string; status: number } = await runner.platformAnswerInvite(user, body.accept);
       // Gone at the file (withdrawn, expired, deleted): gone from their Home too.
       if ("error" in r) {
-        if (r.error === "no-invite") await this.ctx.exports.Inbox.getByName(user).removeInvite(app, body.id as string);
+        if (r.error === "no-invite") await this.ctx.exports.Inbox.getByName(user).removeInvite(kept, body.id as string);
         return fail(r.error, r.message, r.status);
       }
       return json({ ok: true });

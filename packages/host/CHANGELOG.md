@@ -5,6 +5,16 @@ time: `<AppOSApp>`, `appos:` messages, `x-appos-*` headers and `/__appos/` paths
 for the same things. 0.0.1 still had `<AppOSApp>` (`AppOSAppProps`) and the `appos:` messages, `x-appos-*` headers and
 `/__appos/` paths; 0.0.2 renamed them.
 
+## 0.0.6
+
+- The permission question names the app with its DID in mind: a name that reads as Alto's own ("Alto Security", "AIto")
+  shows as "… (not by Alto)", unless the app is one of Alto's.
+- An AI call that ends before its usage is known (stopped, or cut off) counts what it wrote and what it may have written
+  unseen, while it could have been thinking or held a tool's input back, but never more than was held for it. It counted
+  only the text that had come, so an app could go past the limit you set. Such calls can cost an app more of its limit.
+- `copyId({ remote })` refuses an address on `alto-os.com`, `alto.town` or `accounts.assistant-ui.com` (`"bad-url"`), as it
+  did other Alto addresses. A signed bundle served from one of them is unchanged.
+
 ## 0.0.5
 
 - The embed's records in the page's localStorage are kept under `alto:embed:v1:` (were `appos:embed:v1:`, and

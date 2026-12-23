@@ -140,7 +140,8 @@ export function homeFiles(
         liveWorker: e.id,
         role: e.role,
         ...(had?.liveFile ? { liveFile: had.liveFile, at: had.at } : {}),
-        ...(e.home ? { home: true as const } : {}),
+        // Its host keeps the mark of an app that has no home file any more.
+        ...(e.home && app.home ? { home: true as const } : {}),
         ...hostFacts(e),
         ...placed(n ?? {}),
       });

@@ -21,6 +21,7 @@ import { CLOUD } from "../lib/live-workers/model";
 import { eraseAppData, launch, markOpenStart, openHistory, openShare } from "../lib/sandbox";
 import { frameAllowFor, grantsOf } from "../lib/permissions";
 import { appManifest } from "../lib/hosted";
+import { ready } from "../lib/opening";
 import { closeTab, replaceTab, setTabInfo } from "../lib/tabs";
 import { renameScreen } from "../lib/windows";
 import { tabAt } from "../lib/file-addresses";
@@ -31,7 +32,7 @@ import { errorLine, appMessage, appPane, appLoading, appStage, appFrame } from "
  * An app's own start page (alto.startPage): the app itself, run without a file. It lists its files and asks the
  * shell to open or make one, which opens in a tab of its own; this one stays, the app's home.
  */
-function OwnStart({ app }: { app: InstalledApp }) {
+function OwnStart({ id, app }: { id: string; app: InstalledApp }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [loaded, setLoaded] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -55,6 +56,10 @@ function OwnStart({ app }: { app: InstalledApp }) {
     // The build it runs: an update starts it over.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [app.id, build]);
+  const settled = loaded || !!problem;
+  useEffect(() => {
+    if (settled) return ready(id);
+  }, [id, settled]);
   return (
     <div className={appStage}>
       {problem && (
@@ -91,6 +96,8 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
   const [waiting, setWaiting] = useState<string[]>([]);
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** It didn't go straight to a new file (below), or that came to nothing: the page is what there is to see. */
+  const [stays, setStays] = useState(false);
   const [where, setWhere] = useState<string | undefined>(undefined);
   const [filter, setFilter] = useState("");
   const [relist, setRelist] = useState(0);
@@ -189,8 +196,14 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
     autoOpened.current = true;
     // `listError`: a host didn't answer, and may have some.
     if (!own.length && !listError && openMakesFile(app) && (where === CLOUD || where === DEVICE)) run(() => newOf(app));
+    else setStays(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, onPick, app, own, waiting, busy]);
+
+  const settled = !app?.startPage && (stays || !!own?.length || !!listError || app === null);
+  useEffect(() => {
+    if (settled) return ready(id);
+  }, [id, settled]);
 
   /** This tab becomes the file, where it is: its tab, the side window, the URL. */
   const become = (file: string) => {
@@ -208,8 +221,9 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
     setBusy(true);
     setFailed(null);
     open().then(
-      (file) => (file ? become(file) : setBusy(false)),
+      (file) => (file ? become(file) : (setBusy(false), setStays(true))),
       (e) => {
+        setStays(true);
         setFailed(why(e));
         setBusy(false);
       },
@@ -363,7 +377,7 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
           </Link>
         </div>
       ) : app?.startPage ? (
-        <OwnStart app={app} />
+        <OwnStart id={id} app={app} />
       ) : (
         app && (
           <div className="start @container w-full max-w-220 my-0 mx-auto pt-8 px-4 pb-[calc(32px_+_var(--safe-bottom))]" aria-label={app.name} role="region">

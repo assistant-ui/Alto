@@ -6,7 +6,36 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 0.0.1 still had `appos()`, `withAppOS` (with `AppOSPluginOptions` and `AppOSNextOptions`) and the `appos:` messages,
 `x-appos-*` headers and `/__appos/` paths; 0.0.2 renamed them.
 
-## 0.0.4 (unreleased)
+## 0.0.6 (unreleased)
+
+- File history. The Alto cloud copies a file's data before a newer build of its app first runs on it (before the
+  LiveWorker's constructor and `onUpgrade`), and its owner can put a copy back from "Version history…" in Files and Browse, and
+  undo that. Nothing changes in an app's code. After a restore the LiveWorker starts again on the older data, its sockets
+  closed, and `onUpgrade` runs again from the build that data last ran on. SQL and KV go back; blobs
+  (`env.alto.blobs`), schedules, sign-ins and sharing stay as they are, so a row may name a blob that is gone. A file
+  keeps at most 20 copies, 1 GB together, each for 30 days: the three newest, then the newest of each day, then others.
+  An app that works with an outside service (its manifest lists a host in `alto.network`, or has `alto.connections`) has
+  no history: nothing of its files is copied.
+- `alto.files.history(key)` (the Files app only) opens that sheet, for a file `alto.files.all()` gives with
+  `history: true`: its owner's, on the Alto cloud or a host whose sign-in metadata says `alto_history`.
+
+## 0.0.5
+
+- In a LiveWorker, `env.alto.caller().client` (`{ name, unverified }`) names the program behind an agent's call, by the
+  name it gave itself ("Claude"), and `@alto-os/sdk/statewire`'s `AltoClaims.client` carries it to an attach.
+  `unverified`: nobody checked that name, so say so where it is shown, and show it to the file's owner and the agent's
+  own person alone. Absent for the page, for Alto's own command line, and on a host from before this.
+
+Also new since 0.0.3, and missing from the list 0.0.4 came with, for every app, whatever version it is built with:
+
+- `liveWorker.oauth(client)` is refused with `"bad-client"` when the host of the client's authorize URL isn't in
+  `alto.network`, as its token and revoke hosts already had to be: list it too. Google's sign-in page needs no entry of
+  its own beside `oauth2.googleapis.com`.
+- `alto.newLiveFile()` makes a blank draft at once for an app of files with no home file and no `alto.placement`
+  `"server"`, when the file goes to the Alto cloud; otherwise the New dialog, as before. Alto asks for the draft's name
+  and folder when the person saves it.
+
+## 0.0.4
 
 - `alto.onRestart(fn)`: Alto asks the app before it restarts its page by itself, for a new build or a move to a new
   address. `fn` can save first (up to 10 seconds) and answers `true` (all is saved, go ahead), `false` (not now: Alto
@@ -28,15 +57,23 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   offers first and the person may change there. One no Agentbase host runs yet (only Claude Code today) rejects with
   CloudError `"unsupported"` before the sheet, so the app can do without. Alto from before this ignores it and starts
   Claude Code.
-- File history. The Alto cloud copies a file's data before a newer build of its app first runs on it (before the
-  LiveWorker's constructor and `onUpgrade`), and its owner can put a copy back from "Version history…" in Files and Browse, and
-  undo that. Nothing changes in an app's code. After a restore the LiveWorker starts again on the older data, its sockets
-  closed, and `onUpgrade` runs again from the build that data last ran on. SQL and KV go back; blobs
-  (`env.alto.blobs`), schedules, sign-ins and sharing stay as they are, so a row may name a blob that is gone. A file
-  keeps its last 20 copies, at most 1 GB together, each for 30 days. An app that works with an outside service (its
-  manifest lists a host in `alto.network`, or has `alto.connections`) has no history: nothing of its files is copied.
-- `alto.files.history(key)` (the Files app only) opens that sheet, for a file `alto.files.all()` gives with
-  `history: true`: its owner's, on the Alto cloud or a host whose sign-in metadata says `alto_history`.
+- `liveWorker.connect(path)` signed out of the file's host shows Alto's sheet with Sign in, as `fetch` does.
+
+Alto itself changed too, for every app, whatever version it is built with:
+
+- A person's id (`env.alto.caller().user`, `/whoami`, a token's `sub`) is theirs in your app alone. Someone your app
+  knew before Dec 23, 2026 keeps the id it knows. `name`, `image` and a file's address are missing until the person said
+  yes to the app: they added it, joined or shared one of its files, or pressed in one shared with them.
+- An app that a link brought waits for the person's first press in it before it makes a file, opens a dialog, shows
+  another app, or calls a server whose build lists hosts (`alto.network`). The call then goes on by itself: show a
+  loading state, not a timeout.
+- `env.alto.notify`'s notices show, in Alto too, only once the person allows the app to send them.
+- `liveWorker.oauth(client)` is refused with `"bad-client"` when the host of the client's authorize URL isn't in
+  `alto.network`, as its token and revoke hosts already had to be: list it too. Google's sign-in page needs no entry of
+  its own beside `oauth2.googleapis.com`.
+- `alto.newLiveFile()` makes a blank draft at once for an app of files with no home file and no `alto.placement`
+  `"server"`, when the file goes to the Alto cloud; otherwise the New dialog, as before. Alto asks for the draft's name
+  and folder when the person saves it.
 
 ## 0.0.3
 

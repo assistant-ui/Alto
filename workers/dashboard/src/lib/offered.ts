@@ -3,7 +3,7 @@
 import { copyOf } from "../../app-moves";
 import { isTeamOnly } from "../../team-apps";
 import { listApps } from "./apps";
-import { CloudError, askOffered } from "./cloud";
+import { CloudError, askOffered, ownCloudTree } from "./cloud";
 
 /** Throws for an app offered to the team alone (team-apps.ts) that isn't here, unless the cloud says it is this person's to add (workers/cloud/offers.ts). */
 export async function offered(did: string): Promise<void> {
@@ -17,5 +17,10 @@ export async function offered(did: string): Promise<void> {
   }
 }
 
-/** No question to ask: the App Store listed the app for this person, or a file that is theirs or shared with them runs on it. */
+/** The same for a link that names a file: its app comes with it only once the cloud lists that file for this person. An id alone is anyone's to write. */
+export const offeredWith = (file: string) => async (did: string): Promise<void> => {
+  if (isTeamOnly(did) && !(await ownCloudTree()).files.some((f) => f.id === file)) await offered(did);
+};
+
+/** No question to ask: the App Store listed the app for this person, or a file that is theirs or shared with them, as its host said, runs on it. */
 export const alreadyOffered = async (): Promise<void> => {};

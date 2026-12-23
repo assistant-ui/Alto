@@ -17,7 +17,7 @@ import { instanceName, type InstanceTarget } from "./routing";
 import { declares, notDeclared } from "../dashboard/src/lib/swbn/manifest";
 import { GrantError, liveWorkerId, parseLiveWorkerId, applyGrant, grantsFrom, isGrantRole, rolesOf, type GrantRole, type Grants, type Role } from "../dashboard/src/lib/live-workers/model";
 import { AgentGrants, isRefusal, type AgentGrant, type AgentView, type Refusal as AgentRefusal } from "./agents";
-import { capRole, type ClientKind, type Via as OAuthVia } from "./oauth";
+import { capRole, clientHeader, type ClientKind, type Via as OAuthVia } from "./oauth";
 import { LIMITS_ACL, linkForKey, linkKey, linkState, linkUntil, liveLinks, makeLink, type AccessEvent, type AccessType, type Link, type Via } from "./acl";
 import { loggedAlarm } from "./alarm-error";
 import { COMPATIBILITY_DATE, COMPATIBILITY_FLAGS, FACET_ATTACHER, backendModules, configVersion, isUnattached, noMethod } from "./runtime";
@@ -48,7 +48,7 @@ import { COPY_MS, historyCaller, keepsCopies, keptCopies, shownCopy, type FileCo
 import type { KeysRefusal } from "./app-store";
 import { AGENT_REFUSED } from "./names";
 import { isOldStore, type AppPerson } from "./people";
-import { LIMITS, TooBig, appHeaders, didFetcher, getPublic, inviteNoticeKey, isAgentCall, jsonBody, listedKey, log, readFeed, shellOrigins, signedOut, urlKey, withoutPlatformHeaders, type Call, type Env, type Invite, type Notice, type Profile, type R2BucketLike } from "./worker";
+import { LIMITS, TooBig, appHeaders, didFetcher, getPublic, inviteNoticeKey, isAgentCall, jsonBody, feedFailure, listedKey, log, readFeeds, shellOrigins, signedOut, urlKey, withoutPlatformHeaders, type Call, type Env, type Invite, type Notice, type Profile, type R2BucketLike } from "./worker";
 
 /** One LiveWorker's objects in the bucket: under a prefix only its supervisor knows how to name. */
 function r2Objects(bucket: R2BucketLike, prefix: string): BlobObjects {
@@ -404,23 +404,8 @@ export class AppRunner extends DurableObject<Env> {
 
   /** `user` said yes to the app knowing who they are: joined, took an invite, shared this file or opened it to the web. */
   async #agree(user: string): Promise<void> {
-    const app = this.#meta()!.app;
-    const copied = this.#copiedIds()[user];
-    if (copied) await this.#adopt(app, user, copied);
-    await this.#store(app)
+    await this.#store(this.#meta()!.app)
       .agree(user)
-      .catch((e: unknown) => (isOldStore(e) ? undefined : Promise.reject(e)));
-  }
-
-  /** The ids the data of a file forked from another app has for people who haven't come to this one themselves, by user. */
-  #copiedIds() {
-    return this.#kv.get<Record<string, string>>("copied-ids") ?? {};
-  }
-
-  /** `user` is `id` in `app`, as the data of a file they bring or join says, unless it has named them already. */
-  async #adopt(app: StorageDid, user: string, id: string): Promise<void> {
-    await this.#store(app)
-      .adoptPerson(user, id)
       .catch((e: unknown) => (isOldStore(e) ? undefined : Promise.reject(e)));
   }
 
@@ -780,6 +765,10 @@ export class AppRunner extends DurableObject<Env> {
     // The agent session that relayed this call to the file's MCP server (Call.session): env.alto.caller().session.
     if (call.session) headers.set("x-alto-session", call.session.id);
     else headers.delete("x-alto-session");
+    // The program behind an agent's call, by the name its client gave (oauth.ts clientHeader): env.alto.caller().client.
+    const program = agent ? clientHeader(agent.client, agent.name) : clientHeader(call.session?.client, call.session?.name);
+    if (program) headers.set("x-alto-client", program);
+    else headers.delete("x-alto-client");
     // env.alto's ticket for this request (#callerTicket), for a build that declares alto.connections or "file-fetch".
     const ticket = this.#callerTicket(user, roles[0]!, call);
     if (ticket) headers.set("x-alto-ticket", ticket);
@@ -1107,14 +1096,16 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /**
-   * Upgrades if a trusted feed lists the client's build. The host reads the feed itself.
+   * Upgrades if a trusted feed lists the client's build. The host reads the feed itself. One that lists it is enough: a
+   * feed that can't be read throws only when no other does.
    */
   async #upgradeFromFeed(running: Deployed, client: Release, clientHash: string): Promise<boolean> {
     const key = `${running.bundleHash}:${client.build ?? ""}:${client.version}`;
     if ((this.#feedChecked.get(key) ?? 0) > Date.now() - 60_000) return false;
     this.#feedChecked.set(key, Date.now());
-    for (const feed of await trustedFeeds(this.env, this.ctx.exports, running)) {
-      const entry = (await readFeed(this.env, feed)).find((e) => sameRelease(e, client));
+    const said = await readFeeds(this.env, await trustedFeeds(this.env, this.ctx.exports, running));
+    for (const { feed, entries } of said) {
+      const entry = entries?.find((e) => sameRelease(e, client));
       if (!entry) continue;
       const refused = listedKey(entry);
       if (this.#feedRefused.has(refused)) return false;
@@ -1127,6 +1118,8 @@ export class AppRunner extends DurableObject<Env> {
       }
       return this.#upgradeTo(hash, `feed ${feed}`);
     }
+    const failed = feedFailure(said);
+    if (failed) throw failed;
     return false;
   }
 
@@ -1162,14 +1155,14 @@ export class AppRunner extends DurableObject<Env> {
    * release must be higher). A listed build that is refused (another signer,
    * a bundle that isn't what the feed says) is skipped for the next one
    * down; nothing below the running build is ever tried. True if it
-   * upgraded. A feed or DID document that can't be read throws: nothing
-   * changed, and the caller tries again later.
+   * upgraded. A feed or DID document that can't be read throws: it may list a
+   * newer one. Nothing changed, and the caller tries again later.
    */
   async #upgradeToNewest(running: Deployed, feeds: string[]): Promise<boolean> {
-    const listed: UpdateEntry[] = [];
-    for (const feed of feeds) {
-      for (const e of await readFeed(this.env, feed)) if (releaseLess(running.highest, e)) listed.push(e);
-    }
+    const said = await readFeeds(this.env, feeds);
+    const failed = feedFailure(said);
+    if (failed) throw failed;
+    const listed = said.flatMap((s) => s.entries ?? []).filter((e) => releaseLess(running.highest, e));
     listed.sort((a, b) => compareReleases(b, a));
     for (const entry of listed) {
       const key = listedKey(entry);
@@ -1398,13 +1391,15 @@ export class AppRunner extends DurableObject<Env> {
       const target = this.#runner(to);
       await this.#finishRestore();
       const named = await this.#idsOf([meta.owner, ...Object.keys(this.#ever()), ...(this.#kv.get<string[]>("old-people") ?? [])]);
-      // Another app gets the owner's id, whose yes this is. The others' wait here for theirs (#agree).
-      const { [meta.owner]: own, ...others } = named;
-      const ids = app === meta.app ? named : { [meta.owner]: own! };
-      const copied = { ...this.#copiedIds(), ...(app === meta.app ? {} : others) };
-      // Before anything there is about them: the copy's app names them as its data does.
-      if (app !== meta.app) await this.#adopt(app, meta.owner, own!);
-      const began: boolean = await target.platformForkBegin(to, meta.owner, record, from, this.#kv.get<Ran>("ran") ?? null, (await this.#blobs()).room().bytes, ids, copied);
+      // Another app gets the owner's id alone (people.ts), before anything there is about them.
+      const own = named[meta.owner]!;
+      const ids = app === meta.app ? named : { [meta.owner]: own };
+      if (app !== meta.app) {
+        await this.#store(app)
+          .adoptPerson(meta.owner, own)
+          .catch((e: unknown) => (isOldStore(e) ? undefined : Promise.reject(e)));
+      }
+      const began: boolean = await target.platformForkBegin(to, meta.owner, record, from, this.#kv.get<Ran>("ran") ?? null, (await this.#blobs()).room().bytes, ids);
       if (!began) return fail("exists", "This live file exists already.", 409);
       try {
         const sink: CopySink = {
@@ -1437,12 +1432,11 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /** A fork's first step, on the new file's runner: it is `to`, `owner`'s, on the build `record`, with the room and the "ran" build of the file it is copied from. False if a file is here already. */
-  async platformForkBegin(to: FileName, owner: string, record: Deployed, from: FileName, ran: Ran | null, room: number, ids: Record<string, string> = {}, copied: Record<string, string> = {}): Promise<boolean> {
+  async platformForkBegin(to: FileName, owner: string, record: Deployed, from: FileName, ran: Ran | null, room: number, ids: Record<string, string> = {}): Promise<boolean> {
     if (this.#meta()) return false;
-    // The copied data names people as the app it comes from does. In a duplicate they all keep those ids; in a fork of the
-    // app its owner does, and `copied` has the others' (#agree).
+    // The copied data names people as the app it comes from does: in a duplicate they all keep those ids, in a fork of the
+    // app its owner alone (people.ts).
     this.#kv.put("ids", ids);
-    this.#kv.put("copied-ids", copied);
     this.#kv.put("old-people", []);
     // The forking runner mapped it (#forkCall); mapped again here, as any DID this runner is handed.
     this.#kv.put("meta", { ...to, app: await storageDid(this.ctx.exports, to.app), owner, forking: { from, started: Date.now() } } satisfies Meta);

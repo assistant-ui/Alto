@@ -47,15 +47,15 @@ function askPage(frame: HTMLIFrameElement, type: string, ms: number): Promise<Re
   });
 }
 
-/** What a page holds: `waiting` and `owes` as in-use.ts says ("dropped": all it owes is text whose field went); `asks`: its app has a say (alto.onRestart). */
-type Use = { idle: number; waiting?: Waits; owes?: "unsent" | "dropped"; asks: boolean };
+/** What a page holds: `waiting`, `owes` and `text` as in-use.ts says ("dropped": all it owes is text whose field went); `asks`: its app has a say (alto.onRestart). */
+type Use = { idle: number; waiting?: Waits; owes?: "unsent" | "dropped"; text: boolean; asks: boolean };
 
 /** What the page in `frame` holds; undefined when it doesn't say. */
 async function askUse(frame: HTMLIFrameElement): Promise<Use | undefined> {
   const d = await askPage(frame, "alto:use", ANSWER_MS);
   // One from before it could say what it owes its host doesn't know: it stays.
   if (typeof d?.owes !== "boolean") return undefined;
-  return { idle: Number(d.idle), asks: d.asks === true, ...(d.owes && { owes: d.dropped === true ? "dropped" : "unsent" }), ...(typeof d.waiting === "string" && { waiting: d.waiting as Waits }) };
+  return { idle: Number(d.idle), asks: d.asks === true, text: d.text === true, ...(d.owes && { owes: d.dropped === true ? "dropped" : "unsent" }), ...(typeof d.waiting === "string" && { waiting: d.waiting as Waits }) };
 }
 
 /** The app's own word (alto.onRestart), after it had a moment to save: true, all is saved; false, not now; undefined, it leaves it to Alto. */
@@ -80,7 +80,7 @@ interface Held {
 }
 
 /** What holds the frames, and how long ago the person last touched one. */
-async function heldBy(o: Held, quiet: number): Promise<{ why?: Waits; idle: number }> {
+async function heldBy(o: Held, quiet: number): Promise<{ why?: Waits; idle: number; uses?: (Use | undefined)[] }> {
   if (!navigator.onLine) return { why: "offline", idle: 0 };
   if (o.working()) return { why: "call", idle: 0 };
   const frames = o.frames();
@@ -94,7 +94,7 @@ async function heldBy(o: Held, quiet: number): Promise<{ why?: Waits; idle: numb
   // person may have come back meanwhile.
   if (!now.why && now.uses.some((use) => use?.asks)) now = await look(await Promise.all(now.uses.map((use, i) => (use?.asks ? askApp(frames[i]!) : undefined))));
   // Work that began while the pages answered counts too.
-  return { why: now.why ?? (o.working() ? "call" : undefined), idle: now.idle };
+  return { ...now, why: now.why ?? (o.working() ? "call" : undefined) };
 }
 
 /** What holds `frames` on what they run: undefined once none waits and none was touched for `quiet` ms. */
@@ -138,6 +138,30 @@ export function whenQuiet(o: { frames: () => HTMLIFrameElement[]; working: () =>
 export type Unsaved = "text" | "unsent" | "app";
 export const isUnsaved = (why: Waits | undefined): why is Unsaved => why === "text" || why === "unsent" || why === "app";
 
+/** Whether an answer of the pages' says that nothing of theirs is unsaved. */
+function saved(why: Waits | undefined, uses: (Use | undefined)[] = []): boolean {
+  switch (why) {
+    case undefined:
+    case "dropped":
+      return true;
+    // It goes on however long: what they hold besides says.
+    case "playing":
+    case "recording":
+      return uses.every((use) => use && !use.text && use.owes !== "unsent");
+    case "text":
+    case "unsent":
+    case "app":
+    // Still at it, saving it, or no answer: the next one says.
+    case "typing":
+    case "drag":
+    case "call":
+    case "offline":
+    case "touched":
+    case "unknown":
+      return false;
+  }
+}
+
 /**
  * Asks `frames` every ASK_MS, from a moment they held something not known to be saved, for as long as they do. `say` hears
  * which, each time, once it has lasted `after` ms; `end`, once, that they hold none any more. Answers how to stop.
@@ -148,11 +172,9 @@ export function whileUnsaved(o: Held & { after: number; say: (why: Unsaved) => v
   let stopped = false;
   const look = async () => {
     // An app is asked only while nobody uses its page: till then "touched" says nothing of what is saved.
-    const { why } = await heldBy(o, QUIET_MS);
+    const { why, uses } = await heldBy(o, QUIET_MS);
     if (stopped) return;
-    // Still at it, or saving it: the next answer says.
-    const busy = why === "typing" || why === "drag" || why === "call" || why === "offline" || why === "touched";
-    if (!isUnsaved(why) && !busy) return o.end();
+    if (saved(why, uses)) return o.end();
     if (isUnsaved(why) && Date.now() - since >= o.after) o.say(why);
     timer = setTimeout(() => void look(), why === "app" ? APP_ASK_MS : ASK_MS);
   };

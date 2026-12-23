@@ -542,6 +542,21 @@
   font-weight: 500;
   line-height: 14px;
 }
+.cv-peer-tag.is-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 240px;
+  padding-left: 5px;
+}
+.cv-peer-tag.is-agent > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cv-peer-tag.is-agent > :is(svg, small) {
+  flex: none;
+  font-size: inherit;
+}
 .cv-peers-dots {
   display: inline-flex;
   align-items: center;

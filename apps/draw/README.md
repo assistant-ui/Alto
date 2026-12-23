@@ -6,7 +6,7 @@ editors draw; viewers watch.
 - **Boards** are files (`alto.extension`): Draw opens on Alto's start page, where a board is picked or made.
 - **The page** (`src/App.tsx`): a canvas, seven colors, three pen sizes, Undo (your last stroke) and Clear (everyone's).
 - **The board** (`backend/index.ts`): finished strokes in the LiveWorker's SQLite, oldest first. Agents use its MCP
-  tools at the board's address + `/mcp`, or `alto attach <the board's link>`, then `alto draw <tool>`:
+  tools at the board's address + `/mcp`, or, on a Mac running Agentbase, with Add agent in the board's tab menu:
   - `list_strokes { from? }`: a page of strokes (about 256 KB); pass `next` as `from` for the rest.
   - `add_stroke { points, color?, size? }`: draws one stroke as the person you act for, and answers its id.
   - `undo {}`: removes that person's newest stroke, theirs from the page too, and answers its id.
