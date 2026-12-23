@@ -1654,13 +1654,16 @@ export class AppRunner extends DurableObject<Env> {
       this.#mayRun();
       const copy = this.#copies().find((c) => c.id === body.restore);
       if (!copy) return fail("no-copy", "That copy isn't kept any more.", 404);
-      let undo: FileCopy;
+      let undo: FileCopy | undefined;
+      let ready = false;
       try {
         const { tables } = await this.#copier(copyFacet(copy.id)).schema();
         if (tables.length !== copy.tables) throw new Error("The copy isn't whole.");
         undo = await this.#keepCopy("restore");
-        await this.#putBack(copy);
+        await this.#putBack(copy, () => (ready = true));
       } catch (e) {
+        // Nothing went in: another copy of the file as it is would only take the room of an older one.
+        if (undo && !ready) this.#forgetCopy(undo.id);
         log("restore-failed", { app: meta.app, message: e instanceof Error ? e.message : String(e) });
         return fail("restore-failed", "Couldn't restore that copy. Nothing was changed. Try again.", 500);
       } finally {
@@ -1700,7 +1703,7 @@ export class AppRunner extends DurableObject<Env> {
    * The file's data becomes the copy's (never its vault), in one transaction of the facet's (fork-copy.ts replace): cut
    * off or failed, the file is as it was, whichever version of this code runs next.
    */
-  async #putBack(copy: FileCopy): Promise<void> {
+  async #putBack(copy: FileCopy, ready: () => void): Promise<void> {
     // Started again: this one read the file for the copy of what it is now.
     this.#stopCopier();
     await this.#copier().replace(
@@ -1712,6 +1715,7 @@ export class AppRunner extends DurableObject<Env> {
         if (copy.ran && copy.ran.bundleHash !== this.#running()?.bundleHash) this.#kv.put("ran-kept", true);
         else this.#kv.delete("ran-kept");
         this.#tellAgain(copy.told);
+        ready();
       }),
     );
     log("file-restored", { app: this.#meta()?.app, why: copy.why, from: copy.at });
@@ -1760,6 +1764,12 @@ export class AppRunner extends DurableObject<Env> {
     this.#deleteGoneCopies();
     const heard = Math.min(...kept.map((c) => c.told));
     for (const [key] of [...this.#kv.list({ prefix: TOLD })]) if (toldNumber(key) <= heard) this.#kv.delete(key);
+  }
+
+  #forgetCopy(id: string) {
+    this.#kv.put("copies-gone", [id]);
+    this.#kv.put("copies", this.#copies().filter((c) => c.id !== id));
+    this.#deleteGoneCopies();
   }
 
   /** Deletes the facets of copies off the list, and of one that was never whole. */
