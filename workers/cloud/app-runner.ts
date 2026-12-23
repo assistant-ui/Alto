@@ -1760,6 +1760,8 @@ export class AppRunner extends DurableObject<Env> {
    * is cut off COPY_TRIES times ("copy-tries"), doesn't hold the update back.
    */
   #dataFirst(running: Deployed): Promise<void> | undefined {
+    // Nothing is being copied now (#facet): what one that was cut off left goes.
+    this.#deleteGoneCopies();
     if (this.#kv.get("restoring")) return this.#finishRestore();
     const ran = this.#kv.get<Ran>("ran");
     if (!ran || !releaseLess(releaseOf(ran), releaseOf(running)) || this.#kv.get("ran-kept") || !keepsCopies(running)) return undefined;

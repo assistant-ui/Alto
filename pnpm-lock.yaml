@@ -1507,8 +1507,8 @@ importers:
   packages/altod:
     dependencies:
       '@assistant-ui/pinboard':
-        specifier: 0.21.3
-        version: 0.21.3(hono@4.13.26)
+        specifier: 0.21.5
+        version: 0.21.5(hono@4.13.26)
       hono:
         specifier: ^4.13.26
         version: 4.13.26
@@ -1728,8 +1728,8 @@ packages:
   '@assistant-ui/passport@0.1.6':
     resolution: {integrity: sha512-a6gZKjkx37HezGyaqTcNBrRpwHOqClSdRyXuelAUbN+WWEp0PKtkVr+ASvY3Vw/FLliVBPRYD4+Zq2IJrwyD1Q==}
 
-  '@assistant-ui/pinboard@0.21.3':
-    resolution: {integrity: sha512-Y6wTfhpMfe7dVmloIG5DJ73HiT5Xrg68x0mjwHH1j954SU5voKuYxMJH7a/vZw4uynodPjC2oZkO6gOTW8pNbw==}
+  '@assistant-ui/pinboard@0.21.5':
+    resolution: {integrity: sha512-p3i8CfOBsC6rBe3PG1kj587W7Ea2wsB7PFJQ2ojaXkRYWJPRpKPCdoP3AiPxhwiealiCLIfxW6wpYF6hvVA5Cw==}
     peerDependencies:
       hono: ^4.13.13
 
@@ -5367,7 +5367,7 @@ snapshots:
       jose: 6.3.1
       oauth4webapi: 3.8.9
 
-  '@assistant-ui/pinboard@0.21.3(hono@4.13.26)':
+  '@assistant-ui/pinboard@0.21.5(hono@4.13.26)':
     dependencies:
       '@types/ws': 8.18.2
       hono: 4.13.26

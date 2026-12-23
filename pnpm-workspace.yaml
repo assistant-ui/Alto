@@ -27,8 +27,8 @@ minimumReleaseAgeExclude:
   - "toolport@0.4.1"
   # statewire 0.38.1 (Dec 21 UTC), assistant-ui's own: MCP event filters see the subscriber's claims, so Inbox's message event hears only an agent session's own threads. Can go after Dec 24.
   - "statewire@0.38.1"
-  # @assistant-ui/pinboard 0.21.3 (Dec 17), assistant-ui's own: every 503 refusal a worker mints names its reason in pinned-refusal. Can go after Dec 20.
-  - "@assistant-ui/pinboard@0.21.3"
+  # @assistant-ui/pinboard 0.21.5 (Dec 22 UTC), assistant-ui's own: boxes start without native addons, and the macOS profile is tighter. Can go after Dec 25.
+  - "@assistant-ui/pinboard@0.21.5"
   # cmdfold 0.1.2 (Dec 18 UTC), assistant-ui's own: an assigned command substitution (k=$(a | b)) lays out its chain. Can go after Dec 21.
   - "cmdfold@0.1.2"
   # @assistant-ui/trajectory 0.1.0 and unist-util-statepatch 0.1.0 (Dec 19 UTC), assistant-ui's own:
