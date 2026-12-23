@@ -404,9 +404,8 @@ export async function installBundle(bytes: ArrayBuffer, source: AppSource, { fro
     if (existing) {
       return replaceBundle(existing.id, bytes, source, { installing: true, fromLink });
     }
-    // A build of the DID an app here moved from: that app, as it moved (did-moves.ts).
-    const moved = (await (await import("./did-moves")).movedApp(id)).app;
-    if (moved && moved.bundleId !== id) return moved;
+    const moved = await movedFrom(id);
+    if (moved) return moved;
   }
   const ready = await prepare(input);
   const app: InstalledApp = {
@@ -436,6 +435,12 @@ export async function installBundle(bytes: ArrayBuffer, source: AppSource, { fro
   const same = await addApp(app);
   if (same) return replaceBundle(same.id, bytes, source, { installing: true, fromLink });
   return summarize(app);
+}
+
+/** The app here that moved from this DID, as it moved (did-moves.ts): a build of the old DID installs nothing over it. */
+async function movedFrom(did: string): Promise<AppSummary | undefined> {
+  const { app } = await (await import("./did-moves")).movedApp(did);
+  return app && app.bundleId !== did ? app : undefined;
 }
 
 /**
@@ -609,15 +614,17 @@ export async function installFromUrl(url: string): Promise<AppSummary> {
 
 /**
  * Brings in a .wbn file, however it came (dropped, picked, opened with installed Alto): a new app, or a newer build of
- * one here (`added`). A file that brings nothing new (the build that is here, or an older one) leaves the app as it is.
- * An app with a problem takes the file again, which may mend it: replaceBundle still asks its copy.
+ * one here (`added`). A file that brings nothing new (the build that is here, an older one, or one of the DID the app moved
+ * from) leaves the app as it is. An app with a problem takes its own file again, which may mend it: replaceBundle still asks its copy.
  */
 export async function installFromFile(file: File): Promise<{ app: AppSummary; added: boolean }> {
   if (!/\.wbn$/i.test(file.name)) throw new Error("Only app bundles (.wbn) can be opened.");
   const bytes = await file.arrayBuffer();
   const source: AppSource = { kind: "file", value: file.name };
   const here = await alreadyHere(bytes);
-  if (here && !here.problem) {
+  const input = new Uint8Array(bytes);
+  const moved = here && isSigned(input) && parseSignedBundle(input).did !== here.bundleId;
+  if (here && (moved || !here.problem)) {
     // Brought by a link before, it is one they added now.
     await (await import("./first-open")).addedByPerson(here.id);
     return { app: summarize(here), added: false };
@@ -626,7 +633,7 @@ export async function installFromFile(file: File): Promise<{ app: AppSummary; ad
 }
 
 /**
- * The app here that this file is of, when it has this build or a newer one, or a problem. An older build is checked as an install checks it, so a broken
+ * The app here that this file is of, when it has this build or a newer one, a problem, or moved from the file's DID. An older build is checked as an install checks it, so a broken
  * file still says why. An unsigned file names no app: only the very file this device signed before is that app, never
  * another one, whatever its name says.
  */
@@ -635,7 +642,11 @@ async function alreadyHere(bytes: ArrayBuffer): Promise<InstalledApp | undefined
   if (isSigned(input)) {
     const signed = parseSignedBundle(input);
     const here = await appToInstallOver(signed.did);
-    if (!here || here.problem) return here;
+    if (!here) {
+      const moved = await movedFrom(signed.did);
+      return moved && appWithBundleId(moved.bundleId);
+    }
+    if (here.problem) return here;
     if (here.hash === (await sha256Hex(bytes)) || (here.bundleHash && here.bundleHash === (await bundleHash(bytes)))) return here;
     if (compareReleases(readManifest(signed.bundle), here) >= 0) return undefined;
     await verifySigned(input);

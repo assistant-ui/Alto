@@ -13,12 +13,13 @@
  *
  * `owes`: the page keeps text of theirs that no host took yet, though no field may show it any more: the page alone has
  * it, and sends it again. For CALL_MAX_MS after it was last sent; one its host refused for good too, as long. `dropped`:
- * all of it is text whose field went and that was never seen sent: the person may have thrown it away.
+ * all of it is text whose field went and that was never seen sent: the person may have thrown it away. `text`: a field
+ * shows text not known to be saved, which `waiting` leaves out while something else holds the page (sound, a recording).
  *
  * Where it can't tell, it says something waits: the person has the notice's Update. Kept free of imports and of
  * anything outside it: it is stringified into the page (inject.ts), before the app's own scripts.
  */
-export function watchUse(): () => { idle: number; waiting?: string; owes: boolean; dropped?: true } {
+export function watchUse(): () => { idle: number; waiting?: string; owes: boolean; dropped?: true; text?: true } {
   /** A call not seen to end counts as running this long at most. */
   const CALL_MAX_MS = 10 * 60_000;
   /** What the person did this soon before the host went out of reach may not have got there either. */
@@ -507,6 +508,6 @@ export function watchUse(): () => { idle: number; waiting?: string; owes: boolea
     // First: it finds the fields that went, whose text owes() counts.
     const why = waiting(now);
     const held = owes(now);
-    return { idle: now - touched, waiting: why, owes: held, ...(held && !owed.size && { dropped: true as const }) };
+    return { idle: now - touched, waiting: why, owes: held, ...(held && !owed.size && { dropped: true as const }), ...(drafts().length > 0 && { text: true as const }) };
   };
 }

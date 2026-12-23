@@ -17,7 +17,7 @@ import { instanceName, type InstanceTarget } from "./routing";
 import { declares, notDeclared } from "../dashboard/src/lib/swbn/manifest";
 import { GrantError, liveWorkerId, parseLiveWorkerId, applyGrant, grantsFrom, isGrantRole, rolesOf, type GrantRole, type Grants, type Role } from "../dashboard/src/lib/live-workers/model";
 import { AgentGrants, isRefusal, type AgentGrant, type AgentView, type Refusal as AgentRefusal } from "./agents";
-import { capRole, type ClientKind, type Via as OAuthVia } from "./oauth";
+import { capRole, clientHeader, type ClientKind, type Via as OAuthVia } from "./oauth";
 import { LIMITS_ACL, linkForKey, linkKey, linkState, linkUntil, liveLinks, makeLink, type AccessEvent, type AccessType, type Link, type Via } from "./acl";
 import { loggedAlarm } from "./alarm-error";
 import { COMPATIBILITY_DATE, COMPATIBILITY_FLAGS, FACET_ATTACHER, backendModules, configVersion, isUnattached, noMethod } from "./runtime";
@@ -48,7 +48,7 @@ import { COPY_MS, historyCaller, keepsCopies, keptCopies, shownCopy, type FileCo
 import type { KeysRefusal } from "./app-store";
 import { AGENT_REFUSED } from "./names";
 import { isOldStore, type AppPerson } from "./people";
-import { LIMITS, TooBig, appHeaders, didFetcher, getPublic, inviteNoticeKey, isAgentCall, jsonBody, listedKey, log, readFeed, shellOrigins, signedOut, urlKey, withoutPlatformHeaders, type Call, type Env, type Invite, type Notice, type Profile, type R2BucketLike } from "./worker";
+import { LIMITS, TooBig, appHeaders, didFetcher, getPublic, inviteNoticeKey, isAgentCall, jsonBody, feedFailure, listedKey, log, readFeeds, shellOrigins, signedOut, urlKey, withoutPlatformHeaders, type Call, type Env, type Invite, type Notice, type Profile, type R2BucketLike } from "./worker";
 
 /** One LiveWorker's objects in the bucket: under a prefix only its supervisor knows how to name. */
 function r2Objects(bucket: R2BucketLike, prefix: string): BlobObjects {
@@ -268,6 +268,11 @@ const full = () => `You have ${LIMITS.liveWorkersPerUser} files of this app, the
 type Restoring = { copy: string; undo: string; tries?: number };
 /** A copy cut off this many times (a deploy, an eviction, a limit of the runtime's) isn't started again: the file opens without it. */
 const COPY_TRIES = 3;
+/** What the app is told of as it happens: its onAccess, its onSessionEnded. */
+type Told = { access: AccessEvent } | { session: SessionEndedEvent };
+/** Where those are kept for a restore (AppRunner #noteTold), each under its number. */
+const TOLD = "told:";
+const toldNumber = (key: string) => Number(key.slice(TOLD.length));
 /** The facet a copy of the file is kept in (history.ts), beside its own, "app". */
 const copyFacet = (id: string) => `copy:${id}`;
 
@@ -404,23 +409,8 @@ export class AppRunner extends DurableObject<Env> {
 
   /** `user` said yes to the app knowing who they are: joined, took an invite, shared this file or opened it to the web. */
   async #agree(user: string): Promise<void> {
-    const app = this.#meta()!.app;
-    const copied = this.#copiedIds()[user];
-    if (copied) await this.#adopt(app, user, copied);
-    await this.#store(app)
+    await this.#store(this.#meta()!.app)
       .agree(user)
-      .catch((e: unknown) => (isOldStore(e) ? undefined : Promise.reject(e)));
-  }
-
-  /** The ids the data of a file forked from another app has for people who haven't come to this one themselves, by user. */
-  #copiedIds() {
-    return this.#kv.get<Record<string, string>>("copied-ids") ?? {};
-  }
-
-  /** `user` is `id` in `app`, as the data of a file they bring or join says, unless it has named them already. */
-  async #adopt(app: StorageDid, user: string, id: string): Promise<void> {
-    await this.#store(app)
-      .adoptPerson(user, id)
       .catch((e: unknown) => (isOldStore(e) ? undefined : Promise.reject(e)));
   }
 
@@ -780,6 +770,10 @@ export class AppRunner extends DurableObject<Env> {
     // The agent session that relayed this call to the file's MCP server (Call.session): env.alto.caller().session.
     if (call.session) headers.set("x-alto-session", call.session.id);
     else headers.delete("x-alto-session");
+    // The program behind an agent's call, by the name its client gave (oauth.ts clientHeader): env.alto.caller().client.
+    const program = agent ? clientHeader(agent.client, agent.name) : clientHeader(call.session?.client, call.session?.name);
+    if (program) headers.set("x-alto-client", program);
+    else headers.delete("x-alto-client");
     // env.alto's ticket for this request (#callerTicket), for a build that declares alto.connections or "file-fetch".
     const ticket = this.#callerTicket(user, roles[0]!, call);
     if (ticket) headers.set("x-alto-ticket", ticket);
@@ -1107,14 +1101,16 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /**
-   * Upgrades if a trusted feed lists the client's build. The host reads the feed itself.
+   * Upgrades if a trusted feed lists the client's build. The host reads the feed itself. One that lists it is enough: a
+   * feed that can't be read throws only when no other does.
    */
   async #upgradeFromFeed(running: Deployed, client: Release, clientHash: string): Promise<boolean> {
     const key = `${running.bundleHash}:${client.build ?? ""}:${client.version}`;
     if ((this.#feedChecked.get(key) ?? 0) > Date.now() - 60_000) return false;
     this.#feedChecked.set(key, Date.now());
-    for (const feed of await trustedFeeds(this.env, this.ctx.exports, running)) {
-      const entry = (await readFeed(this.env, feed)).find((e) => sameRelease(e, client));
+    const said = await readFeeds(this.env, await trustedFeeds(this.env, this.ctx.exports, running));
+    for (const { feed, entries } of said) {
+      const entry = entries?.find((e) => sameRelease(e, client));
       if (!entry) continue;
       const refused = listedKey(entry);
       if (this.#feedRefused.has(refused)) return false;
@@ -1127,6 +1123,8 @@ export class AppRunner extends DurableObject<Env> {
       }
       return this.#upgradeTo(hash, `feed ${feed}`);
     }
+    const failed = feedFailure(said);
+    if (failed) throw failed;
     return false;
   }
 
@@ -1162,14 +1160,14 @@ export class AppRunner extends DurableObject<Env> {
    * release must be higher). A listed build that is refused (another signer,
    * a bundle that isn't what the feed says) is skipped for the next one
    * down; nothing below the running build is ever tried. True if it
-   * upgraded. A feed or DID document that can't be read throws: nothing
-   * changed, and the caller tries again later.
+   * upgraded. A feed or DID document that can't be read throws: it may list a
+   * newer one. Nothing changed, and the caller tries again later.
    */
   async #upgradeToNewest(running: Deployed, feeds: string[]): Promise<boolean> {
-    const listed: UpdateEntry[] = [];
-    for (const feed of feeds) {
-      for (const e of await readFeed(this.env, feed)) if (releaseLess(running.highest, e)) listed.push(e);
-    }
+    const said = await readFeeds(this.env, feeds);
+    const failed = feedFailure(said);
+    if (failed) throw failed;
+    const listed = said.flatMap((s) => s.entries ?? []).filter((e) => releaseLess(running.highest, e));
     listed.sort((a, b) => compareReleases(b, a));
     for (const entry of listed) {
       const key = listedKey(entry);
@@ -1398,13 +1396,15 @@ export class AppRunner extends DurableObject<Env> {
       const target = this.#runner(to);
       await this.#finishRestore();
       const named = await this.#idsOf([meta.owner, ...Object.keys(this.#ever()), ...(this.#kv.get<string[]>("old-people") ?? [])]);
-      // Another app gets the owner's id, whose yes this is. The others' wait here for theirs (#agree).
-      const { [meta.owner]: own, ...others } = named;
-      const ids = app === meta.app ? named : { [meta.owner]: own! };
-      const copied = { ...this.#copiedIds(), ...(app === meta.app ? {} : others) };
-      // Before anything there is about them: the copy's app names them as its data does.
-      if (app !== meta.app) await this.#adopt(app, meta.owner, own!);
-      const began: boolean = await target.platformForkBegin(to, meta.owner, record, from, this.#kv.get<Ran>("ran") ?? null, (await this.#blobs()).room().bytes, ids, copied);
+      // Another app gets the owner's id alone (people.ts), before anything there is about them.
+      const own = named[meta.owner]!;
+      const ids = app === meta.app ? named : { [meta.owner]: own };
+      if (app !== meta.app) {
+        await this.#store(app)
+          .adoptPerson(meta.owner, own)
+          .catch((e: unknown) => (isOldStore(e) ? undefined : Promise.reject(e)));
+      }
+      const began: boolean = await target.platformForkBegin(to, meta.owner, record, from, this.#kv.get<Ran>("ran") ?? null, (await this.#blobs()).room().bytes, ids);
       if (!began) return fail("exists", "This live file exists already.", 409);
       try {
         const sink: CopySink = {
@@ -1437,12 +1437,11 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /** A fork's first step, on the new file's runner: it is `to`, `owner`'s, on the build `record`, with the room and the "ran" build of the file it is copied from. False if a file is here already. */
-  async platformForkBegin(to: FileName, owner: string, record: Deployed, from: FileName, ran: Ran | null, room: number, ids: Record<string, string> = {}, copied: Record<string, string> = {}): Promise<boolean> {
+  async platformForkBegin(to: FileName, owner: string, record: Deployed, from: FileName, ran: Ran | null, room: number, ids: Record<string, string> = {}): Promise<boolean> {
     if (this.#meta()) return false;
-    // The copied data names people as the app it comes from does. In a duplicate they all keep those ids; in a fork of the
-    // app its owner does, and `copied` has the others' (#agree).
+    // The copied data names people as the app it comes from does: in a duplicate they all keep those ids, in a fork of the
+    // app its owner alone (people.ts).
     this.#kv.put("ids", ids);
-    this.#kv.put("copied-ids", copied);
     this.#kv.put("old-people", []);
     // The forking runner mapped it (#forkCall); mapped again here, as any DID this runner is handed.
     this.#kv.put("meta", { ...to, app: await storageDid(this.ctx.exports, to.app), owner, forking: { from, started: Date.now() } } satisfies Meta);
@@ -1617,11 +1616,15 @@ export class AppRunner extends DurableObject<Env> {
     const id = randomId(12);
     // Until it is whole, it is one to delete: one cut off goes with the next.
     this.#kv.put("copies-gone", [id]);
+    // This data has all the app was told so far, but what still waits to be.
+    const told = this.#kv.get<number>("told") ?? 0;
+    for (const access of this.#kv.get<AccessEvent[]>("access-queue") ?? []) this.#addTold({ access });
+    for (const session of this.#kv.get<SessionEndedEvent[]>("session-ended-queue") ?? []) this.#addTold({ session });
     const into = this.#copier(copyFacet(id));
     try {
       const { tables } = await copyDatabase(this.#copier(), into);
       const ran = this.#kv.get<Ran>("ran");
-      const copy: FileCopy = { id, at: Date.now(), why, ...(to ? { to: releaseOf(to) } : {}), ...(ran ? { ran } : {}), tables, bytes: await into.size() };
+      const copy: FileCopy = { id, at: Date.now(), why, ...(to ? { to: releaseOf(to) } : {}), ...(ran ? { ran } : {}), told, tables, bytes: await into.size() };
       this.#kv.put("copies", [copy, ...this.#copies()]);
       this.#kv.delete("copies-gone");
       log("file-copied", { app: this.#meta()?.app, why, bytes: copy.bytes });
@@ -1682,11 +1685,34 @@ export class AppRunner extends DurableObject<Env> {
     if (copy.ran) this.#kv.put("ran", copy.ran);
     if (copy.ran && copy.ran.bundleHash !== this.#running()?.bundleHash) this.#kv.put("ran-kept", true);
     else this.#kv.delete("ran-kept");
+    this.#tellAgain(copy.told);
     this.#kv.delete("restoring");
     log("file-restored", { app: this.#meta()?.app, why: copy.why, from: copy.at });
     this.#changes = undefined;
     this.#changedAt = Date.now();
     this.#tellUpdated();
+  }
+
+  /**
+   * Keeps what the app is told, while the file has copies. An app may keep access of its own in its data: Forge deletes a
+   * person's git tokens as they lose access, and a copy from before has them still. So a restore tells it all again that
+   * the copy's data has not heard, in order, before the app's next request (#deliverAccess, #deliverSessionEnds).
+   */
+  #noteTold(told: Told) {
+    if (this.#copying || this.#copies().length) this.#addTold(told);
+  }
+  #addTold(told: Told) {
+    const n = (this.#kv.get<number>("told") ?? 0) + 1;
+    this.#kv.put("told", n);
+    this.#kv.put(TOLD + String(n).padStart(12, "0"), told);
+  }
+  #tellAgain(since: number) {
+    const missed = [...this.#kv.list<Told>({ prefix: TOLD })].filter(([key]) => toldNumber(key) > since).map(([, told]) => told);
+    const access = [...missed.flatMap((t) => ("access" in t ? [t.access] : [])), ...(this.#kv.get<AccessEvent[]>("access-queue") ?? [])];
+    const ended = [...missed.flatMap((t) => ("session" in t ? [t.session] : [])), ...(this.#kv.get<SessionEndedEvent[]>("session-ended-queue") ?? [])];
+    // Once each: one that still waited is in both.
+    if (access.length) this.#kv.put("access-queue", [...new Map(access.map((e) => [e.rev, e])).values()].sort((a, b) => a.rev - b.rev));
+    if (ended.length) this.#kv.put("session-ended-queue", [...new Map(ended.map((e) => [e.session, e])).values()]);
   }
 
   /** After a copy is made or a restore is over: what a file doesn't keep goes, and this object wakes for the next one. */
@@ -1705,6 +1731,8 @@ export class AppRunner extends DurableObject<Env> {
       this.#kv.put("copies", kept);
     }
     this.#deleteGoneCopies();
+    const heard = Math.min(...kept.map((c) => c.told));
+    for (const [key] of [...this.#kv.list({ prefix: TOLD })]) if (toldNumber(key) <= heard) this.#kv.delete(key);
   }
 
   /** Deletes the facets of copies off the list, and of one that was never whole. */
@@ -1745,7 +1773,7 @@ export class AppRunner extends DurableObject<Env> {
         await this.#tendCopies();
       } catch (e) {
         log("copy-failed", { app: running.did, message: e instanceof Error ? e.message : String(e) });
-        this.#deleteGoneCopies();
+        this.#dropCopies();
       }
       this.#kv.delete("copy-tries");
       this.#kv.put("ran-kept", true);
@@ -2617,7 +2645,10 @@ export class AppRunner extends DurableObject<Env> {
     // No file here (never made, or purged): nothing to tell, and nothing is written.
     if (!SESSION_ID.test(session) || !this.#meta()) return;
     const queue = (this.#kv.get<SessionEndedEvent[]>("session-ended-queue") ?? []).filter((e) => e.session !== session);
-    this.#kv.put("session-ended-queue", [...queue, { session, at: Date.now() }].slice(-LIMITS.sessionEndedQueue));
+    const ended = { session, at: Date.now() };
+    this.#noteTold({ session: ended });
+    // Never fewer than wait already: a restore may have put more there (#tellAgain).
+    this.#kv.put("session-ended-queue", [...queue, ended].slice(-Math.max(LIMITS.sessionEndedQueue, queue.length)));
     await this.#deliverSessionEnds();
   }
 
@@ -2656,7 +2687,9 @@ export class AppRunner extends DurableObject<Env> {
   /** Queues an access event for the app's onAccess; #deliverAccess delivers it. */
   #queueAccess(e: AccessEvent) {
     const queue = this.#kv.get<AccessEvent[]>("access-queue") ?? [];
-    this.#kv.put("access-queue", [...queue, e].slice(-LIMITS.accessQueue));
+    this.#noteTold({ access: e });
+    // As in sessionEnded.
+    this.#kv.put("access-queue", [...queue, e].slice(-Math.max(LIMITS.accessQueue, queue.length)));
   }
 
   /**

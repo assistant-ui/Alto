@@ -6,14 +6,16 @@
 // which shows how things are when it is looked at again.
 import { useEffect, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
-import type { Item, LiveBox, Peer } from "../backend/src/board";
+import type { Item, LiveBox } from "../backend/src/board";
 import type { ById } from "./geometry";
 import { Glide, Pace, samePlace, sendEvery, type Place } from "./glide";
-import { Overlay, type OverlayProps } from "./overlay";
+import { Overlay, type Other, type OverlayProps } from "./overlay";
 import { World, type WorldProps } from "./world";
 
 /** How long a change of someone else's takes that comes at once: an agent's, an undo's. */
 const ONCE_MS = 160;
+/** How long an agent's cursor takes from one thing it changed to the next: long enough to be followed. */
+const AGENT_MS = 280;
 const REDUCED = matchMedia("(prefers-reduced-motion: reduce)");
 
 const sameOf = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
@@ -32,7 +34,7 @@ export type StageProps = Omit<WorldProps, "items" | "byId"> &
   Omit<OverlayProps, "picked" | "byId" | "joining" | "peers"> & {
     /** The board with everything in hand over it: where each thing is, or is going. */
     items: readonly Item[];
-    peers: readonly Peer[];
+    peers: readonly Other[];
     /** Whether this person moved the item: it is where they have it. */
     mine: (id: string) => boolean;
     picked: readonly string[];
@@ -41,7 +43,7 @@ export type StageProps = Omit<WorldProps, "items" | "byId"> &
 
 export function Stage({ items, peers, mine, picked, joining, view, ...rest }: StageProps) {
   const [frame, setFrame] = useState(0);
-  const [motion] = useState(() => ({ glide: new Glide(), items: new Map<string, Item>(), peers: new Map<string, { peer: Peer; pace: Pace }>(), of: undefined as readonly Item[] | undefined, by: undefined as readonly Peer[] | undefined }));
+  const [motion] = useState(() => ({ glide: new Glide(), items: new Map<string, Item>(), peers: new Map<string, { peer: Other; pace: Pace }>(), of: undefined as readonly Item[] | undefined, by: undefined as readonly Other[] | undefined }));
   const { glide } = motion;
   // This frame's time: the one it is drawn for, or now for one that brings something new.
   const news = motion.of !== items || motion.by !== peers;
@@ -51,14 +53,14 @@ export function Stage({ items, peers, mine, picked, joining, view, ...rest }: St
     const still = REDUCED.matches || document.hidden;
     /** How long each item in someone's hand takes to its new place: as long as their cursor takes. */
     const held = new Map<string, number>();
-    const here = new Map<string, { peer: Peer; pace: Pace }>();
+    const here = new Map<string, { peer: Other; pace: Pace }>();
     for (const peer of peers) {
       const was = motion.peers.get(peer.id);
       const pace = was?.pace ?? new Pace();
       here.set(peer.id, { peer, pace });
       // Each by their own: the list is made anew whenever anyone's changes, this person's included.
       if (was && sameOf(was.peer.cursor, peer.cursor) && sameOf(was.peer.live, peer.live) && sameOf(was.peer.drawing, peer.drawing)) continue;
-      const over = pace.beat(now, sendEvery(peers.length, Object.keys(peer.live ?? {}).length));
+      const over = peer.agent ? AGENT_MS : pace.beat(now, sendEvery(peers.length, Object.keys(peer.live ?? {}).length));
       const ms = still ? 0 : over;
       for (const id of Object.keys({ ...was?.peer.live, ...peer.live })) held.set(id, ms);
       if (peer.drawing) held.set(peer.drawing.id, ms);

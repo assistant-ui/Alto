@@ -239,6 +239,16 @@ export const jsonBody = (request: Request): Promise<unknown> => readJson(request
 /** A public file over the cap it was read with. */
 export class TooBig extends Error {}
 
+/** A host's answer that isn't the file. */
+class Refused extends Error {
+  constructor(
+    host: string,
+    readonly status: number,
+  ) {
+    super(`${host} answered ${status}`);
+  }
+}
+
 /** GETs a public https URL: no redirects, capped, timed out (TooBig past `max`). */
 export async function getPublic(env: Env, raw: string, max: number, timeoutMs: number): Promise<Uint8Array> {
   return (await getPublicWith(env, raw, max, timeoutMs)).bytes;
@@ -266,7 +276,7 @@ export async function getPublicWith(env: Env, raw: string, max: number, timeoutM
     if (to) return readKept(env, to, url, max);
     throw new Error(`${url.href} redirects; redirects are not followed`);
   }
-  if (!res.ok) throw new Error(`${url.host} answered ${res.status}`);
+  if (!res.ok) throw new Refused(url.host, res.status);
   const bytes = await readCapped(res, max);
   if (!bytes) throw new TooBig(`${url.href} is too big`);
   return { bytes, cacheControl: res.headers.get("cache-control") };
@@ -301,8 +311,29 @@ async function readKept(env: Env, key: string, url: URL, max: number): Promise<{
 
 // --- Following the feeds
 
-export async function readFeed(env: Env, feed: string): Promise<UpdateEntry[]> {
+async function readFeed(env: Env, feed: string): Promise<UpdateEntry[]> {
   return parseUpdateManifest(JSON.parse(new TextDecoder().decode(await getPublic(env, feed, MANIFEST_MAX_BYTES, 10_000))), feed);
+}
+
+/** What one feed said: its entries, or why it couldn't be read. */
+export interface FeedRead {
+  feed: string;
+  entries?: UpdateEntry[];
+  failed?: unknown;
+}
+
+/** What each of `feeds` says, failed ones too. It decides nothing: whether a failure matters depends on what the caller asks. */
+export const readFeeds = (env: Env, feeds: string[]): Promise<FeedRead[]> =>
+  Promise.all(feeds.map((feed) => readFeed(env, feed).then((entries) => ({ feed, entries }), (failed: unknown) => ({ feed, failed }))));
+
+/**
+ * Why what `said` lists together isn't all there is, or undefined. A feed that isn't there (404, 410) lists nothing while
+ * another answers: an app that moved leaves its old one behind.
+ */
+export function feedFailure(said: FeedRead[]): unknown {
+  const answered = said.some((s) => s.entries);
+  const gone = (e: unknown) => e instanceof Refused && (e.status === 404 || e.status === 410);
+  return said.find((s) => !s.entries && !(answered && gone(s.failed)))?.failed;
 }
 
 /** One feed entry: its build, version and bundle. */
@@ -370,12 +401,14 @@ export interface Notice {
   path?: string;
   /** Alto's line in place of what the app sent, till the person allows it notifications (Inbox list). */
   held?: true;
+  /** Alto's own words (a file filling up, an invite), not the app's: as list() says, never kept. */
+  own?: true;
 }
 
 /** The Inbox key of an invite's notice, which goes with the invite. */
 export const inviteNoticeKey = (app: string, id: string) => `invite ${app} ${id}`;
 
-/** Whether a notice is Alto's own (a file filling up, an invite), not an app's words. An app's key starts otherwise (push.ts appNoticeKey). */
+/** Whether a notice is Alto's own, not an app's words. An app's key starts otherwise (push.ts appNoticeKey). */
 const ownNotice = (n: Notice) => /^(?:storage|invite) /.test(n.key ?? "");
 
 /**
@@ -460,14 +493,18 @@ export class Inbox extends DurableObject<Env> {
   /**
    * The notices as the person sees them, newest first. An app's words show only once they allowed it notifications: one
    * they never answered has one line, in Alto's words, from its newest notice (`held`); one they refused has none.
+   * Alto's own always show (`own`), an invite's while the invite is open.
    */
   list(): Notice[] {
     const apps = this.pushApps();
     const held = new Set<string>();
+    const invited = new Set(this.invites().map((i) => inviteNoticeKey(i.app, i.id)));
     const out: Notice[] = [];
     for (const n of this.ctx.storage.kv.get<Notice[]>("list") ?? []) {
       const policy = apps[n.app];
-      if (ownNotice(n) || policy?.allowed) out.push(n);
+      if (ownNotice(n)) {
+        if (!n.key!.startsWith("invite ") || invited.has(n.key!)) out.push({ ...n, own: true });
+      } else if (policy?.allowed) out.push(n);
       else if (!policy && !held.has(n.app)) {
         held.add(n.app);
         out.push({ app: n.app, title: "Wants to send you notifications", at: n.at, held: true });

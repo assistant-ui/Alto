@@ -632,12 +632,13 @@ export async function liveWorkerCall(app: BackendApp, id: string, call: ShellCal
 
 /**
  * The shell's call to a cloud file by its app's DID alone: Delete now on a file in Trash (_purge), closing a file to
- * the web (_openweb { open: false }), or leaving someone else's (DELETE _members { user: the person }). None runs app
+ * the web (_openweb { open: false }), leaving someone else's (DELETE _members { user: the person }), or joining one by a
+ * link's key before its app is here (_join { key }, pages/ShareOpen.tsx). None runs app
  * code (the cloud's runner answers them before it picks a build, workers/cloud/app-runner.ts), so they need no build, no
  * bundle and no app on this device: a file whose app isn't here can still be deleted, closed or left. Throws the
  * cloud's refusal, as a CloudError.
  */
-export async function callByDid(did: string, id: string, call: "_purge" | "_openweb" | "_members", body: unknown = {}, method: "POST" | "DELETE" = "POST"): Promise<void> {
+export async function callByDid(did: string, id: string, call: "_purge" | "_openweb" | "_members" | "_join", body: unknown = {}, method: "POST" | "DELETE" = "POST"): Promise<void> {
   dropWarmedInfo(id);
   const url = backendUrl(`/actor/${id}/${call}`);
   if (!url) throw new CloudError("bad-path", "Not a file in the cloud.");

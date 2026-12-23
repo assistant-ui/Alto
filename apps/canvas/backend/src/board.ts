@@ -92,8 +92,15 @@ export type Presence = {
   /** The item they are drawing, not on the board yet; a pen stroke comes once it is done. */
   drawing?: Item;
 };
-/** Someone on the board now: one per connection, which the file names, with the person the platform verified. The page shows their account's name; `name` is for one that has none. */
-export type Peer = Presence & { id: string; user: string; name: string; color: Color };
+/**
+ * Someone on the board now: one per connection, which the file names, with the person the platform verified. The page
+ * shows their account's name; `name` is for one that has none. `agent`: no person, but an agent at work here through the
+ * board's MCP server (host.ts). It has no `user`, so nobody's name is ever put on it, and its own the page asks for
+ * (AgentNames), since not everyone on the board may see it.
+ */
+export type Peer = Presence & { id: string; user: string; name: string; color: Color; agent?: true };
+/** What the agents on the board call themselves, by their peer's id: those the person who asks may see. `unverified`: nobody checked it. */
+export type AgentNames = Record<string, { name: string; unverified: boolean }>;
 
 export type State = { items: Item[]; settings: Settings; peers?: Peer[] };
 

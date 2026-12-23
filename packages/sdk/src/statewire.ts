@@ -55,6 +55,13 @@ export interface AltoClaims {
    * alto.agents names it on the page. Absent for the page, a CLI, and an agent with a grant of its own on the file.
    */
   session?: { id: string };
+  /**
+   * The program behind an agent's call (env.alto.caller().client), by the name it gave itself: "Claude". `unverified`:
+   * nobody checked that name, and whoever is shown it is told so. Show it to the file's owner and to the agent's own
+   * person (`auth`) alone, as Alto's Share sheet does. Absent for the page, for Alto's own command line, and on a host from
+   * before it.
+   */
+  client?: { name: string; unverified: boolean };
 }
 
 /**
@@ -66,6 +73,8 @@ export const canWrite = (who: StatewireHost.Ctx | readonly string[]): boolean =>
   return roles.includes("owner") || roles.includes("editor");
 };
 
+type Principal = { sub: string; scopes: string[]; claims?: Pick<AltoClaims, "session" | "client"> };
+
 /**
  * The part of env.alto this package reads. Every host's runtime has passport (Alto's platform module, which the cloud
  * and nomOS's host both load), and origins, the origins whose pages reach the file: the shell's (both hosts pass them),
@@ -73,7 +82,7 @@ export const canWrite = (who: StatewireHost.Ctx | readonly string[]): boolean =>
  */
 type PlatformEnv = {
   origins?: readonly string[];
-  passport?: { validate(request: Request): Promise<{ sub: string; scopes: string[]; claims?: { session?: { id: string } } } | null> };
+  passport?: { validate(request: Request): Promise<Principal | null> };
 };
 /** env.alto, or env.appos on a host whose runtime is from before the rename. */
 interface AltoEnv {
@@ -86,7 +95,7 @@ const refused = () => new Response(null, { status: 403 });
 /**
  * Statewire's two checks for an Alto LiveWorker, read from env.alto at each attach:
  *   - authorize: the user the platform verified (env.alto.passport): their id is the identity, their roles (and the
- *     agent session that relayed the call) the claims (AltoClaims); an attach with none (the
+ *     agent session that relayed the call, the program behind it) the claims (AltoClaims); an attach with none (the
  *     open web) is refused with 403. Identity is read from httpHeaders only (statewire 0.28.3 split them: those are
  *     the request's own, what the supervisor set; clientHeaders are the client's first frame), so a client can never
  *     name a user.
@@ -102,15 +111,15 @@ function altoStatewireOptions(env: unknown): Pick<StatewireHost.ServeOptions, "a
       // No passport, no attach: identity comes only from the platform's check, never from headers read here.
       const passport = platform()?.passport;
       if (!passport) throw refused();
-      let principal: { sub: string; scopes: string[]; claims?: { session?: { id: string } } } | null;
+      let principal: Principal | null;
       try {
         principal = await passport.validate(new Request("https://alto.invalid/", { headers: httpHeaders }));
       } catch {
         throw refused();
       }
       if (!principal) throw refused();
-      const session = principal.claims?.session;
-      return credential(principal.sub, { expiresAt: Number(httpHeaders["x-alto-expires"]) || null, claims: { roles: principal.scopes as AltoClaims["roles"], ...(session ? { session: { id: session.id } } : {}) } satisfies AltoClaims });
+      const { session, client } = principal.claims ?? {};
+      return credential(principal.sub, { expiresAt: Number(httpHeaders["x-alto-expires"]) || null, claims: { roles: principal.scopes as AltoClaims["roles"], ...(session ? { session: { id: session.id } } : {}), ...(client ? { client: { name: client.name, unverified: client.unverified } } : {}) } satisfies AltoClaims });
     },
     allowedOrigins: (origin) => platform()?.origins?.includes(origin) ?? false,
   };

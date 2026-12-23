@@ -217,7 +217,11 @@ async function hear(doc: { text: string; rev: number }): Promise<boolean> {
     redraw();
   }
   if (held) return say(HELD, 0), false;
-  return text === saved || flush(true);
+  if (text !== saved) return flush(true);
+  // The file has it: a save whose answer was lost went through after all.
+  if (unstored) say("Saved");
+  unstored = false;
+  return true;
 }
 
 /** Someone else changed the live file: show their text, unless we're mid-edit (ours wins then). */

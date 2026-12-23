@@ -8,6 +8,7 @@ import { cloudTransport } from "@alto-os/sdk/statewire";
 import { Button, cn, confirm } from "alto-ui";
 import { radioKeys } from "alto-ui/keys";
 import { Offline, useCanWrite, Waiting } from "alto-ui/live";
+import { sameItems, useKept } from "alto-ui/shared-kept";
 import { Copy, Mic, Square, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -384,42 +385,38 @@ async function moveKept(keys: string[], state: State, commands: Source["commands
 const LOCAL_KEY = "braindump";
 const localKey = (file?: string) => (file ? `${LOCAL_KEY}:${file}` : LOCAL_KEY);
 
-function kept(key: string): State | undefined {
+/** The dump in a kept text, with the results that are as they were in `was` the same ones; undefined when it holds none. */
+function dumpIn(text: string, was?: State): State | undefined {
   try {
-    const state = JSON.parse(localStorage.getItem(key) ?? "") as State;
+    const state = JSON.parse(text) as State;
     if (typeof state.text === "string" && Array.isArray(state.outputs))
-      return state;
+      return { ...state, outputs: sameItems(state.outputs, was?.outputs) };
   } catch {
     // Nothing kept there.
   }
   return undefined;
 }
+const kept = (key: string) => dumpIn(localStorage.getItem(key) ?? "");
 
 /**
  * A dump kept in this browser only, under `storage`: a file on this device, which has no LiveWorker behind it (signed
- * out of Alto Cloud). Speaking and formatting work the same; nothing is shared and agents can't reach it.
+ * out of Alto Cloud). Speaking and formatting work the same; nothing is shared and agents can't reach it. Every window
+ * that has it open shares it (alto-ui/shared-kept).
  */
 function LocalDump({ storage }: { storage: string }) {
-  const [state, setState] = useState<State>(
-    () => kept(storage) ?? { text: "", outputs: [] },
-  );
+  const [state, put] = useKept<State>(storage, dumpIn, () => ({ text: "", outputs: [] }));
   const [commands] = useState<Source["commands"]>(() => {
-    const change = (next: (s: State) => State) =>
-      setState((s) => {
-        const made = next(s);
-        localStorage.setItem(storage, JSON.stringify(made));
-        return made;
-      });
+    const change = (next: (s: State) => State) => {
+      if (!put(next)) throw new Error("This browser has no room left for it: it stays only while this page is open. Sign in to keep it.");
+    };
     return {
       write: async (text) => change((s) => ({ ...s, text })),
-      add: async (kind, title, items) =>
-        change((s) => ({
-          ...s,
-          outputs: [
-            { id: Date.now(), kind, title, items, at: Date.now() },
-            ...s.outputs,
-          ],
-        })),
+      add: async (kind, title, items) => {
+        // Made once: a change may be laid again over what another window wrote. Two windows can make one in the same
+        // millisecond.
+        const made = { id: Date.now() + Math.random(), kind, title, items, at: Date.now() };
+        change((s) => (s.outputs.some((o) => o.id === made.id) ? s : { ...s, outputs: [made, ...s.outputs] }));
+      },
       remove: async (id) =>
         change((s) => ({
           ...s,

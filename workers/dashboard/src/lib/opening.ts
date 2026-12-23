@@ -106,12 +106,21 @@ export function openAt({ id, path }: OpenAt, navigate: (to: string) => void) {
 /** The page an open of `id` that is under way asked for: where the frame it starts goes first. */
 export const openingPath = (id: string): string | undefined => openings.get(id)?.path;
 
-/** The pane of `id` has its app showing (painted) or an error to say: a waiting open goes on. */
-export function ready(id: string) {
+/** The panes with something to see: their app has painted, or can't open, or it is a start page that stays one. */
+const showing = new Set<string>();
+/** Whether the pane of `id` has something to see: what an app file's drop waits for (DropToInstall). */
+export const useShowing = (id: string): boolean => useSyncExternalStore(subscribe, () => showing.has(id), () => false);
+
+/** The pane of `id` has its app showing (painted) or an error to say: a waiting open goes on. Answers what to call once it no longer has. */
+export function ready(id: string): () => void {
+  showing.add(id);
+  for (const l of listeners) l();
   const o = openings.get(id);
-  if (!o) return;
-  o.ready = true;
-  show(id);
+  if (o) {
+    o.ready = true;
+    show(id);
+  }
+  return () => void showing.delete(id);
 }
 
 function show(id: string) {

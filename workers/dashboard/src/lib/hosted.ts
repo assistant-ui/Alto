@@ -23,6 +23,7 @@ import { readWbn } from "./swbn/wbn";
 import { hex } from "./swbn/digest";
 import { readBundleAt, type BundleAt } from "./read-hosted";
 import { didSource, hostedOverPin, keepPin } from "./app-source";
+import { alreadyOffered } from "./offered";
 
 /**
  * Whether an app's sandbox can read a bundle at `url` itself: https on a public host (or a dev server's), and not in
@@ -251,7 +252,8 @@ export async function installHosted(
  * downloaded; else downloaded whole (`download`, fetchBundle by default) and installed. Either way it must be the app
  * `did` names and the build `hash` names, when they are given (mustBe). `fallBack`: a range
  * read that fails is downloaded whole instead (else its error is the answer). `allowed`
- * throws for an app this person may not add, before anything is kept (offered.ts: `offered`, or `alreadyOffered`).
+ * throws for an app this person may not add, before anything is read where `did` says which it is, else before anything
+ * is kept (offered.ts).
  * `fromLink`: a link brings it here, not the person (first-open.ts).
  */
 export async function installFrom(
@@ -262,8 +264,11 @@ export async function installFrom(
   // The DID an app here moved from: that app, as it moved (did-moves.ts), not a second copy on the old DID.
   const moved = did ? (await (await import("./did-moves")).movedApp(did)).app : undefined;
   if (moved && moved.bundleId !== did) return moved;
+  // Asked before anything is read: a no is the answer, not a reason to download it whole.
+  if (did) await allowed(did);
+  const known = did ? alreadyOffered : allowed;
   if (servedFrom(url)) {
-    const hosted = installHosted(url, source, did, { followsUrl, expectedHash: hash, allowed, fromLink });
+    const hosted = installHosted(url, source, did, { followsUrl, expectedHash: hash, allowed: known, fromLink });
     const got = await (fallBack ? hosted.catch(() => null) : hosted);
     if (got) return got;
   }
@@ -272,6 +277,6 @@ export async function installFrom(
     const signed = isSigned(new Uint8Array(bytes));
     mustBe(url, { did, hash }, { did: signed ? parseSignedBundle(new Uint8Array(bytes)).did : "", hash: signed && hash ? await bundleHash(bytes) : undefined });
   }
-  if (isSigned(new Uint8Array(bytes))) await allowed(parseSignedBundle(new Uint8Array(bytes)).did);
+  if (isSigned(new Uint8Array(bytes))) await known(parseSignedBundle(new Uint8Array(bytes)).did);
   return installBundle(bytes, source, { fromLink });
 }

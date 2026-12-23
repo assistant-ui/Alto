@@ -2,13 +2,16 @@
 // a navy frame with its handles, a line's two ends, the band a mouse draws, the guides an item lines up with, and
 // colored peer frames + pointer tags. Drawn in the window's own pixels, over the world, so handles and tags stay crisp
 // at every zoom.
-import { RotateClockwiseIcon } from "@hugeicons/core-free-icons";
+import { AiSparklesIcon, RotateClockwiseIcon } from "@hugeicons/core-free-icons";
 import { Icon } from "alto-ui/kit";
 import type { CSSProperties } from "react";
 import type { Color, Item, Peer } from "../backend/src/board";
 import type { View } from "./board";
 import { boundsOf, endsOf, union, type Box, type ById, type Guide, type Pt } from "./geometry";
 import { paint } from "./pickers";
+
+/** Someone else on the board as this page shows them: `unverified`, an agent whose name is its own word. */
+export type Other = Peer & { unverified?: boolean };
 
 const CORNERS = ["nw", "ne", "se", "sw"];
 const SIDES = ["n", "e", "s", "w"];
@@ -23,7 +26,7 @@ export type OverlayProps = {
   joining?: Item;
   quiet: boolean;
   /** Other connected tabs/people (excluding this tab): their colored selection outlines and live cursors. */
-  peers?: readonly Peer[];
+  peers?: readonly Other[];
   /** Where the agent that draws a board is (draw.ts). */
   agent?: Pt;
 };
@@ -52,6 +55,8 @@ export function Overlay({
       {peers.map((peer) => {
         const items = peer.selection.flatMap((id) => byId.get(id) ?? []);
         if (!items.length) return null;
+        // An agent's work, each thing it made or changed last: its name is at its cursor, and a line has the cursor alone.
+        if (peer.agent) return items.map((i) => i.kind !== "line" && <span key={`sel:${peer.id}:${i.id}`} className="cv-peer-sel" data-peer={peer.id} style={{ ...at(i, i.rot), "--peer": paint(peer.color) } as CSSProperties} />);
         const only = items.length === 1 ? items[0] : undefined;
         const box = only ? (only.kind === "line" ? boundsOf(only, byId) : only) : union(items.map((i) => boundsOf(i, byId)));
         const rot = only && only.kind !== "line" ? only.rot : 0;
@@ -86,20 +91,28 @@ export function Overlay({
               )}
             </span>
           )}
-      {peers.map((peer) => peer.cursor && <Cursor key={`cur:${peer.id}`} id={peer.id} at={peer.cursor} view={view} color={peer.color} name={peer.name} />)}
-      {agent && <Cursor id="agent" at={agent} view={view} color="purple" name="Agent" />}
+      {peers.map((peer) => peer.cursor && <Cursor key={`cur:${peer.id}`} id={peer.id} at={peer.cursor} view={view} color={peer.color} name={peer.name} agent={peer.agent} unverified={peer.unverified} />)}
+      {agent && <Cursor id="agent" at={agent} view={view} color="purple" name="Agent" agent />}
     </div>
   );
 }
 
-/** Someone's cursor on the board, with their name. */
-function Cursor({ id, at, view, color, name }: { id: string; at: Pt; view: View; color: Color; name: string }) {
+/** Someone's cursor on the board, with their name. An agent's has a mark beside it, so no name it gives itself passes for a person's. */
+function Cursor({ id, at, view, color, name, agent, unverified }: { id: string; at: Pt; view: View; color: Color; name: string; agent?: boolean; unverified?: boolean }) {
   return (
     <span className="cv-peer-cursor" data-peer={id} style={{ transform: `translate(${at.x * view.k + view.x}px, ${at.y * view.k + view.y}px)`, "--peer": paint(color) } as CSSProperties}>
       <svg width="16" height="18" viewBox="0 0 18 20" aria-hidden>
         <path d="M2 1.5l13.5 7.2-6.1 1.6-3 5.9z" fill="var(--peer)" stroke="#fff" strokeWidth="1.5" strokeLinejoin="round" />
       </svg>
-      <span className="cv-peer-tag">{name}</span>
+      {agent ? (
+        <span className="cv-peer-tag is-agent">
+          <Icon name={AiSparklesIcon} size={12} />
+          <span>{name}</span>
+          {unverified && <small>· unverified</small>}
+        </span>
+      ) : (
+        <span className="cv-peer-tag">{name}</span>
+      )}
     </span>
   );
 }

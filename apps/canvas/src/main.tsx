@@ -15,10 +15,11 @@ import { useCanWrite } from "alto-ui/live";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
-import { addItems, changeItems, DEFAULTS, itemOf, removeItems, settingsOf, type Item, type Presence, type State } from "../backend/src/board";
+import { addItems, changeItems, DEFAULTS, itemOf, removeItems, settingsOf, type AgentNames, type Item, type Presence, type State } from "../backend/src/board";
 import type { Commands } from "../backend/src/host";
 import { Board, type Send } from "./board";
 import { EMPTY, LINK_CHARS, LINK_IMAGE_CHARS, merge, parse, stampNow, textOf, type Linked } from "./link";
+import { useAppName } from "./name";
 import { batches, newId } from "./ops";
 import { ShareByLink } from "./share";
 import { welcome, WELCOME_FILE } from "./welcome";
@@ -78,12 +79,13 @@ function Opening() {
 
 /** The bar with what this is alone, while there is no board to act on. */
 function Name() {
+  const name = useAppName();
   return (
     <header className="bar">
       <div className="bar-side">
         <h1 className="pill is-words">
           <Icon name={CanvasIcon} />
-          <span>Canvas</span>
+          <span>{name}</span>
         </h1>
       </div>
     </header>
@@ -126,7 +128,7 @@ function LiveBoard({ worker, moveIn }: { worker: LiveWorker; moveIn: string[] })
   const [profileNames, setProfileNames] = useState<Record<string, string>>({});
   const peerUsers = (state?.peers ?? [])
     .map((p) => p.user)
-    .filter((u) => !(u in profileNames))
+    .filter((u) => u && !(u in profileNames))
     .join(" ");
   useEffect(() => {
     if (!peerUsers) return;
@@ -151,6 +153,15 @@ function LiveBoard({ worker, moveIn }: { worker: LiveWorker; moveIn: string[] })
       live = false;
     };
   }, [worker, peerUsers]);
+  // What the agents call themselves, where this person may see it (Canvas.agentNames); the others are an agent, unnamed.
+  const [agentNames, setAgentNames] = useState<AgentNames>({});
+  const agents = (state?.peers ?? []).flatMap((p) => (p.agent ? [p.id] : [])).join(" ");
+  const asked = useRef(new Set<string>());
+  useEffect(() => {
+    if (agents.split(" ").every((id) => !id || asked.current.has(id))) return;
+    for (const id of agents.split(" ")) asked.current.add(id);
+    void worker.call<AgentNames>("agentNames").then(setAgentNames, () => {});
+  }, [worker, agents]);
   // A picture's data comes from the file once; one put up here is known already.
   const known = useRef(new Map<string, Promise<string | null>>());
   const pictures = useCallback(
@@ -188,8 +199,11 @@ function LiveBoard({ worker, moveIn }: { worker: LiveWorker; moveIn: string[] })
     // A file's own board always moves into it; the one made signed out, with no file, only into a board with nothing on it.
     void moveKept(moveIn.filter((key) => key !== LOCAL_KEY || !state.items.length), commands).catch((e: unknown) => console.error("[canvas] this browser's board didn't all move into the file; it stays here, and moves on the next open:", e));
   }, [state, commands, moveIn]);
-  // The others, by the names their accounts have; one whose account shows none is a guest.
-  const others = useMemo(() => (state?.peers ?? []).filter((p) => p.tab !== tab).map((p) => ({ ...p, name: profileNames[p.user] || p.name })), [state?.peers, profileNames, tab]);
+  // The others, by the names their accounts have; one whose account shows none is a guest. An agent, by its own.
+  const others = useMemo(
+    () => (state?.peers ?? []).filter((p) => p.tab !== tab).map((p) => (p.agent ? { ...p, name: agentNames[p.id]?.name ?? p.name, unverified: agentNames[p.id]?.unverified } : { ...p, name: profileNames[p.user] || p.name })),
+    [state?.peers, profileNames, agentNames, tab],
+  );
   if (!state) return connection.degraded ? <><Waiting connection={connection} worker={worker} what="board" /><Name /></> : <Opening />;
   return (
     <Board

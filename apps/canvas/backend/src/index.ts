@@ -10,23 +10,37 @@
 // in without one.
 import { DurableObject } from "cloudflare:workers";
 import { fileEvents } from "@alto-os/sdk/statewire";
-import { canvasHost, Store } from "./host";
+import type { AgentNames } from "./board";
+import { canvasHost, Store, type Agents } from "./host";
+
+type Env = { alto?: { caller(): { user?: string; roles: string[] } | undefined } };
 
 export class Canvas extends DurableObject {
   #board = new Store((query, ...bindings) => this.ctx.storage.sql.exec(query, ...bindings).toArray());
   /** The file's MCP events, kept in its SQLite: made with the file, so none is lost before the host is built. */
   #events = fileEvents(this.ctx.storage.sql);
+  #agents: Agents = new Map();
   #host: ((request: Request) => Promise<Response>) | undefined;
 
   /** The file's Statewire host, built on its first request (env.alto is ready then). */
   #serve(request: Request): Promise<Response> {
-    this.#host ??= canvasHost({ board: this.#board, events: this.#events }, this.env, this.ctx.storage.sql);
+    this.#host ??= canvasHost({ board: this.#board, events: this.#events, agents: this.#agents }, this.env, this.ctx.storage.sql);
     return this.#host(request);
   }
 
   /** A picture's data, a data: URL, by the name its item has (board.ts ImageItem), for anyone on the board; null when it isn't here. */
   image(id: string): string | null {
     return this.#board.image(String(id)) ?? null;
+  }
+
+  /**
+   * What the agents that worked on the board call themselves, to whom Alto's Share sheet says it too: the owner, every one,
+   * and anyone else their own. The rest see an agent, with no name.
+   */
+  agentNames(): AgentNames {
+    const caller = (this.env as Env).alto?.caller();
+    const seen = [...this.#agents.values()].filter((a) => a.says && (caller?.roles.includes("owner") || a.user === caller?.user));
+    return Object.fromEntries(seen.map((a) => [a.peer.id, a.says!]));
   }
 
   /** The file's MCP server: the platform's /mcp, with who calls. */

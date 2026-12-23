@@ -308,13 +308,11 @@ function Notifications({ open, close }: { open: (path: string) => void; close: (
       <div className="header-menu-notes py-0 px-2">
         <ul className="account-notes mt-0 mx-0 mb-1.5 p-0 list-none grid gap-1.5 [&_li]:grid [&_span]:text-muted-foreground [&_span]:text-caption">
           {notes.map((n) => {
-            // Alto's own words (workers/cloud/worker.ts ownNotice), not the app's.
-            const own = /^(?:storage|invite) /.test(n.key ?? "");
             const text = (
               <>
-                {(n.appName || !own) && (
+                {(n.appName || !n.own) && (
                   <span>
-                    {n.held || own ? "" : "From "}
+                    {n.held || n.own ? "" : "From "}
                     {n.appName ? shownName(n.appName, n.app) : "an app that isn’t on this device"}
                   </span>
                 )}

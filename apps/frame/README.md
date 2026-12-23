@@ -5,7 +5,7 @@ everyone on the file and for their agents, exported as PNG or SVG. Owners and ed
 
 - **The page** (`src/`): the canvas and its tools, over the document model in `src/model` (imported as `frame/model`).
 - **The file** (`backend/`): the design's nodes in the LiveWorker's SQLite, a row each. Agents use its MCP tools at the
-  file's address + `/mcp`, or `alto attach <the file's link>`, then `alto frame <tool>`:
+  file's address + `/mcp`, or, on a Mac running Agentbase, with Add agent in the file's tab menu:
   - `read { from? }`: the nodes by id, as `{ nodes: { [id]: node }, next? }`, about 256 KB a page; pass `next` as
     `from` for the rest.
   - `apply { ops }`: one batch of ops, run as the page runs its own and checked whole. A batch that fails a check

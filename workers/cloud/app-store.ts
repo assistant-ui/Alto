@@ -37,7 +37,7 @@ import { fail, json } from "./answers";
 import { mintBundlesInUse } from "./mint";
 import { SecretsError, verifySecrets } from "./secrets";
 import { STORE_CATALOG } from "./names";
-import { BUNDLE_HTTP, type Env, LIMITS, bundleKey, didFetcher, jsonBody, listedKey, log, readFeed } from "./worker";
+import { BUNDLE_HTTP, type Env, LIMITS, bundleKey, didFetcher, feedFailure, jsonBody, listedKey, log, readFeeds } from "./worker";
 
 /** How long an upload in parts stays open with no part coming (AppStore.beginParts), and at most, from its start. */
 const UPLOAD_IDLE_MS = 30 * 60_000;
@@ -149,7 +149,7 @@ export class AppStore extends DurableObject<Env> {
     return Object.fromEntries(users.map((u) => [u, this.#people.give(u, known.includes(u))]));
   }
 
-  /** `user` forks a file of another app into this one, or joins such a copy: the id its data names them by (people.ts adopt). */
+  /** `user` forks a file of another app into this one: the id its data names them by (people.ts adopt). */
   adoptPerson(user: string, id: string): void {
     this.#people.adopt(user, id);
   }
@@ -259,12 +259,13 @@ export class AppStore extends DurableObject<Env> {
 
   /**
    * Every FEED_POLL_MS: reads the feeds this app's running builds trust
-   * (watchFeeds). When their newest build is one it hasn't seen, it asks each
-   * LiveWorker to check (platformFeedCheck): the LiveWorker reads its own running
-   * build's feeds and upgrades by the same rules as a page's newer build, so
-   * nothing here decides what runs. A feed that can't be read changes
-   * nothing and is read again at the next poll; a LiveWorker whose check failed
-   * is asked again at the next polls. Never throws.
+   * (watchFeeds). When one lists another newest build than it did, up or
+   * down, it asks each LiveWorker to check (platformFeedCheck): the LiveWorker
+   * reads its own running build's feeds and upgrades by the same rules as a
+   * page's newer build, so nothing here decides what runs. A feed that can't
+   * be read, or lists nothing, asks nobody and stops no other. A LiveWorker
+   * whose check failed is asked again at the next polls, and when a feed that
+   * was out meanwhile lists builds again. Never throws.
    */
   async #pollFeeds(now: number) {
     const kv = this.ctx.storage.kv;
@@ -280,19 +281,22 @@ export class AppStore extends DurableObject<Env> {
       return;
     }
     kv.put("feed-next", now + FEED_POLL_MS);
-    let newest: UpdateEntry | undefined;
-    try {
-      for (const feed of feeds) {
-        for (const e of await readFeed(this.env, feed)) if (!newest || releaseLess(newest, e)) newest = e;
-      }
-    } catch (e) {
-      log("feed-error", { app: did, message: e instanceof Error ? e.message : String(e) });
-      return;
+    const said = await readFeeds(this.env, feeds);
+    const failed = feedFailure(said);
+    if (failed) log("feed-error", { app: did, message: failed instanceof Error ? failed.message : String(failed) });
+    // Each feed's newest entry (listedKey). Before Dec 23, 2026: one for all of them, "feed-seen".
+    const kept = kv.get<Record<string, string>>("feeds-seen") ?? {};
+    const seen: Record<string, string> = {};
+    let fresh = false;
+    for (const { feed, entries = [] } of said) {
+      const was = kept[feed] ?? kv.get<string>("feed-seen");
+      const newest = entries.reduce<UpdateEntry | undefined>((a, e) => (a && !releaseLess(a, e) ? a : e), undefined);
+      if (!newest) continue;
+      seen[feed] = listedKey(newest);
+      if (seen[feed] !== was) fresh = true;
     }
-    if (!newest) return;
     type Ask = { className: string; name: string; tries: number };
-    const seen = listedKey(newest);
-    const asks: Ask[] = kv.get<string>("feed-seen") === seen ? (kv.get<Ask[]>("feed-retry") ?? []) : live.map((a) => ({ ...a, tries: 0 }));
+    const asks: Ask[] = fresh ? live.map((a) => ({ ...a, tries: 0 })) : (kv.get<Ask[]>("feed-retry") ?? []);
     if (asks.length === 0) return;
     const again: Ask[] = [];
     for (let i = 0; i < asks.length; i += 8) {
@@ -308,7 +312,8 @@ export class AppStore extends DurableObject<Env> {
         if (batch[j]!.tries + 1 < FEED_RETRIES) again.push({ ...batch[j]!, tries: batch[j]!.tries + 1 });
       });
     }
-    kv.put("feed-seen", seen);
+    kv.put("feeds-seen", seen);
+    kv.delete("feed-seen");
     kv.put("feed-retry", again);
   }
 

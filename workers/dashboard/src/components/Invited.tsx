@@ -12,10 +12,10 @@ const AS = { editor: "an editor", viewer: "a viewer" } as const;
 /**
  * Home's Invited: files someone with no link to this person yet shared with them (workers/cloud/worker.ts
  * #sendInvite), each with who invited them and as what. Nothing of the file opens until they accept; Decline ends it
- * for both sides. None to show (or no cloud here): nothing at all. An accepted file opens (`onAccepted`), as a joined one
- * does; of several accepted before one has opened, the last.
+ * for both sides. None to show (or no cloud here): nothing at all. An accepted file opens, as a joined one does: by the
+ * opener `onAccept` gives at the press, from the page it was pressed on. Of several accepted before one has opened, the last.
  */
-export function Invited({ account, onAccepted }: { account: string; onAccepted: (i: Invite, last: () => boolean) => Promise<void> }) {
+export function Invited({ account, onAccept }: { account: string; onAccept: () => (i: Invite, last: () => boolean) => Promise<void> }) {
   const [list, setList] = useState<Invite[]>([]);
   const [busy, setBusy] = useState<Record<string, "answering" | "opening">>({});
   const accepted = useRef(0);
@@ -53,6 +53,7 @@ export function Invited({ account, onAccepted }: { account: string; onAccepted: 
   const answer = async (i: Invite, accept: boolean) => {
     const key = keyOf(i);
     const mine = accept ? ++accepted.current : 0;
+    const open = accept ? onAccept() : undefined;
     setBusy((b) => ({ ...b, [key]: "answering" }));
     setError(null);
     let answered = false;
@@ -60,11 +61,11 @@ export function Invited({ account, onAccepted }: { account: string; onAccepted: 
       await answerInvite(i, accept);
       answered = true;
       answeredHere.current.add(`${key} ${i.at}`);
-      if (accept) {
+      if (open) {
         // The app's file list is read again, not its 5 s memo, so Home's relist shows the file.
         dropLiveWorkersCache(i.app);
         setBusy((b) => ({ ...b, [key]: "opening" }));
-        await onAccepted(i, () => mine === accepted.current).catch((e: unknown) => {
+        await open(i, () => mine === accepted.current).catch((e: unknown) => {
           throw new Error(`You're on ${i.title ?? "the file"} now, but it didn't open: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
         });
       }

@@ -789,7 +789,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
   // A frame kept (a sleeping tab's lingering one, chosen again) is ready already: its new open is told so at once.
   const settled = loaded || !!error || app === null;
   useEffect(() => {
-    if (settled) ready(id);
+    if (settled) return ready(id);
   }, [id, settled, behind]);
 
   // The app the route shows takes the keyboard once it's there.
@@ -829,8 +829,14 @@ function AppPane({ id, active, side, behind }: PaneProps) {
   useEffect(() => {
     if (!actor || parseLiveWorkerId(actor)?.host !== CLOUD) return;
     let dead = false;
-    void ownCloudTree().then(({ named }) => {
-      const path = named.get(actor)?.path;
+    void ownCloudTree().then(({ files }) => {
+      const file = files.find((f) => f.id === actor);
+      // Someone else's file goes by its owner's name for it, now and after they rename it, in its tab and wherever else it shows.
+      if (file?.title)
+        void getLiveFile(id).then((g) => {
+          if (g && (file.role === "owner" ? !g.title : g.title !== file.title)) void updateLiveFile(id, { title: file.title });
+        });
+      const path = file?.path;
       if (dead || !path) return;
       const shownPath = extension && !path.toLowerCase().endsWith(`.${extension.toLowerCase()}`) ? `${path}.${extension}` : path;
       setFileAddress(id, { path, shown: shownPath });

@@ -2450,7 +2450,7 @@ async function cloneView(): Promise<ReactNode> {
   // The owner also sees everyone else's tokens, by name, to revoke a person's all at once.
   const isOwner = refs.role === "owner";
   const [people, profiles] = await Promise.all([isOwner ? server.peoplesTokens().catch(() => []) : [], isOwner && worker ? worker.profiles().catch(() => []) : []]);
-  const nameOf = (user: string) => profiles.find((p) => p.id === user)?.name ?? user;
+  const nameOf = (user: string) => profiles.find((p) => p.id === user)?.name ?? "Someone";
   const url = cloneUrl();
   return (
     <section aria-label="Clone" className={NARROW}>

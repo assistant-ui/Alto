@@ -136,7 +136,7 @@ function ask<T>(
   });
 }
 
-/** Tells the shell something it doesn't answer (alto:badge). Outside a shell, nothing. */
+/** Where Alto's agent on the page finds mayRestart (workers/sandbox/src/inject.ts). */
 const ON_RESTART = "alto:on-restart";
 const restartListeners = new Set<() => boolean | void | Promise<boolean | void>>();
 /** Every listener's word on a restart (alto.onRestart): false when one says so, true when all do, else nothing. */
@@ -145,6 +145,7 @@ async function mayRestart(): Promise<boolean | undefined> {
   return said.includes(false) ? false : said.length > 0 && said.every((s) => s === true) ? true : undefined;
 }
 
+/** Tells the shell something it doesn't answer (alto:badge). Outside a shell, nothing. */
 function tell(type: string, data: Record<string, unknown>) {
   if (window.parent === window) return;
   try {

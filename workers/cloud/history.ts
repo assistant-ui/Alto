@@ -18,15 +18,18 @@
 //
 // What goes back: the file's database and its KV entries. What stays as it is now: its sign-ins (the vault), who it is
 // shared with, its links, its blobs, its schedules and its agents. What the copier can't copy (fork-copy.ts, Limits: a
-// contentless FTS5 table's index) comes back empty. The app doesn't go back to an older build: data from before an
+// contentless FTS5 table's index) comes back empty. What the app was told since of people's access and of agent sessions
+// that ended, it is told again (AppRunner #noteTold). The app doesn't go back to an older build: data from before an
 // update has the running build's onUpgrade run on it again.
 import { usesServices } from "../dashboard/src/lib/swbn/manifest";
 import type { Release } from "../dashboard/src/lib/swbn/release";
 import type { Deployed } from "./deploy";
 
-/** The most copies one file keeps, and their bytes together: past either, the oldest go. The newest stays whatever its size: it is what Undo puts back. */
+/** The most copies one file keeps, and their bytes together (keptCopies says which). */
 const COPIES = 20;
 const COPIES_BYTES = 1024 ** 3;
+/** The newest ones, which stay before any older day's. */
+const RECENT = 3;
 /** A copy is deleted this long after it was made (AppRunner alarm). */
 export const COPY_MS = 30 * 86400_000;
 
@@ -42,6 +45,8 @@ export interface FileCopy {
   to?: Release;
   /** The build its data last ran on: once restored, the file's onUpgrade goes on from there. */
   ran?: Ran;
+  /** How much of what the app is told (onAccess, onSessionEnded) its data has heard: once restored, it hears the rest again. */
+  told: number;
   /** Its tables: a copy that lost some is never restored. */
   tables: number;
   bytes: number;
@@ -50,13 +55,24 @@ export interface FileCopy {
 /** A copy as the owner's page sees it. */
 export const shownCopy = ({ id, at, why, to }: Pick<FileCopy, "id" | "at" | "why" | "to">) => ({ id, at, why, ...(to ? { to } : {}) });
 
-/** Which of `copies` (newest first) stay at `now`. Those in `held` do whatever the limits say: a restore is reading them. */
+/**
+ * Which of `copies` (newest first) stay at `now`: the newest few, then the newest of each day (UTC), then the others, newest
+ * first, until COPIES or COPIES_BYTES is reached. The newest alone would not do: an app that ships ten builds a day would
+ * push last week's copy out in two days. The very newest stays whatever its size, for Undo to put back. Those in `held` do
+ * whatever the limits say: a restore is reading them.
+ */
 export function keptCopies<T extends Pick<FileCopy, "id" | "at" | "bytes">>(copies: readonly T[], now: number, held: readonly string[] = []): T[] {
+  const day = (c: T) => Math.floor(c.at / 86400_000);
+  const live = copies.filter((c) => c.at > now - COPY_MS);
+  const first = live.filter((c, i) => i < RECENT || day(c) !== day(live[i - 1]!));
+  const kept = new Set<T>();
   let bytes = 0;
-  return copies.filter((c, i) => {
+  for (const c of [...first, ...live.filter((c) => !first.includes(c))]) {
     bytes += c.bytes;
-    return held.includes(c.id) || (i < COPIES && (i === 0 || bytes <= COPIES_BYTES) && c.at > now - COPY_MS);
-  });
+    if (kept.size === COPIES || (kept.size > 0 && bytes > COPIES_BYTES)) break;
+    kept.add(c);
+  }
+  return copies.filter((c) => kept.has(c) || held.includes(c.id));
 }
 
 type Refusal = { code: string; message: string; status: number };

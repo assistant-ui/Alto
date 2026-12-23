@@ -41,6 +41,7 @@ import { appForLaunch, noteOpen, updateNow } from "./updates";
 import { whenQuiet } from "./build-moves";
 import { firstPress, nextPress, pressedIn, unpressed, waitsForPress } from "./first-open";
 import { holds } from "./let-go";
+import { alreadyOffered } from "./offered";
 import { PRODUCT_NAME } from "../name";
 import { appVisible } from "./pwa";
 import { PROVIDER_REFUSALS } from "../../../cloud/connections";
@@ -932,7 +933,7 @@ function embedShell(app: InstalledApp, hold?: () => () => void): EmbedShell<Inst
         resolve: resolvePath,
         app: async (did, hash) => {
           const { appForLink } = await import("../pages/ShareOpen");
-          const got = await appForLink(did, hash, address, { file: true });
+          const got = await appForLink(did, hash, address, alreadyOffered);
           return (await appForLaunch(got.id)) ?? null;
         },
       });

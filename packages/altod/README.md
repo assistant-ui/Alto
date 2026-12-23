@@ -134,9 +134,9 @@ and the host's record are separate commits. If the host stops after an app write
 ### File history
 
 A copy is the file's `liveworker.sqlite`, with the `-wal` or `-journal` SQLite left beside it, taken while the box is
-stopped and kept in `host/<id>/copies/`. A file keeps its last 20 copies, at most 1 GB together (the newest stays
-whatever its size), each for 30 days. altod deletes older ones when it makes a copy, when it starts and once a day.
-Deleting a file deletes its copies.
+stopped and kept in `host/<id>/copies/`. A file keeps at most 20 copies, 1 GB together, each for 30 days: the three
+newest, then the newest of each day, then others. The very newest stays whatever its size. altod deletes the rest when it
+makes a copy, when it starts and once a day. Deleting a file deletes its copies.
 
 A restore waits for the calls in the box to answer, stops the box, copies the file as it is now (which is what Undo puts
 back) and then puts the chosen copy in its place. Attachments and the sealing key stay as they are. The app keeps its

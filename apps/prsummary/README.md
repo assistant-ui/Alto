@@ -32,5 +32,5 @@ Agents read them through the file's MCP server, at its address + `/mcp`:
 `list_summaries` (every summary, newest first, without `markdown`) and
 `get_summary { ref }` (one PR's, whole; `ref` is `owner/repo#123` or the PR's
 link). Writing a summary needs the page, which reads the PR and runs Claude.
-The app's DID is a did:key, so the CLI needs a name for it: `alto attach
-<the file's link> --as prsummary`, then `alto prsummary list_summaries`.
+An agent on a Mac running Agentbase gets both with Add agent in the file's tab
+menu.

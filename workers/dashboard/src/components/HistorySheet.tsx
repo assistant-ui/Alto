@@ -115,7 +115,7 @@ export function HistorySheet({ appId, liveWorker, title, onClose }: { appId: str
                 <span>Current version</span>
                 <small role="status">{note || "What everyone on it sees"}</small>
               </span>
-              {undo && (
+              {undo && copies.some((c) => c.id === undo.id) && (
                 <Button className="secondary" disabled={busy} onClick={() => void restore(undo, true)}>
                   Undo
                 </Button>

@@ -80,14 +80,14 @@ export function appFileAt(pathname: string, host?: string): AppFile | undefined 
   return undefined;
 }
 
-/** The new DIDs of the apps that moved, or whose move is on. */
-const MOVED_TO: ReadonlySet<string> = new Set([...Object.keys(MOVE_PROOFS).map(newDid), ...Object.keys(didkeyMoves).map(newDid)]);
+/** The new DIDs of the apps that moved, or whose move is on, and the did:keys among their old ones. */
+const MOVES: ReadonlySet<string> = new Set([...Object.keys(MOVE_PROOFS).map(newDid), ...Object.keys(didkeyMoves).map(newDid), ...Object.values(didkeyMoves).map((m) => m.did)]);
 
 /**
  * Whether the feed of `did` may list no build: a moved app's old DID may have none left, and its new one none yet. An
- * empty feed reads as up to date; one that isn't there fails the check of every feed asked with it.
+ * empty feed reads as up to date; on a device, one that isn't there is a failed check.
  */
-export const mayListNone = (did: string): boolean => movedAway(did) || MOVED_TO.has(did);
+export const mayListNone = (did: string): boolean => movedAway(did) || MOVES.has(did);
 
 /** A published app's feed path; undefined for an app the dashboard doesn't serve. */
 export function feedPath(did: string): string | undefined {
