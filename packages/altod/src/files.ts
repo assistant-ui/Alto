@@ -262,12 +262,16 @@ export function fileObject(o: FilesOptions) {
 
     // --- History (history.ts). All of it in a turn, with no box running.
 
-    const keepCopy = async (why: CopyRow["why"], ran: string, to?: Release, lastRoom = false): Promise<CopyRow> => {
-      const copy: CopyRow = { id: randomBytes(12).toString("base64url"), file: id, at: o.now(), why, ran, bytes: 0, ...(to ? { to } : {}) };
+    const keepCopy = async (ran: string, before: { update: Release } | { restore: string; marks: string[] }, lastRoom = false): Promise<CopyRow> => {
+      const copy: CopyRow = {
+        id: randomBytes(12).toString("base64url"), file: id, at: o.now(), ran, bytes: 0,
+        ...("update" in before ? { why: "update" as const, to: before.update } : { why: "restore" as const }),
+      };
       const dir = copyDir(own, copy.id);
       copy.bytes = await takeCopy(boxDir(o.dataDir, id), dir, lastRoom);
       try {
-        o.store.addCopy(copy);
+        if ("restore" in before) o.store.beginRestore(id, before.restore, copy, before.marks);
+        else o.store.addCopy(copy);
       } catch (e) {
         await dropCopy(dir).catch(() => {});
         throw e;
@@ -288,7 +292,7 @@ export function fileObject(o: FilesOptions) {
       if (!copy) throw new Error("That copy isn't kept any more.");
       if (!staged) {
         await stageCopy(copyDir(own, copy.id), copy.bytes, box);
-        if (!o.store.beginRestore(id, copy.id, undo, await marksOf(box, true))) throw new Error("That copy isn't kept any more.");
+        o.store.beginRestore(id, copy.id, undo, await marksOf(box, true));
       }
       await swapStaged(box);
       o.store.finishRestore(copy, o.now());
@@ -327,8 +331,8 @@ export function fileObject(o: FilesOptions) {
       const { copy, marks } = o.store.history(id).restoring!;
       const now = await marksOf(boxDir(o.dataDir, id), false);
       if (now.every((m) => marks.includes(m))) return;
-      const written = await keepCopy("restore", file().ran ?? file().build, undefined, true);
-      o.store.beginRestore(id, copy, written.id, now);
+      const row = file();
+      await keepCopy(row.ran ?? row.build, { restore: copy, marks: now }, true);
     };
     /** A restore cut off half way (altod stopped, a disk error) is finished before a box starts on the file. */
     const finishRestore = async () => {
@@ -354,7 +358,7 @@ export function fileObject(o: FilesOptions) {
       if (row.ran && row.ran !== row.build && keepsCopies(record) && (!previous || keepsCopies(previous.record)) && o.store.history(id).keptRan !== row.ran) {
         try {
           try {
-            await keepCopy("update", row.ran, releaseOf(record));
+            await keepCopy(row.ran, { update: releaseOf(record) });
             await dropOldCopies();
           } finally {
             // Made or not: once the hook has run, the file is no longer as the build before left it.
@@ -486,8 +490,7 @@ export function fileObject(o: FilesOptions) {
           // Nothing of the file's goes before the copy is whole beside it, and one of what it is now is made.
           await checkRoom(box, copy.bytes);
           await stageCopy(copyDir(own, copy.id), copy.bytes, box);
-          undo = await keepCopy("restore", ran);
-          if (!o.store.beginRestore(id, copy.id, undo.id, await marksOf(box, true))) throw new Error("That copy isn't kept any more.");
+          undo = await keepCopy(ran, { restore: copy.id, marks: await marksOf(box, true) });
         } catch (e) {
           await clearStaged(box).catch(() => {});
           o.onLog?.(id, `Could not restore a copy: ${messageOf(e)}`);

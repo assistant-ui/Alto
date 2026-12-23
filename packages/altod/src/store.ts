@@ -239,6 +239,9 @@ function initializeStore(db: DatabaseSync) {
     bytes: r.bytes as number,
   });
   const copies = (file: string) => db.prepare("SELECT * FROM copies WHERE file = ? ORDER BY at DESC, rowid DESC").all(file).map(copyOf);
+  const addCopy = (c: CopyRow) => {
+    db.prepare("INSERT INTO copies (id, file, at, why, to_release, ran, bytes) VALUES (?, ?, ?, ?, ?, ?, ?)").run(c.id, c.file, c.at, c.why, c.to ? JSON.stringify(c.to) : null, c.ran, c.bytes);
+  };
   const history = (file: string) => {
     const kept = db.prepare("SELECT kept_ran FROM file_history WHERE file = ?").get(file);
     const r = db.prepare("SELECT copy, undo, marks FROM restores WHERE file = ?").get(file);
@@ -438,9 +441,7 @@ function initializeStore(db: DatabaseSync) {
 
     /** A file's copies, newest first (history.ts). */
     copies,
-    addCopy(c: CopyRow) {
-      db.prepare("INSERT INTO copies (id, file, at, why, to_release, ran, bytes) VALUES (?, ?, ?, ?, ?, ?, ?)").run(c.id, c.file, c.at, c.why, c.to ? JSON.stringify(c.to) : null, c.ran, c.bytes);
-    },
+    addCopy,
     /** Takes the copies past what a file keeps off its list (`file`, or every one's), and answers them: their folders go next. */
     dropCopies(now: number, file?: string): CopyRow[] {
       const files = file !== undefined ? [file] : db.prepare("SELECT DISTINCT file FROM copies").all().map((r) => r.file as string);
@@ -459,19 +460,21 @@ function initializeStore(db: DatabaseSync) {
       db.prepare("INSERT INTO file_history (file, kept_ran) VALUES (?, ?) ON CONFLICT (file) DO UPDATE SET kept_ran = excluded.kept_ran").run(file, ran);
     },
     /**
-     * From here the copy is what the file's data is to be, however far putting it there gets. False if it is off the list.
+     * A new Undo copy goes on the list with the restore, so an interruption can't leave one copy per retry.
+     * A restore already on record names its Undo copy by id.
      * The file's `ran` is the copy's from here too: should an altod that knows no restores open it half way, older data
      * has its onUpgrade run, and newer data at worst once more.
      */
-    beginRestore(file: string, copy: string, undo: string, marks: string[]): boolean {
+    beginRestore(file: string, copy: string, undo: string | CopyRow, marks: string[]) {
       db.exec("BEGIN");
       try {
         const known = db
           .prepare("INSERT INTO restores (file, copy, undo, marks) SELECT file, id, ?, ? FROM copies WHERE file = ? AND id = ? ON CONFLICT (file) DO UPDATE SET copy = excluded.copy, undo = excluded.undo, marks = excluded.marks")
-          .run(undo, JSON.stringify(marks), file, copy).changes === 1;
-        if (known) db.prepare("UPDATE files SET ran = (SELECT ran FROM copies WHERE id = ?) WHERE id = ?").run(copy, file);
+          .run(typeof undo === "string" ? undo : undo.id, JSON.stringify(marks), file, copy).changes === 1;
+        if (!known) throw new Error("That copy isn't kept any more.");
+        if (typeof undo !== "string") addCopy(undo);
+        db.prepare("UPDATE files SET ran = (SELECT ran FROM copies WHERE id = ?) WHERE id = ?").run(copy, file);
         db.exec("COMMIT");
-        return known;
       } catch (e) {
         if (db.isTransaction) db.exec("ROLLBACK");
         throw e;
