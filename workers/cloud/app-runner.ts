@@ -267,7 +267,7 @@ const BLANK_KNOWN_MS = 7 * 86400_000;
 const full = () => `You have ${LIMITS.liveWorkersPerUser} files of this app, the most you can own. Blank drafts count too. Move some to Trash, then try again.`;
 
 /** A copy cut off this many times (a deploy, an eviction, a limit of the runtime's) isn't started again: the file opens without it. */
-const COPY_TRIES = 3;
+const COPY_TRIES = 2;
 /** What the app is told of as it happens: its onAccess, its onSessionEnded. */
 type Told = { access: AccessEvent } | { session: SessionEndedEvent };
 /** Where those are kept for a restore (AppRunner #noteTold), each under its number. */
