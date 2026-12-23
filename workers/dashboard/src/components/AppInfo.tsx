@@ -19,8 +19,7 @@ import { bundleless, downloadApp, setPinned, sourceLabel, type AppSummary } from
 import { publisherLabel } from "../lib/publisher";
 import { pinnableKey, pinOf } from "../lib/app-source";
 import { parseDid } from "../lib/swbn/identity";
-import { filesUnread } from "../lib/cloud";
-import { fileLocation, hostInSentence, type FileTree, type HomeFile } from "../lib/files";
+import { fileLocation, hostInSentence, stillComing, unlisted, type FileTree, type HomeFile } from "../lib/files";
 import { hostsThat } from "../lib/use-files";
 import { getApp, movedFromOf, type InstalledApp } from "../lib/apps";
 import { setOpenWeb } from "../lib/open-web";
@@ -234,9 +233,9 @@ type Undo = keyof typeof UNDOES;
 function Held({ app, files: all, tree, onOpen, keeps }: { app: AppSummary; files: HomeFile[]; keeps: boolean } & Pick<AppFilesProps, "tree" | "onOpen">) {
   const failed = tree instanceof Error ? tree.message : undefined;
   const listed = tree instanceof Error ? undefined : tree;
-  const loading = hostsThat(listed, "loading");
-  const missing = hostsThat(listed, "unreachable");
-  const whole = listed && !loading.length && !missing.length;
+  const loading = hostsThat(listed, "loading").filter((host) => stillComing(listed!, host, app.bundleId));
+  const missing = unlisted(listed, app.bundleId);
+  const whole = listed && !loading.length && !missing;
   /** What was taken back here, a file's key and which: gone from its card at once. */
   const [undone, setUndone] = useState<string[]>([]);
   const [problem, setProblem] = useState<string>();
@@ -258,7 +257,8 @@ function Held({ app, files: all, tree, onOpen, keeps }: { app: AppSummary; files
   return (
     <section>
       <h4>
-        Files <span>{files.length}</span>
+        {/* No count while there may be more. */}
+        Files {(whole || missing || failed) && <span>{files.length}</span>}
       </h4>
       {problem && (
         <p className={aboutProblem} role="alert">
@@ -267,7 +267,7 @@ function Held({ app, files: all, tree, onOpen, keeps }: { app: AppSummary; files
       )}
       {keeps && failed && <p className={aboutRow}>Couldn't list the files: {failed}</p>}
       {keeps && !failed && (!listed || loading.length > 0) && <p className={aboutRow} role="status">Loading files{loading.length > 0 && ` on ${new Intl.ListFormat("en").format(loading.map(hostInSentence))}`}…</p>}
-      {keeps && missing.length > 0 && <p className={aboutRow}>{files.length ? "Some files aren't here: " : ""}{filesUnread(missing).message}</p>}
+      {keeps && missing && <p className={aboutRow}>{files.length ? "Some files aren't here: " : ""}{missing}</p>}
       {files.length === 0 ? (
         keeps && whole && <p className={aboutRow}>No files yet. New file starts one.</p>
       ) : (

@@ -19,7 +19,7 @@ import { createRoot } from "react-dom/client";
 import { canMove, dropMoves, isDraft, ownsFile, pathTo } from "alto-ui/files";
 import { choosesAll } from "alto-ui/marquee";
 import { folderPicture, type FolderLook } from "alto-ui/folder";
-import { accountIn, addsLocations, appsOf, awaited, choicesIn, countOf, dropWord, dropWordOf, entriesIn, entryOf, facetsOf, favoritesIn, filters, findEntries, folderId, gathers, hasStore, hostLabel, hostsThat, inOrder, isTimed, items, keepingWhile, keepsLooks, missingFrom, moveTargets, nearest, NO_FILTER, passes, peopleComing, placeName, placeOf, samePlace, sharedTargets, sortsOf, wayTo, withFavorite, type Entry, type FileEntry, type Order, type Place, type SortBy } from "./files";
+import { accountIn, addsLocations, appsOf, awaited, choicesIn, countOf, dropWord, dropWordOf, entriesIn, entryOf, facetsOf, favoritesIn, filesComing, filesSilent, filters, findEntries, folderId, gathers, hasStore, hostLabel, hostsThat, inOrder, isTimed, items, keepingWhile, keepsLooks, moveTargets, nearest, NO_FILTER, passes, peopleComing, placeName, placeOf, samePlace, sharedTargets, sortsOf, unlisted, wayTo, withFavorite, type Entry, type FileEntry, type Order, type Place, type SortBy } from "./files";
 import { LookFields, LookPicture } from "./look";
 import { Side, SideTabs } from "./side";
 import { PlaceTree } from "./tree";
@@ -386,12 +386,6 @@ function Bar({ trail, step, searching, setSearching, box }: { trail: { places: P
 
 // --- The path, under the pane
 
-/** The hosts whose files couldn't be listed, in words. One not heard from yet has a skeleton for its count. */
-function unread(index: FileIndex): string {
-  const names = new Intl.ListFormat("en").format(hostsThat(index, "unreachable").map((h) => h.label));
-  return names && `Couldn't list files on ${names}`;
-}
-
 /** To what is selected, wherever it is, or else to this place. */
 function PathBar() {
   const b = useBrowse();
@@ -432,9 +426,10 @@ function PathBar() {
         })}
       </ScrollFade>
       <span className="path-note" role="status">
-        {unread(index)}
+        {/* Wherever this is, of every host. One not heard from yet has a skeleton for its count. */}
+        {unlisted(index, { at: "library" }, "")}
       </span>
-      {!missingFrom(index, b.place, b.query, "unreachable").length && (
+      {!unlisted(index, b.place, b.query) && (
         <SkeletonReveal loading={awaited(index, b.place, b.query).length > 0} skeleton={<Skeleton width={44} />}>
           <span className="path-count">{b.several.length > 0 ? `${countOf(b.several)} selected` : [b.entries.length < b.total && `${b.entries.length} of`, b.query ? `${b.total} found` : items(b.total)].filter(Boolean).join(" ")}</span>
         </SkeletonReveal>
@@ -597,10 +592,15 @@ function App() {
     void alto.files.trash().catch(() => "failed" as const).then((files) => void (n === trashReads.current && setBinned(files)));
     await list();
   }, [list]);
-  // A host was still being asked, or who is in the shared files: again in a moment, until each has answered or been given up on.
+  // A host was still being asked, or an app's files, or who is in the shared ones: again in a moment, until each has answered or been given up on.
+  // An app that didn't answer is asked again too, a few times, each after a longer wait.
+  const tries = useRef(0);
   useEffect(() => {
-    if (!listed || failed || (!hostsThat(listed, "loading").length && !peopleComing(listed))) return;
-    const again = setTimeout(list, 300);
+    if (!listed || failed) return;
+    const coming = hostsThat(listed, "loading").length > 0 || filesComing(listed).length > 0 || peopleComing(listed);
+    if (!coming && !filesSilent(listed)) return void (tries.current = 0);
+    if (!coming && tries.current === 5) return;
+    const again = setTimeout(list, coming ? 300 : 5000 * 2 ** tries.current++);
     return () => clearTimeout(again);
   }, [listed, failed, list]);
   useEffect(() => {

@@ -229,7 +229,8 @@ export function MenuChoices<T extends string>({ label, value, options, onChange 
  * a hover, Enter or the right arrow. The left arrow or Escape goes back to the row; a pick in it closes both, unless
  * the item keeps the menu open.
  */
-export function MenuSub({ label, icon, media, description, children }: { label: string; children: ReactNode } & Pick<MenuItemProps, "icon" | "media" | "description">) {
+/** `value`: what is chosen in it now, in quiet words at the row's end. */
+export function MenuSub({ label, icon, media, description, value, children }: { label: string; value?: string; children: ReactNode } & Pick<MenuItemProps, "icon" | "media" | "description">) {
   const dismiss = useContext(DismissMenu);
   const row = useRef<HTMLButtonElement>(null);
   const sub = useRef<HTMLDivElement>(null);
@@ -283,6 +284,7 @@ export function MenuSub({ label, icon, media, description, children }: { label: 
           <span className={menuTitle}>{label}</span>
           {description != null && <span className={menuDescription}>{description}</span>}
         </span>
+        {value != null && <span className="flex-none text-muted-foreground">{value}</span>}
         <Icon name="arrow-right-01" size={14} />
       </button>
       {open &&

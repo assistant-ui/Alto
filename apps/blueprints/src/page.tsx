@@ -89,7 +89,7 @@ export const setMarkSpace = (px: number) => void (markSpace = px);
 export const Status = createContext<ReactNode>(null);
 
 /** The header: a way back, the title, and a tool (history) at the end; the Status line under it. */
-export function Header({ title, back, extra }: { title: string; back?: string; extra?: ReactNode }) {
+export function Header({ title, back, extra }: { title: ReactNode; back?: string; extra?: ReactNode }) {
   return (
     <header className="sticky top-0 z-10 shrink-0 bg-background">
       <div className="grid min-h-bar grid-cols-[2.5rem_1fr_2.5rem] items-center border-b px-2 pt-[env(safe-area-inset-top)]" style={markSpace ? { paddingInlineStart: markSpace + 8 } : undefined}>

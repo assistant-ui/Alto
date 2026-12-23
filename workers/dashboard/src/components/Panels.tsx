@@ -37,6 +37,20 @@ const watchNarrow = (changed: () => void) => {
 };
 export const useIsMobile = () => useSyncExternalStore(watchNarrow, () => matchMedia(NARROW).matches);
 
+// How many Panels on the page have a left panel, and who is told as that changes.
+let lefts = 0;
+const leftsHeard = new Set<() => void>();
+const countLeft = (by: 1 | -1) => {
+  lefts += by;
+  for (const tell of leftsHeard) tell();
+};
+/** Whether the page has a left panel of its own, which then has ⌘B, not Alto's sidebar (NavSidebar.tsx). */
+export const useLeftPanelOnPage = () =>
+  useSyncExternalStore(
+    (tell) => (leftsHeard.add(tell), () => void leftsHeard.delete(tell)),
+    () => lefts > 0,
+  );
+
 type PanelsContextValue = {
   isOpen: (side: Side) => boolean;
   toggle: (side: Side) => void;
@@ -314,6 +328,11 @@ export function Panels({ left, right, bottom, headers = {}, names, sizes, defaul
   const hasLeft = left != null;
   const hasRight = right != null;
   const hasBottom = bottom != null;
+  useEffect(() => {
+    if (!hasLeft) return;
+    countLeft(1);
+    return () => countLeft(-1);
+  }, [hasLeft]);
   const has = useMemo(() => ({ left: hasLeft, right: hasRight, bottom: hasBottom }), [hasLeft, hasRight, hasBottom]);
   const [open, setOpen] = useKept(keep, { left: true, right: false, bottom: false, ...defaultOpen });
   // The side sheet that is up, on a phone. It is separate from the rails so a sheet never pops open by itself on the

@@ -61,7 +61,7 @@ export function useNewApp() {
               onClose={close}
               onScratch={create}
               // The assistant's page is a member's: signed out, sign-in comes first and comes back to it.
-              onAssistant={() => (account === "signed-out" ? signIn("/dev/chat") : navigate("/dev/chat"))}
+              onAssistant={() => (account === "signed-out" ? signIn("/chat") : navigate("/chat"))}
               onCopy={fork}
               more={actions.slice(1)}
             />

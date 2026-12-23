@@ -21,8 +21,8 @@
 // below). When main moved on, or a newer commit is live (a deploy by hand beside the runner, or a late one, say), it stops: exit 0 ("superseded"), as the newer commit's deploy follows; but 3 when that's found after this
 // one's cloud or sandbox deployed: whoever ran this deploys main again (runner.mjs).
 //
-// After the promote, verify-live.mjs loads alto-os.com signed out (/ and /explore/: this commit's alto-build, every file
-// they name, and in a headless Chromium where there is one, no page error and something drawn). When that fails, the
+// After the promote, verify-live.mjs loads alto-os.com signed out (Home, Explore and the landing page's own build: this commit's alto-build, every file
+// they name, and in a headless Chromium where there is one, no page error and each page's content drawn). When that fails, the
 // versions live before this deploy go back up, the dashboard first (both Workers), then the sandbox and cloud versions
 // this deploy promoted as code alone; one deployed whole (its config changed, maybe a migration) stays, and the error
 // says so. Nothing goes back when another commit's dashboard is live by then. The step then fails (exit 1): the

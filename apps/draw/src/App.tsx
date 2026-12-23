@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { useStatewire } from "statewire";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
+import { useAppName } from "alto-ui/app-name";
 import { Confirm, Icon, IconButton, Pop, Tip, Toasts, Waiting, useNarrow, type Toast } from "alto-ui/kit";
 import { radioKeys } from "alto-ui/keys";
 import { useCanWrite } from "alto-ui/live";
@@ -111,10 +112,11 @@ export function App() {
 /** What this is, first in the bar: its name, or on a phone its picture alone. */
 function Name() {
   const narrow = useNarrow();
+  const name = useAppName();
   return (
-    <h1 className={narrow ? "pill draw-round" : "pill is-words"} aria-label="Draw">
+    <h1 className={narrow ? "pill draw-round" : "pill is-words"} aria-label={name}>
       <Icon name={PencilEdit02Icon} />
-      {!narrow && <span>Draw</span>}
+      {!narrow && <span>{name}</span>}
     </h1>
   );
 }

@@ -14,7 +14,7 @@ import {
 import { AppIcon } from "../components/AppIcon";
 import { ChatHello } from "../components/ChatHello";
 import { IconButton } from "../components/Button";
-import { Critter } from "../components/Critter";
+import { AltoFace } from "../components/AltoFace";
 import { Icon } from "../components/Icon";
 import { Menu, MenuItem, MenuLabel, MenuSeparator } from "../components/Menu";
 import { NARROW, usePanels } from "../components/Panels";
@@ -22,8 +22,7 @@ import type { AppSummary } from "../lib/apps";
 import { chatModel, CLAUDE_MODELS, GPT_MODELS, type ChatModel } from "../lib/dev-models";
 import { someIdeas } from "../lib/dev-ideas";
 import type { DevAppSummary } from "../lib/dev-store";
-import { filesUnread } from "../lib/cloud";
-import { hostLabel, type HomeFile } from "../lib/files";
+import { hostLabel, unlisted, type HomeFile } from "../lib/files";
 import { hostsThat, useFiles } from "../lib/use-files";
 import type { StoreItem } from "../lib/use-open-app";
 import { toolWords, Why } from "./DevAsk";
@@ -47,7 +46,7 @@ const chatAttachments = "chat-attachments flex flex-wrap gap-1.5 empty:hidden [.
 const chatPick = "chat-pick [&.menu]:w-70 [&.menu]:max-h-[min(380px,calc(100dvh_-_16px))]";
 
 /**
- * /dev/chat: a conversation with Developer's assistant (DevAsk.tsx's useDevAssistant) as a page, drawn with
+ * /chat: a conversation with Developer's assistant (DevAsk.tsx's useDevAssistant) as a page, drawn with
  * assistant-ui in the design system's parts: Composer (its card on a new thread, its one line under a conversation),
  * Attachment's chip, Message, ToolCall and ThinkingIndicator. A new thread offers requests to try, as pills, and its
  * composer names the model the assistant asks, over a menu of them. The composer's plus opens
@@ -109,7 +108,7 @@ export function DevChat({ appId, apps, onApp, installed, onInstalled, onFile, st
     <ThreadPrimitive.Root className="chat flex-1 min-w-0 min-h-0 flex flex-col text-body leading-body [&:not([data-empty])_:is(.chat-model,_.chat-mic,_.chat-primary)]:order-2" data-empty={empty ? "" : undefined}>
       <ThreadPrimitive.Viewport className="chat-view flex-1 min-h-0 flex flex-col items-center pt-6 px-6 pb-0 overflow-y-auto [&>*]:flex-none [&>*]:w-full [&>*]:max-w-184 [.chat[data-empty]_&]:justify-center [.chat[data-empty]_&]:pb-[calc(24px_+_var(--safe-bottom))] max-desk:pt-4 max-desk:px-4 max-desk:pb-0">
         {empty && (
-          <ChatHello face={<Critter shape="orb" size={56} />} greeting="What do you want to make?" pills={ideas.map((idea) => ({ label: idea.label, onPick: () => void aui.thread().append(idea.ask) }))} />
+          <ChatHello face={<AltoFace size={56} />} greeting="What do you want to make?" pills={ideas.map((idea) => ({ label: idea.label, onPick: () => void aui.thread().append(idea.ask) }))} />
         )}
         <ThreadPrimitive.Messages>{({ message }) => (message.role === "user" ? <Asked /> : <Answer />)}</ThreadPrimitive.Messages>
         {/* Under a conversation the composer stays at the foot of the page, over what scrolls behind it. */}
@@ -180,7 +179,7 @@ export function ChatComposer({ placeholder, autoFocus, model, onModel, gateway, 
   const [models, setModels] = useState<HTMLElement | null>(null);
   return (
     // Composer: the card on a new thread, one line under a conversation.
-    <ComposerPrimitive.Root className="chat-composer [.chat-float_&]:mt-0 [.chat-float_&]:mx-3 [.chat-float_&]:mb-3 [.chat-float_&]:border-[color-mix(in_srgb,var(--fg)_12%,transparent)] [.chat-float_&]:bg-[color-mix(in_srgb,var(--bg)_45%,transparent)] [.panel_.sidebar_&]:mr-[max(16px,var(--safe-right))] [.panel_.sidebar_&]:mb-[calc(16px_+_var(--safe-bottom))] [.ask-ai-dock_&]:flex-none [.ask-ai-dock_&]:w-auto [.ask-ai-dock_&]:mt-0 [.ask-ai-dock_&]:mx-4 [.ask-ai-dock_&]:mb-4 [.ask-ai-dock_&]:shadow-none relative z-1 flex flex-col w-full max-w-160 min-h-24.5 p-2 border border-line rounded-xl bg-popover [box-shadow:0_1px_2px_#00000008,0_4px_12px_#00000008,0_16px_56px_#0000000a] [.chat:not([data-empty])_&]:[flex-flow:row_wrap] [.chat:not([data-empty])_&]:items-end [.chat:not([data-empty])_&]:gap-[0_8px] [.chat:not([data-empty])_&]:max-w-184 [.chat:not([data-empty])_&]:min-h-11 [.chat:not([data-empty])_&]:p-[7px]">
+    <ComposerPrimitive.Root className="chat-composer [.chat-float_&]:mt-0 [.chat-float_&]:mx-3 [.chat-float_&]:mb-3 [.chat-float_&]:border-[color-mix(in_srgb,var(--fg)_12%,transparent)] [.chat-float_&]:bg-[color-mix(in_srgb,var(--bg)_45%,transparent)] [.panel_.chat-side_&]:mr-[max(16px,var(--safe-right))] [.panel_.chat-side_&]:mb-[calc(16px_+_var(--safe-bottom))] [.ask-ai-dock_&]:flex-none [.ask-ai-dock_&]:w-auto [.ask-ai-dock_&]:mt-0 [.ask-ai-dock_&]:mx-4 [.ask-ai-dock_&]:mb-4 [.ask-ai-dock_&]:shadow-none relative z-1 flex flex-col w-full max-w-160 min-h-24.5 p-2 border border-line rounded-xl bg-popover [box-shadow:0_1px_2px_#00000008,0_4px_12px_#00000008,0_16px_56px_#0000000a] [.chat:not([data-empty])_&]:[flex-flow:row_wrap] [.chat:not([data-empty])_&]:items-end [.chat:not([data-empty])_&]:gap-[0_8px] [.chat:not([data-empty])_&]:max-w-184 [.chat:not([data-empty])_&]:min-h-11 [.chat:not([data-empty])_&]:p-[7px]">
       {/* What is attached, over the text: Attachment's chips, which wrap. Without any it takes no room. */}
       <div className={chatAttachments}>
         <ComposerPrimitive.Attachments>{() => <Attached remove />}</ComposerPrimitive.Attachments>
@@ -343,21 +342,22 @@ const ROWS = 40;
  */
 function FilesMenu({ anchor, onClose, onUpload, onFile }: { anchor: HTMLElement; onClose: () => void; onUpload: () => void; onFile: (file: HomeFile) => void }) {
   const tree = useFiles();
-  const missing = tree instanceof Error ? [] : hostsThat(tree, "unreachable");
+  const missing = tree instanceof Error ? undefined : unlisted(tree);
   const loading = !tree || (!(tree instanceof Error) && hostsThat(tree, "loading").length > 0);
   const files = tree && !(tree instanceof Error) ? [...tree.files].sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).slice(0, ROWS) : [];
   return (
     <Menu key={tree ? "in" : "wait"} label="Files" anchor={anchor} className={chatPick} onClose={onClose}>
       <MenuItem icon="upload-01" onClick={onUpload}>Upload from this device</MenuItem>
-      {loading && <MenuWait label="Loading your files" />}
       {tree instanceof Error && <MenuItem disabled>Couldn&apos;t list your files</MenuItem>}
-      {missing.length > 0 && <MenuItem disabled>{filesUnread(missing).message}</MenuItem>}
+      {missing && <MenuItem disabled>{missing}</MenuItem>}
       {files.length > 0 && <MenuLabel>Your files</MenuLabel>}
       {files.map((f) => (
         <MenuItem key={f.key} media={<AppIcon name={f.app.name} icon={f.app.icon} appKey={f.app.key} />} description={`${f.app.name} · ${hostLabel(f.host)}`} onClick={() => onFile(f)}>
           {f.title}
         </MenuItem>
       ))}
+      {/* Under what is there already, which stays where it is as the rest comes. */}
+      {loading && <MenuWait label="Loading your files" />}
     </Menu>
   );
 }

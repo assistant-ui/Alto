@@ -8,7 +8,6 @@ import { labelForId, labelForUrl, parseDid } from "../dashboard/src/lib/swbn/ide
 import type { Upload } from "../dashboard/store-uploads";
 import { BUNDLE_PART_BYTES, MAX_PARTS_BUNDLE_BYTES, type Deployed } from "./deploy";
 import { normalizeAppUrl } from "../dashboard/src/lib/remote";
-import { bundleUrl } from "../dashboard/src/lib/bundle-url";
 import { API_PREFIX, cliUrlApp, isPlatformHost, parseTarget } from "./routing";
 import { DBCR_FLOW_HEADER, backToShell, callbackPage, dbcrRoute, flowCookie, parseFileRef, shellReturn } from "./oauth-signin";
 import { parseLiveWorkerId, type Role } from "../dashboard/src/lib/live-workers/model";
@@ -33,10 +32,10 @@ import { parseConnections } from "../dashboard/src/lib/swbn/manifest";
 import { type AiDecision, type AiSummary, type SpendLimit } from "../dashboard/src/lib/ai-spend";
 import { MAX_UPLOAD_BYTES, SECRETS_TOO_BIG } from "./secrets";
 import { fromBase64 } from "../dashboard/src/lib/swbn/keys";
-import { ROOT, type DriveFile } from "./drive";
+import { ROOT } from "./drive";
 import { filePeople } from "./file-people";
+import { filesAsTheyCome, listFiles } from "./file-list";
 import { cleanHandle } from "../dashboard/src/lib/handles";
-import { addressPath } from "../dashboard/src/lib/address";
 import { MAX_REPORTS_BYTES, SHELL_APP, errorReportLines, isReportApp, reportEvent, urlAppReportId } from "../dashboard/src/lib/error-reports";
 import { MAX_PERF, MAX_PERF_BYTES, readPerfReports, reportVersion } from "../dashboard/src/lib/perf-reports";
 import { TOKEN_LIFETIME_S, importSigningKey, isJkt, mintAppToken, type SigningKey } from "./token";
@@ -49,7 +48,6 @@ import { agentsRoute } from "./agent-sessions-routes";
 import { agentbaseHostRoute, registerHost } from "./agentbase";
 import { SESSION_APP } from "./agent-sessions";
 import { deviceSummary, parseDevice, parsePushPolicy, pushDeviceId, pushEndpoint, vapidErrorCode, vapidKey, type PushDevice, type PushDeviceSummary, type PushPolicy, type PushSummary } from "./push";
-import type { AppStore } from "./app-store";
 import { STORE_CATALOG } from "./names";
 import { NOT_OFFERED, isOffered } from "./offers";
 import { Drive, type DriveOp, type Env, LIMITS, type Profile, aiBudget, aiGrant, bundleKey, getPublicWith, jsonBody, log, platformKeys, safeDecode, shellOrigins, storeOrigins } from "./worker";
@@ -1257,78 +1255,16 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       return json({ token, user, app, exp: claims.exp, expiresAt: claims.exp * 1000, lifetime: TOKEN_LIFETIME_S });
     }
     if (path === "/actors" && request.method === "GET") {
-      // The user's LiveWorkers of every app, each with its app (its newest build here, for a device without it),
-      // its name and folder (their Drive; a shared one's name is its owner's), and their folders.
-      // And their Trash in every app, so a device without an app still lists (and restores) its deleted files.
-      // Home and opening a file wait for this answer: who is in the shared ones is /actors/people.
-      const began = Date.now();
-      const per = await Promise.all(
-        ((await this.ctx.exports.Inbox.getByName(user).apps()) as string[]).map(async (kept) => {
-          // Noted under the DID the app's data is kept by; listed under its newest (did-alias.ts).
-          const did = await publicDid(this.ctx.exports, kept);
-          const store = appStore(this.ctx.exports, keptDid(kept));
-          const [liveWorkers, trashed, latest]: [ReturnType<AppStore["liveWorkersOf"]>, ReturnType<AppStore["trashOf"]>, Deployed | null] = await Promise.all([
-            store.liveWorkersOf(user),
-            store.trashOf(user),
-            store.latest(),
-          ]);
-          if (!latest) return { files: [], trash: [] };
-          const src = bundleUrl(latest.did, latest.bundleHash);
-          return {
-            files: liveWorkers.map(({ owner, ...a }) => ({ ...a, owner: owner ?? user, kept, app: { did, src } })),
-            trash: trashed.map((t) => ({ id: t.id, ...(t.title ? { title: t.title } : {}), deleted: t.deleted, app: { did, src } })),
-          };
-        }),
-      );
-      const files = per.flatMap((p) => p.files);
-      const directory = this.ctx.exports.Directory.getByName("all");
-      // Their handle starts their files' paths (claimed here the first time, as on /me).
-      const [mine, handle]: [ReturnType<Drive["list"]>, string] = await Promise.all([this.ctx.exports.Drive.getByName(user).list(), directory.claim(user, person!.handle)]);
-      const folderOf = new Map(mine.folders.map((f) => [f.id, f]));
-      const pathIn = (d: DriveFile) => {
-        const out = [d.name];
-        for (let at = d.folder, n = 0; at !== ROOT && n < 64; n++) {
-          const f = folderOf.get(at);
-          if (!f) break;
-          out.unshift(f.name);
-          at = f.parent;
-        }
-        return out;
-      };
-      const named = new Map<string, { name: string; folder?: string; path?: string; draft?: true }>();
-      const pathOf = (h: string | null, segments: string[] | undefined) => (h && segments ? addressPath(h, segments) : undefined);
-      for (const d of mine.files) {
-        if (d.trashed !== undefined) continue;
-        if (d.draft) named.set(`${d.app} ${d.id}`, { name: d.name, draft: true });
-        else named.set(`${d.app} ${d.id}`, { name: d.name, folder: d.folder, path: pathOf(handle, pathIn(d)) });
-      }
-      const others = [...new Set(files.map((f) => f.owner).filter((o) => o !== user))];
-      await Promise.all(
-        others.map(async (o) => {
-          const theirs = files.filter((f) => f.owner === o);
-          const [got, theirHandle]: [((DriveFile & { path?: string[] }) | null)[], string | null] = await Promise.all([
-            this.ctx.exports.Drive.getByName(o)
-              .names(theirs.map((f) => ({ app: f.kept, id: f.id })))
-              .catch(() => theirs.map(() => null)),
-            directory.handleOf(o),
-          ]);
-          // Theirs: its name and its address; which of their folders it is in stays theirs.
-          got.forEach((d) => d && named.set(`${d.app} ${d.id}`, { name: d.name, path: pathOf(theirHandle, d.path) }));
-        }),
-      );
-      log("files-listed", { ms: Date.now() - began, apps: per.length, files: files.length, owners: others.length });
-      return json({
-        handle,
-        folders: mine.folders,
-        trash: per.flatMap((p) => p.trash),
-        files: files.map(({ owner, kept, people: _p, peopleCount: _n, ...f }) => {
-          const d = named.get(`${kept} ${f.id}`);
-          return {
-            ...f,
-            ...(d ? { title: d.name, ...(d.draft ? { draft: true as const } : { ...(owner === user && d.folder && d.folder !== ROOT ? { folder: d.folder } : {}), ...(d.path ? { path: d.path } : {}) }) } : {}),
-          };
-        }),
-      });
+      // The user's LiveWorkers of every app and their Trash, with their folders (file-list.ts). Home and opening a file wait
+      // for this answer: who is in the shared ones is /actors/people.
+      const listed = await listFiles(this.ctx.exports, user, person!.handle);
+      this.ctx.waitUntil(listed.logged);
+      if (new URL(request.url).searchParams.has("parts")) return filesAsTheyCome(listed);
+      // Whole, for a shell page loaded before Dec 24, 2026. Remove that on Jan 24, 2027.
+      const { apps: _, dids: _d, ...head } = listed.head;
+      const all = await Promise.all(listed.parts);
+      if (all.some((p) => "silent" in p)) return fail("unavailable", "The Alto cloud didn't answer. Try again.", 503);
+      return json({ ...head, files: all.flatMap((p) => ("files" in p ? p.files : [])), trash: all.flatMap((p) => ("files" in p ? p.trash : [])) });
     }
     // Who is in each of the user's shared files, by the file's id: Browse alone asks (file-people.ts).
     if (path === "/actors/people" && request.method === "GET") return json({ files: await filePeople(this.ctx.exports, user) });

@@ -94,8 +94,8 @@ async function linkedApp(did: string, url: string, hash: string | undefined, lin
  * The app a link names, ready to run: the copy on this device (updated first
  * when the cloud holds a newer build), else a verified bundle from the cloud
  * or the publisher's feed, cached out of sight (its file goes to Recent). `allowed`: whether the link may bring it
- * (offered.ts): `offered` for one that names the app alone, `offeredWith` its file, `alreadyOffered` once a host said the
- * file is this person's.
+ * (offered.ts): `offered` for one that names the app alone or a file nobody owns, `offeredWith` its file, `alreadyOffered`
+ * once a host said the file is this person's.
  */
 export async function appForLink(linked: string, linkedHint: string | undefined, link: string, allowed: (did: string) => Promise<void>): Promise<Pick<AppSummary, "id" | "bundleId" | "name">> {
   // A link to an app's old DID (from before a move: did-moves.ts) opens the app as it moved; its hint names an old build.

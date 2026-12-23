@@ -5,6 +5,7 @@
 import "./styles.css";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
+import { AppName } from "alto-ui/app-name";
 import { Button, cn } from "alto-ui";
 import { Offline, useCanWrite, Waiting } from "alto-ui/live";
 import { Markdown } from "alto-ui/markdown";
@@ -504,7 +505,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
 
   const header = (
     <header className="sticky top-0 z-10 flex h-bar items-center gap-2 border-b bg-background px-gutter">
-      <h1 className="text-title">Slides</h1>
+      <h1 className="text-title"><AppName /></h1>
       <span className="min-w-0 flex-1 truncate text-meta text-muted-foreground tabular-nums">
         {editing && slides.length ? `Slide ${current + 1} of ${slides.length}` : slides.length === 1 ? "1 slide" : `${slides.length} slides`}
       </span>
@@ -568,7 +569,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
         {notice}
         {agentNotice}
       </div>
-      <main className="mx-auto max-w-6xl px-gutter">
+      <main className="mx-auto max-w-6xl px-gutter pb-8">
         <Offline connection={connection} unsaved={canEdit} className="pt-3" />
         {problem && <p className="pt-3 text-meta text-destructive">{problem}</p>}
         {slides.length ? (
@@ -588,9 +589,6 @@ function Deck({ worker }: { worker: LiveWorker }) {
             )}
           </div>
         )}
-        <footer className={cn("pt-4 pb-8 text-meta text-muted-foreground", !slides.length && "text-center")}>
-          <p>Agentbase for Mac, from Alto's Agents page, runs agents on your computer. Choose Add agent in this deck's tab menu to bring one in.</p>
-        </footer>
       </main>
     </div>
   );
@@ -601,7 +599,7 @@ function Bare({ children }: { children: ReactNode }) {
   return (
     <div className="text-body">
       <header className="sticky top-0 z-10 flex h-bar items-center border-b bg-background px-gutter">
-        <h1 className="text-title">Slides</h1>
+        <h1 className="text-title"><AppName /></h1>
       </header>
       <main className="mx-auto max-w-3xl px-gutter">{children}</main>
     </div>

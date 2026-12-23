@@ -28,8 +28,7 @@ Agents read a recording through the file's MCP server, at its address +
 `/mcp`: `get_map` (the subjects file, parsed, with the revision and the
 number of lines) and `get_transcript { from?, to? }` (lines from `from` up
 to `to`, a page at a time). It has no write tools: a write would move the
-revision under an open page, whose next save is then refused. An agent on a
-Mac running Agentbase gets both with Add agent in the file's tab menu.
+revision under an open page, whose next save is then refused.
 
 Riff opened at `/embed` (the boot's `path`) shows one finished conversation,
 read-only, that its parent page sends: it posts `{ type: "riff:embed-ready" }`

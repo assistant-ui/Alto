@@ -1,3 +1,4 @@
+import { AppName } from "alto-ui/app-name";
 import { useEffect, useRef, useState } from "react";
 import { selectTool } from "../canvas/tools";
 import { ZOOM_STEP } from "../model";
@@ -112,7 +113,7 @@ export function Toolbar({ sheet, onSheet, isPhone, saveError }: { sheet: Sheet; 
     <header className="relative z-20 flex h-10 shrink-0 items-center gap-1 border-b border-line bg-panel px-1.5">
       <h1 className="flex items-center gap-1.5 pr-2 pl-1 text-[12px] font-semibold max-sm:sr-only">
         <Icon name="logo" className="text-mark" />
-        Frame
+        <AppName />
       </h1>
       <nav aria-label="Tools" className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto [scrollbar-width:none]">
         {TOOLS.map((t) => (

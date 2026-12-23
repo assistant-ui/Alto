@@ -1,3 +1,4 @@
+import { AppName } from "alto-ui/app-name";
 import { alto } from "@alto-os/sdk";
 import { useEffect, useState, type ReactNode } from "react";
 import { Canvas } from "./canvas/Canvas";
@@ -49,7 +50,7 @@ function StaticToolbar() {
   return (
     <header className="flex h-10 shrink-0 items-center gap-1.5 border-b border-line bg-panel px-2.5">
       <Icon name="logo" className="text-mark" />
-      <h1 className="text-[12px] font-semibold">Frame</h1>
+      <h1 className="text-[12px] font-semibold"><AppName /></h1>
     </header>
   );
 }

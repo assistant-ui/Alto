@@ -13,7 +13,7 @@ import { Icon } from "../components/Icon";
 import { Menu, MenuItem } from "../components/Menu";
 import { Tabs } from "../components/Tabs";
 import { listApps, onAppsChanged, type AppSummary } from "../lib/apps";
-import { ownCloudTree, useAccount } from "../lib/cloud";
+import { ownCloudTree, useAccount, WHOLE } from "../lib/cloud";
 import { signIn } from "../lib/sign-in";
 import type { HostFile } from "../lib/live-workers/hosts";
 import { addWithKey, addWithSignIn, hostConnections, loadCloudConnections, probeConnection } from "../lib/connections-account";
@@ -784,7 +784,7 @@ function OpenFile({ onOpen, onCancel, taken }: { onOpen: (f: { app: string; lw: 
   const [alias, setAlias] = useState("");
   const [role, setRole] = useState<"own" | "viewer">("own");
   useEffect(() => {
-    void ownCloudTree().then((t) => (t.unread ? setUnread(true) : setFiles(t.files)));
+    void ownCloudTree(WHOLE).then((t) => (t.unread ? setUnread(true) : setFiles(t.files)));
   }, []);
   const chosen = files?.find((f) => f.id === pick);
   const name = chosen ? (chosen.title ?? chosen.name) : "";

@@ -1,8 +1,8 @@
 // Alto for members only (workers/dashboard/wrangler.jsonc ALTO_MEMBERS_ONLY, set in production for now; AUI-602): signing
 // in and the signed-in cloud routes are for App Store members (workers/dashboard/store.ts). Someone signed out is a
-// guest: Home (/) is the shell as it is with no account, with the code it runs on (worker.ts shellFile), and /explore is
-// for everyone. Any other page of the shell offers a guest sign-in, and someone signed in who is no member gets a page
-// that says so, or 403 for a file. A CLI's sign-in is checked by the cloud, which the dashboard asks to (worker.ts
+// guest: Home (/), Explore (/explore), the privacy policy and the terms are the shell as it is with no account, with the
+// code it runs on (worker.ts shellFile). Any other page of the shell offers a guest sign-in, and someone signed in who is
+// no member gets a page that says so (and at those three addresses the landing page's own), or 403 for a file. A CLI's sign-in is checked by the cloud, which the dashboard asks to (worker.ts
 // membersOnly): 403 not-a-member.
 //
 // What programs fetch stays as it was, since no session reaches it and each has its own credential or is a signed,
@@ -23,8 +23,9 @@ export function isProgramFile(pathname: string): boolean {
 }
 
 /**
- * The landing page and its files (workers/dashboard/explore/, built to dist/explore/), for anyone: everyone gets it at
- * /explore (worker.ts shellFile), and Home is at /. "explore" is a reserved handle, so no file's address is under it.
+ * The landing page and its files (workers/dashboard/explore/, built to dist/explore/), for anyone: it is what whoever
+ * may not have the shell gets at /explore (worker.ts shellFile), where the shell has the same as a page of its own.
+ * "explore" is a reserved handle, so no file's address is under it.
  */
 export const EXPLORE = "/explore/";
 export function isLandingFile(pathname: string): boolean {

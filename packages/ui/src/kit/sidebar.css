@@ -1,0 +1,246 @@
+/*
+ * The kit's sidebar (sidebar.tsx Sidebar) and what folds in it (fold.tsx Fold). In the kit's tokens that Alto's shell has
+ * too (shared.css --kit-*), so the shell draws the same sidebar without the rest of kit.css.
+ */
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  min-height: 0;
+  text-align: start;
+}
+.sidebar:has(> .sidebar-name) {
+  padding-top: 8px;
+}
+.sidebar-name {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 8px 0 18px;
+}
+.sidebar-name > span {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 450;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar-nav {
+  display: grid;
+  flex: none;
+  gap: 2px;
+  padding: 0 8px;
+}
+.sidebar-nav:last-child {
+  padding-bottom: 8px;
+}
+.sidebar-list {
+  flex: 1;
+  padding: 0 8px 8px;
+}
+.sidebar-section + .sidebar-section {
+  margin-top: 8px;
+}
+.sidebar-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 32px;
+  margin-bottom: 2px;
+  padding: 0 2px 0 10px;
+  color: var(--kit-ink-2);
+}
+.sidebar-label > button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+}
+/* Their own, for the shell, whose buttons are pills. */
+.sidebar :is(.sidebar-label, .sidebar-item) > button {
+  border: 0;
+  background: none;
+  font: inherit;
+}
+.sidebar-label > button {
+  padding: 0;
+  color: inherit;
+}
+.sidebar-label > button:is(:hover, :focus-visible) {
+  color: var(--kit-ink);
+}
+.sidebar-label > button > svg {
+  transition: rotate 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.sidebar-label > [aria-expanded="true"] > svg {
+  rotate: 90deg;
+}
+.sidebar-end {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--kit-ink-2);
+  transition: opacity 120ms ease-out;
+}
+.sidebar-group > p {
+  padding: 2px 10px 4px;
+  color: var(--kit-ink-2);
+  font-size: 12px;
+  line-height: 16px;
+}
+.sidebar-group + .sidebar-group > p {
+  padding-top: 10px;
+}
+.sidebar-item {
+  position: relative;
+}
+.sidebar-item + .sidebar-item:not(.sidebar-nav > *) {
+  margin-top: 2px;
+}
+.sidebar-item > :is(a, button) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 14px;
+  color: var(--kit-ink);
+  text-decoration: none;
+  transition: background-color 120ms ease-out;
+}
+.sidebar-item.has-end > :is(a, button) {
+  padding-right: 34px;
+}
+.sidebar-item > :is(a, button) > svg {
+  flex: none;
+  color: var(--kit-ink-2);
+}
+.sidebar-item:hover > :is(a, button),
+.sidebar-item > :is(a, button):focus-visible {
+  background: color-mix(in srgb, var(--kit-hover) 70%, transparent);
+}
+.sidebar-item > [aria-current] {
+  background: var(--kit-hover) !important;
+}
+.sidebar-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: start;
+  /* No dots: a name too long for its row slides along under the pointer to show the rest. */
+  text-overflow: clip;
+  white-space: nowrap;
+}
+.sidebar-text[data-slides] {
+  text-overflow: clip;
+}
+.sidebar-text[data-slides] > span {
+  display: inline-block;
+  background: linear-gradient(90deg, var(--kit-ink) 42%, var(--kit-ink-3) 50%, var(--kit-ink) 58%) 100% 0 / 300% 100% no-repeat;
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  translate: calc(var(--slide) * -1) 0;
+  transition: translate var(--slide-time) linear 250ms;
+  animation: shimmer 2s linear infinite;
+}
+@starting-style {
+  .sidebar-text[data-slides] > span {
+    translate: 0 0;
+  }
+}
+.sidebar-item small {
+  color: var(--kit-ink-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.sidebar-badge {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--kit-tint);
+  color: var(--kit-tint-ink);
+  font-size: 10px;
+  line-height: 16px;
+}
+.sidebar-item > .sidebar-end {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+}
+@media (hover: hover) {
+  .sidebar-item:not(:hover) > .sidebar-end:not(:focus-within, :has([aria-expanded="true"])),
+  .sidebar-section:not(:hover) > .sidebar-label > .sidebar-end:not(:focus-within, :has([aria-expanded="true"])) {
+    opacity: 0;
+  }
+}
+.sidebar-foot {
+  flex: none;
+  padding: 8px;
+  border-top: 1px solid var(--line);
+}
+.sidebar-account {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 36px;
+  padding: 0 10px 0 8px;
+  border: 0;
+  border-radius: 18px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  transition: background-color 120ms ease-out;
+}
+button.sidebar-account:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: var(--kit-hover);
+}
+.sidebar-account > span:not(.avatar) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar-account small {
+  color: var(--kit-ink-2);
+  font-size: inherit;
+}
+.sidebar-account > svg {
+  flex: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-text[data-slides] > span {
+    animation: none !important;
+    transition: none !important;
+    -webkit-text-fill-color: currentColor;
+  }
+}
+
+.fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    grid-template-rows 220ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 160ms ease-out,
+    visibility 220ms;
+}
+.fold[data-open] {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  opacity: 1;
+}
+.fold > div {
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}

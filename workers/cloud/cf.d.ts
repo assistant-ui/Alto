@@ -41,6 +41,8 @@ declare module "cloudflare:workers" {
     getWebSocketAutoResponseTimestamp(ws: WebSocket): Date | null;
     waitUntil(p: Promise<unknown>): void;
   }
+  /** An object whose methods its receiver calls back over RPC. */
+  export class RpcTarget {}
   export class DurableObject<Env = unknown> {
     ctx: DurableObjectState;
     env: Env;

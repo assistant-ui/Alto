@@ -418,7 +418,7 @@ async function loadShellHtml(env: Env, url: string): Promise<CachedShellHtml | u
   }
 }
 
-const KNOWN_SPA_ROUTE = /^\/(?:a|f|dev|settings|accounts|oauth|agents)(?:\/|$)/;
+const KNOWN_SPA_ROUTE = /^\/(?:a|f|dev|settings|accounts|oauth|agents|library|trash|chat)(?:\/|$)/;
 const APP_TAB_SPA_ROUTE = /^\/apps\/(?:start-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/|$)/i;
 
 /**
@@ -433,6 +433,7 @@ async function appFile(request: Request, env: Env): Promise<Response> {
     (request.method === "GET" || request.method === "HEAD") &&
     (clean === "/" ||
       KNOWN_SPA_ROUTE.test(clean) ||
+      isLandingPage(clean) ||
       STORE_PAGE.test(clean) ||
       APP_TAB_SPA_ROUTE.test(clean) ||
       (isPageLoad(request) && Boolean(parseResourcePath(clean, ""))))
@@ -581,18 +582,20 @@ function slice(body: ReadableStream<Uint8Array>, start: number, end: number): Re
 
 /**
  * The shell's page and files. With ALTO_MEMBERS_ONLY they are for members (workers/dashboard/members-only.ts), and for
- * a guest, someone signed out, at Home: / is the shell as it is with no account, and its code is served to run it.
- * Signing in is still a member's, and so are the cloud's routes (cloudRoute). A file programs fetch is served to anyone.
+ * a guest, someone signed out, at Home, Explore, the privacy policy and the terms: the shell as it is with no account,
+ * and its code is served to run it. Signing in is still a member's, and so are the cloud's routes (cloudRoute). A file
+ * programs fetch is served to anyone.
  */
 async function shellFile(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   const { pathname } = new URL(request.url);
   const read = request.method === "GET" || request.method === "HEAD";
   // / is Home, the shell: for someone signed out too, as a guest.
   const atHome = pathname === "/" && read && isPageLoad(request);
-  // /explore is the landing page, for everyone (its Open Alto goes to Home for a member, and to sign-in for anyone
-  // else); /explore/ is where its files are.
-  // The privacy policy and the terms are pages of it, for whatever asks: a program that reads them says nothing of itself.
-  const atLanding = isLandingPage(pathname) && read && (isPageLoad(request) || isLegal(pageAt(pathname)));
+  // /explore, the privacy policy and the terms are for everyone. They are pages of the shell (src/pages/Explore.tsx) for
+  // whoever has it, a member or a guest; anyone else gets the landing page's own, which draws the same (explore/), and
+  // /explore/ is where its files are. The two texts are for whatever asks: a program that reads them says nothing of itself.
+  const landing = pageAt(pathname);
+  const atLanding = landing !== undefined && read && (isPageLoad(request) || isLegal(landing));
   if (!env.ALTO_MEMBERS_ONLY && !discordGateOn(env) && !atLanding) return appFile(request, env);
   if (isProgramFile(pathname) || isLandingFile(pathname)) {
     const res = await appFile(request, env);
@@ -604,13 +607,11 @@ async function shellFile(request: Request, env: Env, ctx: Ctx): Promise<Response
   // The beta gate (discord-gate.ts), for a signed-in member.
   const gate = members ? null : await discordRefusal(request, session, env, env.CLOUD, isPageLoad(request));
   const no = members ?? gate;
-  if (atLanding) {
-    const member = Boolean(session) && !no;
-    return withCookies(await landingPage(request, env, member), setCookies);
-  }
-  // A guest: signed out at Home, or fetching what Home runs on (its scripts, styles and fonts). Any other page of the
-  // shell asks a guest to sign in first, and comes back to it.
-  const guest = !session && (atHome || !isPageLoad(request));
+  // The landing page's own: for someone signed in who may not have the shell, and for what reads a text without loading a page.
+  if (atLanding && (!isPageLoad(request) || (session && no))) return withCookies(await landingPage(request, env), setCookies);
+  // A guest: signed out at Home or one of those pages, or fetching what they run on (scripts, styles and fonts). Any
+  // other page of the shell asks a guest to sign in first, and comes back to it.
+  const guest = !session && (atHome || atLanding || !isPageLoad(request));
   if (members && session) noteRefusedSignIn(request, session, env, ctx);
   // DBAT's broker cookie (dbat.ts), next to the sign-in on this host's own pages.
   // A sign-in that couldn't be renewed now (accounts unreachable) isn't a sign-out: its broker is left as it is.
@@ -618,17 +619,37 @@ async function shellFile(request: Request, env: Env, ctx: Ctx): Promise<Response
   const broker = env.CLOUD && isPageLoad(request) && signInReady(env) && !unsure ? await syncBrokerCookie(request, no ? null : dbatSession(session), env.CLOUD, extraMembers(env)) : [];
   // A page that is refused is the landing page saying so, in the look of the rest (landingPage); a file is the refusal itself.
   const answer = guest ? null : no;
-  const refusedPage = answer && isPageLoad(request) && !gate ? await landingPage(request, env, false, { status: answer.status, who: session?.user.email }) : answer;
-  return withCookies(refusedPage ?? (await appFile(request, env)), [...setCookies, ...broker]);
+  const refusedPage = answer && isPageLoad(request) && !gate ? await landingPage(request, env, { status: answer.status, who: session?.user.email }) : answer;
+  const shell = refusedPage ?? (await appFile(request, env));
+  return withCookies(atLanding && isLegal(landing) && !refusedPage ? await withWords(shell, request, env, landing) : shell, [...setCookies, ...broker]);
+}
+
+/**
+ * The shell's page at the privacy policy or the terms, with the text in it too, as the landing page's own has it
+ * (explore/legal.ts): whoever reads the page without running its scripts, as a provider's review of a sign-in may,
+ * still reads all of it. The shell draws over nothing: the words are in a <noscript>.
+ */
+async function withWords(shell: Response, request: Request, env: Env, page: "privacy" | "terms"): Promise<Response> {
+  if (shell.status !== 200 || request.method !== "GET") return shell;
+  const own = await env.ASSETS.fetch(new Request(new URL(`${EXPLORE}${page}`, request.url)));
+  const theirs = own.ok ? await own.text() : "";
+  const words = /<article[\s\S]*<\/article>/.exec(theirs)?.[0];
+  const title = /<title>[^<]*<\/title>/.exec(theirs)?.[0];
+  if (!words) return shell;
+  const html = (await shell.text()).replace('<div id="root"></div>', () => `<div id="root"></div><noscript>${words}</noscript>`).replace("<title>Alto</title>", () => title ?? "<title>Alto</title>");
+  const headers = new Headers(shell.headers);
+  // Not the shell's own page any more: no cache takes one for the other.
+  headers.delete("ETag");
+  headers.delete("Content-Length");
+  return new Response(html, { status: 200, headers });
 }
 
 /**
  * The landing page's own page, from its build at /explore/ (explore/vite.config.ts), with its own files to preload.
- * `member`: signed in and let into Home, so its button opens Home (<html data-signed-in>, explore/Explore.tsx).
  * `refused`: the page asked for is the shell's and this person may not have it: the landing page says Alto is private
  * in its own look (<html data-refused>: empty signed out, else who has no access), with the refusal's status.
  */
-async function landingPage(request: Request, env: Env, member: boolean, refused?: { status: number; who?: string | null }): Promise<Response> {
+async function landingPage(request: Request, env: Env, refused?: { status: number; who?: string | null }): Promise<Response> {
   // The privacy policy and the terms have pages of their own beside it, with their words in (explore/legal.ts).
   const page = refused ? undefined : pageAt(new URL(request.url).pathname);
   const res = await env.ASSETS.fetch(new Request(new URL(isLegal(page) ? `${EXPLORE}${page}` : EXPLORE, request.url)));
@@ -637,7 +658,6 @@ async function landingPage(request: Request, env: Env, member: boolean, refused?
   const headers = new Headers(res.headers);
   const link = extractShellLinks(html, EXPLORE);
   if (link) headers.set("Link", link);
-  if (member) html = html.replace("<html", "<html data-signed-in");
   if (refused) html = html.replace("<html", `<html data-refused="${(refused.who ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)}"`);
   // One page signed in, another signed out: no cache keeps either for the other.
   headers.delete("ETag");

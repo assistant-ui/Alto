@@ -4,6 +4,7 @@
 // alto-ui: quiet, no spinners, nothing moves.
 import "./styles.css";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
+import { AppName } from "alto-ui/app-name";
 import { Button, confirm, Input } from "alto-ui";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
@@ -142,7 +143,7 @@ function Page({ problem }: { problem?: string }) {
   return (
     <div className="text-body">
       <header className="sticky top-0 z-10 flex h-bar items-center border-b bg-background px-gutter">
-        <h1 className="text-title">AI Gateway</h1>
+        <h1 className="text-title"><AppName /></h1>
       </header>
       <main className="mx-auto max-w-3xl px-gutter pb-8">{worker ? <Gateway /> : <p className="py-6 text-center text-muted-foreground">{problem}</p>}</main>
     </div>

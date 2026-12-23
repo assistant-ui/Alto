@@ -1,7 +1,7 @@
 /*
  * The kit's tokens Alto's shell draws with too (its header's bars and menus, Home's picked apps and their toolbar, and
  * the kit's toasts: toasts.css; the tips' light bulb, lit), under --kit-* so they never clash with the shell's own names. kit.css takes its
- * --surface, --glass, --icon, --hover, --press, --shadow-pill, --shadow-menu, --ink, --ink-2, --track, --blue, --tint,
+ * --surface, --glass, --icon, --hover, --press, --shadow-pill, --shadow-menu, --ink, --ink-2, --ink-3, --track, --blue, --tint,
  * --tint-2, --on-tint, --danger-soft, --danger-ink and --ease from here: one value of each,
  * wherever it shows. Dark follows the device (an app) or the shell's choice (data-theme on its <html>).
  */
@@ -20,6 +20,7 @@
   /* A toast's (toasts.css): its ink (a spinner's) and quiet ink, what went wrong, its ground, and how it comes in. */
   --kit-ink: #171717;
   --kit-ink-2: #666666;
+  --kit-ink-3: #8f8f8f;
   /* A hairline in a toolbar, and the blue of what is picked: Home's apps (the shell) as an app's own. */
   --kit-track: #f4f4f4;
   --kit-blue: #3b66bf;
@@ -27,6 +28,8 @@
   --kit-tint: #eaf0f9;
   --kit-tint-2: #dce1ed;
   --kit-on-tint: #123f86;
+  /* A badge's word on that ground (the sidebar's Beta). */
+  --kit-tint-ink: #2b67c5;
   --kit-danger-soft: #fdeded;
   --kit-danger-ink: #701315;
   --kit-problem-ground: #fdeded;
@@ -48,6 +51,7 @@
     --kit-tint: #2a3a56;
     --kit-tint-2: #33466a;
     --kit-on-tint: #b9d2ff;
+    --kit-tint-ink: #9dc0ff;
     --kit-danger-soft: #ff63691f;
     --kit-danger-ink: #ffb4ab;
     --kit-problem-ground: #3b2423;
@@ -68,7 +72,15 @@
   --kit-tint: #2a3a56;
   --kit-tint-2: #33466a;
   --kit-on-tint: #b9d2ff;
+  --kit-tint-ink: #9dc0ff;
   --kit-danger-soft: #ff63691f;
   --kit-danger-ink: #ffb4ab;
   --kit-problem-ground: #3b2423;
+}
+
+/* The band of light through words: motion.css .shimmer, and a long name in the sidebar (sidebar.css). */
+@keyframes shimmer {
+  to {
+    background-position: 0 0;
+  }
 }

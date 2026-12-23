@@ -1,5 +1,6 @@
 // The page a file is drawn as, under its app's icon: a sheet with its corner folded, and on it what such a file holds.
-// It says the kind of file, never what is in this one.
+// It says the kind of file, never what is in this one. Browse draws its files with it, and so does Alto's shell (its
+// sidebar and Library), so a file looks the same in both.
 
 const bars = (color: string, list: [x: number, y: number, width: number, height: number][]) => list.map(([x, y, w, h]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${Math.min(6, h / 2)}" fill="${color}"/>`).join("");
 const INK = "#b9c0cd";

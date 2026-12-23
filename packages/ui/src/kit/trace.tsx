@@ -4,7 +4,7 @@ import { ArrowUpRight01Icon } from "@hugeicons/core-free-icons";
 import { useId, useState, type ReactNode } from "react";
 import { cx } from "./index";
 import { Icon, type AnyIcon } from "./icons";
-import { Fold } from "./motion";
+import { Fold } from "./fold";
 
 export const Trace = ({ className, children }: { className?: string; children: ReactNode }) => <div className={cx("trace", className)}>{children}</div>;
 

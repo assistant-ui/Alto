@@ -184,7 +184,8 @@ function tips(touch: boolean): Tip[] {
           </span>
         </span>
       ),
-      at: () => all('.header [aria-label="Search"]'),
+      // The header's, or the sidebar's while that is open (NavSidebar.tsx).
+      at: () => all(':is(.header, .nav-sidebar) [aria-label="Search"]'),
       round: true,
     },
     {
@@ -220,7 +221,7 @@ function tips(touch: boolean): Tip[] {
           </span>
         </span>
       ),
-      at: () => all(".header .account-bar"),
+      at: () => all(".header .account-bar, .nav-sidebar .sidebar-account"),
       round: true,
     },
   ];

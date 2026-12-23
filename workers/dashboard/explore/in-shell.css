@@ -1,0 +1,18 @@
+/*
+ * Where Explore's page is a page of Alto's shell (../src/pages/Explore.tsx): the shell's own looks for bare elements
+ * (src/tailwind.css: every box's sizing, a button, a field, a heading's spacing) stop at this page, which is drawn as
+ * the landing page is, from the browser's own. As weak as a rule can be and before the page's styles, so each of those
+ * still wins. The shell's rules outside a layer leave the page out themselves (:not(.explore-page *) there).
+ */
+@scope (.explore-page) {
+  :where(*) {
+    box-sizing: revert;
+  }
+  :where(button, input, textarea, h1, h2) {
+    all: revert;
+  }
+  :where(input, textarea)::placeholder {
+    color: revert;
+    opacity: revert;
+  }
+}

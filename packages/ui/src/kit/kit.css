@@ -11,6 +11,7 @@
 @import "./chart.css";
 @import "./panels.css";
 @import "./pieces.css";
+@import "./sidebar.css";
 @import "./scroll-fade.css";
 @import "../highlight.css";
 
@@ -52,7 +53,7 @@
   --glass: var(--kit-glass);
   --ink: var(--kit-ink);
   --ink-2: var(--kit-ink-2);
-  --ink-3: #8f8f8f;
+  --ink-3: var(--kit-ink-3);
   --ink-4: #c7c7c7;
   --icon: var(--kit-icon);
   --hover: var(--kit-hover);
@@ -69,7 +70,7 @@
   /* A control that is on. */
   --tint: var(--kit-tint);
   --tint-2: var(--kit-tint-2);
-  --tint-ink: #2b67c5;
+  --tint-ink: var(--kit-tint-ink);
   --on-tint: var(--kit-on-tint);
   --blue: var(--kit-blue);
   --blue-2: #345cae;
@@ -98,7 +99,6 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --ground: #181818;
-    --ink-3: #8f8f8f;
     --ink-4: #6a6a6a;
     --line: #ffffff17;
     --line-2: #ffffff21;
@@ -107,7 +107,6 @@
 
     --navy: #7aa7f7;
     --pick: #2f3b52;
-    --tint-ink: #9dc0ff;
     --blue-2: #5b88e3;
 
     --danger: #ff8a80;

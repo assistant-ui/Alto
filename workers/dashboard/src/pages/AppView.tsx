@@ -21,7 +21,7 @@ import { FILE_RESTORED, launch, launchLinks, openSettings, sandboxOrigin, type A
 import { primeSalt, runsOn } from "../lib/origins";
 import { focusFrame } from "../lib/frame-focus";
 import { APPS, LIVE_FILES, META, transaction } from "../lib/db";
-import { loadAccount, ownCloudTree, useAccount, type Account } from "../lib/cloud";
+import { hasFile, loadAccount, ownCloudTree, useAccount, type Account } from "../lib/cloud";
 import { signIn } from "../lib/sign-in";
 import { CLOUD, parseLiveWorkerId } from "../lib/live-workers/model";
 import {
@@ -691,6 +691,8 @@ function AppPane({ id, active, side, behind }: PaneProps) {
     atState.current = null;
     const origin = sandboxOrigin(runsOn(app));
     let ran = false;
+    /** Where the app's page was when it was sent on as it loaded (onLocation), until it says where it is again. */
+    let leaving: string | undefined;
     const seenNow = () => {
       let settle = () => {};
       const promise = new Promise<void>((r) => (settle = r));
@@ -716,7 +718,11 @@ function AppPane({ id, active, side, behind }: PaneProps) {
         onAccess: setAccess,
         onLocation: (path, step) => {
           const first = at.current === undefined;
+          const left = leaving;
+          leaving = undefined;
           at.current = cleanAppPath(path);
+          // Sent on as it loaded, the page first says where it was, on hearing who owns its history: the address stays.
+          if (left !== undefined && left === at.current) return;
           atState.current = step.state;
           setTabPath(id, at.current);
           // The address named another page while the app launched: it goes there, and the address stays.
@@ -724,11 +730,13 @@ function AppPane({ id, active, side, behind }: PaneProps) {
             first && at.current !== undefined && ownsHistory.current
               ? moveFor(id, { pathname: window.location.pathname, search: window.location.search, hash: window.location.hash, state: (window.history.state as { usr?: unknown } | null)?.usr }, { path: at.current, state: atState.current })
               : undefined;
-          if (asked) iframe.contentWindow?.postMessage({ type: "alto:navigate", path: asked.path, state: asked.state }, origin);
-          else showInUrl(id, at.current, navigateNow.current, step);
-          // A page that just loaded hasn't heard yet whether the shell owns its history.
-          if (step.owned !== undefined && step.owned !== ownsHistory.current)
-            iframe.contentWindow?.postMessage({ type: "alto:own-history", own: ownsHistory.current }, origin);
+          // A page that just loaded hasn't heard yet whether the shell owns its history: before a move, which it takes by that.
+          const tellsOwner = step.owned !== undefined && step.owned !== ownsHistory.current;
+          if (tellsOwner) iframe.contentWindow?.postMessage({ type: "alto:own-history", own: ownsHistory.current }, origin);
+          if (asked) {
+            leaving = tellsOwner ? at.current : undefined;
+            iframe.contentWindow?.postMessage({ type: "alto:navigate", path: asked.path, state: asked.state }, origin);
+          } else showInUrl(id, at.current, navigateNow.current, step);
         },
         onBadge: (count) => setTabBadge(id, count),
         // The new frame's allow is read as it loads: the grants first, as they are now.
@@ -829,7 +837,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
   useEffect(() => {
     if (!actor || parseLiveWorkerId(actor)?.host !== CLOUD) return;
     let dead = false;
-    void ownCloudTree().then(({ files }) => {
+    void ownCloudTree(hasFile(actor)).then(({ files }) => {
       const file = files.find((f) => f.id === actor);
       // Someone else's file goes by its owner's name for it, now and after they rename it, in its tab and wherever else it shows.
       if (file?.title)

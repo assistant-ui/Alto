@@ -1,6 +1,6 @@
 import { StrictMode, Suspense, lazy } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router";
+import { BrowserRouter, Navigate, Route, Routes, useParams } from "react-router";
 import { Layout } from "./Layout";
 import { AppRoute } from "./pages/AppView";
 import { Dashboard } from "./pages/Dashboard";
@@ -44,7 +44,15 @@ const DevRun = lazy(() => import("./pages/DevRun").then((m) => ({ default: m.Dev
 const ConnectionSignIn = lazy(() => import("./pages/ConnectionSignIn").then((m) => ({ default: m.ConnectionSignIn })));
 const ShareOpen = lazy(() => import("./pages/ShareOpen").then((m) => ({ default: m.ShareOpen })));
 const Authorize = lazy(() => import("./pages/Authorize").then((m) => ({ default: m.Authorize })));
+/** /dev/chat/<thread>, at the address it has now. */
+function ChatMoved() {
+  const { thread } = useParams();
+  return <Navigate to={thread ? `/chat/${thread}` : "/chat"} replace />;
+}
 const Agents = lazy(() => import("./pages/Agents").then((m) => ({ default: m.Agents })));
+const Explore = lazy(() => import("./pages/Explore").then((m) => ({ default: m.Explore })));
+const Library = lazy(() => import("./pages/Library").then((m) => ({ default: m.Library })));
+const Trash = lazy(() => import("./pages/Trash").then((m) => ({ default: m.Trash })));
 
 start();
 
@@ -102,11 +110,26 @@ function start() {
                 <Route path="agents" element={<Agents />} />
                 <Route path="agents/:id" element={<Agents />} />
                 <Route path="agents/hosts/:host" element={<Agents />} />
-                <Route path="dev" element={<Dev />} />
+                {/* All the person's apps and files (src/pages/Library.tsx). Reserved, as "agents" is. */}
+                <Route path="library/at/:host/:folder?" element={<Library />} />
+                <Route path="library/:tab?" element={<Library />} />
+                {/* The files the person deleted (src/pages/Trash.tsx). Reserved too. */}
+                <Route path="trash" element={<Trash />} />
+                {/* What there is for Alto, for everyone, and the privacy policy and the terms (src/pages/Explore.tsx). Reserved handles, as "agents" is. */}
+                <Route path="explore" element={<Explore page="explore" />} />
+                <Route path="privacy" element={<Explore page="privacy" />} />
+                <Route path="terms" element={<Explore page="terms" />} />
+                {/* Chat: a conversation with the assistant, and /chat/<thread> one already begun (src/pages/Dev.tsx). The same page as a draft's, so the assistant stays as it is across them. Reserved, as "agents" is. */}
+                <Route path="chat/:thread?" element={<Dev />} />
+                {/* Where Chat was: Developer's home, and /dev/chat. The drafts and the unpublished apps Developer listed are in Library. */}
+                <Route path="dev" element={<Navigate to="/chat" replace />} />
+                <Route path="dev/chat/:thread?" element={<ChatMoved />} />
+                {/* The assistant's skills were a page of Developer: they are in Library. */}
+                <Route path="dev/connectors" element={<Navigate to="/library/skills" replace />} />
                 {/* An app alto dev serves on this computer, from the link it prints (src/pages/DevRun.tsx). */}
                 <Route path="dev/run" element={<DevRun />} />
-                {/* /dev/chat/<thread> is a conversation with the assistant; the same route, so Developer stays as it is across them. */}
-                <Route path="dev/:id/:thread?" element={<Dev />} />
+                {/* An app open to work on: a draft, or an installed app to look at. */}
+                <Route path="dev/:id" element={<Dev />} />
                 {/* Settings' addresses: Home, with the dialog open over it (Layout's paneAt). Sign-ins come back to them. */}
                 <Route path="settings" element={<Dashboard />} />
                 <Route path="settings/github" element={<Dashboard />} />

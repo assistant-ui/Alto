@@ -14,3 +14,5 @@ declare module "virtual:docs" {
   const docs: { slug: string; /** Its section in ./Docs.tsx. */ category: "concepts" | "api" | "examples"; /** An api page's folder or an example's area, as a title. */ group?: string; title: string; summary: string; minutes: number; html: string }[];
   export default docs;
 }
+/** A stylesheet kept to Explore's page in the shell (./scoped-css.ts). */
+declare module "*.css?scoped";

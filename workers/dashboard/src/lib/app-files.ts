@@ -8,7 +8,7 @@
 // apps' files reach an app only through the shell's Open and New dialogs (src/lib/picker.ts).
 import type { AppSummary, InstalledApp } from "./apps";
 import { backendApp, liveWorkersByHost } from "./backend";
-import { filesUnread, ownCloudTree } from "./cloud";
+import { filesOfApp, filesUnread, FOLDERS, ownCloudTree } from "./cloud";
 import type { AppFile } from "../../../../packages/sdk/src/index.ts";
 import { fileUrl, folderNames, homeFiles, hostLabel, type HomeFile, type HostFolder, type HostName } from "./files";
 import { hiddenLiveWorkers, liveFilesOf, type LiveFile } from "./live-files";
@@ -125,14 +125,14 @@ function appHomeFiles(
 export async function ownFolderId(path: string): Promise<string | undefined> {
   const want = cleanFolder(path);
   if (!want) return "";
-  const { hostFolders, unread } = await ownCloudTree();
+  const { hostFolders, unread } = await ownCloudTree(FOLDERS);
   if (unread) throw filesUnread();
   return hostFolders.find((f) => f.host === CLOUD && folderPath(hostFolders, f.id).toLowerCase() === want)?.id;
 }
 
 /** The person's cloud folders, for a start page's Move to folder: each one's id and its path from the top, by path. */
 export async function ownFolders(): Promise<{ id: string; path: string }[]> {
-  const { hostFolders, unread } = await ownCloudTree();
+  const { hostFolders, unread } = await ownCloudTree(FOLDERS);
   if (unread) throw filesUnread();
   return hostFolders
     .filter((f) => f.host === CLOUD)
@@ -162,7 +162,7 @@ export async function loadOwnFiles(app: InstalledApp, got?: (soFar: OwnFiles) =>
   const parts = [
     ...lists.map((l) => l.entries.then((entries) => void answered.set(l.host, entries))),
     // Each cloud file's name, folder and address there, and the person's folders.
-    ownCloudTree().then((t) => void (tree = t)),
+    ownCloudTree(filesOfApp(app.bundleId)).then((t) => void (tree = t)),
   ];
   const now = async (): Promise<OwnFiles> => {
     const loading = lists.map((l) => l.host).filter((h) => !answered.has(h) || (h === CLOUD && !tree));

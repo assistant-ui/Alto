@@ -146,11 +146,13 @@ function llms(all: Page[]): string {
   ].join("\n");
 }
 
-export function docs(): Plugin {
+/** `files`: also each page as Markdown, llms.txt and the Board's contract, beside the landing page (its own build; the shell's has the module alone). */
+export function docs(files = true): Plugin {
   let built: Page[] = [];
   return {
     name: "alto-explore-docs",
     generateBundle() {
+      if (!files) return;
       const here = new Set(built.map((p) => p.slug));
       for (const p of built) this.emitFile({ type: "asset", fileName: `explore/docs/${p.slug}.md`, source: markdown(p, here) });
       this.emitFile({ type: "asset", fileName: "explore/llms.txt", source: llms(built) });

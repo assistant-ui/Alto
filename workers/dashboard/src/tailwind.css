@@ -11,11 +11,12 @@
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities) source(none);
 /* The kit's tokens the header's bars and menus share with apps (--kit-*, packages/ui/src/kit/shared.css), and the
-   kit's toasts, which Home shows (Dashboard.tsx), and its ScrollFade, which Settings' backgrounds scroll in. The kit
+   kit's toasts, which Home shows (Dashboard.tsx), its ScrollFade, which Settings' backgrounds scroll in, and its Sidebar (NavSidebar.tsx). The kit
    is apps' CSS (their own builds don't make utilities), so these stay its stylesheets. */
 @import "alto-ui/kit/shared.css";
 @import "alto-ui/kit/toasts.css";
 @import "alto-ui/kit/scroll-fade.css";
+@import "alto-ui/kit/sidebar.css";
 @source "./";
 @source "../../../node_modules/@assistant-ui/trajectory/dist";
 
@@ -229,8 +230,9 @@
   -webkit-font-smoothing: antialiased;
 }
 
-code,
-pre {
+/* Not in Explore's page, which keeps the landing page's own looks (explore/in-shell.css): here and wherever a rule below leaves it out. */
+code:where(:not(.explore-page *)),
+pre:where(:not(.explore-page *)) {
   font-family: var(--font-mono);
 }
 
@@ -705,8 +707,8 @@ textarea::placeholder {
 }
 
 /* A field being typed in darkens its edge a step (--focus-line); no ring. */
-input:focus-visible,
-textarea:focus-visible {
+input:focus-visible:where(:not(.explore-page *)),
+textarea:focus-visible:where(:not(.explore-page *)) {
   outline: none;
   border-color: var(--focus-line);
 }

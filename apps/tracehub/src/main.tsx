@@ -2,6 +2,7 @@
 // a trajectory and drawn with its transcript (@assistant-ui/trajectory), as Tracelake draws one. The host is the file's LiveWorker (backend/index.ts); the tracehub CLI uploads to the file's address.
 // The app serves that CLI (manifest alto.cli, cli/vite.config.ts), and the page shows the line that installs it.
 // Drawn with alto-ui, as nomOS and the Board are. Addresses: #/<owner>/<repo> and #/<owner>/<repo>/<trace id>.
+import { AppName } from "alto-ui/app-name";
 import "./styles.css";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { fromTracehub } from "@assistant-ui/trajectory/convert";
@@ -297,7 +298,7 @@ function Host({ worker }: { worker: LiveWorker }) {
     <div className="flex h-dvh flex-col text-body">
       <header className="flex h-bar shrink-0 items-center gap-2 border-b bg-background px-gutter">
         <button className="text-title" onClick={() => go()}>
-          TraceHub
+          <AppName />
         </button>
         {owner && repo && (
           <>
@@ -336,7 +337,7 @@ function Host({ worker }: { worker: LiveWorker }) {
 function Start({ problem }: { problem: string }) {
   return (
     <div className="mx-auto max-w-3xl px-gutter py-10 text-body">
-      <h1 className="text-title">TraceHub</h1>
+      <h1 className="text-title"><AppName /></h1>
       <p className={`py-3 ${MUTED}`}>{problem}</p>
       <Button variant="secondary" onClick={() => void alto.newLiveFile()}>
         New TraceHub host

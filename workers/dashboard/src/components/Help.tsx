@@ -17,6 +17,17 @@ import { floatBar } from "./looks";
  * that says how. While the tips are on, Tips is not among them: it is out in the header (TipsBar).
  */
 export function HelpGoo({ open, onClose }: { open: boolean; onClose: (refocus: boolean) => void }) {
+  const { actions, video } = useHelp();
+  return (
+    <>
+      <GooeyPlus className="header-goo [&.header-goo]:[--size:32px] [--goo-ink:var(--bar-surface)] [--goo-glyph:var(--bar-icon)] [--goo-edge:#0000000d] [--goo-shade:#0000000d] [&.header-goo]:dark:[--goo-edge:#ffffff12] [&.header-goo]:dark:[--goo-shade:#00000047] [&.header-goo]:data-[toward=down]:[--step:38px] [&_.goo-blobs]:[filter:url(#goo-filter)_drop-shadow(0_0_1px_var(--goo-edge))_drop-shadow(0_4px_8px_var(--goo-shade))] [&_button_svg]:w-4 [&_button_svg]:h-4 [&_button:is(:hover,_:focus-visible)]:bg-(color:--bar-hover) [&&.header-goo]:[&_button:active]:bg-(color:--bar-press) account-goo [&.goo]:absolute top-0 left-0 -z-1" label="Help" toward="down" actions={actions} open={open} onClose={onClose} />
+      {video}
+    </>
+  );
+}
+
+/** What Help has, for the goo and for the rows under Help in the menu the sidebar's person opens (NavSidebar.tsx). Render `video`: the dialog Video plays in. */
+export function useHelp() {
   const view = useHomeView();
   const { canInstall } = usePwa();
   const [video, setVideo] = useState(false);
@@ -28,12 +39,7 @@ export function HelpGoo({ open, onClose }: { open: boolean; onClose: (refocus: b
   if (canInstall || (isIosSafari() && !isStandalone())) {
     actions.push({ icon: "download-01", label: `Install ${PRODUCT_NAME}`, onClick: () => (canInstall ? void promptInstall() : void window.dispatchEvent(new Event(SHOW_IOS_HINT))) });
   }
-  return (
-    <>
-      <GooeyPlus className="header-goo [&.header-goo]:[--size:32px] [--goo-ink:var(--bar-surface)] [--goo-glyph:var(--bar-icon)] [--goo-edge:#0000000d] [--goo-shade:#0000000d] [&.header-goo]:dark:[--goo-edge:#ffffff12] [&.header-goo]:dark:[--goo-shade:#00000047] [&.header-goo]:data-[toward=down]:[--step:38px] [&_.goo-blobs]:[filter:url(#goo-filter)_drop-shadow(0_0_1px_var(--goo-edge))_drop-shadow(0_4px_8px_var(--goo-shade))] [&_button_svg]:w-4 [&_button_svg]:h-4 [&_button:is(:hover,_:focus-visible)]:bg-(color:--bar-hover) [&&.header-goo]:[&_button:active]:bg-(color:--bar-press) account-goo [&.goo]:absolute top-0 left-0 -z-1" label="Help" toward="down" actions={actions} open={open} onClose={onClose} />
-      {video && <VideoDialog onClose={() => setVideo(false)} />}
-    </>
-  );
+  return { actions, video: video && <VideoDialog onClose={() => setVideo(false)} /> };
 }
 
 /**

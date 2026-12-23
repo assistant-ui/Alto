@@ -38,12 +38,13 @@ import { signIn } from "../lib/sign-in";
 import { Toasts, type Toast } from "alto-ui/kit/toasts";
 import { onHostsChanged } from "../lib/live-workers/saved-hosts";
 import type { LiveWorkerEntry, HostFile } from "../lib/live-workers/hosts";
+import { CLOUD } from "../lib/live-workers/model";
 import type { TrashEntry } from "../lib/backend";
 import {
   fileLocation,
   homeFiles,
   hostLabel,
-  listAllLiveWorkers,
+  followListed,
   findFile,
   newFile,
   findOpen,
@@ -51,6 +52,7 @@ import {
   trashFiles,
   type HomeFile,
   type HostFolder,
+  type ListingState,
   type HostName,
 } from "../lib/files";
 import { findOrCreateLiveFile, hiddenLiveWorkers, listLiveFiles, onLiveFilesChanged, removeAppsConfirm, type LiveFile } from "../lib/live-files";
@@ -314,6 +316,10 @@ export function Dashboard() {
     };
   }, [idleReady, apps]);
 
+  /** The hosts whose files aren't all here: undefined until they are asked. */
+  const [unlistedHosts, setUnlistedHosts] = useState<ReadonlyMap<string, ListingState>>();
+  /** The sign-in state the hosts' files were last listed whole in. */
+  const listedFor = useRef<string>(undefined);
   // Every host's LiveWorkers: after the local Apps grid paints,
   // and again when apps, hosts or the sign-in change.
   useEffect(() => {
@@ -321,15 +327,21 @@ export function Dashboard() {
     let run = 0;
     const refresh = () => {
       const mine = ++run;
-      void listAllLiveWorkers().then(({ listed: m }) => {
-        if (mine !== run) return;
+      void followListed(({ listed: m, states }) => {
+        if (mine !== run) return false;
+        const whole = ![...states.values()].includes("loading");
+        // What is known at first, as it comes; after that a list replaces another once it is whole, so nothing goes and comes back.
+        if (!whole && listedFor.current === account) return true;
+        if (whole) listedFor.current = account;
         setLiveWorkers(m.actors);
         setTrash(m.trash);
         setTrashElsewhere(m.trashElsewhere);
         setOthers(m.others);
         setNamed(m.named);
         setFolders(m.folders);
-      }, () => {});
+        setUnlistedHosts(states);
+        return true;
+      }).catch(() => {});
     };
     refresh();
     const offApps = onAppsChanged(refresh);
@@ -368,7 +380,7 @@ export function Dashboard() {
     return async (i: Invite, last: () => boolean) => {
       setRelist((n) => n + 1);
       const { appForLink, fileForLink } = await import("./ShareOpen");
-      const app = await appForLink(i.app, undefined, `${window.location.origin}/a/${encodeURIComponent(i.app)}/${encodeURIComponent(i.id)}`, alreadyOffered);
+      const app = await appForLink(i.app, undefined, `${window.location.origin}/a/${encodeURIComponent(i.app)}/${encodeURIComponent(i.id)}`, alreadyOffered(i));
       await pressedInAlto(app.id);
       const file = await fileForLink(app, i.id);
       if (!last()) return;
@@ -586,8 +598,15 @@ export function Dashboard() {
         running: false,
         description: `Folder · ${hostLabel(pin.host ?? "")}`,
         open: () => openPin(pin),
-        // As many as its card has room for: five down, and from medium up two across.
-        ...(pin.view && { widget: { size: pin.view, rows: inside.slice(0, pin.view === "small" ? 5 : pin.view === "medium" ? 10 : 24) } }),
+        // As many as its card has room for: five down, and from medium up two across. It isn't empty while its host hasn't said so.
+        ...(pin.view && {
+          widget: {
+            size: pin.view,
+            ...(inside.length || (unlistedHosts && !unlistedHosts.has(pin.host ?? CLOUD))
+              ? { rows: inside.slice(0, pin.view === "small" ? 5 : pin.view === "medium" ? 10 : 24) }
+              : { state: unlistedHosts?.get(pin.host ?? CLOUD) === "unreachable" ? ("failed" as const) : undefined }),
+          },
+        }),
       });
       continue;
     }

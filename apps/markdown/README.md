@@ -18,7 +18,6 @@ Agents reach a file on a host through its MCP server, at the file's address +
 `/mcp` (`backend/index.ts`): `read` answers `{ text, rev }`, and `write { text,
 rev }` (owner and editors) replaces the whole text only while the document is
 still at `rev`, else it is refused as a conflict and the agent reads again.
-An agent on a Mac running Agentbase gets both with Add agent in the file's tab menu.
 
 Live files shared by link, `/f/<id>#k=<key>`, have no owner and need no
 account: the link is the capability, and anyone who has it opens the document

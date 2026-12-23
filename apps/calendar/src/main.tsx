@@ -4,6 +4,7 @@
 // quiet, nothing moves.
 import "./styles.css";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
+import { AppName } from "alto-ui/app-name";
 import { Button } from "alto-ui";
 import { GoogleSetup, type GoogleWords } from "../../shared/google/SignIn";
 import { googleCalendar } from "../../shared/google/clients";
@@ -247,7 +248,7 @@ function Accounts({ worker, google, problem, onChange, onDone }: { worker: LiveW
   return (
     <div className="text-body">
       <header className="flex h-bar items-center border-b bg-background px-gutter">
-        <h1 className="text-title">Calendar</h1>
+        <h1 className="text-title"><AppName /></h1>
         {onDone && (
           <Button className="ml-auto" variant="ghost" size="sm" onClick={onDone}>
             Done
@@ -288,7 +289,7 @@ function App({ worker }: { worker: LiveWorker }) {
   return (
     <div className="text-body">
       <header className="sticky top-0 z-10 flex h-bar items-center border-b bg-background px-gutter">
-        <h1 className="text-title">Calendar</h1>
+        <h1 className="text-title"><AppName /></h1>
         <Button className="ml-auto" variant="ghost" size="sm" onClick={() => setSettings(true)}>
           Account
         </Button>
@@ -306,7 +307,7 @@ function Message({ text, action }: { text: string; action?: { label: string; run
   return (
     <div className="text-body">
       <header className="flex h-bar items-center border-b bg-background px-gutter">
-        <h1 className="text-title">Calendar</h1>
+        <h1 className="text-title"><AppName /></h1>
       </header>
       <p className="px-gutter py-6 text-center text-muted-foreground">{text}</p>
       {action && (

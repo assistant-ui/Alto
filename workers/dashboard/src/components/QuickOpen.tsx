@@ -7,17 +7,15 @@ import { useNavigate } from "react-router";
 import { findByName } from "alto-ui/find";
 import { AppIcon } from "./AppIcon";
 import { Dialog } from "./Dialog";
+import { FileGlyph } from "./Glyph";
 import { Icon, type IconName } from "./Icon";
 import { listApps, type AppSummary } from "../lib/apps";
 import { useStoreAccess } from "../lib/catalog";
-import { filesUnread, useAccount } from "../lib/cloud";
+import { useAccount } from "../lib/cloud";
 import { listDevApps, promotedApp, type DevAppSummary } from "../lib/dev-store";
-import { folderNames, hostLabel, openApp, openHomeFile, type HomeFile } from "../lib/files";
-import { BROWSE_TRASH, openBrowse } from "../lib/open-browse";
+import { folderNames, hostLabel, openApp, openHomeFile, unlisted, type HomeFile } from "../lib/files";
 import { openAt, type OpenAt } from "../lib/opening";
 import { hostsThat, useFiles } from "../lib/use-files";
-import { BROWSE_ENTRY } from "../lib/public-apps";
-import { copyOf } from "../../app-moves";
 import { searchName } from "../../former-names";
 import { openSettings, type SettingsPane } from "../lib/sandbox";
 import { SETTINGS_FINDS } from "../lib/settings-panes";
@@ -36,7 +34,7 @@ const SHOWN = 50;
 const PLACES: ({ key: string; name: string; within?: string; meta: string; glyph: IconName } & Where)[] = [
   { key: "settings", name: "Settings", settings: "ai", meta: `${PRODUCT_NAME}'s settings.`, glyph: "settings-01" },
   ...SETTINGS_FINDS.map((f) => ({ key: f.key, name: f.name, within: f.within, settings: f.pane, setting: f.within && f.name, meta: f.within ? `In Settings, under ${f.within}.` : "A part of Settings.", glyph: f.icon })),
-  { key: "dev", name: "Dev", path: "/dev", meta: "Where apps are made.", glyph: "source-code" },
+  { key: "chat", name: "Chat", path: "/chat", meta: "A conversation with the assistant, which makes apps.", glyph: "message-01" },
 ];
 
 /** Where a pick goes: a tab (an app's file, or its start page), a page of the shell, or a pane of Settings (with a setting in it in view). */
@@ -44,11 +42,11 @@ type Where = { tab: string | OpenAt } | { path: string } | { settings: SettingsP
 const tabOf = (tab: string | OpenAt | undefined): Where | undefined => (tab ? { tab } : undefined);
 
 /** Something found: its kind, its name, what it is (for a file, where), what Enter does in a word, and where it goes. */
-type Hit = { key: string; group: string; name: string; /** What a name typed is matched to, when not its name alone. */ finds?: string; ext?: string; within?: string; meta: string; does: string; icon: { name: string; icon?: string; appKey: string } | IconName; open: () => Promise<Where | undefined> };
+type Hit = { key: string; group: string; name: string; /** What a name typed is matched to, when not its name alone. */ finds?: string; ext?: string; within?: string; meta: string; does: string; icon: { name: string; icon?: string; appKey: string } | { file: HomeFile["app"] } | IconName; open: () => Promise<Where | undefined> };
 
-/** An app's picture, or for one of Alto's places its icon, in the room the picture would take. */
+/** An app's picture; for a file a page with its app's icon on the corner, as the sidebar, Library and Browse draw one (Glyph.tsx); or for one of Alto's places its icon, in the room the picture would take. */
 function HitIcon({ icon, large }: { icon: Hit["icon"]; large?: boolean }) {
-  if (typeof icon !== "string") return <AppIcon {...icon} />;
+  if (typeof icon !== "string") return "file" in icon ? <FileGlyph app={icon.file} size={large ? 56 : 20} /> : <AppIcon {...icon} />;
   return (
     // One of Alto's places: its icon, where an app has its picture; on the card, on a tile.
     <span className="find-glyph grid flex-none place-items-center w-[var(--icon)] h-[var(--icon)] [.find-shown_&]:rounded-[14px] [.find-shown_&]:bg-(color:--find-tile-2)">
@@ -93,7 +91,7 @@ export function QuickOpen({ onClose }: { onClose: () => void }) {
     ext: f.app.extension,
     meta: `A ${f.draft ? "draft" : "file"} in ${f.app.name}, on ${place(f)}.`,
     does: `Open in ${f.app.name}`,
-    icon: { name: f.app.name, icon: f.app.icon, appKey: f.app.key },
+    icon: { file: f.app },
     open: async () => ({ tab: await openHomeFile(f) }),
   }));
   const typed = query.trim();
@@ -109,10 +107,8 @@ export function QuickOpen({ onClose }: { onClose: () => void }) {
     // A dev app put on the home screen is that app there (an App hit), not a draft, as Home and Developer count it.
     drafts.filter((d) => !promotedApp(d, installed)).map((d) => ({ key: `draft:${d.id}`, group: "Drafts", name: d.name, meta: "A draft in Dev.", does: "Open in Dev", icon: { name: d.name, icon: d.icon, appKey: d.id }, open: async () => ({ path: `/dev/${d.id}` }) })),
     PLACES.filter((p) => typed || !p.within).map(({ key, name, within, meta, glyph, ...to }) => ({ key: `place:${key}`, group: "Settings", name, within, meta, does: "Open", icon: glyph, open: async () => to })),
-    // Trash is the Alto cloud's, and Browse shows it: to a person who removed Browse too, who is told it is added.
-    signedIn
-      ? [{ key: "place:trash", group: "Files", name: "Trash", meta: `Files you deleted, kept 30 days.${apps instanceof Error || copyOf(apps, BROWSE_ENTRY.id) ? "" : " It's in Browse, which this adds."}`, does: "Open in Browse", icon: "delete-02", open: async () => tabOf(await openBrowse(BROWSE_TRASH)) }]
-      : [],
+    // Trash is the Alto cloud's: its page (pages/Trash.tsx).
+    signedIn ? [{ key: "place:trash", group: "Files", name: "Trash", meta: "Files you deleted, kept 30 days.", does: "Open", icon: "delete-02", open: async () => ({ path: "/trash" }) }] : [],
     files,
   ];
   // Each kind keeps its own order (Home's for files: the last opened first) until a name is typed, then its best match
@@ -149,7 +145,7 @@ export function QuickOpen({ onClose }: { onClose: () => void }) {
   const notes = [
     found.length > SHOWN && `${found.length - SHOWN} more. Type more of the name to find them.`,
     apps instanceof Error && `Couldn't list your apps: ${apps.message}`,
-    tree instanceof Error ? `Couldn't list your files: ${tree.message}` : hostsThat(loaded, "unreachable").length > 0 && `Some files aren't here: ${filesUnread(hostsThat(loaded, "unreachable")).message}`,
+    tree instanceof Error ? `Couldn't list your files: ${tree.message}` : unlisted(loaded) && `Some files aren't here: ${unlisted(loaded)}`,
     error,
   ].map((text, i) => text && (
     <p key={i} className={i ? `error [.popover.tab-tools_&]:m-1 [.popover.tab-tools_&]:rounded-sm [.popover.tab-tools_&]:text-danger [.popover.tab-tools_&]:bg-danger-soft [.home-invited_&]:basis-full [.home-invited_&]:mt-0 [.home-invited_&]:mx-3 [.home-invited_&]:mb-2 [.home-invited_&]:text-ui ${findNote}` : findNote} role={i ? "alert" : undefined}>
