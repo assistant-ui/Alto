@@ -79,10 +79,12 @@ function start() {
   tellUnsaved();
   void db().catch(() => {});
   // The browser keeps nothing for Alto: it opens all the same (startup.ts has the stand-in for localStorage), and says so.
-  void Promise.race([storageBlocked, ...(window.altoNoStorage ? ["SecurityError"] : [])]).then((name) => {
+  void storageBlocked.then((name) => {
     notice("This browser's storage is blocked or failing, so nothing you do in Alto is kept.");
     fileShellError("storage-blocked", name);
   });
+  // localStorage alone is blocked: apps and files are kept (IndexedDB), and only filed.
+  if (window.altoNoStorage) void db().then(() => fileShellError("storage-blocked", "SecurityError"), () => {});
   if (location.pathname === "/") {
     void listApps().catch(() => {});
     void listLiveFiles().catch(() => {});

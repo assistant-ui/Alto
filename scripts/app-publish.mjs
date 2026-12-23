@@ -71,7 +71,7 @@ const flag = (flagName) => {
 const asDid = flag("--did");
 const did = asDid ?? manifest.alto?.did;
 if (args.includes("--local-key") || args.includes("--key")) {
-  console.error(`app publish ${name}: only Mint signs first-party apps now; a key file isn't used. Give Mint the app's key (mint key add ${did} --key <file.pem>) and publish without it.`);
+  console.error(`app publish ${name}: only Mint signs first-party apps now; a key file isn't used. Give Mint the app's key (node apps/mint/cli/mint.ts key add ${did} --key <file.pem>) and publish without it.`);
   process.exit(1);
 }
 
@@ -120,7 +120,7 @@ try {
     // The automatic release (--changed runs --if-changed) can't release an app whose key Mint doesn't hold: it fails
     // with what to do (its "skipped:" line is in the release job's summary).
     if (e instanceof MintRefused && e.code === "not-held" && args.includes("--if-changed")) {
-      throw new Error(`app publish ${name}: skipped: ${e.message} Give Mint its key (mint key add ${did} --key <file.pem>), or list a key Mint makes in its DID document.`);
+      throw new Error(`app publish ${name}: skipped: ${e.message} Give Mint its key (node apps/mint/cli/mint.ts key add ${did} --key <file.pem>), or list a key Mint makes in its DID document.`);
     }
     throw new Error(`app publish ${name}: Mint didn't sign it: ${e instanceof Error ? e.message : String(e)}`);
   }

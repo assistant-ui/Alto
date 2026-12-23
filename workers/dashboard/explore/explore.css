@@ -60,50 +60,6 @@ main {
   flex: 1;
   flex-direction: column;
 }
-/* Alto is private (Explore.tsx), as Home's empty state: the name, who may come in and the ways on, in the middle of the
-   page. */
-.ex-empty {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-12);
-  padding: var(--space-48) var(--space-24);
-  color: var(--ink-muted);
-  font-size: 14px;
-  line-height: 20px;
-  text-align: center;
-  animation: ex-empty-in 400ms cubic-bezier(0.215, 0.61, 0.355, 1) both;
-}
-.ex-empty h1 {
-  margin: 0;
-  color: var(--ink);
-  font-size: 17px;
-  line-height: 24px;
-  font-weight: 500;
-}
-.ex-empty p {
-  margin: 0;
-}
-.ex-empty > div {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--space-8);
-  margin-top: var(--space-4);
-}
-@keyframes ex-empty-in {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ex-empty {
-    animation: none;
-  }
-}
 .hs-footer-note {
   white-space: nowrap;
 }
@@ -215,20 +171,21 @@ main {
   gap: var(--space-4);
   min-width: 0;
 }
+/* The title and the line under it are set as the shell's Agents page has them (src/pages/Agents.tsx). */
 .ex-explore h1 {
   margin: 0;
-  font-size: 24px;
-  line-height: 32px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
+  font-size: 22px;
+  line-height: 1.5;
+  font-weight: 450;
+  letter-spacing: -0.02em;
 }
 .ex-explore-intro p {
   margin: 0;
   color: var(--ink-muted);
-  font-size: 14px;
-  line-height: 20px;
+  font-size: 13px;
+  line-height: 1.5;
 }
-/* The apps, a shelf a category. */
+/* The apps under their headings, and the docs, a shelf a category. */
 .ex-explore-shelves {
   display: flex;
   flex-direction: column;
@@ -282,21 +239,52 @@ main {
   cursor: grabbing;
   user-select: none;
 }
-/* An app shelf: rows, three down, two columns a view. Columns fill top to bottom. */
-.ex-catalog-rows {
-  grid-template-rows: repeat(var(--rows, 3), auto);
-  grid-auto-columns: calc((100% - var(--space-32)) / 2);
-  gap: var(--space-4) var(--space-32);
+/* Apps under a heading (Apps.tsx), in the design system's rows (.hs-row), two across where there is room. */
+.ex-rows {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 var(--space-32);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.ex-catalog-row:nth-child(6n + 1) {
-  scroll-snap-align: start;
-}
-.ex-catalog-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-12);
+/* The row's own button is under its text and icon, over its whole width; the one at its end is above it. */
+.ex-row {
+  position: relative;
   min-width: 0;
-  padding: var(--space-6) 0;
+}
+.ex-row-open {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  outline: none;
+  background: none;
+  cursor: pointer;
+}
+.ex-row .hs-row {
+  position: relative;
+  pointer-events: none;
+}
+/* An app's icon has its own shape: no frame around it. */
+.ex-row .hs-row-media {
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.ex-row .hs-iconbtn {
+  pointer-events: auto;
+}
+/* Focus is the hover look, as everywhere in the design system. */
+.ex-row-open:is(:hover, :focus-visible) + .hs-row .hs-row-title {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@container (max-width: 640px) {
+  .ex-rows {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .ex-appicon {
   display: block;
@@ -312,53 +300,6 @@ main {
   color: var(--ink-muted);
   font-weight: 500;
   line-height: 1;
-}
-.ex-catalog-text {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-}
-.ex-catalog-text:hover .ex-catalog-name {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.ex-catalog-text:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
-}
-.ex-catalog-name {
-  overflow: hidden;
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ex-catalog-desc {
-  overflow: hidden;
-  color: var(--ink-muted);
-  font-size: 13px;
-  line-height: 18px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-@container (max-width: 640px) {
-  .ex-catalog-rows {
-    grid-template-rows: repeat(var(--rows-narrow, 3), auto);
-    grid-auto-columns: 100%;
-  }
-  .ex-catalog-row:nth-child(3n + 1) {
-    scroll-snap-align: start;
-  }
 }
 @media (max-width: 360px) {
   .ex-explore {
@@ -434,7 +375,7 @@ main {
   flex: none;
 }
 
-/* An app's details (AppDetails.tsx): a dialog in the design system's dialog look, laid out as its AppDetails. */
+/* A dialog in the design system's look: a guide (Docs.tsx), and an app's sheet (.ex-sheet). */
 .ex-details {
   box-sizing: border-box;
   width: calc(100% - var(--space-32));
@@ -466,26 +407,28 @@ html:has(.ex-details[open], .hs-searchdlg, .hs-navbar[data-open]) {
 body {
   overflow: visible !important;
 }
-.ex-details-panel {
+/* An app's details (AppDetails.tsx), in its sheet: its icon, name and button, what it is for, a
+   picture of it, then one fact a row. */
+.ex-app {
   display: flex;
   flex-direction: column;
   gap: var(--space-24);
   padding: var(--space-24);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 20px;
 }
-/* The icon and the button sit level with the name; the text between them takes the room that is left. */
-.ex-details-head {
+.ex-app-head {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: start;
-  gap: var(--space-16);
+  align-items: center;
+  gap: var(--space-12);
 }
-.ex-details-head .hs-btn {
-  margin-top: var(--space-2);
+.ex-app-head .hs-btn {
   padding-inline-end: var(--space-12);
 }
 /* In the button's place, for an app that can't be added yet. */
-.ex-details-soon {
-  margin-top: var(--space-2);
+.ex-app-soon {
   padding: var(--space-4) var(--space-10, 10px);
   border-radius: var(--radius-full);
   background: var(--fill);
@@ -495,21 +438,22 @@ body {
   font-weight: 500;
   white-space: nowrap;
 }
-.ex-details h2 {
+.ex-app h2 {
   margin: 0;
-  font-size: 20px;
-  line-height: 28px;
+  font-size: 16px;
+  line-height: 22px;
   font-weight: 500;
-  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
 }
-/* Who it is by, then what it is for, in full. */
-.ex-details-id p {
-  margin: var(--space-2) 0 0;
-  color: var(--ink-muted);
-  font-size: 14px;
-  line-height: 20px;
+.ex-app p {
+  margin: 0;
   overflow-wrap: anywhere;
   text-wrap: pretty;
+}
+.ex-app-head p {
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 18px;
 }
 /* Its box is the picture's shape before the picture loads, so nothing below it moves. */
 .ex-details-preview {
@@ -523,48 +467,80 @@ body {
   object-position: top;
   box-shadow: 0 0 0 1px var(--line);
 }
-.ex-details h3 {
+.ex-app h3 {
   margin: 0 0 var(--space-4);
   color: var(--ink-muted);
   font-size: 13px;
   line-height: 20px;
   font-weight: 500;
 }
-.ex-details dl {
+.ex-app dl {
   display: flex;
   flex-direction: column;
   margin: 0;
 }
 /* One fact a row, a hairline between rows; a long value wraps beside its label. */
-.ex-details dl > div {
+.ex-app dl > div {
   display: grid;
-  grid-template-columns: 128px minmax(0, 1fr);
+  grid-template-columns: 104px minmax(0, 1fr);
   gap: var(--space-16);
   padding: var(--space-10, 10px) 0;
   border-top: 1px solid var(--line);
-  font-size: 14px;
-  line-height: 20px;
 }
-.ex-details dt {
+.ex-app dt {
   color: var(--ink-muted);
 }
-.ex-details dd {
+.ex-app dd {
   margin: 0;
   overflow-wrap: anywhere;
 }
-.ex-details dl > div:last-child {
-  padding-bottom: 0;
+.ex-app dd a {
+  color: inherit;
+  text-underline-offset: 3px;
 }
-@media (max-width: 480px) {
-  .ex-details-panel {
-    gap: var(--space-20, 20px);
-    padding: var(--space-20, 20px);
+/* An app's sheet: the dialog along the right edge, which slides in and out over the scrim. */
+.ex-sheet {
+  inset: 0 0 0 auto;
+  width: min(416px, 100% - var(--space-48));
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) 0;
+  border-radius: 0;
+  transform: translateX(100%);
+  transition: transform var(--duration-fast, 250ms) var(--ease-smooth-out, ease), overlay var(--duration-fast, 250ms) allow-discrete, display var(--duration-fast, 250ms) allow-discrete;
+}
+.ex-sheet::backdrop {
+  opacity: 0;
+  transition: opacity var(--duration-fast, 250ms) ease, overlay var(--duration-fast, 250ms) allow-discrete, display var(--duration-fast, 250ms) allow-discrete;
+}
+.ex-sheet[open] {
+  transform: none;
+  animation: none;
+}
+.ex-sheet[open]::backdrop {
+  opacity: 1;
+}
+@starting-style {
+  .ex-sheet[open] {
+    transform: translateX(100%);
   }
-  .ex-details-head {
-    gap: var(--space-12);
+  .ex-sheet[open]::backdrop {
+    opacity: 0;
   }
-  .ex-details dl > div {
-    grid-template-columns: 96px minmax(0, 1fr);
+}
+.ex-sheet-bar {
+  display: flex;
+  justify-content: flex-end;
+  padding: var(--space-8) var(--space-8) 0;
+}
+.ex-sheet .ex-app {
+  padding-top: var(--space-8);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ex-sheet,
+  .ex-sheet::backdrop {
+    transition: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {

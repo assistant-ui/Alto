@@ -54,7 +54,7 @@ import { usePanels } from "alto-ui/kit/panels";
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { canMove, daysLeft, fileKind, formatSize, isDraft, ownsFile, pathTo } from "alto-ui/files";
-import { appAwaited, appFiles, appsOf, appUnlisted, authorOf, awaited, changedAt, countIn, countOf, didDocument, dropWord, dropWordOf, entryOf, favoritesIn, filesOf, filters, folderId, folderInOrder, groupsOf, hasLink, hostLabel, isCounted, items, keepsLooks, liveUrl, makesApps, moveTargets, onHome, takesOffHome, NO_FILTER, peopleIn, placeName, placeOf, roleOf, ROLES, samePlace, sharedTargets, sharingOf, sortsOf, whereFile, whereIs, youIn, readTools, saysTools, toolName, toolsKnown, toolWords, unlisted, type Choices, type Entry, type FileEntry, type Filter, type Order, type Place, type SortBy, type AppTool, type ListedApp } from "./files";
+import { appAwaited, appFiles, appsOf, appUnlisted, authorOf, awaited, changedAt, countIn, countOf, didDocument, dropWord, dropWordOf, entryOf, favoritesIn, filesOf, filters, folderId, folderInOrder, groupsOf, hasLink, hostLabel, isCounted, items, keepsLooks, liveUrl, makesApps, moveTargets, onHome, takesOffHome, NO_FILTER, peopleIn, placeName, placeOf, roleOf, ROLES, samePlace, sharedTargets, sharingOf, sharingUnknown, sortsOf, whereFile, whereIs, youIn, readTools, saysTools, toolName, toolsKnown, toolWords, unlisted, type Choices, type Entry, type FileEntry, type Filter, type Order, type Place, type SortBy, type AppTool, type ListedApp } from "./files";
 import { sheetPicture } from "alto-ui/sheet";
 
 export type View = "icons" | "list" | "columns" | "gallery";
@@ -1397,7 +1397,7 @@ function Details({ entry, picked }: { entry: Entry | undefined; picked: boolean 
       </Facts>
       <Facts label="Access">
         {role && <Fact name="Role">{ROLES[role]}</Fact>}
-        <Fact name="Sharing" note={shared.join(", ") || (f.openWeb ? "Not shared with people or by link" : "Not known: its app hasn't answered")}>
+        <Fact name="Sharing" note={shared.join(", ") || (f.openWeb ? "Not shared with people or by link" : sharingUnknown(index, f))}>
           {f.host === "cloud" && !f.install && !f.workspace && (
             <button type="button" className="outline-btn" onClick={() => b.share(f)}>
               Share

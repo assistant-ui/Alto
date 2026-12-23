@@ -42,7 +42,7 @@ const chatStopGlyph = "chat-stop-glyph block w-2.5 h-2.5 rounded-[2px] bg-curren
 
 const chatStop = "chat-stop [button&.icon-button]:w-7 [button&.icon-button]:h-7 [button&.icon-button]:rounded-[50%] [button&.icon-button]:bg-danger-soft [button&.icon-button]:text-danger [button&.icon-button:hover]:bg-danger-soft [button&.icon-button:hover]:text-danger";
 
-const chatAttachments = "chat-attachments flex flex-wrap gap-1.5 empty:hidden [.chat-composer>&]:pt-0 [.chat-composer>&]:px-0 [.chat-composer>&]:pb-1.5 [.chat:not([data-empty])_.chat-composer>&]:flex-none [.chat:not([data-empty])_.chat-composer>&]:w-full [.chat-msg-user>&]:justify-end";
+const chatAttachments = "chat-attachments flex flex-wrap gap-1.5 empty:hidden [.chat-composer>&]:pt-0 [.chat-composer>&]:px-0 [.chat-composer>&]:pb-1.5 [.chat:not([data-empty])_.chat-composer>&]:flex-none [.chat:not([data-empty])_.chat-composer>&]:w-full max-desk:[.chat:not([data-empty])_.chat-composer>&]:-order-1 [.chat-msg-user>&]:justify-end";
 
 const chatPick = "chat-pick [&.menu]:w-70 [&.menu]:max-h-[min(380px,calc(100dvh_-_16px))]";
 

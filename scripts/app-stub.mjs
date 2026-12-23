@@ -493,6 +493,10 @@ if (import.meta.main) {
     console.error("pnpm app:stub <app>: an app in apps/ (blueprints, harvest, riff)");
     process.exit(2);
   }
+  if (!existsSync(join(repo, "apps", app, "manifest.json"))) {
+    console.error(existsSync(join(repo, "apps", app, "vite.config.ts")) ? `apps/${app} has no manifest.json, so it has no stub: run it with pnpm app dev ${app}.` : `There is no app in apps/${app}.`);
+    process.exit(2);
+  }
   const dotenv = join(repo, "apps", app, ".env");
   // <address>=<url>: a file the stub's shell shows at that address, another stub's page (the url starts http).
   const files = Object.fromEntries(process.argv.slice(3).flatMap((a) => (a.includes("=http") ? [[a.slice(0, a.indexOf("=http")), a.slice(a.indexOf("=http") + 1)]] : [])));

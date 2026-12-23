@@ -1,6 +1,6 @@
-// The App Store's apps for the explore page, as the module "virtual:store-apps": each app's name, description, what it
+// The App Store's apps for the explore page, as the module "virtual:store-apps": each app's name, DID, description, what it
 // needs, publisher and the Alto APIs its manifest lists, read from the catalog (public/apps/catalog.json) when the page is built, then the apps that are coming soon (SOON). The catalog itself is for members
-// (workers/dashboard/store.ts), so the page can't fetch it, and only what the page shows is copied: no DID, feed or
+// (workers/dashboard/store.ts), so the page can't fetch it, and only what the page shows is copied: no feed or
 // bundle. The apps offered to the team alone (TEAM_ONLY_DIRS) are left out. Each app's icon is the store's own (apps/<app>/public/icon.svg, or the store's copy in public/apps/ for an app
 // not in this repository), inlined as a data: URL, so the page keeps no copy of its own and loads none from /apps/.
 import { existsSync, readFileSync } from "node:fs";
@@ -31,7 +31,7 @@ const SOON: Record<string, string> = {};
 function soon([folder, category]: [string, string]) {
   const file = join(dashboard, "../../apps", folder, "manifest.json");
   const { name, description, alto: fields } = JSON.parse(readFileSync(file, "utf8")) as { name: string; description: string; alto: { did: string; apis?: string[] } };
-  return { name, category, description, publisher: fields.did.split(":")[2]!, apis: fields.apis, icon: `${folder}/icon.svg`, soon: true };
+  return { name, did: fields.did, category, description, publisher: fields.did.split(":")[2]!, apis: fields.apis, icon: `${folder}/icon.svg`, soon: true };
 }
 
 /**
@@ -52,7 +52,7 @@ export function storeApps(): Plugin {
       if (id !== "\0" + ID) return;
       this.addWatchFile(catalog);
       const { apps } = JSON.parse(readFileSync(catalog, "utf8")) as { apps: { id: string; name: string; category: string; description: string; needs?: string; publisher: string; feed: string; icon?: string }[] };
-      const listed = apps.filter(({ feed }) => !TEAM_ONLY_DIRS.has(feed.split("/")[0]!)).map(({ id, name, category, description, needs, publisher, feed, icon }) => ({ name, finds: searchName(name, id), category, description, needs, publisher, apis: apis(feed), icon }));
+      const listed = apps.filter(({ feed }) => !TEAM_ONLY_DIRS.has(feed.split("/")[0]!)).map(({ id, name, category, description, needs, publisher, feed, icon }) => ({ name, did: id, finds: searchName(name, id), category, description, needs, publisher, apis: apis(feed), icon }));
       const all = [...listed, ...Object.entries(SOON).map(soon)].map(({ icon, ...app }) => {
         const file = icon && iconFile(icon);
         if (!file || !existsSync(file)) return app;

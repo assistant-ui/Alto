@@ -8,18 +8,16 @@ import { panelTitle } from "./looks";
 const askAiSend = "ask-ai-send [button&.icon-button]:w-7.5 [button&.icon-button]:h-7.5 [button&.icon-button]:bg-solid [button&.icon-button]:text-background disabled:opacity-35";
 
 /**
- * The design system's AskAI, with Alto's face (AltoFace), or the `face` it is given: a face in the corner that opens
+ * The design system's AskAI, with Alto's face (AltoFace): in the corner, where it opens
  * an assistant in a floating panel. The conversation is the page's to draw (`thread`), as asking and answering are (onSubmit).
  * `docked`, it is that panel alone, filling a pane that opens and closes it (the shell's sidebar, Sidebar.tsx), with
  * the Chat page's greeting and pills (ChatHello.tsx) over the composer it is given.
  */
-export function AskAI({ title, name, face = (size) => <AltoFace size={size} />, greeting, suggestions = [], thread, busy, onSubmit, onStop, onNew, chats, onChat, placeholder, docked }: {
-  /** What the assistant is called, for people who can't see the critter: the button's name and the panel's. */
+export function AskAI({ title, name, greeting, suggestions = [], thread, busy, onSubmit, onStop, onNew, chats, onChat, placeholder, docked }: {
+  /** What the assistant is called, for people who can't see its face: the button's name and the panel's. */
   title: string;
   /** The conversation's name, in the panel's head. */
   name: string;
-  /** Its face at a size: in the corner and over its greeting. Alto's unless given. */
-  face?: (size: number) => ReactNode;
   greeting: ReactNode;
   /** Questions offered under the greeting; picking one sends it. */
   suggestions?: string[];
@@ -125,10 +123,10 @@ export function AskAI({ title, name, face = (size) => <AltoFace size={size} />, 
           {thread ? (
             thread
           ) : docked ? (
-            <ChatHello face={face(56)} greeting={greeting} pills={suggestions.map((s) => ({ label: s, onPick: () => send(s) }))} />
+            <ChatHello face={<AltoFace size={56} />} greeting={greeting} pills={suggestions.map((s) => ({ label: s, onPick: () => send(s) }))} />
           ) : (
             <div className="ask-ai-empty flex-1 flex flex-col justify-end gap-3">
-              {face(56)}
+              <AltoFace size={56} />
               <p className="ask-ai-greeting m-0 text-[length:20px] leading-[26px] font-book">{greeting}</p>
               <div className="ask-ai-suggestions flex flex-col gap-1.5 [&>button]:py-2 [&>button]:px-3 [&>button]:border-0 [&>button]:rounded-md [&>button]:bg-muted [&>button]:text-ink-secondary [&>button]:[font-family:inherit] [&>button]:text-[length:inherit] [&>button]:[font-weight:inherit] [&>button]:[font-style:inherit] [&>button]:leading-[inherit] [&>button]:text-left [&>button:hover]:bg-accent [&>button:hover]:text-ink [&>button:focus-visible]:[outline:2px_solid_var(--ring)] [&>button:focus-visible]:outline-offset-2">
                 {suggestions.map((s) => (
@@ -172,7 +170,7 @@ export function AskAI({ title, name, face = (size) => <AltoFace size={size} />, 
   );
   if (docked) {
     return (
-      // Ask AI: a critter in the corner of its positioned parent, and the panel it opens above itself. Docked
+      // Ask AI: Alto's face in the corner of its positioned parent, and the panel it opens above itself. Docked
       // (.ask-ai-dock), what's in the panel fills its pane instead.
       <div ref={root} className="ask-ai-dock flex-1 min-h-0 flex flex-col text-ink text-body leading-body" data-empty={!thread && !busy ? "" : undefined}>
         {panel}
@@ -186,7 +184,7 @@ export function AskAI({ title, name, face = (size) => <AltoFace size={size} />, 
         {panel}
       </div>
       <button type="button" className="ask-ai-trigger flex-none w-12 h-12 p-0 border-0 rounded-md [background:none] [transition:transform_150ms_ease-in-out] hover:[transform:scale(1.06)] [&.ask-ai-trigger]:active:[transform:scale(0.96)] focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-2 motion-reduce:[transition:none]!" aria-label={title} aria-expanded={open} aria-controls={id} onClick={() => (open ? shut() : setOpen(true))}>
-        {face(48)}
+        <AltoFace size={48} />
       </button>
     </div>
   );

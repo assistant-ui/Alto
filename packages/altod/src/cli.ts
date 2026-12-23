@@ -177,9 +177,7 @@ async function main(argv: string[]): Promise<number> {
           `altod: ${name} owns this host. Start it with: ${altodCommand("start", values.data)}`,
         );
       } else {
-        store.setOwner({ ...existing!, password: hash });
-        store.revokeAllTokens();
-        store.endAllSessions();
+        store.changePassword({ ...existing!, password: hash });
         console.log("altod: the password changed, and every Alto shell and every sign-in on this host's pages was signed out.");
       }
     } finally {
@@ -214,7 +212,17 @@ async function main(argv: string[]): Promise<number> {
         { cause: e },
       );
     }
-    const server = await listenFetch({ fetch: host.fetch }, { port, host: values.listen ?? "127.0.0.1" });
+    const server = await listenFetch(
+      { fetch: host.fetch },
+      { port, host: values.listen ?? "127.0.0.1" },
+    ).catch(async (e: unknown) => {
+      try {
+        await host.close();
+      } catch {
+        // Keep the original bind error if closing also fails.
+      }
+      throw e;
+    });
     console.error(`[altod] listening on ${values.listen ?? "127.0.0.1"}:${server.port}, data in ${dataDir}`);
     // The shell checks that the host names itself by the address typed, so only this one adds it.
     console.error(`[altod] Add it in Alto (Settings → Accounts → Add account → Custom) as: ${host.origin}`);

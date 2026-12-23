@@ -2,10 +2,12 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode }
 import { Link, useLocation, useNavigate } from "react-router";
 import { Sidebar, SidebarAccount, SidebarGroup, SidebarItem, SidebarSection } from "alto-ui/kit/sidebar";
 import { useAccounts } from "../lib/accounts";
+import { listApps, onAppsChanged } from "../lib/apps";
 import { deleteChat, listChats, type Chat } from "../lib/chats";
-import { listDevApps, onDevAppsChanged, type DevAppSummary } from "../lib/dev-store";
+import { listDevApps, onDevAppsChanged, promotedApp, type DevAppSummary } from "../lib/dev-store";
 import { openHomeFile, type HomeFile } from "../lib/files";
-import { applyUpdate, isIosSafari, isStandalone, promptInstall, usePwa } from "../lib/pwa";
+import { useAgentbaseBuild } from "../lib/agentbase-build";
+import { applyUpdate, SHOW_IOS_HINT, useInstall, usePwa } from "../lib/pwa";
 import { setHomeView, useHomeView } from "../lib/home-view";
 import { openQuickOpen } from "../lib/sandbox";
 import { say } from "../lib/say";
@@ -16,10 +18,12 @@ import { useOpenApp } from "../lib/use-open-app";
 import { PRODUCT_NAME, PRODUCT_VERSION } from "../name";
 import { activeAppId } from "../pages/AppView";
 import { AgentDots } from "./AgentDots";
+import { AltoFace } from "./AltoFace";
 import { AppIcon } from "./AppIcon";
 import { Avatar } from "./Avatar";
 import { Button, IconButton } from "./Button";
 import { AltoMenu } from "./HeaderMenus";
+import { GooeyPlus, type GooeyAction } from "./GooeyPlus";
 import { ConfirmDialog } from "./HomeSheets";
 import { Menu, MenuItem, MenuLabel, MenuSeparator, MenuSub } from "./Menu";
 import { useHelp } from "./Help";
@@ -27,9 +31,8 @@ import { HistoryButtons } from "./HistoryButtons";
 import { Icon } from "./Icon";
 import { FileGlyph } from "./Glyph";
 import { useAddMenu } from "./NewApp";
-import { PanelSheet, Split, useLeftPanelOnPage } from "./Panels";
-import { SHOW_IOS_HINT } from "./PwaPrompts";
-import { flatBar, headerMenu } from "./looks";
+import { PanelSheet, Split } from "./Panels";
+import { barGoo, flatBar, headerMenu } from "./looks";
 
 /** Its width when it opens, its smallest and its largest: Agentbase's, in px, as the shell's rem is 14. */
 const SIZE = ["288px", "192px", "448px"] as const;
@@ -40,15 +43,13 @@ const RECENTS = 20;
 
 /**
  * Alto's sidebar, in a left panel along the window's start: whether it is open, kept for this device. On a `phone` it is
- * a sheet instead, over any page, and going anywhere puts it away, as does
- * what acts on the page under it: Tips, a pick in View, the iOS install hint. ⌘B or Ctrl+B opens and closes it, but on a
- * page with a left panel of its own (Developer), which has the key.
+ * a sheet instead, over any page, and going anywhere puts it away, as does what acts on the page under it: Tips, a pick
+ * in View, the iOS install hint. ⌘B or Ctrl+B opens and closes it.
  */
 export function useNavSidebar(phone: boolean) {
   const { key } = useLocation();
   const [kept, set] = useKept("alto:nav-sidebar", true);
   const [up, setUp] = useState(false);
-  const hasKey = !useLeftPanelOnPage();
   const view = useHomeView();
   useEffect(() => setUp(false), [key, phone, view]);
   useEffect(() => {
@@ -58,7 +59,6 @@ export function useNavSidebar(phone: boolean) {
   }, []);
   const toggle = () => (phone ? setUp((was) => !was) : set((was) => !was));
   useEffect(() => {
-    if (!hasKey) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key?.toLowerCase() !== "b" || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.defaultPrevented) return;
       if (document.querySelector("dialog:modal")) return;
@@ -79,13 +79,13 @@ export function useNavSidebar(phone: boolean) {
     if (pressed.current) document.querySelector<HTMLElement>(`${open ? ".nav-sidebar" : ".header"} .nav-toggle`)?.focus();
     pressed.current = false;
   }, [open]);
-  return { hasKey, phone, open, sheet: phone && up, set, setSheet: setUp, press };
+  return { phone, open, sheet: phone && up, set, setSheet: setUp, press };
 }
 
 /** The sidebar's toggle: at the header's start, or at the end of the sidebar's top while it is open. */
-export function NavToggle({ nav: { open, hasKey, press } }: { nav: ReturnType<typeof useNavSidebar> }) {
+export function NavToggle({ nav: { open, press } }: { nav: ReturnType<typeof useNavSidebar> }) {
   const label = `${open ? "Hide" : "Show"} sidebar`;
-  return <IconButton className="nav-toggle" label={label} tip={label} shortcut={hasKey ? "mod+b" : undefined} icon={open ? "sidebar-left" : "layout-align-left"} onClick={press} />;
+  return <IconButton className="nav-toggle" label={label} tip={label} shortcut="mod+b" icon={open ? "sidebar-left" : "layout-align-left"} onClick={press} />;
 }
 
 // The kit's sidebar (alto-ui/kit/sidebar.css) in the shell: its type, its hairline, and the shell's own icons and faces at the kit's sizes. A section's button that has its blue dot (a filter is set) shows without the pointer, so the dot is seen.
@@ -144,10 +144,10 @@ export function WithNavSidebar({ nav, onHome, children }: { nav: ReturnType<type
           onClose={() => setSheet(false)}
         >
           <div
-            className={`${navLook} [&_.sidebar-foot:not(:has(.sidebar-account))]:border-t-0!`}
+            className={navLook}
             onClick={(e) => {
               // A pick puts the sheet away, also one of the page that shows.
-              if ((e.target as Element).closest(".sidebar-item > :is(a, button), .sidebar-foot button:not(.sidebar-account)")) setSheet(false);
+              if ((e.target as Element).closest(".sidebar-item > :is(a, button), .sidebar-foot button:not(.sidebar-account, .goo-toggle)")) setSheet(false);
             }}
           >
             <Places onHome={onHome} sheet />
@@ -161,8 +161,8 @@ export function WithNavSidebar({ nav, onHome, children }: { nav: ReturnType<type
 /**
  * What is in it, laid out as Agentbase's: Alto's name and version, which open Home, with Search; Create and the pages;
  * under them Recents, the files the person had open last, the newest first; then Trash; and at its foot the person, over
- * Alto's menu. In a phone's `sheet`, whose header has the name and Search; signed out, its foot is Create and Log in,
- * each as wide as the sheet, as the landing page's menu has them.
+ * Alto's menu. In a phone's `sheet`, whose header has the name and Search; signed out, Create and Log in are under the
+ * person there, each as wide as the sheet, as the landing page's menu has them.
  */
 function Places({ onHome, sheet }: { onHome: boolean; sheet?: boolean }) {
   const navigate = useNavigate();
@@ -220,7 +220,7 @@ function Places({ onHome, sheet }: { onHome: boolean; sheet?: boolean }) {
       }
       foot={
         <>
-          {/* The person, and beside them Update, while a new version waits, and Install, where this browser can install Alto as an app of its own. */}
+          {/* The person, and beside them Update, while a new version waits, and Install: Alto as an app of its own, and Agentbase for Mac. */}
           <div className="flex items-center gap-1 [&>.sidebar-account]:flex-1 [&>.sidebar-account]:min-w-0">
             <Person onHome={onHome} />
             <Update />
@@ -232,7 +232,7 @@ function Places({ onHome, sheet }: { onHome: boolean; sheet?: boolean }) {
               <Button className={wide} onClick={add.start}>
                 Create
               </Button>
-              <Button className={`${wide} bg-transparent! text-foreground! [box-shadow:inset_0_0_0_1px_var(--border)] hover:bg-hover!`} onClick={() => signIn()}>
+              <Button outlined className={wide} onClick={() => signIn()}>
                 Log in
               </Button>
             </div>
@@ -283,7 +283,8 @@ function Person({ onHome }: { onHome: boolean }) {
   const first = useAccounts().accounts[0];
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const help = useHelp();
+  // The tips are Home's, and Install is the button beside the person.
+  const help = useHelp({ tips: onHome, install: false });
   const who = first?.label ?? "Guest";
   return (
     <>
@@ -297,8 +298,7 @@ function Person({ onHome }: { onHome: boolean }) {
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
       />
-      {/* Help's rows: the tips are Home's, and Install is the button beside the person. */}
-      {open && <AltoMenu anchor={button.current} align="start" onHome={onHome} onClose={() => setOpen(false)} help={help.actions.filter((a) => a.icon !== "download-01" && (onHome || a.icon !== "bulb"))} />}
+      {open && <AltoMenu anchor={button.current} align="start" onHome={onHome} onClose={() => setOpen(false)} help={help.actions} />}
       {help.video}
     </>
   );
@@ -319,15 +319,29 @@ function Update() {
   );
 }
 
-/** Install Alto: Chromium's install dialog, or on an iPhone the hint that says how. Nothing where it can't be installed, or already is. */
+/**
+ * Install: what there is to install, as a gooey plus whose droplets rise from it: Alto by its face, Agentbase by the
+ * Agents page's icon. Alto (Chromium's install dialog, or on an iPhone the hint that says how), where this browser can install it and
+ * hasn't; and Agentbase for Mac, once a build is published, by the Agents page's way to get it. One of the two alone is
+ * a plain button that does it; neither, nothing.
+ */
 function Install() {
-  const { canInstall } = usePwa();
-  if (!canInstall && !(isIosSafari() && !isStandalone())) return null;
-  return (
-    <div className={flatBar}>
-      <IconButton icon="download-01" label={`Install ${PRODUCT_NAME}`} tip={`Install ${PRODUCT_NAME}`} onClick={() => (canInstall ? void promptInstall() : void window.dispatchEvent(new Event(SHOW_IOS_HINT)))} />
-    </div>
-  );
+  const navigate = useNavigate();
+  const install = useInstall();
+  const build = useAgentbaseBuild();
+  const alto: GooeyAction | undefined = install && { icon: "download-01", glyph: <AltoFace size={16} />, label: `Install ${PRODUCT_NAME}`, onClick: install };
+  const agentbase: GooeyAction | undefined = build ? { icon: "robot-01", label: "Get Agentbase for Mac", onClick: () => navigate("/agents", { state: { get: true } }) } : undefined;
+  const actions = [alto, agentbase].filter((a): a is GooeyAction => !!a);
+  if (!actions.length) return null;
+  if (actions.length === 1) {
+    const [only] = actions;
+    return (
+      <div className={flatBar}>
+        <IconButton icon="download-01" label={only.label} tip={only.label} onClick={() => only.onClick(null)} />
+      </div>
+    );
+  }
+  return <GooeyPlus className={barGoo} icon="download-01" label="Install" toward="up" actions={actions} />;
 }
 
 /** A row's More, at its end under the pointer: a menu of what can be done with the thing. */
@@ -373,9 +387,11 @@ const SORTS: { value: RecentsView["sort"]; label: string }[] = [
   { value: "name", label: "Name" },
 ];
 const label = <T extends string>(of: { value: T; label: string }[], value: T) => of.find((o) => o.value === value)!.label;
+/** How many calendar days before `now` a time is: 0 for today. Rounded, as a day the clocks change on is an hour longer or shorter. */
+const daysAgo = (at: number, now: number) => Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / DAY);
 /** The day a thing was last touched, as a group's name. */
 const dayOf = (at: number, now: number) => {
-  const days = Math.floor((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / DAY);
+  const days = daysAgo(at, now);
   return days <= 0 ? "Today" : days === 1 ? "Yesterday" : days < 7 ? "Previous 7 days" : days < 30 ? "Previous 30 days" : "Older";
 };
 
@@ -397,6 +413,13 @@ function Recents() {
     read();
     return onDevAppsChanged(read);
   }, []);
+  // One put on Home is that app there, not a draft.
+  const [installed, setInstalled] = useState<Set<string>>();
+  useEffect(() => {
+    const read = () => void listApps().then((apps) => setInstalled(new Set(apps.map((a) => a.id))), () => setInstalled(new Set()));
+    read();
+    return onAppsChanged(read);
+  }, []);
   const [chats, setChats] = useState<Chat[]>([]);
   const readChats = () => void listChats().then(setChats, () => {});
   useEffect(readChats, [pathname]);
@@ -410,16 +433,16 @@ function Recents() {
     const all: Recent[] = [
       // Not an app's home file, as its host says or this device knew before it did.
       ...(tree && !(tree instanceof Error) ? tree.files : []).flatMap((file): Recent[] => (file.at && !file.home && !file.liveFile?.home ? [{ kind: "file", at: file.at, name: file.title, file }] : [])),
-      ...drafts.map((draft): Recent => ({ kind: "draft", at: draft.updatedAt, name: draft.name, draft })),
+      ...drafts.flatMap((draft): Recent[] => (installed && !promotedApp(draft, installed) ? [{ kind: "draft", at: draft.updatedAt, name: draft.name, draft }] : [])),
       ...chats.flatMap((chat): Recent[] => (chat.title ? [{ kind: "chat", at: chat.at, name: chat.title, chat }] : [])),
     ];
     const since = SINCE.find((s) => s.value === view.since)!.days;
     return all
-      .filter((r) => (!view.kinds.length || view.kinds.includes(r.kind)) && (since === Infinity || now - r.at < since * DAY))
+      .filter((r) => (!view.kinds.length || view.kinds.includes(r.kind)) && daysAgo(r.at, now) < since)
       .sort((a, b) => b.at - a.at)
       .slice(0, RECENTS)
       .sort((a, b) => (view.sort === "name" ? a.name.localeCompare(b.name) : b.at - a.at));
-  }, [tree, drafts, chats, view]);
+  }, [tree, drafts, installed, chats, view]);
   const groups = useMemo(() => {
     if (view.group === "none") return undefined;
     const now = Date.now();

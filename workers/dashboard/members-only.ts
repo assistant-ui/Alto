@@ -93,5 +93,5 @@ export function refusal(request: Request, session: Session | null | undefined, e
   }
   const url = new URL(request.url);
   const back = encodeURIComponent(url.pathname + url.search);
-  return page(401, `<p>Alto is private for now. Sign in with an account that has access.</p>\n<nav><a href="/explore">Explore</a><a id="sign-in" href="/api/auth/login?return=${back}">Sign in</a></nav>\n<script type="module" src="${SIGN_IN_SCRIPT}"></script>`);
+  return page(401, `<p>Alto is private for now. Sign in with an account that has access.</p>\n<nav><a href="/explore">Explore</a><a id="sign-in" data-deploy-check="refused" href="/api/auth/login?return=${back}">Sign in</a></nav>\n<script type="module" src="${SIGN_IN_SCRIPT}"></script>`);
 }

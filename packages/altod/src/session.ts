@@ -28,12 +28,12 @@ export function createSessions(o: { store: Store; now: () => number }) {
       const row = o.store.session(sid);
       return row !== undefined && row.expires > o.now();
     },
-    /** A new sign-in, and the cookie that carries it. */
-    async open(): Promise<{ sid: string; cookie: string }> {
+    /** A new sign-in and the cookie that carries it, or undefined once `password`, the hash the owner's was checked against, has changed. */
+    async open(password: string): Promise<{ sid: string; cookie: string } | undefined> {
       const sid = b64url(randomBytes(16));
       const secret = b64url(randomBytes(32));
       const at = o.now();
-      o.store.addSession(sid, await sha256(secret), at, at + SESSION_MS);
+      if (!o.store.addSession(password, sid, await sha256(secret), at, at + SESSION_MS)) return undefined;
       return { sid, cookie: `${SESSION_COOKIE}=${sid}.${secret}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MS / 1000}` };
     },
     /** Ends a sign-in; the cookie that clears it. */

@@ -1,13 +1,12 @@
 import { useState } from "react";
 import { setHomeView, useHomeView } from "../lib/home-view";
-import { isIosSafari, isStandalone, promptInstall, usePwa } from "../lib/pwa";
+import { useInstall } from "../lib/pwa";
 import { DOCS, PRODUCT_NAME, SOURCE, SOURCE_OPEN } from "../name";
 import { VideoDialog } from "./AltoVideo";
 import { IconButton } from "./Button";
 import { GooeyPlus, type GooeyAction } from "./GooeyPlus";
-import { SHOW_IOS_HINT } from "./PwaPrompts";
 import { useTipsLeft } from "./Tips";
-import { floatBar } from "./looks";
+import { barGoo, floatBar } from "./looks";
 
 /**
  * Home's Help: an item in the account's menu (components/HeaderMenus.tsx) that lets out, from under the account's bar,
@@ -21,26 +20,24 @@ export function HelpGoo({ open, onClose }: { open: boolean; onClose: (refocus: b
   const { actions, video } = useHelp();
   return (
     <>
-      <GooeyPlus className="header-goo [&.header-goo]:[--size:32px] [--goo-ink:var(--bar-surface)] [--goo-glyph:var(--bar-icon)] [--goo-edge:#0000000d] [--goo-shade:#0000000d] [&.header-goo]:dark:[--goo-edge:#ffffff12] [&.header-goo]:dark:[--goo-shade:#00000047] [&.header-goo]:data-[toward=down]:[--step:38px] [&_.goo-blobs]:[filter:url(#goo-filter)_drop-shadow(0_0_1px_var(--goo-edge))_drop-shadow(0_4px_8px_var(--goo-shade))] [&_button_svg]:w-4 [&_button_svg]:h-4 [&_button:is(:hover,_:focus-visible)]:bg-(color:--bar-hover) [&&.header-goo]:[&_button:active]:bg-(color:--bar-press) account-goo [&.goo]:absolute top-0 left-0 -z-1" label="Help" toward="down" actions={actions} open={open} onClose={onClose} />
+      <GooeyPlus className={`${barGoo} account-goo [&.goo]:absolute top-0 left-0 -z-1`} label="Help" toward="down" actions={actions} open={open} onClose={onClose} />
       {video}
     </>
   );
 }
 
-/** What Help has, for the goo and for the rows under Help in the menu the sidebar's person opens (NavSidebar.tsx). Render `video`: the dialog Video plays in. */
-export function useHelp() {
+/** What Help has, for the goo and for the rows under Help in the menu the sidebar's person opens (NavSidebar.tsx), which leaves out `tips` away from Home, and `install`, a button of its own there. Render `video`: the dialog Video plays in. */
+export function useHelp({ tips = true, install: installs = true }: { tips?: boolean; install?: boolean } = {}) {
   const view = useHomeView();
-  const { canInstall } = usePwa();
+  const install = useInstall();
   const [video, setVideo] = useState(false);
   const actions: GooeyAction[] = [
-    ...(view.tips ? [] : [{ icon: "bulb", label: "Tips", onClick: () => setHomeView({ tips: true }) } satisfies GooeyAction]),
+    ...(view.tips || !tips ? [] : [{ icon: "bulb", label: "Tips", onClick: () => setHomeView({ tips: true }) } satisfies GooeyAction]),
     { icon: "book-open-01", label: "Docs", onClick: () => void window.open(DOCS, "_blank", "noopener,noreferrer") },
     { icon: "play-circle", label: "Video", onClick: () => setVideo(true) },
     ...(SOURCE_OPEN ? [{ icon: "source-code", label: "Source on GitHub", onClick: () => void window.open(SOURCE, "_blank", "noopener,noreferrer") } satisfies GooeyAction] : []),
   ];
-  if (canInstall || (isIosSafari() && !isStandalone())) {
-    actions.push({ icon: "download-01", label: `Install ${PRODUCT_NAME}`, onClick: () => (canInstall ? void promptInstall() : void window.dispatchEvent(new Event(SHOW_IOS_HINT))) });
-  }
+  if (install && installs) actions.push({ icon: "download-01", label: `Install ${PRODUCT_NAME}`, onClick: install });
   return { actions, video: video && <VideoDialog onClose={() => setVideo(false)} /> };
 }
 

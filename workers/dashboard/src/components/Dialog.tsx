@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type ComponentPropsWithoutRef, type ReactNode, type RefObject } from "react";
+import { besideDialog } from "../lib/beside-dialog";
 import { focusFrame } from "../lib/frame-focus";
 
 /**
@@ -83,12 +84,7 @@ export function Dialog({
       aria-labelledby={heading != null ? titleId : props["aria-labelledby"]}
       aria-describedby={description != null ? descriptionId : props["aria-describedby"]}
       onClose={onClose}
-      onClick={(e) => {
-        if (!dismissOnBackdrop || e.target !== e.currentTarget) return;
-        // The native backdrop and the dialog's own padding both target the dialog.
-        const { left, right, top, bottom } = e.currentTarget.getBoundingClientRect();
-        if (e.clientX < left || e.clientX > right || e.clientY < top || e.clientY > bottom) e.currentTarget.close();
-      }}
+      onClick={(e) => dismissOnBackdrop && besideDialog(e) && e.currentTarget.close()}
     >
       {actions == null ? (
         content

@@ -14,7 +14,7 @@ import { getApp, listApps, type AppSummary, type InstalledApp } from "./apps";
 import { pressedInAlto } from "./first-open";
 import { liveWorkerCall, backendApp, listLiveWorkers, listTrash, liveWorkersByHost, newLiveWorker, callByDid, type HostList, type TrashEntry } from "./backend";
 import { appIn, cloudTreeDrops, cloudTreeSoFar, CloudError, filesUnread, dropCloudTreeCache, loadAccount, type CloudFolder, type CloudTrashed, type CloudTreeSoFar, type FilePeople } from "./cloud";
-import { createLiveFile, deleteLiveWorkerLiveFiles, deleteLiveFile, findLiveWorkerLiveFile, getLiveFile, liveFilesOf, hiddenLiveWorkers, hideLiveWorker, listLiveFiles, moveLiveFileTo, newLiveFile, appsOnHosts, noteHostApps, rememberHome, updateLiveFile, type Eraser, type LiveFile } from "./live-files";
+import { createLiveFile, deleteLiveWorkerLiveFiles, deleteLiveFile, findLiveWorkerLiveFile, getLiveFile, liveFilesOf, hiddenLiveWorkers, hideLiveWorker, listLiveFiles, moveLiveFileTo, newLiveFile, appsOnHosts, noteHostApps, rememberHome, updateLiveFile, wentFromHere, type Eraser, type LiveFile } from "./live-files";
 import { appManifest, installFrom, servedFrom } from "./hosted";
 import { alreadyOffered } from "./offered";
 import { askWithout, tellOther, type WithoutQuestion } from "./home-question";
@@ -1153,9 +1153,9 @@ export const followListed = (got: (now: Awaited<ReturnType<typeof listedSoFar>>)
 /** Whether an app's files on a host are still being asked for. */
 export const stillComing = (tree: Missing, host: FileHost, did: string): boolean => tree.states.get(host) === "loading" && (host !== CLOUD || !tree.late || tree.late.has(did));
 
-/** `next`, with what was listed before (`was`) and is still being asked for again: it stays until it is in, and that of an app that doesn't answer stays too. */
+/** `next`, with what was listed before (`was`) and is still being asked for again: it stays until its host or its app's store has answered or been given up on, unless it went from here since. */
 export function keepingFiles(next: FileTree, was: FileTree | undefined): FileTree {
-  const files = (was?.files ?? []).filter((f) => stillComing(next, f.host, f.app.bundleId) || (f.host === CLOUD && next.silent?.has(f.app.bundleId)));
+  const files = (was?.files ?? []).filter((f) => stillComing(next, f.host, f.app.bundleId) && !wentFromHere(f.liveWorker));
   const folders = (was?.folders ?? []).filter((d) => next.states.get(d.host) === "loading" && !(d.host === CLOUD && next.late));
   if (!files.length && !folders.length) return next;
   const kept = new Set(files.map((f) => f.key));

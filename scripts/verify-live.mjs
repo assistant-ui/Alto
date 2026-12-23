@@ -36,17 +36,19 @@ import { join } from "node:path";
 const SITE = (process.argv[2] ?? "https://alto-os.com").replace(/\/$/, "");
 const BUILD = (process.env.ALTO_DEPLOY_SHA ?? "").slice(0, 12);
 /**
- * Each page's address, by address: the element its own content is in, and the build it is of ("shell", or "landing":
- * its files are in /explore/assets/). `program`: asked for as a program does, not as a page load, which gets the landing
- * page's own whoever else has the shell there (worker.ts shellFile). `press`: then this, which draws `then`.
+ * Each page's address, by address: what it draws, and the build it is of ("shell", or "landing": its files are in
+ * /explore/assets/). What it draws is the element marked with that name, data-deploy-check="…", an attribute that is
+ * for this check alone: whoever redraws a page keeps it on what says the page is there (scripts/pre-push.sh looks).
+ * `program`: asked for as a program does, not as a page load, which gets the landing page's own whoever else has the
+ * shell there (worker.ts shellFile). `next`: then this page of it, without a page load, which draws `then`.
  */
 const PAGES = {
-  "/": { build: "shell", draws: ".home-dashboard" },
-  "/explore": { build: "shell", draws: ".explore-page .ex-explore" },
+  "/": { build: "shell", draws: ["home"] },
+  "/explore": { build: "shell", draws: ["explore"] },
   // The landing page's build: the text, then its Explore.
-  "/privacy": { build: "landing", program: true, draws: ".ex-legal", press: 'a.hs-navbar-link[href="/explore"]', then: ".ex-explore" },
-  // Where a stranger is refused: the refusal's plain page (members-only.ts page) with its Sign in, or the shell once Alto isn't for members only.
-  "/settings": { draws: "#sign-in, .shell" },
+  "/privacy": { build: "landing", program: true, draws: ["legal"], next: "/explore", then: ["explore"] },
+  // Where a stranger is refused: the refusal's plain page (members-only.ts page), or the shell once Alto isn't for members only.
+  "/settings": { draws: ["refused", "shell"] },
 };
 /** Which build a page's HTML is of, by the script it names. */
 const buildOf = (html) => (/<script\b[^>]*\bsrc="\/explore\/assets\//.test(html) ? "landing" : "shell");
@@ -82,8 +84,8 @@ const problem = (page, code, detail) => {
 
 /**
  * What `url`, of `page`, answers: its text, once `faultOf` finds nothing wrong with an answer (its problem's code). A
- * request that fails, a body that stalls or is cut off, a redirect and a fault are all asked again, for ASK_MS from the
- * first try; then the last fault is a problem.
+ * request that fails, a body that stalls or is cut off, a redirect and a fault are all asked again, for as long as
+ * ASK_MS and OWN_MS say; then the last fault is a problem.
  */
 async function ask(page, url, faultOf) {
   const first = Date.now();
@@ -164,7 +166,7 @@ const STUCK = Symbol("stuck");
  */
 const DRAW_MS = 15_000;
 async function loadOnce(page, attempt) {
-  const { program, draws, press, then } = PAGES[page];
+  const { program, draws, next, then } = PAGES[page];
   const context = await within(3_000, browser.newContext(), STUCK);
   if (context === STUCK) return { loaded: false, drawn: false, thrown: [], hung: true };
   const say = (words) => console.log(`verify ${page} (load ${attempt}): ${words}`);
@@ -205,9 +207,12 @@ async function loadOnce(page, attempt) {
     if (!loaded) say(went);
     // Drawn: the page's own content is there (a blocked or broken entry leaves #root empty). A cold isolate or a
     // file still reaching the edge can hold the first paint back for seconds, so it has DRAW_MS.
-    const draw = (selector) => within(DRAW_MS + 1_000, tab.waitForFunction((s) => !!document.querySelector(s), selector, { timeout: DRAW_MS, polling: 200 }).then(() => true), false);
+    const draw = (names) => within(DRAW_MS + 1_000, tab.waitForFunction((names) => names.some((name) => document.querySelector(`[data-deploy-check="${name}"]`)), names, { timeout: DRAW_MS, polling: 200 }).then(() => true), false);
     let drawn = loaded && (await draw(draws));
-    if (drawn && press) drawn = (await within(4_000, tab.click(press, { timeout: 3_000 }).then(() => true), false)) && (await draw(then));
+    if (drawn && next) {
+      const go = (to) => (history.pushState(null, "", to), dispatchEvent(new PopStateEvent("popstate")), true);
+      drawn = (await within(4_000, tab.evaluate(go, next), false)) && (await draw(then));
+    }
     // What throws a moment after the first render.
     if (drawn) await new Promise((r) => setTimeout(r, 1_000));
     let hung = false;

@@ -3,7 +3,7 @@
 // the document a whole-log fold gives for the same bytes. Prints sizes and timings only, never the log's contents.
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
-import { NAMESPACE, claudeCodeFold, claudeCodeSessionDocument, foldText } from "@assistant-ui/trajectory/convert";
+import { NAMESPACE, claudeCode, claudeCodeFold, claudeCodeSessionDocument, foldText } from "@assistant-ui/trajectory/convert";
 import { PREFIX, prefixDigest } from "./ingest.ts";
 import { createTrace } from "./trace.ts";
 
@@ -92,12 +92,13 @@ function withRewind(bytes: Buffer, at: number, revive: boolean): Buffer {
 
 export async function verify(options: VerifyOptions): Promise<boolean> {
   const project = basename(dirname(options.log));
-  const session = basename(options.log, ".jsonl");
-  const path = `${project}/${session}.jsonl`;
+  const stem = basename(options.log, ".jsonl");
+  const path = `${project}/${stem}.jsonl`;
+  const session = claudeCode.roleOf(path)?.session ?? stem;
   let bytes = readLog(options.log, options.slice);
   if (options.rewind !== undefined) bytes = withRewind(bytes, options.rewind, options.revive ?? false);
   const results = new Map<string, Buffer>();
-  const dir = join(dirname(options.log), session, "tool-results");
+  const dir = join(dirname(options.log), stem, "tool-results");
   if (existsSync(dir)) for (const f of readdirSync(dir)) if (f.endsWith(".txt")) results.set(`${project}/${relative(dirname(options.log), join(dir, f))}`, readFileSync(join(dir, f)));
 
   // The whole log, folded at once.

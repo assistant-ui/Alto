@@ -1,10 +1,12 @@
-// One app's details, in a dialog over the explore page, after the design system's AppDetails: its icon, name,
-// who it is by and what it is for, a button to add it (or a Coming soon badge, for an app not in the App Store yet), a preview of it where there is one, and an Information table.
-import { useEffect, useRef } from "react";
+// One app's details, in a sheet along the right edge of the explore page (AppSheet): its icon, name and who it is by, a button to add it (or
+// a Coming soon badge, for an app not in the App Store yet), what it is for, a preview of it where there is one, and an
+// Information table.
+import { useEffect, useRef, type ReactNode } from "react";
 import apps from "virtual:store-apps";
 import { AppIcon } from "./AppIcon";
-import { Button } from "./ds";
+import { Button, IconButton } from "./ds";
 import type { Strings } from "./strings";
+import { besideDialog } from "../src/lib/beside-dialog";
 
 export type App = (typeof apps)[number];
 
@@ -15,79 +17,99 @@ export type App = (typeof apps)[number];
 const PREVIEWS = import.meta.glob<string>("./previews/*.jpg", { eager: true, import: "default" });
 export const picture = (name: string) => PREVIEWS[`./previews/${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.jpg`];
 
-/** `add`: where its button goes (Home, or sign-in first: the store is in Home). */
-export function AppDetails({ app, t, add, onClose }: { app: App | undefined; t: Strings; add: () => void; onClose: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  // The last app stays drawn while the dialog closes.
-  const last = useRef(app);
-  if (app) last.current = app;
-  const shown = last.current;
-  useEffect(() => {
-    const el = dialog.current;
-    if (app && !el?.open) {
-      el?.showModal();
-      // Focus starts on the dialog, not on Add: nothing is ringed until the person tabs.
-      el?.focus();
-      el?.scrollTo(0, 0);
-    } else if (!app && el?.open) el.close();
-  }, [app]);
-  const shot = shown && picture(shown.name);
+/** Where a did:web DID's document is (as src/lib/swbn/identity.ts reads it). A did:key is its own key, with no document. */
+function didDocument(did: string): string | undefined {
+  const [, method, host, ...path] = did.split(":");
+  if (method !== "web" || !host) return undefined;
+  return `https://${decodeURIComponent(host)}/${path.length ? path.join("/") : ".well-known"}/did.json`;
+}
+
+/** `add`: where its button goes (Home, or sign-in first: the store is in Home). `added`: the app is the person's already: the button is a tick, and opens it. */
+export function AppDetails({ app, t, added, add }: { app: App; t: Strings; added: boolean; add: () => void }) {
+  const shot = picture(app.name);
+  const document = didDocument(app.did);
   // What the manifest lists, in the person's words; a name this page doesn't know is shown as written.
   const names: Record<string, string> = { ai: t.apiAi, microphone: t.apiMicrophone, files: t.apiFiles, install: t.apiInstall, "sign-in": t.apiSignIn, notifications: t.apiNotifications };
+  const categories: Record<string, string> = { start: t.catStart, create: t.catCreate, voice: t.catVoice, accounts: t.catAccounts, agents: t.catAgents, developer: t.catDeveloper, system: t.catSystem };
   return (
-    <dialog
-      ref={dialog}
-      className="ex-details"
-      tabIndex={-1}
-      aria-labelledby="ex-details-name"
-      onClose={onClose}
-      // A press on the backdrop is on the dialog itself, outside its panel.
-      onClick={(e) => e.target === e.currentTarget && onClose()}
-    >
-      {shown ? (
-        <article className="ex-details-panel">
-          <header className="ex-details-head">
-            <AppIcon name={shown.name} {...(shown.icon && { icon: shown.icon })} size={64} />
-            <div className="ex-details-id">
-              <h2 id="ex-details-name">{shown.name}</h2>
-              <p>
-                {t.by} {shown.publisher}
-                <span aria-hidden> · </span>
-                {shown.description}
-              </p>
+    <article className="ex-app" aria-labelledby="ex-app-name">
+      <header className="ex-app-head">
+        <AppIcon name={app.name} {...(app.icon && { icon: app.icon })} size={56} />
+        <div>
+          <h2 id="ex-app-name">{app.name}</h2>
+          <p>
+            {t.by} {app.publisher}
+          </p>
+        </div>
+        {app.soon ? (
+          <span className="ex-app-soon">{t.soon}</span>
+        ) : (
+          <Button variant="primary" size="sm" icon={added ? "tick-02" : "add-01"} onClick={add}>
+            {added ? t.added : t.add}
+          </Button>
+        )}
+      </header>
+      <p>{app.description}</p>
+      {shot ? <img className="ex-details-preview" src={shot} alt="" width={800} height={500} /> : null}
+      <section aria-labelledby="ex-app-info">
+        <h3 id="ex-app-info">{t.info}</h3>
+        <dl>
+          <div>
+            <dt>{t.developer}</dt>
+            <dd>{app.publisher}</dd>
+          </div>
+          <div>
+            <dt>{t.category}</dt>
+            <dd>{categories[app.category] ?? t.catOther}</dd>
+          </div>
+          {app.needs ? (
+            <div>
+              <dt>{t.needs}</dt>
+              <dd>{app.needs.charAt(0).toUpperCase() + app.needs.slice(1)}</dd>
             </div>
-            {shown.soon ? (
-              <span className="ex-details-soon">{t.soon}</span>
-            ) : (
-              <Button variant="primary" size="sm" icon="add-01" onClick={add}>
-                {t.add}
-              </Button>
-            )}
-          </header>
-          {shot ? <img className="ex-details-preview" src={shot} alt="" width={800} height={500} /> : null}
-          <section aria-labelledby="ex-details-info">
-            <h3 id="ex-details-info">{t.info}</h3>
-            <dl>
-              <div>
-                <dt>{t.developer}</dt>
-                <dd>{shown.publisher}</dd>
-              </div>
-              {shown.needs ? (
-                <div>
-                  <dt>{t.needs}</dt>
-                  <dd>{shown.needs.charAt(0).toUpperCase() + shown.needs.slice(1)}</dd>
-                </div>
-              ) : null}
-              {shown.apis ? (
-                <div>
-                  <dt>{t.mayUse}</dt>
-                  <dd>{shown.apis.length ? shown.apis.map((api) => names[api] ?? api).join(", ") : t.none}</dd>
-                </div>
-              ) : null}
-            </dl>
-          </section>
-        </article>
-      ) : null}
+          ) : null}
+          {app.apis ? (
+            <div>
+              <dt>{t.mayUse}</dt>
+              <dd>{app.apis.length ? app.apis.map((api) => names[api] ?? api).join(", ") : t.none}</dd>
+            </div>
+          ) : null}
+          <div>
+            <dt>DID</dt>
+            <dd>
+              {document ? (
+                <a href={document} target="_blank" rel="noreferrer">
+                  {document.slice("https://".length)}
+                </a>
+              ) : (
+                app.did
+              )}
+            </dd>
+          </div>
+        </dl>
+      </section>
+    </article>
+  );
+}
+
+/** A sheet that slides in over the page's right edge, closed by its button, Escape or a press beside it. */
+export function AppSheet({ open, onClose, t, children }: { open: boolean; onClose: () => void; t: Strings; children: ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const el = dialog.current;
+    if (open && !el?.open) {
+      el?.showModal();
+      // Focus starts on the sheet, not on Add: nothing is ringed until the person tabs.
+      el?.focus();
+      el?.scrollTo(0, 0);
+    } else if (!open && el?.open) el.close();
+  }, [open]);
+  return (
+    <dialog ref={dialog} className="ex-details ex-sheet" tabIndex={-1} aria-labelledby="ex-app-name" onClose={onClose} onClick={(e) => besideDialog(e) && onClose()}>
+      <div className="ex-sheet-bar">
+        <IconButton icon="cancel-01" label={t.close} onClick={onClose} />
+      </div>
+      {children}
     </dialog>
   );
 }

@@ -337,7 +337,7 @@ export function AppList({ items, label = "Apps" }: { items: AppsItem[]; label?: 
 export function AppsSkeleton({ view }: { view: "list" | "grid" }) {
   const widths = [72, 96, 64, 88, 80, 104];
   return view === "grid" ? (
-    // Home's apps, and the library's (the View menu's Library, in the same grid), laid out as aiellie.apps' Apps lays
+    // Home's apps, laid out as aiellie.apps' Apps lays
     // its own (apps/apps/src/app.css .apps-grid): as many cells across as fit, each as wide as the room lets it be and
     // 4px from the next, an icon over its name. The whole cell is the app: it lights under the pointer, and a press
     // anywhere on it opens it or drags it; a band starts between the cells. In a column down the middle of Home, as

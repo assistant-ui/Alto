@@ -6,7 +6,7 @@
 // Agentbase (harness-sdk's apps/agentbase-desktop), which GetAgentbase offers for download.
 import { ALTO_INSTALL } from "../../../../packages/cli/src/connect.ts";
 import { Suspense, lazy, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { AppIcon } from "../components/AppIcon";
 import { Button, IconButton, ghostButton } from "../components/Button";
 import { Icon } from "../components/Icon";
@@ -14,6 +14,7 @@ import { Menu, MenuItem } from "../components/Menu";
 import { Tabs } from "../components/Tabs";
 import { listApps, onAppsChanged, type AppSummary } from "../lib/apps";
 import { ownCloudTree, useAccount, WHOLE } from "../lib/cloud";
+import { AGENTBASE_ZIP, useAgentbaseBuild } from "../lib/agentbase-build";
 import { signIn } from "../lib/sign-in";
 import type { HostFile } from "../lib/live-workers/hosts";
 import { addWithKey, addWithSignIn, hostConnections, loadCloudConnections, probeConnection } from "../lib/connections-account";
@@ -164,27 +165,12 @@ function AgentsHead({ children }: { children?: ReactNode }) {
   );
 }
 
-/** Agentbase for Mac, as its release job publishes it (harness-sdk's apps/agentbase-desktop/scripts/publish.mjs; worker.ts agentbaseDownload). */
-const AGENTBASE_ZIP = "/agentbase/Agentbase-mac.zip";
-const AGENTBASE_MANIFEST = "/agentbase/Agentbase-mac.json";
-
 /**
  * How a Mac becomes a host: download Agentbase, open it, sign in with Alto. The download shows only once a build is
  * published (its manifest answers); Gatekeeper's Open Anyway step, while the published build isn't notarized.
  */
 function GetAgentbase() {
-  /** The published build's manifest: undefined while it's read, null when there is none. */
-  const [published, setPublished] = useState<{ size: number; notarized?: boolean } | null>();
-  useEffect(() => {
-    let dead = false;
-    void fetch(AGENTBASE_MANIFEST, { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then(
-        (m: { size?: unknown; notarized?: unknown } | null) => !dead && setPublished(m && typeof m.size === "number" ? { size: m.size, notarized: m.notarized === true } : null),
-        () => !dead && setPublished(null),
-      );
-    return () => void (dead = true);
-  }, []);
+  const published = useAgentbaseBuild();
   if (published === undefined) return null;
   if (published === null) {
     return (
@@ -219,7 +205,9 @@ function GetAgentbase() {
 /** The person's Agentbase hosts: machines of theirs that run coding agents for them. A host's page starts one. */
 function HostList() {
   const [hosts] = useAgentbaseHosts();
-  const [adding, setAdding] = useState(false);
+  // How to get Agentbase, under the hosts: asked for here, or by the sidebar's Install (NavSidebar.tsx Install).
+  const [asked, setAdding] = useState(false);
+  const adding = asked || (useLocation().state as { get?: boolean } | null)?.get === true;
   return (
     <>
       <AgentsHead>

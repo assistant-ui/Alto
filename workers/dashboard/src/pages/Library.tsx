@@ -2,7 +2,7 @@
 // (components/Glyph.tsx): every location (this device, the Alto cloud, a computer of someone's), every folder, every app
 // and every file, each told from the others by its picture. A location or a folder opens here, on what it holds
 // (/library/at/<host>/<folder>). Under tabs with addresses of their own (/library/files): the apps by name; the folders and
-// files at the top; the drafts, the apps being made, the last edited first; the assistant's skills; and for the App
+// files at the top; the apps being made, the last edited first, each a draft until it is on Home; the assistant's skills; and for the App
 // Store's members the repository's apps the store doesn't list yet. "library" is a reserved handle.
 import { ago } from "alto-ui/ago";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -19,7 +19,7 @@ import { Tabs } from "../components/Tabs";
 import { alone, errorLine } from "../components/looks";
 import { getHomeLayout, listApps, onAppsChanged, setHomeHidden, type AppSummary } from "../lib/apps";
 import { loadUnpublished, useStoreAccess, type CatalogApp } from "../lib/catalog";
-import { listDevApps, onDevAppsChanged, type DevAppSummary } from "../lib/dev-store";
+import { listDevApps, onDevAppsChanged, promotedApp, type DevAppSummary } from "../lib/dev-store";
 import { SKILLS, type Skill } from "../lib/dev-skills";
 import { DEVICE, fileLocation, hostLabel, openHomeFile, unlisted, type FileTree, type HomeFile, type HostFolder } from "../lib/files";
 import { CLOUD } from "../lib/live-workers/model";
@@ -131,7 +131,7 @@ const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompar
 const listed = (f: HomeFile) => !f.home && !f.liveFile?.home;
 
 function FolderRow({ folder, tree }: { folder: HostFolder; tree: FileTree }) {
-  const inside = tree.folders.filter((d) => d.host === folder.host && d.parent === folder.id).length + tree.files.filter((f) => f.host === folder.host && f.folder === folder.id).length;
+  const inside = tree.folders.filter((d) => d.host === folder.host && d.parent === folder.id).length + tree.files.filter((f) => listed(f) && f.host === folder.host && f.folder === folder.id).length;
   return <Row media={<FolderGlyph look={folder} size={40} />} name={folder.name} line={holding(tree, folder.host, "Folder", inside, "item")} to={at(folder.host, folder.id)} />;
 }
 
@@ -194,17 +194,18 @@ function Everything() {
   return (
     <>
       {missing && <Problem text={`Some files aren't shown: ${missing}`} />}
+      {apps instanceof Error && <Problem text={apps.message} />}
       <SkeletonReveal loading={!tree} skeleton={<RowsSkeleton />}>
         {tree && (
           <>
             <Kind name="Locations" count={hostsOf(tree).length}>
               {hostsOf(tree).map((host) => (
                 <li key={host}>
-                  <Row media={<HostGlyph host={host} size={40} />} name={hostLabel(host)} line={holding(tree, host, "Location", tree.files.filter((f) => f.host === host).length, "file")} to={at(host)} />
+                  <Row media={<HostGlyph host={host} size={40} />} name={hostLabel(host)} line={holding(tree, host, "Location", files.filter((f) => f.host === host).length, "file")} to={at(host)} />
                 </li>
               ))}
             </Kind>
-            <Kind name="Folders" count={tree.folders.length} partly={tree.states.size > 0 && !tree.late}>
+            <Kind name="Folders" count={tree.folders.length} partly={tree.states.has(CLOUD) && !tree.late}>
               {[...tree.folders].sort(byName).map((d) => (
                 <li key={`${d.host}:${d.id}`}>
                   <FolderRow folder={d} tree={tree} />
@@ -358,15 +359,19 @@ function useList<T>(list: () => Promise<T[]>, on?: (changed: () => void) => () =
 /** The apps being made with the assistant, where a row opens its draft. */
 function Drafts() {
   const drafts = useList<DevAppSummary>(listDevApps, onDevAppsChanged);
+  const here = useList<AppSummary>(listApps, onAppsChanged);
+  const installed = new Set(Array.isArray(here) ? here.map((a) => a.id) : []);
+  // Which of them are on Home is known with the apps.
+  const loading = !drafts || !here;
   if (drafts instanceof Error) return <Problem text={drafts.message} />;
   const shown = [...(drafts ?? [])].sort((a, b) => b.updatedAt - a.updatedAt);
   return (
-    <SkeletonReveal loading={!drafts} skeleton={<RowsSkeleton />}>
-      {!drafts ? null : shown.length ? (
+    <SkeletonReveal loading={loading} skeleton={<RowsSkeleton />}>
+      {loading ? null : shown.length ? (
         <ul className={rowGrid} aria-label="Drafts">
           {shown.map((a) => (
             <li key={a.id}>
-              <Row media={<AppIcon name={a.name} icon={a.icon} appKey={a.id} />} name={a.name} line={`Draft · edited ${ago(a.updatedAt)}`} to={`/dev/${a.id}`} />
+              <Row media={<AppIcon name={a.name} icon={a.icon} appKey={a.id} />} name={a.name} line={`${promotedApp(a, installed) ? "On the home screen" : "Draft"} · edited ${ago(a.updatedAt)}`} to={`/dev/${a.id}`} />
             </li>
           ))}
         </ul>

@@ -17,7 +17,9 @@ export const BACKGROUND_KEY = "alto:background";
 
 // The build inlines this before the modules.
 // Before all: where the browser blocks localStorage or sessionStorage (reading either throws), a stand-in that lasts as
-// long as the page, so the shell opens (src/main.tsx says that nothing is kept).
+// long as the page, so the shell opens (src/main.tsx files it, and says that nothing is kept only where the database can't
+// be opened either). Its entries are its own properties, as
+// Storage's are: Object.keys lists them, and decisions.ts finds a no by it.
 // First, once (AUI-1105): localStorage and sessionStorage keys from before the Alto rename ("appos:…", "appos-…") move
 // to their Alto names ("alto:…", "alto-…"), a key already set under the new name winning, then the old one goes.
 // Idempotent, so tabs at once or a retry are harmless. The IndexedDB databases move in storage-move.ts. Remove after
@@ -36,15 +38,15 @@ export const STARTUP = `for (const name of ["localStorage", "sessionStorage"]) {
   try {
     window[name].length;
   } catch {
-    const kept = new Map();
-    Object.defineProperty(window, name, { configurable: true, value: {
-      get length() { return kept.size; },
-      key: (i) => [...kept.keys()][i] ?? null,
-      getItem: (k) => kept.get(String(k)) ?? null,
-      setItem: (k, v) => void kept.set(String(k), String(v)),
-      removeItem: (k) => void kept.delete(String(k)),
-      clear: () => kept.clear(),
-    } });
+    const kept = Object.create({
+      get length() { return Object.keys(kept).length; },
+      key: (i) => Object.keys(kept)[i] ?? null,
+      getItem: (k) => Object.hasOwn(kept, k) ? kept[k] : null,
+      setItem: (k, v) => void Object.defineProperty(kept, k, { value: String(v), configurable: true, enumerable: true, writable: true }),
+      removeItem: (k) => void delete kept[k],
+      clear: () => Object.keys(kept).forEach((k) => delete kept[k]),
+    });
+    Object.defineProperty(window, name, { configurable: true, value: kept });
     window.altoNoStorage = true;
   }
 }

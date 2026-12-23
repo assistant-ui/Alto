@@ -13,7 +13,7 @@
 //   - `--single`: an app that isn't about files (Mint): each person has its one home file, and opening the app goes
 //     straight there. The copy has alto.home instead of the baseline's alto.extension, which makes an app file-based:
 //     it opens on a start page, and New opens a blank draft at once.
-//   - `pnpm app dev <name>` runs it and, once it has landed, `pnpm app publish <name> --first` releases it (scripts/app.mjs). Its backend is a
+//   - `pnpm app:stub <name>` runs it and, once it has landed, `pnpm app publish <name> --first` releases it (scripts/app-stub.mjs, scripts/app.mjs). Its backend is a
 //     workspace package already (pnpm-workspace.yaml: apps/*/backend).
 //
 // Everything else it uses is shared and stays shared: @alto-os/sdk (and its /statewire), alto-ui, the CLI (alto), and the
@@ -48,9 +48,11 @@ function className(title, name, backend) {
 function mintKey(repo, did) {
   let out;
   try {
-    // Mint says why it refused (not signed in: mint login) on stderr.
+    // Mint says why it refused on stderr.
     out = execFileSync(process.execPath, [join(repo, "apps/mint/cli/mint.ts"), "key", "create", did, "--json"], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
-  } catch {
+  } catch (e) {
+    // Not signed in (mint.ts exits with 2): its line says what to do, and is all there is to say.
+    if (e.status === 2) process.exit(1);
     throw new Error(`app:new: Mint didn't make a key for ${did} (above). Nothing was made here.`);
   }
   const key = JSON.parse(out).key;
@@ -129,7 +131,7 @@ const [name, ...words] = args;
 try {
   const made = newApp({ repo: resolve(import.meta.dirname, ".."), name, ...(words.length && { title: words.join(" ") }), single, ...(description !== undefined && { description }) });
   console.log(`${made.app}: ${made.did}, signed by the key Mint holds for it (${made.multikey}).
-Next: pnpm install, then pnpm app dev ${name} to see it (or pnpm app:stub ${name}). To release it, land it (alto-os.com then serves its DID document) and run pnpm app publish ${name} --first.`);
+Next: pnpm install, then pnpm app:stub ${name} to see it. To release it, land it (alto-os.com then serves its DID document) and run pnpm app publish ${name} --first.`);
 } catch (e) {
   console.error(e instanceof Error ? e.message : String(e));
   process.exit(1);

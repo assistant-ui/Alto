@@ -13,9 +13,11 @@ import { Deserializer, Serializer } from "node:v8";
 const DO_MAX_BINDINGS = 100;
 
 type Row = Record<string, unknown>;
-interface Cursor extends Iterator<Row>, Iterable<Row> {
+interface Cursor extends Iterator<Row>, Iterable<Row>, Disposable {
+  [Symbol.iterator](): RawIterator<Row>;
   toArray(): Row[];
   one(): Row;
+  close(): void;
   raw(): RawIterator<unknown[]>;
   readonly columnNames: string[];
   readonly rowsRead: number;
@@ -35,15 +37,7 @@ interface KvListOptions {
 }
 
 // Workerd also has join() and includes(), which Node 24 lacks. Keep them on the iterators the native helpers return.
-class RawIterator<T> extends Iterator<T> {
-  next: () => IteratorResult<T, undefined>;
-
-  constructor(source: Iterator<T, undefined>) {
-    super();
-    this.next = source.next.bind(source);
-    if (source.return) this.return = source.return.bind(source);
-  }
-
+abstract class StorageIterator<T> extends Iterator<T, undefined> {
   map<U>(fn: (value: T, index: number) => U): RawIterator<U> {
     return new RawIterator(super.map(fn));
   }
@@ -90,6 +84,16 @@ class RawIterator<T> extends Iterator<T> {
   }
 }
 
+class RawIterator<T> extends StorageIterator<T> {
+  next: () => IteratorResult<T, undefined>;
+
+  constructor(source: Iterator<T, undefined>) {
+    super();
+    this.next = source.next.bind(source);
+    if (source.return) this.return = source.return.bind(source);
+  }
+}
+
 /** A Durable Object's cursor over `rows` (each in `columnNames`' order): each row is read once, whichever way. */
 function cursor(columnNames: string[], rows: unknown[][], rowsWritten: number): Cursor {
   let at = 0;
@@ -100,12 +104,15 @@ function cursor(columnNames: string[], rows: unknown[][], rowsWritten: number): 
   };
   const rest = () => rows.slice(at, (at = rows.length));
   const next = () => (at < rows.length ? { done: false as const, value: rows[at++]! } : { done: true as const, value: undefined });
+  const close = () => {
+    rows.length = 0;
+  };
   const self: Cursor = {
     next() {
       const r = next();
       return r.done ? r : { done: false, value: object(r.value) };
     },
-    [Symbol.iterator]: () => self,
+    [Symbol.iterator]: () => new RawIterator(self),
     toArray: () => rest().map(object),
     one() {
       // As a Durable Object's cursor: exactly one row, else an error.
@@ -113,6 +120,8 @@ function cursor(columnNames: string[], rows: unknown[][], rowsWritten: number): 
       if (left.length !== 1) throw new Error(left.length ? "Expected exactly one result from SQL query, but got multiple results." : "Expected exactly one result from SQL query, but got no results.");
       return object(left[0]!);
     },
+    close,
+    [Symbol.dispose]: close,
     raw: () => new RawIterator({ next }),
     columnNames,
     // Node's SQLite has no counter for rows visited. The numeric fallback counts result rows.
@@ -164,6 +173,8 @@ export function durableSql(db: DatabaseSync, opts: { cache?: boolean } = {}): Du
     if (cached) return cached;
     const st = db.prepare(query);
     st.setAllowBareNamedParameters(false);
+    // Node throws on integers outside the safe range. Read them exactly, then round to numbers as workerd does.
+    st.setReadBigInts(true);
     const statement = { st, slots: parameterSlots(st) };
     prepared?.set(query, statement);
     return statement;
@@ -200,7 +211,13 @@ export function durableSql(db: DatabaseSync, opts: { cache?: boolean } = {}): Du
       const rowsWritten = Number(totalChanges() - before);
       // SQLite recompiles a cached statement on execution after a schema change, even if it returns no rows.
       const columnNames = st.columns().map((c) => c.name);
-      for (const row of rows) for (let i = 0; i < row.length; i++) if (row[i] instanceof Uint8Array) row[i] = (row[i] as Uint8Array).slice().buffer;
+      for (const row of rows) {
+        for (let i = 0; i < row.length; i++) {
+          const value = row[i];
+          if (typeof value === "bigint") row[i] = Number(value);
+          else if (value instanceof Uint8Array) row[i] = value.slice().buffer;
+        }
+      }
       return cursor(columnNames, rows, rowsWritten);
     },
   };
@@ -216,7 +233,7 @@ type KvRows = ReturnType<StatementSync["iterate"]>;
 // This byte sorts after every UTF-8 key, including when appended to a prefix.
 const KV_END = Buffer.from([0xff]);
 
-class ListIterator<T> extends Iterator<[string, T]> {
+class ListIterator<T> extends StorageIterator<[string, T]> {
   #rows: KvRows | undefined;
   #first: ReturnType<KvRows["next"]> | undefined;
   #invalidated = false;
@@ -240,7 +257,7 @@ class ListIterator<T> extends Iterator<[string, T]> {
     this.#invalidated = true;
   }
 
-  next(): IteratorResult<[string, T]> {
+  next(): IteratorResult<[string, T], undefined> {
     if (this.#invalidated)
       throw new Error(
         "kv.list() iterator was invalidated because a new call to kv.list() was started. Only one kv.list() iterator can exist at a time.",
@@ -283,7 +300,7 @@ export function durableStorage(db: DatabaseSync) {
         const row = get.get(k) as { value: Uint8Array } | undefined;
         return row ? decode<T>(row.value) : undefined;
       },
-      list<T = unknown>(options?: KvListOptions): Iterable<[string, T]> {
+      list<T = unknown>(options?: KvListOptions): StorageIterator<[string, T]> {
         if (options != null && typeof options !== "object" && typeof options !== "function") {
           throw new TypeError(
             "Failed to execute 'list' on 'SyncKvStorage': parameter 1 is not of type 'ListOptions'.",

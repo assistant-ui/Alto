@@ -359,7 +359,7 @@ export function applyUpdate() {
 export const dismissUpdate = () => set({ updateDismissed: true });
 
 /** Shows Chromium's install dialog. */
-export async function promptInstall() {
+async function promptInstall() {
   const e = installEvent;
   if (!e) return;
   await e.prompt();
@@ -409,6 +409,17 @@ export function dismissIosHint() {
   } catch {
     // Private mode: it shows again next time, which is fine.
   }
+}
+
+/** Shows the iOS hint again (components/PwaPrompts.tsx). */
+export const SHOW_IOS_HINT = "alto:show-ios-hint";
+
+const showIosHint = () => void window.dispatchEvent(new Event(SHOW_IOS_HINT));
+const promptNow = () => void promptInstall();
+/** Installs Alto as an app of its own: Chromium's install dialog, or on an iPhone the hint that says how. Undefined where it can't be installed, or already is. */
+export function useInstall(): (() => void) | undefined {
+  const { canInstall } = usePwa();
+  return canInstall ? promptNow : isIosSafari() && !isStandalone() ? showIosHint : undefined;
 }
 
 interface LaunchParams {

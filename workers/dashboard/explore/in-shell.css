@@ -16,3 +16,11 @@
     opacity: revert;
   }
 }
+
+/* This page's ground (--ground in ds/tokens.css and dark.css), for the fade under a phone's header, which is outside it (../src/Layout.tsx phoneGround). */
+.shell:has(.explore-page) {
+  --page-ground: #fcfcfc;
+}
+.shell:has(.explore-page[data-theme="dark"]) {
+  --page-ground: #111111;
+}

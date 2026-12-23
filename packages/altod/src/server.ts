@@ -121,7 +121,7 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
   const noOwner = new Error(
     `altod has no owner in ${dataDir}. Run: ${altodCommand("init", dataDir)}`,
   );
-  const store = openStore(storePath(dataDir), noOwner);
+  const store = openStore(storePath(dataDir), noOwner, true);
   startup.defer(() => store.close());
   if (!store.owner()) throw noOwner;
   const activeFiles = new Map<string, () => Promise<void>>();

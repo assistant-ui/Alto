@@ -57,6 +57,8 @@ export function moveShellStorage(): Promise<void> {
     if (navigator.locks) await navigator.locks.request("alto:storage-move", run);
     else await run();
   })();
+  // The databases couldn't even be listed: asked again by the next opener.
+  moved.catch(() => (moved = undefined));
   return moved;
 }
 

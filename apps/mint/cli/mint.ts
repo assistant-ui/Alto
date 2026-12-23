@@ -92,6 +92,12 @@ function ownCode(): string {
   return self.endsWith("/apps/mint/cli/mint.ts") ? self.slice(0, -"/apps/mint/cli/mint.ts".length) : self;
 }
 
+/** What runs this command: the installed one's name, or from the repository, this file. */
+function mintCommand(): string {
+  const self = fileURLToPath(import.meta.url);
+  return self.endsWith(".ts") ? `node ${relative(process.cwd(), self)}` : "mint";
+}
+
 function die(message: string, code = 1): never {
   process.stderr.write(`${message}\n`);
   // A failed command (1) goes in the machine's failure log (failure-log.js), by its name only; the caller's mistake (2) doesn't.
@@ -127,7 +133,7 @@ async function signedIn(method: string, to: string): Promise<Record<string, stri
   try {
     return await mintHeaders(HOST, method, to);
   } catch (e) {
-    if (e instanceof SignedOut) die(`Not signed in to Alto. Run: mint login`, 2);
+    if (e instanceof SignedOut) die(`Not signed in to Alto. Sign in first: ${mintCommand()} login`, 2);
     throw e;
   }
 }
@@ -274,7 +280,7 @@ async function main() {
       try {
         signed = await signWithMint(bytes, HOST);
       } catch (e) {
-        if (e instanceof SignedOut) die(`Not signed in to Alto. Run: mint login`, 2);
+        if (e instanceof SignedOut) die(`Not signed in to Alto. Sign in first: ${mintCommand()} login`, 2);
         if (e instanceof MintRefused || e instanceof MintUnreachable) die(e.message);
         throw e;
       }

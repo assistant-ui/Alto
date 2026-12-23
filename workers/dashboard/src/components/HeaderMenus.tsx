@@ -10,27 +10,26 @@ import { grantsOf, requestPermission } from "../lib/permissions";
 import { shownName } from "../lib/shown-name";
 import { useStoreAccess } from "../lib/catalog";
 import { setHomeView, useHomeView } from "../lib/home-view";
-import { applyUpdate, isIosSafari, isStandalone, promptInstall, usePwa } from "../lib/pwa";
+import { applyUpdate, useInstall, usePwa } from "../lib/pwa";
 import { openQuickOpen, openSettings } from "../lib/sandbox";
-import { IconButton } from "./Button";
-import { useAddMenu } from "./NewApp";
+import { Button, IconButton } from "./Button";
+import { NewAppMenu, useAddMenu } from "./NewApp";
 import { Tooltip } from "./Tooltip";
 import { THEMES, onThemeChanged, setTheme, theme } from "../lib/theme";
 import { PRODUCT_NAME, PRODUCT_VERSION } from "../name";
 import { Avatar } from "./Avatar";
 import { Menu, MenuItem, MenuLabel, MenuSeparator, MenuSub } from "./Menu";
-import { SHOW_IOS_HINT } from "./PwaPrompts";
 import type { GooeyAction } from "./GooeyPlus";
 import { HelpGoo, TipsBar } from "./Help";
 import { LegalLinks } from "./LegalLinks";
 import { Icon } from "./Icon";
 import { waited } from "../lib/stale-chunks";
-import { barWords, floatBar, headerMenu } from "./looks";
+import { barButton, floatBar, headerMenu } from "./looks";
 
 
 
-/** One of the header's pair while signed out (Log in, Create): a 32px pill, and on a phone a 28px round one for its icon. */
-const pairButton = "flex-none inline-flex items-center justify-center h-8 py-0 px-3.5 border-0 rounded-full text-ui leading-ui font-normal whitespace-nowrap [transition:background-color_80ms_ease-out] focus-visible:[outline:2px_solid_var(--fg)] focus-visible:outline-offset-2 max-desk:size-7 max-desk:p-0 max-desk:text-(color:--bar-icon) max-desk:hover:bg-(color:--bar-hover)!";
+/** One of the header's pair while signed out (Log in, Create), on a wide screen: Button, a bar's 32px high. */
+const pairButton = "py-0! px-3.5! font-normal!";
 
 /**
  * Signed out, first Log in and Create (the New app dialog). Then Search, while Home's tips are on their
@@ -63,18 +62,25 @@ export function HeaderMenus({ onHome, nav, phone }: { onHome: boolean; nav?: boo
         // them: the same height, shape and words' size, Log in outlined and Create the one filled button. On a phone
         // each is its icon alone, flat as the header's others are. What Alto is, is Explore, in the sidebar.
         <>
-          <button type="button" className={`${pairButton} bg-(color:--bar-surface) text-foreground [box-shadow:inset_0_0_0_1px_var(--border)] hover:bg-hover max-desk:shadow-none! max-desk:bg-transparent!`} aria-label="Log in" onClick={() => void signIn()}>
-            <span className="hidden max-desk:contents">
-              <Icon name="login-01" size={16} />
-            </span>
-            <span className={barWords}>Log in</span>
-          </button>
-          <button type="button" className={`${pairButton} bg-solid text-background hover:bg-foreground max-desk:bg-transparent! max-desk:text-(color:--bar-icon)!`} aria-label="Create" aria-haspopup="dialog" onClick={add.start}>
-            <span className="hidden max-desk:contents">
-              <Icon name="add-01" size={16} />
-            </span>
-            <span className={barWords}>Create</span>
-          </button>
+          {phone ? (
+            <>
+              <div className={floatBar}>
+                <button type="button" className={barButton} aria-label="Log in" onClick={() => void signIn()}>
+                  <Icon name="login-01" size={16} />
+                </button>
+              </div>
+              <NewAppMenu start={add.start} />
+            </>
+          ) : (
+            <>
+              <Button outlined className={`${pairButton} [--button-ground:var(--bar-surface)]`} onClick={() => void signIn()}>
+                Log in
+              </Button>
+              <Button className={pairButton} aria-haspopup="dialog" onClick={add.start}>
+                Create
+              </Button>
+            </>
+          )}
         </>
       )}
       {!nav && (
@@ -139,8 +145,8 @@ export function HeaderMenus({ onHome, nav, phone }: { onHome: boolean; nav?: boo
 export function AltoMenu({ anchor, align = "end", onHome, onClose, onHelp, help = [] }: { anchor: HTMLElement | null; align?: "start" | "end"; onHome: boolean; onClose: () => void; onHelp?: () => void; help?: GooeyAction[] }) {
   const { accounts, cloud, saved } = useAccounts();
   const navigate = useNavigate();
-  const { canInstall, updateReady } = usePwa();
-  const installable = canInstall || (isIosSafari() && !isStandalone());
+  const { updateReady } = usePwa();
+  const install = useInstall();
   const shown = useSyncExternalStore(onThemeChanged, theme);
   return (
     <Menu label={PRODUCT_NAME} anchor={anchor} align={align} width={220} className={headerMenu} onClose={onClose}>
@@ -204,8 +210,8 @@ export function AltoMenu({ anchor, align = "end", onHome, onClose, onHelp, help 
           </MenuItem>
         </MenuSub>
       )}
-      {installable && onHelp && (
-        <MenuItem icon="download-01" onClick={() => (canInstall ? void promptInstall() : void window.dispatchEvent(new Event(SHOW_IOS_HINT)))}>
+      {install && onHelp && (
+        <MenuItem icon="download-01" onClick={install}>
           Install {PRODUCT_NAME}
         </MenuItem>
       )}

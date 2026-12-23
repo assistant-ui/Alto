@@ -25,8 +25,8 @@ const storeEmpty = "store-empty mt-4 mx-0 mb-0 text-muted-foreground";
 const storeSearch = "store-search w-0 min-w-0 h-7 p-0 border-0 [outline:0] [background:none] text-foreground [font-family:inherit] [font-weight:inherit] [font-style:inherit] leading-[inherit] text-[length:13px] opacity-0 [transition:width_220ms_cubic-bezier(0.215,0.61,0.355,1),padding_220ms_cubic-bezier(0.215,0.61,0.355,1),opacity_150ms_ease-out] placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden pointer-coarse:text-[length:16px]";
 
 
-/** The shelves, in order: System first, then as the explore page has them (explore/Apps.tsx): an app's `category` in the catalog, and the shelf's name. An app with another category is on the last. */
-const SHELVES: [key: string, label: string][] = [["system", "System"], ["create", "Create"], ["voice", "Voice"], ["accounts", "Personal"], ["agents", "Agents"], ["developer", "Developer"], ["other", "Other"]];
+/** The shelves, in order: an app's `category` in the catalog, and the shelf's name. An app with another category is on the last. */
+const SHELVES: [key: string, label: string][] = [["start", "Start"], ["system", "System"], ["create", "Create"], ["voice", "Voice"], ["accounts", "Personal"], ["agents", "Agents"], ["developer", "Developer"], ["other", "Other"]];
 const shelfOf = (category?: string) => (SHELVES.some(([key]) => key === category) ? category! : "other");
 
 /** A picture of an app's own page, where the explore page has one (explore/AppDetails.tsx), by its name in lower case with dashes. */

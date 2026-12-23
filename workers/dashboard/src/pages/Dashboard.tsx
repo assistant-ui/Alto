@@ -19,7 +19,7 @@ import { useHomeDrag, type HomeLayout } from "../components/useHomeDrag";
 import { usePullToRefresh } from "../components/usePullToRefresh";
 import { SelectBar } from "../components/SelectBar";
 import { choosesAll, useMarquee } from "alto-ui/marquee";
-import { IconButton } from "../components/Button";
+import { Button, IconButton } from "../components/Button";
 import { Icon } from "../components/Icon";
 import { openApp } from "../lib/files";
 import { StorageBlocked } from "../lib/db";
@@ -70,7 +70,7 @@ const selectAct = "select-act [.select-bar_&]:flex [.select-bar_&]:items-center 
 
 const selectLine = "select-line flex-none w-px h-5 my-0 mx-0.5 rounded-[1px] bg-kit-track";
 
-const outlineBtn = "outline-btn inline-flex items-center justify-center gap-1.5 h-9 py-0 px-3.5 border-none rounded-full [background:none] [box-shadow:inset_0_0_0_1px_var(--tile-edge)] text-inherit [font-family:inherit] text-[length:inherit] [font-weight:inherit] [font-style:inherit] leading-[inherit] whitespace-nowrap [&:is(:hover,_:focus-visible)]:outline-none [&:is(:hover,_:focus-visible)]:bg-hover";
+const emptyButton = "h-9! px-3.5! font-normal! text-inherit!";
 
 const homeSwap = "home-swap [animation:home-swap_250ms_cubic-bezier(0.4,0,0.2,1)] motion-reduce:[animation:none]!";
 
@@ -103,7 +103,7 @@ const DOCKED = [STORE_ID, "browse", "examples"];
  */
 const DOCK_END = ["chat"];
 /**
- * What Home leaves to the library (the View menu's Library), whoever is signed in and wherever it runs: the Files
+ * What Home leaves to Library (pages/Library.tsx), whoever is signed in and wherever it runs: the Files
  * app. A place an older layout saved for it is not used.
  */
 const TUCKED = new Set(["files"]);
@@ -117,7 +117,7 @@ const SHELL_KEYS = new Set([STORE_ID, ...Object.keys(SLOTS)]);
 /**
  * What a signed-out Home starts with, on the desktop (lib/public-apps.ts STARTERS: Stickies and Canvas): their folders
  * here are public, so they are for everyone, not only the App Store's members, and each entry is the catalog's. One is
- * there until the person has the app, which the first click adds. Removed, it stays off Home, and the library has it.
+ * there until the person has the app, which the first click adds. Removed, it stays off Home, and Explore puts it back.
  */
 const starters = () => STARTERS.flatMap((raw) => catalogEntry(raw) ?? []);
 
@@ -487,7 +487,7 @@ export function Dashboard() {
     const one = others.length === 1 ? icons.get(others[0]!) : undefined;
     const detail = others.includes(STORE_ID)
       ? `${touched() ? "Touch and hold" : "Right-click"} Home to open the App Store`
-      : `${others.some((id) => mayListFiles(notHere.get(id)?.id)) ? "Your files stay where they are. " : ""}${store ? "The App Store has it" : "The Library has it, under View in your menu"}`;
+      : `${others.some((id) => mayListFiles(notHere.get(id)?.id)) ? "Your files stay where they are. " : ""}${store ? "The App Store has it" : "Explore has it"}`;
     setAlert({ id: Date.now(), text: `${one?.name ?? `${others.length} apps`} removed`, detail: one || others.includes(STORE_ID) ? detail : "", action: { label: "Undo", run: () => setOff(others, false) } });
   }
   /** Ask Alto off the dock, or back in it: Home's own menu has the way back. */
@@ -520,7 +520,7 @@ export function Dashboard() {
   /** Whether an app with this DID is being removed: nothing stands in for it meanwhile, and it is off Home once it is gone (apps.ts removeApp). */
   const leaving = (did: string) => !!copyOf([...(apps?.values() ?? [])].filter((a) => removing.has(a.id)), did);
   // The store's catalog, for the icons of its apps that aren't here (SLOTS), and for the View menu's Store.
-  // The set Home shows (the View menu's Library and Store), which takes it over while there is one: the store's only
+  // The set Home shows (the View menu's Store), which takes it over while there is one: the store's, only
   // for its members (useHomeView drops it for anyone else).
   const sets = view.sets;
   const showAs = sets.length ? "sets" : view.show;
@@ -645,7 +645,7 @@ export function Dashboard() {
     icons.set(key, { key, name: entry.name, icon: entry.icon, appKey: entry.id, description: entry.description, open: () => openFromStore(entry) });
   }
   if (store) icons.set(STORE_ID, { key: STORE_ID, ...BUILTIN_APPS.store, open: () => navigate(`/apps/${STORE_ID}`) });
-  // Removed, and in the App Store to add again: in no view here. With no App Store, the library has it.
+  // Removed, and in the App Store to add again: in no view here. With no App Store, Explore puts it back.
   if (store) for (const key of [...icons.keys()]) if (standsIn(key) && saved.hidden?.includes(key)) icons.delete(key);
   icons.set("chat", { key: "chat", name: "Ask Alto", appKey: "chat", face: true, open: toggleChat });
   const chatHidden = !!saved.hidden?.includes("chat");
@@ -660,14 +660,12 @@ export function Dashboard() {
   const layout = dragged ?? (view.sort === "name" ? { ...own, grid: byName(own.grid) } : own);
   // The icons that are picked (useMarquee), in the order they stand in, which the bar beside them acts on (SelectBar)
   // and a drag on one of them moves. Every icon Home shows can be, from when it shows, as aiellie.apps' Apps has it
-  // (apps/apps/src/select.ts everyApp): an app, one that isn't here until its first open, one of the shell's own, and
-  // in the library the ones taken off Home. Not the dock's end, which is no part of the layout.
+  // (apps/apps/src/select.ts everyApp): an app, one that isn't here until its first open, one of the shell's own. Not
+  // the dock's end, which is no part of the layout.
   pickable.current = [...layout.grid, ...layout.dock].filter((id) => icons.has(id));
   const selected = pickable.current.filter((id) => picked.includes(id));
-  /** Whether one of the picked is off Home: then the bar puts them all on it. */
-  const pickedOff = selected.some((id) => off.includes(id));
-  /** Whether Remove is for all the picked ones: any app, here or not. A file or a folder (HomePin) has its own, and one that isn't here and is off Home already is removed. */
-  const removable = selected.every((id) => appOf(id) || (standsIn(id) && !off.includes(id)));
+  /** Whether Remove is for all the picked ones: any app, here or not. A file or a folder (HomePin) has its own. */
+  const removable = selected.every((id) => appOf(id) || standsIn(id));
   const pickedInDock = selected.every((id) => layout.dock.includes(id));
   /** Whether the dock has room for all the picked ones. */
   const dockTakes = layout.dock.filter((id) => !selected.includes(id)).length + selected.length <= DOCK_MAX;
@@ -687,14 +685,14 @@ export function Dashboard() {
   };
   /**
    * Takes icons (the picked ones, or one's menu's) off Home, as aiellie.apps' Apps does (apps/apps/src/chosen.tsx
-   * every.hide): the library has them, and a toast says so with the way back. Or puts them back on it.
+   * every.hide): Library has them and puts them back, and so does the toast.
    */
-  const hideIcons = (ids: string[], hide: boolean) => {
+  const hideIcons = (ids: string[]) => {
     const what = ids.some((id) => pinOf(id)) ? "item" : "app";
     const count = ids.length === 1 ? `1 ${what}` : `${ids.length} ${what}s`;
-    setOff(ids, hide);
-    if (hide) setPicked([]);
-    setAlert({ id: Date.now(), text: hide ? `${count} hidden from Home` : `${count} on Home`, ...(hide && { action: { label: "Undo", run: () => setOff(ids, false) } }) });
+    setOff(ids, true);
+    setPicked([]);
+    setAlert({ id: Date.now(), text: `${count} hidden from Home`, action: { label: "Undo", run: () => setOff(ids, false) } });
   };
   /** Takes a file or a folder off Home: it stays where it is, Browse puts it back, and so does the toast. */
   const unpin = ({ key, ...pin }: HomePin) => {
@@ -772,7 +770,6 @@ export function Dashboard() {
   /** The file or folder it is, when it is one put on Home (lib/apps.ts HomePin). */
   const menuPin = menuKey ? pinOf(menuKey) : undefined;
   const menuSeveral = !!menuKey && selected.length > 1 && selected.includes(menuKey);
-  const menuOff = !!menuKey && off.includes(menuKey);
   const menuInDock = !!menuKey && layout.dock.includes(menuKey);
   /** Whether the icon is one of Home's own layout, which the dock takes and gives back; and whether the dock has room for it. */
   const menuPlaced = !!menuKey && (menuInDock || layout.grid.includes(menuKey));
@@ -831,6 +828,7 @@ export function Dashboard() {
       // home-dashboard: Home itself, which pulls down to load again; Agents' pages are a .home too.
       className={`${homeLook} home-dashboard`}
       data-size={view.size}
+      data-deploy-check="home"
       onContextMenu={(e) => {
         if (!onGround(e)) return;
         e.preventDefault();
@@ -864,13 +862,10 @@ export function Dashboard() {
           </div>
         ) : showAs === "grid" ? (
           // Home's apps.
-          // Home's icons as the library or the store takes Home's place, or gives it back: they come up into place.
+          // Home's icons as the store takes Home's place, or gives it back: they come up into place.
           <AppGrid items={iconsAt(layout.grid)} className={`${homeGrid} ${homeSwap}`} drag={drag} listRef={drag.grid} />
         ) : (
-          // With a set on (the View menu's Library and Store): the library is Home as it is, a drag and all, and
-          // after its apps, in the same grid with nothing between them, the dock's apps (which are in the dock too),
-          // then what isn't on Home: what Home leaves to the library or the person took off Home. The store's are
-          // the store's apps. Only Home's own are the drag's.
+          // With the View menu's Store on: the store's apps, in Home's place. None of them is the drag's.
           <div key={sets[0]} className={`${appGrid} ${homeGridCells} ${homeSwap}`}>
             <AppGrid items={notOnHome} className={homeGrid} label="Not on Home" />
           </div>
@@ -888,14 +883,14 @@ export function Dashboard() {
         <div className="home-empty absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-muted-foreground text-ui leading-ui text-center pointer-events-none [animation:home-empty-in_400ms_cubic-bezier(0.215,0.61,0.355,1)_both] [&_p]:m-0 [&>div]:flex [&>div]:flex-wrap [&>div]:justify-center [&>div]:gap-2 [&>div]:pointer-events-auto motion-reduce:[animation:none]!">
           <p>Drop an app file here</p>
           <div>
-            {/* The kit's outline button (packages/ui/src/kit/kit.css .outline-btn): a pill with a line around it. */}
-            <button type="button" className={outlineBtn} onClick={add.start}>
+            {/* As high as the kit's outline button (packages/ui/src/kit/kit.css .outline-btn). */}
+            <Button outlined className={emptyButton} onClick={add.start}>
               Create
-            </button>
+            </Button>
             {/* Every app of the person's, on Home or not: its page (pages/Library.tsx). */}
-            <button type="button" className={outlineBtn} onClick={() => navigate("/library")}>
+            <Button outlined className={emptyButton} onClick={() => navigate("/library")}>
               Library
-            </button>
+            </Button>
           </div>
         </div>
       )}
@@ -912,15 +907,15 @@ export function Dashboard() {
             {selected.length} selected
           </span>
           <span className={selectLine} />
-          {!pickedOff && (pickedInDock || dockTakes) && (
+          {(pickedInDock || dockTakes) && (
             <button type="button" className={selectAct} aria-label={pickedInDock ? "Remove from Dock" : "Add to Dock"} onClick={() => dockIcons(selected, !pickedInDock)}>
               <Icon name="pin" />
               <span>{pickedInDock ? "Remove from Dock" : "Add to Dock"}</span>
             </button>
           )}
-          <button type="button" className={selectAct} aria-label={pickedOff ? "Add to Home" : "Hide from Home"} onClick={() => hideIcons(selected, !pickedOff)}>
-            <Icon name={pickedOff ? "view" : "view-off"} />
-            <span>{pickedOff ? "Add to Home" : "Hide from Home"}</span>
+          <button type="button" className={selectAct} aria-label="Hide from Home" onClick={() => hideIcons(selected)}>
+            <Icon name="view-off" />
+            <span>Hide from Home</span>
           </button>
           <IconButton label="Open" tip="Open" icon="arrow-up-right-01" onClick={() => void openPicked(selected).catch(fail)} />
           {removable && <IconButton label="Remove" tip="Remove" icon="delete-02" className="danger" onClick={() => void removeIcons(selected).catch(fail)} />}
@@ -969,10 +964,10 @@ export function Dashboard() {
         <Menu label={`${selected.length} selected`} x={menu!.x} y={menu!.y} onClose={closeMenu}>
           <MenuLabel>{selected.length} selected</MenuLabel>
           <MenuItem icon="arrow-up-right-01" onClick={() => void openPicked(selected).catch(fail)}>Open</MenuItem>
-          {!pickedOff && (pickedInDock || dockTakes) && (
+          {(pickedInDock || dockTakes) && (
             <MenuItem icon="pin" onClick={() => dockIcons(selected, !pickedInDock)}>{pickedInDock ? "Remove from Dock" : "Add to Dock"}</MenuItem>
           )}
-          <MenuItem icon={pickedOff ? "view" : "view-off"} onClick={() => hideIcons(selected, !pickedOff)}>{pickedOff ? "Add to Home" : "Hide from Home"}</MenuItem>
+          <MenuItem icon="view-off" onClick={() => hideIcons(selected)}>Hide from Home</MenuItem>
           <MenuItem icon="cancel-01" onClick={() => setPicked([])}>Deselect</MenuItem>
           {removable && (
             <>
@@ -990,7 +985,7 @@ export function Dashboard() {
         <Menu label={menuIcon.name} x={menu!.x} y={menu!.y} onClose={closeMenu}>
           {/* A file or a folder on Home: how it shows among the icons, as a phone's home screen has a widget's sizes
               across its menu's top. The dock holds icons only. */}
-          {menuPin && !menuInDock && !menuOff && (
+          {menuPin && !menuInDock && (
             <>
               <MenuChoices
                 label="Show as"
@@ -1022,8 +1017,8 @@ export function Dashboard() {
                 <MenuItem icon="pin" onClick={() => dockIcons([menuKey], !menuInDock)}>{menuInDock ? "Remove from Dock" : "Add to Dock"}</MenuItem>
               )}
               {/* One that isn't here keeps nothing: off Home it is removed, which is its Remove below. */}
-              {!TUCKED.has(menuKey) && (menuOff || (!standsIn(menuKey) && !menuPin)) && (
-                <MenuItem icon={menuOff ? "view" : "view-off"} onClick={() => hideIcons([menuKey], !menuOff)}>{menuOff ? "Add to Home" : "Hide from Home"}</MenuItem>
+              {!standsIn(menuKey) && !menuPin && (
+                <MenuItem icon="view-off" onClick={() => hideIcons([menuKey])}>Hide from Home</MenuItem>
               )}
               {pickable.current.includes(menuKey) && (
                 <MenuItem icon={selected.includes(menuKey) ? "cancel-01" : "cursor-02"} onClick={() => setPicked((was) => (was.includes(menuKey) ? was.filter((id) => id !== menuKey) : [...was, menuKey]))}>
@@ -1046,7 +1041,7 @@ export function Dashboard() {
                 </>
               )}
               {/* A file or a folder keeps nothing here: off Home it is where it was, and Browse puts it back. */}
-              {menuPin && !menuOff && (
+              {menuPin && (
                 <>
                   <MenuSeparator />
                   <MenuItem icon="remove-circle" danger onClick={() => unpin(menuPin)}>
@@ -1055,7 +1050,7 @@ export function Dashboard() {
                 </>
               )}
               {/* Every app has it, whoever made it. The App Store's page isn't an app that is uninstalled: only its icon goes. */}
-              {(menuApp || (standsIn(menuKey) && !menuOff)) && (
+              {(menuApp || standsIn(menuKey)) && (
                 <>
                   <MenuSeparator />
                   <MenuItem icon={menuKey === STORE_ID ? "remove-circle" : "delete-02"} danger onClick={() => void removeIcons([menuKey]).catch(fail)}>

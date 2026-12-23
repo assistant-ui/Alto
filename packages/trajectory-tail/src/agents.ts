@@ -11,9 +11,9 @@
 //
 // A session is found by its id alone (a UUID: Claude Code's session, agy's conversation, Codex's thread), only in these
 // folders, so a name can't reach any other file.
-import { existsSync, readdirSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { antigravity, antigravityFold, antigravitySessionDocument, claudeCode, claudeCodeFold, claudeCodeSessionDocument, codex, codexFold, codexSessionDocument, type FileRole, type LogFold } from "@assistant-ui/trajectory/convert";
 import type { TrajectoryDocument, TrajectoryWithSteps } from "@assistant-ui/trajectory";
 
@@ -77,11 +77,11 @@ export interface Stores {
 /** This machine's stores, from the environment as the agents read it. */
 export function defaultStores(env: NodeJS.ProcessEnv = process.env): Stores {
   const home = homedir();
-  const agents = join(env.XDG_STATE_HOME || join(home, ".local", "state"), "harness-launcher", "agents");
+  const agents = resolve(env.XDG_STATE_HOME || join(home, ".local", "state"), "harness-launcher", "agents");
   return {
-    projects: join(env.CLAUDE_CONFIG_DIR ?? join(home, ".claude"), "projects"),
+    projects: resolve(env.CLAUDE_CONFIG_DIR ?? join(home, ".claude"), "projects"),
     antigravity: join(home, ".gemini", "antigravity-cli"),
-    codexHomes: () => [env.CODEX_HOME || join(home, ".codex"), ...dirs(agents).flatMap((name) => dirs(join(agents, name, "codex")).map((account) => join(agents, name, "codex", account)))],
+    codexHomes: () => [resolve(env.CODEX_HOME || join(home, ".codex")), ...dirs(agents).flatMap((name) => dirs(join(agents, name, "codex")).map((account) => join(agents, name, "codex", account)))],
   };
 }
 
@@ -95,12 +95,18 @@ const dirs = (dir: string): string[] => {
   }
 };
 
+function isMainLog(kind: Kind, root: string, path: string, id: string): boolean {
+  const role = kind.roleOf(relative(root, path).split("\\").join("/"));
+  if (!role?.log || role.role !== "main" || role.session !== id) return false;
+  return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+}
+
 /** A Claude Code session's log by its id, in any project. */
 export function sessionLog(projects: string, id: string): string | undefined {
   if (!SESSION_ID.test(id)) return undefined;
   for (const project of dirs(projects)) {
     const path = join(projects, project, `${id}.jsonl`);
-    if (existsSync(path)) return path;
+    if (isMainLog(kinds["claude-code"], projects, path, id)) return path;
   }
   return undefined;
 }
@@ -108,11 +114,16 @@ export function sessionLog(projects: string, id: string): string | undefined {
 /** A Codex thread's rollout by its id in one Codex home: the newest days first, then the archived. */
 function rolloutOf(home: string, id: string): string | undefined {
   const named = (dir: string) => {
+    let names: string[];
     try {
-      const f = readdirSync(dir).find((n) => n.startsWith("rollout-") && n.endsWith(`-${id}.jsonl`));
-      return f && join(dir, f);
+      names = readdirSync(dir);
     } catch {
       return undefined;
+    }
+    for (const name of names) {
+      if (!name.endsWith(`-${id}.jsonl`)) continue;
+      const path = join(dir, name);
+      if (isMainLog(kinds.codex, home, path, id)) return path;
     }
   };
   const sessions = join(home, "sessions");
@@ -130,7 +141,9 @@ export function findSession(stores: Stores, id: string): Found | undefined {
   const claude = sessionLog(stores.projects, id);
   if (claude) return { kind: kinds["claude-code"], root: stores.projects, log: claude };
   const agy = join(stores.antigravity, "brain", id, ".system_generated", "logs", "transcript_full.jsonl");
-  if (existsSync(agy)) return { kind: kinds["antigravity-cli"], root: stores.antigravity, log: agy };
+  if (isMainLog(kinds["antigravity-cli"], stores.antigravity, agy, id)) {
+    return { kind: kinds["antigravity-cli"], root: stores.antigravity, log: agy };
+  }
   for (const home of stores.codexHomes()) {
     const rollout = rolloutOf(home, id);
     if (rollout) return { kind: kinds.codex, root: home, log: rollout };

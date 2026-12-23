@@ -145,6 +145,8 @@ export function staticApp(root: string, port: number, { backend, server, startup
 
   return defineConfig({
     root,
+    // Its own, or a second dev server (pnpm dev's, another app's) replaces the dependencies this one serves, and both go blank.
+    cacheDir: resolve(import.meta.dirname, "../node_modules/.vite", `app-${name}`),
     base: "/",
     plugins: [react(), reactRuntime(), tailwindcss(), manifest(), pageCsp, evalCheck, startupAssets(startup), ...(backend ? [backendModule(backend)] : []), ...(server ? [backendModule(server, "_alto/server.js")] : []), listing],
     server: { port, strictPort: true, host: "127.0.0.1" },
