@@ -1676,6 +1676,7 @@ export class AppRunner extends DurableObject<Env> {
 
   /** Copies the file as it is now, the app stopped (#asCopier), into a facet of its own. On the list only once it is whole. */
   async #keepCopy(why: FileCopy["why"], to?: Deployed): Promise<FileCopy> {
+    const began = Date.now();
     this.#deleteGoneCopies();
     const id = randomId(12);
     // Until it is whole, it is one to delete: one cut off goes with the next.
@@ -1691,7 +1692,7 @@ export class AppRunner extends DurableObject<Env> {
       const copy: FileCopy = { id, at: Date.now(), why, ...(to ? { to: releaseOf(to) } : {}), ...(ran ? { ran } : {}), told, tables, bytes: await into.size() };
       this.#kv.put("copies", [copy, ...this.#copies()]);
       this.#kv.delete("copies-gone");
-      log("file-copied", { app: this.#meta()?.app, why, bytes: copy.bytes });
+      log("file-copied", { app: this.#meta()?.app, why, bytes: copy.bytes, ms: Date.now() - began });
       return copy;
     } finally {
       this.#stopCopier(copyFacet(id));
@@ -1704,6 +1705,7 @@ export class AppRunner extends DurableObject<Env> {
    * off or failed, the file is as it was, whichever version of this code runs next.
    */
   async #putBack(copy: FileCopy, ready: () => void): Promise<void> {
+    const began = Date.now();
     // Started again: this one read the file for the copy of what it is now.
     this.#stopCopier();
     await this.#copier().replace(
@@ -1718,7 +1720,7 @@ export class AppRunner extends DurableObject<Env> {
         ready();
       }),
     );
-    log("file-restored", { app: this.#meta()?.app, why: copy.why, from: copy.at });
+    log("file-restored", { app: this.#meta()?.app, why: copy.why, from: copy.at, ms: Date.now() - began });
     this.#changes = undefined;
     this.#changedAt = Date.now();
     this.#tellUpdated();
