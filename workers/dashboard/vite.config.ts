@@ -16,7 +16,7 @@ import { BUNDLES_ORIGIN } from "./src/lib/bundle-url.ts";
 import { storeApps } from "./explore/store-apps.ts";
 import { docs } from "./explore/guides.ts";
 import { legal } from "./explore/legal.ts";
-import { pageAt } from "./explore/pages.ts";
+import { scopedCss } from "./explore/scoped-css.ts";
 
 /**
  * The Agents page draws a host session's transcript from a tree it makes itself (components/AgentTranscript.tsx), so
@@ -86,18 +86,20 @@ export default defineConfig({
         });
       },
     },
-    // The landing page at /explore, the privacy policy and the terms, as the worker serves them (worker.ts shellFile): explore/index.html, not the shell.
-    // Its list of the store's apps is a module made from the catalog (explore/store-apps.ts).
+    // Explore, the privacy policy and the terms are pages of the shell (src/pages/Explore.tsx), drawn by the landing
+    // page's own code (explore/), with its styles kept to that page (explore/scoped-css.ts). What it lists are modules:
+    // the store's apps, made from the catalog (explore/store-apps.ts), the docs and the two texts. The landing page
+    // itself, which the worker serves whoever may not have the shell (worker.ts shellFile), is /explore/index.html here.
+    scopedCss,
     storeApps(),
-    docs(),
+    docs(false),
     legal(),
     {
       name: "alto-explore",
       configureServer(server) {
         server.middlewares.use((req, _res, next) => {
-          if (pageAt(req.url?.split("?")[0] ?? "")) req.url = "/explore/index.html";
           // The worker's pages' scripts (members-only.ts SIGN_IN_SCRIPT, handoff.ts HANDOFF_SCRIPT), from their sources.
-          else if (req.url === "/explore/members-only.js" || req.url === "/explore/handoff.js") req.url = req.url.replace(/\.js$/, ".ts");
+          if (req.url === "/explore/members-only.js" || req.url === "/explore/handoff.js") req.url = req.url.replace(/\.js$/, ".ts");
           next();
         });
       },

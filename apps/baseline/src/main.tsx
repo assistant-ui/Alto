@@ -6,6 +6,7 @@ import "./styles.css";
 import { ArrowUp02Icon, Delete02Icon, Note01Icon } from "@hugeicons/core-free-icons";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
+import { AppName } from "alto-ui/app-name";
 import { Confirm, Icon, IconButton, Toasts, Waiting, type Toast } from "alto-ui/kit";
 import { useCanWrite } from "alto-ui/live";
 import { useRef, useState, type FormEvent } from "react";
@@ -75,7 +76,6 @@ function Notes({ worker }: { worker: LiveWorker }) {
               </ul>
             )}
             {!canEdit && !state.notes.length && <p className="quiet">No notes yet.</p>}
-            <p className="quiet">Agentbase for Mac, from Alto's Agents page, runs agents on your computer. Choose Add agent in this file's tab menu to bring one in.</p>
           </div>
         </main>
       )}
@@ -93,7 +93,7 @@ function Bar({ viewOnly }: { viewOnly?: boolean }) {
       <div className="bar-side">
         <h1 className="pill is-words">
           <Icon name={Note01Icon} />
-          <span>Baseline</span>
+          <span><AppName /></span>
         </h1>
       </div>
       <div className="bar-side">

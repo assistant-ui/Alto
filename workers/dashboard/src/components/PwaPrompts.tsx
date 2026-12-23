@@ -39,7 +39,7 @@ export function UpdateBar() {
         onClick={() => {
           dismissUpdate();
           // The button is gone: the keyboard goes on from the account's, whose menu still has the update.
-          document.querySelector<HTMLElement>(".header-avatar")?.focus();
+          document.querySelector<HTMLElement>(".header-avatar, .nav-sidebar .sidebar-account")?.focus();
         }}
       />
     </div>

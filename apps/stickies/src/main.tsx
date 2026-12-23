@@ -8,6 +8,7 @@ import "./styles.css";
 import { Add01Icon, ColorsIcon, Delete02Icon, DragDropHorizontalIcon, StickyNote02Icon } from "@hugeicons/core-free-icons";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
+import { AppName } from "alto-ui/app-name";
 import { Confirm, Icon, IconButton, Item, Menu, Toasts, Waiting, useDraft, useNarrow, type Toast } from "alto-ui/kit";
 import { sameItems, useKept } from "alto-ui/shared-kept";
 import { useCanWrite } from "alto-ui/live";
@@ -287,7 +288,7 @@ function Bar({ viewOnly, onAdd }: { viewOnly?: boolean; onAdd?: () => void }) {
       <div className="bar-side">
         <h1 className="pill is-words">
           <Icon name={StickyNote02Icon} />
-          <span>Stickies</span>
+          <span><AppName /></span>
         </h1>
         {onAdd && (
           <div className="pill">

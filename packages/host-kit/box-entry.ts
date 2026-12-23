@@ -38,7 +38,10 @@ const classes = Object.values((await import(ALTO_MODULE)) as Record<string, unkn
 if (classes.length !== 1 || typeof classes[0] !== "function") throw new Error("alto.js exports one class, the LiveWorker's.");
 const LiveWorker = classes[0] as new (ctx: object, env: Record<string, string>) => Facet;
 
-const storage = durableStorage(new DatabaseSync(join(process.cwd(), DATABASE)));
+const db = new DatabaseSync(join(process.cwd(), DATABASE));
+// SQLite can't make its temporary files in the box: a large sort, an index or VACUUM works in memory, within the box's limit.
+db.exec("PRAGMA temp_store = MEMORY");
+const storage = durableStorage(db);
 let host: Binding | undefined;
 
 /** The platform env.alto calls: the host's answer for each call it offers, through its binding. */

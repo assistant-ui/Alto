@@ -12,6 +12,7 @@
 import "./styles.css";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
+import { AppName } from "alto-ui/app-name";
 import { Button, cn, CommandLine, Input, SEGMENT, SEGMENT_ON, SEGMENTS } from "alto-ui";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -464,7 +465,7 @@ function Harvest({ startProblem }: { startProblem?: string }) {
     <div className="text-body">
       <header className="sticky top-0 z-10 border-b bg-background">
         <div className="flex h-bar items-center gap-4 px-gutter">
-          <h1 className="text-title">Harvest</h1>
+          <h1 className="text-title"><AppName /></h1>
           <nav aria-label="Source" className={cn(SEGMENTS, "min-w-0 overflow-x-auto")}>
             {SOURCE_TABS.map((t) => (
               <button key={t.source} type="button" aria-pressed={t.source === source} className={cn(SEGMENT, "whitespace-nowrap", t.source === source && SEGMENT_ON)} onClick={() => void show(t.source, t.source === "review" ? "new" : "overview")}>

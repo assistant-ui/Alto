@@ -439,8 +439,32 @@ export interface CloudTrashed {
 }
 
 type CloudTree = { files: HostFile[]; folders: CloudFolder[]; trash: CloudTrashed[] };
-let cachedCloudTree: ({ user: string; at: number } & CloudTree) | undefined;
-let pendingCloudTree: { user: string; promise: Promise<CloudTree> } | undefined;
+
+/** The tree as far as it is read: the folders at once, then each app's files as its store answers. */
+export interface CloudTreeSoFar extends CloudTree {
+  /** The apps the person has files of, by DID. */
+  apps: ReadonlySet<string>;
+  /** Each DID those have had, to the one in `apps`: an app in none has no files here. Unset where the cloud didn't say. */
+  dids?: ReadonlyMap<string, string>;
+  /** The ones still being asked. */
+  waiting: ReadonlySet<string>;
+  /** The ones whose store didn't answer: what is there isn't known. */
+  silent: ReadonlySet<string>;
+}
+
+/** One reading of the tree, which every caller of its time joins. */
+interface TreeRead {
+  user: string;
+  /** Undefined until the folders are in. */
+  now?: CloudTreeSoFar;
+  /** Every app's. Throws when the tree, or an app's store, didn't answer. */
+  whole: Promise<CloudTree>;
+  /** When it ended, whole. */
+  at?: number;
+  /** Who hears of each part. */
+  heard: Set<() => void>;
+}
+let treeRead: TreeRead | undefined;
 
 /** Counts the drops below: a listing kept from before the last one is no longer how things are (files.ts currentRound). */
 let treeDrops = 0;
@@ -449,32 +473,116 @@ export const cloudTreeDrops = () => treeDrops;
 /** Drops the short-lived `/api/cloud/actors` tree memo after a file, folder, handle, or sign-in change. */
 export function dropCloudTreeCache(): void {
   treeDrops++;
-  cachedCloudTree = undefined;
-  pendingCloudTree = undefined;
+  treeRead = undefined;
 }
+
+/** A line of GET /actors?parts (workers/cloud/file-list.ts): the first has the folders and the apps, each other one an app's files. */
+type TreeLine = { folders: CloudFolder[]; apps: string[]; dids?: Record<string, string[]> } | { app: string; files: HostFile[]; trash: CloudTrashed[] } | { app: string; silent: true };
+/** The cloud gives up on a store before this: with nothing heard for so long, the connection is gone. */
+const TREE_QUIET_MS = 20_000;
+
+async function readTree(got: (tree: CloudTreeSoFar) => void): Promise<void> {
+  const abs = <T extends { app: AppRef }>(f: T): T => ({ ...f, app: { ...f.app, src: new URL(f.app.src, location.origin).href } });
+  // It goes with the sign-in, which it may renew: given up on only as signedInFetch does.
+  const res = await signedInFetch("/api/cloud/actors?parts", { cache: "no-store" });
+  if (!res.ok || !res.body || !res.headers.get("content-type")?.includes("ndjson")) {
+    // A refusal, or a cloud from before the parts, for the minutes a deploy takes.
+    const { files, folders, trash } = await cloudAnswer<{ files: HostFile[]; folders?: CloudFolder[]; trash?: CloudTrashed[] }>(res);
+    return got({ files: files.map(abs), folders: folders ?? [], trash: (trash ?? []).map(abs), apps: new Set(files.map((f) => f.app.did)), waiting: new Set(), silent: new Set() });
+  }
+  let tree: CloudTreeSoFar | undefined;
+  const take = (line: TreeLine) => {
+    if ("folders" in line) tree = { files: [], folders: line.folders, trash: [], apps: new Set(line.apps), ...(line.dids ? { dids: new Map(Object.entries(line.dids).flatMap(([app, all]) => all.map((did) => [did, app] as const))) } : {}), waiting: new Set(line.apps), silent: new Set() };
+    else if (tree) {
+      const waiting = new Set(tree.waiting);
+      waiting.delete(line.app);
+      tree = "silent" in line ? { ...tree, waiting, silent: new Set([...tree.silent, line.app]) } : { ...tree, waiting, files: [...tree.files, ...line.files.map(abs)], trash: [...tree.trash, ...line.trash.map(abs)] };
+    }
+  };
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let rest = "";
+  for (;;) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const quiet = new Promise<never>((_, fail) => (timer = setTimeout(() => fail(new CloudError("unreachable", noAnswer())), TREE_QUIET_MS)));
+    const { value, done } = await Promise.race([reader.read(), quiet])
+      .catch((e: unknown) => {
+        void reader.cancel().catch(() => {});
+        throw e;
+      })
+      .finally(() => clearTimeout(timer));
+    if (done) break;
+    const lines = (rest + value).split("\n");
+    rest = lines.pop()!;
+    for (const line of lines) if (line) take(JSON.parse(line) as TreeLine);
+    if (tree) got(tree);
+  }
+  // Cut off on its way.
+  if (!tree || tree.waiting.size) throw new CloudError("unreachable", noAnswer());
+}
+
+/** The reading of the person's tree going on now, or a whole one from the last few seconds; else a new one. */
+function currentTree(user: string): TreeRead {
+  const had = treeRead?.user === user ? treeRead : undefined;
+  if (had && (had.at === undefined || Date.now() - had.at < CLOUD_TREE_TTL_MS)) return had;
+  const heard = new Set<() => void>();
+  const read: TreeRead = {
+    user,
+    heard,
+    whole: readTree((now) => {
+      read.now = now;
+      for (const hear of [...heard]) hear();
+    }).then(
+      () => {
+        if (read.now!.silent.size) throw filesUnread();
+        read.at = Date.now();
+        return read.now!;
+      },
+    ),
+  };
+  // One that failed isn't kept: the next caller asks again.
+  read.whole.catch(() => treeRead === read && (treeRead = undefined));
+  return (treeRead = read);
+}
+
+/** The person's tree as it comes: `now()` is undefined until the folders are in, `got` hears of each part, and `whole` settles once every app is in. */
+export function cloudTreeSoFar(user: string, got?: () => void): { now(): CloudTreeSoFar | undefined; whole: Promise<unknown> } {
+  const read = currentTree(user);
+  if (got) read.heard.add(got);
+  return { now: () => read.now, whole: read.whole };
+}
+
+/** What of the tree a caller needs, so that it doesn't wait for the other apps' stores. */
+export type Enough = (tree: CloudTreeSoFar) => boolean;
+export const FOLDERS: Enough = () => true;
+/** Every app's: for a caller that shows them all. */
+export const WHOLE: Enough = () => false;
+/** The DID the tree has an app by, whichever of its own this device runs it as: null when the person has no files of it, undefined where the cloud didn't say. */
+export const appIn = (t: CloudTreeSoFar, did: string): string | null | undefined => (t.apps.has(did) ? did : t.dids ? (t.dids.get(did) ?? null) : undefined);
+/** One app's files. */
+export const filesOfApp = (did: string): Enough => (t) => {
+  const app = appIn(t, did);
+  return app === null || (app !== undefined && !t.waiting.has(app) && !t.silent.has(app));
+};
+export const hasFile = (id: string): Enough => (t) => t.files.some((f) => f.id === id);
 
 /**
  * The signed-in person's cloud LiveWorkers of every app, each with its app (src: its newest build here), its name
- * and folder, and their folders. Throws when it can't be read (ownCloudTree's empty tree is no answer to a lookup).
+ * and folder, and their folders, as soon as it has `enough`. Throws when it can't be read (ownCloudTree's
+ * empty tree is no answer to a lookup).
  */
-export async function cloudTree(user: string): Promise<CloudTree> {
-  const copy = (t: CloudTree): CloudTree => ({ files: t.files.slice(), folders: t.folders.slice(), trash: t.trash.slice() });
-  if (cachedCloudTree?.user === user && Date.now() - cachedCloudTree.at < CLOUD_TREE_TTL_MS) return copy(cachedCloudTree);
-  if (pendingCloudTree?.user === user) return copy(await pendingCloudTree.promise);
-  let entry: { user: string; promise: Promise<CloudTree> } | undefined;
-  const promise = (async () => {
-    // It goes with the sign-in, which it may renew: given up on only as signedInFetch does.
-    const { files, folders, trash } = await cloudAnswer<{ files: HostFile[]; folders?: CloudFolder[]; trash?: CloudTrashed[] }>(await signedInFetch("/api/cloud/actors", { cache: "no-store" }));
-    const abs = <T extends { app: AppRef }>(f: T): T => ({ ...f, app: { ...f.app, src: new URL(f.app.src, location.origin).href } });
-    const out = { files: files.map(abs), folders: folders ?? [], trash: (trash ?? []).map(abs) };
-    if (pendingCloudTree === entry) cachedCloudTree = { user, at: Date.now(), ...out };
-    return out;
-  })().finally(() => {
-    if (pendingCloudTree === entry) pendingCloudTree = undefined;
+export async function cloudTree(user: string, enough: Enough): Promise<CloudTree> {
+  const read = currentTree(user);
+  const tree = await new Promise<CloudTree>((resolve, reject) => {
+    const look = () => {
+      if (!read.now || !enough(read.now)) return;
+      read.heard.delete(look);
+      resolve(read.now);
+    };
+    read.heard.add(look);
+    look();
+    read.whole.then(resolve, reject);
   });
-  entry = { user, promise };
-  pendingCloudTree = entry;
-  return copy(await promise);
+  return { files: tree.files.slice(), folders: tree.folders.slice(), trash: tree.trash.slice() };
 }
 
 /** Who is in a shared cloud file, its owner first: the first few, of `peopleCount` (GET /api/cloud/actors/people). */
@@ -515,9 +623,9 @@ export const peopleComing = (read: PeopleRead): boolean => read.ended === undefi
 /**
  * The signed-in person's cloud tree, or an empty one (signed out, or when it can't be read just now: a lookup that must
  * tell "not there" from "not reached" reads cloudTree instead), with each file's
- * name, folder and address there by id, and its folders as a host's.
+ * name, folder and address there by id, and its folders as a host's. `enough`: as cloudTree has it.
  */
-export async function ownCloudTree(): Promise<{
+export async function ownCloudTree(enough: Enough): Promise<{
   signedIn: boolean;
   /** The sign-in or the tree couldn't be read: empty says nothing of what is there. */
   unread: boolean;
@@ -531,7 +639,7 @@ export async function ownCloudTree(): Promise<{
   const signedIn = acct.status === "signed-in";
   const none: CloudTree = { files: [], folders: [], trash: [] };
   let unread = acct.status === "unavailable" && !!acct.unreachable;
-  const { files, folders, trash } = signedIn ? await cloudTree(acct.user.id).catch(() => ((unread = true), none)) : none;
+  const { files, folders, trash } = signedIn ? await cloudTree(acct.user.id, enough).catch(() => ((unread = true), none)) : none;
   return {
     signedIn,
     unread,

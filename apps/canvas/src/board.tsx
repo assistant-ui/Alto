@@ -3,6 +3,7 @@
 // gesture becomes commands only when it is let go, as one step of undo (ops.ts). The bar, the tools, what is over the
 // selection and the settings are their own files, and get what they need from here.
 import { Add01Icon, AiSparklesIcon, CanvasIcon, MinusSignIcon, Redo02Icon, Settings01Icon, Share08Icon, Undo02Icon } from "@hugeicons/core-free-icons";
+import { useAppName } from "alto-ui/app-name";
 import { Confirm, Dialog, Icon, IconButton, Item as Row, Line, Menu, Notice, NumberPop, Tip, Toasts, useNarrow, type Connection, type Toast } from "alto-ui/kit";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { flushSync } from "react-dom";
@@ -13,7 +14,6 @@ import { Broken, generateBoard } from "./generate";
 import { align, around, boundsOf, distribute, endsOf, middle, snap, touches, turn, union, type Box, type Edge, type Guide, type Pt } from "./geometry";
 import { sendEvery } from "./glide";
 import type { Pictures } from "./items";
-import { useAppName } from "./name";
 import { batches, copies, inverse, newId, restack, settle, type Op } from "./ops";
 import type { Other } from "./overlay";
 import { held, Stage } from "./stage";

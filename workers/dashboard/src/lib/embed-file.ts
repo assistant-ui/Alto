@@ -49,8 +49,8 @@ export type EmbedFileDeps<App extends MayEmbed> = {
   origin: string;
   /** The file at an address, for the person signed in here (cloud.ts resolvePath). Throws the cloud's refusal (`code`). */
   resolve(path: string): Promise<FileAt>;
-  /** The app with this DID, ready to run (the build `hash` names, when this device has none). Throws when it can't be got. */
-  app(did: string, hash: string | undefined): Promise<App | null>;
+  /** The file's app, ready to run (the build its `hash` names, when this device has none). Throws when it can't be got. */
+  app(file: FileAt): Promise<App | null>;
 };
 
 /**
@@ -69,7 +69,7 @@ export async function fileToEmbed<App extends MayEmbed>(address: string, deps: E
   }
   let app: App | null;
   try {
-    app = await deps.app(file.app, file.hash);
+    app = await deps.app(file);
   } catch (e) {
     return { refused: e instanceof Error && e.message ? e.message : NOT_NOW };
   }

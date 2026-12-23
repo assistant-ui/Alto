@@ -64,7 +64,7 @@ export function WithSidebar({ sidebar, children }: { sidebar: ReturnType<typeof 
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   return (
     <>
-      <Split id="shell" at="right" size={SIZE} open={panel} onOpenChange={(next) => !phone && set(next)} side={<aside className="sidebar flex-1 min-h-0 flex flex-col" aria-label="Chat" ref={panel ? setSlot : undefined} />}>
+      <Split id="shell" at="right" size={SIZE} open={panel} onOpenChange={(next) => !phone && set(next)} side={<aside className="chat-side flex-1 min-h-0 flex flex-col" aria-label="Chat" ref={panel ? setSlot : undefined} />}>
         {children}
       </Split>
       {popup && !panel && (

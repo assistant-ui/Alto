@@ -1,21 +1,23 @@
 #!/usr/bin/env node
 // Whether alto-os.com serves this commit and loads, right after the deploy puts it live (scripts/deploy.mjs runs it
-// after the dashboard's promote, and rolls back when it fails). Signed out, two pages: / (Home, the shell as a guest)
-// and /explore/ (the landing page, its own build).
-//   1. By fetch: / carries this commit's <meta name="alto-build"> (ALTO_DEPLOY_SHA's first 12), and each page and every
-//      script, preloaded module and stylesheet it names answers 200 with its type. For some seconds after a promote some
-//      of Cloudflare's machines still run the version before, so what one of those answers is asked again, for up to
-//      SPREAD_MS: a 404 for a built file names the version that answered (Alto-Version, worker.ts), and this deploy's is
-//      ALTO_VERSION_ID. The version before's still answering then is "not-everywhere-yet"; a file this version itself
-//      doesn't answer with for OTHER_WAIT_MS is "asset-missing".
+// after the dashboard's promote, and rolls back when it fails). Signed out, the pages in PAGES: what a stranger gets of
+// the shell, and the landing page's own build (workers/dashboard/explore/), each held to the build it should be.
+//   1. By fetch: / carries this commit's <meta name="alto-build"> (ALTO_DEPLOY_SHA's first 12), each page is of its
+//      build, and it and every script, preloaded module and stylesheet it names answers 200, whole, with its type. For
+//      some seconds after a promote some of Cloudflare's machines still run the version before, and one answer can fail
+//      by itself, so each address is asked again for up to ASK_MS from its first try (ask()): one that answers in the
+//      end leaves a line here, and only one that doesn't is a problem. A 404 for a built file names the version that
+//      answered (Alto-Version, worker.ts), and this deploy's is ALTO_VERSION_ID: another's is "not-everywhere-yet",
+//      this one's "asset-missing".
 //   2. In a headless Chromium, when there is one (ALTO_VERIFY_CHROMIUM, else /usr/bin/chromium as the deploy runner's
 //      image has it, else Playwright's own): each page loads, throws nothing (an uncaught error or rejection) and draws
-//      something within 15 s; a load that fails is tried once more, fresh, and only both failing counts. A failed load
+//      its own content within 15 s (a page of the shell that crashes leaves the shell up, and may throw nothing here). A
+//      load that fails is tried once more, fresh, and only both failing counts. A failed load
 //      logs what it saw: the page's size, failed requests, console errors and a screenshot's path. A page that stops
 //      answering (a hung main thread) fails at once as hung, and every browser call has its own limit (Playwright's
 //      don't fire on a hung page). Without a browser it says so, and only the fetches count.
-// A deploy that passes spends ~1-5 s here. Only one that lags or fails waits: SPREAD_MS for the fetches, then up to
-// two loads a page of ~46 s each at their limits. All of it fits in ALTO_VERIFY_DEADLINE (a time in ms; deploy.mjs
+// A deploy that passes spends ~5-8 s here. Only one that lags or fails waits: ASK_MS an address, then up to
+// two loads a page of ~62 s each at their limits. All of it fits in ALTO_VERIFY_DEADLINE (a time in ms; deploy.mjs
 // gives its step's deadline less a margin for the rollback; else 200 s from the start): no wait is planned past it, a
 // second load that wouldn't fit isn't made, and at it the summary prints with what was found and "out-of-time", so
 // a check is never cut off without one.
@@ -23,7 +25,7 @@
 //   node scripts/verify-live.mjs [<site>]   (ALTO_DEPLOY_SHA set; default site https://alto-os.com)
 // Prints what it found, then `verify-live.mjs: {"ok":…,"problems":[…],"browser":…}`; exit 1 when a page failed or the
 // deadline came first.
-// Problems are fixed codes with the page ("/ build-mismatch", "/explore/ page-error x2"; a file's also name its path and
+// Problems are fixed codes with the page ("/ build-mismatch", "/privacy page-error x2"; a file's also name its path and
 // status: "/ asset-missing /assets/index-….js 404"): the deploy's error report carries them, never a page's own
 // words; those are in the output above it.
 import { existsSync } from "node:fs";
@@ -32,13 +34,26 @@ import { join } from "node:path";
 
 const SITE = (process.argv[2] ?? "https://alto-os.com").replace(/\/$/, "");
 const BUILD = (process.env.ALTO_DEPLOY_SHA ?? "").slice(0, 12);
-const PAGES = ["/", "/explore/"];
-/** How long the version before may still answer somewhere: 15 s wasn't enough once in 135 deploys (ER-3932). */
-const SPREAD_MS = 60_000;
+/**
+ * Each page's address, by address: the element its own content is in, and the build it is of ("shell", or "landing":
+ * its files are in /explore/assets/). `program`: asked for as a program does, not as a page load, which gets the landing
+ * page's own whoever else has the shell there (worker.ts shellFile). `press`: then this, which draws `then`.
+ */
+const PAGES = {
+  "/": { build: "shell", draws: ".home-dashboard" },
+  "/explore": { build: "shell", draws: ".explore-page .ex-explore" },
+  // The landing page's build: the text, then its Explore.
+  "/privacy": { build: "landing", program: true, draws: ".ex-legal", press: 'a.hs-navbar-link[href="/explore"]', then: ".ex-explore" },
+  // Where a stranger is refused: the landing page saying so, or the shell once Alto isn't for members only.
+  "/settings": { draws: ".ex-empty, .shell" },
+};
+/** Which build a page's HTML is of, by the script it names. */
+const buildOf = (html) => (/<script\b[^>]*\bsrc="\/explore\/assets\//.test(html) ? "landing" : "shell");
+/** How long an address is asked again: the version before may still answer somewhere, and 15 s wasn't enough once in 135 deploys (ER-3932). */
+const ASK_MS = 60_000;
 /** The dashboard version this deploy put live. */
 const VERSION = process.env.ALTO_VERSION_ID;
 const started = Date.now();
-const SPREAD_UNTIL = started + SPREAD_MS;
 const problems = [];
 const DEADLINE = Number(process.env.ALTO_VERIFY_DEADLINE) || started + 200_000;
 /** The page being checked, for a problem found at the deadline. */
@@ -59,27 +74,47 @@ const problem = (page, code, detail) => {
   problems.push(`${page} ${code}`);
   console.log(`verify ${page}: ${code}${detail ? `: ${detail}` : ""}`);
 };
-const get = (url) => fetch(url, { headers: { "cache-control": "no-cache" }, redirect: "follow", signal: AbortSignal.timeout(8_000) });
+
+/**
+ * What `url`, of `page`, answers: its text, once `faultOf` finds nothing wrong with an answer (its problem's code). A
+ * request that fails, a body that stalls or is cut off, a redirect and a fault are all asked again, for ASK_MS from the
+ * first try; then the last fault is a problem, and there is no text.
+ */
+async function ask(page, url, faultOf) {
+  const first = Date.now();
+  const words = ({ status, type, to, version, error }) => error ?? `${status} (${type || "no type"}${to ? `, to ${to}` : ""}${version ? `, version ${version}` : ""})`;
+  let failed;
+  for (let tries = 1, pause = 250; ; tries++, pause = Math.min(pause * 2, 2_000)) {
+    // The 8 s are for the body too.
+    const got = await fetch(url, { headers: { "cache-control": "no-cache" }, redirect: "manual", signal: AbortSignal.timeout(8_000) })
+      .then(async (res) => ({ ok: res.ok, status: res.status, type: res.headers.get("content-type") ?? "", to: res.headers.get("location"), version: res.headers.get("alto-version"), text: await res.text() }))
+      .catch((e) => ({ ok: false, status: 0, type: "", text: "", error: `no whole answer: ${e?.cause?.message ?? e?.message ?? e}` }));
+    const fault = faultOf(got);
+    const took = `${tries} tries, ${((Date.now() - first) / 1000).toFixed(1)} s`;
+    if (!fault) {
+      if (failed) console.log(`verify ${page}: ${url} answered after ${took} (at first ${failed})`);
+      return got.text;
+    }
+    failed ??= `${fault}: ${words(got)}`;
+    if (Date.now() + pause > Math.min(first + ASK_MS, DEADLINE - 5_000)) return void problem(page, fault, `${url} answered ${words(got)} after ${took}`);
+    await new Promise((r) => setTimeout(r, pause));
+  }
+}
 
 // 1. Fetches. / first, until it is this commit's build.
 const html = {};
-for (const page of PAGES) {
-  let res;
-  let text = "";
-  const until = page === "/" && BUILD ? Math.min(SPREAD_UNTIL, DEADLINE - 5_000) : 0;
-  for (;;) {
-    res = await get(SITE + page).catch((e) => ({ ok: false, status: 0, error: e }));
-    text = res.ok ? await res.text() : "";
+const read = async (page) => {
+  const { build: expected } = PAGES[page];
+  const text = await ask(page, SITE + page, ({ ok, status, text }) => {
+    if (!ok) return status >= 300 && status < 400 ? "redirected" : "unreachable";
     const build = /<meta name="alto-build" content="([^"]*)"/.exec(text)?.[1];
-    if (page !== "/" || !BUILD || build === BUILD || Date.now() > until) {
-      if (!res.ok) problem(page, "unreachable", res.error ? String(res.error.message ?? res.error) : `HTTP ${res.status}`);
-      else if (page === "/" && BUILD && build !== BUILD) problem(page, build ? "not-everywhere-yet" : "build-mismatch", `serves ${build ?? "no alto-build"}, not ${BUILD}, after ${SPREAD_MS / 1000} s`);
-      break;
-    }
-    await new Promise((r) => setTimeout(r, 300));
-  }
-  if (res.ok) html[page] = text;
-}
+    if (page === "/" && BUILD && build !== BUILD) return build ? "not-everywhere-yet" : "build-mismatch";
+    return expected && buildOf(text) !== expected ? "wrong-build" : undefined;
+  });
+  if (text !== undefined) html[page] = text;
+};
+await read("/");
+await Promise.all(Object.keys(PAGES).filter((page) => page !== "/").map(read));
 const assets = new Map();
 for (const [page, text] of Object.entries(html)) {
   const refs = [
@@ -91,37 +126,15 @@ for (const [page, text] of Object.entries(html)) {
 }
 /** A 404 for a built file by another version than this deploy's (one from before Alto-Version names none). */
 const byAnother = (status, version) => status === 404 && !!VERSION && version !== VERSION;
-// Its path and answer go in the problem, so a real miss says which file. Anything but another version's 404 (this
-// version's, a 5xx, no answer) is asked again for OTHER_WAIT_MS.
-const OTHER_WAIT_MS = 15_000;
+// Its path and answer go in the problem, so a real miss says which file.
 await Promise.all(
-  [...assets].map(async ([url, { page, type }]) => {
-    const first = Date.now();
-    let pause = 250;
-    let tries = 0;
-    for (;;) {
-      tries++;
-      const res = await get(url).catch((e) => ({ ok: false, status: 0, error: e }));
-      const got = res.headers?.get("content-type") ?? "";
-      await res.body?.cancel?.().catch(() => {});
-      const fault = !res.ok ? ["asset-missing", res.status || "unreachable"] : !got.includes(type) ? ["asset-type", got || "untyped"] : undefined;
-      if (!fault) {
-        if (tries > 1) console.log(`verify ${page}: ${url} answered after ${tries} tries, ${((Date.now() - first) / 1000).toFixed(1)} s`);
-        return;
-      }
-      const version = res.headers?.get("alto-version");
-      const lags = byAnother(res.status, version);
-      if (lags) fault[0] = "not-everywhere-yet";
-      if (Date.now() + pause > Math.min(lags ? SPREAD_UNTIL : first + OTHER_WAIT_MS, DEADLINE - 5_000)) {
-        const path = new URL(url).pathname;
-        problems.push(`${page} ${fault[0]} ${path} ${fault[1]}`);
-        console.log(`verify ${page}: ${fault[0]}: ${url} answered ${res.status || res.error?.message} (${got || "no type"}${version ? `, version ${version}` : ""}) after ${tries} tries`);
-        return;
-      }
-      await new Promise((r) => setTimeout(r, pause));
-      pause = Math.min(pause * 2, 4_000);
-    }
-  }),
+  [...assets].map(([url, { page, type }]) =>
+    ask(page, url, (got) => {
+      const { pathname } = new URL(url);
+      if (!got.ok) return `${byAnother(got.status, got.version) ? "not-everywhere-yet" : "asset-missing"} ${pathname} ${got.status || "unreachable"}`;
+      return got.type.includes(type) ? undefined : `asset-type ${pathname} ${got.type || "untyped"}`;
+    }),
+  ),
 );
 console.log(`verify: ${Object.keys(html).length} page(s) and ${assets.size} file(s) fetched in ${((Date.now() - started) / 1000).toFixed(1)}s`);
 
@@ -139,16 +152,22 @@ const within = (ms, promise, fallback) => Promise.race([promise.catch((e) => fal
 const STUCK = Symbol("stuck");
 
 /**
- * One signed-out load of `page` in a fresh context: whether it drew (#root holds something within DRAW_MS), what it
+ * One signed-out load of `page` in a fresh context: whether it drew (what PAGES says, within DRAW_MS each), what it
  * threw, and whether it stopped answering (hung); with what it saw for the log when it didn't draw or threw.
  */
 const DRAW_MS = 15_000;
 async function loadOnce(page, attempt) {
+  const { program, draws, press, then } = PAGES[page];
   const context = await within(3_000, browser.newContext(), STUCK);
   if (context === STUCK) return { loaded: false, drawn: false, thrown: [], hung: true };
   const say = (words) => console.log(`verify ${page} (load ${attempt}): ${words}`);
   // What it meets is in this log: the shell's own error report would count the check as a visitor.
   await context.route("**/api/guest-error-reports", (route) => route.fulfill({ status: 202 }));
+  if (program)
+    await context.route(SITE + page, async (route) => {
+      const asked = await route.fetch({ headers: { ...route.request().headers(), "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" } }).catch(() => undefined);
+      await (asked ? route.fulfill({ response: asked }) : route.abort()).catch(() => {});
+    });
   const thrown = [];
   const consoleErrors = [];
   const bad = [];
@@ -177,15 +196,11 @@ async function loadOnce(page, attempt) {
     );
     const loaded = went === "loaded";
     if (!loaded) say(went);
-    // Drawn: the app's own element holds something (a blocked or broken entry leaves #root empty). A cold isolate or a
+    // Drawn: the page's own content is there (a blocked or broken entry leaves #root empty). A cold isolate or a
     // file still reaching the edge can hold the first paint back for seconds, so it has DRAW_MS.
-    const drawn =
-      loaded &&
-      (await within(
-        DRAW_MS + 1_000,
-        tab.waitForFunction(() => (document.querySelector("#root")?.childElementCount ?? 0) > 0, null, { timeout: DRAW_MS, polling: 200 }).then(() => true),
-        false,
-      ));
+    const draw = (selector) => within(DRAW_MS + 1_000, tab.waitForFunction((s) => !!document.querySelector(s), selector, { timeout: DRAW_MS, polling: 200 }).then(() => true), false);
+    let drawn = loaded && (await draw(draws));
+    if (drawn && press) drawn = (await within(4_000, tab.click(press, { timeout: 3_000 }).then(() => true), false)) && (await draw(then));
     // What throws a moment after the first render.
     if (drawn) await new Promise((r) => setTimeout(r, 1_000));
     let hung = false;
@@ -218,15 +233,15 @@ async function loadOnce(page, attempt) {
 // loading.
 if (browser) {
   try {
-    for (const page of PAGES) {
+    for (const page of Object.keys(PAGES)) {
       if (!html[page]) continue;
       current = page;
       // A load that didn't draw or threw is tried once more, fresh: only both failing counts (a healthy build was
       // rolled back once for a first load that drew nothing in 8 s, 1495eb4c). A page that stopped answering isn't the
       // edge lagging: no second load.
       let r = await loadOnce(page, 1);
-      // A second load only when its ~46 s at the limits fit before the deadline.
-      if (!r.hung && (!r.drawn || r.thrown.length) && DEADLINE - Date.now() > 50_000) r = await loadOnce(page, 2);
+      // A second load only when its ~62 s at the limits fit before the deadline.
+      if (!r.hung && (!r.drawn || r.thrown.length) && DEADLINE - Date.now() > 66_000) r = await loadOnce(page, 2);
       if (r.hung) problems.push(`${page} hung`);
       else if (!r.loaded) problems.push(`${page} load-failed`);
       else if (!r.drawn) problems.push(`${page} ${r.lagged ? "blank not-everywhere-yet" : "blank"}`);

@@ -1,7 +1,6 @@
 // The explore page's words, per language. The choice is kept in localStorage; with none, the browser's languages pick.
 const en = {
   logIn: "Log in",
-  open: "Open Alto",
   cookies: "Cookies",
   privacy: "Privacy",
   terms: "Terms",
@@ -67,7 +66,6 @@ export const LANGUAGES: { code: string; name: string; english: string; strings: 
     english: "German",
     strings: {
       logIn: "Anmelden",
-      open: "Alto öffnen",
       cookies: "Cookies",
       privacy: "Datenschutz",
       terms: "Bedingungen",
@@ -130,7 +128,6 @@ export const LANGUAGES: { code: string; name: string; english: string; strings: 
     english: "Spanish",
     strings: {
       logIn: "Iniciar sesión",
-      open: "Abrir Alto",
       cookies: "Cookies",
       privacy: "Privacidad",
       terms: "Términos",
@@ -193,7 +190,6 @@ export const LANGUAGES: { code: string; name: string; english: string; strings: 
     english: "French",
     strings: {
       logIn: "Se connecter",
-      open: "Ouvrir Alto",
       cookies: "Cookies",
       privacy: "Confidentialité",
       terms: "Conditions",
@@ -256,7 +252,6 @@ export const LANGUAGES: { code: string; name: string; english: string; strings: 
     english: "Japanese",
     strings: {
       logIn: "ログイン",
-      open: "Alto を開く",
       cookies: "Cookie",
       privacy: "プライバシー",
       terms: "利用規約",
@@ -319,7 +314,6 @@ export const LANGUAGES: { code: string; name: string; english: string; strings: 
     english: "Chinese",
     strings: {
       logIn: "登录",
-      open: "打开 Alto",
       cookies: "Cookie",
       privacy: "隐私",
       terms: "条款",

@@ -13,13 +13,13 @@ import { forkPlan } from "./file-fork";
 import { forkFile, forkRefusal } from "./fork";
 import { builtListing } from "./hosted";
 import { callByDid } from "./backend";
-import { accountNow, CloudError, cloudPeople, driveChange, dropCloudTreeCache, filesUnread, peopleComing } from "./cloud";
+import { accountNow, CloudError, cloudPeople, driveChange, dropCloudTreeCache, filesUnread, FOLDERS, ownCloudTree, peopleComing } from "./cloud";
 import { liveWorkerHosts } from "./live-workers/hosts";
 import { parseHostInput } from "./live-workers/host-client";
 import { CLOUD, purgeAt } from "./live-workers/model";
 import { addHost, loadHosts } from "./live-workers/saved-hosts";
 import { deleteAsk, leaveAsk, type DeletePrompt } from "./delete-question";
-import { canLeave, DEVICE, deleteFile, deleteKind, fileIndex, filesSoFar, findFile, hasHistory, hostsOf, leaveFile, liveFileForLiveWorker, loadFileTree, loadTrash, mustAnswer, openApp, openHomeFile, purgeFile, restoreFile, type HomeFile } from "./files";
+import { canLeave, DEVICE, deleteFile, deleteKind, fileIndex, filesSoFar, findFile, hasHistory, hostsOf, leaveFile, liveFileForLiveWorker, loadFileTree, loadTrash, mustAnswer, openApp, openHomeFile, purgeFile, purgeFiles, restoreFile, type HomeFile } from "./files";
 import type { FileIndex, TrashedFile } from "../../../../packages/sdk/src/index.ts";
 import { createAnyFile, isCloudDraft } from "./picker";
 import { removeAppConfirm, removeAppsConfirm, updateLiveFile, type Eraser } from "./live-files";
@@ -35,6 +35,8 @@ import { STORE_ID } from "./tab-ids";
  * all there is, so it still gets the whole list, once every host has answered or been given up on.
  */
 export const BROWSE_ASKS_AGAIN = 10;
+/** The first build of Browse that knows of the cloud's apps that are still being asked (`filesComing`). To an older one the cloud isn't in until all are. */
+export const BROWSE_PARTS = 46;
 
 /** What the key of an app in alto.files.all() begins with, before its id here. The App Store's is STORE_ID. */
 const APP = "app:";
@@ -68,9 +70,11 @@ interface ListedApp {
  * on Home, in the grid or the dock, what of it is a favorite, and whether the person has the App Store. `soFar`: what is known within a moment,
  * each host still being asked or out of reach marked. Browse's also names who is in the shared cloud files (cloudPeople);
  * until that is known `peopleComing` says so, and Browse lists again. The cloud's state stays its files' own: Browse keeps
- * what it had of a host still being asked, so a rename or a delete wouldn't show.
+ * what it had of a host still being asked, so a rename or a delete wouldn't show. So `parts` doesn't call the cloud loading
+ * once some of its apps' files are in: `filesComing` has the apps, by DID, whose store is still being asked, and
+ * `filesSilent`, in words, and `silentDids` the ones whose store didn't answer.
  */
-export async function allFiles(self: string, soFar = false): Promise<FileIndex & { apps: ListedApp[]; newApp: true; newLocation: true; offHome: true; tools: true; opensHere: true; several: true; favorites: string[]; peopleComing?: true; store?: true; you?: { name: string; image?: string }; account?: { name: string; image?: string } | null }> {
+export async function allFiles(self: string, soFar = false, parts = false): Promise<FileIndex & { apps: ListedApp[]; newApp: true; newLocation: true; offHome: true; tools: true; opensHere: true; several: true; favorites: string[]; peopleComing?: true; filesComing?: string[]; filesSilent?: string; silentDids?: string[]; store?: true; you?: { name: string; image?: string }; account?: { name: string; image?: string } | null }> {
   // Who is signed in isn't waited for: until that is read the cloud is still being asked too.
   const people = () => {
     const account = accountNow();
@@ -78,14 +82,17 @@ export async function allFiles(self: string, soFar = false): Promise<FileIndex &
   };
   // Asked for beside the listing, and read once that is here.
   people();
-  const [t, apps, { hidden }, pins, saved, favorites] = await Promise.all([soFar ? filesSoFar() : loadFileTree(), listApps(), getHomeLayout(), getHomePins(), loadHosts(), getFavorites()]);
+  const [t, apps, { hidden }, pins, saved, favorites] = await Promise.all([soFar ? filesSoFar(parts) : loadFileTree(), listApps(), getHomeLayout(), getHomePins(), loadHosts(), getFavorites()]);
   const account = accountNow();
   const you = account.status === "signed-in" ? account.user : undefined;
   // Not another host's while the cloud's sign-in is unread.
   const first = account.status === "loading" ? undefined : accountsOf(account, saved)[0];
   const named = people();
   const coming = !!named && peopleComing(named) && t.files.some((f) => f.host === CLOUD && f.shared);
-  const index = fileIndex(t.files.filter((f) => f.app.bundleId !== self && !mayListFiles(f.app.bundleId)), liveWorkerHosts().map((h) => h.id), t.folders, apps, t.states, named?.files);
+  // Of the cloud, only these apps' files aren't in it.
+  const late = parts ? t.late : undefined;
+  const states = late ? new Map([...t.states].filter(([host]) => host !== CLOUD)) : t.states;
+  const index = fileIndex(t.files.filter((f) => f.app.bundleId !== self && !mayListFiles(f.app.bundleId)), liveWorkerHosts().map((h) => h.id), t.folders, apps, states, named?.files);
   const off = new Set(hidden);
   const pinned = new Set(pins.map((p) => p.key).filter((key) => !off.has(key)));
   // A pin names a file by its key, or by its live file here.
@@ -106,7 +113,10 @@ export async function allFiles(self: string, soFar = false): Promise<FileIndex &
     opensHere: true,
     several: true,
     favorites: [...new Set(favorites.map((id) => keys.get(id) ?? id))],
-    ...(coming ? { peopleComing: true as const } : {}),
+    // Nor is it known who is in the files still to come, and a Browse that doesn't read `filesComing` lists again on this.
+    ...(coming || late?.size ? { peopleComing: true as const } : {}),
+    ...(late?.size ? { filesComing: [...late] } : {}),
+    ...(late && !late.size && t.silentApps ? { filesSilent: t.silentApps, silentDids: [...t.silent!] } : {}),
     ...((await storeOpen()) ? { store: true } : {}),
     // Who is signed in, named there when `account` is left out.
     ...(you && (you.name ?? you.email) ? { you: { name: (you.name ?? you.email)!, ...(you.image ? { image: you.image } : {}) } } : {}),
@@ -187,7 +197,7 @@ export async function dropListed(list: string, ask: Ask, erase: Eraser): Promise
     return;
   }
   dropCloudTreeCache();
-  const tree = await loadFileTree();
+  const tree = await loadFileTree(undefined, keys);
   for (const key of keys) mustAnswer(tree, key);
   const files = tree.files.filter((f) => keys.includes(f.key) && !mayListFiles(f.app.bundleId));
   if (files.length !== keys.length) throw new CloudError("changed", "One of them is gone. Nothing was deleted.");
@@ -260,7 +270,7 @@ export async function liveFileToOpen(key: string): Promise<string | undefined> {
 /** alto.files.closeOpenWeb(key): closes a file alto.files.all() listed as open to the web. False when it's gone. */
 export async function closeOpenWebOf(key: string): Promise<boolean> {
   // By the file's app's DID, whether the app is on this device or not: the cloud closes it without a build.
-  const tree = await loadFileTree([]);
+  const tree = await loadFileTree([], [key]);
   mustAnswer(tree, key);
   const target = openWebTarget(tree.files, key);
   if (!target) return false;
@@ -328,7 +338,7 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
       if (shown && shown.some((s) => !all.some((t) => t.key === s?.key && t.deleted === s?.deleted))) {
         throw new CloudError("changed", "Trash changed since it was listed. Nothing was deleted.");
       }
-      for (const t of all) if (!shown || shown.some((s) => s.key === t.key)) await purgeFile(t);
+      await purgeFiles(shown ? all.filter((t) => shown.some((s) => s.key === t.key)) : all);
       return {};
     }
     const t = trash.find((x) => x.key === msg.key);
@@ -353,9 +363,9 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
     // HomePin). Home keeps its name and where it is, nothing of what is in it. `added`: false when it was there already.
     if (typeof msg.id === "string") {
       const host = str(msg.host) ?? CLOUD;
-      const tree = await loadFileTree([]);
-      if (tree.states.has(host)) throw filesUnread([host]);
-      const folder = tree.folders.find((d) => d.host === host && d.id === msg.id);
+      const { hostFolders, unread } = await ownCloudTree(FOLDERS);
+      if (unread) throw filesUnread([host]);
+      const folder = hostFolders.find((d) => d.host === host && d.id === msg.id);
       if (!folder) throw new CloudError("no-folder", "That folder is gone.");
       return { added: await addHomePin({ kind: "folder", id: folder.id, host, name: folder.name, look: { color: folder.color, icon: folder.icon } }) };
     }
@@ -372,7 +382,7 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
   }
   // The name the Files app showed is checked against the cloud's names now, not a listing from moments ago.
   if (typeof msg.from === "string") dropCloudTreeCache();
-  const tree = await loadFileTree(hostsOf(msg.key));
+  const tree = await loadFileTree(hostsOf(msg.key), typeof msg.key === "string" ? [msg.key] : undefined);
   mustAnswer(tree, msg.key);
   const all = tree.files;
   const f = all.find((x) => x.key === msg.key && (x.app.bundleId === self) === own);

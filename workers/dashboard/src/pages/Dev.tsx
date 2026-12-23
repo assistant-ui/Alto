@@ -1,109 +1,61 @@
-import { createElement, lazy, useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, useEffect, useRef, useState } from "react";
 import { LazyPart } from "../components/ErrorBoundary";
-import { Link, useNavigate, useParams } from "react-router";
-import { AssistantRuntimeProvider, ThreadListItemPrimitive, ThreadListPrimitive, useAuiState } from "@assistant-ui/react";
-import { ago } from "alto-ui/ago";
-import { AppIcon } from "../components/AppIcon";
-import { AppsEmpty } from "../components/AppsEmpty";
-import { Button, IconButton } from "../components/Button";
+import { useNavigate, useParams } from "react-router";
+import { AssistantRuntimeProvider, useAuiState } from "@assistant-ui/react";
+import { Button } from "../components/Button";
 import { useAppFilePicker } from "../components/DropToInstall";
 import { GooeyPlus, type GooeyAction } from "../components/GooeyPlus";
 import { ConfirmDialog } from "../components/HomeSheets";
-import { Icon } from "../components/Icon";
-import { Menu, MenuItem, MenuSeparator, MenuSub } from "../components/Menu";
+import { Menu, MenuItem, MenuSeparator } from "../components/Menu";
 import { Panels, usePanels } from "../components/Panels";
 import { downloadApp, getApp, listApps, onAppsChanged, type AppSummary, type InstalledApp } from "../lib/apps";
-import { loadCatalog, loadUnpublished, storeApp, storeBuild, useStoreAccess, type CatalogApp } from "../lib/catalog";
+import { loadCatalog, loadUnpublished, useStoreAccess, type CatalogApp } from "../lib/catalog";
 import { createDevApp, forkToDraft, removeDevApp, zipToDraft } from "../lib/dev-apps";
 import { listDevApps, onDevAppsChanged, promotedApp, type DevAppSummary } from "../lib/dev-store";
 import { newFile, openHomeFile } from "../lib/files";
 import type { LiveFile } from "../lib/live-files";
 import { appBytes } from "../lib/hosted";
-import { listRepoApps, runRepoApp, type RepoApp } from "../lib/repo-apps";
 import { openQuickOpen } from "../lib/sandbox";
-import { BROWSE_TRASH, openBrowse } from "../lib/open-browse";
 import { useFiles } from "../lib/use-files";
-import { useOpenApp, type StoreItem } from "../lib/use-open-app";
-import { copyOf } from "../../app-moves";
+import { useOpenApp } from "../lib/use-open-app";
 import type { DevApp } from "../lib/dev-store";
 import { isStarter } from "../lib/starter";
 import { PageSkeleton, SkeletonReveal } from "../components/SkeletonReveal";
 import { promoteDevApp } from "../lib/tools";
 import { useKept } from "../lib/use-kept";
-import { AGENTS_DOCS, EXAMPLES_APP } from "../name";
-import { SKILLS, type Skill } from "../lib/dev-skills";
-import { DevAsk, threadSlug, useChatAddress, useDevAssistant } from "./DevAsk";
+import { AGENTS_DOCS } from "../name";
+import { DevAsk, useChatAddress, useDevAssistant } from "./DevAsk";
 import { DevChat } from "./DevChat";
 import { AppBar, AppCode, AppPreview, DevBar, DevCode, DevLogs, DevLogsHead, DevPreview, Tool, useDevApp, useLogs } from "./DevWorkspace";
-import { devCount, iconTile } from "../components/looks";
-
-const devHomeNone = "dev-home-none mt-6 mx-0 mb-0 text-muted-foreground";
-
-const devGroup = "dev-group [&_h3]:m-0 [&_h3]:text-body [&_h3]:leading-body [&_h3]:font-book [&_h3]:text-ink [.dev-tabs+[role='tabpanel']>&]:mt-2 mt-6";
-
-const devHomeColumn = "dev-home-column w-full max-w-180 h-max min-h-full flex flex-col [container-type:inline-size]";
-
-const devHome = "dev-home flex-1 min-w-0 flex justify-center pt-4 px-6 pb-6 overflow-y-auto [&_.apps-empty]:mt-6 max-desk:pt-2 max-desk:px-4 max-desk:pb-4";
-
-const devCardDesc = "dev-card-desc text-ui leading-ui text-muted-foreground";
-
-const devCardTitle = "dev-card-title text-body leading-body font-book";
-
-const devCardText = "dev-card-text min-w-0 flex flex-col [&>span]:overflow-hidden [&>span]:text-ellipsis [&>span]:whitespace-nowrap";
-
-const devCardOpen = "dev-card-open focus-visible:[outline:2px_solid_var(--ring)] focus-visible:-outline-offset-2 [.dev_.dev-cards[data-view='list']_&]:[--icon:28px] [.dev_.dev-cards[data-view='list']_&]:py-2 [.dev_.dev-cards[data-view='list']_&]:pr-11 [.dev_.dev-cards[data-view='list']_&]:pl-2.5 [.dev_.dev-cards[data-view='list']_&]:border-transparent [.dev-cards[data-view='list']_&_.icon-tile]:rounded-sm [.dev_&]:[--icon:36px] [.dev_&]:w-full [.dev_&]:flex [.dev_&]:items-center [.dev_&]:gap-3 [.dev_&]:py-3 [.dev_&]:pr-11 [.dev_&]:pl-3.5 [.dev_&]:border [.dev_&]:border-border [.dev_&]:rounded-lg [.dev_&]:text-foreground [.dev_&]:[transition:border-color_150ms_ease-in-out,background-color_150ms_ease-in-out] [.dev_&:hover]:border-[color-mix(in_srgb,var(--fg)_20%,transparent)] [.dev_&:hover]:bg-muted [&_.icon-tile]:rounded-md [&&.dev-card-open]:[.dev_&[aria-current='true']]:bg-muted";
-
-const devCard = "dev-card relative min-w-0 [.dev_&>.icon-button]:right-3";
-
-const devCards = "dev-cards data-[view=list]:grid-cols-[1fr] data-[view=list]:gap-0.5 list-none mt-2 mx-0 mb-0 p-0 grid grid-cols-[repeat(auto-fill,minmax(min(100%,280px),1fr))] gap-2";
-
-const devSideFold = "dev-side-fold focus-visible:[outline:2px_solid_var(--ring)] focus-visible:-outline-offset-2 [.dev_&]:flex [.dev_&]:items-center [.dev_&]:gap-1 [.dev_&]:rounded-sm [.dev_&]:text-ink-subtle [.dev_&]:[transition:color_150ms_ease-in-out] [&&.dev-side-fold]:hover:text-foreground [&>svg]:[transition:transform_150ms_cubic-bezier(0.4,0,0.2,1)] [&[aria-expanded='true']>svg]:[transform:rotate(90deg)] motion-reduce:[&>svg]:[transition:none]!";
-
-const devSideHead = "dev-side-head flex-none h-7.5 flex items-center justify-between gap-1 py-0 pr-0.5 pl-2 [&>.icon-button]:opacity-0 [.dev-side-list:is(:hover,_:focus-within)_&>.icon-button]:opacity-100 [&>.icon-button[aria-expanded='true']]:opacity-100 no-hover:[&>.icon-button]:opacity-100";
-
-const devSideNav = "dev-side-nav flex-none flex flex-col gap-0.5 last:my-0 last:-mx-2 last:p-2 last:border-t last:border-t-border";
-
-const devSideLink = "dev-side-row [.dev_&]:flex-1 [.dev_&]:min-w-0 [.dev_&]:flex [.dev_&]:items-center [.dev_&]:gap-1.5 [.dev_&]:text-ink [.dev_&]:no-underline [.dev_&]:h-7.5 [.dev_&]:py-0 [.dev_&]:px-2 [.dev_&]:rounded-md [.dev_&]:[transition:background-color_150ms_ease-in-out] [.dev_.dev-side-nav>&]:flex-none [&>span]:min-w-0 [&>span]:overflow-hidden [&>span]:text-ellipsis [&>span]:whitespace-nowrap [&>svg]:flex-none [&>svg]:text-ink-secondary [&:is(:hover,_[aria-expanded='true'])]:bg-hover [&[aria-current]]:bg-fill-selected [&&.dev-side-row]:[&[aria-current]]:text-ink focus-visible:[outline:2px_solid_var(--ring)] focus-visible:-outline-offset-2 [&_.icon-tile]:[--icon:18px] [&_.icon-tile]:rounded-xs [.dev-side-item:is(:hover,_:focus-within)_&]:pr-8";
-
-const devSideRow = "dev-side-row [.dev_&]:min-w-0 [.dev_&]:flex [.dev_&]:items-center [.dev_&]:gap-1.5 [.dev_&]:text-ink [.dev_&]:no-underline [.dev_&]:h-7.5 [.dev_&]:py-0 [.dev_&]:px-2 [.dev_&]:rounded-md [.dev_&]:[transition:background-color_150ms_ease-in-out] [.dev_&]:flex-none [&>span]:min-w-0 [&>span]:overflow-hidden [&>span]:text-ellipsis [&>span]:whitespace-nowrap [&>svg]:flex-none [&>svg]:text-ink-secondary [&:is(:hover,_[aria-expanded='true'])]:bg-hover [&[aria-current]]:bg-fill-selected [&&.dev-side-row]:[&[aria-current]]:text-ink focus-visible:[outline:2px_solid_var(--ring)] focus-visible:-outline-offset-2 [&_.icon-tile]:[--icon:18px] [&_.icon-tile]:rounded-xs [.dev-side-item:is(:hover,_:focus-within)_&]:pr-8";
-
-const devSideItem = "dev-side-item relative flex";
 
 /** A menu under the button that opened it: Add's, the Chat page's Add tab's, a dev app's, an installed app's or a store app's. `side`: opened from the sidebar, not the page. */
-type DevMenu = { anchor: HTMLElement; side: boolean } & ({ kind: "add" } | { kind: "tabs" } | { kind: "app"; id: string } | { kind: "home"; id: string } | { kind: "store"; app: CatalogApp });
+type DevMenu = { anchor: HTMLElement; side: boolean } & ({ kind: "add" } | { kind: "tabs" } | { kind: "app"; id: string } | { kind: "home"; id: string });
 
 const AppInfo = lazy(() => import("../components/AppInfo").then((m) => ({ default: m.AppInfo })));
 const CreateAppDialog = lazy(() => import("../components/CreateAppDialog"));
 const AppFileDialog = lazy(() => import("../components/AppFileDialog"));
 
 /**
- * Developer, in panels (components/Panels.tsx): the dev apps in the left one, and in the main one either all of them
- * (/dev) or the one open to work on, running (/dev/<id>, DevWorkspace.tsx), with its code in the right panel and its
- * logs in the bottom one. Add, an app's menu and its dialogs are here, so the sidebar, the list and the open app share them.
- * /dev/chat is a conversation with the assistant as a page (DevChat.tsx), and /dev/chat/<thread> one already begun,
- * with the app it is about running in the right panel, where Add tab puts a Code toggle in the panel's header to see
- * its code instead: the sidebar's Chat starts one, and its Chats lists them all.
- * /dev/connectors is what the assistant works with (its skills), laid out as /dev is. The person's apps, their files
- * and the store are lists under the Chat page's plus. An
- * installed app opens as a dev app does (/dev/<its id>), to look at: itself running, beside the files of its build,
- * read-only. The sidebar also goes to Trash, in Browse. While it is put away, a
- * gooey plus beside the assistant has its first rows and Quick open.
+ * Chat, and the app being made, in panels (components/Panels.tsx). /chat is a conversation with the assistant as a
+ * page (DevChat.tsx), and /chat/<thread> one already begun, with the app it is about running in the right panel,
+ * where Add tab puts a Code toggle in the panel's header to see its code instead. /dev/<id> is one app open to work on,
+ * running (DevWorkspace.tsx), with its code in the right panel and its logs in the bottom one: a draft, or an installed
+ * app to look at, itself running beside the files of its build, read-only. An app's menu and its dialogs are here.
+ * There is no sidebar of its own: Alto's has Chat, and the conversations and drafts in its Recents (NavSidebar.tsx);
+ * the drafts, the assistant's skills and the repository's apps are in Library (Library.tsx). A gooey plus beside the
+ * assistant has Add and Quick open.
  */
 export function Dev() {
   const { id: param, thread } = useParams();
-  // /dev/chat and /dev/connectors name a page, not an app: a dev app's id starts "dev-", and any other id is an
-  // installed app's. /dev/store, /dev/apps and /dev/files were pages once: what they listed is under Chat's plus.
-  const inChat = param === "chat";
-  const inConnectors = param === "connectors";
+  // /chat names no app: at /dev/<id> a dev app's id starts "dev-", and any other id is an installed app's.
+  // /dev/store, /dev/apps and /dev/files were pages once: what they listed is under Chat's plus.
+  const inChat = param === undefined;
   const gone = param === "store" || param === "apps" || param === "files";
-  const id = inChat || inConnectors || gone ? undefined : param;
-  /** The skill a press on its card opened, in the right panel of Connectors. */
-  const [skillName, setSkillName] = useState<string>();
-  const skill = inConnectors ? SKILLS.find((s) => s.name === skillName) : undefined;
+  const id = inChat || gone ? undefined : param;
   const homeId = id && !id.startsWith("dev-") ? id : undefined;
   const navigate = useNavigate();
   useEffect(() => {
-    if (gone) navigate("/dev/chat", { replace: true });
+    if (gone) navigate("/chat", { replace: true });
   }, [gone]);
   const [apps, setApps] = useState<DevAppSummary[] | null>(null);
   const [installed, setInstalled] = useState<Set<string>>(new Set());
@@ -116,11 +68,6 @@ export function Dev() {
   const store = useStoreAccess();
   /** The repository's apps the store doesn't list yet: for members, as the store is. */
   const [unpublished, setUnpublished] = useState<CatalogApp[]>([]);
-  /** The repository's apps, on the dev server: undefined anywhere else, and until they load. */
-  const [repo, setRepo] = useState<RepoApp[]>();
-  useEffect(() => {
-    if (import.meta.env.DEV) void listRepoApps().then(setRepo, fail);
-  }, []);
   /** The store's apps, for their logos and Chat's Store: undefined while they load, an Error when they couldn't. */
   const [catalog, setCatalog] = useState<CatalogApp[] | Error>();
   /** Counts Chat's Store's Try again: each loads the catalog again. */
@@ -236,47 +183,11 @@ export function Dev() {
     }
   }
 
-  /**
-   * A store app's menu acts on the copy here, as Home's menu does; one that isn't here yet is added first, as opening
-   * it would. `then` gets the copy.
-   */
-  function onCopy(c: CatalogApp, doing: string, then: (app: AppSummary) => Promise<unknown> | void) {
-    const copy = copyOf(homeApps, c.id);
-    if (!copy) setStatus(`Adding ${c.name}…`);
-    void (copy ? Promise.resolve(copy) : storeApp(c))
-      .then(async (app) => {
-        await then(app);
-        setStatus((s) => (s === `Adding ${c.name}…` ? null : s));
-      })
-      .catch((e: unknown) => setStatus(`Could not ${doing} ${c.name}: ${e instanceof Error ? e.message : String(e)}`));
-  }
   const makeNew = async (appId: string) => {
     const app = await getApp(appId);
     if (!app) throw new Error("The app is no longer here.");
     return newFile(app);
   };
-  const storeNew = (c: CatalogApp) => {
-    const open = goFromHere();
-    onCopy(c, "make a file in", (app) => makeNew(app.id).then(open));
-  };
-  const storeInfo = (c: CatalogApp) =>
-    onCopy(c, "show", async (app) => setInfo(app.id));
-  /**
-   * A press on a repository app in the sidebar: the dev server runs it from its source with `alto dev` (and builds it
-   * again on every change to its folder), and its dev link opens (pages/DevRun.tsx).
-   */
-  const repoOpen = (app: RepoApp) => {
-    const at = window.location.href;
-    setStatus(`Building ${app.name} from the repository…`);
-    void runRepoApp(app.dir).then(
-      (link) => {
-        setStatus((s) => (s === `Building ${app.name} from the repository…` ? null : s));
-        if (window.location.href === at) navigate(link);
-      },
-      (e: unknown) => setStatus(`Could not run ${app.name}: ${e instanceof Error ? e.message : String(e)}`),
-    );
-  };
-  const storeDownload = (c: CatalogApp) => onCopy(c, "save", (app) => downloadApp(app.id));
   /**
    * Fork, in Developer: the app's newest build becomes a draft (forkToDraft), opened to edit unless the person went
    * elsewhere meanwhile. Nothing is added to Home, and the store's app stays as it is.
@@ -291,11 +202,6 @@ export function Dev() {
         (e: unknown) => setStatus(`Could not fork ${name}: ${e instanceof Error ? e.message : String(e)}`),
       );
   };
-  const storeFork = (c: CatalogApp) =>
-    forkInto(c.name, async () => {
-      const { bytes, version, build } = await storeBuild(c);
-      return [bytes, { did: c.id, name: c.name, version, build }];
-    });
   /** The same for an app here: the build it runs becomes the draft. */
   const homeFork = (a: AppSummary) =>
     forkInto(a.name, async () => {
@@ -305,7 +211,7 @@ export function Dev() {
     });
   const infoApp = info && homeApps.find((a) => a.id === info);
 
-  const toggleMenu = (anchor: HTMLElement, what: { kind: "add" } | { kind: "tabs" } | { kind: "app"; id: string } | { kind: "home"; id: string } | { kind: "store"; app: CatalogApp }) =>
+  const toggleMenu = (anchor: HTMLElement, what: { kind: "add" } | { kind: "tabs" } | { kind: "app"; id: string } | { kind: "home"; id: string }) =>
     setMenu((current) => (current?.anchor === anchor ? null : { ...what, anchor, side: anchor.closest(".dev-side") !== null }));
   const addMenu = (anchor: HTMLElement) => toggleMenu(anchor, { kind: "add" });
   const appMenu = (appId: string, anchor: HTMLElement) => toggleMenu(anchor, { kind: "app", id: appId });
@@ -330,28 +236,11 @@ export function Dev() {
     <AssistantRuntimeProvider runtime={assistant.runtime}>
       <div className="dev relative flex-1 min-w-0 min-h-0 flex text-ui leading-ui [&_:where(.dev-side-row,_.dev-side-fold,_.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:h-auto [&_:where(.dev-side-row,_.dev-side-fold,_.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:p-0 [&_:where(.dev-side-row,_.dev-side-fold,_.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[border:none] [&_:where(.dev-side-row,_.dev-side-fold,_.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[background:none] [&_:where(.dev-side-row,_.dev-side-fold,_.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:text-inherit [&_:where(.dev-side-row,_.dev-side-fold,_.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[font-family:inherit] [&_:where(.dev-side-row,_.dev-side-fold,_.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:text-[length:inherit] [&_:where(.dev-side-row,_.dev-side-fold,_.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[font-weight:inherit] [&_:where(.dev-side-row,_.dev-side-fold,_.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:[font-style:inherit] [&_:where(.dev-side-row,_.dev-side-fold,_.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:leading-[inherit] [&_:where(.dev-side-row,_.dev-side-fold,_.dev-file-open,_.dev-card-open,_.dev-name,_.dev-file-tab_button)]:text-left [&_:is(.dev-side-item,_.dev-card,_.dev-file)>.icon-button]:absolute [&_:is(.dev-side-item,_.dev-card,_.dev-file)>.icon-button]:top-1/2 [&_:is(.dev-side-item,_.dev-card,_.dev-file)>.icon-button]:right-[3px] [&_:is(.dev-side-item,_.dev-card,_.dev-file)>.icon-button]:[transform:translateY(-50%)] [&_:is(.dev-side-item,_.dev-card,_.dev-file)>.icon-button]:opacity-0 [&_:is(.dev-side-item,_.dev-card,_.dev-file):is(:hover,_:focus-within)>.icon-button]:opacity-100 [&&_:is(.dev-side-item,_.dev-card,_.dev-file)>.icon-button[aria-expanded='true']]:opacity-100 no-hover:[&_:is(.dev-side-item,_.dev-card,_.dev-file)>.icon-button]:opacity-100 [&_.panel-header-title>.icon-tile]:[--icon:20px] [&_.panel-header-title>.icon-tile]:my-0 [&_.panel-header-title>.icon-tile]:mx-1 [&_.panel-header-title>.icon-tile]:rounded-sm [.about-code>&]:h-full [.about-code>&>*]:flex-1 [.about-code>&>*]:min-w-0">
         <Panels
-          names={{ left: "apps", right: inChat ? "preview" : inConnectors ? "skill" : "code", bottom: "logs" }}
+          names={{ left: "apps", right: inChat ? "preview" : "code", bottom: "logs" }}
           // The code opens wide enough for its files beside the one open, and can be drawn out past the preview.
-          sizes={{ left: ["288px", "192px", "400px"], right: ["520px", "280px", "75%"] }}
+          sizes={{ right: ["520px", "280px", "75%"] }}
           defaultOpen={{ right: true }}
           keep="alto:dev-panels"
-          left={
-            <DevSide
-              apps={apps}
-              id={id}
-              addAnchor={menu?.kind === "add" && menu.side ? menu.anchor : undefined}
-              onAdd={addMenu}
-              menuOpen={menu?.kind === "app" && menu.side ? menu.id : undefined}
-              onMenu={appMenu}
-              installed={shownApps}
-              homeMenuOpen={menu?.kind === "home" && menu.side ? menu.id : undefined}
-              onHomeMenu={homeMenu}
-              repo={repo}
-              onRepoOpen={repoOpen}
-              at={inChat ? "chat" : inConnectors ? "connectors" : undefined}
-              onTrash={() => void openBrowse(BROWSE_TRASH).then(goFromHere(), fail)}
-            />
-          }
           right={
             inChat ? (
               app ? (
@@ -361,15 +250,12 @@ export function Dev() {
                   {showCode && <DevCode key={app.id} app={app} flush={flush} onApp={setApp} />}
                 </>
               ) : undefined
-            ) : skill ? (
-              <DevSkill skill={skill} />
             ) : working ? (
               <>{home ? <AppCode key={home.id} app={home} /> : app && <DevCode key={app.id} app={app} flush={flush} onApp={setApp} />}</>
             ) : undefined
           }
           bottom={working ? <DevLogs key={id} logs={logs} /> : undefined}
           headers={{
-            left: <DevSideTitle />,
             main: home ? (
               <AppBar
                 app={{ ...home, icon: logos.get(home.bundleId) ?? home.icon }}
@@ -390,8 +276,6 @@ export function Dev() {
                   <Tool icon="add-01" label="Add tab" aria-haspopup="menu" aria-expanded={menu?.kind === "tabs"} onClick={(e) => toggleMenu(e.currentTarget, { kind: "tabs" })} />
                 </>
               )
-            ) : skill ? (
-              skill.title
             ) : (
               "Code"
             ),
@@ -413,32 +297,13 @@ export function Dev() {
               gateway={assistant.gateway}
               onModel={assistant.setModel}
             />
-          ) : inConnectors ? (
-            <DevConnectors open={skill?.name} onOpen={setSkillName} />
-          ) : id === undefined ? (
-            <DevHome
-              apps={apps}
-              installed={installed}
-              status={status}
-              onAdd={addMenu}
-              addAnchor={menu?.kind === "add" && !menu.side ? menu.anchor : undefined}
-              onMenu={appMenu}
-              menuOpen={menu?.kind === "app" && !menu.side ? menu.id : undefined}
-              // One with no build uploaded, and no copy here, has nothing to open.
-              unpublished={(query) =>
-                storeList(unpublished, homeApps, query).items.map((s) => (s.added || s.app.latest ? s : { ...s, description: `No build yet · ${s.description}`, open: undefined }))
-              }
-              opening={opening}
-              onStoreMenu={(app, anchor) => toggleMenu(anchor, { kind: "store", app })}
-              storeMenuOpen={menu?.kind === "store" ? menu.app.id : undefined}
-            />
-          ) : home ? (
+          ) : id === undefined ? null : home ? (
             <AppPreview key={home.id} app={home} restart={restart} file={homeFile} onFile={(file) => setHomeFile(file && { app: home.id, file })} />
           ) : (homeId ? home : app) === null ? (
             <div className="dev-missing flex-1 flex flex-col items-center justify-center gap-1 p-4 text-center text-muted-foreground [&_h2]:m-0 [&_h2]:text-heading [&_h2]:font-book [&_h2]:text-foreground [&_p]:m-0 [&_.button]:mt-3">
               <h2>This app isn&apos;t here</h2>
               <p>It may have been deleted, or the link may be wrong.</p>
-              <Button className="secondary" onClick={() => navigate("/dev")}>
+              <Button className="secondary" onClick={() => navigate("/chat")}>
                 All apps
               </Button>
             </div>
@@ -495,17 +360,6 @@ export function Dev() {
             {!menuHome.remote && <MenuItem icon="git-fork" onClick={() => homeFork(menuHome)}>Fork to Drafts</MenuItem>}
           </Menu>
         )}
-        {menu?.kind === "store" && (
-          <Menu label={menu.app.name} anchor={menu.anchor} align="end" onClose={() => setMenu(null)}>
-            {!copyOf(homeApps, menu.app.id) && (
-              <MenuItem icon="grid-view" onClick={() => onCopy(menu.app, "add", () => setStatus(`Added ${menu.app.name} to your apps`))}>Add to Apps</MenuItem>
-            )}
-            <MenuItem icon="add-01" onClick={() => storeNew(menu.app)}>New</MenuItem>
-            <MenuItem icon="information-circle" onClick={() => storeInfo(menu.app)}>App info</MenuItem>
-            <MenuItem icon="download-01" onClick={() => storeDownload(menu.app)}>Download</MenuItem>
-            <MenuItem icon="git-fork" onClick={() => storeFork(menu.app)}>Fork to Drafts</MenuItem>
-          </Menu>
-        )}
         {infoApp && (
           <LazyPart>
             <AppInfo
@@ -555,7 +409,7 @@ export function Dev() {
               const gone = deleting.id;
               setDeleting(null);
               void removeDevApp(gone).then(
-                () => gone === id && navigate("/dev"),
+                () => gone === id && navigate("/chat"),
                 (e: Error) => setStatus(e.message),
               );
             }}
@@ -563,28 +417,6 @@ export function Dev() {
         )}
       </div>
     </AssistantRuntimeProvider>
-  );
-}
-
-/** The left panel's header: the way back to every app, and Quick open. On a phone the panel is a sheet, which a pick puts away. */
-function DevSideTitle() {
-  const { closeSheet } = usePanels();
-  return (
-    <>
-      <Link to="/dev" className="dev-side-title py-1 px-2.5 rounded-lg text-foreground text-heading leading-[24px] font-normal no-underline [transition:background-color_150ms_ease-in-out] hover:bg-hover focus-visible:[outline:2px_solid_var(--ring)] focus-visible:-outline-offset-2" onClick={closeSheet}>
-        Developer
-      </Link>
-      {/* Search, at the header's end beside the panel's toggle. */}
-      <Tool
-        icon="search-01"
-        label="Search"
-        className="dev-side-search ml-auto"
-        onClick={() => {
-          closeSheet();
-          openQuickOpen();
-        }}
-      />
-    </>
   );
 }
 
@@ -624,598 +456,3 @@ function DevGoo({ onOpen, onAdd }: {
   return /* Developer's: beside the assistant's critter (.ask-ai, 48px at 16px from the right), level with its middle, while the sidebar is put away. */ <GooeyPlus className="dev-goo [&.dev-goo]:fixed right-19 bottom-[calc(30px_+_var(--safe-bottom))] z-30" label="Developer menu" actions={actions} onOpen={onOpen} />;
 }
 
-/** A conversation with the assistant in the sidebar's Chats: its first question, which opens it on the Chat page (its address picks the thread), and Delete. */
-function DevSideChat({ at }: { at: boolean }) {
-  const { closeSheet } = usePanels();
-  const id = useAuiState((s) => s.threadListItem.id);
-  const title = useAuiState((s) => s.threadListItem.title) || "New chat";
-  const current = useAuiState((s) => s.threadListItem.id === s.threads.mainThreadId);
-  return (
-    <ThreadListItemPrimitive.Root className={devSideItem}>
-      <Link to={`/dev/chat/${threadSlug(id)}`} className={devSideLink} aria-current={at && current ? "page" : undefined} onClick={closeSheet}>
-        <span>{title}</span>
-      </Link>
-      <ThreadListItemPrimitive.Delete asChild>
-        <IconButton size="sm" icon="delete-02" label={`Delete chat: ${title}`} />
-      </ThreadListItemPrimitive.Delete>
-    </ThreadListItemPrimitive.Root>
-  );
-}
-
-/**
- * The left panel: Chat, Add and Developer's pages, over the conversations with the assistant (Chats), the apps (Apps)
- * and the dev apps (Drafts), each of which folds away, over Resources and Trash. Apps on the dev server are the
- * repository's (apps/), each run from its source by a press, so an edit to its folder shows here; anywhere else they
- * are the apps the person has.
- */
-function DevSide({ apps, id, addAnchor, onAdd, menuOpen, onMenu, installed, homeMenuOpen, onHomeMenu, repo, onRepoOpen, at, onTrash }: {
-  apps: DevAppSummary[] | null;
-  /** The app that's open. */
-  id: string | undefined;
-  /** The Add here that has its menu open: the row, or the one beside Drafts. */
-  addAnchor: HTMLElement | undefined;
-  onAdd: (anchor: HTMLElement) => void;
-  /** The app whose menu is open from its row. */
-  menuOpen: string | undefined;
-  onMenu: (id: string, anchor: HTMLElement) => void;
-  /** The apps the person has, as Home lists them. */
-  installed: AppSummary[];
-  /** The installed app whose menu is open from its row. */
-  homeMenuOpen: string | undefined;
-  onHomeMenu: (id: string, anchor: HTMLElement) => void;
-  /** The repository's apps, on the dev server (scripts/relay.ts REPO_SHOWN); a press runs one in dev mode. */
-  repo: RepoApp[] | undefined;
-  onRepoOpen: (app: RepoApp) => void;
-  /** The page that's open, when it is one of these. */
-  at: "chat" | "connectors" | undefined;
-  onTrash: () => void;
-}) {
-  const { closeSheet } = usePanels();
-  const [drafts, setDrafts] = useKept("alto:dev-side-drafts", true);
-  const [installs, setInstalls] = useKept("alto:dev-side-installed", true);
-  const [chats, setChats] = useKept("alto:dev-side-chats", true);
-  const anyChats = useAuiState((s) => s.threads.threadIds.length > 0);
-  // The thread on screen is one not asked anything yet: Chat's own, not one of Chats.
-  const fresh = useAuiState((s) => !s.threads.threadIds.includes(s.threads.mainThreadId));
-  const addRow = useRef<HTMLButtonElement>(null);
-  /** On a phone the panel is a sheet, which a pick puts away. */
-  const pick = (go: () => void) => () => {
-    closeSheet();
-    go();
-  };
-  return (
-    // Add and Home's places at the top, Resources and Trash at the bottom, and the drafts scroll between them.
-    <div className="dev-side flex-1 min-h-0 flex flex-col pt-1 px-2 pb-0">
-      {/* Resources and Trash, under a line the panel's width. */}
-      <div className={devSideNav}>
-        <Link to="/dev/chat" className={devSideRow} aria-current={at === "chat" && fresh ? "page" : undefined} onClick={closeSheet}>
-          <Icon name="message-01" />
-          Chat
-        </Link>
-        <button ref={addRow} type="button" className={devSideRow} aria-haspopup="menu" aria-expanded={addAnchor !== undefined && addAnchor === addRow.current} onClick={(e) => onAdd(e.currentTarget)}>
-          <Icon name="add-01" />
-          Add
-        </button>
-        <Link to="/dev/connectors" className={devSideRow} aria-current={at === "connectors" ? "page" : undefined} onClick={closeSheet}>
-          <Icon name="plug-01" />
-          Connectors
-        </Link>
-        {/* Agent sessions (Agents.tsx), which ask a person who is signed out to sign in. */}
-        <Link to="/agents" className={devSideRow}>
-          <Icon name="ai-magic" />
-          Agents
-        </Link>
-      </div>
-      <nav className="dev-side-list flex-1 min-h-0 flex flex-col gap-0.5 my-2 mx-0 overflow-y-auto [scrollbar-width:none] [&_p]:m-0 [&_p]:py-1.5 [&_p]:px-2.5 [&_p]:text-muted-foreground" aria-label="Chats and apps">
-        {anyChats && (
-          // Drafts, which folds its apps away, and Add at the row's end: there on hover, focus, an open menu or a
-          // touch screen.
-          <div className={devSideHead}>
-            <button type="button" className={devSideFold} aria-expanded={chats} onClick={() => setChats(!chats)}>
-              Chats
-              <Icon name="arrow-right-01" size={14} />
-            </button>
-          </div>
-        )}
-        {chats && <ThreadListPrimitive.Items>{() => <DevSideChat at={at === "chat"} />}</ThreadListPrimitive.Items>}
-        {(repo ?? installed).length > 0 && (
-          <div className={devSideHead}>
-            <button type="button" className={devSideFold} aria-expanded={installs} onClick={() => setInstalls(!installs)}>
-              Apps
-              <Icon name="arrow-right-01" size={14} />
-            </button>
-          </div>
-        )}
-        {installs && repo?.map((c) => (
-          <div key={c.dir} className={devSideItem}>
-            <button type="button" className={devSideLink} onClick={pick(() => onRepoOpen(c))}>
-              <AppIcon name={c.name} icon={c.icon} appKey={c.dir} />
-              <span>{c.name}</span>
-            </button>
-          </div>
-        ))}
-        {installs && !repo && installed.map((a) => (
-          <div key={a.id} className={devSideItem}>
-            <Link to={`/dev/${a.id}`} className={devSideLink} aria-current={a.id === id ? "page" : undefined} onClick={closeSheet}>
-              <AppIcon name={a.name} icon={a.icon} appKey={a.key} />
-              <span>{a.name}</span>
-            </Link>
-            <IconButton
-              size="sm"
-              icon="more-horizontal"
-              label={`More for ${a.name}`}
-              aria-haspopup="menu"
-              aria-expanded={homeMenuOpen === a.id}
-              onClick={(e) => onHomeMenu(a.id, e.currentTarget)}
-            />
-          </div>
-        ))}
-        <div className={devSideHead}>
-          <button type="button" className={devSideFold} aria-expanded={drafts} onClick={() => setDrafts(!drafts)}>
-            Drafts
-            <Icon name="arrow-right-01" size={14} />
-          </button>
-          <Tool
-            icon="add-01"
-            label="Add"
-            aria-haspopup="menu"
-            aria-expanded={addAnchor !== undefined && addAnchor !== addRow.current}
-            onClick={(e) => onAdd(e.currentTarget)}
-          />
-        </div>
-        {drafts && apps?.map((a) => (
-          <div key={a.id} className={devSideItem}>
-            <Link to={`/dev/${a.id}`} className={devSideLink} aria-current={a.id === id ? "page" : undefined} onClick={closeSheet}>
-              <AppIcon name={a.name} icon={a.icon} appKey={a.id} />
-              <span>{a.name}</span>
-            </Link>
-            <IconButton
-              size="sm"
-              icon="more-horizontal"
-              label={`More for ${a.name}`}
-              aria-haspopup="menu"
-              aria-expanded={menuOpen === a.id}
-              onClick={(e) => onMenu(a.id, e.currentTarget)}
-            />
-          </div>
-        ))}
-        {drafts && apps?.length === 0 && <p>No apps yet.</p>}
-      </nav>
-      <div className={devSideNav}>
-        <a className={devSideRow} href={EXAMPLES_APP} target="_blank" rel="noopener noreferrer" onClick={closeSheet}>
-          <Icon name="book-open-01" />
-          Resources
-        </a>
-        <button type="button" className={devSideRow} onClick={pick(onTrash)}>
-          <Icon name="delete-02" />
-          Trash
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/** Developer's cards as a grid or as list rows: kept on this device, as Home keeps its own. */
-type View = "grid" | "list";
-const VIEW_KEY = "alto:dev-view";
-function useView(): [View, (view: View) => void] {
-  const [view, setView] = useState<View>(() => {
-    try {
-      return localStorage.getItem(VIEW_KEY) === "list" ? "list" : "grid";
-    } catch {
-      return "grid";
-    }
-  });
-  return [
-    view,
-    (next) => {
-      setView(next);
-      try {
-        localStorage.setItem(VIEW_KEY, next);
-      } catch {
-        // Kept for this visit only.
-      }
-    },
-  ];
-}
-
-/**
- * A page's two filters, as Home's Filter has its own: one way a thing can be, and the other. With one chosen only
- * those show; with both or neither, everything does.
- */
-type Sides = ReadonlySet<boolean>;
-const passes = (on: Sides, is: boolean) => on.size !== 1 || on.has(is);
-const NO_SIDES: Sides = new Set();
-
-/**
- * A page's top in Developer: its title over a line about it, with a search over what it lists, Filter (whose menu
- * also has the grid and list choice), and its own buttons beside them.
- */
-function DevHead({ title, count, lede, search, query, onQuery, sides, on = NO_SIDES, onSides, view, onView, children }: {
-  title: string;
-  /** How many the page lists, small beside the title. */
-  count?: number;
-  lede: string;
-  /** What the search field is called. */
-  search: string;
-  query: string;
-  onQuery: (query: string) => void;
-  /** What Filter calls the things that are, and the things that aren't; without them its menu has the view alone. */
-  sides?: readonly [is: string, not: string];
-  on?: Sides;
-  onSides?: (on: Sides) => void;
-  view: View;
-  onView: (view: View) => void;
-  children?: ReactNode;
-}) {
-  const input = useRef<HTMLInputElement>(null);
-  const [filter, setFilter] = useState<HTMLElement | null>(null);
-  const chosen = sides ? [true, false].filter((side) => on.has(side)).map((side) => sides[side ? 0 : 1]) : [];
-  const views = (
-    <>
-      <MenuItem icon="grid-view" checked={view === "grid"} onClick={() => onView("grid")}>Grid</MenuItem>
-      <MenuItem icon="left-to-right-list-bullet" checked={view === "list"} onClick={() => onView("list")}>List</MenuItem>
-    </>
-  );
-  return (
-    // The title over its description, with search and Add beside them where the column has room, and under them where
-    // it hasn't.
-    <header className="dev-head flex items-center justify-between gap-6 [&_h2]:m-0 [&_h2]:text-title-lg [&_h2]:leading-[32px] [&_h2]:font-normal [&_h2]:tracking-[-0.01em] [&_p]:m-0 [&_p]:text-body [&_p]:leading-body [&_p]:text-muted-foreground @max-[576px]:flex-col @max-[576px]:items-stretch @max-[576px]:gap-3">
-      <div className="dev-head-text flex-1 min-w-0 flex flex-col gap-0.5">
-        <h2>
-          {title}
-          {count !== undefined && <span className={devCount}>{count}</span>}
-        </h2>
-        <p>{lede}</p>
-      </div>
-      <div className="dev-head-tools flex-none min-w-0 flex items-center gap-2 [&>button.icon-button]:w-8 [&>button.icon-button]:h-8">
-        {/* Search: a pill with a magnifier. Focus is a slightly darker border, with no ring. Clear, at its end: it
-           fades and grows in once there is text. */}
-        <label className="home-search [.dev-home_&]:flex-none [.dev-home_&]:w-55 @max-[576px]:[.dev-home_&]:flex-1 @max-[576px]:[.dev-home_&]:w-auto [flex:0_1_240px] min-w-0 h-8 flex items-center gap-2 py-0 px-3 border border-border rounded-full text-ink-subtle cursor-text [transition:border-color_150ms_ease-in-out] pr-1.5 focus-within:border-focus-line [&_svg]:flex-none [&_input]:flex-1 [&_input]:min-w-0 [&_input]:h-auto [&_input]:p-0 [&_input]:[border:none] [&_input]:rounded-none [&_input]:[outline:none] [&_input]:[background:none] [&.home-search]:[&_input]:text-ui [&.home-search]:[&_input]:leading-ui [&.home-search]:[&_input]:font-normal [&_input::placeholder]:text-placeholder [&_input::placeholder]:font-normal [&_input::placeholder]:opacity-100 motion-reduce:[transition:none]!">
-          <Icon name="search-01" />
-          <input ref={input} type="text" placeholder={search} aria-label={search} value={query} onChange={(e) => onQuery(e.target.value)} />
-          <IconButton
-            size="sm"
-            icon="cancel-01"
-            className="home-search-clear [button&]:[transition:opacity_150ms_ease-in-out,transform_150ms_ease-in-out,background-color_150ms_ease-in-out,color_150ms_ease-in-out] [button&]:opacity-0 [transform:scale(0.6)] pointer-events-none [button&[data-shown]]:opacity-100 data-shown:[transform:none] data-shown:pointer-events-auto"
-            label="Clear search"
-            data-shown={query ? "" : undefined}
-            tabIndex={query ? 0 : -1}
-            aria-hidden={!query}
-            onClick={() => {
-              onQuery("");
-              input.current?.focus();
-            }}
-          />
-        </label>
-        <IconButton
-          icon={sides ? "filter-horizontal" : view === "grid" ? "grid-view" : "left-to-right-list-bullet"}
-          data-badge={on.size > 0 ? "on" : "off"}
-          label={!sides ? "View" : chosen.length === 0 ? "Filter" : `Filter: ${chosen.join(", ")}`}
-          tip={sides ? "Filter" : "View"}
-          aria-haspopup="menu"
-          aria-expanded={filter !== null}
-          onClick={(e) => setFilter(filter ? null : e.currentTarget)}
-        />
-        {children}
-      </div>
-      {filter && (
-        <Menu label={sides ? "Filter" : "View"} anchor={filter} align="end" onClose={() => setFilter(null)}>
-          {sides && onSides && (
-            <>
-              {[true, false].map((side) => (
-                <MenuItem
-                  key={String(side)}
-                  checked={on.has(side)}
-                  keepOpen
-                  onClick={() => onSides(new Set(on.has(side) ? [...on].filter((o) => o !== side) : [...on, side]))}
-                >
-                  {sides[side ? 0 : 1]}
-                </MenuItem>
-              ))}
-              <MenuSeparator />
-              <MenuItem disabled={on.size === 0} keepOpen onClick={() => onSides(new Set())}>Reset</MenuItem>
-              <MenuSeparator />
-            </>
-          )}
-          {/* Beside Filter's choices, View is a submenu; alone, the menu is View. */}
-          {sides ? (
-            <MenuSub label="View" icon={view === "grid" ? "grid-view" : "left-to-right-list-bullet"}>
-              {views}
-            </MenuSub>
-          ) : (
-            views
-          )}
-        </Menu>
-      )}
-    </header>
-  );
-}
-
-/** A store app's card. Without `open` there is nothing of it to open: it only shows. */
-type StoreCard = Omit<StoreItem, "open"> & { open?: () => void };
-
-/** Store apps as cards: one opens its copy here, and is added first when there is none. */
-function StoreCards({ items, view, opening, onMenu, menuOpen }: {
-  items: StoreCard[];
-  view: View;
-  /** The store apps being added now. */
-  opening: string[];
-  onMenu: (app: CatalogApp, anchor: HTMLElement) => void;
-  /** The store app whose menu is open. */
-  menuOpen: string | undefined;
-}) {
-  return (
-    // As list rows: one to a line, with no edge until hovered.
-    <ul className={devCards} data-view={view}>
-      {items.map(({ app: c, added, description, open }) => (
-        <li key={c.id} className={devCard}>
-          <button type="button" className={devCardOpen} disabled={!open || opening.includes(c.id)} onClick={open}>
-            <AppIcon name={c.name} icon={c.icon} appKey={c.id} />
-            <span className={devCardText}>
-              <span className={devCardTitle}>{c.name}</span>
-              <span className={devCardDesc}>
-                {opening.includes(c.id) ? "Opening…" : `${added ? "Added · " : ""}${description ?? ""}`}
-              </span>
-            </span>
-          </button>
-          {open && (
-            <IconButton
-              size="sm"
-              icon="more-horizontal"
-              label={`More for ${c.name}`}
-              aria-haspopup="menu"
-              aria-expanded={menuOpen === c.id}
-              onClick={(e) => onMenu(c, e.currentTarget)}
-            />
-          )}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-/** A skill's text in parts: a heading, a paragraph, a list, a table, a picture (a line that is one SVG) or fenced code. */
-type SkillPart =
-  | { kind: "heading" | "text" | "image"; text: string }
-  | { kind: "list"; ordered: boolean; items: string[] }
-  | { kind: "table"; rows: string[][] }
-  | { kind: "code"; lang: string; text: string };
-
-function skillParts(body: string): SkillPart[] {
-  const parts: SkillPart[] = [];
-  const lines = body.split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const last = parts[parts.length - 1];
-    const item = /^(?:(-)|\d+\.) (?:\[ \] )?(.*)$/.exec(line);
-    if (line.startsWith("```")) {
-      const end = lines.indexOf("```", i + 1);
-      parts.push({ kind: "code", lang: line.slice(3).trim(), text: lines.slice(i + 1, end < 0 ? undefined : end).join("\n") });
-      i = end < 0 ? lines.length : end;
-    } else if (line.startsWith("## ")) parts.push({ kind: "heading", text: line.slice(3) });
-    else if (item) {
-      const ordered = !item[1];
-      if (last?.kind === "list" && last.ordered === ordered) last.items.push(item[2]);
-      else parts.push({ kind: "list", ordered, items: [item[2]] });
-    } else if (line.startsWith("|")) {
-      // The rule under a table's head (|---|---|) is not a row.
-      if (/^[|\s:-]+$/.test(line)) continue;
-      const cells = line.slice(1, line.endsWith("|") ? -1 : undefined).split("|").map((c) => c.trim());
-      if (last?.kind === "table") last.rows.push(cells);
-      else parts.push({ kind: "table", rows: [cells] });
-    } else if (line.startsWith("<svg")) parts.push({ kind: "image", text: line });
-    else if (line.trim()) parts.push({ kind: "text", text: line });
-  }
-  return parts;
-}
-
-/** A line's words, with what it marks: **strong** and `code`. */
-function words(text: string): ReactNode {
-  return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/).map((t, i) =>
-    t.startsWith("**") ? <strong key={i}>{t.slice(2, -2)}</strong> : t.startsWith("`") && t.length > 1 ? <code key={i}>{t.slice(1, -1)}</code> : t,
-  );
-}
-
-/** Code in the editor's colours (lib/highlight.ts), once its grammar is in; plain until then, and for a kind with none. */
-function SkillCode({ lang, text }: { lang: string; text: string }) {
-  const [html, setHtml] = useState<string>();
-  useEffect(() => {
-    let stale = false;
-    void import("../lib/highlight").then((m) => m.highlighterFor(`a.${lang}`)).then((paint) => !stale && paint && setHtml(paint(text)), () => {});
-    return () => {
-      stale = true;
-    };
-  }, [lang, text]);
-  return html === undefined ? <pre tabIndex={0}>{text}</pre> : <pre tabIndex={0} dangerouslySetInnerHTML={{ __html: html }} />;
-}
-
-/** A skill as it reads, in the shell's type: headings, paragraphs, lists and tables, code in colour, and an SVG as the picture over its code. */
-function DevSkill({ skill }: { skill: Skill }) {
-  return (
-    <div className="dev-skill flex-1 min-h-0 overflow-auto p-4 text-body leading-body text-ink [&_p]:mt-0 [&_p]:mx-0 [&_p]:mb-3 [&_ul]:mt-0 [&_ul]:mx-0 [&_ul]:mb-3 [&_ol]:mt-0 [&_ol]:mx-0 [&_ol]:mb-3 [&_figure]:mt-0 [&_figure]:mx-0 [&_figure]:mb-3 [&>pre]:mt-0 [&>pre]:mx-0 [&>pre]:mb-3 [&_h3]:mt-5 [&_h3]:mx-0 [&_h3]:mb-2 [&_h3]:text-heading [&_h3]:leading-heading [&_h3]:font-medium [&_figure]:flex [&_figure]:flex-col [&_figure]:items-start [&_figure]:gap-2 [&_figure_pre]:self-stretch [&_figure_pre]:m-0 [&_:is(ul,_ol)]:pl-5 [&_strong]:font-medium [&_:is(p,_li,_td,_th)_code]:py-px [&_:is(p,_li,_td,_th)_code]:px-1 [&_:is(p,_li,_td,_th)_code]:rounded-xs [&_:is(p,_li,_td,_th)_code]:bg-muted [&_:is(p,_li,_td,_th)_code]:not-italic [&_:is(p,_li,_td,_th)_code]:font-normal [&_:is(p,_li,_td,_th)_code]:text-caption [&_:is(p,_li,_td,_th)_code]:leading-caption [&_:is(p,_li,_td,_th)_code]:font-mono [&_table]:w-full [&_table]:border-collapse [&_table]:text-ui [&_table]:leading-ui [&&_:is(th,_td)]:py-1.5 [&&_:is(th,_td)]:pr-3 [&&_:is(th,_td)]:pl-0 [&_:is(th,_td)]:border-b [&_:is(th,_td)]:border-b-line [&_:is(th,_td)]:text-left [&_:is(th,_td)]:align-top [&_:is(th,_td)]:whitespace-nowrap [&_th]:text-muted-foreground [&_th]:font-normal [&_li+li]:mt-1.5 [&_pre]:max-h-80 [&_pre]:p-3 [&_pre]:overflow-auto [&_pre]:border [&_pre]:border-line [&_pre]:rounded-md [&_pre]:not-italic [&_pre]:font-normal [&_pre]:text-caption [&_pre]:leading-ui [&_pre]:font-mono [&_pre]:whitespace-pre [&_figure_pre]:whitespace-pre-wrap [&_figure_pre]:wrap-anywhere [&_pre:focus-visible]:[outline:2px_solid_var(--ring)] [&_pre:focus-visible]:-outline-offset-2">
-      <p className="dev-skill-lede [.dev-skill_&]:mb-4 [.dev-skill_&]:text-muted-foreground">{skill.description}</p>
-      {skillParts(skill.body).map((part, i) =>
-        part.kind === "heading" ? (
-          <h3 key={i}>{part.text}</h3>
-        ) : part.kind === "text" ? (
-          <p key={i}>{words(part.text)}</p>
-        ) : part.kind === "list" ? (
-          createElement(part.ordered ? "ol" : "ul", { key: i }, part.items.map((item) => <li key={item}>{words(item)}</li>))
-        ) : part.kind === "table" ? (
-          // A table scrolls sideways in a narrow panel.
-          <div key={i} className="dev-skill-table mt-0 mx-0 mb-3 overflow-x-auto">
-            <table>
-              <thead>
-                <tr>
-                  {part.rows[0].map((cell) => (
-                    <th key={cell}>{words(cell)}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {part.rows.slice(1).map((row) => (
-                  <tr key={row[0]}>
-                    {row.map((cell, n) => (
-                      <td key={n}>{words(cell)}</td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : part.kind === "code" ? (
-          <SkillCode key={i} lang={part.lang} text={part.text} />
-        ) : (
-          <figure key={i}>
-            <img src={`data:image/svg+xml,${encodeURIComponent(part.text)}`} alt="" width={64} height={64} />
-            <SkillCode lang="svg" text={part.text} />
-          </figure>
-        ),
-      )}
-    </div>
-  );
-}
-
-/**
- * /dev/connectors: what Developer's assistant works with beyond its tools, as cards. Its skills (lib/dev-skills.ts)
- * are here: each is how to do one kind of work, which the assistant reads when that work comes up.
- */
-function DevConnectors({ open, onOpen }: { open: string | undefined; onOpen: (skill: string) => void }) {
-  const { isOpen, toggle } = usePanels();
-  // A press on a skill shows it: the right panel opens once it has the skill to show.
-  const [pressed, setPressed] = useState(0);
-  useEffect(() => {
-    if (pressed && !isOpen("right")) toggle("right");
-  }, [pressed]);
-  const [query, setQuery] = useState("");
-  const [view, setView] = useView();
-  const wanted = query.trim().toLowerCase();
-  const shown = SKILLS.filter((s) => `${s.title} ${s.description}`.toLowerCase().includes(wanted));
-  return (
-    // /dev: a column of cards under the title's line.
-    <div className={devHome}>
-      <div className={devHomeColumn}>
-        <DevHead title="Connectors" lede="What the assistant brings to its work." search="Search connectors" query={query} onQuery={setQuery} view={view} onView={setView} />
-        {shown.length > 0 && (
-          <section className={devGroup} aria-label="Skills">
-            <h3>
-              Skills
-              <span className={devCount}>{shown.length}</span>
-            </h3>
-            <ul className={devCards} data-view={view}>
-              {shown.map((s) => (
-                <li key={s.name} className={devCard}>
-                  <button
-                    type="button"
-                    className={devCardOpen}
-                    aria-current={open === s.name ? "true" : undefined}
-                    onClick={() => {
-                      onOpen(s.name);
-                      setPressed((n) => n + 1);
-                    }}
-                  >
-                    <span className={`${iconTile} dev-skill-tile bg-muted [.dev-card-open_&.icon-tile]:text-muted-foreground`}>
-                      <Icon name="sparkles" size={18} />
-                    </span>
-                    <span className={devCardText}>
-                      <span className={devCardTitle}>{s.title}</span>
-                      <span className={devCardDesc}>{s.description}</span>
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-        {shown.length === 0 && <p className={devHomeNone}>No connectors match.</p>}
-      </div>
-    </div>
-  );
-}
-
-/**
- * /dev: every dev app as a card, under its title, with a search over them and Add beside it. Under them, for members,
- * the repository's apps the store doesn't list yet.
- */
-function DevHome({ apps, installed, status, onAdd, addAnchor, onMenu, menuOpen, unpublished, opening, onStoreMenu, storeMenuOpen }: {
-  apps: DevAppSummary[] | null;
-  installed: Set<string>;
-  status: string | null;
-  onAdd: (anchor: HTMLElement) => void;
-  /** The Add button here that has its menu open. */
-  addAnchor: HTMLElement | undefined;
-  onMenu: (id: string, anchor: HTMLElement) => void;
-  /** The app whose menu is open from its card. */
-  menuOpen: string | undefined;
-  /** The unpublished apps matching a search, as the store lists its own. */
-  unpublished: (query: string) => StoreCard[];
-  /** The unpublished apps being added now. */
-  opening: string[];
-  onStoreMenu: (app: CatalogApp, anchor: HTMLElement) => void;
-  /** The unpublished app whose menu is open. */
-  storeMenuOpen: string | undefined;
-}) {
-  const navigate = useNavigate();
-  const [query, setQuery] = useState("");
-  const [on, setOn] = useState<Sides>(new Set());
-  const [view, setView] = useView();
-  const wanted = query.trim().toLowerCase();
-  const repo = unpublished(query).filter((s) => passes(on, s.added));
-  // The newest work first.
-  const shown = apps?.filter((a) => a.name.toLowerCase().includes(wanted) && passes(on, Boolean(promotedApp(a, installed)))).sort((a, b) => b.updatedAt - a.updatedAt);
-
-  return (
-    <div className={devHome}>
-      <div className={devHomeColumn}>
-        <DevHead title="Developer" lede="Make apps and run them, each in its own sandbox." search="Search apps" query={query} onQuery={setQuery} sides={["On the home screen", "Not on the home screen"]} on={on} onSides={setOn} view={view} onView={setView}>
-          <Button icon="add-01" className="dev-add [.dev_&]:py-0 [.dev_&]:pr-2.5 [.dev_&]:pl-3 [.dev_.dev-head_&]:min-h-8 [.dev_.dev-head_&]:gap-1 [.dev_.dev-head_&]:py-0 [.dev_.dev-head_&]:pr-2 [.dev_.dev-head_&]:pl-2.5 [&>svg:last-child]:opacity-70" aria-haspopup="menu" aria-expanded={addAnchor !== undefined} onClick={(e) => onAdd(e.currentTarget)}>
-            Add
-            <Icon name="arrow-down-01" size={12} />
-          </Button>
-        </DevHead>
-        {status && <p className="dev-home-status mt-6 mx-0 mb-0 text-muted-foreground" role="status">{status}</p>}
-
-        {shown && shown.length > 0 && (
-          <section className={devGroup} aria-label="Drafts">
-            <h3>Drafts</h3>
-            <ul className={devCards} data-view={view}>
-              {shown.map((a) => (
-                <li key={a.id} className={devCard}>
-                  <button type="button" className={devCardOpen} onClick={() => navigate(`/dev/${a.id}`)}>
-                    <AppIcon name={a.name} icon={a.icon} appKey={a.id} />
-                    <span className={devCardText}>
-                      <span className={devCardTitle}>{a.name}</span>
-                      <span className={devCardDesc}>
-                        {promotedApp(a, installed) ? "On the home screen · " : ""}Edited {ago(a.updatedAt)}
-                      </span>
-                    </span>
-                  </button>
-                  <IconButton
-                    size="sm"
-                    icon="more-horizontal"
-                    label={`More for ${a.name}`}
-                    aria-haspopup="menu"
-                    aria-expanded={menuOpen === a.id}
-                    onClick={(e) => onMenu(a.id, e.currentTarget)}
-                  />
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-        {apps?.length === 0 ? (
-          <AppsEmpty title="No apps yet">Create one, drop an app file here, or have an agent build one.</AppsEmpty>
-        ) : (
-          shown?.length === 0 && repo.length === 0 && <p className={devHomeNone}>No apps match.</p>
-        )}
-        {repo.length > 0 && (
-          <section className={devGroup} aria-label="Unpublished">
-            <h3>Unpublished</h3>
-            <StoreCards items={repo} view={view} opening={opening} onMenu={onStoreMenu} menuOpen={storeMenuOpen} />
-          </section>
-        )}
-      </div>
-    </div>
-  );
-}

@@ -19,6 +19,7 @@
 import "./styles.css";
 import { alto } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
+import { AppName } from "alto-ui/app-name";
 import { Button, confirm, Textarea } from "alto-ui";
 import { History } from "lucide-react";
 import { DiffRows, LineCounts, lineDiff, patchLines, tally, type DiffLine } from "alto-ui/diff";
@@ -202,7 +203,7 @@ function ListScreen({ s }: { s: Extract<Shown, { name: "list" }> }) {
       </Section>
     );
   return (
-    <Screen header={<Header title="Blueprints" />}>
+    <Screen header={<Header title={<AppName />} />}>
       {waiting.length > 0 && <Section title="Waiting for you">{waiting.map((p) => change(p, `${p.edit ? ` · version ${p.version}` : ""}${p.revision > 1 ? " · revised" : ""}`))}</Section>}
       {group("Philosophy", blueprints.filter((b) => b.kind === "philosophy"))}
       {group("Specs", blueprints.filter((b) => b.kind === "spec"))}
@@ -852,7 +853,7 @@ function screenOf(s: Shown) {
 }
 
 const Problem = ({ text, back }: { text: string; back?: string }) => (
-  <Screen header={<Header title="Blueprints" back={back} />}>
+  <Screen header={<Header title={<AppName />} back={back} />}>
     <Quiet>{text}</Quiet>
   </Screen>
 );

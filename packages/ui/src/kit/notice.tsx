@@ -2,7 +2,7 @@ import { Alert02Icon, AlertCircleIcon, CheckmarkCircle02Icon, InformationCircleI
 import { useEffect, useState, type ReactNode } from "react";
 import { cx, IconButton } from "./index";
 import { Icon, type AnyIcon } from "./icons";
-import { Fold } from "./motion";
+import { Fold } from "./fold";
 
 const ICONS = { info: InformationCircleIcon, good: CheckmarkCircle02Icon, warning: Alert02Icon, problem: AlertCircleIcon };
 

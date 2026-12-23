@@ -9,6 +9,7 @@ import "./styles.css";
 import { CanvasIcon } from "@hugeicons/core-free-icons";
 import { alto, CloudError, type LiveText, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
+import { useAppName } from "alto-ui/app-name";
 import { Icon, Skeleton, SkeletonReveal, Waiting, type Connection } from "alto-ui/kit";
 import { sameItems, useKept } from "alto-ui/shared-kept";
 import { useCanWrite } from "alto-ui/live";
@@ -19,7 +20,6 @@ import { addItems, changeItems, DEFAULTS, itemOf, removeItems, settingsOf, type 
 import type { Commands } from "../backend/src/host";
 import { Board, type Send } from "./board";
 import { EMPTY, LINK_CHARS, LINK_IMAGE_CHARS, merge, parse, stampNow, textOf, type Linked } from "./link";
-import { useAppName } from "./name";
 import { batches, newId } from "./ops";
 import { ShareByLink } from "./share";
 import { welcome, WELCOME_FILE } from "./welcome";

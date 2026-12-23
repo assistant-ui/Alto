@@ -7,7 +7,6 @@ import { createPortal } from "react-dom";
 import { AssistantRuntimeProvider } from "@assistant-ui/react";
 import { DevAsk, useDevAssistant } from "../pages/DevAsk";
 import { ChatComposer } from "../pages/DevChat";
-import { AltoFace } from "./AltoFace";
 
 export default function AltoChat({ slot, ...docked }: { slot: HTMLElement | null; open: boolean; onClose: () => void; closeIcon: "sidebar-right" | "cancel-01"; onDock?: () => void }) {
   const assistant = useDevAssistant(true);
@@ -15,7 +14,7 @@ export default function AltoChat({ slot, ...docked }: { slot: HTMLElement | null
   const composer = <ChatComposer placeholder="Describe an app" model={assistant.model} onModel={assistant.setModel} gateway={assistant.gateway} />;
   return (
     <AssistantRuntimeProvider runtime={assistant.runtime}>
-      {slot && createPortal(<DevAsk title="Alto" face={(size) => <AltoFace size={size} />} onNew={assistant.startNew} docked={{ ...docked, composer }} />, slot)}
+      {slot && createPortal(<DevAsk title="Alto" onNew={assistant.startNew} docked={{ ...docked, composer }} />, slot)}
     </AssistantRuntimeProvider>
   );
 }

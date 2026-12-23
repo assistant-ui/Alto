@@ -23,7 +23,6 @@ import { readWbn } from "./swbn/wbn";
 import { hex } from "./swbn/digest";
 import { readBundleAt, type BundleAt } from "./read-hosted";
 import { didSource, hostedOverPin, keepPin } from "./app-source";
-import { alreadyOffered } from "./offered";
 
 /**
  * Whether an app's sandbox can read a bundle at `url` itself: https on a public host (or a dev server's), and not in
@@ -266,7 +265,7 @@ export async function installFrom(
   if (moved && moved.bundleId !== did) return moved;
   // Asked before anything is read: a no is the answer, not a reason to download it whole.
   if (did) await allowed(did);
-  const known = did ? alreadyOffered : allowed;
+  const known = did ? async () => {} : allowed;
   if (servedFrom(url)) {
     const hosted = installHosted(url, source, did, { followsUrl, expectedHash: hash, allowed: known, fromLink });
     const got = await (fallBack ? hosted.catch(() => null) : hosted);

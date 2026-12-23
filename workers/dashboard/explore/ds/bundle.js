@@ -348,7 +348,7 @@
       onSelect: pick, filters: p.filters, filter: p.filterTab, onFilterChange: p.onFilterChange,
       empty: q[0] ? (p.emptyLabel || 'Nothing matches “' + q[0].trim() + '”') : (p.emptyLabel || 'Nothing to search yet')
     }));
-    return window.ReactDOM && ReactDOM.createPortal ? ReactDOM.createPortal(node, document.body) : node;
+    return window.ReactDOM && ReactDOM.createPortal ? ReactDOM.createPortal(node, document.querySelector("[data-ds-root]") || document.body) : node;
   }
 
   function Tooltip(p) {
@@ -1461,7 +1461,7 @@
         })),
         h('div', { className: 'hs-cookies-foot' },
           h(Button, { variant: 'primary', size: 'lg', onClick: function () { if (p.onChange) p.onChange(v); p.onClose(); } }, p.doneLabel || 'Done'))));
-    return window.ReactDOM && ReactDOM.createPortal ? ReactDOM.createPortal(node, document.body) : node;
+    return window.ReactDOM && ReactDOM.createPortal ? ReactDOM.createPortal(node, document.querySelector("[data-ds-root]") || document.body) : node;
   }
 
   function LanguagePicker(p) {

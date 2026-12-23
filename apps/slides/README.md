@@ -12,8 +12,7 @@ is code. A slide whose only lines are an h1 and up to two short lines is a title
 - **The file** (`backend/`): the deck is one Markdown text in the LiveWorker's SQLite, with a revision that goes up on
   every change. `backend/src/deck.ts` splits it into slides for both sides. Agents use its MCP tools: `read`, `write`
   (the whole deck; with `rev`, only over the revision they read), `set_slide`, `add_slide` and `remove_slide` (by
-  number, 1 first), and `wait_for_events` for `changed`. An agent on a Mac running
-  Agentbase gets them with Add agent in the file's tab menu.
+  number, 1 first), and `wait_for_events` for `changed`.
 
 Limits: the page merges each change it hears into what the person is typing, and saves the whole deck over the
 revision it merged; the LiveWorker refuses a stale one, and the page merges the newer deck and saves again. So an

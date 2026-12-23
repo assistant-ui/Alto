@@ -208,7 +208,13 @@ export class AppStore extends DurableObject<Env> {
     for (const r of rows) {
       if (!did || !trashExpired(r.deleted as number, now)) continue;
       const target: InstanceTarget = { kind: "actor", className: r.class as string, name: r.name as string, path: "/" };
-      await appRunner(this.ctx.exports, keptDid(did), target).platformPurge();
+      const left: { kept: number | null } | undefined = await appRunner(this.ctx.exports, keptDid(did), target).platformPurge(now);
+      if (left) {
+        // Restored, or deleted again, since this list was read or without this index hearing of it: the runner has it
+        // right, unless the index heard something newer meanwhile.
+        this.ctx.storage.sql.exec(`UPDATE rooms SET deleted = ? WHERE class = ? AND name = ? AND deleted = ?`, left.kept, target.className, target.name, r.deleted);
+        continue;
+      }
       this.forget(target.className, target.name);
       await this.ctx.exports.Drive.getByName(r.owner as string).forget(did, liveWorkerId({ host: "cloud", name: target.className, key: target.name }));
       n++;

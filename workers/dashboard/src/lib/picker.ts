@@ -13,7 +13,7 @@ import { asTheyCome } from "./so-far";
 import { backendApp, fileTitle, listLiveWorkers, liveWorkersByHost, newLiveWorker } from "./backend";
 import { createLiveFile, findLiveWorkerLiveFile, liveFilesOf, updateLiveFile, type LiveFile } from "./live-files";
 import { appManifest } from "./hosted";
-import { CloudError, driveChange, filesUnread, dropCloudTreeCache, loadAccount, ownCloudTree, type CloudFolder } from "./cloud";
+import { CloudError, driveChange, filesUnread, dropCloudTreeCache, filesOfApp, hasFile, loadAccount, ownCloudTree, WHOLE, type CloudFolder } from "./cloud";
 
 export interface PickRequest {
   id: number;
@@ -149,9 +149,9 @@ export async function newOnHost(app: InstalledApp, host: string, kind?: string, 
   return (await newLiveWorker(backendApp(app), cls, { host, ...(home && { home: "if-free" as const }), ...(name ? { title: name } : {}), ...(folder ? { folder } : {}) })).id;
 }
 
-/** What the dialog browses: the cloud's folders and each file's name and folder there; signed out, none (and `signedIn` false). Throws filesUnread while the cloud can't be read. */
-export async function pickTree(): Promise<{ folders: CloudFolder[]; named: Map<string, { title?: string; folder?: string; draft?: true }>; signedIn: boolean }> {
-  const { folders, named, signedIn, unread } = await ownCloudTree();
+/** What the dialog browses: the cloud's folders and each file's name and folder there; signed out, none (and `signedIn` false). Throws filesUnread while the cloud can't be read. `did`: the one app whose files it is about. */
+export async function pickTree(did?: string): Promise<{ folders: CloudFolder[]; named: Map<string, { title?: string; folder?: string; draft?: true }>; signedIn: boolean }> {
+  const { folders, named, signedIn, unread } = await ownCloudTree(did === undefined ? WHOLE : filesOfApp(did));
   if (unread) throw filesUnread();
   return { folders, named, signedIn };
 }
@@ -170,7 +170,7 @@ export async function saveOnHost(app: InstalledApp, liveWorker: string, { name, 
 /** Whether a LiveWorker is a draft, which only the cloud has. Throws filesUnread while the cloud can't be read. */
 export async function isCloudDraft(liveWorker: string): Promise<boolean> {
   if (parseLiveWorkerId(liveWorker)?.host !== CLOUD) return false;
-  const { named, unread } = await ownCloudTree();
+  const { named, unread } = await ownCloudTree(hasFile(liveWorker));
   if (unread) throw filesUnread();
   return named.get(liveWorker)?.draft === true;
 }
@@ -186,7 +186,7 @@ export async function saveFile(
   { name, heading }: { name?: string; heading?: string } = {},
 ): Promise<{ name: string; folder: string } | null> {
   if (!(await isCloudDraft(liveWorker))) {
-    const f = (await ownCloudTree()).named.get(liveWorker);
+    const f = (await ownCloudTree(hasFile(liveWorker))).named.get(liveWorker);
     return { name: f?.title ?? name ?? app.name, folder: f?.folder ?? "" };
   }
   const last = lastPlace(app.bundleId);

@@ -5,6 +5,7 @@
 import "./styles.css";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
+import { AppName } from "alto-ui/app-name";
 import { Button, cn, confirm } from "alto-ui";
 import { radioKeys } from "alto-ui/keys";
 import { Offline, useCanWrite, Waiting } from "alto-ui/live";
@@ -604,7 +605,7 @@ function Dump({ state, commands, canEdit = true }: Source & { canEdit?: boolean 
 
   return (
     <main className="page mx-auto px-gutter pb-16 text-body">
-      <h1 className="sr-only">Brain Dump</h1>
+      <h1 className="sr-only"><AppName /></h1>
       <div className="dump-side">
         <section
           aria-label="Your dump"

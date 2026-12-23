@@ -183,7 +183,7 @@ export async function storeApp(c: CatalogApp): Promise<AppSummary> {
   if (hint && Date.now() >= hint.checked && Date.now() - hint.checked < 60_000) {
     const { src, hash } = hint.entry;
     // A pruned or stale hint falls back to the feed. No record is written before checking the expected hash.
-    const hosted = await installHosted(src, { kind: "url", value: src }, c.id, { expectedHash: hash, allowed: alreadyOffered }).catch(() => null);
+    const hosted = await installHosted(src, { kind: "url", value: src }, c.id, { expectedHash: hash, allowed: alreadyOffered(c) }).catch(() => null);
     if (hosted) {
       await storeChecked(hosted.id, hint.entry, hint.checked);
       return hosted;
@@ -191,7 +191,7 @@ export async function storeApp(c: CatalogApp): Promise<AppSummary> {
   }
   const build = await newestBuild(c);
   const src = build?.entry.src ?? c.bundle;
-  const app = await installFrom(src, { did: c.id, hash: build?.entry.hash, followsUrl: !build, allowed: alreadyOffered });
+  const app = await installFrom(src, { did: c.id, hash: build?.entry.hash, followsUrl: !build, allowed: alreadyOffered(c) });
   if (build && servedFrom(src)) await storeChecked(app.id, build.entry, build.checked);
   return app;
 }

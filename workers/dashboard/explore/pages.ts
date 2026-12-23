@@ -1,6 +1,7 @@
-// The landing page's own pages, by path: Explore, the privacy policy and the terms (legal.ts). One list for the page
-// (Explore.tsx), the worker that serves it (../members-only.ts) and pnpm dev (../vite.config.ts). Each is a reserved
-// handle, so no file's address is at any of them.
+// The pages anyone may read, by path: Explore, the privacy policy and the terms (legal.ts). One list for the code that
+// draws them (Explore.tsx: as pages of the shell, ../src/pages/Explore.tsx, and as the landing page's own for whoever
+// may not have the shell) and the worker that serves them (../worker.ts shellFile). Each is a reserved handle, so no
+// file's address is at any of them.
 export const PAGES = { "/explore": "explore", "/privacy": "privacy", "/terms": "terms" } as const;
 export type Page = (typeof PAGES)[keyof typeof PAGES];
 

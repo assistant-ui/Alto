@@ -249,7 +249,7 @@ export function AppGrid({ items, end = [], className = "", label = "Apps", drag:
                       <span className={widgetSays}>Nothing in it</span>
                     )
                   ) : widget.state === "failed" ? (
-                    <span className={widgetSays}>Can't show this file</span>
+                    <span className={widgetSays}>{a.folder ? "Can't list what's in it" : "Can't show this file"}</span>
                   ) : (
                     widget.state !== "shown" && <Skeleton width="100%" height="100%" radius={0} />
                   )}

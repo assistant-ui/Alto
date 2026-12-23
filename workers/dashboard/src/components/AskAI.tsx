@@ -1,24 +1,24 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { IconButton } from "./Button";
 import { ChatHello } from "./ChatHello";
-import { Critter } from "./Critter";
+import { AltoFace } from "./AltoFace";
 import { Menu, MenuItem, MenuLabel } from "./Menu";
 import { panelTitle } from "./looks";
 
 const askAiSend = "ask-ai-send [button&.icon-button]:w-7.5 [button&.icon-button]:h-7.5 [button&.icon-button]:bg-solid [button&.icon-button]:text-background disabled:opacity-35";
 
 /**
- * The design system's AskAI, with a Critter for its face, or the `face` it is given: a critter in the corner that opens
+ * The design system's AskAI, with Alto's face (AltoFace), or the `face` it is given: a face in the corner that opens
  * an assistant in a floating panel. The conversation is the page's to draw (`thread`), as asking and answering are (onSubmit).
  * `docked`, it is that panel alone, filling a pane that opens and closes it (the shell's sidebar, Sidebar.tsx), with
  * the Chat page's greeting and pills (ChatHello.tsx) over the composer it is given.
  */
-export function AskAI({ title, name, face = (size) => <Critter shape="orb" size={size} />, greeting, suggestions = [], thread, busy, onSubmit, onStop, onNew, chats, onChat, placeholder, docked }: {
+export function AskAI({ title, name, face = (size) => <AltoFace size={size} />, greeting, suggestions = [], thread, busy, onSubmit, onStop, onNew, chats, onChat, placeholder, docked }: {
   /** What the assistant is called, for people who can't see the critter: the button's name and the panel's. */
   title: string;
   /** The conversation's name, in the panel's head. */
   name: string;
-  /** Its face at a size: in the corner and over its greeting. The orb critter unless given. */
+  /** Its face at a size: in the corner and over its greeting. Alto's unless given. */
   face?: (size: number) => ReactNode;
   greeting: ReactNode;
   /** Questions offered under the greeting; picking one sends it. */
@@ -78,7 +78,7 @@ export function AskAI({ title, name, face = (size) => <Critter shape="orb" size=
 
   const panel = (
     <>
-        <div className="ask-ai-head [.sidebar_&]:border-b-0 [.chat-float_&]:[border-bottom-color:color-mix(in_srgb,var(--fg)_8%,transparent)] [.panel_.sidebar_&]:h-[var(--header-h)] [.panel_.sidebar_&]:pt-[var(--safe-top)] [.panel_.sidebar_&]:pr-[max(8px,var(--safe-right))] [.panel_.sidebar_&]:pb-0 [.panel_.sidebar_&]:pl-3 flex-none flex items-center gap-1 h-12 py-0 pr-2 pl-3 border-b border-b-line [&>:first-child]:mr-auto">
+        <div className="ask-ai-head [.chat-side_&]:border-b-0 [.chat-float_&]:[border-bottom-color:color-mix(in_srgb,var(--fg)_8%,transparent)] [.panel_.chat-side_&]:h-[var(--header-h)] [.panel_.chat-side_&]:pt-[var(--safe-top)] [.panel_.chat-side_&]:pr-[max(8px,var(--safe-right))] [.panel_.chat-side_&]:pb-0 [.panel_.chat-side_&]:pl-3 flex-none flex items-center gap-1 h-12 py-0 pr-2 pl-3 border-b border-b-line [&>:first-child]:mr-auto">
           <span className={panelTitle}>{name}</span>
           <IconButton
             ref={historyButton}

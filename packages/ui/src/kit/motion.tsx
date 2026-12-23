@@ -142,13 +142,6 @@ export function LearnMore({ href, className, children = "Learn more", ...props }
 /** Muted words with a band of light passing through them, while something is on its way. */
 export const ShimmerText = ({ children }: { children: ReactNode }) => <span className="shimmer">{children}</span>;
 
-/** What opens under the row that was pressed, and closes the way it came. While it is closed nothing in it can be reached. */
-export const Fold = ({ id, open, children }: { id?: string; open: boolean; children: ReactNode }) => (
-  <div id={id} className="fold" data-open={open || undefined} inert={!open}>
-    <div>{children}</div>
-  </div>
-);
-
 /** Lines that rise in one after another, or with `by="word"` the words of a text. A new `key` plays it again. */
 export function TextReveal({ by = "line", children }: { by?: "line" | "word"; children: ReactNode }) {
   let n = 0;

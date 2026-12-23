@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { SkeletonWait } from "../components/SkeletonReveal";
 import { useLocation, useNavigate } from "react-router";
 import { listApps } from "../lib/apps";
-import { CloudError, cloudTree, loadAccount } from "../lib/cloud";
+import { CloudError, cloudTree, hasFile, loadAccount } from "../lib/cloud";
 import { signIn } from "../lib/sign-in";
 import { hostInSentence, installRef, liveFileForLiveWorker } from "../lib/files";
 import { listLiveFiles } from "../lib/live-files";
@@ -51,7 +51,7 @@ export function LiveWorkerOpen({ id, page }: { id: string; page?: string }) {
         if (account.status === "unavailable") return account.unreachable ? { kind: "unreachable", host: CLOUD } : { kind: "error", message: "The Alto cloud is not available here." };
         if (account.status !== "signed-in") return { kind: "sign-in" };
         try {
-          files = (await cloudTree(account.user.id)).files;
+          files = (await cloudTree(account.user.id, hasFile(id))).files;
         } catch (e) {
           if (e instanceof CloudError && e.code === "signed-out") return { kind: "sign-in" };
           return { kind: "unreachable", host: CLOUD };

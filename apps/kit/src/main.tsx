@@ -4,6 +4,7 @@
 import "./styles.css";
 import { Layers01Icon } from "@hugeicons/core-free-icons";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
+import { AppName } from "alto-ui/app-name";
 import { Icon, Item, Menu, Skeleton, SkeletonReveal, Toasts, type Toast, useNarrow } from "alto-ui/kit";
 import { ThemeToggle } from "alto-ui/kit/theme";
 import { useCanWrite } from "alto-ui/live";
@@ -74,7 +75,7 @@ function Kit({ onOpen }: { onOpen?: (piece: string) => Promise<void> }) {
         <div className="bar-side">
           <div className="pill is-words">
             <Icon name={Layers01Icon} />
-            <span>Kit</span>
+            <span><AppName /></span>
           </div>
         </div>
         <nav className="bar-side" aria-label="Pages">

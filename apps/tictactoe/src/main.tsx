@@ -7,6 +7,7 @@ import "./styles.css";
 import { ArrowReloadHorizontalIcon, TicTacToeIcon } from "@hugeicons/core-free-icons";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
+import { AppName } from "alto-ui/app-name";
 import { Icon, IconButton, Toasts, Waiting, type Toast } from "alto-ui/kit";
 import { useCanWrite } from "alto-ui/live";
 import { useState } from "react";
@@ -83,7 +84,7 @@ function Bar({ status, viewOnly, onNew }: { status?: string; viewOnly?: boolean;
       <div className="bar-side">
         <h1 className="pill is-words">
           <Icon name={TicTacToeIcon} />
-          <span>Tic-tac-toe</span>
+          <span><AppName /></span>
         </h1>
         {status && (
           <p className="pill is-words" aria-live="polite">

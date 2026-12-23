@@ -1,6 +1,7 @@
-// Alto's landing page, at /explore for everyone (workers/dashboard/worker.ts shellFile). Its own build, at
-// /explore/ in the dashboard's dist, so it shares no chunk with the shell, whose files are for members only.
-// The root is the dashboard's, so explore/index.html is the same page under pnpm dev (../vite.config.ts alto-explore).
+// Alto's landing page: Explore, the privacy policy and the terms for whoever may not have the shell, where they are
+// pages of its own (workers/dashboard/worker.ts shellFile, ../src/pages/Explore.tsx). Its own build, at /explore/ in
+// the dashboard's dist, so it shares no chunk with the shell, whose files are for members and guests only.
+// The root is the dashboard's, so /explore/index.html is the same page under pnpm dev.
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { join } from "node:path";

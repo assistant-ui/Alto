@@ -15,7 +15,7 @@ import { compareReleases, releaseLabel, sameRelease, type Release } from "../das
 import { addedHosts, hostsText } from "../dashboard/src/lib/swbn/network";
 import { instanceName, type InstanceTarget } from "./routing";
 import { declares, notDeclared } from "../dashboard/src/lib/swbn/manifest";
-import { GrantError, liveWorkerId, parseLiveWorkerId, applyGrant, grantsFrom, isGrantRole, rolesOf, type GrantRole, type Grants, type Role } from "../dashboard/src/lib/live-workers/model";
+import { GrantError, liveWorkerId, parseLiveWorkerId, applyGrant, grantsFrom, isGrantRole, rolesOf, trashExpired, type GrantRole, type Grants, type Role } from "../dashboard/src/lib/live-workers/model";
 import { AgentGrants, isRefusal, type AgentGrant, type AgentView, type Refusal as AgentRefusal } from "./agents";
 import { capRole, clientHeader, type ClientKind, type Via as OAuthVia } from "./oauth";
 import { LIMITS_ACL, linkForKey, linkKey, linkState, linkUntil, liveLinks, makeLink, type AccessEvent, type AccessType, type Link, type Via } from "./acl";
@@ -245,6 +245,8 @@ interface Meta {
   owner: string;
   /** In Trash since then (the owner deleted it). */
   deleted?: number;
+  /** Its deletion for good has begun (#purge): it can't be restored, only the deletion finished. */
+  purging?: true;
   /**
    * A fork still being copied from that file (#forkCall): not a file yet. Nothing reaches it but the copy, no list
    * names it, and one left unfinished a day is deleted (alarm). `blobs`: how far the blobs' copy is.
@@ -854,8 +856,13 @@ export class AppRunner extends DurableObject<Env> {
     if (request.method !== "POST") return fail("method", "POST.", 405);
     if (!isOwner) return fail("forbidden", "Only the file's owner can delete it.", 403);
     const store = this.#store(meta.app);
+    if (meta.purging && call !== "_purge") return fail("no-actor", "This file was deleted.", 404);
     if (call === "_delete") {
       const body = (await jsonBody(request)) as { title?: unknown } | null;
+      // As it is now: it may have been restored, or deleted for good, while the body came in.
+      const now = this.#meta();
+      if (!now || now.purging) return fail("no-actor", "This file was deleted.", 404);
+      meta = now;
       const title = typeof body?.title === "string" && body.title.trim() ? body.title.trim().slice(0, 200) : null;
       // Again on a file in Trash: the index calls again, for a first try that failed after the runner had it deleted.
       const deleted = meta.deleted ?? Date.now();
@@ -876,16 +883,39 @@ export class AppRunner extends DurableObject<Env> {
     if (call === "_restore") {
       const { deleted: _, ...rest } = meta;
       this.#kv.put("meta", rest);
-      await store.restore(meta.className, meta.name);
-      const named: DriveFile | null = await this.#drive(meta).restore(meta.app, this.#id(meta));
-      // Its schedules waited in Trash (alarm()): the ones due by now run next.
-      await this.#schedules.arm();
+      const named = await this.#finishRestore(rest);
       return json({ restored: true, ...(named ? { title: named.name } : {}) });
     }
-    await this.platformPurge();
+    // Only what is in Trash once the body is in, whatever list the caller saw; and, when they say since when it was there
+    // (`deleted`), not a file put back and deleted again since. Nothing is awaited between these checks and #purge's mark,
+    // so a restore comes either before (refused here) or after (refused above).
+    const asked = (await jsonBody(request)) as { deleted?: unknown } | null | undefined;
+    const now = this.#meta();
+    if (!now) return fail("no-actor", "This file was deleted.", 404);
+    if (now.deleted === undefined) {
+      // Listed in Trash still, it is there by a restore that stopped halfway: finished here, so it leaves the list.
+      await this.#finishRestore(now).catch((e) => log("restore-unfinished", { app: now.app, message: e instanceof Error ? e.message : String(e) }));
+      return fail("not-in-trash", "This file isn't in Trash, so it wasn't deleted.", 409);
+    }
+    if (typeof asked?.deleted === "number" && asked.deleted !== now.deleted) return fail("trashed-again", "This file was put back and deleted again since, so it wasn't deleted for good.", 409);
+    await this.#purge(now);
     await store.forget(meta.className, meta.name);
     await this.#drive(meta).forget(meta.app, this.#id(meta));
     return json({ purged: true });
+  }
+
+  /**
+   * What follows once the runner has the file out of Trash. The index goes last: when a step before it fails, the file
+   * stays listed in Trash, where Put back does all of it again, as a refused Delete now and the 30-day cleanup do. Each step
+   * is left out when the file went back to Trash meanwhile.
+   */
+  async #finishRestore(meta: Meta): Promise<DriveFile | null> {
+    const inTrash = () => this.#meta()?.deleted !== undefined;
+    // Its schedules waited in Trash (alarm()): the ones due by now run next.
+    await this.#schedules.arm();
+    const named: DriveFile | null = inTrash() ? null : ((await this.#drive(meta).restore(meta.app, this.#id(meta))) ?? null);
+    if (!inTrash()) await this.#store(meta.app).restore(meta.className, meta.name);
+    return named;
   }
 
   /** Its owner's file tree (drive.ts), which names and places it. */
@@ -936,15 +966,36 @@ export class AppRunner extends DurableObject<Env> {
     return liveWorkerId({ host: "cloud", name: meta.className, key: meta.name });
   }
 
-  /** Deletes this LiveWorker and its data for good: Trash after 30 days, or Delete now. */
-  async platformPurge() {
+  /**
+   * Trash's 30 days are over, as AppStore's index has it: deletes this LiveWorker for good if they are here too, at
+   * `now`. Otherwise it stays, and the answer is since when it is in Trash (null: it isn't, and a restore that stopped
+   * halfway is finished), for the index to put right.
+   */
+  async platformPurge(now?: number): Promise<{ kept: number | null } | undefined> {
+    const meta = this.#meta();
+    if (!meta) return undefined;
+    if (!meta.purging && (meta.deleted === undefined || !trashExpired(meta.deleted, now ?? Date.now()))) {
+      // An AppStore from before `now` was sent would take any answer for a deletion, and forget the file.
+      if (now === undefined) throw new Error("This file's days in Trash aren't over.");
+      if (meta.deleted === undefined) await this.#finishRestore(meta);
+      return { kept: this.#meta()?.deleted ?? null };
+    }
+    await this.#purge(meta);
+    return undefined;
+  }
+
+  /**
+   * Deletes this LiveWorker and its data for good. Its caller checked that it may, with nothing awaited since: the mark
+   * is written before anything else, so no restore gets in while the rest goes.
+   */
+  async #purge(meta: Meta) {
+    this.#kv.put("meta", { ...meta, purging: true } satisfies Meta);
     // A copy being made ends first, so none is left behind.
     while (this.#copying) await this.#copyingNow();
-    // The connections added for it go with it: each adder's account forgets its key or ends its sign-in.
-    const purged = this.#meta();
     // Invites of a file trashed before Trash ended them.
-    if (purged) await this.#endAllInvites(purged);
-    if (purged) await this.#dropConnections(purged, Object.keys(this.#boundConnections())).catch((e) => log("connections-drop-error", { message: e instanceof Error ? e.message : String(e) }));
+    await this.#endAllInvites(meta);
+    // The connections added for it go with it: each adder's account forgets its key or ends its sign-in.
+    await this.#dropConnections(meta, Object.keys(this.#boundConnections())).catch((e) => log("connections-drop-error", { message: e instanceof Error ? e.message : String(e) }));
     // Its files go with it (best effort: a bucket that doesn't answer must not keep the LiveWorker alive).
     if (this.#meta()) await this.#blobs().then((b) => b.clear()).catch((e) => log("blobs-clear-error", { message: e instanceof Error ? e.message : String(e) }));
     this.#blobStore = undefined;
@@ -1394,7 +1445,7 @@ export class AppRunner extends DurableObject<Env> {
       if (no) return fail(no.code, no.message, no.status);
       to = { app, className: meta.className, name: randomId(16) };
       const target = this.#runner(to);
-      await this.#finishRestore();
+      await this.#finishCopyRestore();
       const named = await this.#idsOf([meta.owner, ...Object.keys(this.#ever()), ...(this.#kv.get<string[]>("old-people") ?? [])]);
       // Another app gets the owner's id alone (people.ts), before anything there is about them.
       const own = named[meta.owner]!;
@@ -1471,9 +1522,10 @@ export class AppRunner extends DurableObject<Env> {
 
   /** The fork didn't work: nothing of it stays. */
   async platformForkAbandon(from: FileName): Promise<void> {
-    if (!this.#forking(from)) return;
+    const meta = this.#forking(from);
+    if (!meta) return;
     this.#stopCopier();
-    await this.platformPurge();
+    await this.#purge(meta);
   }
 
   /**
@@ -1535,7 +1587,7 @@ export class AppRunner extends DurableObject<Env> {
     this.#stopCopier();
     const store = this.#store(meta.app);
     if (!(await store.claimLiveWorker(meta.className, meta.name, meta.owner))) {
-      await this.platformPurge();
+      await this.#purge(meta);
       return { error: "quota", message: full(), status: 429 };
     }
     const id = this.#id(meta);
@@ -1544,7 +1596,7 @@ export class AppRunner extends DurableObject<Env> {
       named = await this.#drive(meta).add(meta.app, id, title, folder ?? ROOT);
     } catch {
       await store.forget(meta.className, meta.name);
-      await this.platformPurge();
+      await this.#purge(meta);
       return { error: "drive-unavailable", message: "Couldn't make the file. Try again.", status: 503 };
     }
     const { forking: _, ...file } = meta;
@@ -1585,7 +1637,7 @@ export class AppRunner extends DurableObject<Env> {
     if (request.method === "GET") return json({ copies: this.#copies().map(shownCopy) });
     const body = (await jsonBody(request)) as { restore?: unknown } | null | undefined;
     if (typeof body?.restore !== "string") return fail("bad-request", "Send { restore: <a copy's id> }.", 400);
-    await this.#finishRestore();
+    await this.#finishCopyRestore();
     return this.#asCopier(async () => {
       // Again after the waits above: the file may have gone to Trash meanwhile.
       this.#mayRun();
@@ -1636,7 +1688,7 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /** A restore cut off half way (a deploy, an eviction) is finished before anything reads the file. */
-  async #finishRestore(): Promise<void> {
+  async #finishCopyRestore(): Promise<void> {
     if (!this.#kv.get("restoring")) return;
     await this.#asCopier(async () => {
       // Another call may have finished it while this one waited.
@@ -1762,7 +1814,7 @@ export class AppRunner extends DurableObject<Env> {
   #dataFirst(running: Deployed): Promise<void> | undefined {
     // Nothing is being copied now (#facet): what one that was cut off left goes.
     this.#deleteGoneCopies();
-    if (this.#kv.get("restoring")) return this.#finishRestore();
+    if (this.#kv.get("restoring")) return this.#finishCopyRestore();
     const ran = this.#kv.get<Ran>("ran");
     if (!ran || !releaseLess(releaseOf(ran), releaseOf(running)) || this.#kv.get("ran-kept") || !keepsCopies(running)) return undefined;
     return this.#asCopier(async () => {

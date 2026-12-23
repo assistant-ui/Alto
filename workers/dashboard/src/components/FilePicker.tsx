@@ -108,7 +108,7 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
 
   useEffect(() => {
     let live = true;
-    pickTree().then(
+    pickTree(pick.app?.bundleId).then(
       (t) => live && setTree(t),
       // The other hosts can still be picked from.
       () => live && (setTree({ folders: [], named: new Map(), signedIn: false }), setTreeUnread(true)),

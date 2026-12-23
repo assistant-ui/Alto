@@ -1,6 +1,7 @@
 // PR Summaries' page: a PR link in, pr-summary's one-page summary out, drawn with its review blocks. GitHub comes
 // through Alto's GitHub service (src/github.ts), or a pasted token while Alto has none connected; summaries and the
 // token are kept in the person's file on their host (src/store.ts); Claude runs through Alto (src/agent.ts).
+import { AppName } from "alto-ui/app-name";
 import "./styles.css";
 import { alto } from "@alto-os/sdk";
 import { isRetryable } from "alto-ui/retry";
@@ -348,7 +349,7 @@ function App({ store }: { store: Store }) {
         <div className="mx-auto flex h-12 max-w-3xl items-center gap-3 px-4">
           <button type="button" onClick={() => setShown(undefined)} className="flex items-center gap-2 text-[14px] font-semibold tracking-tight">
             <GitPullRequest className="size-4" aria-hidden />
-            PR Summaries
+            <AppName />
           </button>
           {needToken && token && !editingToken && (
             <button type="button" onClick={() => setEditingToken(true)} className="ml-auto flex items-center gap-1.5 text-[12.5px] text-muted-foreground hover:text-foreground">

@@ -172,32 +172,6 @@
   -webkit-text-fill-color: transparent;
   animation: shimmer 2s linear infinite;
 }
-@keyframes shimmer {
-  to {
-    background-position: 0 0;
-  }
-}
-
-.fold {
-  display: grid;
-  grid-template-rows: 0fr;
-  visibility: hidden;
-  opacity: 0;
-  transition:
-    grid-template-rows 220ms cubic-bezier(0.4, 0, 0.2, 1),
-    opacity 160ms ease-out,
-    visibility 220ms;
-}
-.fold[data-open] {
-  grid-template-rows: 1fr;
-  visibility: visible;
-  opacity: 1;
-}
-.fold > div {
-  min-height: 0;
-  min-width: 0;
-  overflow: hidden;
-}
 
 .streaming {
   white-space: pre-wrap;

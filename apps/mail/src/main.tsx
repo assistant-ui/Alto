@@ -6,6 +6,7 @@
 // Drawn with alto-ui, as nomOS and the Board are.
 import "./styles.css";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
+import { AppName } from "alto-ui/app-name";
 import { Button, Input } from "alto-ui";
 import { GoogleSetup, type GoogleWords } from "../../shared/google/SignIn";
 import { gmail } from "../../shared/google/clients";
@@ -267,7 +268,7 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
   return (
     <div className="flex h-dvh flex-col text-body">
       <header className="flex h-bar shrink-0 items-center gap-2 border-b bg-background px-gutter">
-        <h1 className="text-title">Mail</h1>
+        <h1 className="text-title"><AppName /></h1>
         <form className="ml-auto flex max-w-md flex-1 items-center gap-1" onSubmit={search} role="search">
           <Input aria-label="Search mail" placeholder="Search mail" value={typed} className="h-control flex-1" onChange={(e) => setTyped(e.target.value)} />
         </form>
@@ -342,7 +343,7 @@ function Accounts({ worker, status, problem, onChange, onDone }: { worker: LiveW
   return (
     <div className="text-body">
       <header className="flex h-bar items-center border-b bg-background px-gutter">
-        <h1 className="text-title">Mail</h1>
+        <h1 className="text-title"><AppName /></h1>
         {onDone && (
           <Button className="ml-auto" variant="ghost" size="sm" onClick={onDone}>
             Done
@@ -392,7 +393,7 @@ function Message({ text, action }: { text: string; action?: { label: string; run
   return (
     <div className="text-body">
       <header className="flex h-bar items-center border-b bg-background px-gutter">
-        <h1 className="text-title">Mail</h1>
+        <h1 className="text-title"><AppName /></h1>
       </header>
       <p className="px-gutter py-6 text-center text-muted-foreground">{text}</p>
       {action && (

@@ -79,22 +79,34 @@ interface Held {
   working: () => boolean;
 }
 
-/** What holds the frames, and how long ago the person last touched one. */
-async function heldBy(o: Held, quiet: number): Promise<{ why?: Waits; idle: number; uses?: (Use | undefined)[] }> {
-  if (!navigator.onLine) return { why: "offline", idle: 0 };
-  if (o.working()) return { why: "call", idle: 0 };
+/** What goes on however long, and says nothing of what else a page holds. */
+const STEADY: ReadonlySet<Waits | undefined> = new Set<Waits | undefined>([undefined, "dropped", "playing", "recording"]);
+
+/** One frame: what holds it, whether nothing it holds is unsaved, for sure, and its answer. */
+type Frame = { use?: Use; why?: Waits; saved: boolean };
+
+/** What holds the frames, each and together, and how long ago the person last touched one. `each`: a frame that goes on however long keeps no other's app from being asked. */
+async function heldBy(o: Held, quiet: number, each = false): Promise<{ why?: Waits; idle: number; all: Frame[]; saved: boolean }> {
+  if (!navigator.onLine) return { why: "offline", idle: 0, all: [], saved: false };
+  if (o.working()) return { why: "call", idle: 0, all: [], saved: false };
   const frames = o.frames();
-  const look = async (said: (boolean | undefined)[]) => {
-    const uses = await Promise.all(frames.map(askUse));
-    const why = uses.map((use, i): Waits | undefined => (!use ? "unknown" : (busy(use) ?? (said[i] === false ? "app" : said[i] || (use.asks && !said.length) ? undefined : guess(use)) ?? (use.idle >= quiet ? undefined : "touched")))).find(Boolean);
-    return { uses, why, idle: Math.min(...uses.map((use) => use?.idle ?? 0)) };
+  const look = async (said?: (boolean | undefined)[]) => {
+    const all = (await Promise.all(frames.map(askUse))).map((use, i): Frame => {
+      if (!use) return { why: "unknown", saved: false };
+      const word = said?.[i];
+      const why = busy(use) ?? (word === false ? "app" : word || (use.asks && !said) ? undefined : guess(use)) ?? (use.idle >= quiet ? undefined : "touched");
+      return { use, why, saved: STEADY.has(why) && (word === true || !(use.text || use.owes === "unsent" || isUnsaved(use.waiting))) };
+    });
+    return { all, why: all.find((f) => f.why)?.why, idle: Math.min(...all.map((f) => f.use?.idle ?? 0)) };
   };
-  let now = await look([]);
+  let now = await look();
   // Nothing else holds them: an app that wants a say is asked, and may save first. Then the pages once more, as the
   // person may have come back meanwhile.
-  if (!now.why && now.uses.some((use) => use?.asks)) now = await look(await Promise.all(now.uses.map((use, i) => (use?.asks ? askApp(frames[i]!) : undefined))));
+  const ask = now.all.map((f) => !f.why && f.use?.asks);
+  if (ask.some(Boolean) && now.all.every((f) => (each ? STEADY.has(f.why) : !f.why))) now = await look(await Promise.all(ask.map((yes, i) => (yes ? askApp(frames[i]!) : undefined))));
   // Work that began while the pages answered counts too.
-  return { ...now, why: now.why ?? (o.working() ? "call" : undefined) };
+  const working = o.working();
+  return { ...now, why: now.why ?? (working ? "call" : undefined), saved: !working && now.all.every((f) => f.saved) };
 }
 
 /** What holds `frames` on what they run: undefined once none waits and none was touched for `quiet` ms. */
@@ -138,30 +150,6 @@ export function whenQuiet(o: { frames: () => HTMLIFrameElement[]; working: () =>
 export type Unsaved = "text" | "unsent" | "app";
 export const isUnsaved = (why: Waits | undefined): why is Unsaved => why === "text" || why === "unsent" || why === "app";
 
-/** Whether an answer of the pages' says that nothing of theirs is unsaved. */
-function saved(why: Waits | undefined, uses: (Use | undefined)[] = []): boolean {
-  switch (why) {
-    case undefined:
-    case "dropped":
-      return true;
-    // It goes on however long: what they hold besides says.
-    case "playing":
-    case "recording":
-      return uses.every((use) => use && !use.text && use.owes !== "unsent");
-    case "text":
-    case "unsent":
-    case "app":
-    // Still at it, saving it, or no answer: the next one says.
-    case "typing":
-    case "drag":
-    case "call":
-    case "offline":
-    case "touched":
-    case "unknown":
-      return false;
-  }
-}
-
 /**
  * Asks `frames` every ASK_MS, from a moment they held something not known to be saved, for as long as they do. `say` hears
  * which, each time, once it has lasted `after` ms; `end`, once, that they hold none any more. Answers how to stop.
@@ -172,11 +160,13 @@ export function whileUnsaved(o: Held & { after: number; say: (why: Unsaved) => v
   let stopped = false;
   const look = async () => {
     // An app is asked only while nobody uses its page: till then "touched" says nothing of what is saved.
-    const { why, uses } = await heldBy(o, QUIET_MS);
+    const { all, saved } = await heldBy(o, QUIET_MS, true);
     if (stopped) return;
-    if (saved(why, uses)) return o.end();
-    if (isUnsaved(why) && Date.now() - since >= o.after) o.say(why);
-    timer = setTimeout(() => void look(), why === "app" ? APP_ASK_MS : ASK_MS);
+    // Still at it, saving it, or no answer: the next one says.
+    if (saved) return o.end();
+    const unsaved = all.map((f) => f.why).find(isUnsaved);
+    if (unsaved && Date.now() - since >= o.after) o.say(unsaved);
+    timer = setTimeout(() => void look(), unsaved === "app" ? APP_ASK_MS : ASK_MS);
   };
   timer = setTimeout(() => void look(), ASK_MS);
   return () => {

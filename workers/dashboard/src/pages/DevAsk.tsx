@@ -314,13 +314,13 @@ export function useDevAssistant(inChat: boolean) {
   return { runtime, startNew, appId, setApp, open, model, setModel, gateway };
 }
 
-/** A thread in an address (/dev/chat/<this>): its id, without the prefix assistant-ui gives one made on this page. */
+/** A thread in an address (/chat/<this>): its id, without the prefix assistant-ui gives one made on this page. */
 export const threadSlug = (id: string) => id.replace(/^__LOCALID_/, "");
 
 /**
- * The Chat page's address and the thread on screen, kept as one: /dev/chat is a thread nothing was asked in yet, and
- * /dev/chat/<thread> one that was. The address picks the thread; a thread's first question gives the address its id,
- * and an address whose thread is gone (deleted, or from before a reload) goes back to /dev/chat.
+ * The Chat page's address and the thread on screen, kept as one: /chat is a thread nothing was asked in yet, and
+ * /chat/<thread> one that was. The address picks the thread; a thread's first question gives the address its id,
+ * and an address whose thread is gone (deleted, or from before a reload) goes back to /chat.
  */
 export function useChatAddress(runtime: AssistantRuntime, inChat: boolean, slug: string | undefined) {
   const navigate = useNavigate();
@@ -339,7 +339,7 @@ export function useChatAddress(runtime: AssistantRuntime, inChat: boolean, slug:
     const id = threadIds.find((t) => threadSlug(t) === slug);
     if (slug === undefined) {
       if (threadIds.includes(mainThreadId)) void runtime.threads.switchToNewThread();
-    } else if (!id) navigate("/dev/chat", { replace: true });
+    } else if (!id) navigate("/chat", { replace: true });
     else if (id !== mainThreadId) void runtime.threads.switchToThread(id);
     // Only a change of address picks a thread.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -348,8 +348,8 @@ export function useChatAddress(runtime: AssistantRuntime, inChat: boolean, slug:
     if (!inChat || !loaded) return;
     const { mainThreadId, threadIds } = runtime.threads.getState();
     if (slug === undefined) {
-      if (threadIds.includes(mainThreadId)) navigate(`/dev/chat/${threadSlug(mainThreadId)}`, { replace: true });
-    } else if (!threadIds.some((t) => threadSlug(t) === slug)) navigate("/dev/chat", { replace: true });
+      if (threadIds.includes(mainThreadId)) navigate(`/chat/${threadSlug(mainThreadId)}`, { replace: true });
+    } else if (!threadIds.some((t) => threadSlug(t) === slug)) navigate("/chat", { replace: true });
     // Only a change of the threads moves the address.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [threads]);

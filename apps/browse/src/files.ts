@@ -109,20 +109,57 @@ export const hostsThat = (index: FileIndex, state: "loading" | "unreachable") =>
 export const peopleComing = (index: FileIndex) => (index as { peopleComing?: true }).peopleComing === true;
 
 /** The same for what a place, or a search, shows: a folder's host alone, else every host. Recents and the apps are this device's own. */
-export const missingFrom = (index: FileIndex, place: Place, query: string, state: "loading" | "unreachable") =>
-  hostsThat(index, state).filter((h) => !!query || (place.at === "folder" ? h.id === place.host : place.at === "trash" ? h.id === "cloud" : place.at !== "recents" && place.at !== "apps"));
+export const missingFrom = (index: FileIndex, place: Place, query: string, state: "loading" | "unreachable") => hostsThat(index, state).filter((h) => shows(place, query, h.id));
+const shows = (place: Place, query: string, host: string) => !!query || (place.at === "folder" ? host === place.host : place.at === "trash" ? host === "cloud" : place.at !== "recents" && place.at !== "apps");
 
-/** The ones of these being asked with nothing of theirs here yet. One asked again keeps its files till it answers (keepingWhile). */
-export const awaited = (index: FileIndex, place: Place, query: string) =>
-  missingFrom(index, place, query, "loading").filter((h) => ![...index.files, ...index.folders].some((x) => x.host === h.id));
+/**
+ * What of the Alto cloud isn't in the index while the rest is (the shell's, in no SDK type yet): `filesComing`, the apps, by
+ * DID, whose store is still being asked, and `filesSilent`, in words, and `silentDids` the ones whose store didn't answer.
+ */
+type CloudParts = { filesComing?: string[]; filesSilent?: string; silentDids?: string[]; kept?: true };
+export const filesComing = (index: FileIndex) => (index as CloudParts).filesComing ?? [];
+export const filesSilent = (index: FileIndex) => (index as CloudParts).filesSilent;
 
-/** `next`, with what was listed before (`was`) of the hosts still being asked again: their files stay until they answer. */
+/**
+ * The hosts of what a place, or a search, shows that have nothing of theirs here yet, or not all: it isn't empty, nor to be
+ * counted. One asked again keeps its files till it answers (keepingWhile).
+ */
+export const awaited = (index: FileIndex, place: Place, query: string) => {
+  const more = filesComing(index).length > 0 && !(index as CloudParts).kept;
+  return index.hosts.filter((h) =>
+    stateOf(index, h.id) === "loading" ? ![...index.files, ...index.folders].some((x) => x.host === h.id) : more && h.id === "cloud",
+  ).filter((h) => shows(place, query, h.id));
+};
+/** Whether all there is on a host is here to be counted. */
+export const isCounted = (index: FileIndex, host: string) => !awaited(index, { at: "folder", host, folder: "" }, "").length;
+
+/** What to say of the files that couldn't be listed of what a place, or a search, shows. Undefined when none. */
+export function unlisted(index: FileIndex, place: Place, query: string): string | undefined {
+  const hosts = missingFrom(index, place, query, "unreachable").map((h) => h.label);
+  const apps = shows(place, query, "cloud") && place.at !== "trash" ? filesSilent(index) : undefined;
+  if (!hosts.length) return apps && `Couldn't list the files of ${apps}.`;
+  return `Couldn't list the files on ${new Intl.ListFormat("en").format(hosts)}${apps ? `, nor those of ${apps}` : ""}.`;
+}
+
+/** The same two for one app's files, wherever each is: whether some may still come, and what to say of those that couldn't be listed. */
+export const appAwaited = (index: FileIndex, did: string) =>
+  (filesComing(index).includes(did) && !(index as CloudParts).kept) || hostsThat(index, "loading").some((h) => ![...index.files, ...index.folders].some((x) => x.host === h.id));
+export function appUnlisted(index: FileIndex, did: string): string | undefined {
+  const hosts = hostsThat(index, "unreachable").map((h) => h.label);
+  if (hosts.length) return `Couldn't list the files on ${new Intl.ListFormat("en").format(hosts)}.`;
+  return (index as CloudParts).silentDids?.includes(did) ? "Couldn't list its files." : undefined;
+}
+
+/** `next`, with what was listed before (`was`) of the hosts, and of the cloud's apps, still being asked again: their files stay until they answer. */
 export function keepingWhile(next: FileIndex, was: FileIndex | undefined): FileIndex {
   const asked = new Set(hostsThat(next, "loading").map((h) => h.id));
-  if (!was || !asked.size) return next;
-  const files = was.files.filter((f) => asked.has(f.host));
+  const apps = filesComing(next);
+  if (!was || (!asked.size && !apps.length)) return next;
+  const files = was.files.filter((f) => asked.has(f.host) || (f.host === "cloud" && apps.includes(f.app.did)));
   const kept = new Set(files.map((f) => f.key));
-  return { ...next, files: [...next.files.filter((f) => !kept.has(f.key)), ...files], folders: [...next.folders.filter((d) => !asked.has(d.host)), ...was.folders.filter((d) => asked.has(d.host))] };
+  // All of the cloud's were here before, so these are too; one that didn't answer then still hasn't.
+  const whole = !stateOf(was, "cloud") && (!filesComing(was).length || (was as CloudParts).kept);
+  return { ...next, ...(apps.length && whole ? { kept: true, filesSilent: filesSilent(was), silentDids: (was as CloudParts).silentDids } : {}), files: [...next.files.filter((f) => !kept.has(f.key)), ...files], folders: [...next.folders.filter((d) => !asked.has(d.host)), ...was.folders.filter((d) => asked.has(d.host))] };
 }
 
 /** Whether a host keeps a folder's color and icon (the shell's `looks`, in no SDK type yet): an older shell drops them. */

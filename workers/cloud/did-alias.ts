@@ -121,6 +121,14 @@ export async function publicDid(exports: any, did: string): Promise<string> {
   return follow((await moves(exports)).forward, did);
 }
 
+/** Every DID the app kept under `did` has had since, its newest last: what a device may still run it as. */
+export async function allDids(exports: any, did: StorageDid): Promise<string[]> {
+  const out: string[] = [did];
+  const { forward } = await moves(exports);
+  for (let at: string = did, i = 0; i < MAX_HOPS && forward.has(at); i++) out.push((at = forward.get(at)!));
+  return out;
+}
+
 /** Where `did`'s app moved, when it did: such a DID takes no new deployments or secrets. */
 export async function movedTo(exports: any, did: string): Promise<string | undefined> {
   return (await moves(exports)).forward.get(did);

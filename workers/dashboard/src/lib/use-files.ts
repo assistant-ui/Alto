@@ -1,6 +1,6 @@
 // The person's files as a page shows them while their hosts answer: Search, App info, the assistant's files menu.
 import { useEffect, useState } from "react";
-import { followFiles, type FileTree, type ListingState } from "./files";
+import { followFiles, keepingFiles, type FileTree, type ListingState } from "./files";
 import { onLiveFilesChanged } from "./live-files";
 import { askHostsAgain } from "./live-workers/hosts";
 import { onHostsChanged } from "./live-workers/saved-hosts";
@@ -17,7 +17,7 @@ export function useFiles(on = true): FileTree | Error | undefined {
     const read = () => {
       const mine = ++run;
       followFiles((t) => {
-        if (mine === run) setTree(t);
+        if (mine === run) setTree((was) => keepingFiles(t, was instanceof Error ? undefined : was));
         return mine === run;
       }).catch((e: unknown) => mine === run && setTree(e instanceof Error ? e : new Error(String(e))));
     };
