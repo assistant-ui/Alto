@@ -28,7 +28,7 @@ export function Icons({ say }: { say: (text: string, problem?: boolean) => void 
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const found = all?.filter(([, , has]) => words.every((w) => has.includes(w) || (ALSO[w] && has.includes(ALSO[w]))));
   return (
-    <section className="piece">
+    <>
       <label className="field find">
         <Icon name={Search01Icon} />
         <input aria-label="Search icons" placeholder="Search icons" autoComplete="off" value={text} onChange={(e) => setText(e.target.value)} />
@@ -56,6 +56,6 @@ export function Icons({ say }: { say: (text: string, problem?: boolean) => void 
           </ul>
         </>
       )}
-    </section>
+    </>
   );
 }

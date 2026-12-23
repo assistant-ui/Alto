@@ -325,6 +325,16 @@
       "publisher": "alto-os.com",
       "feed": "tictactoe/feed.json",
       "bundle": "tictactoe/tictactoe.wbn"
+    },
+    {
+      "id": "did:web:alto-os.com:apps:artifacts",
+      "name": "Artifacts",
+      "category": "agents",
+      "description": "Everything your agents have made for you, in one place: write-ups, small tools, charts, decks and pictures. Each one runs, and your agents add to it.",
+      "icon": "artifacts/icon.svg",
+      "publisher": "alto-os.com",
+      "feed": "artifacts/feed.json",
+      "bundle": "artifacts/artifacts.wbn"
     }
   ]
 }

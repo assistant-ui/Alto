@@ -7,7 +7,7 @@ piece as the kit has it now. One given another name is left alone, and the piece
 
 It keeps no copy of anything:
 
-- **Components**, **Motion** and **Charts**: each piece is a file in `src/examples/`, run on the page and shown as its own
+- **Components**, **Motion** and **Data**: each piece is a file in `src/examples/`, run on the page and shown as its own
   code. A new piece of the kit (`packages/ui/src/kit`) gets a file there and a line in `src/pieces.ts`. Files name their
   piece by that file's name, so renaming one there leaves people's files of it with nothing to show.
 - **Foundations**: the tokens are read from `kit.css`.

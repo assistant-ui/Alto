@@ -2912,11 +2912,12 @@ export class AppRunner extends DurableObject<Env> {
 
   /**
    * A ticket for env.alto.connections, host.call and files.fetch in `call`, which `user` makes as `role`, when the
-   * running build declares alto.connections or "file-fetch" (or is Mint's).
+   * running build declares alto.connections or "file-fetch" (or the file is Mint's: by meta.app, the DID its storage
+   * is under, as platformHostCall asks, since a moved app's build names its new DID).
    */
   #callerTicket(user: string, role: Role, call: Call): string | undefined {
     const running = this.#running();
-    if (!running || !(running.connections || this.#isMint(running.did) || declares(running.apis, "file-fetch"))) return undefined;
+    if (!running || !(running.connections || this.#isMint(this.#meta()?.app ?? "") || declares(running.apis, "file-fetch"))) return undefined;
     const now = Date.now();
     for (const [t, v] of this.#callerTickets) if (v.exp < now) this.#callerTickets.delete(t);
     const ticket = randomId(24);

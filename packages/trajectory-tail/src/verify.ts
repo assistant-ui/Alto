@@ -2,8 +2,16 @@
 // reads it (chunks cut at random bytes, resent, out of order, tool outputs before and after their results) must give
 // the document a whole-log fold gives for the same bytes. Prints sizes and timings only, never the log's contents.
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync } from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
-import { NAMESPACE, claudeCode, claudeCodeFold, claudeCodeSessionDocument, foldText } from "@assistant-ui/trajectory/convert";
+import { basename, dirname, join, relative, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import {
+  NAMESPACE,
+  claudeCodeFold,
+  claudeCodeSessionDocument,
+  foldText,
+  type ClaudeCodeFoldOptions,
+} from "@assistant-ui/trajectory/convert";
+import { kinds, sessionOfLog } from "./agents.ts";
 import { PREFIX, prefixDigest } from "./ingest.ts";
 import { createTrace } from "./trace.ts";
 
@@ -14,7 +22,7 @@ export interface VerifyOptions {
   slice?: number;
   /** How many chunked reads, each with its own cuts. */
   runs: number;
-  /** Add a prompt under the first user line at or after this fraction (0..1), or the last usable one. */
+  /** Branch at the first usable user line at or after this fraction (0..1), or the last usable one before it. */
   rewind?: number;
   /** After the rewind, go back to the branch it left (the fold replays the log for that). */
   revive?: boolean;
@@ -46,66 +54,134 @@ function readLog(path: string, slice: number | undefined): Buffer {
   }
 }
 
-/** A rewind branches from a user line. To revive the original tip, branch before it whenever possible. */
-function withRewind(bytes: Buffer, at: number, revive: boolean): Buffer {
-  const lines = bytes.toString("utf8").split("\n");
-  let last: string | undefined;
-  let skipUuid: string | undefined;
-  let lastUserIndex: number | undefined;
-  for (let i = lines.length - 1; i >= 0; i--) {
-    try {
-      const o = JSON.parse(lines[i]!);
-      if (typeof o?.uuid !== "string" || !o.uuid) continue;
-      if (revive && !last) {
-        const attachment = o.type === "attachment" ? o.attachment : undefined;
-        const prompt = attachment?.type === "queued_command" ? attachment.prompt : undefined;
-        const queued = typeof prompt === "string" || Array.isArray(prompt);
-        if (!queued && !["user", "assistant", "system"].includes(o.type)) continue;
-        last = o.uuid;
-        // The fold keeps a system line with its parent, so branching there would leave nothing to restore.
-        skipUuid = o.type === "system" ? o.parentUuid : last;
-      }
-      if (o.type !== "user") continue;
-      lastUserIndex = i;
-      if (o.uuid !== skipUuid) break;
-    } catch {
-      continue;
-    }
-  }
-  if (lastUserIndex === undefined) return bytes;
-  const start = Math.min(Math.floor(lines.length * at), lastUserIndex);
-  for (let i = start; i <= lastUserIndex; i++) {
-    let o: { type?: string; uuid?: string; sessionId?: string; timestamp?: string };
+/** Try user lines from the requested fraction, then work back from there. A repeated uuid doesn't move the tip. */
+function rewindTargets(lines: string[], at: number) {
+  const start = Math.floor(lines.length * at);
+  type User = { uuid: string; sessionId?: string; timestamp?: string };
+  const earlier: User[] = [];
+  const later: User[] = [];
+  const seen = new Set<string>();
+  let tip: string | undefined;
+  for (let i = 0; i < lines.length; i++) {
+    let o: Partial<User> & { type?: string; attachment?: { type?: string; prompt?: unknown } };
     try {
       o = JSON.parse(lines[i]!);
     } catch {
       continue;
     }
-    if (o?.type !== "user" || typeof o.uuid !== "string" || !o.uuid) continue;
-    if (i < lastUserIndex && o.uuid === skipUuid) continue;
-    const prompt = (parentUuid: string | undefined, content: string) => JSON.stringify({ type: "user", uuid: crypto.randomUUID(), parentUuid, sessionId: o.sessionId, timestamp: new Date(Date.parse(o.timestamp ?? "") + 1000 || 0).toISOString(), message: { role: "user", content } });
-    const added = [prompt(o.uuid, "(trajectory-tail verify: a rewind)"), ...(revive ? [prompt(last, "(trajectory-tail verify: back)")] : [])];
-    return Buffer.concat([bytes, Buffer.from(`${added.join("\n")}\n`)]);
+    if (typeof o?.uuid !== "string" || !o.uuid || seen.has(o.uuid)) continue;
+    seen.add(o.uuid);
+    if (o.type === "user")
+      (i < start ? earlier : later).push({
+        uuid: o.uuid,
+        sessionId: o.sessionId,
+        timestamp: o.timestamp,
+      });
+    const prompt =
+      o.type === "attachment" && o.attachment?.type === "queued_command"
+        ? o.attachment.prompt
+        : undefined;
+    if (
+      o.type === "user" ||
+      o.type === "assistant" ||
+      o.type === "system" ||
+      typeof prompt === "string" ||
+      Array.isArray(prompt)
+    )
+      tip = o.uuid;
   }
-  return bytes;
+  return { tip, users: later.concat(earlier.reverse()) };
+}
+
+/** A sibling can keep every step (parallel tool results, for example). Let the fold decide which branch rewinds. */
+function foldLog(bytes: Buffer, config: ClaudeCodeFoldOptions, { rewind, revive }: VerifyOptions) {
+  const checkSize = (size: number) => {
+    if (size >= 400e6) throw new Error("verify reads at most 400 MB whole: give --slice");
+  };
+  checkSize(bytes.length);
+  const text = bytes.toString("utf8");
+  const fold = () => foldText(claudeCodeFold(config), text);
+  let whole = fold();
+  if (rewind === undefined) return { bytes, whole };
+
+  const lines = text.split("\n");
+  const { tip, users } = rewindTargets(lines, rewind);
+  lines.pop(); // readLog ends at a newline.
+  const originalLines = lines.length;
+  // The fold can renumber steps in place, or rebuild them from scratch on replay.
+  const before = whole.steps.map((step) => ({ ...step }));
+  const keepsPrefix = () => before.every((step, i) => isDeepStrictEqual(step, whole.steps[i]));
+  const append = (line: string) => {
+    const n = lines.push(line);
+    whole.line(line, n);
+    const replay = whole.replay;
+    if (replay) for (let i = 0; i < replay.upTo; i++) whole.replayLine(lines[i]!, i + 1);
+  };
+  const rewinds = (line: string) => {
+    whole.takeChanges();
+    append(line);
+    const { changed } = whole.takeChanges();
+    // Dropping a failed probe can also set `removed`. Skip a full comparison when only the new prompt changed.
+    if (
+      whole.steps.length === before.length + 1 &&
+      changed.size === 1 &&
+      changed.has(whole.steps[before.length]!)
+    )
+      return false;
+    return !keepsPrefix();
+  };
+  for (const o of users) {
+    if (o.uuid === tip) continue;
+    const prompt = (parentUuid: string, content: string) =>
+      JSON.stringify({
+        type: "user",
+        uuid: crypto.randomUUID(),
+        parentUuid,
+        sessionId: o.sessionId,
+        timestamp: new Date(Date.parse(o.timestamp ?? "") + 1000 || 0).toISOString(),
+        message: { role: "user", content },
+      });
+    const branch = prompt(o.uuid, "(trajectory-tail verify: a rewind)");
+    if (!rewinds(branch)) continue;
+    // Reuse the fold for probes. If any failed, check the winner alone so only its lines reach the verifier.
+    if (lines.length > originalLines + 1) {
+      lines.length = originalLines;
+      whole = fold();
+      if (!rewinds(branch)) continue;
+    }
+    if (revive && tip) {
+      append(prompt(tip, "(trajectory-tail verify: back)"));
+      if (!keepsPrefix() || whole.steps.length !== before.length + 1)
+        throw new Error("--revive could not restore the original steps after the rewind.");
+    }
+    const added = Buffer.from(`${lines.slice(originalLines).join("\n")}\n`);
+    checkSize(bytes.length + added.length);
+    return { bytes: Buffer.concat([bytes, added]), whole };
+  }
+  throw new Error(
+    "--rewind could not drop or change any earlier step. Try a longer log or omit --rewind.",
+  );
 }
 
 export async function verify(options: VerifyOptions): Promise<boolean> {
-  const project = basename(dirname(options.log));
-  const stem = basename(options.log, ".jsonl");
+  const log = resolve(options.log);
+  const projectDir = dirname(log);
+  const project = basename(projectDir);
+  const stem = basename(log, ".jsonl");
   const path = `${project}/${stem}.jsonl`;
-  const session = claudeCode.roleOf(path)?.session ?? stem;
-  let bytes = readLog(options.log, options.slice);
-  if (options.rewind !== undefined) bytes = withRewind(bytes, options.rewind, options.revive ?? false);
+  const session = sessionOfLog({ kind: kinds["claude-code"], root: dirname(projectDir), log });
+  const input = readLog(log, options.slice);
   const results = new Map<string, Buffer>();
-  const dir = join(dirname(options.log), stem, "tool-results");
-  if (existsSync(dir)) for (const f of readdirSync(dir)) if (f.endsWith(".txt")) results.set(`${project}/${relative(dirname(options.log), join(dir, f))}`, readFileSync(join(dir, f)));
+  const dir = join(projectDir, stem, "tool-results");
+  if (existsSync(dir)) for (const f of readdirSync(dir)) if (f.endsWith(".txt")) results.set(`${project}/${relative(projectDir, join(dir, f))}`, readFileSync(join(dir, f)));
 
   // The whole log, folded at once.
   let t = performance.now();
-  const whole = claudeCodeFold({ path, session, persisted: (name) => results.get(name)?.toString("utf8") });
-  if (bytes.length < 400e6) foldText(whole, bytes.toString("utf8"));
-  else throw new Error("verify reads at most 400 MB whole: give --slice");
+  const { bytes, whole } = foldLog(
+    input,
+    { path, session, persisted: (name) => results.get(name)?.toString("utf8") },
+    options,
+  );
   // The tailer sends nothing until the first newline, so the host has no log yet.
   const wholeDocument = claudeCodeSessionDocument(bytes.length ? [whole.trajectory()] : [], session, whole.title, whole.cost);
   const expected = JSON.stringify(wholeDocument);

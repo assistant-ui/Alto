@@ -36,31 +36,9 @@ interface KvListOptions {
   limit?: number;
 }
 
-// Workerd also has join() and includes(), which Node 24 lacks. Keep them on the iterators the native helpers return.
-abstract class StorageIterator<T> extends Iterator<T, undefined> {
-  map<U>(fn: (value: T, index: number) => U): RawIterator<U> {
-    return new RawIterator(super.map(fn));
-  }
-
-  filter<S extends T>(fn: (value: T, index: number) => value is S): RawIterator<S>;
-  filter(fn: (value: T, index: number) => unknown): RawIterator<T>;
-  filter(fn: (value: T, index: number) => unknown): RawIterator<T> {
-    return new RawIterator(super.filter(fn));
-  }
-
-  take(limit: number): RawIterator<T> {
-    return new RawIterator(super.take(limit));
-  }
-
-  drop(count: number): RawIterator<T> {
-    return new RawIterator(super.drop(count));
-  }
-
-  flatMap<U>(fn: (value: T, index: number) => Iterator<U> | Iterable<U>): RawIterator<U> {
-    return new RawIterator(super.flatMap(fn));
-  }
-
-  join(separator?: string) {
+// Workerd has these on every iterator, including the ones returned by the native helpers.
+const iteratorHelpers = {
+  join(this: IteratorObject<unknown>, separator?: string) {
     let sep: string;
     try {
       sep = separator === undefined ? "," : `${separator}`;
@@ -68,10 +46,10 @@ abstract class StorageIterator<T> extends Iterator<T, undefined> {
       this.return?.();
       throw e;
     }
-    return this.reduce((out, value, i) => `${out}${i ? sep : ""}${value ?? ""}`, "");
-  }
+    return this.reduce<string>((out, value, i) => `${out}${i ? sep : ""}${value ?? ""}`, "");
+  },
 
-  includes(value: T, skip = 0) {
+  includes<T>(this: IteratorObject<T>, value: T, skip = 0) {
     if (!Number.isInteger(skip) && skip !== Infinity && skip !== -Infinity) {
       this.return?.();
       throw new TypeError("skippedElements argument must be undefined or an integer");
@@ -81,16 +59,33 @@ abstract class StorageIterator<T> extends Iterator<T, undefined> {
       throw new RangeError(`${skip} must be positive`);
     }
     return this.some((item, i) => i >= skip && (item === value || Object.is(item, value)));
-  }
+  },
+};
+for (const [name, value] of Object.entries(iteratorHelpers)) {
+  if (!(name in Iterator.prototype))
+    Object.defineProperty(Iterator.prototype, name, { value, writable: true, configurable: true });
 }
+
+// Keep the extra types local to storage, including the iterators returned by native helpers.
+interface StorageIterator<T> extends IteratorObject<T, undefined> {
+  [Symbol.iterator](): StorageIterator<T>;
+  map<U>(fn: (value: T, index: number) => U): StorageIterator<U>;
+  filter<S extends T>(fn: (value: T, index: number) => value is S): StorageIterator<S>;
+  filter(fn: (value: T, index: number) => unknown): StorageIterator<T>;
+  take(limit: number): StorageIterator<T>;
+  drop(count: number): StorageIterator<T>;
+  flatMap<U>(fn: (value: T, index: number) => Iterator<U> | Iterable<U>): StorageIterator<U>;
+  join(separator?: string): string;
+  includes(value: T, skip?: number): boolean;
+}
+const StorageIterator = Iterator as unknown as abstract new <T>() => StorageIterator<T>;
 
 class RawIterator<T> extends StorageIterator<T> {
   next: () => IteratorResult<T, undefined>;
 
-  constructor(source: Iterator<T, undefined>) {
+  constructor(next: () => IteratorResult<T, undefined>) {
     super();
-    this.next = source.next.bind(source);
-    if (source.return) this.return = source.return.bind(source);
+    this.next = next;
   }
 }
 
@@ -112,7 +107,7 @@ function cursor(columnNames: string[], rows: unknown[][], rowsWritten: number): 
       const r = next();
       return r.done ? r : { done: false, value: object(r.value) };
     },
-    [Symbol.iterator]: () => new RawIterator(self),
+    [Symbol.iterator]: () => new RawIterator(self.next),
     toArray: () => rest().map(object),
     one() {
       // As a Durable Object's cursor: exactly one row, else an error.
@@ -122,7 +117,7 @@ function cursor(columnNames: string[], rows: unknown[][], rowsWritten: number): 
     },
     close,
     [Symbol.dispose]: close,
-    raw: () => new RawIterator({ next }),
+    raw: () => new RawIterator(next),
     columnNames,
     // Node's SQLite has no counter for rows visited. The numeric fallback counts result rows.
     rowsRead: rows.length,

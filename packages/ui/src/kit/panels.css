@@ -61,6 +61,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* In a header, for who may only look: "View only", after what the header is about. */
+.view-only {
+  flex: none;
+  padding: 0 8px;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+}
 .panels-body {
   flex: 1;
   min-height: 0;

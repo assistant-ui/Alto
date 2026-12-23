@@ -1,42 +1,64 @@
-// Kit: the design system of Alto apps, to look at. Opened by itself it is the whole kit: a page for each part, and the
-// kit's own pieces for everything. Each piece opens as a file of its own (files.ts), which shows that piece alone
+// Kit: the design system of Alto apps, to look at. Opened by itself it is the whole kit: a page for each part, listed in
+// its sidebar, and the kit's own pieces for everything. Each piece opens as a file of its own (files.ts), which shows that piece alone
 // (file.tsx). A new file nobody picked a piece for yet is the whole kit too: the one opened there is what it becomes.
 import "./styles.css";
-import { Layers01Icon } from "@hugeicons/core-free-icons";
+import { ChartColumnIcon, ColorsIcon, Layers01Icon, Motion01Icon, RulerIcon, Shapes01Icon, Wrench01Icon } from "@hugeicons/core-free-icons";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { AppName } from "alto-ui/app-name";
-import { Icon, Item, Menu, Skeleton, SkeletonReveal, Toasts, type Toast, useNarrow } from "alto-ui/kit";
+import { type AnyIcon, Sidebar, SidebarItem, Skeleton, SkeletonReveal, Toasts, type Toast } from "alto-ui/kit";
+import { Panels, usePanels } from "alto-ui/kit/panels";
 import { ThemeToggle } from "alto-ui/kit/theme";
 import { useCanWrite } from "alto-ui/live";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import skill from "../../../.claude/skills/alto-app/SKILL.md?raw";
-import { Charts, Components, Motion } from "./components";
+import { Detail, Grid } from "./components";
 import { Doc } from "./doc";
 import { PieceFile } from "./file";
-import { openPiece, refused } from "./files";
+import { nameOf, openPiece, refused } from "./files";
 import { Foundations } from "./foundations";
 import { Icons } from "./icons";
-import { go, PAGES, usePage, type Page } from "./route";
+import { Mark } from "./mark";
+import { COMPONENTS, DATA, MOTION, type Pieces } from "./pieces";
+import { PAGES, usePage, type Page } from "./route";
 import { Rules } from "./rules";
 
 const ABOUT: Record<Page, string> = {
   components: "The pieces every Alto app is made of. Try them, then copy the code.",
   motion: "Small motions that say something changed, came or is on its way. One at a time.",
-  charts: "Charts come from Diagrammatic, which has about 70. These are the ones to reach for first, in the kit's colors.",
+  data: "Numbers, drawn. Charts come from Diagrammatic, which has about 70: these are the ones to reach for first, in the kit's colors.",
   foundations: "Colors, type, corners, shadows, space and motion. Each color is shown in light, then dark.",
   rules: "How the pieces are used, so apps look like one family.",
   icons: "Icons are Hugeicons, with the line they come with. Nobody draws their own or makes one bolder.",
   build: "The skill an agent follows. Ask for an app in the Alto repo and it reads this by itself.",
 };
+const ICONS: Record<Page, AnyIcon> = { components: Layers01Icon, motion: Motion01Icon, data: ChartColumnIcon, foundations: ColorsIcon, rules: RulerIcon, icons: Shapes01Icon, build: Wrench01Icon };
 const LIST = Object.keys(PAGES) as Page[];
+/** The pages that are a grid of pieces. */
+const GRIDS: Partial<Record<Page, Pieces>> = { components: COMPONENTS, motion: MOTION, data: DATA };
+
+/** The pages, in the sidebar. On a phone it is a sheet, which a page picked there closes. */
+function Pages({ page }: { page: Page }) {
+  const { closeSheet } = usePanels();
+  return (
+    <Sidebar
+      label="Pages"
+      nav={LIST.map((to) => (
+        <SidebarItem key={to} icon={ICONS[to]} href={`#${to}`} selected={to === page} onClick={closeSheet}>
+          {PAGES[to]}
+        </SidebarItem>
+      ))}
+    />
+  );
+}
 
 /** The whole kit. `onOpen`: what opening a piece does, none for who may only look. */
 function Kit({ onOpen }: { onOpen?: (piece: string) => Promise<void> }) {
   const page = usePage();
-  const narrow = useNarrow();
   const top = useRef<HTMLElement>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  // The piece whose code the right panel shows.
+  const [shown, setShown] = useState<string>();
   const say = (text: string, problem?: boolean) => {
     const id = Date.now();
     setToasts([{ id, text, problem }]);
@@ -56,61 +78,39 @@ function Kit({ onOpen }: { onOpen?: (piece: string) => Promise<void> }) {
   useLayoutEffect(() => void top.current!.scrollTo(0, 0), [page]);
   return (
     <>
-      <main ref={top} className="page">
-        <div className="column">
-          <header className="intro">
-            <h1>{PAGES[page]}</h1>
-            <p>{ABOUT[page]}</p>
-          </header>
-          {page === "components" && <Components open={open} />}
-          {page === "motion" && <Motion open={open} />}
-          {page === "charts" && <Charts open={open} />}
+      <Panels
+        glassHeader
+        headers={{
+          left: (
+            <>
+              <span className="kit-name">
+                <Mark />
+                <span><AppName /></span>
+              </span>
+              <ThemeToggle />
+            </>
+          ),
+          main: <span role="heading" aria-level={1}>{PAGES[page]}</span>,
+          right: (shown && nameOf(shown)) ?? "Code",
+        }}
+        sizes={{ left: ["15rem", "10rem", "24rem"] }}
+        toggles={{ right: false }}
+        left={<Pages page={page} />}
+        right={<Detail piece={shown} />}
+      >
+        <main ref={top} className="page">
+          <p className="about lead">{ABOUT[page]}</p>
+          {GRIDS[page] && <Grid pieces={GRIDS[page]} open={open} shown={shown} show={setShown} />}
           {page === "foundations" && <Foundations />}
           {page === "rules" && <Rules />}
           {page === "icons" && <Icons say={say} />}
-          {page === "build" && <Doc source={skill} name="SKILL.md" />}
-        </div>
-      </main>
-      <header className="bar">
-        <div className="bar-side">
-          <div className="pill is-words">
-            <Icon name={Layers01Icon} />
-            <span><AppName /></span>
-          </div>
-        </div>
-        <nav className="bar-side" aria-label="Pages">
-          {narrow ? (
-            <Menu
-              label="Pages"
-              align="end"
-              width={200}
-              trigger={
-                <button type="button" className="pill is-words">
-                  {PAGES[page]}
-                  <Icon name="chevron-down" />
-                </button>
-              }
-            >
-              {LIST.map((to) => (
-                <Item key={to} checked={to === page} onSelect={() => go(to)}>
-                  {PAGES[to]}
-                </Item>
-              ))}
-            </Menu>
-          ) : (
-            <div className="pill">
-              {LIST.map((to) => (
-                <a key={to} href={`#${to}`} className="tb" aria-current={to === page ? "page" : undefined}>
-                  {PAGES[to]}
-                </a>
-              ))}
+          {page === "build" && (
+            <div className="column">
+              <Doc source={skill} name="SKILL.md" />
             </div>
           )}
-          <div className="pill">
-            <ThemeToggle />
-          </div>
-        </nav>
-      </header>
+        </main>
+      </Panels>
       <Toasts connection={{ degraded: false, reconnect() {} }} toasts={toasts} onClose={(id) => setToasts((now) => now.filter((t) => t.id !== id))} />
     </>
   );
