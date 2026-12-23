@@ -24,13 +24,13 @@ import { usesServices } from "../dashboard/src/lib/swbn/manifest";
 import type { Release } from "../dashboard/src/lib/swbn/release";
 import type { Deployed } from "./deploy";
 
-/** The most copies one file keeps, and their bytes together (keptCopies says which). */
-const COPIES = 20;
+const DAY_MS = 86400_000;
+/** The most bytes one file's copies take together: past it, the oldest go. */
 const COPIES_BYTES = 1024 ** 3;
-/** The newest ones, which stay before any older day's. */
-const RECENT = 3;
+/** And the most copies. A stop, far above what the rule leaves (keptCopies). */
+const COPIES = 200;
 /** A copy is deleted this long after it was made (AppRunner alarm). */
-export const COPY_MS = 30 * 86400_000;
+export const COPY_MS = 30 * DAY_MS;
 
 /** The build that last ran on some data, its onUpgrade done (AppRunner "ran"). */
 export type Ran = { bundleHash: string; version: string; build?: number };
@@ -55,28 +55,22 @@ export interface FileCopy {
 export const shownCopy = ({ id, at, why, to }: FileCopy) => ({ id, at, why, ...(to ? { to } : {}) });
 
 /**
- * Which of `copies` (newest first) stay at `now`: the newest few, then the newest of each day (UTC), then the others, newest
- * first, until COPIES or COPIES_BYTES is reached. The newest alone would not do: an app that ships ten builds a day would
- * push last week's copy out in two days. The very newest stays whatever its size, for Undo to put back. Those in `held` do
- * whatever the limits say: a restore is reading them.
+ * Which of `copies` (newest first) stay at `now`: all of the last 24 hours, then the newest of each day (UTC) for as long as
+ * one is kept at all. An app may ship many builds a day, and the newest few of those would be all there is. The very newest
+ * stays whatever its size, for Undo to put back. Those in `held` do whatever the limits say: a restore is reading them.
  */
 export function keptCopies(copies: FileCopy[], now: number, held: readonly string[] = []): FileCopy[] {
-  const day = (c: FileCopy) => Math.floor(c.at / 86400_000);
-  const live = copies.filter((c) => c.at > now - COPY_MS);
-  const first = live.filter((c, i) => i < RECENT || day(c) !== day(live[i - 1]!));
-  const kept = new Set<FileCopy>();
+  const day = (c: FileCopy) => Math.floor(c.at / DAY_MS);
+  const due = copies.filter((c, i) => c.at > now - COPY_MS && (c.at > now - DAY_MS || i === 0 || day(c) !== day(copies[i - 1]!)));
   let bytes = 0;
-  for (const c of [...first, ...live.filter((c) => !first.includes(c))]) {
-    bytes += c.bytes;
-    if (kept.size === COPIES || (kept.size > 0 && bytes > COPIES_BYTES)) break;
-    kept.add(c);
-  }
-  return copies.filter((c) => kept.has(c) || held.includes(c.id));
+  const past = due.findIndex((c, i) => (bytes += c.bytes) > COPIES_BYTES && i > 0);
+  const kept = due.slice(0, past < 0 ? COPIES : Math.min(past, COPIES));
+  return copies.filter((c) => kept.includes(c) || held.includes(c.id));
 }
 
 type Refusal = { code: string; message: string; status: number };
 
-/** Whether a file is copied before `build` first runs on it, and before a restore. */
+/** Whether a file is copied before `build` first runs on it, and before a restore. For an update, the build before must say so too: what its service gave it is in the file still. */
 export const keepsCopies = (build: Pick<Deployed, "network" | "connections">): boolean => !usesServices(build);
 
 /**
