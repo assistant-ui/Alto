@@ -78,6 +78,18 @@ const PAGE_ROWS = 5000;
 // The most values one statement takes in a Durable Object.
 const PARAMS = 100;
 const sizeOf = (v) => (typeof v === "string" ? v.length * 2 : v instanceof ArrayBuffer ? v.byteLength : 8);
+// At least what a KV value, any that can be cloned, weighs on its way. A view brings its whole buffer.
+const weigh = (v, seen = new Set()) => {
+  if (typeof v !== "object" || v === null) return sizeOf(v);
+  if (seen.has(v)) return 8;
+  seen.add(v);
+  if (v instanceof ArrayBuffer) return v.byteLength;
+  if (ArrayBuffer.isView(v)) return v.buffer.byteLength;
+  let bytes = 16;
+  if (v instanceof Error) bytes += 2 * (v.message.length + (v.stack ?? "").length);
+  for (const x of v instanceof Map ? [...v.keys(), ...v.values()] : v instanceof Set ? v : [...Object.keys(v), ...Object.values(v)]) bytes += weigh(x, seen);
+  return bytes;
+};
 
 // How a value that JS or its binding would change travels: this character, then "i" and an integer's digits, or "t" and
 // a text that itself starts with it.
@@ -169,10 +181,16 @@ export class Copier extends DurableObject {
     return { items, next: ++reading.page };
   }
 
-  async entries(after) {
-    const found = await this.ctx.storage.list({ ...(after === undefined ? {} : { startAfter: after }), limit: 128 });
-    const items = [...found];
-    return items.length ? { items, next: items[items.length - 1][0] } : { items };
+  // By their bytes, as rows are: a value may be 2 MB, and one call carries 32 MB.
+  entries(after) {
+    const items = [];
+    let bytes = 0;
+    for (const [key, value] of this.ctx.storage.kv.list(after === undefined ? {} : { startAfter: after })) {
+      items.push([key, value]);
+      bytes += weigh(key) + weigh(value);
+      if (items.length >= PAGE_ROWS || bytes >= PAGE_BYTES) return { items, next: key };
+    }
+    return { items };
   }
 
   create(schema) {
@@ -222,8 +240,8 @@ export class Copier extends DurableObject {
     });
   }
 
-  async put(entries) {
-    if (entries.length) await this.ctx.storage.put(Object.fromEntries(entries));
+  put(entries) {
+    for (const [key, value] of entries) this.ctx.storage.kv.put(key, value);
   }
 
   finish(schema) {
