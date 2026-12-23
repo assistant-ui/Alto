@@ -17,7 +17,8 @@
 //
 // What goes back: the file's database and its KV entries. What stays as it is now: its sign-ins (the vault), who it is
 // shared with, its links, its blobs, its schedules and its agents. What the copier can't copy (fork-copy.ts, Limits: a
-// contentless FTS5 table's index) comes back empty. The app doesn't go back to an older build: data from before an
+// contentless FTS5 table's index) comes back empty. What the app was told since of people's access and of agent sessions
+// that ended, it is told again (AppRunner #noteTold). The app doesn't go back to an older build: data from before an
 // update has the running build's onUpgrade run on it again.
 import { usesServices } from "../dashboard/src/lib/swbn/manifest";
 import type { Release } from "../dashboard/src/lib/swbn/release";
@@ -43,6 +44,8 @@ export interface FileCopy {
   to?: Release;
   /** The build its data last ran on: once restored, the file's onUpgrade goes on from there. */
   ran?: Ran;
+  /** How much of what the app is told (onAccess, onSessionEnded) its data has heard: once restored, it hears the rest again. */
+  told: number;
   /** Its tables: a copy that lost some is never restored. */
   tables: number;
   bytes: number;

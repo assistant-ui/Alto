@@ -268,6 +268,11 @@ const full = () => `You have ${LIMITS.liveWorkersPerUser} files of this app, the
 type Restoring = { copy: string; undo: string; tries?: number };
 /** A copy cut off this many times (a deploy, an eviction, a limit of the runtime's) isn't started again: the file opens without it. */
 const COPY_TRIES = 3;
+/** What the app is told of as it happens: its onAccess, its onSessionEnded. */
+type Told = { access: AccessEvent } | { session: SessionEndedEvent };
+/** Where those are kept for a restore (AppRunner #noteTold), each under its number. */
+const TOLD = "told:";
+const toldNumber = (key: string) => Number(key.slice(TOLD.length));
 /** The facet a copy of the file is kept in (history.ts), beside its own, "app". */
 const copyFacet = (id: string) => `copy:${id}`;
 
@@ -1611,11 +1616,15 @@ export class AppRunner extends DurableObject<Env> {
     const id = randomId(12);
     // Until it is whole, it is one to delete: one cut off goes with the next.
     this.#kv.put("copies-gone", [id]);
+    // This data has all the app was told so far, but what still waits to be.
+    const told = this.#kv.get<number>("told") ?? 0;
+    for (const access of this.#kv.get<AccessEvent[]>("access-queue") ?? []) this.#addTold({ access });
+    for (const session of this.#kv.get<SessionEndedEvent[]>("session-ended-queue") ?? []) this.#addTold({ session });
     const into = this.#copier(copyFacet(id));
     try {
       const { tables } = await copyDatabase(this.#copier(), into);
       const ran = this.#kv.get<Ran>("ran");
-      const copy: FileCopy = { id, at: Date.now(), why, ...(to ? { to: releaseOf(to) } : {}), ...(ran ? { ran } : {}), tables, bytes: await into.size() };
+      const copy: FileCopy = { id, at: Date.now(), why, ...(to ? { to: releaseOf(to) } : {}), ...(ran ? { ran } : {}), told, tables, bytes: await into.size() };
       this.#kv.put("copies", [copy, ...this.#copies()]);
       this.#kv.delete("copies-gone");
       log("file-copied", { app: this.#meta()?.app, why, bytes: copy.bytes });
@@ -1676,11 +1685,34 @@ export class AppRunner extends DurableObject<Env> {
     if (copy.ran) this.#kv.put("ran", copy.ran);
     if (copy.ran && copy.ran.bundleHash !== this.#running()?.bundleHash) this.#kv.put("ran-kept", true);
     else this.#kv.delete("ran-kept");
+    this.#tellAgain(copy.told);
     this.#kv.delete("restoring");
     log("file-restored", { app: this.#meta()?.app, why: copy.why, from: copy.at });
     this.#changes = undefined;
     this.#changedAt = Date.now();
     this.#tellUpdated();
+  }
+
+  /**
+   * Keeps what the app is told, while the file has copies. An app may keep access of its own in its data: Forge deletes a
+   * person's git tokens as they lose access, and a copy from before has them still. So a restore tells it all again that
+   * the copy's data has not heard, in order, before the app's next request (#deliverAccess, #deliverSessionEnds).
+   */
+  #noteTold(told: Told) {
+    if (this.#copying || this.#copies().length) this.#addTold(told);
+  }
+  #addTold(told: Told) {
+    const n = (this.#kv.get<number>("told") ?? 0) + 1;
+    this.#kv.put("told", n);
+    this.#kv.put(TOLD + String(n).padStart(12, "0"), told);
+  }
+  #tellAgain(since: number) {
+    const missed = [...this.#kv.list<Told>({ prefix: TOLD })].filter(([key]) => toldNumber(key) > since).map(([, told]) => told);
+    const access = [...missed.flatMap((t) => ("access" in t ? [t.access] : [])), ...(this.#kv.get<AccessEvent[]>("access-queue") ?? [])];
+    const ended = [...missed.flatMap((t) => ("session" in t ? [t.session] : [])), ...(this.#kv.get<SessionEndedEvent[]>("session-ended-queue") ?? [])];
+    // Once each: one that still waited is in both.
+    if (access.length) this.#kv.put("access-queue", [...new Map(access.map((e) => [e.rev, e])).values()].sort((a, b) => a.rev - b.rev));
+    if (ended.length) this.#kv.put("session-ended-queue", [...new Map(ended.map((e) => [e.session, e])).values()]);
   }
 
   /** After a copy is made or a restore is over: what a file doesn't keep goes, and this object wakes for the next one. */
@@ -1699,6 +1731,8 @@ export class AppRunner extends DurableObject<Env> {
       this.#kv.put("copies", kept);
     }
     this.#deleteGoneCopies();
+    const heard = Math.min(...kept.map((c) => c.told));
+    for (const [key] of [...this.#kv.list({ prefix: TOLD })]) if (toldNumber(key) <= heard) this.#kv.delete(key);
   }
 
   /** Deletes the facets of copies off the list, and of one that was never whole. */
@@ -1739,7 +1773,7 @@ export class AppRunner extends DurableObject<Env> {
         await this.#tendCopies();
       } catch (e) {
         log("copy-failed", { app: running.did, message: e instanceof Error ? e.message : String(e) });
-        this.#deleteGoneCopies();
+        this.#dropCopies();
       }
       this.#kv.delete("copy-tries");
       this.#kv.put("ran-kept", true);
@@ -2611,7 +2645,10 @@ export class AppRunner extends DurableObject<Env> {
     // No file here (never made, or purged): nothing to tell, and nothing is written.
     if (!SESSION_ID.test(session) || !this.#meta()) return;
     const queue = (this.#kv.get<SessionEndedEvent[]>("session-ended-queue") ?? []).filter((e) => e.session !== session);
-    this.#kv.put("session-ended-queue", [...queue, { session, at: Date.now() }].slice(-LIMITS.sessionEndedQueue));
+    const ended = { session, at: Date.now() };
+    this.#noteTold({ session: ended });
+    // Never fewer than wait already: a restore may have put more there (#tellAgain).
+    this.#kv.put("session-ended-queue", [...queue, ended].slice(-Math.max(LIMITS.sessionEndedQueue, queue.length)));
     await this.#deliverSessionEnds();
   }
 
@@ -2650,7 +2687,9 @@ export class AppRunner extends DurableObject<Env> {
   /** Queues an access event for the app's onAccess; #deliverAccess delivers it. */
   #queueAccess(e: AccessEvent) {
     const queue = this.#kv.get<AccessEvent[]>("access-queue") ?? [];
-    this.#kv.put("access-queue", [...queue, e].slice(-LIMITS.accessQueue));
+    this.#noteTold({ access: e });
+    // As in sessionEnded.
+    this.#kv.put("access-queue", [...queue, e].slice(-Math.max(LIMITS.accessQueue, queue.length)));
   }
 
   /**
