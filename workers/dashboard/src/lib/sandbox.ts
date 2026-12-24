@@ -731,9 +731,10 @@ interface LaunchHandlers {
   /**
    * What the app's backend calls found about the person's access to the file this frame runs: signed out, the
    * sign-in not readable just now, not a member of its LiveWorker, or (null) an answer that clears what the last one
-   * found. A refusal from another LiveWorker than the file's says nothing about the file.
+   * found. A refusal from another LiveWorker than the file's says nothing about the file. `unread`: the file never
+   * opened here, and won't as things are, so whatever the app draws isn't it.
    */
-  onAccess?: (problem: AccessProblem | null) => void;
+  onAccess?: (problem: AccessProblem | null, unread: boolean) => void;
   /**
    * The frame is shown outside a tab (Developer's preview): a file of its own the app opens or makes
    * (alto.files.open(address), newLiveFile(), openLiveFile()) comes here, by its live file's id, not to a tab.
@@ -744,8 +745,11 @@ interface LaunchHandlers {
 /**
  * sign-in-required: signed out, and the app's server (its route handlers) answered so: it runs only signed in.
  * needs-account: signed out, and the app asked for a file, which it keeps in accounts alone (files.ts keepsFilesOnHosts).
+ * missing: the file was deleted or never was there; no-answer: its host didn't answer. Both only of a file not read yet.
  */
-export type AccessProblem = "signed-out" | "sign-in-required" | "unreachable" | "not-member" | "needs-account";
+export type AccessProblem = "signed-out" | "sign-in-required" | "unreachable" | "no-answer" | "not-member" | "missing" | "needs-account";
+/** What keeps a file not read yet from opening until something changes; the rest passes, and an app may show what it kept of the file meanwhile. */
+const SHUT = new Set<AccessProblem | null>(["signed-out", "not-member", "missing"]);
 /** What an app asks for a file with: alto.files.open() and create(), and alto.newLiveFile(). */
 const WANTS_FILE = new Set(["alto:files-open", "alto:files-new", "alto:new-grain"]);
 
@@ -1127,17 +1131,23 @@ export function launch(
   };
   // What the backend calls last found about the person's access (onAccess).
   let problem: AccessProblem | null = null;
+  // Whether the frame's file has answered it.
+  let read = false;
+  const unread = () => !read && !!liveFile?.actor && SHUT.has(problem);
   const found = (next: AccessProblem | null) => {
     if (next === problem) return;
     problem = next;
-    onAccess?.(next);
+    onAccess?.(next, unread());
   };
   // Signed in since, from another tab: signed out is over, though the app may make no call whose answer says so.
   let signedIn = accountNow().status === "signed-in";
   const offAccount = onAccount(() => {
     const was = signedIn;
     signedIn = accountNow().status === "signed-in";
-    if (signedIn && !was && (problem === "signed-out" || problem === "sign-in-required")) found(null);
+    if (!signedIn || was) return;
+    // The app gave up on a file it couldn't read: it starts over.
+    if (problem === "signed-out" && unread()) onRestart?.();
+    else if (problem === "signed-out" || problem === "sign-in-required") found(null);
   });
   // The person's role in each LiveWorker this frame's calls reached, as the last answer said (null: not on it). The
   // first role heard is no change; a role after none (granted) is, and so is none after anything.
@@ -1588,7 +1598,7 @@ export function launch(
               if (access.liveWorker && (access.role || access.state === "not-member")) heard(access.liveWorker, access.role ?? null);
               // And the shell says what's wrong over the frame (AppView): signed out, the wrong account, no answer.
               // Only about the file's own LiveWorkers and one it would make (an app that only lists files signed out says nothing); any
-              // answer clears signed out and unreachable, and only one from the file's clears not a member.
+              // answer clears signed out and unreachable, and only one from the file's clears not a member and missing.
               // The app's server (route handlers) isn't the file: it sets and clears only its own sign-in-required,
               // never the file's access (not a member, unreachable), which only the file's own calls decide.
               if (access.server) {
@@ -1597,9 +1607,12 @@ export function launch(
                 return;
               }
               const own = !!access.liveWorker && [liveFile?.actor, ...(liveFile?.actors ?? [])].includes(access.liveWorker);
+              if (own && access.state === "ok") read = true;
               if (access.state !== "ok") {
+                // Once it is read, its app has its own words for a lost connection and a file deleted meanwhile.
+                if (read && (access.state === "missing" || access.state === "no-answer")) return;
                 if (own || (access.making && access.state === "signed-out")) found(access.state);
-              } else if (problem !== "not-member" || own) found(null);
+              } else if ((problem !== "not-member" && problem !== "missing") || own) found(null);
             },
             // The app asked to change who a file is shared with: the Share sheet opens for the person instead, through
             // alto.share()'s own gate (the person's click in this frame, one of this app's files), never around it.

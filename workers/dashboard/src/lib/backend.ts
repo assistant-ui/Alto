@@ -765,14 +765,14 @@ async function aiRefusedSince(did: string, since: string): Promise<string | null
 
 /**
  * What a frame's backend call found about the person's access: an answer, signed out, the sign-in not readable just
- * now, or not a member. `liveWorker`: the LiveWorker the call went to. Other refusals say nothing of it. `role`: their
+ * now, no answer from the cloud, not a member, or no such file (deleted, or never there). `liveWorker`: the LiveWorker the call went to. Other refusals say nothing of it. `role`: their
  * role in it now, on an answer that says it (the cloud's x-alto-role; a WebSocket's opening can't).
  */
 /**
  * `server`: the call was to the app's server (a route handler), which needs the person signed in. `making`: it was to make
  * a file (liveWorkers.create).
  */
-type Access = { state: "ok" | "signed-out" | "unreachable" | "not-member"; liveWorker?: string; role?: Role; server?: true; making?: true };
+type Access = { state: "ok" | "signed-out" | "unreachable" | "no-answer" | "not-member" | "missing"; liveWorker?: string; role?: Role; server?: true; making?: true };
 
 const liveWorkerOf = (path: string) => {
   const m = /^\/actor\/([^/?]+)/.exec(path);
@@ -789,11 +789,14 @@ async function accessOf(res: Response, path: string): Promise<Access | undefined
     const role = res.headers.get(ROLE_HEADER);
     return isRole(role) && liveWorker ? { ...at("ok"), role } : at("ok");
   }
-  if (res.status !== 401 && res.status !== 403 && res.status !== 503) return undefined;
+  if (res.status !== 401 && res.status !== 403 && res.status !== 404 && res.status < 500) return undefined;
   const err = (await res.clone().json().catch(() => null)) as { error?: string } | null;
   if (res.status === 401 && err?.error === "signed-out") return at("signed-out");
   if (res.status === 503 && err?.error === "unreachable") return at("unreachable");
+  // Any other failure of the host's: but for one not added here, which trying again doesn't change.
+  if (res.status >= 500 && err?.error !== "no-host" && liveWorker) return at("no-answer");
   if (res.status === 403 && err?.error === "not-member" && liveWorker) return at("not-member");
+  if (res.status === 404 && err?.error === "no-actor" && liveWorker) return at("missing");
   return undefined;
 }
 
