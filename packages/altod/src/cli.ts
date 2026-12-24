@@ -11,7 +11,7 @@ import { SandboxError } from "@assistant-ui/pinboard/sandbox";
 import { ALTOD, altodCommand } from "./commands.ts";
 import { MIN_PASSWORD, hashPassword } from "./password.ts";
 import { DEFAULT_STORAGE_MB, checkBoxes } from "./files.ts";
-import { closeAfterFailure, createAltod, DEFAULT_LIMITS } from "./server.ts";
+import { closeAfterFailure, createAltod, DEFAULT_LIMITS, printable } from "./server.ts";
 import { checkPlace, openStore, storePath } from "./store.ts";
 
 const PORT_USAGE = "--port must be an integer from 1 to 65535. Use decimal digits only.";
@@ -32,9 +32,9 @@ Run it as: ${ALTOD} <command>
       (https://home-server.example.ts.net). The default is http://localhost:<port>, or http://localhost
       on port 80, which Alto on this machine can use.
   passwd [--data <dir>]
-      Changes the password, and signs every Alto shell out of this host.
+      Changes the password, and signs every Alto shell and every agent out of this host.
   devices [--data <dir>]
-      Lists the Alto shells signed in to this host.
+      Lists the Alto shells and the agents signed in to this host.
   revoke <device> [--data <dir>]
       Signs one of them out: <device> is its id from the devices command.
 
@@ -131,23 +131,27 @@ async function main(argv: string[]): Promise<number> {
     const store = openStore(db, noOwner);
     try {
       if (!store.owner()) throw noOwner;
-      const devices = store.tokens();
+      const devices = [
+        ...store.tokens().map((d) => ({ id: d.hash, what: printable(d.clientId), at: d.created, used: d.used, end: () => store.revokeToken(d.hash) })),
+        // An agent's name is the owner's word for it, and the device's is its own.
+        ...store.logins(Date.now()).map((l) => ({ id: l.id, what: printable(`agent ${l.agent} for ${l.app}${l.device ? `, on "${l.device}"` : ""}`), at: l.at, used: l.used, end: () => store.endLogin(l.id) })),
+      ];
       if (command === "devices") {
-        if (devices.length === 0) console.log("No Alto shell is signed in to this host.");
+        if (devices.length === 0) console.log("No Alto shell or agent is signed in to this host.");
         const day = (t: number) => new Date(t).toISOString().slice(0, 16).replace("T", " ");
         for (const d of devices)
-          console.log(`${d.hash.slice(0, DEVICE_ID)}  ${d.clientId}  signed in ${day(d.created)}${d.used ? `, last used ${day(d.used)}` : ""}`);
+          console.log(`${d.id.slice(0, DEVICE_ID)}  ${d.what}  signed in ${day(d.at)}${d.used ? `, last used ${day(d.used)}` : ""}`);
         return 0;
       }
       const id = positionals[0] ?? "";
       if (positionals.length !== 1 || id.length < DEVICE_ID) throw new Usage(`Name one device by its id: ${altodCommand("revoke <device>", values.data)}\nTo list the ids: ${altodCommand("devices", values.data)}`);
-      const match = devices.filter((d) => d.hash.startsWith(id));
+      const match = devices.filter((d) => d.id.startsWith(id));
       if (match.length !== 1) {
         console.error(`altod: no signed-in device has the id ${id}. To list the ids: ${altodCommand("devices", values.data)}`);
         return 1;
       }
-      store.revokeToken(match[0]!.hash);
-      console.log(`altod: ${match[0]!.clientId} (${id}) is signed out of this host.`);
+      match[0]!.end();
+      console.log(`altod: ${match[0]!.what} (${id}) is signed out of this host.`);
       return 0;
     } finally {
       store.close();
@@ -185,7 +189,7 @@ async function main(argv: string[]): Promise<number> {
         );
       } else {
         store.changePassword({ ...existing!, password: hash });
-        console.log("altod: the password changed, and every Alto shell and every sign-in on this host's pages was signed out.");
+        console.log("altod: the password changed, and every Alto shell, every agent and every sign-in on this host's pages was signed out.");
       }
     } finally {
       store?.close();

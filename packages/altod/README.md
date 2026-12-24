@@ -126,15 +126,43 @@ Anything else is refused at `start`, before altod serves.
   it was handed to. It reaches that app's files only, and nothing only the shell may do (delete, share, and so on).
   Approving a shell with your password also signs you in on altod's own pages, which is what the broker needs. A
   shell you approved needs no second consent.
+- **Lets an agent you approve use a file's own MCP server.** Alto's CLI signs in with a code, and you approve it on
+  altod's `/device` page with your password, for one app. The agent then reaches `/mcp` on that app's files, if the app
+  declares `alto.mcp`. The app's code sees you as the caller, with `via: "cli"` and the name you gave the agent. Its call
+  runs on the build the file is on, and never moves the file to a newer one. See [Connect an agent](#connect-an-agent).
 
 ```
 Alto shell ──alto-host/v1 (DPoP)──▶ altod ──▶ Pinboard instance "Doc-…" ──▶ box: the app's Doc class
 app's frame ──/api/cloud/app/v1 (its app token)──▶ ┘
+an agent ──/api/cloud/cli/app (its login's token)─▶ ┘
                                          │                                       └─ boxes/Doc-…/  (its SQLite)
                                          ├─ altod.sqlite  (owner, sign-ins, app token record and key, builds, files)
                                          ├─ builds/        (kept signed bundles, their LiveWorker modules)
                                          └─ host/Doc-…/    (its blobs, its sealing key: never the box's)
 ```
+
+### Connect an agent
+
+On the agent's machine, with [Alto's CLI](../cli/README.md) installed, attach a file by its address. That is the address
+Alto shows with the file open, `https://alto-os.com/a/<app>/<file>`, with your host's in place of `https://alto-os.com`:
+
+```sh
+alto attach 'http://localhost:8787/a/did:web:alto-os.com:apps:slides/localhost:8787-Slides-…'
+# Open http://localhost:8787/device?user_code=WDJB-MJHT and confirm the code WDJB-MJHT. Waiting…
+alto slides                                   # lists the file's tools
+alto slides add_slide --markdown '# Hello'    # calls one
+```
+
+Open that link and sign in with the host's password. The page shows the code, the app, and what the device calls
+itself. If you started this and the code is the same, name the agent, type the password and approve. That covers every
+file of the app on this host. Another app needs an approval of its own.
+
+The sign-in lasts until it goes unused for 30 days, or you end it: in Alto's Manage accounts, or with `altod devices`
+and `altod revoke <device>`. Its next request is then refused, and a stream it has open ends at its next chunk.
+
+A tool that waits for a change (`wait_for_events`, up to 25 seconds) can take longer than `--call-ms` allows (10 seconds).
+altod then stops the file's box: the call fails, and pages open on the file reconnect. If your agents use such a tool,
+start altod with `--call-ms 30000`.
 
 ### Recovering an upgrade
 
@@ -175,7 +203,9 @@ Restore the missing parts to their original folder and restart altod. The next a
   Alto's spec doesn't open live sockets to other hosts yet either.
 - **No `schedule()`, alarms or notifications**, which Alto's spec also lists as not yet on other hosts.
 - **One person.** Every file is yours, and there is no sharing.
-- **No agent sign-ins** (`alto host login`), no MCP at a file's `/mcp`, and no open web.
+- **Agents sign in through Alto's CLI only**, and reach a file's MCP server only. There is no browser sign-in for other
+  MCP clients, no host actions (`alto host login`), no agent sessions, and no commands an app serves itself (the Board's).
+- **No open web.** A file can't be opened to people who aren't signed in.
 
 ## Run it on Linux (a VM, a server, or a machine at home)
 
@@ -381,11 +411,12 @@ Run `node packages/altod/src/cli.ts help` (or `--help`, `-h`) to list the comman
 address: Alto refuses a host whose sign-in names another one, so `127.0.0.1:8787` doesn't add a host that calls itself
 `localhost:8787`.
 
-`altod devices` lists the shells signed in to this host, and `altod revoke <device>` signs one out. A sign-in on
-altod's own pages isn't tied to a device, so signing any shell out (here, or by removing the account in Alto) also
-ends every one of those and every app token cookie made from them: a lost laptop's apps get no new token. Your other
-devices stay signed in; their apps ask for the password once more. `altod passwd` changes the password and signs
-every shell out as well. altod's status page (`/`) signs you out of its pages.
+`altod devices` lists the shells and the agents signed in to this host, and `altod revoke <device>` signs one out.
+Signing an agent out ends nothing else. A sign-in on altod's own pages isn't tied to a device, so signing any shell out
+(here, or by removing the account in Alto) also ends every one of those and every app token cookie made from them: a
+lost laptop's apps get no new token. Your other devices stay signed in; their apps ask for the password once more.
+`altod passwd` changes the password and signs every shell and every agent out as well. altod's status page (`/`) signs
+you out of its pages.
 
 `SIGTERM` (what `systemctl --user stop` and `launchctl bootout` send) stops accepting connections and gives active
 responses up to `--call-ms` to finish. It then disconnects any streams still open, stops every box and keeps every file.
@@ -411,17 +442,18 @@ transaction. If either write fails, retrying the batch after fixing the storage 
 | --- | --- | --- |
 | A shell you approved | Act as you on this host, from its own origin, with its own key | Use its token from anywhere else, or without a fresh proof (5 minutes, once) |
 | An app's page, in that shell | Call its own files here with a 10-minute token of its own | Use the token from another origin, reach another app's files, or do what only the shell does |
+| An agent you approved | Use the MCP server of one app's files, as you, with a login bound to its own key | Reach another app's files, or anything else of a file. Delete, share, list or make files, send a build, or move a file to one. Approve another agent. Be used from a browser: a request with an `Origin`, fetch metadata or a cookie is refused |
 | An app's code (in a box) | Its own folder, `env.alto`, https to its listed hosts | Other files' folders, the host's records, your files, sockets, private addresses, Alto's own hosts |
-| Anyone who can reach the port | See the sign-in page | Approve a shell without the password. One password check runs at a time, with up to 4 more tries waiting their turn, and after 5 wrong tries each try waits longer, up to 15 minutes. Send more than 16 KB to a sign-in or app token route, or make altod fetch more than 4 client documents at once. |
+| Anyone who can reach the port | See the sign-in page, and ask for an agent's code | Approve a shell or an agent without the password, or learn what a code is for. At most 20 codes wait at once, for 10 minutes each. One password check runs at a time, with up to 4 more tries waiting their turn, and after 5 wrong tries each try waits longer, up to 15 minutes. Send more than 16 KB to a sign-in or app token route, or make altod fetch more than 4 client documents at once. |
 
 A file shown inside another app (a widget on Alto's Home, `alto.embedFile`) is read-only: Alto marks its calls
 (`x-alto-role-cap: viewer`), and altod runs them as a viewer, whose role the app's code sees. The mark only lowers a
 role. On the page's own calls it is `@alto-os/sdk` in that page that sends it, as with Alto's cloud, so it keeps the app
 around the file from changing it, not the file's own app.
 
-The token stays with the host: a file's `fetch()` never sees `authorization` or `dpop`, and an app's answer can't set
-`x-alto-*` headers. What an app writes (its log, its pages' error reports) reaches your terminal with control
-characters shown as escapes, so it can't write your clipboard or forge a log line.
+The token stays with the host: a file's `fetch()` and `onMcp()` never see `authorization` or `dpop`, and an app's answer
+can't set `x-alto-*` headers. What an app writes (its log, its pages' error reports) and what a device calls itself reach
+your terminal with control characters shown as escapes, so they can't write your clipboard or forge a log line.
 
 Known limits:
 
@@ -448,6 +480,12 @@ Known limits:
 - Cookies don't keep ports apart. altod and Alto's dashboard both on `localhost` set the same app token cookies, so
   using cloud apps and altod's apps side by side in development may sign one of them out.
 - An app token already handed out keeps working until it expires (10 minutes) after its device is signed out.
+- An agent's login needs a proof from its key, but the token it trades that for, up to an hour long, doesn't, as in the
+  cloud. A copy of that token works for the same app's files until the hour is over or you end the login.
+- A stream that sends nothing stays open, and keeps its file's box slot, after the sign-in it was opened with ends: a
+  shell's and an agent's alike. It ends at its next chunk, or when the other side disconnects.
+- A stranger who can reach the port can keep all 20 codes taken. A new agent then can't sign in until they run out;
+  agents already signed in go on.
 
 ## Checking it
 

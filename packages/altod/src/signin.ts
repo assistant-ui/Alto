@@ -69,6 +69,7 @@ interface Code {
 }
 
 export type Authorized = { hash: string; row: TokenRow };
+export type SignIn = ReturnType<typeof createSignIn>;
 
 const isLoopback = (host: string) => host === "localhost" || host === "127.0.0.1" || host === "[::1]";
 
@@ -101,6 +102,21 @@ export function createSignIn(options: SignInOptions) {
     if (!own) known.set(id, (own = lockout(now)));
     return own;
   };
+
+  /** Checks the password typed on one of the host's pages against `password`, the owner's hash. Undefined when it's right, else what the page answers. */
+  async function wrongPassword(request: Request, typed: string | null, password: string): Promise<{ status: number; error: string } | undefined> {
+    const guard = guardOf(request);
+    const refused = await guard.take();
+    if (refused) return { status: 429, error: refused };
+    let right = false;
+    try {
+      right = await checkPassword(typed ?? "", password);
+    } finally {
+      if (right) guard.right();
+      else guard.wrong();
+    }
+    return right ? undefined : { status: 401, error: "That isn't the password." };
+  }
 
   const prune = () => {
     const t = now();
@@ -245,17 +261,8 @@ export function createSignIn(options: SignInOptions) {
     if (form.get("decision") === "deny") return back(p.redirectUri, { error: "access_denied", state: p.state });
     const owner = store.owner();
     if (!owner) return page(503, errorPage("This host has no owner yet. README.md says how to set it up."));
-    const guard = guardOf(request);
-    const refused = await guard.take();
-    if (refused) return page(429, approvePage(id, p.client, owner.name, refused), new URL(p.redirectUri).origin);
-    let right = false;
-    try {
-      right = await checkPassword(form.get("password") ?? "", owner.password);
-    } finally {
-      if (right) guard.right();
-      else guard.wrong();
-    }
-    if (!right) return page(401, approvePage(id, p.client, owner.name, "That isn't the password."), new URL(p.redirectUri).origin);
+    const wrong = await wrongPassword(request, form.get("password"), owner.password);
+    if (wrong) return page(wrong.status, approvePage(id, p.client, owner.name, wrong.error), new URL(p.redirectUri).origin);
     // The owner typed the password on this host's own page: signed in here too, so the shell's apps get their tokens.
     const cookies = await signInHere(request, owner.password);
     if (!cookies) return page(401, approvePage(id, p.client, owner.name, PASSWORD_CHANGED), new URL(p.redirectUri).origin);
@@ -296,17 +303,8 @@ export function createSignIn(options: SignInOptions) {
     const to = returnPath(form.get("return"));
     const owner = store.owner();
     if (!owner) return page(503, errorPage("This host has no owner yet. README.md says how to set it up."));
-    const guard = guardOf(request);
-    const refused = await guard.take();
-    if (refused) return page(429, loginPage(to, owner.name, refused));
-    let right = false;
-    try {
-      right = await checkPassword(form.get("password") ?? "", owner.password);
-    } finally {
-      if (right) guard.right();
-      else guard.wrong();
-    }
-    if (!right) return page(401, loginPage(to, owner.name, "That isn't the password."));
+    const wrong = await wrongPassword(request, form.get("password"), owner.password);
+    if (wrong) return page(wrong.status, loginPage(to, owner.name, wrong.error));
     const cookies = await signInHere(request, owner.password);
     if (!cookies) return page(401, loginPage(to, owner.name, PASSWORD_CHANGED));
     return seeOther(`${origin}${to}`, cookies);
@@ -387,6 +385,7 @@ export function createSignIn(options: SignInOptions) {
     logout,
     token,
     verify,
+    wrongPassword,
     revoke: (auth: Authorized) => {
       store.revokeToken(auth.hash);
       lastUsed.delete(auth.hash);
@@ -429,7 +428,7 @@ export async function readBytes(source: Request | Response, max: number): Promis
   return out;
 }
 
-const escape = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+export const escape = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** Where /login goes back to: a path on this host, never another site (`//x`, `/\\x`). */
 function returnPath(raw: string | null): string {
@@ -443,13 +442,13 @@ function returnPath(raw: string | null): string {
   }
 }
 
-function seeOther(location: string, cookies: string[]): Response {
+export function seeOther(location: string, cookies: string[]): Response {
   const headers = new Headers({ location, "cache-control": "no-store", "referrer-policy": "no-referrer" });
   for (const c of cookies) headers.append("set-cookie", c);
   return new Response(null, { status: 303, headers });
 }
 
-function page(status: number, body: string, formTarget?: string): Response {
+export function page(status: number, body: string, formTarget?: string): Response {
   return new Response(body, {
     status,
     headers: {
@@ -474,6 +473,7 @@ const STYLE = `
   b { color: #ededed; font-weight: 400; }
   label { display: block; font-size: 13px; color: #929292; margin-bottom: 6px; }
   input { box-sizing: border-box; width: 100%; height: 44px; background: #0a0a0a; color: #ededed; border: 1px solid rgb(255 255 255 / 0.18); border-radius: 4px; padding: 0 12px; font: inherit; }
+  input + label { margin-top: 16px; }
   input:focus-visible, button:focus-visible { outline: 2px solid #ededed; outline-offset: 2px; }
   .row { display: flex; gap: 8px; margin-top: 16px; }
   button { flex: 1; height: 44px; border-radius: 4px; font: inherit; cursor: pointer; transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1); }
@@ -484,7 +484,7 @@ const STYLE = `
   .error { color: #ff8a8a; margin: 12px 0 0; font-size: 13px; }
 `;
 
-function shell(title: string, inner: string): string {
+export function shell(title: string, inner: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)}</title><style>${STYLE}</style></head><body><main>${inner}</main></body></html>`;
 }
 
@@ -530,6 +530,6 @@ function loginPage(to: string, owner: string, error?: string): string {
   );
 }
 
-function errorPage(message: string): string {
+export function errorPage(message: string): string {
   return shell("Sign-in stopped · altod", `<p class="label">altod / Sign in</p><h1>Sign-in stopped.</h1><p>${escape(message)}</p>`);
 }

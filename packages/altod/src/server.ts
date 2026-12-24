@@ -5,12 +5,13 @@ import { randomBytes } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { createWorker } from "@assistant-ui/pinboard";
 import { Hono } from "hono";
+import { createAgents, signInEnded, type AgentCaller } from "./agents.ts";
 import { bundleForDownload, keepBundle, keptBuild } from "./bundles.ts";
 import { altodCommand } from "./commands.ts";
 import { createAppTokens } from "./dbat.ts";
 import { b64url, replayStore } from "./dpop.ts";
 import { systemLookup, type Lookup } from "./egress.ts";
-import { CAPACITY_REFUSAL, DEFAULT_STORAGE_MB, REFUSAL_HEADER, boxDir, fileObject, hostDir, type ActiveFile, type BoxLimits } from "./files.ts";
+import { AGENT_HEADER, CAPACITY_REFUSAL, DEFAULT_STORAGE_MB, REFUSAL_HEADER, boxDir, fileObject, hostDir, type ActiveFile, type BoxLimits } from "./files.ts";
 import {
   APP_HEADER,
   BLOB_LIMITS,
@@ -21,6 +22,7 @@ import {
   MAX_BUNDLE_BYTES,
   TokenError,
   appPreflight,
+  cliUrlApp,
   directAppOrigin,
   hostOrigin,
   parseDid,
@@ -72,6 +74,17 @@ const CLASS_RE = /^[A-Z][A-Za-z0-9_]{0,63}$/;
 const INTERNAL = "http://altod.internal/file";
 /** The door for an app's own calls, with its app token (the spec: `/api/cloud/app/v1/…` on every host). */
 const APP_API = "/api/cloud/app/v1";
+/** The door for an agent's calls to a file, with its login's app token: the address Alto's CLI gives a file on any host. */
+const AGENT_API = "/api/cloud/cli/app";
+
+/** Whether a path inside a file is under its MCP server's segment, /mcp, in any case or percent-encoding (workers/cloud/app-runner.ts isMcpPath). */
+function isMcpPath(first: string): boolean {
+  try {
+    return decodeURIComponent(first).toLowerCase() === "mcp";
+  } catch {
+    return false;
+  }
+}
 
 export type Altod = Awaited<ReturnType<typeof createAltod>>;
 
@@ -158,6 +171,7 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
     signedIn: (request, sid) => appTokens.brokerCookies(request, sid),
     signedOut: (request) => appTokens.endCookies(request),
   });
+  const agents = await createAgents({ store, dataDir, origin, sessions, signIn, now, log: (line) => log(printable(line)) });
 
   // Pinboard's routes are never served: only this process calls them (worker.fetch below), so the attestation local
   // mode turns off guards nothing here, and its "not for production" banner and refusal don't apply.
@@ -360,20 +374,30 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
           return fail(404, "not-on-host", `${first} isn't on this host.`);
       }
     }
-    if (first.toLowerCase() === "mcp") return fail(404, "no-mcp", "This host serves no MCP yet.");
-    if ((request.headers.get("upgrade") ?? "").toLowerCase() === "websocket") {
-      return fail(501, "no-sockets", "Live sockets to files on this host aren't supported yet.");
-    }
+    if (isMcpPath(first)) return fail(404, "no-mcp", "This host serves a file's MCP to signed-in agents only (alto attach).");
+    if (isUpgrade(request)) return noSockets();
     const refused = (await gate(file, request.headers.get("x-alto-client-hash"), !cap)) ?? classGone(id);
     if (refused) return refused;
-    const body = method === "GET" || method === "HEAD" ? undefined : await readBytes(request, FETCH_BYTES);
+    return toApp(request, id, rest, FETCH_BYTES);
+  }
+
+  const isUpgrade = (request: Request) => (request.headers.get("upgrade") ?? "").toLowerCase() === "websocket";
+  const noSockets = () => fail(501, "no-sockets", "Live sockets to files on this host aren't supported yet.");
+
+  /** A request for the app's own code, at the file's path `rest`, with a body of at most `max` bytes. `agent`: the agent of the owner's it is from. */
+  async function toApp(request: Request, id: string, rest: string[], max: number, agent?: AgentCaller): Promise<Response> {
+    const method = request.method;
+    const body = method === "GET" || method === "HEAD" ? undefined : await readBytes(request, max);
     if (body === undefined && method !== "GET" && method !== "HEAD")
-      return fail(413, "too-big", `Request bodies to a live file here are capped at ${FETCH_BYTES / 1024 / 1024} MB.`);
-    // What the shell sent for the host stays with the host: the app never sees its token or proof. Pinboard's own
-    // headers (pinboard-epoch tears an instance down) are for this process to set, never a caller.
+      return fail(413, "too-big", `Request bodies to a live file here are capped at ${max / 1024 / 1024} MB.`);
+    // A body can take minutes to arrive, and its agent's sign-in may have ended meanwhile.
+    if (agent && !agent.live()) return signInEnded();
+    // What the caller sent for the host stays with the host: the app never sees its token or proof. Pinboard's own
+    // headers (pinboard-epoch tears an instance down) are for this process to set, never a caller, and so is the agent.
     const headers = new Headers(request.headers);
-    for (const k of ["authorization", "dpop", "cookie", "host"]) headers.delete(k);
+    for (const k of ["authorization", "dpop", "cookie", "host", AGENT_HEADER]) headers.delete(k);
     for (const k of Array.from(headers.keys())) if (k.startsWith("pinboard-") || k.startsWith("pinned-")) headers.delete(k);
+    if (agent) headers.set(AGENT_HEADER, agent.agent);
     // The file's own path, as the shell sent it (already free of dot segments): never decoded and encoded again, which
     // would turn %252e%252e into a ".." the internal URL resolves. The URL it makes must stay inside this file.
     const url = new URL(request.url);
@@ -445,16 +469,54 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
       return answer(fail(403, "shell-only", "Only Alto itself deletes, restores and shares files, opens them to the web and manages their agents."));
     const segments = path.slice(1).split("/");
     if (segments[0] !== "actor" || segments.length < 3) return answer(fail(404, "not-found", "This host answers an app's own calls to its files only."));
-    // The full id, host part included (the app names the file as Alto does): this host's files only.
-    let ref: ReturnType<typeof parseLiveWorkerId>;
-    try {
-      ref = parseLiveWorkerId(decodeURIComponent(segments[1]!));
-    } catch {
-      ref = undefined;
-    }
-    if (!ref || ref.host !== hostName) return answer(fail(404, "no-actor", "There's no such live file here."));
-    const res = await actor(request, claims.aud, [`${ref.name}-${ref.key}`, ...segments.slice(2)]);
+    const id = ownId(segments[1]!);
+    if (!id) return answer(fail(404, "no-actor", "There's no such live file here."));
+    const res = await actor(request, claims.aud, [id, ...segments.slice(2)]);
     return answer(whileValid(res, () => claims.exp * 1000 > now()));
+  }
+
+  /** This host's own id for a file named in full, host part included, as Alto names it to apps and agents. */
+  function ownId(segment: string): string | undefined {
+    try {
+      const ref = parseLiveWorkerId(decodeURIComponent(segment));
+      return ref?.host === hostName ? `${ref.name}-${ref.key}` : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * An agent's call to a file of its sign-in's app: where the file's MCP server is (GET <file>/agent, as the cloud
+   * answers it), or a request to that server (<file>/mcp). The rest of a file is the shell's and the app's own page's.
+   * It runs on the build the file is on, whatever build the call names: only the owner, in Alto, moves a file to another.
+   */
+  async function agentCall(request: Request): Promise<Response> {
+    const agent = await agents.caller(request);
+    if (agent instanceof Response) return agent;
+    const [, kind, name, ...rest] = new URL(request.url).pathname.slice(AGENT_API.length + 1).split("/");
+    const id = kind === "actor" && ownId(name ?? "");
+    const file = id ? store.file(id) : undefined;
+    // Another app's file, or its own under another app's name, is no file at all to it.
+    if (!file || file.did !== agent.app || cliUrlApp(request.url) !== agent.app) return fail(404, "no-actor", "There's no such live file here.");
+    const path = rest.join("/");
+    if (path !== "agent" && !isMcpPath(rest[0] ?? "")) return fail(404, "not-on-host", "An agent reaches a file's /agent and /mcp on this host, nothing else of it.");
+    const gone = classGone(file.id);
+    if (gone) return gone;
+    if ((path !== "agent" && path !== "mcp") || !store.build(file.build)?.record.mcp) return fail(404, "no-mcp", "This app serves no MCP here (alto.mcp, at /mcp).");
+    if (path === "agent") return request.method === "GET" ? json({ surface: "mcp" }) : fail(405, "method", "GET.");
+    if (isUpgrade(request)) return noSockets();
+    if (!(await keptBuild({ store, dataDir }, file.build))) return fail(409, "build-gone", "The files of this file's build are gone from this host. Open the file in Alto, which sends the build again.");
+    const answered = await toApp(request, file.id, rest, RPC_BYTES, agent);
+    if (!agent.live()) {
+      await answered.body?.cancel();
+      return signInEnded();
+    }
+    const res = whileValid(answered, agent.live);
+    // The app's answer on this host's own origin sets no cookie there, and nothing keeps it (the cloud's sealAnswer).
+    res.headers.delete("set-cookie");
+    res.headers.set("cache-control", "no-store");
+    res.headers.set("x-content-type-options", "nosniff");
+    return res;
   }
 
   async function api(request: Request, auth: Authorized): Promise<Response> {
@@ -472,8 +534,10 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
         }),
       });
     }
-    // The person's agents signed in by device login: altod has none to list yet.
-    if (head === "logins") return fail(404, "no-logins", "This host has no agent sign-ins.");
+    // The owner's agents (agents.ts).
+    if (head === "logins" && segments.length === 1 && method === "GET") return json({ logins: agents.list() });
+    if (head === "logins" && segments.length === 2 && method === "DELETE")
+      return agents.end(segments[1]!) ? new Response(null, { status: 204, headers: cors() }) : fail(404, "no-login", "No agent is signed in here with that id.");
 
     const app = request.headers.get(APP_HEADER) ?? "";
     if (!parseDid(app)) return fail(400, "no-app", `Send ${APP_HEADER}: the DID of the app the shell runs.`);
@@ -559,6 +623,12 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
   for (const path of ["/.well-known/openid-configuration", "/.well-known/jwks.json", "/dbat/*"])
     http.all(path, async (c) => (await appTokens.route(c.req.raw)) ?? fail(404, "not-found", "Not a route of this host."));
   http.all(`${APP_API}/*`, (c) => door(c.req.raw));
+  // Agents (agents.ts): their sign-in, the page the owner approves one on, and their calls to files.
+  http.all("/api/auth/*", (c) => agents.route(c.req.raw));
+  http.get("/device", (c) => agents.ask(c.req.raw));
+  http.post("/device", (c) => agents.approve(c.req.raw));
+  http.post("/api/cloud/cli/token", (c) => agents.token(c.req.raw));
+  http.all(`${AGENT_API}/*`, (c) => agentCall(c.req.raw));
   // A kept build, by its hash: the `bundle` (and, for an app with no update feed, the `src`) GET /files names, at the
   // path the shell takes as a signed bundle (files.ts bundlePath).
   http.get("/apps/:file", async (c) => {

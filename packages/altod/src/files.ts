@@ -21,6 +21,9 @@ import { BOX_PLATFORM, Blobs, NoMethodError, boxModules, boxPlatform, boxedLiveW
 import type { FileRow, Store } from "./store.ts";
 import { isPlatformHeader, roleCapOf } from "../../../workers/dashboard/src/lib/cloud-headers.ts";
 
+/** On an agent's call to a file, from server.ts alone (it drops a caller's own): the agent's name. */
+export const AGENT_HEADER = "x-alto-agent";
+
 export interface BoxLimits {
   /** Wall time for one call into the box, and for starting it. */
   callMs: number;
@@ -451,10 +454,17 @@ export function fileObject(o: FilesOptions) {
       const url = new URL(c.req.url);
       const path = url.pathname.slice("/app".length) || "/";
       const headers = new Headers(c.req.raw.headers);
+      const agent = headers.get(AGENT_HEADER);
       for (const k of Array.from(headers.keys())) if (isPlatformHeader(k)) headers.delete(k);
       const caller = callerOf(c.req.raw);
       headers.set("x-alto-user", caller.user);
       headers.set("x-alto-roles", caller.roles.join(","));
+      // An agent's call is its person's, marked as the cloud marks a CLI's, and named as a host of one's own names it
+      // (runtime.ts caller()).
+      if (agent) {
+        headers.set("x-alto-via", "cli");
+        headers.set("x-alto-agent", agent);
+      }
       const method = c.req.method;
       const body = method === "GET" || method === "HEAD" ? null : await c.req.arrayBuffer();
       const request = new Request(`${o.origin}${path}${url.search}`, { method, headers, body, redirect: "manual" });
