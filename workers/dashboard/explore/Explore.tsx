@@ -192,7 +192,7 @@ export function Explore({ shell }: { shell?: InShell }) {
       )}
       <Main className="ex-main">
         {page === "explore" ? (
-          <Apps apps={apps} t={t} open={open} onDetails={showDetails} tab={tab} onTab={setTab} docs={<Docs t={t} onOpen={setDoc} />} demos={<Demos t={t} shown={demo} />} added={added} end={shell && <IconButton icon="search-01" label={t.searchAlto} onClick={() => setFinding(true)} />} catalog={shell ? "/apps/catalog.json" : undefined} />
+          <Apps apps={apps} t={t} open={open} onDetails={showDetails} tab={tab} onTab={setTab} docs={<Docs t={t} onOpen={setDoc} />} demos={<Demos t={t} shown={demo} />} added={added} end={shell && <IconButton icon="search-01" label={t.searchAlto} onClick={() => setFinding(true)} />} catalog={shell?.store && "/apps/catalog.json"} />
         ) : page === "privacy" || page === "terms" ? (
           // In English in every language: the one text there is.
           <article data-deploy-check="legal" className="ex-prose ex-legal" lang="en" dangerouslySetInnerHTML={{ __html: legal[page].html }} />

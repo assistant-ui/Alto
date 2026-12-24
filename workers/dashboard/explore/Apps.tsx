@@ -26,7 +26,7 @@ const counted = (word: string, count: number) => (
 /**
  * `apps`: what is listed. `tab`, `onTab`: which of the three is shown. `docs`, `demos`: what the tabs after Apps show.
  * `end`: a button at the end of the tabs' row (the shell's page has its search there). `catalog`: where the list itself
- * is, as data, linked under the apps.
+ * is, as data, linked under the apps, for whoever may read it.
  */
 export function Apps({ apps, tab, onTab, docs, demos, end, catalog, ...shows }: Shows & { apps: App[]; tab: Tab; onTab: (tab: Tab) => void; docs: ReactNode; demos: ReactNode; end?: ReactNode; catalog?: string }) {
   const { t } = shows;

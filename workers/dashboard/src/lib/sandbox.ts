@@ -1137,7 +1137,7 @@ export function launch(
   const offAccount = onAccount(() => {
     const was = signedIn;
     signedIn = accountNow().status === "signed-in";
-    if (signedIn && !was && problem === "signed-out") found(null);
+    if (signedIn && !was && (problem === "signed-out" || problem === "sign-in-required")) found(null);
   });
   // The person's role in each LiveWorker this frame's calls reached, as the last answer said (null: not on it). The
   // first role heard is no change; a role after none (granted) is, and so is none after anything.
