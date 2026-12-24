@@ -77,6 +77,8 @@ Anything else is refused at `start`, before altod serves.
   (`@assistant-ui/pinboard/sandbox`) is a Node process the kernel walls in:
   - Its own folder holds its SQLite and is the only one it can touch.
   - `ctx.storage.sql.exec(query, ...values)` takes one value per SQLite parameter slot. Pass `null` for SQL `NULL`.
+    `undefined` is `NULL` too. Strings, numbers and bytes keep their type. As in workerd, any other value is stored
+    as its text (`true` as `'true'`), and a BigInt or a Symbol fails. For a flag, pass 1 or 0.
     Repeated names share a slot, and `?3` uses the third value. Only the last statement can take parameters.
     Missing or extra values stop that statement before it runs. Earlier statements may already have run.
   - SQL cursors return integers as JavaScript numbers, as in workerd. Values outside the safe range

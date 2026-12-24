@@ -7,7 +7,7 @@
 // ArrayBuffer where node:sqlite hands back Uint8Array, and its cursor is read once, by next(), iteration, raw(),
 // toArray() or one(). durableStorage is a whole ctx.storage: that sql, a kv and transactionSync.
 import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite";
-import { isArrayBuffer } from "node:util/types";
+import { isAnyArrayBuffer } from "node:util/types";
 import { Deserializer, Serializer } from "node:v8";
 
 /** The most bound parameters a Durable Object's SQLite takes in one statement. */
@@ -157,6 +157,17 @@ function parameterSlots({ sourceSQL, expandedSQL }: StatementSync) {
   return slots;
 }
 
+/** `value` as workerd binds it: undefined is NULL, numbers and bytes stay as they are, and the rest is its text. */
+function boundValue(value: unknown): SQLInputValue {
+  if (value === undefined || value === null) return null;
+  // Node binds an empty ArrayBuffer as NULL. An empty view binds as a zero-length BLOB.
+  if (isAnyArrayBuffer(value)) return new Uint8Array(value);
+  if (typeof value === "number" || ArrayBuffer.isView(value)) return value as SQLInputValue;
+  if (typeof value === "bigint") throw new TypeError("Cannot convert a BigInt value to a number");
+  // Not String(value), which accepts a Symbol.
+  return `${value}`;
+}
+
 /** `db` as a Durable Object's `ctx.storage.sql`. `cache`: each query prepared once (the bench's statements are many). */
 export function durableSql(db: DatabaseSync, opts: { cache?: boolean } = {}): DurableSql {
   const changes = db.prepare("SELECT total_changes() AS n");
@@ -178,7 +189,8 @@ export function durableSql(db: DatabaseSync, opts: { cache?: boolean } = {}): Du
     return statement;
   };
   return {
-    exec(query: string, ...bindings: unknown[]) {
+    exec(query: string, ...values: unknown[]) {
+      const bindings = values.map(boundValue);
       if (bindings.length > DO_MAX_BINDINGS) throw new Error("too many SQL variables: SQLITE_ERROR");
       // Each statement runs in turn, and the cursor is the last one's; only it may have parameters. A statement's
       // sourceSQL is its own text, so what follows it is the rest of the query.
@@ -198,12 +210,7 @@ export function durableSql(db: DatabaseSync, opts: { cache?: boolean } = {}): Du
       const positional: SQLInputValue[] = [];
       for (let i = 0; i < bindings.length; i++) {
         const name = slots[i];
-        const binding = bindings[i];
-        // Node binds an empty ArrayBuffer as NULL. An empty view binds as a zero-length BLOB.
-        const value =
-          isArrayBuffer(binding) && binding.byteLength === 0
-            ? new Uint8Array(binding)
-            : (binding as SQLInputValue);
+        const value = bindings[i]!;
         if (name) named[name] = value;
         else positional.push(value);
       }
