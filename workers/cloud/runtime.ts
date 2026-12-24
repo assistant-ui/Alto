@@ -1086,6 +1086,8 @@ const CALLER_TAG = "appos.caller:";
 const TELL_CHANGED_MS = 30_000;
 /** How long an attached facet runs its WebSockets' events before it asks its supervisor again whether it may (#whenAttached). */
 const ASK_MS = 60_000;
+/** How long a facet's prop room is good for once its host gave it: less than the 10 s a facet is idle before it hibernates. */
+const ROOM_MS = 8_000;
 
 /**
  * The class the runtime makes a backend's object of. That object is the platform's: app code never holds it, so the
@@ -1151,9 +1153,10 @@ function wrap(Base, name) {
       if (STORAGE_BYTES !== null) {
         // An update has room of its own, its host's to say: for the new build's constructor (the prop room) and for
         // onUpgrade (__altoUpgrade). It may copy a large table: cut off half way, it would fail at every try, and no
-        // call gets in before it is done, a delete that makes room included.
+        // call gets in before it is done, a delete that makes room included. The prop is for the start it was given for:
+        // a facet that hibernated and that the runtime starts again on its own, for a WebSocket's message, still has it.
         const room = own(ctx.props, "room");
-        state.room = typeof room === "number" ? room : 0;
+        state.room = typeof room === "number" && DATE_NOW() - own(ctx.props, "at") < ROOM_MS ? room : 0;
         state.upgrades = 0;
         sealed = sealCtx(ctx, accept, () => state.room || STORAGE_BYTES);
       } else {
@@ -1663,7 +1666,8 @@ export function configVersion(config: Record<string, unknown>): string {
  * into it, so a call that finds nothing attached is refused with FACET_UNATTACHED before the app's code runs, for the
  * host to attach it and call again; without it (a host that may call before attaching), such a call runs as it is.
  * `storageBytes`: the facet's storage quota, past which writes that grow it throw storage-full; none without it.
- * An update may have more: the bytes a host gives a facet it starts for one as the prop `room`, and __altoUpgrade.
+ * An update may have more: the bytes a host gives a facet it starts for one as the prop `room` (with `at`, the time it
+ * did), and __altoUpgrade.
  */
 export function backendModules(code: string, classes: string[], options: { attachFirst?: boolean; storageBytes?: number } = {}): Record<string, { js: string }> {
   const exports = classes

@@ -1734,8 +1734,9 @@ export class AppRunner extends DurableObject<Env> {
           tails: [this.ctx.exports.Tail({ props: { app: running.did } })],
         };
       });
-      // With an update due, the constructor has its room too.
-      return { class: worker.getDurableObjectClass(meta.className, { props: { room: this.#updateDue(running) ? this.#updateRoom(running) : 0 } }) };
+      // With an update due, the constructor has its room too, for this start alone (runtime.ts ROOM_MS).
+      const room = this.#updateDue(running) ? this.#updateRoom(running) : 0;
+      return { class: worker.getDurableObjectClass(meta.className, { props: { room, at: Date.now() } }) };
     });
     if (!this.#attached) await this.#attach(facet);
     return facet;
