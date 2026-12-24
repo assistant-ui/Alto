@@ -1,8 +1,9 @@
 <!doctype html>
 <!--
   Where an artifact runs (src/main.tsx's Frame): the app's page frames this one, and writes the artifact into the frame
-  below. An artifact is code the app doesn't trust, so that frame is sandboxed without allow-same-origin: it runs on an
-  origin of its own that keeps nothing, and reaches neither this page, the app's, nor Alto.
+  below. An artifact is code the app doesn't trust, so the frame of one a person opened is sandboxed without
+  allow-same-origin: it runs on an origin of its own that keeps nothing, and reaches neither this page, the app's, nor
+  Alto. A picture of one in the library runs no script at all. The app's page says which it is before it writes.
 
   This page is a file of its own, and not built by Vite, so that it has no Content-Security-Policy: a frame written
   into (srcdoc) takes the policy of the page around it, and the app's own (apps/static-app.vite.ts) lets no inline
@@ -28,6 +29,6 @@
     </style>
   </head>
   <body>
-    <iframe sandbox="allow-scripts allow-forms" title="Page"></iframe>
+    <iframe sandbox title="Page"></iframe>
   </body>
 </html>

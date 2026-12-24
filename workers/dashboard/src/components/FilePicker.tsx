@@ -2,6 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type K
 import { Dialog, dialogActions } from "./Dialog";
 import { composing, radioKeys } from "alto-ui/keys";
 import { AppIcon } from "./AppIcon";
+import { HostIcon } from "./Glyph";
 import { Icon } from "./Icon";
 import type { InstalledApp } from "../lib/apps";
 import { filesUnread, type CloudFolder } from "../lib/cloud";
@@ -370,7 +371,7 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
       const n = byHost.get(r.host)?.length;
       return (
         <button type="button" className={pickerRow} data-row={r.key} tabIndex={tabIndexOf(r)} aria-label={`Host ${hostLabel(r.host)}`} onClick={() => go({ host: r.host, folder: "" })}>
-          {r.host === CLOUD ? <Icon name="cloud" /> : <Icon name="server-stack-01" />}
+          <HostIcon host={r.host} />
           <span className={pickerRowName}>{hostLabel(r.host)}</span>
           {unread(r.host) ? <span className={pickerRowMeta}>Out of reach</span> : n !== undefined && <span className={pickerRowMeta}>{fileCount(n)}</span>}
           <Icon name="arrow-right-01" size={14} />

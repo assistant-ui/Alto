@@ -10,7 +10,7 @@ import { altodCommand } from "./commands.ts";
 import { createAppTokens } from "./dbat.ts";
 import { b64url, replayStore } from "./dpop.ts";
 import { systemLookup, type Lookup } from "./egress.ts";
-import { CAPACITY_REFUSAL, REFUSAL_HEADER, boxDir, fileObject, hostDir, type BoxLimits } from "./files.ts";
+import { CAPACITY_REFUSAL, REFUSAL_HEADER, boxDir, fileObject, hostDir, type ActiveFile, type BoxLimits } from "./files.ts";
 import {
   APP_HEADER,
   BLOB_LIMITS,
@@ -54,7 +54,7 @@ export interface AltodOptions {
   sweepIntervalMs?: number;
   lookup?: Lookup;
   now?: () => number;
-  /** The most files whose boxes run at once; past it a call to another file waits for one to go idle (503 host-busy). */
+  /** The most files whose boxes run at once; past it a call to another file stops the one idle longest, or gets 503 host-busy when none is idle. */
   maxBoxes?: number;
   onLog?: (file: string, line: string) => void;
   log?: (line: string) => void;
@@ -124,10 +124,10 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
   const store = openStore(storePath(dataDir), noOwner, true);
   startup.defer(() => store.close());
   if (!store.owner()) throw noOwner;
-  const activeFiles = new Map<string, () => Promise<void>>();
+  const activeFiles = new Map<string, ActiveFile>();
   async function finishDeletion(id: string) {
     if (!parseHostLiveWorkerId(id)) throw new Error("Invalid file id in the deletion queue.");
-    await activeFiles.get(id)?.();
+    await activeFiles.get(id)?.close();
     await rm(boxDir(dataDir, id), { recursive: true, force: true });
     await rm(hostDir(dataDir, id), { recursive: true, force: true });
     store.finishFileDeletion(id);
@@ -190,7 +190,47 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
   startup.defer(() => worker.close());
   worker.start();
 
-  const toFile = (id: string, rest: string, init: RequestInit = {}) => worker.fetch(new Request(`${INTERNAL}/${id}/${rest}`, init));
+  /** How many calls and open streams each file has now; one with none isn't in it. */
+  const inUse = new Map<string, number>();
+
+  /**
+   * Every call to a file. When all box slots are taken, the file idle longest gives up its slot, and its box is gone
+   * before this file's starts. With none idle, Pinboard's refusal is the answer. Pinboard refuses before it reads the
+   * request, so the same one can go again.
+   */
+  async function callFile(id: string, request: Request): Promise<Response> {
+    inUse.set(id, (inUse.get(id) ?? 0) + 1);
+    const ended = () => {
+      const left = inUse.get(id)! - 1;
+      if (left > 0) return void inUse.set(id, left);
+      inUse.delete(id);
+      // To the end of activeFiles: its first file not in use is then the one idle longest.
+      const file = activeFiles.get(id);
+      if (!file) return;
+      activeFiles.delete(id);
+      activeFiles.set(id, file);
+    };
+    let res: Response;
+    try {
+      while ((res = await worker.fetch(request)).headers.get(REFUSAL_HEADER) === CAPACITY_REFUSAL) {
+        const idle = [...activeFiles].find(([other]) => !inUse.has(other));
+        if (!idle) break;
+        await idle[1].evict();
+      }
+    } catch (e) {
+      ended();
+      throw e;
+    }
+    if (!res.body) {
+      ended();
+      return res;
+    }
+    // Settles once the body has ended, failed or been cancelled, and Pinboard counts it as over too.
+    const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+    void res.body.pipeTo(writable).then(ended, ended);
+    return new Response(readable, res);
+  }
+
   const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => Response.json(body, { status, headers: { ...cors(), ...headers } });
   const fail = (status: number, error: string, message: string, extra: Record<string, unknown> = {}) => json({ error, message, ...extra }, status);
 
@@ -206,9 +246,9 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
 
   /**
    * The build the shell runs (x-alto-client-hash) against the file's: a newer one the host keeps moves the file to it.
-   * A file never moves to a build older than file.ran, the newest build its data has run. Only the owner's call moves it
-   * (`isOwner`): a view-only one waits, since the move runs the app's onUpgrade on the file's data. The cloud also moves
-   * a file, on anyone's call, to a build its trusted feed lists; altod reads no feeds.
+   * Once a file has run, it never moves to a build older than its own. Only the owner's call moves it (`isOwner`): a
+   * view-only one waits, since the move runs the app's onUpgrade on the file's data. The cloud also moves a file, on
+   * anyone's call, to a build its trusted feed lists; altod reads no feeds.
    */
   async function gate(file: FileRow, hash: string | null, isOwner: boolean): Promise<Response | undefined> {
     if (!hash) return fail(400, "client-version", "Send x-alto-client-hash: the hash of the build the shell runs.");
@@ -223,19 +263,14 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
     const current = store.file(file.id);
     if (!current) return fail(404, "no-actor", "There's no such live file here.");
     if (current.build !== file.build) return gate(current, hash, isOwner);
-    // The file's build can't run here (its files are gone). The shell's own build takes over unless the file's data
-    // already ran a newer build than it: older code never runs on data a newer build's onUpgrade changed.
-    const ran = current.ran && store.build(current.ran);
-    if (
-      !newer &&
-      current.ran &&
-      hash !== current.ran &&
-      (!ran || releaseLess(releaseOf(build.record), releaseOf(ran.record)))
-    )
-      return fail(409, "build-gone", "This file ran a newer build of the app than this one, and its build's files are gone from this host. Open it from an Alto that runs that build; it sends the build again.", { hash: file.build });
+    // The file's build can't run here (its files are gone). The shell's own build takes over unless it's older and the
+    // file has run: older code never runs on data a newer build's onUpgrade changed, and one that failed or was cut
+    // short may have changed some with file.ran still naming the build before it.
+    if (current.ran && (!running || releaseLess(releaseOf(build.record), releaseOf(running.record))))
+      return fail(409, "build-gone", "This file is on a newer build of the app than this one, and that build's files are gone from this host. Open it from an Alto that runs that build; it sends the build again.", { hash: file.build });
     if (!isOwner)
       return fail(409, "upgrade-pending", `This file isn't on version ${releaseLabel(releaseOf(build.record))} of the app yet. Open the file itself to update it.`);
-    store.setBuild(file.id, hash, now());
+    store.setBuild(file.id, hash);
     return undefined;
   }
 
@@ -309,12 +344,12 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
             body = null;
           }
           if (!body || typeof body.method !== "string") return fail(400, "bad-rpc", "Send { method, args }.");
-          const res = await toFile(id, "control/rpc", {
+          const call = new Request(`${INTERNAL}/${id}/control/rpc`, {
             method: "POST",
             headers: { "content-type": "application/json", ...(cap ? { [ROLE_CAP_HEADER]: cap } : {}) },
             body: JSON.stringify({ method: body.method, args: Array.isArray(body.args) ? body.args : [] }),
           });
-          return fromBoxes(res);
+          return fromBoxes(await callFile(id, call));
         }
         case "_delete":
           return fail(405, "method", "POST.");
@@ -341,8 +376,7 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
     const url = new URL(request.url);
     const inner = new URL(`${INTERNAL}/${id}/app/${rest.join("/")}${url.search}`);
     if (!inner.pathname.startsWith(`/file/${id}/app/`) || /\\|%5c/i.test(inner.pathname)) return fail(400, "bad-path", "Not a path of this live file.");
-    const res = await worker.fetch(new Request(inner, { method, headers, ...(body ? { body } : {}) }));
-    return fromBoxes(res);
+    return fromBoxes(await callFile(id, new Request(inner, { method, headers, ...(body ? { body } : {}) })));
   }
 
   /**
@@ -352,7 +386,7 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
   async function fromBoxes(res: Response): Promise<Response> {
     if (res.headers.get(REFUSAL_HEADER) === CAPACITY_REFUSAL) {
       await res.body?.cancel();
-      return fail(503, "host-busy", `This host runs at most ${maxBoxes} files at once. Try again once one has been idle for a while.`, { retryAfter: 1 });
+      return json({ error: "host-busy", message: `This host runs at most ${maxBoxes} files at once, and all of them are in use. Try again once one is idle.` }, 503, { "retry-after": "1" });
     }
     if (res.headers.has(REFUSAL_HEADER)) res.headers.delete(REFUSAL_HEADER);
     return withCors(res);

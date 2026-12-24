@@ -47,7 +47,7 @@ on a page drawn with the kit. Read the four files below before you change them, 
 
 **Data**
 - Real data goes in the file's backend. The page's own storage is a cache that Safari empties at every quit: a view
-  setting at most.
+  setting at most. Every browser tab shares `localStorage`; `sessionStorage` is one browser tab's, shared by every file of the app open in Alto there, so what is true of one file has the file's id in its key.
 - `alto.liveFile()` with no `actor` is a file on this device that no host has taken yet. That happens signed in too
   (the host can't be reached), so it is no proof that nobody is signed in: only a `signed-out` CloudError is.
 - Data merged by whose write is newest (a live text two pages write, as Canvas's link board): stamp a change
@@ -64,11 +64,14 @@ on a page drawn with the kit. Read the four files below before you change them, 
 - ⌘S is Alto's: it asks a draft's name and folder, and says Saved. An app with text of its own still to write holds the
   key (`preventDefault`), writes, and sends the same key on once that worked (Markdown does). A change to what the shell
   does with a key greps `apps/` for it.
+- Read what you need from an element of a list in the state before you change that list: after a removal, the same
+  variable is silently its neighbour.
+- Once an app's feed has a build, a change to its SQLite tables says what happens to the rows files have already.
 - Check every input in the command, with limits, and refuse in words a person can act on:
   `throw new StatewireReject("A list holds at most 500 items.", { code: "full" })`. Check `canWrite(this)` in every command
   that changes something.
 - People and agents share the commands. A tool's description says what it does and what it answers, so an agent needs
-  nothing else. After moving where data lives, reread the MCP server's instructions and every tool's description for
+  nothing else. After moving where data lives, or changing how the app shows something, reread the MCP server's instructions and every tool's description for
   what they say about it.
 - `alto.agents.start({ provider })` names the agent ("claude", "codex", "antigravity"): Alto's sheet offers it first and
   the person may pick another, so read the session's `provider` rather than assume yours. One no host runs yet rejects
@@ -102,6 +105,9 @@ on a page drawn with the kit. Read the four files below before you change them, 
 - Anything that is gone for good or for everyone: `Confirm` first.
 - Somebody else's change arriving while this person is typing: `useDraft`.
 - A change shows at once, before the server answers: `useStatewire`'s `optimistic` (`apps/docs/src/main.tsx`).
+
+**Code an app doesn't trust.** A sandboxed frame has an origin of its own but not a thread: a script in it that never ends
+freezes the page around it. Run it only after a press, never in a list or a preview (Artifacts' still pictures).
 
 **Where an app runs.** It is a sandboxed frame: no full screen, print, `alert`, `confirm`, `prompt` or reading the
 clipboard, and a request is at most 1 MB. `env.alto.blobs` takes that much in one `put`, so an app whose files are at

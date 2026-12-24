@@ -3,6 +3,7 @@
 // on the corner. The pictures are the ones Browse draws (alto-ui/folder, alto-ui/sheet), so a thing looks the same in
 // the sidebar, in Library and in Browse.
 import { CloudIcon, LaptopIcon, ServerStack01Icon, SmartPhone01Icon } from "@hugeicons/core-free-icons";
+import { HugeiconsIcon } from "@hugeicons/react";
 import { drivePicture, folderPicture, type FolderLook } from "alto-ui/folder";
 import { sheetPicture } from "alto-ui/sheet";
 import { CLOUD } from "../lib/live-workers/model";
@@ -11,8 +12,14 @@ import { DEVICE } from "../lib/files";
 const touch = typeof matchMedia === "function" && matchMedia("(hover: none)").matches;
 const picture = (src: string, size: number) => <img className="flex-none object-contain" src={src} alt="" width={size} height={size} draggable={false} />;
 
-/** A host: the device in the person's hands, the cloud, or a computer of someone's. Too small a one has no room for its icon. */
-export const HostGlyph = ({ host, size }: { host: string; size: number }) => picture(drivePicture(size < 32 ? undefined : host === DEVICE ? (touch ? SmartPhone01Icon : LaptopIcon) : host === CLOUD ? CloudIcon : ServerStack01Icon), size);
+/** A host's icon: the device in the person's hands, the cloud, or a computer of someone's. */
+const hostIcon = (host: string) => (host === DEVICE ? (touch ? SmartPhone01Icon : LaptopIcon) : host === CLOUD ? CloudIcon : ServerStack01Icon);
+
+/** A host as that icon alone, in its text's color, where its drive (HostGlyph) would be too much: a file's card, a row. */
+export const HostIcon = ({ host, size = 16 }: { host: string; size?: number }) => <HugeiconsIcon icon={hostIcon(host)} size={size} aria-hidden />;
+
+/** A host: a drive with its icon. Too small a one has no room for the icon. */
+export const HostGlyph = ({ host, size }: { host: string; size: number }) => picture(drivePicture(size < 32 ? undefined : hostIcon(host)), size);
 
 /** A folder: too small a one keeps its color and leaves its icon out. */
 export const FolderGlyph = ({ look, size }: { look?: FolderLook; size: number }) => picture(folderPicture(size < 32 ? { color: look?.color } : look), size);

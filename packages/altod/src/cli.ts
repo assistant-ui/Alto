@@ -8,7 +8,7 @@ import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { listenFetch } from "@assistant-ui/pinboard/node";
 import { SandboxError } from "@assistant-ui/pinboard/sandbox";
-import { altodCommand } from "./commands.ts";
+import { ALTOD, altodCommand } from "./commands.ts";
 import { MIN_PASSWORD, hashPassword } from "./password.ts";
 import { checkBoxes } from "./files.ts";
 import { closeAfterFailure, createAltod, DEFAULT_LIMITS } from "./server.ts";
@@ -17,23 +17,24 @@ import { checkPlace, openStore, storePath } from "./store.ts";
 const PORT_USAGE = "--port must be an integer from 1 to 65535. Use decimal digits only.";
 
 const USAGE = `altod: an Alto host on this machine; each live file runs walled off in a box of its own.
+Run it as: ${ALTOD} <command>
 
-  altod init [--name <your name>] [--data <dir>]
+  init [--name <your name>] [--data <dir>]
       Makes this host's owner, and asks for the password that approves Alto on it.
       For scripts, pass --name and read the password from stdin with --password-stdin.
-  altod start [--port 8787] [--listen 127.0.0.1] [--origin <url>] [--data <dir>]
-               [--always-on] [--local-network] [--box-memory-mb ${DEFAULT_LIMITS.memoryMb}] [--call-ms ${DEFAULT_LIMITS.callMs}] [--max-boxes 32]
+  start [--port 8787] [--listen 127.0.0.1] [--origin <url>] [--data <dir>]
+        [--always-on] [--local-network] [--box-memory-mb ${DEFAULT_LIMITS.memoryMb}] [--call-ms ${DEFAULT_LIMITS.callMs}] [--max-boxes 32]
       Serves the host. ${PORT_USAGE}
       --box-memory-mb and --call-ms are each box's limits; start refuses ones Pinboard's sandbox can't use.
       --origin is the address Alto reaches it at, https on port 443 with no port in it
       (https://home-server.example.ts.net). The default is http://localhost:<port>, or http://localhost
       on port 80, which Alto on this machine can use.
-  altod passwd [--data <dir>]
+  passwd [--data <dir>]
       Changes the password, and signs every Alto shell out of this host.
-  altod devices [--data <dir>]
+  devices [--data <dir>]
       Lists the Alto shells signed in to this host.
-  altod revoke <device> [--data <dir>]
-      Signs one of them out: <device> is its id from altod devices.
+  revoke <device> [--data <dir>]
+      Signs one of them out: <device> is its id from the devices command.
 
   --data defaults to ~/Library/Application Support/altod on macOS, and $XDG_DATA_HOME/altod
   (~/.local/share/altod) on Linux. When both altod and apposd folders exist, a database
@@ -136,10 +137,10 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       }
       const id = positionals[0] ?? "";
-      if (positionals.length !== 1 || id.length < DEVICE_ID) throw new Usage(`Name one device by its id from ${altodCommand("devices", values.data)}: ${altodCommand("revoke <device>", values.data)}`);
+      if (positionals.length !== 1 || id.length < DEVICE_ID) throw new Usage(`Name one device by its id: ${altodCommand("revoke <device>", values.data)}\nTo list the ids: ${altodCommand("devices", values.data)}`);
       const match = devices.filter((d) => d.hash.startsWith(id));
       if (match.length !== 1) {
-        console.error(`altod: no signed-in device has the id ${id}. See ${altodCommand("devices", values.data)}.`);
+        console.error(`altod: no signed-in device has the id ${id}. To list the ids: ${altodCommand("devices", values.data)}`);
         return 1;
       }
       store.revokeToken(match[0]!.hash);
@@ -163,7 +164,7 @@ async function main(argv: string[]): Promise<number> {
       const hash = await hashPassword(password);
       if (command === "init" && !name) {
         name = (await ask("Your name, as Alto shows this host's account: ")).trim();
-        if (!name) throw new Usage(`Give a name: ${altodCommand("init --name <your name>", values.data)}`);
+        if (!name) throw new Usage(`Give a name: ${altodCommand('init --name "Your Name"', values.data)}`);
       }
       if (!store) {
         mkdirSync(dataDir, { recursive: true, mode: 0o700 });

@@ -181,9 +181,10 @@ export interface BoxedLiveWorker {
 /**
  * The modules, for a box, that run `className` out of `code` (a verified bundle's backend module), with `mainModule`
  * the one to start. The box runs Node 22.18 or later, which loads TypeScript, and starts in its own folder, where the
- * LiveWorker's storage is kept (liveworker.sqlite).
+ * LiveWorker's storage is kept (liveworker.sqlite). Kit 45: `storageBytes`, its storage quota, as backendModules takes
+ * it; none without it. It is checked in the box, beside the app's code, which can write its folder's files past it.
  */
-export declare function boxModules(code: string, className: string): { modules: Record<string, string>; mainModule: string };
+export declare function boxModules(code: string, className: string, options?: { storageBytes?: number }): { modules: Record<string, string>; mainModule: string };
 /**
  * The host's calls into a box that runs boxModules, through `fetch`, the box's own (a sandbox's box.fetch). The box is
  * attached with `attach` before the first call, and again after an attach that failed.

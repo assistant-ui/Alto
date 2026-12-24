@@ -17,7 +17,7 @@ import { FileWidgets, type FileWidget, type WidgetState } from "../components/Fi
 import { SkeletonReveal } from "../components/SkeletonReveal";
 import { useHomeDrag, type HomeLayout } from "../components/useHomeDrag";
 import { usePullToRefresh } from "../components/usePullToRefresh";
-import { SelectBar } from "../components/SelectBar";
+import { SelectBar, selectAct, selectCount, selectLine } from "../components/SelectBar";
 import { choosesAll, useMarquee } from "alto-ui/marquee";
 import { Button, IconButton } from "../components/Button";
 import { Icon } from "../components/Icon";
@@ -66,9 +66,7 @@ import { toggleChat } from "../components/Sidebar";
 import { Tips, type TipShows } from "../components/Tips";
 import { appGrid, dockGrid, homeGrid, homeGridCells, homeLook } from "../components/looks";
 
-const selectAct = "select-act [.select-bar_&]:flex [.select-bar_&]:items-center [.select-bar_&]:gap-1 [.select-bar_&]:py-0 [.select-bar_&]:px-1.5 [.select-bar_&]:text-[length:12px] [.select-bar_&]:font-normal [.select-bar_&]:whitespace-nowrap max-[520px]:[&>span]:hidden";
 
-const selectLine = "select-line flex-none w-px h-5 my-0 mx-0.5 rounded-[1px] bg-kit-track";
 
 const emptyButton = "h-9! px-3.5! font-normal! text-inherit!";
 
@@ -903,7 +901,7 @@ export function Dashboard() {
         <SelectBar ids={selected}>
           {/* In it: how many are picked, a hairline, and what is done with them: the Dock and Home in words, the rest
              as icons. */}
-          <span className="select-count flex-none py-0 pr-1.5 pl-2 text-kit-ink-2 text-[length:12px] whitespace-nowrap" role="status">
+          <span className={selectCount} role="status">
             {selected.length} selected
           </span>
           <span className={selectLine} />

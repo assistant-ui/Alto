@@ -9,6 +9,7 @@ import { HOST_API, cookieOf } from "./kit.ts";
 import { checkPassword, lockout } from "./password.ts";
 import type { Sessions } from "./session.ts";
 import type { Store, TokenRow } from "./store.ts";
+import { cleanText } from "../../../workers/dashboard/src/lib/shown-name.ts";
 
 const AUTHORIZE_PATH = "/authorize";
 /** Marks a browser the owner signed in on before: its wrong passwords are counted apart from everyone else's. */
@@ -180,7 +181,9 @@ export function createSignIn(options: SignInOptions) {
       if (r.origin !== url.origin || r.hash) throw new Error("a redirect_uri isn't on the client_id's origin.");
       redirectUris.push(u);
     }
-    const name = typeof doc.client_name === "string" && doc.client_name.trim() ? doc.client_name.trim().slice(0, 100) : url.host;
+    // The site's own words: one short line, nothing invisible in it (cleanText leaves the letters that draw nothing).
+    const named = typeof doc.client_name === "string" ? doc.client_name.replace(/\p{Default_Ignorable_Code_Point}/gu, "") : "";
+    const name = cleanText(named, 60) ?? url.host;
     const client = { id: clientId, name, origin: url.origin, redirectUris };
     clients.delete(clientId);
     if (clients.size >= MAX_CLIENTS) clients.delete(clients.keys().next().value!);
@@ -242,15 +245,10 @@ export function createSignIn(options: SignInOptions) {
     if (!p) return page(400, errorPage("This sign-in expired. Start again from Alto."));
     if (form.get("decision") === "deny") return back(p.redirectUri, { error: "access_denied", state: p.state });
     const owner = store.owner();
-    if (!owner) return page(503, errorPage("This host has no owner yet. Run altod init on it."));
+    if (!owner) return page(503, errorPage("This host has no owner yet. README.md says how to set it up."));
     const guard = guardOf(request);
-    const wait = guard.take();
-    if (wait > 0)
-      return page(
-        429,
-        approvePage(id, p.client, owner.name, `Too many wrong passwords. Try again in ${Math.ceil(wait / 1000)} s.`),
-        new URL(p.redirectUri).origin,
-      );
+    const refused = await guard.take();
+    if (refused) return page(429, approvePage(id, p.client, owner.name, refused), new URL(p.redirectUri).origin);
     let right = false;
     try {
       right = await checkPassword(form.get("password") ?? "", owner.password);
@@ -298,10 +296,10 @@ export function createSignIn(options: SignInOptions) {
     const form = new URLSearchParams(await readCapped(request, 8 * 1024));
     const to = returnPath(form.get("return"));
     const owner = store.owner();
-    if (!owner) return page(503, errorPage("This host has no owner yet. Run altod init on it."));
+    if (!owner) return page(503, errorPage("This host has no owner yet. README.md says how to set it up."));
     const guard = guardOf(request);
-    const wait = guard.take();
-    if (wait > 0) return page(429, loginPage(to, owner.name, `Too many wrong passwords. Try again in ${Math.ceil(wait / 1000)} s.`));
+    const refused = await guard.take();
+    if (refused) return page(429, loginPage(to, owner.name, refused));
     let right = false;
     try {
       right = await checkPassword(form.get("password") ?? "", owner.password);
@@ -472,7 +470,8 @@ const STYLE = `
   main { box-sizing: border-box; width: min(400px, calc(100vw - 32px)); border: 1px solid rgb(255 255 255 / 0.12); border-radius: 4px; padding: 28px; }
   .label { font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: uppercase; letter-spacing: 0.06em; color: #929292; margin: 0 0 16px; }
   h1 { font-size: 20px; font-weight: 300; letter-spacing: -0.01em; margin: 0 0 8px; }
-  p { color: #b7b7b7; margin: 0 0 20px; }
+  p { color: #b7b7b7; margin: 0 0 20px; overflow: hidden; overflow-wrap: anywhere; }
+  .site { color: #ededed; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin-bottom: 8px; }
   b { color: #ededed; font-weight: 400; }
   label { display: block; font-size: 13px; color: #929292; margin-bottom: 6px; }
   input { box-sizing: border-box; width: 100%; height: 44px; background: #0a0a0a; color: #ededed; border: 1px solid rgb(255 255 255 / 0.18); border-radius: 4px; padding: 0 12px; font: inherit; }
@@ -490,13 +489,18 @@ function shell(title: string, inner: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)}</title><style>${STYLE}</style></head><body><main>${inner}</main></body></html>`;
 }
 
-/** Deny's form is its own: Enter in the password box presses its form's first submit button, which has to be Approve. */
+/**
+ * Only the address says who is asking, as any site may call itself Alto: it has a paragraph of its own, which the name
+ * can't turn around (bdi) or draw over (stacked accents stay in theirs, as p hides overflow).
+ * Deny's form is its own: Enter in the password box presses its form's first submit button, which has to be Approve.
+ */
 function approvePage(id: string, client: { name: string; origin: string }, owner: string, error?: string): string {
   return shell(
-    "Approve Alto · altod",
+    "Approve a site · altod",
     `<p class="label">altod / Sign in</p>
     <h1>Run apps on this machine?</h1>
-    <p><b>${escape(client.name)}</b> (${escape(client.origin)}) wants to run apps on this machine as <b>${escape(owner)}</b>. Each app's files run walled off from this machine and from each other.</p>
+    <p class="site">${escape(client.origin)}</p>
+    <p>This site calls itself “<b><bdi>${escape(client.name)}</bdi></b>” and wants to run apps on this machine as <b>${escape(owner)}</b>. Each app's files run walled off from this machine and from each other.</p>
     <form method="post" action="${AUTHORIZE_PATH}">
       <input type="hidden" name="request" value="${escape(id)}">
       <label for="password">The host's password</label>

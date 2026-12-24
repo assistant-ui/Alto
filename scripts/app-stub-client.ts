@@ -127,6 +127,10 @@ if (__ALTO_STUB_START__) {
     return files.map((f) => ({ name: f.title, folder: "", host: "Alto cloud", shared: false, address: f.id, actor: f.id }));
   };
   alto.files.open = (async (address?: unknown) => (typeof address === "string" ? go(address) : null)) as typeof alto.files.open;
+  alto.files.rename = async (address, name) => {
+    await fetch(`/__alto/actors/${address}`, { method: "PUT", body: JSON.stringify({ title: name }) });
+    return name;
+  };
   alto.setTitle = async (title) => {
     document.title = title;
     if (opened) await fetch(`/__alto/actors/${opened}`, { method: "PUT", body: JSON.stringify({ title }) });

@@ -7,6 +7,7 @@
 // Any other app follows the home rule: an app with alto.home opens its home
 // file on the default host, made on first open; others open their last-used
 // file (or workspace), or a new one.
+import { noteAppOpened } from "./opened-apps";
 import { forksOf, mayFork } from "./file-fork";
 import { CLOUD, parseLiveWorkerId, type Role } from "./live-workers/model";
 import { askHostsAgain, keepsHistory, liveWorkerHosts, defaultLiveWorkerHost, type LiveWorkerEntry, type LiveWorkerHost, type AppRef, type HostFile } from "./live-workers/hosts";
@@ -643,6 +644,8 @@ export function openApp(appId: string): Promise<string | undefined> {
       const id = await whereAppOpens(appId, true);
       const app = id === undefined ? undefined : await getApp(appId);
       if (id && app && !app.extension) void sayOther(app, id).catch(() => {});
+      // It is in the sidebar's Recents from now.
+      if (id) noteAppOpened(appId);
       return id;
     })().finally(() => openings.delete(appId));
     openings.set(appId, run);

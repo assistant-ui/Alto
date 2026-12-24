@@ -25,6 +25,7 @@ interface Cursor extends Iterator<Row>, Iterable<Row>, Disposable {
 }
 interface DurableSql {
   exec(query: string, ...bindings: unknown[]): Cursor;
+  readonly databaseSize: number;
 }
 
 interface KvListOptions {
@@ -160,6 +161,7 @@ export function durableSql(db: DatabaseSync, opts: { cache?: boolean } = {}): Du
   const changes = db.prepare("SELECT total_changes() AS n");
   changes.setReadBigInts(true);
   const totalChanges = () => changes.get()!.n as bigint;
+  const size = db.prepare("SELECT (page_count - freelist_count) * page_size AS n FROM pragma_page_count, pragma_freelist_count, pragma_page_size");
   const prepared = opts.cache
     ? new Map<string, { st: StatementSync; slots: (string | undefined)[] }>()
     : undefined;
@@ -214,6 +216,10 @@ export function durableSql(db: DatabaseSync, opts: { cache?: boolean } = {}): Du
         }
       }
       return cursor(columnNames, rows, rowsWritten);
+    },
+    /** The bytes in use, as workerd counts them: a delete lowers it, though the file keeps the freed pages for later writes. */
+    get databaseSize() {
+      return size.get()!.n as number;
     },
   };
 }
@@ -346,7 +352,8 @@ export function durableStorage(db: DatabaseSync) {
         db.exec("RELEASE transaction_sync");
         return out;
       } catch (e) {
-        db.exec(outer ? "ROLLBACK" : "ROLLBACK TO transaction_sync; RELEASE transaction_sync");
+        // SQLite may have rolled it all back itself (a full disk, OR ROLLBACK): the error is that one, not a second rollback's.
+        if (db.isTransaction) db.exec(outer ? "ROLLBACK" : "ROLLBACK TO transaction_sync; RELEASE transaction_sync");
         throw e;
       }
     },
