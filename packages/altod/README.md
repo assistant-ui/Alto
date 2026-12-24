@@ -148,7 +148,7 @@ Alto shows with the file open, `https://alto-os.com/a/<app>/<file>`, with your h
 
 ```sh
 alto attach 'http://localhost:8787/a/did:web:alto-os.com:apps:slides/localhost:8787-Slides-…'
-# Open http://localhost:8787/device?user_code=WDJB-MJHT and confirm the code WDJB-MJHT. Waiting…
+# Open http://localhost:8787/device?request=eyJpZCI6… and confirm the code WDJB-MJHT. Waiting…
 alto slides                                   # lists the file's tools
 alto slides add_slide --markdown '# Hello'    # calls one
 ```
@@ -448,7 +448,7 @@ transaction. If either write fails, retrying the batch after fixing the storage 
 | An app's page, in that shell | Call its own files here with a 10-minute token of its own | Use the token from another origin, reach another app's files, or do what only the shell does |
 | An agent you approved | Use the MCP server of one app's files, as you, with a login bound to its own key | Reach another app's files, or anything else of a file. Delete, share, list or make files, send a build, or move a file to one. Approve another agent. Be used from a browser: a request with an `Origin`, fetch metadata or a cookie is refused |
 | An app's code (in a box) | Its own folder, `env.alto`, https to its listed hosts | Other files' folders, the host's records, your files, sockets, private addresses, Alto's own hosts |
-| Anyone who can reach the port | See the sign-in page, and ask for an agent's code | Approve a shell or an agent without the password, or learn what a code is for. At most 20 codes wait at once, for 10 minutes each. One password check runs at a time, with up to 4 more tries waiting their turn, and after 5 wrong tries each try waits longer, up to 15 minutes. Send more than 16 KB to a sign-in or app token route, or make altod fetch more than 4 client documents at once. |
+| Anyone who can reach the port | See the sign-in page, and ask for an agent's code | Approve a shell or an agent without the password. Keep another agent from signing in by asking for codes: altod keeps nothing of one until you approve it. One password check runs at a time, with up to 4 more tries waiting their turn, and after 5 wrong tries each try waits longer, up to 15 minutes. Send more than 16 KB to a sign-in or app token route, or make altod fetch more than 4 client documents at once. |
 
 A file shown inside another app (a widget on Alto's Home, `alto.embedFile`) is read-only: Alto marks its calls
 (`x-alto-role-cap: viewer`), and altod runs them as a viewer, whose role the app's code sees. The mark only lowers a
@@ -489,8 +489,6 @@ Known limits:
   cloud. A copy of that token works for the same app's files until the hour is over or you end the login.
 - A stream that sends nothing stays open, and keeps its file's box slot, after the sign-in it was opened with ends: a
   shell's and an agent's alike. It ends at its next chunk, or when the other side disconnects.
-- A stranger who can reach the port can keep all 20 codes taken. A new agent then can't sign in until they run out;
-  agents already signed in go on.
 
 ## Checking it
 

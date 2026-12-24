@@ -640,7 +640,7 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
   http.all(`${APP_API}/*`, (c) => door(c.req.raw));
   // Agents (agents.ts): their sign-in, the page the owner approves one on, and their calls to files.
   http.all("/api/auth/*", (c) => agents.route(c.req.raw));
-  http.get("/device", (c) => agents.ask(c.req.raw));
+  http.get("/device", (c) => agents.show(c.req.raw));
   http.post("/device", (c) => agents.approve(c.req.raw));
   http.post("/api/cloud/cli/token", (c) => agents.token(c.req.raw));
   http.all(`${AGENT_API}/*`, (c) => agentCall(c.req.raw));

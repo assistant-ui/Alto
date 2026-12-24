@@ -124,21 +124,7 @@ export function createSignIn(options: SignInOptions) {
     for (const [k, c] of codes) if (c.expires <= t) codes.delete(k);
   };
 
-  const mac = (body: string) => createHmac("sha256", requestKey).update(body).digest();
-  const seal = (p: Pending) => {
-    const body = Buffer.from(JSON.stringify(p)).toString("base64url");
-    return `${body}.${mac(body).toString("base64url")}`;
-  };
-  /** The request a form names, if this process signed it and it hasn't expired. */
-  const unseal = (sealed: string): Pending | undefined => {
-    const [body, sig] = sealed.split(".");
-    if (!body || !sig || sealed.length > 8 * 1024) return undefined;
-    const got = Buffer.from(sig, "base64url");
-    const want = mac(body);
-    if (got.length !== want.length || !timingSafeEqual(got, want)) return undefined;
-    const p = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as Pending;
-    return p.expires > now() ? p : undefined;
-  };
+  const { seal, open: unseal } = sealer<Pending>(now);
 
   async function clientOf(clientId: string): Promise<Client> {
     const cached = clients.get(clientId);
@@ -397,6 +383,30 @@ export function createSignIn(options: SignInOptions) {
       store.revokeToken(auth.hash);
       lastUsed.delete(auth.hash);
       return new Response(null, { status: 204, headers: cors() });
+    },
+  };
+}
+
+/**
+ * Requests anyone may make, handed back to them signed by this process, so the host holds none of them however many are
+ * made. `open` gives one back if this sealer signed it and it hasn't expired.
+ */
+export function sealer<T extends { expires: number }>(now: () => number) {
+  const key = randomBytes(32);
+  const mac = (body: string) => createHmac("sha256", key).update(body).digest();
+  return {
+    seal(v: T): string {
+      const body = Buffer.from(JSON.stringify(v)).toString("base64url");
+      return `${body}.${mac(body).toString("base64url")}`;
+    },
+    open(sealed: string): T | undefined {
+      const [body, sig] = sealed.split(".");
+      if (!body || !sig || sealed.length > 8 * 1024) return undefined;
+      const got = Buffer.from(sig, "base64url");
+      const want = mac(body);
+      if (got.length !== want.length || !timingSafeEqual(got, want)) return undefined;
+      const v = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as T;
+      return v.expires > now() ? v : undefined;
     },
   };
 }
