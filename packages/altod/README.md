@@ -93,6 +93,9 @@ Anything else is refused at `start`, before altod serves.
     order. Use `start` (inclusive) or `startAfter` (exclusive) for the lower bound and `end` (exclusive) for the
     upper bound. `reverse: true` visits the highest keys first, and `limit` caps the number of pairs returned.
     Finish consuming the iterator before starting another scan.
+  - `ctx.storage.kv` keys are text, as in the cloud: `kv.put(7, value)` saves under `"7"`. altod used to save
+    a whole number under `"7.0"`, `true` under `"1"` and `false` under `"0"`. A file that has such keys keeps them, and
+    `kv.get("7.0")` reads one.
   - It has no sockets, and its `fetch()` goes through altod, which sends only https to hosts the app's
     `alto.network` lists. Every address must be public, and altod connects only to
     addresses it checked. It asks the machine's DNS servers for them and doesn't read `/etc/hosts`. A redirect to

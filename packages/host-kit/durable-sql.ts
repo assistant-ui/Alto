@@ -302,9 +302,11 @@ export function durableStorage(db: DatabaseSync) {
   let activeList: WeakRef<ListIterator<unknown>> | undefined;
   return {
     sql: durableSql(db),
+    // Each key becomes text first, as in workerd: 7 is "7", and a Symbol throws. Bound as it is, 7 would be kept as "7.0"
+    // and an object taken for named parameters.
     kv: {
       get: <T>(k: string) => {
-        const row = get.get(k) as { value: Uint8Array } | undefined;
+        const row = get.get(`${k}`) as { value: Uint8Array } | undefined;
         return row ? decode<T>(row.value) : undefined;
       },
       list<T = unknown>(options?: KvListOptions): StorageIterator<[string, T]> {
@@ -344,8 +346,8 @@ export function durableStorage(db: DatabaseSync) {
         activeList = new WeakRef(result);
         return result;
       },
-      put: (k: string, v: unknown) => void put.run(k, encode(v)),
-      delete: (k: string) => Number(remove.run(k).changes) > 0,
+      put: (k: string, v: unknown) => void put.run(`${k}`, encode(v)),
+      delete: (k: string) => Number(remove.run(`${k}`).changes) > 0,
     },
     // A savepoint, so one inside another rolls back only its own writes when it throws, as a Durable Object's does.
     // The outermost one rolls the whole transaction back rather than releasing it, which would commit (and count as a
