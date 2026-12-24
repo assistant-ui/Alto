@@ -10,7 +10,7 @@ import { FileWidgets, WIDGET_SLOT, type FileWidget, type WidgetState } from "../
 import { ago } from "alto-ui/ago";
 import { asQueued, downloadApp, getApp, isDevBuild, onAppsChanged, type InstalledApp } from "../lib/apps";
 import { loadOwnFiles, ownFolders, startLists, type Own, type OwnFiles } from "../lib/app-files";
-import { changeFile } from "../lib/change-file";
+import { canRename, changeFile } from "../lib/change-file";
 import { filesUnread, useAccount } from "../lib/cloud";
 import { DEVICE, hostInSentence, liveFileForLiveWorker, newOf, newPlace, openHomeFile, openMakesFile } from "../lib/files";
 import { deleteAsk, deleteGuards } from "../lib/delete-question";
@@ -561,9 +561,11 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
                     <MenuItem icon="share-03" onClick={() => act(change(menu.file!, "share"))}>
                       Share
                     </MenuItem>
-                    <MenuItem icon="pencil-edit-02" onClick={() => setRenaming(menu.file!)}>
-                      Rename
-                    </MenuItem>
+                    {canRename(menu.file.file) && (
+                      <MenuItem icon="pencil-edit-02" onClick={() => setRenaming(menu.file!)}>
+                        Rename
+                      </MenuItem>
+                    )}
                     <MenuSub icon="folder-01" label="Move to folder">
                       {places((folder) => act(change(menu.file!, "move", { folder })), menu.file.file.draft ? undefined : menu.file.entry.folder)}
                     </MenuSub>

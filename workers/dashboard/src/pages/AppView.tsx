@@ -56,7 +56,7 @@ import { allowedKeys, parseDid } from "../lib/swbn/identity";
 import { takeStoreBoot } from "../lib/store-boot";
 import { opened, openingPath, ready, useOpenings } from "../lib/opening";
 import { PageSkeleton } from "../components/SkeletonReveal";
-import { getLiveFile, liveFileTitle, listLiveFiles, onLiveFilesChanged, removeAppConfirm, updateLiveFile, type LiveFile } from "../lib/live-files";
+import { getLiveFile, isAppItself, liveFileTitle, listLiveFiles, onLiveFilesChanged, removeAppConfirm, updateLiveFile, type LiveFile } from "../lib/live-files";
 import { isBuiltinId, isStartId, isStoreId } from "../lib/tab-ids";
 import { forgetAiNotNow, frameAllowFor, grantsOf, onPermissionsChanged, requestPermission, withFileNetwork, type Grants } from "../lib/permissions";
 import { fileOnLocalNetwork } from "../lib/live-workers/saved-hosts";
@@ -159,9 +159,11 @@ export function activeAppId(pathname: string): string | undefined {
   return tabAt(pathname)?.id;
 }
 
+/** What the tab of `shown`, open on `liveFile`, says; `all`: this device's live files. */
 function tabInfoOf(
   shown: AppSummary,
-  liveFile?: LiveFile,
+  liveFile: LiveFile | undefined,
+  all: LiveFile[],
   extra?: { verified?: VerifiedSummary | null; timing?: OpenTiming | null; error?: string | null },
 ): TabInfo {
   const origin = sandboxOrigin(runsOn(shown));
@@ -173,9 +175,7 @@ function tabInfoOf(
     name,
     icon: shown.icon,
     appKey: shown.key,
-    // Not an app's home file, nor what an app that keeps no files runs as, as the sidebar's Recents tells them
-    // (NavSidebar.tsx isApp): those are the app.
-    ...(liveFile && !liveFile.home && (shown.extension || liveFile.actor || liveFile.actors) && { file: { bundleId: shown.bundleId, name: shown.name, extension: shown.extension } }),
+    ...(liveFile && !isAppItself(shown, liveFile, all) && { file: { bundleId: shown.bundleId, name: shown.name, extension: shown.extension } }),
     error: extra?.error ?? undefined,
     dev: isDevBuild(shown),
     title: [
@@ -254,7 +254,7 @@ export function AppHost({ side }: { side?: string }) {
           if (!isAwake(t) || !getTabInfo(t)) {
             const app = byApp.get(g.app);
             if (app) {
-              setTabInfo(t, tabInfoOf(app, g));
+              setTabInfo(t, tabInfoOf(app, g, liveFiles));
             }
           }
         }
@@ -861,7 +861,15 @@ function AppPane({ id, active, side, behind }: PaneProps) {
   }, [id, actor, extension]);
   useEffect(() => {
     if (!shown) return;
-    setTabInfo(id, tabInfoOf(shown, liveFile, { verified, timing, error }));
+    let gone = false;
+    // Again as the files change: whether this one is a file or the app goes by the others (isAppItself).
+    const say = () => void listLiveFiles().then((all) => gone || setTabInfo(id, tabInfoOf(shown, liveFile, all, { verified, timing, error })), () => {});
+    say();
+    const off = onLiveFilesChanged(say);
+    return () => {
+      gone = true;
+      off();
+    };
   }, [id, shown, liveFile, timing, verified, error]);
 
   return (

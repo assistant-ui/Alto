@@ -89,7 +89,7 @@ export interface InstalledApp {
   roles?: RoleName[];
   /** The signed manifest's alto.multiple: the picker picks several files, saved as a workspace (src/lib/picker.ts). */
   multiple?: true;
-  /** The signed manifest's alto.extension: shown after its files' names, never part of them. */
+  /** The signed manifest's alto.extension: shown after its files' names, never part of them. An app without one may keep files too (live-files.ts isAppItself). */
   extension?: string;
   /** The signed manifest's alto.startPage: it draws its own start page, so without a file it runs (src/start). */
   startPage?: true;

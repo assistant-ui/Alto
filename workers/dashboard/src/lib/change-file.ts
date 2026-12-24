@@ -3,11 +3,17 @@
 import { CLOUD } from "./live-workers/model";
 import { filesChange } from "./files-app";
 import type { HomeFile } from "./files";
+import { setPinned } from "./pinned";
 import { eraseAppData, openHistory, openShare } from "./sandbox";
 
-/** Renames, moves, deletes or shares the file. The page asked before a delete already, and says so (deleteGuards). */
-export const changeFile = (f: HomeFile, op: "rename" | "move" | "delete" | "share", more: Record<string, unknown> = {}) =>
-  filesChange(f.app.bundleId, { op, key: f.key, from: f.title, ...more }, { erase: eraseAppData, share: openShare, history: openHistory, open: () => {}, askFork: async () => false, askGone: async () => true }, true);
+/**
+ * Renames, moves, deletes or shares the file. The page asked before a delete already, and says so (deleteGuards); a file
+ * deleted is pinned no more.
+ */
+export async function changeFile(f: HomeFile, op: "rename" | "move" | "delete" | "share", more: Record<string, unknown> = {}) {
+  await filesChange(f.app.bundleId, { op, key: f.key, from: f.title, ...more }, { erase: eraseAppData, share: openShare, history: openHistory, open: () => {}, askFork: async () => false, askGone: async () => true }, true);
+  if (op === "delete") setPinned(f.key, false);
+}
 
 /** Whether the person may rename it, as files-app.ts's rename has it: a file on this device, or their own in the cloud. */
 export const canRename = (f: HomeFile) => !f.workspace && !f.install && (f.liveWorker ? f.host === CLOUD && f.role === "owner" : !!f.liveFile);
