@@ -24,6 +24,7 @@ export function replayStore(limit = REPLAY_LIMIT) {
   // When the soonest remembered proof expires: a full store is swept again only then, not at every proof.
   let soonest = Infinity;
   return {
+    has: (jti: string) => seen.has(jti),
     /** False when `jti` was seen before, or when the store is full. */
     use(jti: string, expiresAt: number, now: number): boolean {
       if (seen.has(jti)) return false;
@@ -57,12 +58,12 @@ function json(part: string | undefined): Record<string, unknown> | undefined {
 /**
  * The key thumbprint (RFC 7638 `jkt`) of a proof for `method` to `url` (origin and path, no query), or null for one
  * that doesn't hold: with `accessToken`, its `ath` must be that token's hash, and without one it has none; with `jkt`,
- * it must be signed by that key.
+ * it must be signed by that key. One that holds but for its time says how far its clock is ahead of this one instead.
  */
 export async function dpopKey(
   input: { proof: string | null; method: string; url: string; accessToken?: string; jkt?: string; now: number },
   replay: ReplayStore,
-): Promise<string | null> {
+): Promise<{ jkt: string } | { aheadS: number } | null> {
   const { proof } = input;
   if (!proof || proof.length > 4096) return null;
   const parts = proof.split(".");
@@ -83,8 +84,7 @@ export async function dpopKey(
     return null;
   }
   if (htu.origin + htu.pathname !== input.url) return null;
-  const nowS = Math.floor(input.now / 1000);
-  if (typeof payload.iat !== "number" || !Number.isInteger(payload.iat) || payload.iat < nowS - OLDEST_S || payload.iat > nowS + AHEAD_S) return null;
+  if (typeof payload.iat !== "number" || !Number.isInteger(payload.iat)) return null;
   if (typeof payload.jti !== "string" || payload.jti.length < 8 || payload.jti.length > 128) return null;
   if (input.accessToken === undefined ? "ath" in payload : payload.ath !== (await sha256(input.accessToken))) return null;
 
@@ -101,7 +101,19 @@ export async function dpopKey(
 
   const jkt = await sha256(JSON.stringify({ crv: "P-256", kty: "EC", x: jwk.x, y: jwk.y }));
   if (input.jkt !== undefined && jkt !== input.jkt) return null;
+  // After every other check, so only who holds the key hears about the clocks; a replay is still just a replay.
+  const aheadS = payload.iat - Math.floor(input.now / 1000);
+  if (aheadS < -OLDEST_S || aheadS > AHEAD_S) return replay.has(payload.jti) ? null : { aheadS };
   // Last, so a proof that fails any check above can't use up its jti.
   if (!replay.use(payload.jti, (payload.iat + OLDEST_S + AHEAD_S) * 1000, input.now)) return null;
-  return jkt;
+  return { jkt };
+}
+
+/** What the shell shows the person when only a proof's time is wrong. */
+export function clocksDiffer(aheadS: number): string {
+  const minutes = Math.abs(aheadS) / 60;
+  const [n, unit] = minutes < 90 ? [minutes, "minute"] : minutes < 36 * 60 ? [minutes / 60, "hour"] : [minutes / (24 * 60), "day"];
+  const by = new Intl.NumberFormat("en", { style: "unit", unit, unitDisplay: "long", maximumFractionDigits: 0 }).format(n);
+  const [fast, slow] = aheadS > 0 ? ["This device's", "this host's"] : ["This host's", "this device's"];
+  return `${fast} clock is about ${by} ahead of ${slow}. Set both to the right time, then try again.`;
 }

@@ -781,7 +781,7 @@ function Page({
 }
 
 /**
- * The file Alto opened the app on, or one the person picks; signed out of the cloud, a dump kept in this browser.
+ * The file Alto opened the app on, or one the person picks; signed out with no file, a dump kept in this browser.
  * This browser's storage is only a cache (Safari wipes it at every quit): Alto moves a file on this device to the
  * person's host as soon as one takes it, and what this browser kept moves into the file.
  */
@@ -815,7 +815,8 @@ async function start(): Promise<{
     if (worker.roles.includes("owner")) moveIn.push(localKey());
     return { worker, moveIn };
   } catch (e) {
-    if (signedOut(e)) return { local: localKey() };
+    // Signed out too: a dump kept here in its place would pass for the file. In a tab Alto says so over the page, with
+    // Sign in.
     return { problem: errorText(e) };
   }
 }

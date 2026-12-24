@@ -11,14 +11,14 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { pinned } from "@assistant-ui/pinboard";
+import { pinned, type Pinboard } from "@assistant-ui/pinboard";
 import { SandboxError, createSandbox, type Sandbox } from "@assistant-ui/pinboard/sandbox";
 import { Hono } from "hono";
 import { codePath, keptBuild } from "./bundles.ts";
 import { altodCommand } from "./commands.ts";
 import { boxOutbound, type Lookup } from "./egress.ts";
 import { BOX_PLATFORM, Blobs, NoMethodError, boxModules, boxPlatform, boxedLiveWorker, fileBlobObjects, releaseLess, releaseOf, type BoxedLiveWorker, type Deployed } from "./kit.ts";
-import type { FileRow, Store } from "./store.ts";
+import { diskFull, type FileRow, type Store } from "./store.ts";
 import { isPlatformHeader, roleCapOf } from "../../../workers/dashboard/src/lib/cloud-headers.ts";
 
 /** On an agent's call to a file, from server.ts alone (it drops a caller's own): the agent's name. */
@@ -176,7 +176,28 @@ interface Live {
 }
 
 export function fileObject(o: FilesOptions) {
+  const open = openFile(o);
   return pinned(async (ctx) => {
+    try {
+      return await open(ctx);
+    } catch (e) {
+      // Answered here, in altod's words: the 500 Pinboard would give could as well be an app's own.
+      const full = diskFull(e);
+      o.onLog?.(ctx.id, `Could not open this file${full ? " (the disk is full)" : ""}: ${messageOf(e)}`);
+      const message = full ? "This host's disk is full, so it can't open this file. Free some space there, then try again." : "altod couldn't open this file; its log says why.";
+      return {
+        fetch() {
+          // The next call opens it anew.
+          ctx.abort();
+          return Response.json({ error: "host-error", message }, { status: 500 });
+        },
+      };
+    }
+  });
+}
+
+function openFile(o: FilesOptions) {
+  return async (ctx: Pinboard.Context) => {
     const id = ctx.id;
     // A request already reading its body can reach Pinboard after the file was deleted.
     if (!o.store.file(id)) {
@@ -479,7 +500,7 @@ export function fileObject(o: FilesOptions) {
       }
     });
     return app;
-  });
+  };
 }
 
 function attachOf(record: Deployed, row: FileRow, owner: string, origins: string[]) {

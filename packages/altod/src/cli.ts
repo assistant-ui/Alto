@@ -226,7 +226,7 @@ async function main(argv: string[]): Promise<number> {
     }
     const server = await listenFetch(
       { fetch: host.fetch },
-      { port, host: values.listen ?? "127.0.0.1" },
+      { port, host: values.listen ?? "127.0.0.1", log: host.log },
     ).catch(async (e: unknown) => {
       await closeAfterFailure(() => host.close());
       throw e;
