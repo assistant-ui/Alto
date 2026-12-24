@@ -411,11 +411,6 @@ function readCursor(cursor) {
   };
 }
 
-// The quota while an update runs: the new build's constructor, in a facet its host started for one (the prop update), and
-// its onUpgrade. An update may copy a large table: cut off half way, it would fail at every try, and no call gets in
-// before it is done, a delete that makes room included.
-const UPDATE_BYTES = __UPDATE_BYTES__;
-
 /**
  * The ctx the app's class gets: ctx with storage as a sealed, capped stand-in (seal), so the app never holds the real
  * storage, and so can't write around the quota (quota(): its bytes now). ctx.facets is left out: a facet's own facets
@@ -1154,9 +1149,13 @@ function wrap(Base, name) {
       };
       let sealed;
       if (STORAGE_BYTES !== null) {
-        state.starting = own(ctx.props, "update") === true;
+        // An update has room of its own, its host's to say: for the new build's constructor (the prop room) and for
+        // onUpgrade (__altoUpgrade). It may copy a large table: cut off half way, it would fail at every try, and no
+        // call gets in before it is done, a delete that makes room included.
+        const room = own(ctx.props, "room");
+        state.room = typeof room === "number" ? room : 0;
         state.upgrades = 0;
-        sealed = sealCtx(ctx, accept, () => (state.starting || state.upgrades > 0 ? UPDATE_BYTES : STORAGE_BYTES));
+        sealed = sealCtx(ctx, accept, () => state.room || STORAGE_BYTES);
       } else {
         // A host without a quota (app-stub, a host-kit host that sets none) still seals storage, for its rewind alone.
         const storage = seal(read(REAL.storage, ctx, "storage"), { ...NO_REWIND, ...NO_ALARM }, forward);
@@ -1339,8 +1338,8 @@ function wrap(Base, name) {
       return this.#whenAttached(() => run(store, () => apply(fn, app, args)));
     }
     __altoAttach(platform, info) {
-      // The first call here, so the constructor and what it blocked on are done.
-      this.#state.starting = false;
+      // The first call here, so the constructor and what it blocked on are done, and its room with them.
+      if (!this.#state.upgrades) this.#state.room = 0;
       this.#state.platform = platform;
       this.#state.info = info;
       this.#state.asked = DATE_NOW();
@@ -1421,14 +1420,16 @@ function wrap(Base, name) {
       await run({ user: this.#state.info?.owner, roles: ["owner"], scheduled: id }, () => app.onSchedule(data, { id, attempt }));
       return true;
     }
-    async __altoUpgrade(from, to) {
+    async __altoUpgrade(from, to, room) {
       if (this.#unattached()) return UNATTACHED_ANSWER;
       const app = this.#app;
-      this.#state.upgrades++;
+      const state = this.#state;
+      state.upgrades++;
+      state.room = typeof room === "number" ? room : 0;
       try {
         if (typeof app.onUpgrade === "function") await app.onUpgrade(from, to);
       } finally {
-        this.#state.upgrades--;
+        if (!--state.upgrades) state.room = 0;
       }
       return true;
     }
@@ -1662,10 +1663,9 @@ export function configVersion(config: Record<string, unknown>): string {
  * into it, so a call that finds nothing attached is refused with FACET_UNATTACHED before the app's code runs, for the
  * host to attach it and call again; without it (a host that may call before attaching), such a call runs as it is.
  * `storageBytes`: the facet's storage quota, past which writes that grow it throw storage-full; none without it.
- * `updateBytes`: the quota while an update runs, for a host that starts a facet with an update due with the prop
- * `update: true`; storageBytes without it.
+ * An update may have more: the bytes a host gives a facet it starts for one as the prop `room`, and __altoUpgrade.
  */
-export function backendModules(code: string, classes: string[], options: { attachFirst?: boolean; storageBytes?: number; updateBytes?: number } = {}): Record<string, { js: string }> {
+export function backendModules(code: string, classes: string[], options: { attachFirst?: boolean; storageBytes?: number } = {}): Record<string, { js: string }> {
   const exports = classes
     .map((c) => `export const ${c} = wrap(app[${JSON.stringify(c)}], ${JSON.stringify(c)});`)
     .join("\n");
@@ -1680,7 +1680,6 @@ export function backendModules(code: string, classes: string[], options: { attac
         .replace("__ATTACHER__", JSON.stringify(FACET_ATTACHER))
         .replace("__NO_METHOD__", JSON.stringify(FACET_NO_METHOD))
         .replace("__STORAGE_BYTES__", JSON.stringify(options.storageBytes ?? null))
-        .replace("__UPDATE_BYTES__", JSON.stringify(options.updateBytes ?? options.storageBytes ?? null))
         .replace("__CLIENT_ID_NAME__", () => String(CLIENT_ID_NAME))
         .replace("__CLIENT_SECRET_NAME__", () => String(CLIENT_SECRET_NAME))
         // A function, so a `$` in a class name is the name's own, not a replacement pattern.

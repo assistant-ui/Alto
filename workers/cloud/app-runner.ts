@@ -43,7 +43,7 @@ import { cleanImage, cleanName } from "./token";
 import { NO_STORE, fail, json } from "./answers";
 import { forkAsk, forkCaller, forkTarget } from "./fork";
 import { shellOnlyCall } from "../dashboard/src/lib/shell-calls";
-import { COPIER, COPIER_CLASS, copyDatabase, type CopierStub } from "./fork-copy";
+import { COPIER, COPIER_CLASS, copyDatabase, type CopierStub, type OwnCopierStub } from "./fork-copy";
 import type { KeysRefusal } from "./app-store";
 import { AGENT_REFUSED } from "./names";
 import { isOldStore, type AppPerson } from "./people";
@@ -1334,11 +1334,11 @@ export class AppRunner extends DurableObject<Env> {
 
   // --- Fork: a copy of this file as a new one (fork.ts, fork-copy.ts)
 
-  /** This file's database being read for a fork (#asCopier): the app's facet doesn't start meanwhile (#facet). */
+  /** This file's database being read for a fork, or measured (#asCopier): the app's facet doesn't start meanwhile (#facet). */
   #copying?: Promise<unknown>;
 
   /** This file's facet as the copier: the platform's own class over the facet's storage, with no app code and no network. */
-  #copier(): CopierStub {
+  #copier(): OwnCopierStub {
     return this.ctx.facets.get("app", async () => {
       const worker = this.env.LOADER.get(`alto-copier:${configVersion({ COPIER })}`, async () => ({
         compatibilityDate: COMPATIBILITY_DATE,
@@ -1347,7 +1347,7 @@ export class AppRunner extends DurableObject<Env> {
         globalOutbound: null,
       }));
       return { class: worker.getDurableObjectClass(COPIER_CLASS) };
-    }) as unknown as CopierStub;
+    }) as unknown as OwnCopierStub;
   }
 
   /** Ends the facet, whichever class it runs. */
@@ -1364,7 +1364,7 @@ export class AppRunner extends DurableObject<Env> {
    * ends (its calls in flight fail as a restart does, and are tried again), the copier runs in its place, and the app
    * starts again on the next call once `fn` is done.
    */
-  async #asCopier<T>(fn: (copier: CopierStub) => Promise<T>): Promise<T> {
+  async #asCopier<T>(fn: (copier: OwnCopierStub) => Promise<T>): Promise<T> {
     while (this.#copying) await this.#copying.catch(() => {});
     const run = (async () => {
       this.#endFacet(FACET_RESTARTED);
@@ -1650,7 +1650,7 @@ export class AppRunner extends DurableObject<Env> {
       compatibilityDate: COMPATIBILITY_DATE,
       compatibilityFlags: [...COMPATIBILITY_FLAGS],
       mainModule: "alto.js",
-      modules: backendModules(code, running.backend?.classes ?? [], { attachFirst: true, storageBytes: LIMITS.storageBytes, updateBytes: LIMITS.updateBytes }),
+      modules: backendModules(code, running.backend?.classes ?? [], { attachFirst: true, storageBytes: LIMITS.storageBytes }),
       limits: { cpuMs: LIMITS.cpuMs, subRequests: FACET_BUDGET.subRequests },
     });
     // The build a facet runs is its runtime's config and the app's bundle: a facet that outlived a deploy of another
@@ -1693,8 +1693,9 @@ export class AppRunner extends DurableObject<Env> {
         }
       }
     }
-    // Again after the waits above: the file may have gone to Trash meanwhile.
+    // Again after the waits above: the file may have gone to Trash meanwhile, or the copier may have started.
     this.#mayRun();
+    if (this.#copying) return this.#facet();
     this.#facetBuild = build;
     const facet = this.ctx.facets.get("app", async () => {
       // The runtime starts the facet: on its own too, under a supervisor that attached the one before. This one has
@@ -1733,10 +1734,8 @@ export class AppRunner extends DurableObject<Env> {
           tails: [this.ctx.exports.Tail({ props: { app: running.did } })],
         };
       });
-      // With an update due (#upgrade), the constructor has its room too (LIMITS.updateBytes).
-      const ran = this.#kv.get<Ran>("ran");
-      const update = !!ran && releaseLess(releaseOf(ran), releaseOf(running));
-      return { class: worker.getDurableObjectClass(meta.className, { props: { update } }) };
+      // With an update due, the constructor has its room too.
+      return { class: worker.getDurableObjectClass(meta.className, { props: { room: this.#updateDue(running) ? this.#updateRoom(running) : 0 } }) };
     });
     if (!this.#attached) await this.#attach(facet);
     return facet;
@@ -1760,7 +1759,7 @@ export class AppRunner extends DurableObject<Env> {
       const meta = this.#meta()!;
       const run = (async () => {
         const owner = await this.#idOf(meta.owner);
-        await facet.__altoAttach(this.ctx.exports.InstanceApi({ props: { name: this.#name() } }), {
+        const info = {
           // The app's newest DID (did-alias.ts): its files stay under the one they were made under.
           app: await publicDid(this.ctx.exports, meta.app),
           owner,
@@ -1771,7 +1770,14 @@ export class AppRunner extends DurableObject<Env> {
           origins: shellOrigins(this.env),
           // env.alto.host: the cloud's one host service, Mint's, for the Mint app (platformHostCall).
           ...(this.#isMint(meta.app) ? { hostCalls: "answers" } : {}),
-        });
+        };
+        try {
+          await facet.__altoAttach(this.ctx.exports.InstanceApi({ props: { name: this.#name() } }), info);
+        } catch (e) {
+          // An update's constructor threw, and may have filled the file first.
+          if (this.#updateDue(running) && !isRestart(e)) await this.#measureUpdate(undefined, true);
+          throw e;
+        }
         this.#attached = true;
         this.#budget.reset();
       })();
@@ -1831,19 +1837,60 @@ export class AppRunner extends DurableObject<Env> {
     if (ran?.bundleHash === running.bundleHash) return;
     // A newer build's hook ran first: "ran" never goes back.
     if (ran && releaseLess(releaseOf(running), releaseOf(ran))) return;
-    if (ran && releaseLess(releaseOf(ran), releaseOf(running))) {
+    if (ran && this.#updateDue(running)) {
       let answer: unknown;
       try {
-        answer = await facet.__altoUpgrade(ran.version, running.version);
+        answer = await facet.__altoUpgrade(ran.version, running.version, this.#updateRoom(running));
       } catch (e) {
+        if (!isRestart(e)) await this.#measureUpdate(facet, true);
         const message = e instanceof Error ? e.message : String(e);
         log("upgrade-hook-failed", { app: running.did, from: ran.version, to: running.version, message });
         throw new UpgradeFailed(`The app's onUpgrade(${ran.version}, ${running.version}) failed: ${message}`);
       }
       // A facet the runtime started again answered before any app code ran: #withFacet attaches it and calls again.
       if (isUnattached(answer)) throw new FacetUnattached();
+      void this.#measureUpdate(facet, false);
     }
     this.#kv.put("ran", { bundleHash: running.bundleHash, version: running.version, ...(running.build !== undefined && { build: running.build }) } satisfies Ran);
+  }
+
+  /** Whether the file is still to be updated to `running`: the build that last ran here is an older release. */
+  #updateDue(running: Deployed): boolean {
+    const ran = this.#kv.get<Ran>("ran");
+    return !!ran && releaseLess(releaseOf(ran), releaseOf(running));
+  }
+
+  /**
+   * How big an update to `running` may make the file: LIMITS.updateBytes, or a little above what an earlier build's
+   * update left in it, so a build that fixes one that filled the file can start and clean up. Set at its first try, so
+   * one that fails and is tried again gets no more.
+   */
+  #updateRoom(running: Deployed): number {
+    const set = this.#kv.get<{ bundleHash: string; bytes: number }>("update-room");
+    if (set?.bundleHash === running.bundleHash) return set.bytes;
+    const bytes = Math.max(LIMITS.updateBytes, (this.#kv.get<number>("size") ?? 0) + LIMITS.updateSpareBytes);
+    this.#kv.put("update-room", { bundleHash: running.bundleHash, bytes });
+    return bytes;
+  }
+
+  /**
+   * Measures the file after a try at an update, which may leave it over its quota (#sized). Never through #withFacet,
+   * which waits for the update. After one that `failed` with no facet to answer (its constructor threw, or it broke), the
+   * copier reads the size.
+   */
+  async #measureUpdate(facet: FacetStub | undefined, failed: boolean): Promise<void> {
+    let size: unknown;
+    try {
+      size = await facet?.__altoSize();
+    } catch {
+      // It has ended.
+    }
+    try {
+      if (typeof size !== "number" && failed) size = await this.#asCopier((copier) => copier.size());
+      if (typeof size === "number") void this.#sized(size);
+    } catch (e) {
+      log("measure-error", { message: e instanceof Error ? e.message : String(e) });
+    }
   }
 
   /**
@@ -1941,20 +1988,25 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /**
-   * Measures the file on the first write request of each wake and every 25th after (#writes is this instance's), for
-   * the Files app and the owner's warning. __altoSize runs in its facet, on a prototype app code can't change
+   * Measures the file on the first write request of each wake and every 25th after (#writes is this instance's; an
+   * update is measured as it ends, #measureUpdate). __altoSize runs in its facet, on a prototype app code can't change
    * (runtime.ts wrap). The quota itself is the facet's (runtime.ts sealCtx), which app code can't reach: over it,
    * only writes that grow the file are refused, so a full file can still be opened and cleaned up
    * (assistant-ui/alto#69).
    */
   async #measure() {
     if (this.#writes++ % 25 === 0 && this.#running()) {
-      const size = Number(await this.#withFacet((facet) => facet.__altoSize()));
-      // For the Files app: what each file holds (best effort).
-      const meta = this.#meta();
-      if (meta) await this.#store(meta.app).setSize(meta.className, meta.name, size).catch(() => {});
-      if (meta) await this.#storageWarning(meta, size).catch(() => {});
+      await this.#sized(Number(await this.#withFacet((facet) => facet.__altoSize())));
     }
+  }
+
+  /** What the file holds, just measured: kept for its next update's room (#updateRoom), and told to the Files app and, once it fills up, its owner (best effort). */
+  async #sized(size: number) {
+    const meta = this.#meta();
+    if (!meta) return;
+    this.#kv.put("size", size);
+    await this.#store(meta.app).setSize(meta.className, meta.name, size).catch(() => {});
+    await this.#storageWarning(meta, size).catch(() => {});
   }
 
   /**

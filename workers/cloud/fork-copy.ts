@@ -50,6 +50,11 @@ export interface CopierStub {
   finish(schema: CopySchema): Promise<void>;
 }
 
+/** The copier over the supervisor's own file, which also says how many bytes it holds, for an app that can't start (AppRunner #measureUpdate). */
+export interface OwnCopierStub extends CopierStub {
+  size(): Promise<number>;
+}
+
 /** The copier's class name in COPIER. */
 export const COPIER_CLASS = "Copier";
 
@@ -150,6 +155,10 @@ export class Copier extends DurableObject {
       this.ctx.storage.sql.exec("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", name, seq);
     }
     this.ctx.storage.sql.exec("PRAGMA foreign_keys = ON");
+  }
+
+  size() {
+    return this.ctx.storage.sql.databaseSize;
   }
 }
 `;
