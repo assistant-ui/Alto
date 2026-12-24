@@ -22,7 +22,7 @@ import { deleteAsk, leaveAsk, type DeletePrompt } from "./delete-question";
 import { canLeave, DEVICE, deleteFile, deleteKind, fileIndex, filesSoFar, findFile, hasHistory, hostsOf, leaveFile, liveFileForLiveWorker, loadFileTree, loadTrash, mustAnswer, openApp, openHomeFile, purgeFile, purgeFiles, restoreFile, type HomeFile } from "./files";
 import type { FileIndex, TrashedFile } from "../../../../packages/sdk/src/index.ts";
 import { createAnyFile, isCloudDraft } from "./picker";
-import { removeAppConfirm, removeAppsConfirm, updateLiveFile, type Eraser } from "./live-files";
+import { notifyLiveFilesChanged, removeAppConfirm, removeAppsConfirm, updateLiveFile, type Eraser } from "./live-files";
 import { openWebTarget } from "./open-web-close.ts";
 import { removalOf, removeApps } from "./remove-app";
 import { isBrowseApp, mayListFiles, slotKeys } from "./public-apps";
@@ -418,8 +418,9 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
       const id = owned(f, "renamed");
       // The Drive checks the name again as it writes: another change may have landed since the read above.
       const r = await driveChange({ op, app: f.app.bundleId, id, name: msg.name, ...(typeof msg.from === "string" ? { from: msg.from } : {}) });
-      // Its tab and Home show the new name too.
+      // Its tab and Home show the new name too, and every list is read again: one never opened here has only those.
       if (f.liveFile && r.file) await updateLiveFile(f.liveFile.id, { title: r.file.name });
+      else notifyLiveFilesChanged();
       return { title: r.file?.name };
     }
     case "move": {

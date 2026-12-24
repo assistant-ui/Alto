@@ -10,6 +10,8 @@ import { downloadApp, getApp, listApps, onAppsChanged, type AppSummary } from ".
 import { forkRefusal } from "../lib/fork";
 import { LazyPart } from "./ErrorBoundary";
 import { useOpenedApps } from "../lib/opened-apps";
+import { useRemovals } from "../lib/remove-app";
+import { isAppItself } from "../lib/live-files";
 import { startId } from "../lib/tab-ids";
 import { deleteChat, listChats, type Chat } from "../lib/chats";
 import { listDevApps, onDevAppsChanged, promotedApp, type DevAppSummary } from "../lib/dev-store";
@@ -374,12 +376,6 @@ const AppInfo = lazy(() => import("./AppInfo").then((m) => ({ default: m.AppInfo
 const appPin = (id: string) => `app:${id}`;
 
 /**
- * What an app that keeps no files runs as: this device makes a live file for it to run in, which is no file of the
- * person's. So it is the app, in Recents: not file-based (alto.extension), and not on a host (a LiveWorker, a workspace).
- */
-const isApp = (f: HomeFile) => !f.app.extension && !f.liveWorker && !f.workspace;
-
-/**
  * When a file last changed, which is its place in Recents: opening one doesn't move it. As its host says (a file on a
  * host), and no earlier than when it first came to this device, so a file opened here for the first time starts at
  * the top. A file on this device alone has no time of its last change: it stays where it came in.
@@ -449,7 +445,10 @@ function Recents() {
   // One put on Home is that app there, not a draft.
   const [installed, setInstalled] = useState<Set<string>>();
   // The apps here, and when each was opened as an app (lib/opened-apps.ts): one opened is in Recents.
-  const [apps, setApps] = useState<AppSummary[]>([]);
+  // Not one being removed, which is off Home and Library already.
+  const [listed, setApps] = useState<AppSummary[]>([]);
+  const { removing } = useRemovals();
+  const apps = useMemo(() => listed.filter((a) => !removing.has(a.id)), [listed, removing]);
   const opened = useOpenedApps();
   useEffect(() => {
     const read = () =>
@@ -471,25 +470,33 @@ function Recents() {
   // The files the person pinned (lib/pinned.ts), the newest pin first: over Recents, only while there are some, and
   // not in Recents too.
   const pins = usePinned();
+  const files = useMemo(() => (tree && !(tree instanceof Error) ? tree.files : []), [tree]);
+  // Which of them are an app itself, not a file of it (live-files.ts), or its home file as its host says.
+  const isApp = useMemo(() => {
+    const here = files.flatMap((f) => f.liveFile ?? []);
+    const apps = new Set(files.filter((f) => f.home || (f.liveFile && isAppItself(f.app, f.liveFile, here))));
+    return (f: HomeFile) => apps.has(f);
+  }, [files]);
   const shown = useMemo(() => {
     const now = Date.now();
-    const files = tree && !(tree instanceof Error) ? tree.files : [];
     // When each app that keeps no files first ran here and last did, by what this device has of it (`isApp`).
+    // A home file on a host says only the last: its tab, come back to, is the app used, but it alone puts no app in Recents.
     const ran = new Map<string, { first: number; last: number }>();
     for (const f of files) {
       if (!f.at || !isApp(f)) continue;
       const was = ran.get(f.app.id);
-      ran.set(f.app.id, { first: Math.min(was?.first ?? Infinity, f.liveFile?.createdAt ?? f.at), last: Math.max(was?.last ?? 0, f.at) });
+      ran.set(f.app.id, { first: Math.min(was?.first ?? Infinity, f.liveWorker ? Infinity : (f.liveFile?.createdAt ?? f.at)), last: Math.max(was?.last ?? 0, f.at) });
     }
     const all: Recent[] = [
-      // Not an app's home file, as its host says or this device knew before it did.
-      ...files.flatMap((file): Recent[] => (file.at && !file.home && !file.liveFile?.home && !isApp(file) && !pins.includes(file.key) ? [{ kind: "file", at: changed(file), used: Math.max(file.at, changed(file)), name: file.title, file }] : [])),
+      ...files.flatMap((file): Recent[] => (file.at && !isApp(file) && !pins.includes(file.key) ? [{ kind: "file", at: changed(file), used: Math.max(file.at, changed(file)), name: file.title, file }] : [])),
       // An app opened as one (from Home, the dock, Search): its start page, or its home file, which isn't a row above.
       // And an app that keeps no files: it is the app, not a file of it. An app has nothing to change, so it stays
-      // where it came in: by when it was first opened here.
+      // where it came in: by when it was first opened here. Not an app that opens its last-used file: that is a row above.
       ...apps.flatMap((app): Recent[] => {
         const at = Math.min(opened[app.id]?.first ?? Infinity, ran.get(app.id)?.first ?? Infinity);
-        return at < Infinity && !pins.includes(appPin(app.id)) ? [{ kind: "app", at, used: Math.max(opened[app.id]?.last ?? 0, ran.get(app.id)?.last ?? 0), name: app.name, app }] : [];
+        const its = files.filter((f) => f.app.id === app.id && f.at);
+        const opensFile = !app.extension && its.length > 0 && !its.some(isApp);
+        return at < Infinity && !opensFile && !pins.includes(appPin(app.id)) ? [{ kind: "app", at, used: Math.max(opened[app.id]?.last ?? 0, ran.get(app.id)?.last ?? 0), name: app.name, app }] : [];
       }),
       ...drafts.flatMap((draft): Recent[] => (installed && !promotedApp(draft, installed) ? [{ kind: "draft", at: draft.updatedAt, used: draft.updatedAt, name: draft.name, draft }] : [])),
       ...chats.flatMap((chat): Recent[] => (chat.title ? [{ kind: "chat", at: chat.at, used: chat.at, name: chat.title, chat }] : [])),
@@ -502,7 +509,7 @@ function Recents() {
       .sort((a, b) => b.used - a.used)
       .slice(0, RECENTS)
       .sort((a, b) => (view.sort === "name" ? a.name.localeCompare(b.name) : b.at - a.at));
-  }, [tree, drafts, installed, chats, view, pins, apps, opened]);
+  }, [files, isApp, drafts, installed, chats, view, pins, apps, opened]);
   const groups = useMemo(() => {
     if (view.group === "none") return undefined;
     const now = Date.now();
@@ -551,7 +558,9 @@ function Recents() {
   const openOf = (app: AppSummary) => (app.extension ? goFromHere()(startId(app.id)) : void launch(app.id));
   // An app's menu, as Home's has it for one: Pin, App info, and Download and Fork for an app with a build to save.
   const add = useAddMenu();
-  const [info, setInfo] = useState<AppSummary>();
+  /** The app App info is open for, looked up as it is now: what is changed there shows there. */
+  const [infoOf, setInfo] = useState<string>();
+  const info = apps.find((a) => a.id === infoOf);
   const appRow = (app: AppSummary) => {
     const pin = appPin(app.id);
     return (
@@ -570,7 +579,7 @@ function Recents() {
               {pins.includes(pin) ? "Unpin" : "Pin"}
             </MenuItem>
             <MenuSeparator />
-            <MenuItem icon="information-circle" onClick={() => setInfo(app)}>
+            <MenuItem icon="information-circle" onClick={() => setInfo(app.id)}>
               App info
             </MenuItem>
             {/* An app from a website has no file to save or fork. */}
@@ -593,11 +602,11 @@ function Recents() {
       </SidebarItem>
     );
   };
-  /** The tabs that are an app itself, by the app's id: its home file's, and what it runs as when it keeps no files. */
-  const appTabs = new Set((tree && !(tree instanceof Error) ? tree.files : []).flatMap((f) => ((f.home || f.liveFile?.home || isApp(f)) && f.liveFile ? [`${f.app.id} ${f.liveFile.id}`] : [])));
+  /** The tabs that are an app itself, by the app's id. */
+  const appTabs = new Set(files.flatMap((f) => (isApp(f) && f.liveFile ? [`${f.app.id} ${f.liveFile.id}`] : [])));
   const pinned = [...pins].reverse().flatMap((key): ({ app: AppSummary } | { file: HomeFile })[] => {
     const app = apps.find((a) => appPin(a.id) === key);
-    const file = tree && !(tree instanceof Error) ? tree.files.find((f) => f.key === key) : undefined;
+    const file = files.find((f) => f.key === key);
     return app ? [{ app }] : file ? [{ file }] : [];
   });
   const row = (r: Recent) =>
@@ -692,8 +701,7 @@ function Recents() {
           onClose={() => setTrashing(undefined)}
           onConfirm={() =>
             changeFile(trashing, "delete", deleteGuards(trashing))
-              // Gone, it is pinned no more.
-              .then(() => setPinned(trashing.key, false), failed)
+              .catch(failed)
               .then(() => setTrashing(undefined))
           }
         />
