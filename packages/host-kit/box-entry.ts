@@ -26,6 +26,7 @@ type Facet = {
   __altoAttach(platform: object, info: unknown): unknown;
   __altoRpc(method: unknown, args: unknown, caller: unknown): Promise<unknown>;
   __altoUpgrade(from: unknown, to: unknown): Promise<unknown>;
+  __altoScheduled(id: unknown, data: unknown, info: unknown): Promise<unknown>;
 };
 
 registerHooks({
@@ -77,6 +78,7 @@ const CALLS: Record<string, (worker: Facet, args: unknown[]) => unknown> = {
   attach: async (worker, [info]) => worker.__altoAttach(await platformOf(host), info),
   rpc: (worker, [method, args, caller]) => worker.__altoRpc(method, args, caller),
   upgrade: (worker, [from, to]) => worker.__altoUpgrade(from, to),
+  scheduled: (worker, [id, data, info]) => worker.__altoScheduled(id, data, info),
 };
 let worker: Facet | undefined;
 

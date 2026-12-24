@@ -114,6 +114,18 @@ Anything else is refused at `start`, before altod serves.
   the box's, which the box can't reach. When a shell or app page adds an origin on the same build, the next call
   updates `env.alto.origins` in the running box. Pending saves and open streams continue. If a shell origin is
   removed, the next call restarts the box without waiting, even if it also switches builds.
+- **Runs an app's schedules.** `env.alto.schedule()`, `env.alto.cancelSchedule()` and `onSchedule()` work as in the
+  cloud, from the same code: the same limits, keys, retries and at-least-once delivery, as the file's owner. Only the
+  cloud's hourly caps on runs aren't here. A due schedule starts the file's box with no page open, on the build the file
+  has: it never moves the file to a newer one. altod wakes at most 4 files at once.
+  - Nothing runs while altod is stopped or the machine sleeps. What came due meanwhile runs once, however late: at
+    altod's next start, or within about 10 seconds of the machine waking. For schedules that run on time, keep the
+    machine awake. A handler cut off by altod stopping runs again after the next start.
+  - When every box slot is in use (`--max-boxes`), a due schedule waits for a free one, and the log says so. It never
+    cuts off a call or an open stream, so files left open in Alto can hold it up.
+  - If the file can't run (its build is gone from this host, say), its schedules wait without using up a try, and
+    altod tries again at most 5 minutes apart. The log says why, once for each reason. It also has a line each time an
+    app's `onSchedule` fails.
 - **Moves a file to a newer build** when the shell runs one. A new file starts on the build of the shell that makes
   it, even if altod keeps a newer one. Calls already in the box get until their usual deadline to finish.
   A streamed answer counts as finished at its headers, so an open stream can disconnect at the switch.
@@ -129,15 +141,43 @@ Anything else is refused at `start`, before altod serves.
   it was handed to. It reaches that app's files only, and nothing only the shell may do (delete, share, and so on).
   Approving a shell with your password also signs you in on altod's own pages, which is what the broker needs. A
   shell you approved needs no second consent.
+- **Lets an agent you approve use a file's own MCP server.** Alto's CLI signs in with a code, and you approve it on
+  altod's `/device` page with your password, for one app. The agent then reaches `/mcp` on that app's files, if the app
+  declares `alto.mcp`. The app's code sees you as the caller, with `via: "cli"` and the name you gave the agent. Its call
+  runs on the build the file is on, and never moves the file to a newer one. See [Connect an agent](#connect-an-agent).
 
 ```
 Alto shell ──alto-host/v1 (DPoP)──▶ altod ──▶ Pinboard instance "Doc-…" ──▶ box: the app's Doc class
 app's frame ──/api/cloud/app/v1 (its app token)──▶ ┘
+an agent ──/api/cloud/cli/app (its login's token)─▶ ┘
                                          │                                       └─ boxes/Doc-…/  (its SQLite)
                                          ├─ altod.sqlite  (owner, sign-ins, app token record and key, builds, files)
                                          ├─ builds/        (kept signed bundles, their LiveWorker modules)
-                                         └─ host/Doc-…/    (its blobs, its sealing key, its copies: never the box's)
+                                         └─ host/Doc-…/    (its blobs, sealing key, schedules and copies: never the box's)
 ```
+
+### Connect an agent
+
+On the agent's machine, with [Alto's CLI](../cli/README.md) installed, attach a file by its address. That is the address
+Alto shows with the file open, `https://alto-os.com/a/<app>/<file>`, with your host's in place of `https://alto-os.com`:
+
+```sh
+alto attach 'http://localhost:8787/a/did:web:alto-os.com:apps:slides/localhost:8787-Slides-…'
+# Open http://localhost:8787/device?request=eyJpZCI6… and confirm the code WDJB-MJHT. Waiting…
+alto slides                                   # lists the file's tools
+alto slides add_slide --markdown '# Hello'    # calls one
+```
+
+Open that link and sign in with the host's password. The page shows the code, the app, and what the device calls
+itself. If you started this and the code is the same, name the agent, type the password and approve. That covers every
+file of the app on this host, also ones made later. Another app needs an approval of its own.
+
+The sign-in lasts until it goes unused for 30 days, or you end it: in Alto's Manage accounts, or with `altod devices`
+and `altod revoke <device>`. Its next request is then refused, and a stream it has open ends at its next chunk.
+
+A tool that waits for a change (`wait_for_events`, up to 25 seconds) fits in the default `--call-ms` (30 seconds). Past
+that, altod stops the file's box: the call fails, and pages open on the file reconnect. Keep it above 25000 if your
+agents use such a tool.
 
 ### Recovering an upgrade
 
@@ -158,7 +198,7 @@ for 30 days, at most 1 GB together. The very newest stays whatever its size. alt
 when it starts and once a day. Deleting a file deletes its copies.
 
 A restore waits for the calls in the box to answer, stops the box, copies the file as it is now (which is what Undo puts
-back) and then puts the chosen copy in its place. Attachments and the sealing key stay as they are. The app keeps its
+back) and then puts the chosen copy in its place. Attachments, the sealing key and schedules stay as they are. The app keeps its
 current build, so data from before an update has `onUpgrade` run on it again. If altod stops halfway, the file's next
 call finishes the restore before the app runs. If the chosen copy can't be read by then, the file goes back to how it was
 before the restore. Should an altod from before file history have run in between, and the file been written to, altod keeps
@@ -190,7 +230,8 @@ next read. If you replace or delete the attachment while the stream still needs 
 If a part is missing or the byte count differs from `size`, the stream fails even if it has already returned
 some bytes. The remaining parts stay on disk. Restore the missing or damaged parts and call `blobs.get(key)` again.
 
-**Back up and restore each file's `host.sqlite` and `blobs/` together with altod stopped.**
+**Back up and restore each file's `host.sqlite` and `blobs/` together with altod stopped.** `host.sqlite` also holds
+the file's schedules: one that was pending in the backup is pending again, and runs at the next start if it is past due.
 
 When restoring an older backup, a complete attachment can be read even if another attachment is missing parts.
 Restore the missing parts to their original folder and restart altod. The next attachment read migrates the recovered bytes.
@@ -199,9 +240,12 @@ Restore the missing parts to their original folder and restart altod. The next a
 
 - **No live sockets.** A WebSocket upgrade is refused (501), and a request's body arrives whole; only answers stream.
   Alto's spec doesn't open live sockets to other hosts yet either.
-- **No `schedule()`, alarms or notifications**, which Alto's spec also lists as not yet on other hosts.
+- **No notifications** (`env.alto.notify()`), which Alto's spec also lists as not yet on other hosts. An app sets no
+  alarm of its own, as in the cloud: it uses `env.alto.schedule()`.
 - **One person.** Every file is yours, and there is no sharing.
-- **No agent sign-ins** (`alto host login`), no MCP at a file's `/mcp`, and no open web.
+- **Agents sign in through Alto's CLI only**, and reach a file's MCP server only. There is no browser sign-in for other
+  MCP clients, no host actions (`alto host login`), no agent sessions, and no commands an app serves itself (the Board's).
+- **No open web.** A file can't be opened to people who aren't signed in.
 
 ## Run it on Linux (a VM, a server, or a machine at home)
 
@@ -374,7 +418,7 @@ Run `node packages/altod/src/cli.ts help` (or `--help`, `-h`) to list the comman
   reach it from the browser. Leave it off for a public address.
 - `--listen` (127.0.0.1) and `--port` (8787): where it listens. For `--port`, enter a number from 1 to 65535 using
   only decimal digits. Keep it on 127.0.0.1 behind a proxy on the same machine.
-- `--box-memory-mb` (256) limits each box's resident memory, and `--call-ms` (10000) how long a box can take to load
+- `--box-memory-mb` (256) limits each box's resident memory, and `--call-ms` (30000) how long a box can take to load
   the app or answer a call. Pinboard's sandbox sets what they may be. `start` runs an empty box with them first, and
   won't serve if the sandbox refuses them or the box can't load and answer within them, saying why.
 - `--max-boxes` (32): how many files run at once.
@@ -410,14 +454,16 @@ Run `node packages/altod/src/cli.ts help` (or `--help`, `-h`) to list the comman
 address: Alto refuses a host whose sign-in names another one, so `127.0.0.1:8787` doesn't add a host that calls itself
 `localhost:8787`.
 
-`altod devices` lists the shells signed in to this host, and `altod revoke <device>` signs one out. A sign-in on
-altod's own pages isn't tied to a device, so signing any shell out (here, or by removing the account in Alto) also
-ends every one of those and every app token cookie made from them: a lost laptop's apps get no new token. Your other
-devices stay signed in; their apps ask for the password once more. `altod passwd` changes the password and signs
-every shell out as well. altod's status page (`/`) signs you out of its pages.
+`altod devices` lists the shells and the agents signed in to this host, and `altod revoke <device>` signs one out.
+Signing an agent out ends nothing else. A sign-in on altod's own pages isn't tied to a device, so signing any shell out
+(here, or by removing the account in Alto) also ends every one of those and every app token cookie made from them: a
+lost laptop's apps get no new token. Your other devices stay signed in; their apps ask for the password once more.
+`altod passwd` changes the password and signs every shell and every agent out as well. altod's status page (`/`) signs
+you out of its pages.
 
 `SIGTERM` (what `systemctl --user stop` and `launchctl bootout` send) stops accepting connections and gives active
-responses up to `--call-ms` to finish. It then disconnects any streams still open, stops every box and keeps every file.
+responses up to `--call-ms`, at most 10 seconds, to finish. It then disconnects any streams still open, stops every box
+and keeps every file.
 
 The shell lists file changes to the minute. The host owns each box's folder and may read it: when a box call ends,
 altod reads the change counter in the header of the box's SQLite (`boxes/<id>/liveworker.sqlite`), which SQLite
@@ -440,17 +486,20 @@ transaction. If either write fails, retrying the batch after fixing the storage 
 | --- | --- | --- |
 | A shell you approved | Act as you on this host, from its own origin, with its own key | Use its token from anywhere else, or without a fresh proof (5 minutes, once) |
 | An app's page, in that shell | Call its own files here with a 10-minute token of its own | Use the token from another origin, reach another app's files, or do what only the shell does |
+| An agent you approved | Use the MCP server of one app's files, as you, with a login bound to its own key | Reach another app's files, or anything else of a file. Delete, share, list or make files, send a build, or move a file to one. Approve another agent. Be used from a browser: a request with an `Origin`, fetch metadata or a cookie is refused |
 | An app's code (in a box) | Its own folder, `env.alto`, https to its listed hosts | Other files' folders, the host's records, your files, sockets, private addresses, Alto's own hosts |
-| Anyone who can reach the port | See the sign-in page | Approve a shell without the password. One password check runs at a time, with up to 4 more tries waiting their turn, and after 5 wrong tries each try waits longer, up to 15 minutes. Send more than 16 KB to a sign-in or app token route, or make altod fetch more than 4 client documents at once. |
+| Anyone who can reach the port | See the sign-in page, and ask for an agent's code | Approve a shell or an agent without the password. Keep another agent from signing in by asking for codes: altod keeps nothing of one until you approve it. One password check runs at a time, with up to 4 more tries waiting their turn, and after 5 wrong tries each try waits longer, up to 15 minutes. Send more than 16 KB to a sign-in or app token route, or make altod fetch more than 4 client documents at once. |
 
 A file shown inside another app (a widget on Alto's Home, `alto.embedFile`) is read-only: Alto marks its calls
 (`x-alto-role-cap: viewer`), and altod runs them as a viewer, whose role the app's code sees. The mark only lowers a
 role. On the page's own calls it is `@alto-os/sdk` in that page that sends it, as with Alto's cloud, so it keeps the app
 around the file from changing it, not the file's own app.
 
-The token stays with the host: a file's `fetch()` never sees `authorization` or `dpop`, and an app's answer can't set
-`x-alto-*` headers. What an app writes (its log, its errors, its pages' error reports) and a shell's address reach
-your terminal with control characters shown as escapes, so they can't write your clipboard or forge a log line.
+The token stays with the host: a file's `fetch()` and `onMcp()` never see `authorization` or `dpop`, and an app's answer
+can't set `x-alto-*` headers. What an app writes (its log, its errors, its pages' error reports), a shell's address and
+what a device calls itself reach your terminal with control characters shown as escapes, so they can't write your
+clipboard or forge a log line. altod logs at most 256 KB in 5 minutes (76 MB a day) of what each file's app prints, and
+as much of each app's page errors, then says how many more lines it left out.
 
 Known limits:
 
@@ -477,6 +526,10 @@ Known limits:
 - Cookies don't keep ports apart. altod and Alto's dashboard both on `localhost` set the same app token cookies, so
   using cloud apps and altod's apps side by side in development may sign one of them out.
 - An app token already handed out keeps working until it expires (10 minutes) after its device is signed out.
+- An agent's login needs a proof from its key, but the token it trades that for, up to an hour long, doesn't, as in the
+  cloud. A copy of that token works for the same app's files until the hour is over or you end the login.
+- A stream that sends nothing stays open, and keeps its file's box slot, after the sign-in it was opened with ends: a
+  shell's and an agent's alike. It ends at its next chunk, or when the other side disconnects.
 
 ## Checking it
 

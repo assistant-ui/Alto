@@ -5,7 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { altodCommand } from "./commands.ts";
-import { DBAT_TABLES, keptCopies, type DbatSql, type Deployed, type Release } from "./kit.ts";
+import { DBAT_TABLES, keptCopies, type DbatSql, type Deployed, type Login, type Release } from "./kit.ts";
 
 export interface Owner {
   /** The user id LiveWorkers see as `user`: made once, never shown as a name. */
@@ -281,6 +281,12 @@ function initializeStore(db: DatabaseSync) {
     };
   };
 
+  /** What an agent's sign-in keeps under `k`, or undefined once `password` isn't the owner's hash. */
+  const agentRecord = <T>(password: string, k: string): T | undefined => {
+    const r = db.prepare(`SELECT v FROM meta WHERE k = ? AND ${OWNER_PASSWORD} = ?`).get(k, password);
+    return r ? (JSON.parse(r.v as string) as T) : undefined;
+  };
+
   return {
     close: () => db.close(),
 
@@ -340,14 +346,15 @@ function initializeStore(db: DatabaseSync) {
       return changes === 1;
     },
     /**
-     * The owner with a new password. Every shell is signed out with it, and every sign-in on the host's pages and every
-     * app token's cookie ends: all of it, or nothing changes.
+     * The owner with a new password. Every shell and every agent is signed out with it, and every sign-in on the host's
+     * pages and every app token's cookie ends: all of it, or nothing changes.
      */
     changePassword(owner: Owner) {
       db.exec("BEGIN IMMEDIATE");
       try {
         db.prepare("UPDATE meta SET v = ? WHERE k = 'owner'").run(JSON.stringify(owner));
         db.exec("DELETE FROM tokens; DELETE FROM sessions; DELETE FROM brokers; DELETE FROM families; DELETE FROM spent; DELETE FROM shells");
+        db.exec("DELETE FROM meta WHERE k IN ('auth:logins', 'auth:devices')");
         db.exec("COMMIT");
       } catch (e) {
         if (db.isTransaction) db.exec("ROLLBACK");
@@ -404,6 +411,44 @@ function initializeStore(db: DatabaseSync) {
       }));
     },
 
+    /**
+     * The records of the kit's sign-in for agents (agents.ts), `auth:` keys in meta: read and written only while the
+     * owner's password is the one whose hash is `password`, so one made for an old password can't write back what
+     * changePassword ended.
+     */
+    agentRecord,
+    /**
+     * Keeps `v` there. An entry of it that is in `known`, read before, and has gone since stays gone: `altod revoke`
+     * runs in another process, and may end a login between the sign-in's read and this write.
+     */
+    keepAgentRecord(password: string, k: string, v: Record<string, unknown>, known: ReadonlySet<string>) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const now = agentRecord<Record<string, unknown>>(password, k) ?? {};
+        const kept = Object.fromEntries(Object.entries(v).filter(([id]) => id in now || !known.has(id)));
+        db.prepare(`INSERT INTO meta (k, v) SELECT ?, ? WHERE ${OWNER_PASSWORD} = ? ON CONFLICT (k) DO UPDATE SET v = excluded.v`).run(k, JSON.stringify(kept), password);
+        db.exec("COMMIT");
+      } catch (e) {
+        if (db.isTransaction) db.exec("ROLLBACK");
+        throw e;
+      }
+    },
+    /** The agents signed in at `now`, oldest first, each with its refresh token's hash. */
+    logins(now: number): (Login & { refresh: string })[] {
+      const r = db.prepare("SELECT v FROM meta WHERE k = 'auth:logins'").get();
+      const all = r ? Object.values(JSON.parse(r.v as string) as Record<string, Login & { refresh: string }>) : [];
+      return all.filter((l) => l.expiresAt > now).sort((a, b) => a.at - b.at);
+    },
+    /** Signs one agent out, and so ends every token made from its login. */
+    endLogin(id: string): boolean {
+      return db.prepare("UPDATE meta SET v = json_remove(v, ?1) WHERE k = 'auth:logins' AND json_type(v, ?1) IS NOT NULL").run(`$."${id}"`).changes === 1;
+    },
+
+    /** The build of `did` kept last. */
+    newestBuild(did: string): BuildRow | undefined {
+      const r = db.prepare("SELECT * FROM builds WHERE did = ? ORDER BY kept DESC LIMIT 1").get(did);
+      return r ? buildOf(r) : undefined;
+    },
     build(hash: string): BuildRow | undefined {
       const r = db.prepare("SELECT * FROM builds WHERE hash = ?").get(hash);
       return r ? buildOf(r) : undefined;

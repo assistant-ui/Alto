@@ -1,10 +1,10 @@
 // Each LiveWorker file is a Pinboard instance (pinned by its id), and each instance keeps one box: a walled Node
 // process (@assistant-ui/pinboard/sandbox) running the file's build of the app's class, unchanged, through the kit's
 // boxModules. The box can touch only its own folder; what the host keeps for the file (its blobs' index and bytes, its
-// sealing key) sits in a folder of the host's beside it, which the box never reaches. Pinboard stops an idle file's
-// box, sooner when another file needs its slot (server.ts callFile), and the next request starts it again on the same
-// folder. A deleted file's row is gone before its instance is evicted and its folders removed (server.ts
-// finishDeletion), so an instance started for it after that creates nothing.
+// sealing key, its schedules) sits in a folder of the host's beside it, which the box never reaches. Pinboard stops an
+// idle file's box, sooner when another file needs its slot (server.ts callFile), and the next request, or the next
+// schedule due (wakes.ts), starts it again on the same folder. A deleted file's row is gone before its instance is
+// evicted and its folders removed (server.ts finishDeletion), so an instance started for it after that creates nothing.
 import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -18,9 +18,12 @@ import { codePath, keptBuild } from "./bundles.ts";
 import { altodCommand } from "./commands.ts";
 import { boxOutbound, type Lookup } from "./egress.ts";
 import { BOX_DATABASE, NoRoom, checkRoom, clearStaged, copyDir, dropCopy, marksOf, stageCopy, swapStaged, takeCopy } from "./history.ts";
-import { BOX_PLATFORM, Blobs, NoMethodError, boxModules, boxPlatform, boxedLiveWorker, fileBlobObjects, keepsCopies, releaseLess, releaseOf, shownCopy, type BoxedLiveWorker, type Deployed, type Release } from "./kit.ts";
+import { BOX_PLATFORM, Blobs, NoMethodError, Schedules, boxModules, boxPlatform, boxedLiveWorker, fileBlobObjects, keepsCopies, releaseLess, releaseOf, shownCopy, type BoxedLiveWorker, type Deployed, type Release, type ScheduleRuntime } from "./kit.ts";
 import { diskFull, type CopyRow, type FileRow, type Store } from "./store.ts";
 import { isPlatformHeader, roleCapOf } from "../../../workers/dashboard/src/lib/cloud-headers.ts";
+
+/** On an agent's call to a file, from server.ts alone (it drops a caller's own): the agent's name. */
+export const AGENT_HEADER = "x-alto-agent";
 
 export interface BoxLimits {
   /** Wall time for one call into the box, and for starting it. */
@@ -48,7 +51,12 @@ export interface FilesOptions {
   /** The most a file's own SQLite may hold. */
   storageBytes: number;
   lookup?: Lookup;
+  /** altod's own lines about a file. */
   onLog?: (file: string, line: string) => void;
+  /** Each line the file's app prints. */
+  onAppLog?: (file: string, line: string) => void;
+  /** Wakes the file (its /control/wake) at `at`, in place of any earlier time; null: not at all. */
+  setWake: (file: string, at: number | null) => void;
   /**
    * The origins an app's own page called it from, with a token of its own this host handed that origin (the door's
    * check): env.alto.origins has them beside the shells', so the app's page passes an origin check such as Statewire's.
@@ -59,6 +67,8 @@ export interface FilesOptions {
 
 export const boxDir = (dataDir: string, id: string) => join(dataDir, "boxes", id);
 export const hostDir = (dataDir: string, id: string) => join(dataDir, "host", id);
+/** What the host keeps for a file, in the host's folder for it. */
+const HOST_DATABASE = "host.sqlite";
 /** Pinboard's wire REFUSAL_HEADER: each 503 Pinboard mints itself names its reason here. */
 export const REFUSAL_HEADER = "pinned-refusal";
 /** Pinboard's reason when every box slot is taken. */
@@ -87,6 +97,23 @@ function commitsOf(path: string): string {
   }
   const wal = statSync(`${path}-wal`, { throwIfNoEntry: false });
   return `${counter} ${wal ? `${wal.size} ${wal.mtimeMs}` : ""}`;
+}
+
+/** A file's schedules, by the shared rules, in its host SQLite. */
+const schedulesIn = (db: DatabaseSync, id: string, o: Pick<FilesOptions, "now" | "setWake">, log?: ScheduleRuntime["log"]) =>
+  new Schedules({ exec: (q, ...a) => db.prepare(q).all(...a), setAlarm: (at) => o.setWake(id, at), now: o.now, ...(log ? { log } : {}) });
+
+/** Sets the wake for the next schedule a file has kept, before anything runs it: the host's start. */
+export async function armSchedules(o: Pick<FilesOptions, "dataDir" | "now" | "setWake">, id: string): Promise<void> {
+  const path = join(hostDir(o.dataDir, id), HOST_DATABASE);
+  // None yet: the file was never opened.
+  if (!existsSync(path)) return;
+  const db = new DatabaseSync(path);
+  try {
+    await schedulesIn(db, id, o).arm();
+  } finally {
+    db.close();
+  }
 }
 
 /**
@@ -210,7 +237,7 @@ function openFile(o: FilesOptions) {
     if (!owner) throw new Error(`altod has no owner in ${o.dataDir}. Run: ${altodCommand("init", o.dataDir)}`);
     const own = hostDir(o.dataDir, id);
     mkdirSync(own, { recursive: true, mode: 0o700 });
-    const db = new DatabaseSync(join(own, "host.sqlite"));
+    const db = new DatabaseSync(join(own, HOST_DATABASE));
     const closeDb = () => {
       if (db.isOpen) db.close();
     };
@@ -259,6 +286,11 @@ function openFile(o: FilesOptions) {
       }
       tryPersistChange();
     };
+    const schedules = schedulesIn(db, id, o, (_, { attempt, attempts, retryInMs, message }) => {
+      // A handler cut off by a delete or by altod stopping didn't fail.
+      if (stopped) return;
+      o.onLog?.(id, retryInMs === undefined ? `onSchedule failed ${attempts} times, so this schedule is dropped: ${message}` : `onSchedule failed (try ${attempt}, the next in ${Number(retryInMs) / 1000} s): ${message}`);
+    });
     const platform = boxPlatform({
       profiles: () => people,
       members: () => people.map(({ id, role }) => ({ id, role })),
@@ -268,6 +300,8 @@ function openFile(o: FilesOptions) {
       blobPart: (key: unknown, n: unknown) => blobs.part(key, n),
       blobDelete: (key: unknown) => blobWrite(blobs.delete(key)),
       blobList: (options?: { after?: unknown; limit?: unknown }) => blobs.list(options),
+      schedule: (at: unknown, data: unknown, options?: unknown) => schedules.schedule(at, data, options),
+      cancelSchedule: (schedule: unknown) => schedules.cancel(schedule),
     });
     /** Who a call is for: the owner, or a viewer when the call says it is one at most (a file shown inside another app). */
     const callerOf = (request: Request) => ({ user: owner.id, roles: [roleCapOf(request) ?? "owner"] });
@@ -427,7 +461,7 @@ function openFile(o: FilesOptions) {
         bindings: { [BOX_PLATFORM]: platform },
         outbound: boxOutbound(record.network, o.lookup),
         limits: o.limits,
-        onLog: (line) => o.onLog?.(id, line),
+        onLog: (line) => o.onAppLog?.(id, line),
       });
       try {
         const origins = [...originsOf(row.did)];
@@ -613,10 +647,17 @@ function openFile(o: FilesOptions) {
       const url = new URL(c.req.url);
       const path = url.pathname.slice("/app".length) || "/";
       const headers = new Headers(c.req.raw.headers);
+      const agent = headers.get(AGENT_HEADER);
       for (const k of Array.from(headers.keys())) if (isPlatformHeader(k)) headers.delete(k);
       const caller = callerOf(c.req.raw);
       headers.set("x-alto-user", caller.user);
       headers.set("x-alto-roles", caller.roles.join(","));
+      // An agent's call is its person's, marked as the cloud marks a CLI's, and named as a host of one's own names it
+      // (runtime.ts caller()).
+      if (agent) {
+        headers.set("x-alto-via", "cli");
+        headers.set("x-alto-agent", agent);
+      }
       const method = c.req.method;
       const body = method === "GET" || method === "HEAD" ? null : await c.req.arrayBuffer();
       const request = new Request(`${o.origin}${path}${url.search}`, { method, headers, body, redirect: "manual" });
@@ -627,6 +668,18 @@ function openFile(o: FilesOptions) {
         return answer(e, "fetch-error", 500);
       } finally {
         // Writes after the response starts streaming are seen when the next call ends, or at stop.
+        sawCommits();
+      }
+    });
+    app.post("/control/wake", async () => {
+      try {
+        // A box that can't start is the host's trouble, not a try of the app's: its schedules wait as they are.
+        await withWorker(async () => {});
+        await schedules.run((...due) => withWorker((worker) => worker.scheduled(...due)), () => !stopped);
+        return new Response(null, { status: 204 });
+      } catch (e) {
+        return answer(e, "wake-failed", 500);
+      } finally {
         sawCommits();
       }
     });

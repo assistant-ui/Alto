@@ -110,7 +110,7 @@ export { OriginError, bearerOf, checkShell, cliUrlApp } from "../../workers/clou
 export { RELAY_LIMITS, RelayExpired, relayClient, type RelayDelivery } from "../../workers/cloud/relay-client";
 export { BLOB_KEY, BLOB_LIMITS, BlobError, Blobs, memoryBlobObjects, type BlobExec, type BlobInfo, type BlobLog, type BlobObjects, type BlobRoom } from "../../workers/cloud/blobs";
 export { fileBlobObjects } from "./file-blobs";
-// Kit 47: a file's history (workers/cloud/history.ts), for a host that says `alto_history` in its sign-in metadata. Its
+// Kit 48: a file's history (workers/cloud/history.ts), for a host that says `alto_history` in its sign-in metadata. Its
 // rules only: which builds' files are copied, who may see and restore the copies, which stay, and how the shell sees one. The host makes and keeps them,
 // before a newer build first runs on a file and before each restore, and answers GET and POST _history.
 export { historyCaller, keepsCopies, keptCopies, shownCopy } from "../../workers/cloud/history";
@@ -191,7 +191,7 @@ export { Refusal as ConnectionRefusal, type ConnectionAnswer, type ConnectionInf
 export const APP_SANDBOXES = ["https://{key}.apps.auiusercontent.com"] as const;
 
 /** Bumped when the kit's API or wire changes; a host may check it. */
-export const KIT_VERSION = 47;
+export const KIT_VERSION = 48;
 
 /**
  * The cloud's deploy checks, plus one of a host's own: it refuses an app whose backend may reach any public host
