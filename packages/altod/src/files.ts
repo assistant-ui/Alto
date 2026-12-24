@@ -44,6 +44,8 @@ export interface FilesOptions {
   origin: string;
   now: () => number;
   limits: BoxLimits;
+  /** The most a file's own SQLite may hold. */
+  storageBytes: number;
   lookup?: Lookup;
   onLog?: (file: string, line: string) => void;
   /**
@@ -62,8 +64,8 @@ export const REFUSAL_HEADER = "pinned-refusal";
 export const CAPACITY_REFUSAL = "instance-capacity";
 /** The LiveWorker's storage in its box's folder (box-entry.ts DATABASE). */
 const BOX_DATABASE = "liveworker.sqlite";
-/** The most a file's own SQLite may hold: the cloud's (workers/cloud/worker.ts LIMITS.storageBytes). */
-const STORAGE_BYTES = 256 * 1024 * 1024;
+/** The most a file's own SQLite may hold, in MB, unless the owner says otherwise (--storage-mb): the cloud's (workers/cloud/worker.ts LIMITS.storageBytes). */
+export const DEFAULT_STORAGE_MB = 256;
 
 /**
  * Where a box's SQLite is in its commits: its header's change counter, which SQLite bumps on each commit and never on a
@@ -278,11 +280,14 @@ export function fileObject(o: FilesOptions) {
       pending = undefined;
     };
 
-    /** How big an update to `build` may make the file: set at its first try, so one that fails and is tried again gets no more. */
+    /**
+     * How big an update to `build` may make the file: the limit and twice the file's size at the first try, so one that
+     * fails and is tried again gets no more, unless the owner raised the limit.
+     */
     const updateRoom = (build: string) => {
       const size = statSync(boxDb, { throwIfNoEntry: false })?.size ?? 0;
-      db.prepare("INSERT INTO update_room (id, build, bytes) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET build = excluded.build, bytes = excluded.bytes WHERE build <> excluded.build").run(build, 2 * size + STORAGE_BYTES);
-      return db.prepare("SELECT bytes FROM update_room").get()!.bytes as number;
+      db.prepare("INSERT INTO update_room (id, build, bytes) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET build = excluded.build, bytes = excluded.bytes WHERE build <> excluded.build").run(build, 2 * size);
+      return (db.prepare("SELECT bytes FROM update_room").get()!.bytes as number) + o.storageBytes;
     };
 
     const start = async (row: FileRow): Promise<Live> => {
@@ -299,7 +304,7 @@ export function fileObject(o: FilesOptions) {
       // An update may copy the whole file and more: refused, it would end half done and keep every call out, deletes included.
       const updating = !!row.ran && row.ran !== row.build;
       const box = await createSandbox({
-        ...boxModules(code, row.className, { storageBytes: updating ? updateRoom(row.build) : STORAGE_BYTES }),
+        ...boxModules(code, row.className, { storageBytes: updating ? updateRoom(row.build) : o.storageBytes }),
         files: boxDir(o.dataDir, id),
         bindings: { [BOX_PLATFORM]: platform },
         outbound: boxOutbound(record.network, o.lookup),

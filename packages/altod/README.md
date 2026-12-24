@@ -99,9 +99,9 @@ Anything else is refused at `start`, before altod serves.
     For `Content-Encoding: gzip` or `Content-Encoding: br`, the box reads the decoded body and sees the original
     headers. The box's response limit applies to the decoded bytes.
   - It has memory and time limits. A box that crashes or passes a limit is started again on the next call.
-  - Its SQLite holds at most 256 MB, as in the cloud. A write that would grow it past that is undone and fails with
-    `storage-full` (507). Reads, deletes and writes that don't grow it still work, so a full file can be cleaned up.
-    Blobs don't count towards it; they have a limit of their own (1 GB).
+  - Its SQLite holds at most 256 MB, as in the cloud, or what `--storage-mb` says. A write that would grow it past
+    that is undone and fails with `storage-full` (507). Reads, deletes and writes that don't grow it still work, so a
+    full file can be cleaned up. Blobs don't count towards it; they have a limit of their own (1 GB).
   - Group writes with `ctx.storage.transactionSync()`. A raw `BEGIN` fails, and a raw `SAVEPOINT` ends with its
     `exec()` call. The cloud refuses both.
 - **Streams answers.** A body reaches the caller as the app writes it, so Statewire's HTTP transport stays live
@@ -352,6 +352,8 @@ Run `node packages/altod/src/cli.ts help` (or `--help`, `-h`) to list the comman
   the app or answer a call. Pinboard's sandbox sets what they may be. `start` runs an empty box with them first, and
   won't serve if the sandbox refuses them or the box can't load and answer within them, saying why.
 - `--max-boxes` (32): how many files run at once.
+- `--storage-mb` (256): how much each file's own SQLite may hold. It's your disk, so raise it as you like. A file over
+  a limit you lowered still opens, reads and deletes. The cloud's limit stays 256 MB.
 - `--data` is where altod keeps everything. The default is `~/Library/Application Support/altod` on macOS, and
   `$XDG_DATA_HOME/altod` (`~/.local/share/altod`) on Linux. One data folder per host, used in place and never
   renamed: a host made before the rename keeps its `apposd` folder. A database in `altod` takes precedence; if only
@@ -428,9 +430,9 @@ Known limits:
   disk.
 - A single SQL statement is checked after it runs, so until it's undone it can take more disk than the limit: 3 GB in
   one test, before `--call-ms` stopped it. After such a stop, the space is freed at the file's next call.
-- While an app's update runs (the new build's constructor and `onUpgrade`), the limit is 256 MB more than twice the
-  file's size. So an update that copies a large table isn't cut off, and a file already over 256 MB can still be
-  updated, opened and cleaned up.
+- While an app's update runs (the new build's constructor and `onUpgrade`), the limit is `--storage-mb` more than
+  twice the file's size. So an update that copies a large table isn't cut off, and a file already over the limit can
+  still be updated, opened and cleaned up.
 - A new device can read a kept bundle without signing in at `/apps/<hash>.wbn`. GET serves
   the whole bundle or a single byte range. HEAD gives the full size. Someone who knows a public app's hash can tell
   whether this host keeps it.

@@ -10,7 +10,7 @@ import { listenFetch } from "@assistant-ui/pinboard/node";
 import { SandboxError } from "@assistant-ui/pinboard/sandbox";
 import { ALTOD, altodCommand } from "./commands.ts";
 import { MIN_PASSWORD, hashPassword } from "./password.ts";
-import { checkBoxes } from "./files.ts";
+import { DEFAULT_STORAGE_MB, checkBoxes } from "./files.ts";
 import { closeAfterFailure, createAltod, DEFAULT_LIMITS } from "./server.ts";
 import { checkPlace, openStore, storePath } from "./store.ts";
 
@@ -24,8 +24,10 @@ Run it as: ${ALTOD} <command>
       For scripts, pass --name and read the password from stdin with --password-stdin.
   start [--port 8787] [--listen 127.0.0.1] [--origin <url>] [--data <dir>]
         [--always-on] [--local-network] [--box-memory-mb ${DEFAULT_LIMITS.memoryMb}] [--call-ms ${DEFAULT_LIMITS.callMs}] [--max-boxes 32]
+        [--storage-mb ${DEFAULT_STORAGE_MB}]
       Serves the host. ${PORT_USAGE}
       --box-memory-mb and --call-ms are each box's limits; start refuses ones Pinboard's sandbox can't use.
+      --storage-mb is the most each file's own database may hold on this machine's disk.
       --origin is the address Alto reaches it at, https on port 443 with no port in it
       (https://home-server.example.ts.net). The default is http://localhost:<port>, or http://localhost
       on port 80, which Alto on this machine can use.
@@ -95,6 +97,7 @@ async function main(argv: string[]): Promise<number> {
       "box-memory-mb": { type: "string" },
       "call-ms": { type: "string" },
       "max-boxes": { type: "string" },
+      "storage-mb": { type: "string" },
       help: { type: "boolean", short: "h" },
     },
     strict: true,
@@ -200,6 +203,7 @@ async function main(argv: string[]): Promise<number> {
       localNetwork: values["local-network"] === true,
       limits,
       maxBoxes: int(values["max-boxes"], "--max-boxes", 32),
+      storageBytes: int(values["storage-mb"], "--storage-mb", DEFAULT_STORAGE_MB) * 1024 * 1024,
     });
     try {
       await checkBoxes(limits);

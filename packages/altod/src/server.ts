@@ -10,7 +10,7 @@ import { altodCommand } from "./commands.ts";
 import { createAppTokens } from "./dbat.ts";
 import { b64url, replayStore } from "./dpop.ts";
 import { systemLookup, type Lookup } from "./egress.ts";
-import { CAPACITY_REFUSAL, REFUSAL_HEADER, boxDir, fileObject, hostDir, type ActiveFile, type BoxLimits } from "./files.ts";
+import { CAPACITY_REFUSAL, DEFAULT_STORAGE_MB, REFUSAL_HEADER, boxDir, fileObject, hostDir, type ActiveFile, type BoxLimits } from "./files.ts";
 import {
   APP_HEADER,
   BLOB_LIMITS,
@@ -49,6 +49,8 @@ export interface AltodOptions {
   /** Says it's on the owner's own network (alto_local_network): its apps' frames get the local network. */
   localNetwork?: boolean;
   limits?: Partial<BoxLimits>;
+  /** The most each file's own SQLite may hold: the cloud's 256 MB unless given. */
+  storageBytes?: number;
   /** How long a file's box stays up with no requests. */
   idleTimeoutMs?: number;
   sweepIntervalMs?: number;
@@ -170,6 +172,7 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
           origin,
           now,
           limits,
+          storageBytes: options.storageBytes ?? DEFAULT_STORAGE_MB * 1024 * 1024,
           ...(options.lookup ? { lookup: options.lookup } : {}),
           onLog: options.onLog ?? ((file, line) => log(`${file}: ${printable(line)}`)),
           appOrigins: (did) => [...(appOrigins.get(did) ?? [])].sort(),
