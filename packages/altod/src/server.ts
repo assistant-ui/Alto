@@ -11,7 +11,7 @@ import { altodCommand } from "./commands.ts";
 import { createAppTokens } from "./dbat.ts";
 import { b64url, replayStore } from "./dpop.ts";
 import { systemLookup, type Lookup } from "./egress.ts";
-import { CAPACITY_REFUSAL, DEFAULT_STORAGE_MB, REFUSAL_HEADER, boxDir, fileObject, hostDir, type ActiveFile, type BoxLimits } from "./files.ts";
+import { CAPACITY_REFUSAL, DEFAULT_STORAGE_MB, REFUSAL_HEADER, armSchedules, boxDir, fileObject, hostDir, type ActiveFile, type BoxLimits } from "./files.ts";
 import {
   APP_HEADER,
   BLOB_LIMITS,
@@ -39,6 +39,7 @@ import { cors, createSignIn, readBytes, type Authorized } from "./signin.ts";
 import { ROLE_CAP_HEADER, roleCapOf } from "../../../workers/dashboard/src/lib/cloud-headers.ts";
 import { releaseLabel } from "../../../workers/dashboard/src/lib/swbn/release.ts";
 import { checkPlace, fileMinute, holdFolder, openStore, storePath, type FileRow, type Store } from "./store.ts";
+import { createWakes, type NotWoken } from "./wakes.ts";
 
 export interface AltodOptions {
   /** Where altod keeps everything: its records, the builds, each file's box folder and the host's folder for it. */
@@ -69,6 +70,8 @@ const RPC_BYTES = 1024 * 1024;
 /** The most of a request the host reads for a file's own fetch(). */
 const FETCH_BYTES = 16 * 1024 * 1024;
 const REPORTS_BYTES = 256 * 1024;
+/** The most files woken at once for their schedules. One box slot is left to people's calls. */
+const WAKES_AT_ONCE = 4;
 const CLASS_RE = /^[A-Z][A-Za-z0-9_]{0,63}$/;
 const INTERNAL = "http://altod.internal/file";
 /** The door for an app's own calls, with its app token (the spec: `/api/cloud/app/v1/…` on every host). */
@@ -137,8 +140,15 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
   startup.defer(() => store.close());
   if (!store.owner()) throw noOwner;
   const activeFiles = new Map<string, ActiveFile>();
+  const wakes = createWakes({
+    now,
+    atOnce: Math.max(1, Math.min(WAKES_AT_ONCE, maxBoxes - 1)),
+    wake: wakeFile,
+    log,
+  });
   async function finishDeletion(id: string) {
     if (!parseHostLiveWorkerId(id)) throw new Error("Invalid file id in the deletion queue.");
+    wakes.set(id, null);
     await activeFiles.get(id)?.close();
     await rm(boxDir(dataDir, id), { recursive: true, force: true });
     await rm(hostDir(dataDir, id), { recursive: true, force: true });
@@ -186,6 +196,7 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
           storageBytes: options.storageBytes ?? DEFAULT_STORAGE_MB * 1024 * 1024,
           ...(options.lookup ? { lookup: options.lookup } : {}),
           onLog: options.onLog ?? ((file, line) => log(`${file}: ${line}`)),
+          setWake: wakes.set,
           appOrigins: (did) => [...(appOrigins.get(did) ?? [])].sort(),
         }),
         idleTimeoutMs: options.idleTimeoutMs ?? 5 * 60_000,
@@ -203,6 +214,13 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
   });
   startup.defer(() => worker.close());
   worker.start();
+  for (const { id } of store.files()) {
+    try {
+      await armSchedules({ dataDir, now, setWake: wakes.set }, id);
+    } catch (e) {
+      log(`${id}: could not read its schedules: ${String(e)}`);
+    }
+  }
 
   /** How many calls and open streams each file has now; one with none isn't in it. */
   const inUse = new Map<string, number>();
@@ -247,6 +265,18 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
       if (e instanceof SandboxError && e.code !== "stopped") log(`${id}: an answer was cut short: ${e.message}`);
     });
     return new Response(readable, res);
+  }
+
+  /** Runs a file's due schedules, on the build it has: only the owner's own call moves a file to a newer one (gate). */
+  async function wakeFile(id: string): Promise<NotWoken | undefined> {
+    if (!store.file(id)) return;
+    const res = classGone(id) ?? (await callFile(id, new Request(`${INTERNAL}/${id}/control/wake`, { method: "POST" })));
+    if (res.ok) return;
+    const { message } = (await res.json().catch(() => ({}))) as { message?: string };
+    // Deleted meanwhile.
+    if (!store.file(id)) return;
+    if (res.headers.get(REFUSAL_HEADER) === CAPACITY_REFUSAL) return { why: `all ${maxBoxes} box slots are in use (--max-boxes).`, busy: true };
+    return { why: message ?? `its box answered ${res.status}.`, busy: false };
   }
 
   const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => Response.json(body, { status, headers: { ...cors(), ...headers } });
@@ -610,6 +640,8 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
     store,
     worker,
     fetch: (request: Request) => http.fetch(atOrigin(request, origin)),
+    /** Wakes files for their schedules from now on: call it once the host is serving. */
+    start: () => wakes.start(),
     /** For the server in front: an answer that failed, unless its sign-in ended or its box did (callFile logs that). */
     log: {
       error(line: string, e: unknown) {
@@ -618,7 +650,10 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
     },
     async close() {
       try {
+        // Its boxes stop under the handlers that run now; those schedules are tried again at the next start.
+        const woken = wakes.stop();
         await worker.close();
+        await woken;
       } catch (e) {
         await closeAfterFailure(() => store.close());
         await closeAfterFailure(() => hold.close());

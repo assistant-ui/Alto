@@ -227,6 +227,7 @@ async function main(argv: string[]): Promise<number> {
       await closeAfterFailure(() => host.close());
       throw e;
     });
+    host.start();
     console.error(`[altod] listening on ${values.listen ?? "127.0.0.1"}:${server.port}, data in ${dataDir}`);
     // The shell checks that the host names itself by the address typed, so only this one adds it.
     console.error(`[altod] Add it in Alto (Settings → Accounts → Add account → Custom) as: ${host.origin}`);

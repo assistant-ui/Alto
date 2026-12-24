@@ -114,6 +114,18 @@ Anything else is refused at `start`, before altod serves.
   the box's, which the box can't reach. When a shell or app page adds an origin on the same build, the next call
   updates `env.alto.origins` in the running box. Pending saves and open streams continue. If a shell origin is
   removed, the next call restarts the box without waiting, even if it also switches builds.
+- **Runs an app's schedules.** `env.alto.schedule()`, `env.alto.cancelSchedule()` and `onSchedule()` work as in the
+  cloud, from the same code: the same limits, keys, retries and at-least-once delivery, as the file's owner. Only the
+  cloud's hourly caps on runs aren't here. A due schedule starts the file's box with no page open, on the build the file
+  has: it never moves the file to a newer one. altod wakes at most 4 files at once.
+  - Nothing runs while altod is stopped or the machine sleeps. What came due meanwhile runs once, however late: at
+    altod's next start, or within about 10 seconds of the machine waking. For schedules that run on time, keep the
+    machine awake. A handler cut off by altod stopping runs again after the next start.
+  - When every box slot is in use (`--max-boxes`), a due schedule waits for a free one, and the log says so. It never
+    cuts off a call or an open stream, so files left open in Alto can hold it up.
+  - If the file can't run (its build is gone from this host, say), its schedules wait without using up a try, and
+    altod tries again at most 5 minutes apart. The log says why, once for each reason. It also has a line each time an
+    app's `onSchedule` fails.
 - **Moves a file to a newer build** when the shell runs one. A new file starts on the build of the shell that makes
   it, even if altod keeps a newer one. Calls already in the box get until their usual deadline to finish.
   A streamed answer counts as finished at its headers, so an open stream can disconnect at the switch.
@@ -133,7 +145,7 @@ app's frame ──/api/cloud/app/v1 (its app token)──▶ ┘
                                          │                                       └─ boxes/Doc-…/  (its SQLite)
                                          ├─ altod.sqlite  (owner, sign-ins, app token record and key, builds, files)
                                          ├─ builds/        (kept signed bundles, their LiveWorker modules)
-                                         └─ host/Doc-…/    (its blobs, its sealing key: never the box's)
+                                         └─ host/Doc-…/    (its blobs, sealing key and schedules: never the box's)
 ```
 
 ### Recovering an upgrade
@@ -164,7 +176,8 @@ next read. If you replace or delete the attachment while the stream still needs 
 If a part is missing or the byte count differs from `size`, the stream fails even if it has already returned
 some bytes. The remaining parts stay on disk. Restore the missing or damaged parts and call `blobs.get(key)` again.
 
-**Back up and restore each file's `host.sqlite` and `blobs/` together with altod stopped.**
+**Back up and restore each file's `host.sqlite` and `blobs/` together with altod stopped.** `host.sqlite` also holds
+the file's schedules: one that was pending in the backup is pending again, and runs at the next start if it is past due.
 
 When restoring an older backup, a complete attachment can be read even if another attachment is missing parts.
 Restore the missing parts to their original folder and restart altod. The next attachment read migrates the recovered bytes.
@@ -173,7 +186,8 @@ Restore the missing parts to their original folder and restart altod. The next a
 
 - **No live sockets.** A WebSocket upgrade is refused (501), and a request's body arrives whole; only answers stream.
   Alto's spec doesn't open live sockets to other hosts yet either.
-- **No `schedule()`, alarms or notifications**, which Alto's spec also lists as not yet on other hosts.
+- **No notifications** (`env.alto.notify()`), which Alto's spec also lists as not yet on other hosts. An app sets no
+  alarm of its own, as in the cloud: it uses `env.alto.schedule()`.
 - **One person.** Every file is yours, and there is no sharing.
 - **No agent sign-ins** (`alto host login`), no MCP at a file's `/mcp`, and no open web.
 
