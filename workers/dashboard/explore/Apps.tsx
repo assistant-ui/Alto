@@ -5,6 +5,8 @@
 import type { ReactNode } from "react";
 import type { App } from "./AppDetails";
 import { AppIcon } from "./AppIcon";
+import { demos as allDemos } from "./Demos";
+import { docCount } from "./Docs";
 import { IconButton, ListRow, Tabs } from "./ds";
 import type { Strings } from "./strings";
 
@@ -13,17 +15,29 @@ type Shows = { t: Strings; open: (app: App) => void; onDetails: (app: App) => vo
 
 export type Tab = "apps" | "docs" | "demos";
 
-/** `apps`: what is listed. `tab`, `onTab`: which of the three is shown. `docs`, `demos`: what the tabs after Apps show. `end`: a button at the end of the tabs' row (the shell's page has its search there). */
-export function Apps({ apps, tab, onTab, docs, demos, end, ...shows }: Shows & { apps: App[]; tab: Tab; onTab: (tab: Tab) => void; docs: ReactNode; demos: ReactNode; end?: ReactNode }) {
+/** A tab's word, then how many it holds, quieter (explore.css .ex-tab-count). */
+const counted = (word: string, count: number) => (
+  <>
+    {word}
+    <span className="ex-tab-count">{count}</span>
+  </>
+);
+
+/**
+ * `apps`: what is listed. `tab`, `onTab`: which of the three is shown. `docs`, `demos`: what the tabs after Apps show.
+ * `end`: a button at the end of the tabs' row (the shell's page has its search there). `catalog`: where the list itself
+ * is, as data, linked under the apps, for whoever may read it.
+ */
+export function Apps({ apps, tab, onTab, docs, demos, end, catalog, ...shows }: Shows & { apps: App[]; tab: Tab; onTab: (tab: Tab) => void; docs: ReactNode; demos: ReactNode; end?: ReactNode; catalog?: string }) {
   const { t } = shows;
   const sorted = [...apps].sort((a, b) => a.name.localeCompare(b.name));
   const tabs = (
     <Tabs
       label={t.explore}
       items={[
-        { value: "apps", label: t.apps },
-        { value: "docs", label: t.docs },
-        { value: "demos", label: t.demos },
+        { value: "apps", label: counted(t.apps, apps.length) },
+        { value: "docs", label: counted(t.docs, docCount) },
+        { value: "demos", label: counted(t.demos, allDemos.length) },
       ]}
       value={tab}
       onChange={(value) => onTab(value as Tab)}
@@ -53,6 +67,14 @@ export function Apps({ apps, tab, onTab, docs, demos, end, ...shows }: Shows & {
         <div className="ex-explore-shelves">
           <Rows id="ex-apps-start" label={t.catStart} apps={sorted.filter((app) => app.category === "start")} {...shows} />
           <Rows id="ex-apps-more" label={t.more} apps={sorted.filter((app) => app.category !== "start")} {...shows} />
+          {/* The list itself, as the file Alto reads it from. */}
+          {catalog && (
+            <p className="ex-catalog">
+              <a href={catalog} target="_blank" rel="noreferrer">
+                catalog.json
+              </a>
+            </p>
+          )}
         </div>
       )}
     </div>

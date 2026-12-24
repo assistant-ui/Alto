@@ -4,7 +4,6 @@ import { useNavigate, useParams } from "react-router";
 import { liveFileInfo } from "../lib/cloud";
 import { findOrCreateLiveFile, updateLiveFile } from "../lib/live-files";
 import { offered } from "../lib/offered";
-import { launchLinks } from "../lib/sandbox";
 import { parseDid } from "../lib/swbn/identity";
 import { relaunchTab } from "../lib/tabs";
 import { FILE_ID_RE, FILE_KEY_RE, GC_DAYS } from "../livefile/protocol";
@@ -46,7 +45,7 @@ export function FileOpen() {
       const liveFile = await findOrCreateLiveFile(app, (files) => files.find((g) => g.live?.id === id), { live: { id, key }, from: "link" });
       if (liveFile.live?.key !== key) await updateLiveFile(liveFile.id, { live: { id, key } });
       if (dead) return;
-      launchLinks.set(liveFile.id, where);
+      // No launchLinks: sign-in comes back to the file here, whose record has the key this link has.
       relaunchTab(liveFile.id);
       navigate(`/apps/${liveFile.id}`, { replace: true });
     })().catch((e: unknown) => !dead && setError(e instanceof Error ? e.message : String(e)));

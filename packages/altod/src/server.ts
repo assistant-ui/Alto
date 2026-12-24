@@ -4,13 +4,14 @@
 import { randomBytes } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { createWorker } from "@assistant-ui/pinboard";
+import { SandboxError } from "@assistant-ui/pinboard/sandbox";
 import { Hono } from "hono";
 import { bundleForDownload, keepBundle, keptBuild } from "./bundles.ts";
 import { altodCommand } from "./commands.ts";
 import { createAppTokens } from "./dbat.ts";
 import { b64url, replayStore } from "./dpop.ts";
 import { systemLookup, type Lookup } from "./egress.ts";
-import { CAPACITY_REFUSAL, REFUSAL_HEADER, boxDir, fileObject, hostDir, type ActiveFile, type BoxLimits } from "./files.ts";
+import { CAPACITY_REFUSAL, DEFAULT_STORAGE_MB, REFUSAL_HEADER, boxDir, fileObject, hostDir, type ActiveFile, type BoxLimits } from "./files.ts";
 import {
   APP_HEADER,
   BLOB_LIMITS,
@@ -37,7 +38,7 @@ import { createSessions } from "./session.ts";
 import { cors, createSignIn, readBytes, type Authorized } from "./signin.ts";
 import { ROLE_CAP_HEADER, roleCapOf } from "../../../workers/dashboard/src/lib/cloud-headers.ts";
 import { releaseLabel } from "../../../workers/dashboard/src/lib/swbn/release.ts";
-import { fileMinute, openStore, storePath, type FileRow, type Store } from "./store.ts";
+import { checkPlace, fileMinute, holdFolder, openStore, storePath, type FileRow, type Store } from "./store.ts";
 
 export interface AltodOptions {
   /** Where altod keeps everything: its records, the builds, each file's box folder and the host's folder for it. */
@@ -49,6 +50,8 @@ export interface AltodOptions {
   /** Says it's on the owner's own network (alto_local_network): its apps' frames get the local network. */
   localNetwork?: boolean;
   limits?: Partial<BoxLimits>;
+  /** The most each file's own SQLite may hold: the cloud's 256 MB unless given. */
+  storageBytes?: number;
   /** How long a file's box stays up with no requests. */
   idleTimeoutMs?: number;
   sweepIntervalMs?: number;
@@ -70,6 +73,8 @@ const CLASS_RE = /^[A-Z][A-Za-z0-9_]{0,63}$/;
 const INTERNAL = "http://altod.internal/file";
 /** The door for an app's own calls, with its app token (the spec: `/api/cloud/app/v1/…` on every host). */
 const APP_API = "/api/cloud/app/v1";
+/** What a stream whose sign-in has ended fails with. */
+const SIGN_IN_ENDED = new Error("The sign-in this answer was streaming to has ended.");
 
 export type Altod = Awaited<ReturnType<typeof createAltod>>;
 
@@ -115,13 +120,20 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
     callMs: options.limits?.callMs ?? DEFAULT_LIMITS.callMs,
   };
   const now = options.now ?? Date.now;
-  const log = options.log ?? ((line: string) => console.error(`[altod] ${line}`));
+  const print = options.log ?? ((line: string) => console.error(`[altod] ${line}`));
+  // All of altod's and Pinboard's log lines go through here, as any of them may quote an app, a page or a site.
+  const log = (line: string, error?: unknown) => print(printable(line) + (error === undefined ? "" : `: ${printableError(error)}`));
   const maxBoxes = options.maxBoxes ?? 32;
   const { dataDir } = options;
   const noOwner = new Error(
     `altod has no owner in ${dataDir}. Run: ${altodCommand("init", dataDir)}`,
   );
-  const store = openStore(storePath(dataDir), noOwner, true);
+  const path = storePath(dataDir);
+  // Held before anything there is opened; a folder without a host gets no lock file.
+  checkPlace(path, noOwner);
+  const hold = holdFolder(dataDir);
+  startup.defer(() => hold.close());
+  const store = openStore(path, noOwner, true);
   startup.defer(() => store.close());
   if (!store.owner()) throw noOwner;
   const activeFiles = new Map<string, ActiveFile>();
@@ -136,7 +148,7 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
     try {
       await finishDeletion(id);
     } catch (e) {
-      log(`could not finish deleting ${printable(id)}: ${printable(String(e))}`);
+      log(`could not finish deleting ${id}: ${String(e)}`);
     }
   }
   const sessions = createSessions({ store, now });
@@ -155,6 +167,7 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
     sessions,
     signedIn: (request, sid) => appTokens.brokerCookies(request, sid),
     signedOut: (request) => appTokens.endCookies(request),
+    log,
   });
 
   // Pinboard's routes are never served: only this process calls them (worker.fetch below), so the attestation local
@@ -170,8 +183,9 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
           origin,
           now,
           limits,
+          storageBytes: options.storageBytes ?? DEFAULT_STORAGE_MB * 1024 * 1024,
           ...(options.lookup ? { lookup: options.lookup } : {}),
-          onLog: options.onLog ?? ((file, line) => log(`${file}: ${printable(line)}`)),
+          onLog: options.onLog ?? ((file, line) => log(`${file}: ${line}`)),
           appOrigins: (did) => [...(appOrigins.get(did) ?? [])].sort(),
         }),
         idleTimeoutMs: options.idleTimeoutMs ?? 5 * 60_000,
@@ -180,11 +194,11 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
       },
     },
     log: {
-      ...console,
-      warn: (msg: unknown, ...rest: unknown[]) => {
-        if (typeof msg === "string" && msg.startsWith("DEV MODE: pinboard worker local mode")) return;
-        console.warn(msg, ...rest);
+      info: log,
+      warn: (msg: string, error?: unknown) => {
+        if (!msg.startsWith("DEV MODE: pinboard worker local mode")) log(msg, error);
       },
+      error: log,
     },
   });
   startup.defer(() => worker.close());
@@ -227,7 +241,11 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
     }
     // Settles once the body has ended, failed or been cancelled, and Pinboard counts it as over too.
     const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
-    void res.body.pipeTo(writable).then(ended, ended);
+    void res.body.pipeTo(writable).then(ended, (e: unknown) => {
+      ended();
+      // A box altod stopped (its file deleted or moved to a new build) is no fault.
+      if (e instanceof SandboxError && e.code !== "stopped") log(`${id}: an answer was cut short: ${e.message}`);
+    });
     return new Response(readable, res);
   }
 
@@ -405,9 +423,8 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
           const { done, value } = await reader.read();
           if (done) return c.close();
           if (valid()) return c.enqueue(value);
-          const ended = new Error("The sign-in this answer was streaming to has ended.");
-          c.error(ended);
-          await reader.cancel(ended);
+          c.error(SIGN_IN_ENDED);
+          await reader.cancel(SIGN_IN_ENDED);
         },
         cancel: (reason) => reader.cancel(reason),
       },
@@ -536,7 +553,7 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
         ];
       });
       store.addReports(app, now(), kept);
-      for (const r of kept) log(`page error in ${app}: ${printable(r.code)}: ${printable(r.message)}${r.count > 1 ? ` (x${r.count})` : ""}`);
+      for (const r of kept) log(`page error in ${app}: ${r.code}: ${r.message}${r.count > 1 ? ` (x${r.count})` : ""}`);
       return json({ kept: kept.length }, 202);
     }
     if (head === "actor" && segments.length >= 2) return whileValid(await actor(request, app, segments.slice(1)), () => store.token(auth.hash) !== undefined);
@@ -584,7 +601,7 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
   });
   http.notFound(() => fail(404, "not-found", "Not a route of this host."));
   http.onError((e) => {
-    log(`error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+    log("error", e);
     return fail(500, "host-error", "altod failed on this request; its log says why.");
   });
 
@@ -593,14 +610,22 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
     store,
     worker,
     fetch: (request: Request) => http.fetch(atOrigin(request, origin)),
+    /** For the server in front: an answer that failed, unless its sign-in ended or its box did (callFile logs that). */
+    log: {
+      error(line: string, e: unknown) {
+        if (e !== SIGN_IN_ENDED && !(e instanceof SandboxError)) log(line, e);
+      },
+    },
     async close() {
       try {
         await worker.close();
       } catch (e) {
         await closeAfterFailure(() => store.close());
+        await closeAfterFailure(() => hold.close());
         throw e;
       }
       store.close();
+      hold.close();
     },
   };
 }
@@ -614,6 +639,14 @@ const UNPRINTABLE = /[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u2028\u2029\u202a-
  */
 export function printable(text: string): string {
   return text.replace(UNPRINTABLE, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+/** An error, safe to print: its message, which an app may have written, on one line, and its stack's own lines as they are. */
+function printableError(e: unknown): string {
+  if (!(e instanceof Error)) return printable(String(e));
+  const { message, stack = "", cause } = e;
+  const text = stack.includes(message) ? stack.replace(message, () => printable(message)) : printable(`${String(e)} ${stack}`);
+  return text.split("\n").map(printable).join("\n") + (cause === undefined ? "" : `\ncaused by ${printableError(cause)}`);
 }
 
 /**

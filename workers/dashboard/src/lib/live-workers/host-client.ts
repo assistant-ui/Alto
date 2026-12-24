@@ -46,8 +46,13 @@
 //        [&alto_own_jar=1: the shell runs in an installed Safari app, which keeps cookies apart from Safari's, so a
 //        sign-in here finds none of the browser's; a host may sign its user in through Safari instead, as nomOS does]
 //        the host fetches the document, signs its user in however it likes,
-//        asks them ("<client_name> (<origin>) wants to run apps here"), and
-//        redirects back with ?code=…&state=… (or ?error=…&state=…)
+//        asks them whether this site may run apps here, and
+//        redirects back with ?code=…&state=… (or ?error=…&state=…). Only the
+//        origin says who asks: any site may name itself Alto. The host shows it
+//        on a line of its own, never in one sentence with the client_name, whose
+//        letters could disguise it. The name is the site's own words: quoted,
+//        one short line, with no characters that draw nothing (shown-name.ts
+//        cleanText)
 //   POST <host>/alto-host/v1/token   (form: grant_type=authorization_code,
 //        code, code_verifier, client_id, redirect_uri; a DPoP proof)
 //        → { access_token, token_type: "DPoP", account?: { name?, email?,

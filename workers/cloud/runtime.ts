@@ -308,7 +308,7 @@ function makeOAuth(state, later) {
 // (every method of storage, storage.sql and storage.kv but the ones that only read or remove, and an exec of one
 // SELECT), or a whole storage.transaction(), checked as it ends.
 const STORAGE_BYTES = __STORAGE_BYTES__;
-const STORAGE_FULL = "storage-full: This live file is over its " + (STORAGE_BYTES >> 20) + " MB storage quota. Remove something from it first.";
+const STORAGE_FULL = "storage-full: This live file is over its " + ((STORAGE_BYTES / 1048576) | 0) + " MB storage quota. Remove something from it first.";
 
 /**
  * A stand-in for one of the runtime's objects (ctx, storage, sql, kv, a transaction): each of its methods and accessors,

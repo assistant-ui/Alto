@@ -37,6 +37,8 @@ export interface InShell {
   go: (path: string) => void;
   /** Goes Home, with one of the apps Home has for everyone back on it if it was taken off. */
   toHome: (app: App) => void;
+  /** Signed out, says that adding this one takes an account, with Sign in. */
+  needsAccount: (app: App) => void;
   /**
    * The App Store, for whoever has it: whether an app listed here is one of the person's already
    * (undefined for one the store doesn't have), and what its button does: adds it, or opens the one that is here.
@@ -66,6 +68,7 @@ export function Explore({ shell }: { shell?: InShell }) {
     // Canvas, Stickies and Browse work signed out, on Home as a guest's: their Add goes there, not to sign-in.
     if (app && GUEST_APPS.has(app.did)) return shell ? shell.toHome(app) : go(HOME);
     if (shell?.member) return go(HOME);
+    if (app && shell) return shell.needsAccount(app);
     signIn(HOME + location.hash);
   }
   const [lang, setLang] = useState(() => chosen() ?? detected);
@@ -189,7 +192,7 @@ export function Explore({ shell }: { shell?: InShell }) {
       )}
       <Main className="ex-main">
         {page === "explore" ? (
-          <Apps apps={apps} t={t} open={open} onDetails={showDetails} tab={tab} onTab={setTab} docs={<Docs t={t} onOpen={setDoc} />} demos={<Demos t={t} shown={demo} />} added={added} end={shell && <IconButton icon="search-01" label={t.searchAlto} onClick={() => setFinding(true)} />} />
+          <Apps apps={apps} t={t} open={open} onDetails={showDetails} tab={tab} onTab={setTab} docs={<Docs t={t} onOpen={setDoc} />} demos={<Demos t={t} shown={demo} />} added={added} end={shell && <IconButton icon="search-01" label={t.searchAlto} onClick={() => setFinding(true)} />} catalog={shell?.store && "/apps/catalog.json"} />
         ) : page === "privacy" || page === "terms" ? (
           // In English in every language: the one text there is.
           <article data-deploy-check="legal" className="ex-prose ex-legal" lang="en" dangerouslySetInnerHTML={{ __html: legal[page].html }} />

@@ -157,7 +157,8 @@ export function loadAccount(force = false): Promise<Account> {
   return run;
 }
 
-const subscribeAccount = (fn: () => void) => {
+/** Calls `fn` as the sign-in state changes, read here or told by another tab; reads it when nothing has yet. */
+export const onAccount = (fn: () => void) => {
   listeners.add(fn);
   void loadAccount();
   return () => void listeners.delete(fn);
@@ -170,7 +171,7 @@ export const accountNow = () => account;
 
 /** The sign-in state, read once; a read that ends before the component subscribes is seen too. */
 export function useAccount(): Account {
-  return useSyncExternalStore(subscribeAccount, accountNow);
+  return useSyncExternalStore(onAccount, accountNow);
 }
 
 /**

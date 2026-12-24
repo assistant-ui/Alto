@@ -323,7 +323,7 @@ function Page({ worker, local, problem, moveIn = [] }: Shown) {
 }
 
 /**
- * The file Alto opened the app on, or the person's home file; signed out, a board kept in this browser. Alto moves a
+ * The file Alto opened the app on, or the person's home file; signed out with no file, a board kept in this browser. Alto moves a
  * file on this device to the person's host as soon as one takes it (the manifest's alto.movesIn), and what this
  * browser kept for it moves into the file then.
  */
@@ -349,7 +349,8 @@ async function start(): Promise<Shown> {
     if (worker.roles.includes("owner")) moveIn.push(...Object.keys(localStorage).filter((key) => key === LOCAL_KEY || key.startsWith(`${LOCAL_KEY}:`)));
     return { worker, moveIn: [...new Set(moveIn)] };
   } catch (e) {
-    if (signedOut(e)) return { local: localKey() };
+    // Signed out too: a board kept here in its place would pass for the file. In a tab Alto says so over the page, with
+    // Sign in.
     return { problem: errorText(e) };
   }
 }

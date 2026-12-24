@@ -54,6 +54,15 @@ export interface ReportRow {
 /** The most error reports kept per app; the oldest go first. */
 const REPORTS_PER_APP = 200;
 const SQLITE_BUSY = 5;
+const SQLITE_FULL = 13;
+/** What opening a database again gives on a full disk: no room for its -shm. SQLite's own words are "disk I/O error". */
+const SQLITE_IOERR_SHMSIZE = 4874;
+
+/** Whether a write failed for want of room on the disk. */
+export function diskFull(e: unknown): boolean {
+  const { code, errcode } = e as { code?: string; errcode?: number };
+  return code === "ENOSPC" || errcode === SQLITE_FULL || errcode === SQLITE_IOERR_SHMSIZE;
+}
 
 export type Store = ReturnType<typeof openStore>;
 
@@ -87,6 +96,26 @@ export function checkPlace(path: string, ifMissing?: Error): void {
   if (!file && ifMissing) throw ifMissing;
   if (file && (!file.isFile() || file.nlink !== 1)) {
     throw new Error(`Keep ${JSON.stringify(path)} as a regular file inside the private --data folder, without symbolic or hard links.`);
+  }
+}
+
+/**
+ * Holds the data folder for one running host until closed: two would each run a box on the same file. The hold is an
+ * open transaction on a database of its own, so the system drops it with the process, however that ends, and a file
+ * left behind holds nothing. A start waits up to a second, so that one of several at once gets it.
+ */
+export function holdFolder(dataDir: string): DatabaseSync {
+  const hold = new DatabaseSync(pathToFileURL(join(dataDir, "lock.sqlite")), { timeout: 1_000 });
+  try {
+    // The transaction never writes, so its journal needn't be a file beside it.
+    hold.exec("PRAGMA journal_mode = MEMORY; BEGIN EXCLUSIVE");
+    return hold;
+  } catch (e) {
+    hold.close();
+    if ((e as { errcode?: number }).errcode !== SQLITE_BUSY) throw e;
+    throw new Error(
+      `Another altod is running on ${JSON.stringify(dataDir)}, or still stopping. Stop it before you start this one, or give this one a --data folder of its own.`,
+    );
   }
 }
 
@@ -381,7 +410,17 @@ function initializeStore(db: DatabaseSync) {
     },
     beginFileDeletion(id: string, did: string): boolean {
       // The trigger records the cleanup in the same transaction that takes the file out of view.
-      if (db.prepare("DELETE FROM files WHERE id = ? AND did = ?").run(id, did).changes) return true;
+      const remove = () => db.prepare("DELETE FROM files WHERE id = ? AND did = ?").run(id, did).changes !== 0;
+      let removed: boolean;
+      try {
+        removed = remove();
+      } catch (e) {
+        if (!diskFull(e)) throw e;
+        // Deleting is how the owner makes room: once checkpointed, the -wal is written over from its start, not grown.
+        db.exec("PRAGMA wal_checkpoint");
+        removed = remove();
+      }
+      if (removed) return true;
       return db.prepare("SELECT 1 FROM file_deletions WHERE id = ? AND did = ?").get(id, did) !== undefined;
     },
     pendingFileDeletions(): string[] {
