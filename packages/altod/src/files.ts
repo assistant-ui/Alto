@@ -335,13 +335,14 @@ function openFile(o: FilesOptions) {
         o.store.beginRestore(id, copy.id, undo, await marksOf(box, true));
       }
       await swapStaged(box);
+      // An update that failed before was given its room by the size of the data that is gone (updateRoom).
+      db.exec("DELETE FROM update_room");
       o.store.finishRestore(copy, o.now());
       seenCommits = commitsOf(boxDb);
     };
     /**
      * Finishes the restore on record, however far it got before. A copy that can't go in leaves the file as it was, from
-     * the copy made of that, as in the cloud (AppRunner #goOnRestoring); false then. Until one of the two is in, the
-     * restore stays on record and no box starts.
+     * the copy made of that; false then. Until one of the two is in, the restore stays on record and no box starts.
      */
     const goOnRestoring = async (staged = false): Promise<boolean> => {
       try {
@@ -383,7 +384,7 @@ function openFile(o: FilesOptions) {
 
     /**
      * How big an update to `build` may make the file: the limit and twice the file's size at the first try, so one that
-     * fails and is tried again gets no more, unless the owner raised the limit.
+     * fails and is tried again gets no more, unless the owner raised the limit or restored a copy.
      */
     const updateRoom = (build: string) => {
       const size = statSync(boxDb, { throwIfNoEntry: false })?.size ?? 0;
