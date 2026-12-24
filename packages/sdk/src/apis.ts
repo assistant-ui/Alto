@@ -9,6 +9,7 @@ import { APIS, type Api } from "../../../workers/dashboard/src/lib/swbn/manifest
 import { AI_GATEWAY_HOST } from "../../../workers/dashboard/src/lib/ai-gateway.ts";
 import { FILES_CALLS } from "./files-calls.ts";
 import { AGENTS_CALLS } from "./agents-calls.ts";
+import { DRAFTS_CALLS } from "./drafts-calls.ts";
 import { refuseOldKey } from "./default-manifest.ts";
 
 /** env.alto.notify in a LiveWorker's code, as written or minified (`e.alto.notify(`). */
@@ -27,6 +28,7 @@ const USES: [Api, RegExp, string][] = [
   ],
   ["install", /\balto\s*\.\s*install\s*\(/, "alto.install"],
   ["agents", new RegExp(`\\balto\\s*\\.\\s*agents\\s*\\.\\s*(?:${AGENTS_CALLS.join("|")})\\b`), "alto.agents"],
+  ["drafts", new RegExp(`\\balto\\s*\\.\\s*drafts\\s*\\.\\s*(?:${DRAFTS_CALLS.join("|")})\\b`), "alto.drafts"],
   ["sign-in", /\.\s*oauth\s*\(/, "liveWorker.oauth"],
   // A LiveWorker's notices, pushed once the person allows the app (the build reads its built module too: declare).
   ["notifications", NOTIFY, "env.alto.notify"],

@@ -58,12 +58,14 @@ export interface OwnCopierStub extends CopierStub {
 /** The copier's class name in COPIER. */
 export const COPIER_CLASS = "Copier";
 
+/** The platform's own tables in a facet's storage, never read or written by what copies a file (this and export.ts): the vault's, and Cloudflare's. */
+export const SKIPPED = String.raw`const skipped = (name) => name.startsWith("sqlite_") || name.startsWith("_cf_") || name === "_alto_oauth" || name === "_appos_oauth";`;
+
 /** Source of the copier's module. Plain JS: the Worker Loader runs it as it is. */
 export const COPIER = String.raw`
 import { DurableObject } from "cloudflare:workers";
 
-// The platform's own tables in a facet's storage: never read, never written.
-const skipped = (name) => name.startsWith("sqlite_") || name.startsWith("_cf_") || name === "_alto_oauth" || name === "_appos_oauth";
+${SKIPPED}
 const q = (name) => '"' + name.replaceAll('"', '""') + '"';
 const PAGE_BYTES = 4 * 1024 * 1024;
 const PAGE_ROWS = 5000;

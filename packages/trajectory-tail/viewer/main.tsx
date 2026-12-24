@@ -6,7 +6,7 @@
 // untouched values), so the transcript draws again only the steps that changed.
 import "./styles.css";
 import type { StepNode, TrajectoryNode } from "@assistant-ui/trajectory/tree";
-import { TrajectoryTranscript, type TrajectoryFallback } from "@assistant-ui/trajectory/react";
+import { TrajectoryTreeTranscript, type TrajectoryFallback } from "@assistant-ui/trajectory/react/tree";
 import { cn } from "alto-ui";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -169,7 +169,7 @@ function App() {
             Loading earlier steps…
           </p>
         )}
-        {view ? <TrajectoryTranscript tree={view} className="flex-1" onFallback={reportFallback} /> : <p className="text-muted-foreground p-4 text-sm">{connected ? "Reading the session…" : "Connecting…"}</p>}
+        {view ? <TrajectoryTreeTranscript tree={view} className="flex-1" onFallback={reportFallback} /> : <p className="text-muted-foreground p-4 text-sm">{connected ? "Reading the session…" : "Connecting…"}</p>}
       </div>
     </div>
   );

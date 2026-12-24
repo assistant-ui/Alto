@@ -5,6 +5,12 @@ import { cleanHandle } from "./handles";
 /** The first segments of the shell's own pages: every route of src/main.tsx's, in lower case. */
 export const SHELL_PAGES = ["a", "f", "apps", "agents", "library", "trash", "explore", "privacy", "terms", "docs", "chat", "dev", "settings", "accounts", "oauth", "dbcr"];
 
+/** Those of them that show someone signed out what is on the device: its boards (apps), the assistant, Settings and the lists. */
+const GUEST_PAGES = ["apps", "agents", "library", "trash", "docs", "chat", "dev", "settings", "accounts"];
+
+/** Whether a path is one of GUEST_PAGES, or under it. */
+export const isGuestPage = (pathname: string): boolean => GUEST_PAGES.includes(pathname.split("/").find(Boolean)?.toLowerCase() ?? "");
+
 /** Whether a path can be a file's address: a handle, then at least a name. */
 export function isAddress(pathname: string): boolean {
   const [handle, ...rest] = pathname.split("/").filter(Boolean);

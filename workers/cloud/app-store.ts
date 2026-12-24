@@ -427,6 +427,11 @@ export class AppStore extends DurableObject<Env> {
     return out;
   }
 
+  /** Whether this file exists at all, in Trash too: roleOf knows no file there. */
+  hasFile(className: string, name: string): boolean {
+    return this.ctx.storage.sql.exec(`SELECT 1 FROM rooms WHERE class = ? AND name = ?`, className, name).toArray().length > 0;
+  }
+
   /** The role a user holds in a LiveWorker not in Trash, or null. */
   roleOf(className: string, name: string, user: string): Role | null {
     const sql = this.ctx.storage.sql;

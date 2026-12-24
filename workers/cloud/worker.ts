@@ -39,10 +39,11 @@ import { isStorePath } from "../dashboard/store";
 import { MANIFEST_MAX_BYTES, checkUpdateUrl, parseUpdateManifest, type UpdateEntry } from "../dashboard/src/lib/swbn/updates";
 import { BUNDLES_ORIGIN, BUNDLE_BY_HASH, bundleObject } from "../dashboard/src/lib/bundle-url";
 import { type InstanceTarget } from "./routing";
-import { checkEgress, type Network } from "./egress";
+import { checkEgress, withoutKeys, type Network } from "./egress";
 import { type GrantRole, type Role } from "../dashboard/src/lib/live-workers/model";
 import { OAuthClients } from "./oauth-clients";
 import { FileQuota, LiveFile } from "./livefile";
+import { type KeptSession, liveSessions } from "./agentbase";
 import { HookRelay } from "./relay";
 import { RELAY_LIMITS } from "./relay-client";
 import { SignInRenewals } from "./renewals";
@@ -59,6 +60,7 @@ import { parseMintPath } from "./mint-core";
 import { ConnectionsAccount } from "./connections-account";
 import { NO_KEY_MESSAGE, overLimitMessage } from "../dashboard/src/lib/ai-spend";
 import { DriveError, ROOT, Tree, type DriveFile, type Folder } from "./drive";
+import { HomeRecords, type HomeAnswer, type HomeWrite } from "./home-layout";
 import { Directory as HandleDirectory } from "./handles";
 import { DiscordLinks } from "./discord";
 import { HandleError } from "../dashboard/src/lib/handles";
@@ -588,10 +590,39 @@ export class Inbox extends DurableObject<Env> {
   }
 }
 
-// --- Drive: one person's file tree here (drive.ts). The AppStores stay the truth for which files exist.
+// --- Drive: one person's file tree here (drive.ts). The AppStores stay the truth for which files exist. And their Home
+// (home-layout.ts), with a socket for each of their browsers that hears when it changed.
+
+const HOME = "home";
 
 export class Drive extends DurableObject<Env> {
   #tree = new Tree(this.ctx.storage.sql);
+  #home = new HomeRecords(this.ctx.storage.sql);
+  home(device: string, since: number, writes: HomeWrite[], expect: number | undefined, marks: boolean): HomeAnswer {
+    const was = this.#home.rev();
+    const answer = this.#home.sync(device, since, writes, expect, marks);
+    if (answer.rev !== was) {
+      for (const ws of this.ctx.getWebSockets(HOME)) {
+        try {
+          ws.send(JSON.stringify({ t: "home", rev: answer.rev }));
+        } catch {
+          // Closing: it reads when it is back.
+        }
+      }
+    }
+    return answer;
+  }
+  /** GET /home/watch (shell-entry.ts, for the person alone): the socket only listens; a ping is answered without waking this. */
+  async fetch(request: Request): Promise<Response> {
+    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("Connect with a WebSocket.", { status: 426 });
+    const pair = new WebSocketPair();
+    this.ctx.acceptWebSocket(pair[1], [HOME]);
+    this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"t":"ping"}', '{"t":"pong"}'));
+    return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit);
+  }
+  webSocketMessage() {}
+  webSocketClose() {}
+  webSocketError() {}
   list() {
     return this.#tree.list();
   }
@@ -699,6 +730,15 @@ export class Directory extends DurableObject<Env> {
   sameOrg(a: string, b: string): boolean {
     return this.#dir.sameOrg(a, b);
   }
+  /** The next people for the cleanup of ended sessions (sweepSessions), by id; none once it went over everyone. */
+  sweep(limit: number): string[] | null {
+    const at = this.ctx.storage.kv.get<string | null>("sessions-swept");
+    return at === null ? null : this.#dir.people(at ?? "", limit);
+  }
+  /** It is done up to this person, or, with null, over everyone. */
+  swept(last: string | null): void {
+    this.ctx.storage.kv.put("sessions-swept", last);
+  }
   /** The handles of those of `users` who have one: the Share sheet shows each person's. */
   handlesOf(users: string[]): Record<string, string> {
     const out: Record<string, string> = {};
@@ -794,8 +834,43 @@ export class Workspace extends DurableObject<Env> {
   sessions(): string[] {
     return [...this.ctx.storage.kv.list<number>({ prefix: "session:" })].sort((a, b) => b[1] - a[1]).map(([k]) => k.slice("session:".length));
   }
+  /** The same, each with what is kept of it for when it can't be read (agentbase.ts keepSession). */
+  notedSessions(): { id: string; kept?: KeptSession }[] {
+    return this.sessions().map((id) => {
+      const kept = this.ctx.storage.kv.get<KeptSession>(`kept:${id}`);
+      return { id, ...(kept ? { kept } : {}) };
+    });
+  }
+  /** Only while it is among them: one that ended meanwhile leaves nothing here. */
+  keepSession(v: KeptSession): void {
+    if (this.ctx.storage.kv.get(`session:${v.id}`) !== undefined) this.ctx.storage.kv.put(`kept:${v.id}`, v);
+  }
+  /** One of them ended: it is in Trash (AgentSession), and no longer counts. */
+  trashSession(s: { id: string; name: string; deleted: number }): void {
+    const kv = this.ctx.storage.kv;
+    const at = kv.get<number>(`session:${s.id}`) ?? kv.get<{ at: number }>(`trashed:${s.id}`)?.at ?? Date.now();
+    kv.put(`trashed:${s.id}`, { name: s.name, deleted: s.deleted, at });
+    kv.delete(`session:${s.id}`);
+    kv.delete(`kept:${s.id}`);
+  }
+  /** Back from Trash, in its old place among them: false, and it stays there, at AGENT_SESSIONS. */
+  restoreSession(id: string): boolean {
+    const kv = this.ctx.storage.kv;
+    if (kv.get(`session:${id}`) !== undefined) return true;
+    if (this.sessions().length >= AGENT_SESSIONS) return false;
+    kv.put(`session:${id}`, kv.get<{ at: number }>(`trashed:${id}`)?.at ?? Date.now());
+    kv.delete(`trashed:${id}`);
+    return true;
+  }
+  /** This person's agent sessions in Trash, the last to go there first. */
+  trashedSessions(): { id: string; name: string; deleted: number }[] {
+    return [...this.ctx.storage.kv.list<{ name: string; deleted: number }>({ prefix: "trashed:" })].map(([k, s]) => ({ id: k.slice("trashed:".length), name: s.name, deleted: s.deleted })).sort((a, b) => b.deleted - a.deleted);
+  }
+  /** It was deleted for good. */
   forgetSession(id: string) {
     this.ctx.storage.kv.delete(`session:${id}`);
+    this.ctx.storage.kv.delete(`kept:${id}`);
+    this.ctx.storage.kv.delete(`trashed:${id}`);
   }
 
   /** This person's Agentbase hosts (agentbase.ts), by id: false, and none noted, at AGENTBASE_HOSTS, as noteSession. */
@@ -919,7 +994,7 @@ export class Gateway extends WorkerEntrypoint<Env> {
     // Redirects come back to the app, whose next fetch passes here again, so each hop is checked. Only the checked URL,
     // the method, headers and body go out: never the request's cf options (resolveOverride, cache keys), which would
     // send it somewhere or keep it in a way the check never saw.
-    const headers = new Headers(request.headers);
+    const headers = withoutKeys(new Headers(request.headers), url);
     for (const name of [...headers.keys()]) if (name.startsWith("cf-")) headers.delete(name);
     const body = request.method === "GET" || request.method === "HEAD" ? undefined : request.body;
     return fetch(url, { method: request.method, headers, body, redirect: "manual" });
@@ -1170,6 +1245,31 @@ export function withoutParams(search: string, names: Set<string>): string {
   return kept.length ? `?${kept.join("&")}` : "";
 }
 
+/** People whose ended sessions one run of sweepSessions looks for. */
+const SWEEP_PEOPLE = 25;
+/**
+ * Once over everyone, SWEEP_PEOPLE an hour: the agent sessions that ended before ending moved them to Trash (Dec 24,
+ * 2026) go there, for 30 days from then, instead of waiting for their person to open the Agents page. It deletes none.
+ * Remove it, and Directory sweep and swept, on Jan 12, 2027.
+ */
+async function sweepSessions(exports: any): Promise<void> {
+  const dir = exports.Directory.getByName("all");
+  const people: string[] | null = await dir.sweep(SWEEP_PEOPLE);
+  if (!people) return;
+  let failed = 0;
+  for (const user of people) {
+    try {
+      const { sessions, unread } = await liveSessions(exports, user);
+      if (unread.length || sessions.some((s) => "unread" in s)) failed++;
+    } catch {
+      // The next person still gets their turn; what is left of this one's goes when their list is read.
+      failed++;
+    }
+  }
+  await dir.swept(people.at(-1) ?? null);
+  log(failed ? "session-sweep-failed" : "retention", { what: "agent-sessions", people: people.length, ...(failed ? { failed } : {}) });
+}
+
 export { AppStore } from "./app-store";
 
 export { AppEntry } from "./app-entry";
@@ -1188,5 +1288,6 @@ export default {
   async scheduled(_event: unknown, _env: Env, ctx: { exports: any }): Promise<void> {
     const r = await ctx.exports.OAuthClients.getByName("dcr").sweep();
     log("retention", { what: "oauth-registrations", ...r });
+    await sweepSessions(ctx.exports);
   },
 };

@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/trust.ts at 97f774fcbfadc363c1ca5bfca78eac7608db4103: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/trust.ts at c442be0a99902fc99c0036ee57d8b20bfbf16e50: change it there, then pnpm -C packages/cli sync:board.
 /**
  * The keys of the owner's devices this machine trusts, and the check of their signatures (AUI-465; the owner: "even if
  * the backend gets hacked, I don't want someone to be able to send messages as me"). The list is harness-launcher's
@@ -493,7 +493,7 @@ export async function verifyAnswer(step: { id: string; type: string; state: stri
   const words = entries.map((e) => signedText(e.text)).join("\n");
   const answer = (step.data.answer as { text?: unknown } | undefined)?.text;
   if (step.type === "user.ask" || step.type === "user.review") {
-    // The board keeps a step's last SIGNED_KEPT signed answers (engine.ts), the text all of them: past that, its end.
+    // The board keeps a step's last SIGNED_KEPT signed answers (the board's task-ops.ts), the text all of them: past that, its end.
     const text = typeof answer === "string" ? signedText(answer) : undefined;
     if (text !== undefined && text !== words && !(entries.length >= SIGNED_KEPT && text.endsWith(`\n${words}`))) return { verdict: no("changed") };
   }
@@ -508,24 +508,24 @@ export async function verifyAnswer(step: { id: string; type: string; state: stri
   return { verdict: first!, words };
 }
 
-/** How many signed answers the board keeps on a step (engine.ts SIGNED_KEPT). */
+/** How many signed answers the board keeps on a step (the board's task-ops.ts SIGNED_KEPT). */
 const SIGNED_KEPT = 20;
 
-/** Whether an approval's words say yes (engine.ts #answerOf). */
+/** Whether an approval's words say yes (the board's task-ops.ts decided). */
 export const isYes = (text: string) => /^(approve|approved|yes|ok|send)\b/i.test(text.trim());
 /** The words after an approval's yes or no ("approve: after 5pm" → "after 5pm"). */
 export const approvalReason = (text: string) => text.trim().replace(/^[a-z]+[\s:,.-]*/i, "").slice(0, 4000);
-/** An approval's outcome note as the board writes it from the words (engine.ts #answerOf): Approved or Rejected, and the rest. */
+/** An approval's outcome note as the board writes it from the words (the board's task-ops.ts decided): Approved or Rejected, and the rest. */
 const approvalNote = (text: string) => {
   const reason = approvalReason(text);
   return `${isYes(text) ? "Approved" : "Rejected"}${reason ? `: ${reason}` : ""}`.slice(0, 4000);
 };
-/** A choice's words as the board writes its outcome note (engine.ts #answerOf): each option by its label, any other words as they are. */
+/** A choice's words as the board writes its outcome note (the board's task-ops.ts decided): each option by its label, any other words as they are. */
 function chosen(text: string, raw: unknown): string {
   const options = (Array.isArray(raw) ? raw : []) as { id?: unknown; label?: unknown }[];
   const find = (x: string) => options.find((o) => o.id === x) ?? options.find((o) => typeof o.id === "string" && typeof o.label === "string" && (o.id.toLowerCase() === x.toLowerCase() || o.label.toLowerCase() === x.toLowerCase()));
   const t = text.trim();
-  // Picks only when the words are an option whole or a list of nothing but options; else the words, whole (engine.ts #answerOf).
+  // Picks only when the words are an option whole or a list of nothing but options; else the words, whole (the board's task-ops.ts decided).
   const parts = find(t) ? [t] : t.split(/[\n,]+/).map((x) => x.trim()).filter(Boolean);
   if (!parts.every((x) => find(x))) return t.slice(0, 4000);
   return [...new Set(parts.map((x) => find(x)!.label as string))].join(", ").slice(0, 4000);

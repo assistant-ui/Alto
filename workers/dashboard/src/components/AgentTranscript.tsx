@@ -1,12 +1,12 @@
 // A session's agent, live: its Claude Code log as its Agentbase host sent it (the cloud keeps the raw chunks,
 // workers/cloud/agentbase.ts AgentTrace), folded here with @assistant-ui/trajectory's LogFold, a line at a time, and
-// drawn with its TrajectoryTranscript (trajectory-ui, styled by the shell's Tailwind, src/tailwind.css). The transcript
+// drawn with its TrajectoryTreeTranscript (trajectory-ui, styled by the shell's Tailwind, src/tailwind.css). The transcript
 // tree is made here as trajectory-tail's host makes it, without its code colored: only the steps the fold changed are
 // made again, so the others keep their nodes. Loaded only on the page of a session that runs on a host (Agents.tsx).
 import { useEffect, useRef, useState } from "react";
 import { claudeCodeFold, claudeCodeSessionDocument, type LogFold } from "@assistant-ui/trajectory/convert";
 import type { Step } from "@assistant-ui/trajectory";
-import { TrajectoryTranscript } from "@assistant-ui/trajectory/react";
+import { TrajectoryTreeTranscript } from "@assistant-ui/trajectory/react/tree";
 import { headerOf, stepToTree, totalsOf, treeContext, type StepNode, type TrajectoryNode } from "@assistant-ui/trajectory/tree";
 import { readTrace, type TraceRow } from "../lib/agent-sessions";
 import { agentsError, agentsEmpty } from "./looks";
@@ -133,7 +133,7 @@ export default function AgentTranscript({ id }: { id: string }) {
       }}
     >
       {error && <p className={agentsError} role="alert">{error}</p>}
-      {tree === undefined ? <p className={agentsEmpty}>Reading the agent's log…</p> : tree === null || tree.children.length === 0 ? <p className={agentsEmpty}>Nothing yet: the agent's log comes here as it writes it.</p> : <TrajectoryTranscript tree={tree} />}
+      {tree === undefined ? <p className={agentsEmpty}>Reading the agent's log…</p> : tree === null || tree.children.length === 0 ? <p className={agentsEmpty}>Nothing yet: the agent's log comes here as it writes it.</p> : <TrajectoryTreeTranscript tree={tree} />}
     </div>
   );
 }

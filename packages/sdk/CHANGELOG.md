@@ -6,6 +6,34 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 0.0.1 still had `appos()`, `withAppOS` (with `AppOSPluginOptions` and `AppOSNextOptions`) and the `appos:` messages,
 `x-appos-*` headers and `/__appos/` paths; 0.0.2 renamed them.
 
+## 0.0.7
+
+- An app with `"roles": ["assistant"]` and a home file can be the person's assistant, once they pick it in Alto's Settings:
+  Alto shows it in a panel beside what they have open. While that is open, `alto.onAssistantContext(fn)` says which app and
+  file are in front (`AssistantContext`), and `alto.onSelection` what is selected there. Anywhere else neither is called.
+- For the person's assistant alone, for now: `alto.drafts` (`create`, `read`, `write`, `open`, `logs`, and the `alto.apis`
+  entry `"drafts"`) makes apps for them. Alto keeps each draft on their device, runs it on an origin of its own and hands
+  back what it logs; only they put a draft on Home. Any other app's call rejects with CloudError `"not-assistant"`.
+
+## 0.0.6
+
+- `alto.setSelection` takes `{ label, address?, lines?, text? }`. `label` is new and says what is selected in a few words
+  ("3 shapes", "B2:D9"), so an app can say it for more than text. `address` is now a path in your app, starting with
+  "/", and like `text` it may be left out: `alto.onSelection` can bring a selection with neither. An app built with an
+  SDK from before this goes on working, and its selections get a label from Alto.
+- Pictures sent through `alto.LanguageModel` work again. Alto refused them from Dec 12 to Dec 24, 2026. Apps built with an
+  SDK from before this work again too, with no new build; this one sends a picture in the shape the AI SDK reads now.
+- `withAlto` (Next.js) puts the manifest link where browsers and Alto look for it, also when a page has the text `<head>` in
+  a comment, a script or a template.
+- `alto.files.purge(key)` is gone. Only Alto's own file apps could call it. `alto.files.emptyTrash([file])` deletes the file it is
+  given (an entry of `trash()`), and only while it is still in Trash as it was listed. An app built with an SDK from before
+  this that calls `purge` gets CloudError `"unsupported"`, and nothing is deleted.
+- For every app, whatever version it is built with: when a server's or a LiveWorker's `fetch()` is redirected to another
+  origin, `cookie`, `proxy-authorization`, `x-api-key`, `x-goog-api-key` and `api-key` no longer go along, as
+  `authorization` already didn't. An API that redirects between two addresses of its own (`https://example.com` to
+  `https://www.example.com`) then answers as if there were no key: call the final address, or fetch with
+  `redirect: "manual"` and send the key on yourself.
+
 ## 0.0.5
 
 - In a LiveWorker, `env.alto.caller().client` (`{ name, unverified }`) names the program behind an agent's call, by the

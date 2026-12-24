@@ -22,12 +22,23 @@ export { DeployError, releaseLess, releaseOf, type Deployed } from "../../worker
 export { BUNDLE_MAX_BYTES as MAX_BUNDLE_BYTES } from "../../workers/dashboard/src/lib/swbn/updates";
 export { rangeAnswer } from "../../workers/dashboard/src/lib/swbn/range";
 export { verifyStoredBundle } from "../../workers/dashboard/src/lib/swbn/verify";
+import { findManifestAt, type ManifestJson } from "../../workers/dashboard/src/lib/swbn/boot-manifest";
 import { pathOfUrl, readWbn } from "../../workers/dashboard/src/lib/swbn/wbn";
 
 /** Kit 41: the file at `path` in a bundle verifyStoredBundle checked (its LiveWorker module, say), or undefined. */
 export function bundleFile(bytes: Uint8Array, path: string): Uint8Array | undefined {
   const res = readWbn(bytes).byPath.get(pathOfUrl(`/${path}`));
   return res?.status === 200 ? res.body : undefined;
+}
+
+/** Kit 47: the manifest of a bundle verifyStoredBundle checked, found as that check finds it, or undefined. */
+export function bundleManifest(bytes: Uint8Array): ManifestJson | undefined {
+  const { primary, byPath } = readWbn(bytes);
+  const text = (path: string) => {
+    const res = byPath.get(path);
+    return res?.status === 200 ? new TextDecoder().decode(res.body) : undefined;
+  };
+  return findManifestAt(text, primary !== undefined ? pathOfUrl(primary) : byPath.has("/") ? "/" : "/index.html")?.manifest;
 }
 export { RESERVED_METHODS, backendModules, noMethod } from "../../workers/cloud/runtime";
 export { BOX_PLATFORM, NoMethodError, boxModules, boxPlatform, boxedLiveWorker, type BoxAttach, type BoxCaller, type BoxPlatform, type BoxedLiveWorker } from "./box";
@@ -114,7 +125,7 @@ export { fileBlobObjects } from "./file-blobs";
 // `lookup` of your own and connect only to the addresses the verdict names, so no second DNS answer is ever used.
 // isPrivateAddress is its address rule alone, for the host's own fetches (a shell's client document, a did:web
 // document), which may reach Alto's hosts as a box may not.
-export { checkEgress, isPrivateAddress, type EgressVerdict, type Network } from "../../workers/cloud/egress";
+export { checkEgress, isPrivateAddress, withoutKeys, type EgressVerdict, type Network } from "../../workers/cloud/egress";
 // How verifyDeploy's `fetcher` answers a `/__alto/did?id=<did>` request (no redirects, 64 KB, JSON, the DID's own
 // document), over the network fetch a host passes: on Node, one that keeps off private addresses.
 export { fetchDidDocument } from "../../workers/dashboard/src/lib/swbn/did-fetch";
@@ -187,7 +198,7 @@ export { Refusal as ConnectionRefusal, type ConnectionAnswer, type ConnectionInf
 export const APP_SANDBOXES = ["https://{key}.apps.auiusercontent.com"] as const;
 
 /** Bumped when the kit's API or wire changes; a host may check it. */
-export const KIT_VERSION = 45;
+export const KIT_VERSION = 48;
 
 /**
  * The cloud's deploy checks, plus one of a host's own: it refuses an app whose backend may reach any public host

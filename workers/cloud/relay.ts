@@ -216,7 +216,7 @@ export async function relayRoute(request: Request, path: string, user: string | 
   if (path === "/cli/relay") {
     if (request.method !== "POST") return fail("method", "POST.", 405);
     const id = randomId(16);
-    if (!(await exports.Workspace.getByName(user).relayMade(id))) return fail("quota", `An account has at most ${RELAY_LIMITS.perAccount} webhook relays; remove one first.`, 429);
+    if (!(await exports.Workspace.getByName(user).relayMade(id))) return fail("quota", `An account has at most ${RELAY_LIMITS.perAccount} webhook relays; remove one first.`, 507);
     const { key }: { key: string } = await stub(id).create(user, id);
     return json({ id, url: `${origin}/api/cloud/hook/relay/${id}/${key}`, pull: `${origin}/api/cloud/cli/relay/${id}/pull` }, 201);
   }

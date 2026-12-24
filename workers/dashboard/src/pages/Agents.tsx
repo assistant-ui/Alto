@@ -10,13 +10,18 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from "reac
 import { AppIcon } from "../components/AppIcon";
 import { Button, IconButton, ghostButton } from "../components/Button";
 import { Icon } from "../components/Icon";
-import { Menu, MenuItem } from "../components/Menu";
+import { Menu, MenuItem, MenuWords } from "../components/Menu";
 import { Tabs } from "../components/Tabs";
 import { listApps, onAppsChanged, type AppSummary } from "../lib/apps";
-import { ownCloudTree, useAccount, WHOLE } from "../lib/cloud";
+import { dropCloudTreeCache, isUnread, ownCloudTree, UNREAD_WORDS, useAccount, WHOLE } from "../lib/cloud";
 import { AGENTBASE_ZIP, useAgentbaseBuild } from "../lib/agentbase-build";
+import { altoDesktop } from "../lib/alto-desktop";
+import { purgeAt } from "../lib/live-workers/model";
 import { signIn } from "../lib/sign-in";
 import type { HostFile } from "../lib/live-workers/hosts";
+import type { HostLogin } from "../lib/live-workers/host-client";
+import { hostLogins } from "../lib/live-workers/saved-hosts";
+import { sessionIdIn } from "../../../cloud/agent-sessions";
 import { addWithKey, addWithSignIn, hostConnections, loadCloudConnections, probeConnection } from "../lib/connections-account";
 import {
   SESSION_APP,
@@ -42,13 +47,19 @@ import {
   type SessionFile,
   disconnectAgent,
   endSession,
+  purgeSession,
+  restoreSession,
   getSession,
   listSessions,
   openInSession,
+  setSessionLogin,
   type AgentSessionView,
+  type SessionLogin,
+  type Switches,
   type Where,
 } from "../lib/agent-sessions";
 import { pin } from "../lib/file-agents";
+import { fileName } from "../lib/shown-name";
 import { iconTile, monogramTile, switchToggle, agentsError, agentsEmpty, homeLook } from "../components/looks";
 
 const agentsOpenLook = "agents-open flex flex-wrap gap-2 items-center mt-3 [&_:is(input,_select)]:min-w-0 [&_:is(input,_select)]:[flex:1_1_160px] [&_:is(input,_select)]:py-1.5 [&_:is(input,_select)]:px-2.5 [&_:is(input,_select)]:border [&_:is(input,_select)]:border-input-line [&_:is(input,_select)]:rounded-sm [&_:is(input,_select)]:bg-transparent [&_:is(input,_select)]:text-inherit [&_:is(input,_select)]:[font-family:inherit] [&_:is(input,_select)]:text-[length:inherit] [&_:is(input,_select)]:[font-weight:inherit] [&_:is(input,_select)]:[font-style:inherit] [&_:is(input,_select)]:leading-[inherit]";
@@ -89,6 +100,8 @@ const agentsRow = "agents-row flex flex-wrap items-center gap-[4px_12px] py-2.5 
 
 const agentsList = "agents-list list-none mt-0 mx-0 mb-2 p-0 flex flex-col gap-1";
 
+const agentsSection = "agents-section mt-6 mx-0 mb-2 text-ui font-book text-muted-foreground";
+
 const agentsHint = "agents-hint mt-1 mx-0 mb-2 text-muted-foreground text-ui";
 
 const agentsPageEmpty = "agents-page-empty flex-1 flex flex-col items-center justify-center gap-3 p-6 text-muted-foreground text-ui leading-ui text-center [animation:home-empty-in_400ms_cubic-bezier(0.215,0.61,0.355,1)_both] motion-reduce:[animation:none]!";
@@ -106,26 +119,40 @@ const AgentTranscript = lazy(() => import("../components/AgentTranscript"));
 
 /** What the Agents page calls a session's agent state on a host. */
 const AGENT_STATE: Record<HostSessionView["state"], string> = { starting: "Starting", working: "Working", idle: "Idle", stopped: "Stopped", ended: "Ended", error: "Couldn't start" };
+/** A session's agent's state, as its host says it: a start nobody there has said yes to yet says so. */
+const stateOn = (h: AgentbaseHostView, s: HostSessionView) => (s.waits && h.online ? `Waiting for a yes in Alto on ${h.name}` : AGENT_STATE[s.state]);
 /** A host session's page: its agent's transcript (with the composer), or what is open in its session. */
 const SESSION_TABS = [
   { value: "transcript", label: "Transcript" },
   { value: "files", label: "Open files" },
 ] as const;
 
-/** The person's Agentbase hosts, read again every HOSTS_MS; undefined until the first answer. */
-const HOSTS_MS = 10_000;
-function useAgentbaseHosts(): [AgentbaseHostView[] | undefined, () => void] {
-  const [hosts, setHosts] = useState<AgentbaseHostView[]>();
-  const [tick, setTick] = useState(0);
+/** A session the cloud couldn't read just now, and one nothing is kept of. */
+const UNREAD = "Can't be read right now";
+const UNNAMED = "Agent session";
+
+/** How often the hosts and sessions are read again. */
+const READ_MS = 10_000;
+
+/** What `read` answers, read again every READ_MS. A read that fails leaves the last answer (undefined before the first) and says why in `error`. */
+function useRead<T>(read: () => Promise<T>): { now?: T; error?: string } {
+  const [state, setState] = useState<{ now?: T; error?: string }>({});
   useEffect(() => {
     let dead = false;
-    const load = () => void listHosts().then((h) => !dead && setHosts(h), () => !dead && setHosts((h) => h ?? []));
+    const load = () => void read().then((now) => !dead && setState({ now }), (e: Error) => !dead && setState((was) => ({ ...was, error: e.message })));
     load();
-    const t = setInterval(load, HOSTS_MS);
+    const t = setInterval(load, READ_MS);
     return () => ((dead = true), clearInterval(t));
-  }, [tick]);
-  return [hosts, () => setTick((t) => t + 1)];
+  }, []);
+  return state;
 }
+
+/** The person's Agentbase hosts and their live sessions, read together: which sessions run on no host is known only from both. */
+const useHostsAndSessions = () =>
+  useRead(async () => {
+    const [hosts, live] = await Promise.all([listHosts(), listSessions()]);
+    return { hosts, ...live };
+  });
 
 /** Where each session on a host runs, by the session's id. */
 const placements = (hosts: AgentbaseHostView[] | undefined) => new Map((hosts ?? []).flatMap((h) => h.sessions.map((s) => [s.id, { host: h, session: s }] as const)));
@@ -141,7 +168,8 @@ export function Agents() {
         <AgentsHead>
           <h1>Agents</h1>
           <p className={agentsHint}>
-            Run coding agents on your Mac and follow them here. Sign in to start one. <button className={linkButton} onClick={() => signIn()}>Sign in</button>
+            Run coding agents on your Mac and follow them here.{" "}
+            {isUnread(account) ? UNREAD_WORDS : <>Sign in to start one. <button className={linkButton} onClick={() => signIn()}>Sign in</button>. Alto is private for now: a new account has no access yet.</>}
           </p>
         </AgentsHead>
         <GetAgentbase />
@@ -165,17 +193,41 @@ function AgentsHead({ children }: { children?: ReactNode }) {
   );
 }
 
+/** Whether this is a Mac, which Agentbase runs on: an iPad says it is one too, but has a touch screen. */
+const onMac = () => /Mac/.test(navigator.platform) && navigator.maxTouchPoints < 2;
+
+/** In Alto Desktop, this Mac becomes a host in the app's own window. */
+function ThisComputer({ onOpen }: { onOpen: () => void }) {
+  return (
+    <section className="agents-get flex flex-col items-start gap-3 my-4 mx-0 p-5 rounded-lg bg-subtle text-ui leading-ui [&_h2]:m-0 [&_h2]:text-[length:15px] [&_h2]:font-book [&_p]:m-0" aria-labelledby="this-computer">
+      <h2 id="this-computer">Run agents on this Mac</h2>
+      <p className="text-muted-foreground">Alto runs Claude Code on your Mac, in folders you allow, and asks you there before each agent starts. You follow and message them here.</p>
+      <Button onClick={onOpen}>Set up this Mac</Button>
+    </section>
+  );
+}
+
 /**
  * How a Mac becomes a host: download Agentbase, open it, sign in with Alto. The download shows only once a build is
  * published (its manifest answers); Gatekeeper's Open Anyway step, while the published build isn't notarized.
+ * Anywhere else than on a Mac, it says to come back on one.
  */
 function GetAgentbase() {
   const published = useAgentbaseBuild();
+  const desktop = altoDesktop();
+  if (desktop) return <ThisComputer onOpen={() => void desktop.openThisComputer()} />;
   if (published === undefined) return null;
   if (published === null) {
     return (
       <section className="agents-get my-4 mx-0 p-5 rounded-lg bg-subtle text-ui leading-ui text-muted-foreground" aria-label="Agentbase for Mac">
         Agentbase for Mac, which runs coding agents on your Mac for you to start and follow here, is coming soon.
+      </section>
+    );
+  }
+  if (!onMac()) {
+    return (
+      <section className="agents-get my-4 mx-0 p-5 rounded-lg bg-subtle text-ui leading-ui text-muted-foreground" aria-label="Agentbase for Mac">
+        Agentbase runs coding agents like Claude Code and Codex on a Mac, and you start, follow and message them here. To get it, open this page on your Mac.
       </section>
     );
   }
@@ -191,20 +243,28 @@ function GetAgentbase() {
         <span className="text-muted-foreground">Apple silicon, macOS 13 or later · {Math.round(published.size / 1e6)} MB</span>
       </div>
       <ol className="m-0 pl-5 flex flex-col gap-1 [&_li]:pl-1">
-        <li>Unzip it, move Agentbase to Applications and open it. It needs Node.js 22.18 or later.</li>
+        <li>Unzip it, move Agentbase to Applications and open it. It needs <a href="https://nodejs.org/en/download" target="_blank" rel="noopener">Node.js</a> 22.18 or later.</li>
         {!published.notarized && (
           <li>The first time, macOS says it can't check Agentbase for malware. Choose Done, then open System Settings, Privacy & Security, and choose Open Anyway.</li>
         )}
         <li>In Agentbase, choose Sign in with Alto.</li>
+        <li>In its Settings, install Claude Code or Codex under Providers, and sign in to it under Accounts.</li>
         <li>Your Mac appears here. Open it to start an agent.</li>
       </ol>
     </section>
   );
 }
 
-/** The person's Agentbase hosts: machines of theirs that run coding agents for them. A host's page starts one. */
+/**
+ * The person's Agentbase hosts: machines of theirs that run coding agents for them. A host's page starts one, and lists
+ * its sessions. Under them, the live sessions on no host: put back from Trash, or made for an agent that connects by itself.
+ */
 function HostList() {
-  const [hosts] = useAgentbaseHosts();
+  const { now, error } = useHostsAndSessions();
+  const hosts = now?.hosts;
+  const placed = placements(hosts);
+  const loose = now ? now.sessions.filter((v) => !placed.has(v.id)) : [];
+  const looseUnread = now ? now.unread.filter((u) => !placed.has(u)) : [];
   // How to get Agentbase, under the hosts: asked for here, or by the sidebar's Install (NavSidebar.tsx Install).
   const [asked, setAdding] = useState(false);
   const adding = asked || (useLocation().state as { get?: boolean } | null)?.get === true;
@@ -218,7 +278,7 @@ function HostList() {
             <>
               {" "}
               <button className={linkButton} onClick={() => setAdding(true)}>
-                Get Agentbase for Mac
+                {altoDesktop() ? "Set up this Mac" : "Get Agentbase for Mac"}
               </button>
             </>
           )}
@@ -244,34 +304,59 @@ function HostList() {
           })}
         </ul>
       )}
+      {error && <p className={agentsError} role="alert">{error}</p>}
+      {loose.length + looseUnread.length > 0 && (
+        <>
+          <h2 className={agentsSection}>Sessions on no host</h2>
+          <p className={agentsHint}>You put these back from Trash, or an agent connects to them by itself. End one you no longer need.</p>
+          <ul className={agentsList}>
+            {loose.map((v) => {
+              const connected = v.unread ? 0 : v.agents.filter((a) => a.connected).length;
+              return (
+                <li key={v.id}>
+                  <Link className={agentsRow} to={`/agents/${v.id}`}>
+                    <span className={agentsRowName}>{v.name}</span>
+                    <span className={agentsRowMeta}>
+                      {v.unread ? UNREAD : connected === 0 ? "No agents connected" : `${connected} ${connected === 1 ? "agent" : "agents"} connected`} · started {when(v.at)}
+                    </span>
+                  </Link>
+                </li>
+              );
+            })}
+            {looseUnread.map((u) => (
+              <li key={u}>
+                <Link className={agentsRow} to={`/agents/${u}`}>
+                  <span className={agentsRowName}>{UNNAMED}</span>
+                  <span className={agentsRowMeta}>{UNREAD}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </>
   );
 }
 
 /**
- * One host: a new agent session on it, then its sessions that run. An ended session is deleted, so none is listed; a
- * session of the older kind (an MCP URL an agent connects to) runs on no host and isn't listed here.
+ * One host: a new agent session on it, then its sessions that run. An ended session is in Trash, so none is listed; a
+ * session on no host is on the Agents page (HostList).
  */
 function HostPage({ id }: { id: string }) {
-  const [hosts] = useAgentbaseHosts();
-  const [sessions, setSessions] = useState<Map<string, AgentSessionView>>();
-  const [error, setError] = useState<string>();
+  const { now, error: unread } = useHostsAndSessions();
+  const { hosts, sessions, unread: unreadSessions } = now ?? {};
+  const [failed, setError] = useState<string>();
+  const error = failed ?? unread;
   const navigate = useNavigate();
-  useEffect(() => {
-    let dead = false;
-    const load = () => void listSessions(undefined).then((all) => !dead && setSessions(new Map(all.map((v) => [v.id, v]))), (e: Error) => !dead && setError(e.message));
-    load();
-    const t = setInterval(load, 15_000);
-    return () => ((dead = true), clearInterval(t));
-  }, []);
   const h = hosts?.find((x) => x.id === id);
-  if (!hosts) return <AgentsHead />;
+  if (!hosts) return <AgentsHead>{error ? <p className={agentsError} role="alert">{error}</p> : null}</AgentsHead>;
   if (!h) return <AgentsHead><p className={agentsPageEmpty}>No such host. It may have been removed.</p></AgentsHead>;
   const claude = h.hello?.providers?.find((p) => p.kind === "claude");
-  // Its sessions that run, as the cloud lists them.
+  // Its sessions that run, as the cloud lists them, and those it couldn't read.
   const here = h.sessions.flatMap((hs) => {
-    const v = sessions?.get(hs.id);
-    return hs.state !== "ended" && v && v.ended === undefined ? [{ hs, v }] : [];
+    const v = sessions?.find((x) => x.id === hs.id);
+    const unread = v ? !!v.unread : !!unreadSessions?.includes(hs.id);
+    return hs.state !== "ended" && (v || unread) ? [{ hs, v, unread }] : [];
   });
   return (
     <>
@@ -296,17 +381,18 @@ function HostPage({ id }: { id: string }) {
         </p>
       </AgentsHead>
       {error && <p className={agentsError} role="alert">{error}</p>}
-      {h.online ? <StartOnHost host={h} /> : <p className={agentsEmpty}>Open Agentbase on {h.name} to start an agent here.</p>}
-      <h2 className="agents-section mt-6 mx-0 mb-2 text-ui font-book text-muted-foreground">Sessions</h2>
+      {h.online ? <StartOnHost host={h} /> : <p className={agentsEmpty}>Open {altoDesktop() ? "Alto or Agentbase" : "Agentbase"} on {h.name} to start an agent here.</p>}
+      <h2 className={agentsSection}>Sessions</h2>
       {sessions && here.length === 0 && <p className={agentsEmpty}>None running.</p>}
       {here.length > 0 && (
         <ul className={agentsList}>
-          {here.map(({ hs, v }) => (
-            <li key={v.id}>
-              <Link className={agentsRow} to={`/agents/${v.id}`}>
-                <span className={agentsRowName}>{v.name}</span>
+          {here.map(({ hs, v, unread }) => (
+            <li key={hs.id}>
+              <Link className={agentsRow} to={`/agents/${hs.id}`}>
+                <span className={agentsRowName}>{v?.name ?? UNNAMED}</span>
                 <span className={agentsRowMeta}>
-                  {`${PROVIDER_NAMES[hs.provider] ?? hs.provider}: ${AGENT_STATE[hs.state]}`} · started {when(v.at)}
+                  {`${PROVIDER_NAMES[hs.provider] ?? hs.provider}: ${stateOn(h, hs)}`} · started {when(v?.at ?? hs.at)}
+                  {unread ? ` · ${UNREAD}` : ""}
                   {hs.error ? ` · ${hs.error}` : ""}
                 </span>
               </Link>
@@ -314,6 +400,9 @@ function HostPage({ id }: { id: string }) {
           ))}
         </ul>
       )}
+      <p className={agentsHint}>
+        A session that ended is in <Link to="/trash">Trash</Link> for 30 days.
+      </p>
     </>
   );
 }
@@ -353,6 +442,8 @@ function StartOnHost({ host }: { host: AgentbaseHostView }) {
 
 function SessionPage({ id, where }: { id: string; where: Where }) {
   const [s, setS] = useState<AgentSessionView>();
+  /** The session as a change answered it, which doesn't say whether it has its agent's log (`trace`): that stays so. */
+  const show = (v: AgentSessionView) => setS((was) => ({ ...(was?.trace ? { trace: true as const } : {}), ...v }));
   const [error, setError] = useState<string>();
   const [opening, setOpening] = useState<"file" | "connection" | false>(false);
   /** The log's rows shown, newest first: the first page, the calls since (each refresh) and older pages (Show older). */
@@ -371,10 +462,10 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
   const openWith = (f: () => Promise<AgentSessionView>) => {
     setOpening(false);
     setFileError(undefined);
-    void f().then(setS, (e: Error) => setFileError(e.message));
+    void f().then(show, (e: Error) => setFileError(e.message));
   };
   const navigate = useNavigate();
-  const [agentbase] = useAgentbaseHosts();
+  const { now: agentbase } = useRead(listHosts);
   const onHost = where ? undefined : placements(agentbase).get(id);
   useEffect(() => {
     let dead = false;
@@ -402,7 +493,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
     setError(undefined);
     try {
       const v = await f();
-      if (v) setS(v);
+      if (v) show(v);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -415,11 +506,23 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
   if (!s) return <AgentsHead>{error ? <p className={agentsError} role="alert">{error}</p> : null}</AgentsHead>;
   const ended = s.ended !== undefined;
   const connected = s.agents.filter((a) => a.connected).length;
-  const status = ended
-    ? `Ended ${when(s.ended!)}. Start a new session to connect again.`
-    : `${connected === 0 ? "No agents connected" : `${connected} ${connected === 1 ? "agent" : "agents"} connected`} · started ${when(s.at)}${where ? ` · on ${where}` : ""}`;
+  /** An ended session of Alto's cloud is in Trash. A personal host keeps its own, which don't come back. */
+  const inTrash = ended && !where;
+  /** Its agent ran on a host, or does: its transcript is here. */
+  const traced = !!onHost || (!where && s.trace === true);
+  const status = inTrash
+    ? `Ended ${when(s.ended!)}. In Trash until ${when(purgeAt(s.trashed ?? Date.now()))}, then deleted for good.`
+    : ended
+      ? `Ended ${when(s.ended!)}. Start a new session to connect again.`
+      : `${connected === 0 ? "No agents connected" : `${connected} ${connected === 1 ? "agent" : "agents"} connected`} · started ${when(s.at)}${where ? ` · on ${where}` : ""}`;
   const end = () => {
-    if (confirm(`End "${s.name}"? ${onHost ? `Its agent on ${onHost.host.name} stops, and` : "Every agent is disconnected, and"} the session is deleted with its files' list, its log and its transcript. This can't be undone.`)) void act(async () => (await endSession(where, id), navigate("/agents")));
+    const stops = onHost ? `Its agent on ${onHost.host.name} stops.` : "Every agent is disconnected.";
+    const then = where ? "This can't be undone." : "The session is in Trash for 30 days, then deleted for good.";
+    if (confirm(`End "${s.name}"? ${stops} ${then}`)) void act(async () => (await endSession(where, id), dropCloudTreeCache(), navigate("/agents")));
+  };
+  const putBack = () => void act(async () => (await restoreSession(id), dropCloudTreeCache(), getSession(where, id)));
+  const purge = () => {
+    if (confirm(`Delete "${s.name}" forever? Its transcript and its log are deleted for good. This can't be undone.`)) void act(async () => (await purgeSession(id, s.trashed), dropCloudTreeCache(), navigate("/agents")));
   };
   const filesBlock = (
       <section className={agentsBlock} aria-labelledby="files">
@@ -453,7 +556,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
         ) : (
           <ul className={agentsRows}>
             {s.files.map((f) => (
-              <OpenRow key={f.alias} f={f} app={apps.get(f.app)} ended={ended} onClose={() => act(() => closeInSession(where, id, f.alias))} onSwitch={(sw) => act(() => setSwitches(where, id, f.alias, sw))} />
+              <OpenRow key={f.alias} session={s.id} f={f} app={apps.get(f.app)} ended={ended} everywhere={f.kind === "connection" ? where : undefined} onClose={() => act(() => closeInSession(where, id, f.alias))} onSwitch={(sw) => act(() => setSwitches(where, id, f.alias, sw))} />
             ))}
           </ul>
         )}
@@ -563,7 +666,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
             </>
           )}
         </div>
-        {onHost ? (
+        {onHost && !ended ? (
           <p className={agentsStatus}>
             <span className={onHost.session.state === "working" || onHost.session.state === "idle" ? `${agentsDot} on [&.agents-dot]:bg-[#22a06b]` : onHost.session.state === "error" ? `${agentsDotLook2} agents-dot-bad bg-destructive` : agentsDot} aria-hidden />
             <span>
@@ -571,7 +674,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
               <Link className="agents-host-link text-inherit" to={`/agents/hosts/${onHost.host.id}`}>
                 {onHost.host.name}
               </Link>
-              {`${onHost.host.online ? "" : " (offline)"}: ${AGENT_STATE[onHost.session.state]} · started ${when(s.at)}`}
+              {`${onHost.host.online ? "" : " (offline)"}: ${stateOn(onHost.host, onHost.session)} · started ${when(s.at)}`}
             </span>
           </p>
         ) : (
@@ -580,18 +683,24 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
             {status}
           </p>
         )}
+        {inTrash && (
+          <div className="agents-trashed flex flex-wrap gap-2 mt-3">
+            <Button onClick={putBack}>Put back</Button>
+            <Button className="secondary" onClick={purge}>Delete forever…</Button>
+          </div>
+        )}
       </AgentsHead>
       {error && <p className={agentsError} role="alert">{error}</p>}
-      {onHost && (
+      {traced && (
         <Tabs label="Session" items={SESSION_TABS} value={tab} onChange={setTab}>
           {tab === "transcript" ? (
         <section className={agentsBlock} aria-label="Transcript">
-          {onHost.session.error && <p className={agentsError}>{onHost.session.error}</p>}
+          {onHost?.session.error && <p className={agentsError}>{onHost.session.error}</p>}
           <Suspense fallback={<p className={agentsEmpty}>Loading…</p>}>
             <AgentTranscript id={id} />
           </Suspense>
-          {!ended && <AgentChannel s={s} onChange={(aliases) => act(() => setChannel(id, aliases))} />}
-          {!ended && <Composer id={id} />}
+          {onHost && !ended && <AgentChannel s={s} onChange={(aliases) => act(() => setChannel(id, aliases))} />}
+          {onHost && !ended && <Composer id={id} />}
         </section>
           ) : (
             <>
@@ -601,6 +710,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
           )}
         </Tabs>
       )}
+      {!ended && where && s.logins && <SessionLogins where={where} s={s} logins={s.logins} act={act} />}
       {!ended && !onHost && (
         <section className={agentsBlock} aria-labelledby="connect">
           <h2 id="connect">Connect</h2>
@@ -616,7 +726,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
           )}
         </section>
       )}
-      {!onHost && filesBlock}
+      {!traced && filesBlock}
       {!ended && !onHost && (
         <section className={agentsBlock} aria-labelledby="agents">
           <h2 id="agents">Agents</h2>
@@ -628,9 +738,9 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
                 <li key={a.id} className={agentsItem}>
                   <div className={agentsItemMain}>
                     <span className={a.connected ? `${agentsDot} on [&.agents-dot]:bg-[#22a06b]` : agentsDot} aria-label={a.connected ? "Connected" : "Not connected"} />
-                    <span className={agentsItemName}>{a.name}</span>
+                    <span className={agentsItemName}>{a.login?.agent ?? a.name}</span>
                     <span className={agentsItemMeta}>
-                      {a.device ? `${a.device} · ` : ""}
+                      {a.login ? `${loginOf(a.login)} · ` : a.device ? `${a.device} · ` : ""}
                       {a.connected ? "Connected now" : a.used ? `Last seen ${when(a.used)}` : `Allowed ${when(a.at)}`}
                     </span>
                     <button className={`${ghostButton} ${agentsItemAction}`} onClick={() => act(() => disconnectAgent(where, id, a.id))}>
@@ -643,8 +753,84 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
           )}
         </section>
       )}
-      {!onHost && logBlock}
+      {!traced && logBlock}
     </>
+  );
+}
+
+/** Which sign-in it is, beside its name: its computer, and since when. */
+const loginOf = (l: SessionLogin) => [l.device, l.at && `signed in ${when(l.at)}`].filter(Boolean).join(" · ");
+
+/** The CLI sign-ins that may use a session on a personal host, by the names the person gave them, and who else may. */
+function SessionLogins({ where, s, logins, act }: { where: string; s: AgentSessionView; logins: SessionLogin[]; act: (f: () => Promise<AgentSessionView>) => Promise<void> }) {
+  const [adding, setAdding] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  /** The host's sign-ins for agent sessions, and which were on the session's list as they were asked for. */
+  const [read, setRead] = useState<{ all: HostLogin[]; listed: string }>();
+  const all = read?.all;
+  const [error, setError] = useState<string>();
+  const listed = logins.map((l) => l.id).join(" ");
+  useEffect(() => {
+    let dead = false;
+    setError(undefined);
+    void hostLogins(where).then(
+      (ls) => !dead && setRead({ all: ls.filter((l) => l.scopes?.includes("sessions:use")), listed }),
+      (e: Error) => !dead && setError(e.message),
+    );
+    return () => void (dead = true);
+  }, [where, adding, listed]);
+  const others = all?.filter((l) => !logins.some((x) => x.id === l.id)) ?? [];
+  const remove = (l: SessionLogin) => {
+    if (confirm(`Take ${l.agent} off "${s.name}"? Its agents here are disconnected.`)) void act(() => setSessionLogin(where, s.id, l.id, false));
+  };
+  return (
+    <section className={agentsBlock} aria-labelledby="logins">
+      <div className="agents-block-head flex items-center justify-between gap-2 [&.agents-block-head]:[&_h2]:m-0">
+        <h2 id="logins">Who can use it</h2>
+        <div className="agents-block-actions flex gap-0.5 [&_button.ghost]:gap-1 [&_button.ghost]:text-ui">
+          <button ref={button} className={ghostButton} aria-haspopup="menu" aria-expanded={adding} onClick={() => setAdding(!adding)}>
+            <Icon name="add-01" size={14} /> Sign-in
+          </button>
+        </div>
+        {adding && (
+          <Menu label="Add a sign-in" anchor={button.current} align="end" onClose={() => setAdding(false)}>
+            {others.map((l) => (
+              <MenuItem key={l.id} onClick={() => (setAdding(false), void act(() => setSessionLogin(where, s.id, l.id, true)))}>
+                {l.agent} · {loginOf(l)}
+              </MenuItem>
+            ))}
+            {others.length === 0 && (
+              <MenuWords>{all ? `No other sign-in on ${where}. Sign in on the agent's computer first: alto session login --host ${where}` : error ? `Alto couldn't read the sign-ins on ${where}. Open this again to retry.` : "Loading…"}</MenuWords>
+            )}
+          </Menu>
+        )}
+      </div>
+      <p className={agentsEmpty}>
+        These sign-ins on {where} can connect agents to this session, and open and close connections in it.
+      </p>
+      {error && <p className={agentsError} role="alert">{error}</p>}
+      {logins.length > 0 && (
+        <ul className={agentsRows}>
+          {logins.map((l) => {
+            const now = all?.find((x) => x.id === l.id);
+            return (
+              <li key={l.id} className={agentsItem}>
+                <div className={agentsItemMain}>
+                  <span className={agentsItemName}>{l.agent}</span>
+                  <span className={agentsItemMeta}>
+                    {loginOf({ ...l, at: l.at ?? now?.at })}
+                    {read?.listed.split(" ").includes(l.id) && !now && " · expired, its agents stay connected"}
+                  </span>
+                  <button className={`${ghostButton} ${agentsItemAction}`} aria-label={`Remove ${l.agent}`} onClick={() => remove(l)}>
+                    Remove
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -792,7 +978,7 @@ function OpenFile({ onOpen, onCancel, taken }: { onOpen: (f: { app: string; lw: 
         <option value="">{files ? "Choose a file" : unread ? "Can't reach your files right now" : "Loading your files…"}</option>
         {files?.map((f) => (
           <option key={f.id} value={f.id}>
-            {(f.title ?? f.name) + (f.app.name ? ` (${f.app.name})` : "")}
+            {(fileName(f.title) ?? f.name) + (f.app.name ? ` (${f.app.name})` : "")}
           </option>
         ))}
       </select>
@@ -830,8 +1016,24 @@ const hostOf = (u: string) => {
 };
 
 /** An open file or connection: its app, role, who opened it, its tools (switches behind the chevron) and Close. */
-function OpenRow({ f, app, ended, onClose, onSwitch }: { f: SessionFile; app?: AppSummary; ended: boolean; onClose: () => void; onSwitch: (sw: { readOnly?: boolean; off?: string[]; refresh?: true }) => void }) {
+/** `everywhere`: the personal host a connection is on, where its limits are its own, in every session. */
+function OpenRow({ session, f, app, ended, everywhere, onClose, onSwitch }: { session: string; f: SessionFile; app?: AppSummary; ended: boolean; everywhere?: string; onClose: () => void; onSwitch: (sw: Switches) => void }) {
   const [tools, setTools] = useState(false);
+  /** The host's other connections to the same address: each has limits of its own. */
+  const [twins, setTwins] = useState<{ id: string; label: string }[]>([]);
+  useEffect(() => {
+    if (!tools || !everywhere) return;
+    let dead = false;
+    void hostConnections(everywhere).then((cs) => !dead && setTwins(cs.filter((c) => c.id !== f.connection && c.url === f.url)), () => {});
+    return () => void (dead = true);
+  }, [tools, everywhere, f.connection, f.url]);
+  /** The session as the file's app knows it: an app that asks which session is which shows its last characters too. */
+  const [known, setKnown] = useState<string>();
+  useEffect(() => {
+    let dead = false;
+    if (!f.kind) void (f.own ? sessionIdIn(f.app, session) : Promise.resolve(session)).then((id) => !dead && setKnown(id));
+    return () => void (dead = true);
+  }, [f.kind, f.own, f.app, session]);
   // As the session relays them (workers/cloud/session-core.ts visible).
   const reads = f.readOnly || f.viewing === true;
   const on = f.tools.filter((t) => !f.off.includes(t) && (!reads || f.readOnlyTools.includes(t))).length;
@@ -849,6 +1051,12 @@ function OpenRow({ f, app, ended, onClose, onSwitch }: { f: SessionFile; app?: A
         <span className="agents-chip flex-none py-px px-1.5 rounded-full bg-muted text-muted-foreground text-[length:11px] leading-[16px]">{f.kind ? "Connection" : ROLE[f.role]}</span>
         <span className={agentsItemMeta}>
           {f.kind ? hostOf(f.url ?? "") : `opened by ${f.by ?? "you"}`} · {on === f.tools.length ? `${on} tools` : `${on} of ${f.tools.length} tools`}
+          {known && (
+            <span title={`${f.name} knows this session by an id that ends so.`}>
+              {" · session "}
+              <code>{known.slice(-6)}</code>
+            </span>
+          )}
         </span>
         {!ended && (
           <button className={`${ghostButton} ${agentsItemAction}`} onClick={onClose}>
@@ -865,6 +1073,12 @@ function OpenRow({ f, app, ended, onClose, onSwitch }: { f: SessionFile; app?: A
               Read tools again
             </button>
           </p>
+          {everywhere && (
+            <p className={agentsEmpty}>
+              Applies to this connection in every session.
+              {twins.length > 0 && ` Not to ${twins.map((c) => `"${c.label}"`).join(", ")}, which ${twins.length === 1 ? "goes" : "go"} to the same address.`}
+            </p>
+          )}
           <label>
             <input type="checkbox" checked={reads} disabled={f.viewing} onChange={(e) => onSwitch({ readOnly: e.target.checked })} /> Read-only tools only
             {f.viewing && <span className="agents-tool-writes text-muted-foreground text-[length:11px]">opened to view</span>}
@@ -877,7 +1091,7 @@ function OpenRow({ f, app, ended, onClose, onSwitch }: { f: SessionFile; app?: A
                   type="checkbox"
                   checked={!f.off.includes(t) && !(f.viewing && writes)}
                   disabled={reads && writes}
-                  onChange={(e) => onSwitch({ off: e.target.checked ? f.off.filter((x) => x !== t) : [...f.off, t] })}
+                  onChange={(e) => onSwitch({ off: e.target.checked ? f.off.filter((x) => x !== t) : [...f.off, t], was: f.off })}
                 />{" "}
                 <code>{t}</code>
                 {writes ? <span className="agents-tool-writes text-muted-foreground text-[length:11px]">writes</span> : null}

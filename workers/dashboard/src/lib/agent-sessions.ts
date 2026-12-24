@@ -2,6 +2,7 @@
 // (host-client.ts, alto_agent_sessions): the person's agent sessions, the files open in each, and the agents connected
 // to each. And their Agentbase hosts (workers/cloud/agentbase.ts): machines that run an agent for a session, whose
 // log comes back here (readTrace).
+import { readRefusal } from "./cloud-refusal";
 import { hostSessionCall } from "./live-workers/saved-hosts";
 
 export interface SessionFile {
@@ -30,6 +31,14 @@ export interface SessionFile {
   events: string[];
 }
 
+/** A CLI's sign-in on a personal host, as a session there keeps it: the name the person gave it, its computer, since when. */
+export interface SessionLogin {
+  id: string;
+  agent: string;
+  device?: string;
+  at?: number;
+}
+
 export interface SessionAgent {
   id: string;
   name: string;
@@ -38,6 +47,8 @@ export interface SessionAgent {
   at: number;
   used?: number;
   connected: boolean;
+  /** On a personal host: the sign-in it connected with, also once that lapsed. */
+  login?: SessionLogin;
 }
 
 export interface AgentSessionView {
@@ -46,6 +57,10 @@ export interface AgentSessionView {
   at: number;
   url: string;
   ended?: number;
+  /** Since when it is in Trash; one that ended before Trash took sessions goes there as its person's sessions are next read. */
+  trashed?: number;
+  /** Its agent's log is kept (readTrace): it ran on a host, whether it does now or not. getSession alone says so. */
+  trace?: true;
   /** "Agents can open files": files.open, and files.list's available files. */
   agentsOpen: boolean;
   /** How many calls the session's log keeps. */
@@ -61,6 +76,8 @@ export interface AgentSessionView {
   pinned?: number;
   files: SessionFile[];
   agents: SessionAgent[];
+  /** On a personal host: the CLI sign-ins that may use this session. Absent from one that keeps no such list. */
+  logins?: SessionLogin[];
 }
 
 /** One relayed call, in the session's log. */
@@ -102,10 +119,12 @@ async function call<T>(where: Where, path: string, init: { method?: string; body
         method: init.method ?? "GET",
         ...(init.body !== undefined && { body: JSON.stringify(init.body), headers: { "content-type": "application/json" } }),
       });
-  const body = (await res.json().catch(() => null)) as (T & { error?: string; message?: string }) | null;
+  const body = (await res.json().catch(() => null)) as T | null;
   if (!res.ok || !body) {
     if (where && res.status === 401) throw new SessionError("not-connected", `${where} no longer takes Alto's sign-in. Sign in to it again in Accounts.`);
-    throw new SessionError(body?.error ?? "error", body?.message ?? `${where ?? "The Alto cloud"} answered ${res.status}.`);
+    // "try-again" is what apps are told an agent call that got no answer says (the SDK's alto.agents).
+    const { code, message } = readRefusal(res.status, body ?? { message: `${where ?? "The Alto cloud"} answered ${res.status}.` }, "try-again");
+    throw new SessionError(code, message);
   }
   return body;
 }
@@ -113,13 +132,30 @@ async function call<T>(where: Where, path: string, init: { method?: string; body
 /** The aliases a session's channel carries, or undefined for every file's. */
 export const channelOf = (s: Pick<AgentSessionView, "channel">): string[] | undefined => (s.channel === undefined ? undefined : Array.isArray(s.channel) ? s.channel : [s.channel]);
 
-/** A session view, with where it runs. */
-export type PlacedSession = AgentSessionView & { where: Where };
+/** What is known of a session wherever it is listed: not its agents, its log's count or its files' tools, which are unknown of an unread one. */
+export type SessionBrief = Omit<AgentSessionView, "agents" | "logCount" | "files"> & { files: Omit<SessionFile, "off" | "tools" | "readOnlyTools" | "events">[] };
+/** A session as listSessions has it, with where it runs. `unread`: the cloud couldn't read it just now, and it is as it was last read. */
+export type PlacedSession = ((AgentSessionView & { unread?: undefined }) | (SessionBrief & { unread: true })) & { where: Where };
 
-export const listSessions = async (where: Where): Promise<PlacedSession[]> => (await call<{ sessions: AgentSessionView[] }>(where, "")).sessions.map((s) => ({ ...s, where }));
+/**
+ * The person's live sessions in the cloud, newest first. One that isn't there ended: one the cloud couldn't read is
+ * there as it was last read (`unread`), or, with nothing kept of it, by its id alone in `unread` beside the list.
+ */
+export interface LiveSessions {
+  sessions: PlacedSession[];
+  unread: string[];
+}
+export async function listSessions(): Promise<LiveSessions> {
+  const { sessions, unread = [] } = await call<{ sessions: Omit<PlacedSession, "where">[]; unread?: string[] }>(undefined, "");
+  return { sessions: sessions.map((s) => ({ ...s, where: undefined }) as PlacedSession), unread };
+}
 export const getSession = async (where: Where, id: string) => (await call<{ session: AgentSessionView }>(where, `/${id}`)).session;
 export const startSession = async (where: Where, name: string) => (await call<{ session: AgentSessionView }>(where, "", { method: "POST", body: name.trim() ? { name: name.trim() } : {} })).session;
 export const endSession = async (where: Where, id: string) => void (await call(where, `/${id}/end`, { method: "POST", body: {} }));
+/** An ended session out of Trash: it goes on, with what was open in it. Its agents connect again. */
+export const restoreSession = async (id: string) => (await call<{ session: AgentSessionView }>(undefined, `/${id}/restore`, { method: "POST", body: {} })).session;
+/** Deletes a session in Trash for good. `trashed`: since when it was there as the person was asked; refused if it was put back since. */
+export const purgeSession = async (id: string, trashed?: number) => void (await call(undefined, `/${id}${trashed === undefined ? "" : `?deleted=${trashed}`}`, { method: "DELETE" }));
 /** Opens a file in the session: under `alias` when the person gave one, else the session picks one free from its name. */
 export const openInSession = async (where: Where, id: string, file: { app: string; lw: string; name: string; alias?: string; role?: string }) =>
   (await call<{ session: AgentSessionView }>(where, `/${id}/files`, { method: "POST", body: file })).session;
@@ -129,7 +165,9 @@ export const attachInSession = async (id: string, file: { app: string; lw: strin
 export const closeInSession = async (where: Where, id: string, alias: string) => (await call<{ session: AgentSessionView }>(where, `/${id}/files/${encodeURIComponent(alias)}`, { method: "DELETE" })).session;
 export const openConnection = async (where: Where, id: string, connection: string, alias?: string) =>
   (await call<{ session: AgentSessionView }>(where, `/${id}/connections`, { method: "POST", body: { connection, ...(alias ? { alias } : {}) } })).session;
-export const setSwitches = async (where: Where, id: string, alias: string, switches: { readOnly?: boolean; off?: string[]; refresh?: true }) =>
+/** What a page changes of an open file's switches: `off` with `was`, `off` as the page had it, so two pages don't undo each other. */
+export type Switches = { readOnly?: boolean; refresh?: true } & ({ off: string[]; was: string[] } | { off?: undefined; was?: undefined });
+export const setSwitches = async (where: Where, id: string, alias: string, switches: Switches) =>
   (await call<{ session: AgentSessionView }>(where, `/${id}/files/${encodeURIComponent(alias)}`, { method: "PATCH", body: switches })).session;
 /**
  * The call log, newest first, 200 at a time: `before`, the oldest id shown, for the page before it; `after`, the newest
@@ -151,6 +189,8 @@ export const renameSession = async (where: Where, id: string, name: string) => (
 export const setPinned = async (id: string, pinned: boolean) => (await call<{ session: AgentSessionView }>(undefined, `/${id}`, { method: "PATCH", body: { pinned } })).session;
 export const setAgentsOpen = async (where: Where, id: string, agentsOpen: boolean) => (await call<{ session: AgentSessionView }>(where, `/${id}`, { method: "PATCH", body: { agentsOpen } })).session;
 export const disconnectAgent = async (where: Where, id: string, grant: string) => (await call<{ session: AgentSessionView }>(where, `/${id}/agents/${encodeURIComponent(grant)}`, { method: "DELETE" })).session;
+/** Lets a CLI's sign-in on a personal host use this session, or takes that back: its agents there are disconnected. */
+export const setSessionLogin = async (where: string, id: string, login: string, on: boolean) => (await call<{ session: AgentSessionView }>(where, `/${id}/logins/${encodeURIComponent(login)}`, { method: on ? "PUT" : "DELETE" })).session;
 
 /** A session on an Agentbase host, as the host's object keeps it (workers/cloud/agentbase.ts HostSession). */
 export interface HostSessionView {
@@ -161,6 +201,8 @@ export interface HostSessionView {
   conversation?: string;
   error?: string;
   at: number;
+  /** Its start waits for the person's yes on that computer. */
+  waits?: true;
 }
 
 /** One of the person's Agentbase hosts (workers/cloud/agentbase.ts HostView). */

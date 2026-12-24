@@ -9,6 +9,9 @@
 // own network (its apps' frames get the local network: hosts.ts onLocalNetwork),
 // which is kept with it, so a file opened before the read knows it.
 //
+// In Alto Desktop the DPoP key isn't here but in the app, which proves each request (keyOf): what a page stores is a
+// plain file there to every program of the person's.
+//
 // The Alto cloud can be the default too, as "cloud", but its account is the
 // Alto Cloud sign-in (src/lib/cloud.ts), not added or removed here.
 //
@@ -19,6 +22,7 @@
 import { META, SAVED_HOSTS, committed, req, store } from "../db";
 import { onLocalNetwork, registerLiveWorkerHost, setDefaultLiveWorkerHost } from "./hosts";
 import {
+  HostError,
   LiveWorkerHostClient,
   authorizeUrl,
   discoverHost,
@@ -27,10 +31,13 @@ import {
   parseHostInput,
   redeemCode,
   revokeHostToken,
+  tokenHash,
   type HostAccount,
+  type HostKey,
   type HostLogin,
 } from "./host-client";
 import { CLOUD, parseLiveWorkerId } from "./model";
+import { altoDesktop } from "../alto-desktop";
 import { ownJar } from "../sign-in";
 
 const PENDING = "alto-host-pending";
@@ -46,13 +53,29 @@ export interface SavedHost {
   id: string;
   url: string;
   token: string;
-  key: CryptoKeyPair;
+  /** The key its token is bound to; "app": Alto Desktop has it. */
+  key: CryptoKeyPair | "app";
   /** Who signed in there, when the host said. */
   account?: HostAccount;
   addedAt: number;
   /** Its sign-in metadata said it's on the person's own network (alto_local_network), when last read. */
   localNetwork?: boolean;
 }
+
+/** What proves a request to a saved host: its key here, or Alto Desktop, asked for one proof at a time. */
+function keyOf({ url: host, key }: Pick<SavedHost, "url" | "key">): HostKey {
+  if (key !== "app") return key;
+  return {
+    async prove(method, url, token) {
+      const proof = await altoDesktop()?.hostProof?.({ host, method, url, ...(token && { tokenHash: await tokenHash(token) }) });
+      // As the host itself refuses a sign-in it no longer takes: "signed-out" is the Alto cloud's word, with its own way back.
+      if (!proof) throw new HostError("invalid_token", `Alto on this computer has no key for ${new URL(host).host} any more. Sign in to it again.`, 401);
+      return proof;
+    },
+  };
+}
+/** A saved host's client. */
+export const hostClient = (h: SavedHost) => new LiveWorkerHostClient({ url: h.url, token: h.token, key: keyOf(h) });
 
 export interface SavedHosts {
   hosts: SavedHost[];
@@ -87,7 +110,7 @@ function register({ hosts, default: def }: SavedHosts) {
   clients.clear();
   for (const h of hosts) {
     try {
-      const client = new LiveWorkerHostClient(h);
+      const client = hostClient(h);
       client.localNetwork = h.localNetwork === true;
       unregister.set(h.id, registerLiveWorkerHost(client));
       clients.set(h.id, client);
@@ -182,14 +205,16 @@ export async function finishAddHost(search: string): Promise<{ host: SavedHost; 
   const iss = q.get("iss");
   if ((iss !== null || pending.iss) && iss !== pending.url) throw new Error("That answer came from another host. Add the account again.");
   const error = q.get("error");
+  // Alto Desktop's word that the person closed the host's sign-in window (harness-sdk's apps/alto-desktop, rules.ts closedAnswer).
+  if (error === "closed") throw new Error(`The sign-in at ${new URL(pending.url).host} was closed before it was done. Add the account again to go on.`);
   if (error) throw new Error(error === "access_denied" ? "The host said no." : `The host refused: ${q.get("error_description") ?? error}.`);
-  const key = await newDpopKey();
-  const { token, account } = await redeemCode(pending.url, { code: q.get("code")!, verifier: pending.verifier, clientId: clientId(), redirectUri: redirectUri(), key });
+  const key = altoDesktop()?.hostProof ? "app" : await newDpopKey();
+  const { token, account } = await redeemCode(pending.url, { code: q.get("code")!, verifier: pending.verifier, clientId: clientId(), redirectUri: redirectUri(), key: keyOf({ url: pending.url, key }) });
   const host: SavedHost = { id: new URL(pending.url).host, url: pending.url, token, key, ...(account && { account }), addedAt: Date.now(), ...(pending.localNetwork === true && { localNetwork: true }) };
   const saved = await loadHosts();
   const old = saved.hosts.find((h) => h.id === host.id);
   await save({ ...saved, hosts: [...saved.hosts.filter((h) => h.id !== host.id), host] });
-  if (old) await revokeHostToken(old.url, old.token, old.key).catch(() => {});
+  if (old) await revokeHostToken(old.url, old.token, keyOf(old)).catch(() => {});
   // Only a page of this shell's own: a file's link.
   return { host, ...(typeof pending.then === "string" && pending.then.startsWith("/apps/") && { then: pending.then }) };
 }
@@ -204,7 +229,7 @@ const FILES_WAIT_MS = 5_000;
  */
 export async function appsOnSavedHosts(): Promise<Map<string, string>> {
   const out = new Map<string, string>();
-  const listed = await Promise.all((await readHosts()).hosts.map(async (h) => ({ id: h.id, apps: await new LiveWorkerHostClient(h).fileApps(AbortSignal.timeout(FILES_WAIT_MS)) })));
+  const listed = await Promise.all((await readHosts()).hosts.map(async (h) => ({ id: h.id, apps: await hostClient(h).fileApps(AbortSignal.timeout(FILES_WAIT_MS)) })));
   for (const { id, apps } of listed) for (const did of apps) if (!out.has(did)) out.set(did, id);
   return out;
 }
@@ -215,7 +240,7 @@ export async function removeHost(id: string): Promise<void> {
   const host = saved.hosts.find((h) => h.id === id);
   if (!host) return;
   await save({ hosts: saved.hosts.filter((h) => h.id !== id), default: saved.default === id ? CLOUD : saved.default });
-  await revokeHostToken(host.url, host.token, host.key).catch(() => {});
+  await revokeHostToken(host.url, host.token, keyOf(host)).catch(() => {});
 }
 
 /** Makes "cloud" or a saved host the one new LiveWorkers go to. */
@@ -228,13 +253,13 @@ export async function setDefaultHost(id: string): Promise<void> {
 /** The agents signed in to a saved host by device login, with what each may do and did (Accounts). */
 export async function hostLogins(id: string): Promise<HostLogin[]> {
   const host = (await loadHosts()).hosts.find((h) => h.id === id);
-  return host ? new LiveWorkerHostClient(host).logins() : [];
+  return host ? hostClient(host).logins() : [];
 }
 
 /** Ends one of them at once: its tokens stop working on that host. */
 export async function endHostLogin(id: string, login: string): Promise<void> {
   const host = (await loadHosts()).hosts.find((h) => h.id === id);
-  if (host) await new LiveWorkerHostClient(host).endLogin(login);
+  if (host) await hostClient(host).endLogin(login);
 }
 
 /**

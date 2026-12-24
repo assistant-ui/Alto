@@ -10,7 +10,7 @@
 // names its hash to members alone (worker.ts storeOnlyLatest).
 import type { Session } from "aui-auth";
 
-/** The App Store's tab (src/store/StorePane.tsx): a page of the shell. */
+/** Where the store was a tab until Dec 24, 2026: the shell goes on to its page (src/main.tsx). */
 export const STORE_PAGE = /^\/apps\/store\/?$/;
 
 /** The email domain whose accounts see the App Store. */

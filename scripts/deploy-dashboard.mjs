@@ -18,10 +18,10 @@
 // goes out with a plain deploy, which carries the live site's CLI release over (the build has none: only the deploy
 // packs one), so the install line and installed CLIs keep finding it.
 // Each version's message is ALTO_DEPLOY_SHA when set, and its tag ALTO_DEPLOY_TIME.
-// An upload carries the last day's builds' hashed files over (keepAssets), the shell's and each page's: a version serves only its own static assets, and a page
-// loaded before a deploy still asks for its lazy chunks by their old names.
+// A version's static assets are its own build's alone. A page loaded before a deploy still asks for its lazy chunks by
+// their old names, and gets them from the bucket every build's hashed files are put in (keepInBucket).
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { promote, uploadedVersion } from "./promote.mjs";
 import { readJsonc } from "./jsonc.mjs";
@@ -104,7 +104,6 @@ if (mode === "promote") {
     await wranglerEach(["deploy", ...define, ...message, ...tag]);
   } else {
     mkdirSync(resolve(dirArg), { recursive: true });
-    keepAssets(join(resolve(dirArg), "..", "kept-assets"));
     // Wrangler appends. The deploy runner reuses this directory, so only this upload may supply the version to promote.
     for (const config of CONFIGS) rmSync(versionFile(config), { force: true });
     await Promise.all([kept, wranglerEach(["versions", "upload", ...define, ...message, ...tag], (config) => ({ WRANGLER_OUTPUT_FILE_PATH: versionFile(config) }))]);
@@ -112,8 +111,8 @@ if (mode === "promote") {
 }
 
 /**
- * Puts this build's hashed files in the bucket alto-built-files (scripts/built-files.mjs), read before keepAssets adds
- * older ones: the Workers read it (BUILT_FILES in their configs), so without its token nothing is deployed.
+ * Puts this build's hashed files in the bucket alto-built-files (scripts/built-files.mjs): the Workers read it
+ * (BUILT_FILES in their configs), so without its token nothing is deployed.
  */
 async function keepInBucket() {
   const token = process.env.ALTO_BUILT_FILES_R2_TOKEN;
@@ -133,48 +132,6 @@ function checkConfigsMatch() {
     return JSON.stringify(rest);
   });
   if (a !== b) throw new Error(`deploy-dashboard: ${CONFIGS.join(" and ")} differ beyond name, workers_dev and routes; make them match.`);
-}
-
-/**
- * Keeps each build's hashed files for a day and a bit after the last upload that had them, in `kept` (the deploy runner
- * keeps the folder beside its versions, scripts/deploy.mjs's <dir>), and puts the kept ones this build lacks back into
- * the build: the newest first, at most MAX_CARRIED, under Workers' per-version file limit. Their names are content
- * hashes, so none clashes with a new file, and an upload sends only files Cloudflare doesn't have yet.
- * For the shell (dist/assets, kept in `kept` itself) and for the landing page, which has a build of its own
- * (dist/explore/assets, in kept/explore).
- */
-function keepAssets(kept) {
-  keepHashed("workers/dashboard/dist/assets", kept);
-  keepHashed("workers/dashboard/dist/explore/assets", join(kept, "explore"));
-}
-
-function keepHashed(assets, kept) {
-  const KEEP_MS = 26 * 60 * 60_000;
-  const MAX_CARRIED = 5000;
-  if (!existsSync(assets)) return;
-  mkdirSync(kept, { recursive: true });
-  const now = new Date();
-  const own = new Set(readdirSync(assets));
-  const old = readdirSync(kept)
-    .filter((name) => !own.has(name))
-    .map((name) => ({ name, path: join(kept, name), stat: statSync(join(kept, name)) }))
-    .filter((f) => f.stat.isFile())
-    .sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs);
-  let carried = 0;
-  for (const f of old) {
-    if (now.getTime() - f.stat.mtimeMs > KEEP_MS || carried >= MAX_CARRIED) rmSync(f.path, { force: true });
-    else {
-      copyFileSync(f.path, join(assets, f.name));
-      carried++;
-    }
-  }
-  for (const name of own) {
-    const from = join(assets, name);
-    if (!statSync(from).isFile()) continue;
-    copyFileSync(from, join(kept, name));
-    utimesSync(join(kept, name), now, now);
-  }
-  console.log(`deploy-dashboard: ${carried} older hashed file(s) carried into ${assets} (kept 26 h after their last build).`);
 }
 
 /**

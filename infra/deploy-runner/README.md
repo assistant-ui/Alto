@@ -20,7 +20,7 @@ from elsewhere while the Mac is down: `node scripts/deploy.mjs build|sign|deploy
   are made anew once a day, so nothing a build left in them reaches later deploys for longer; that deploy installs cold.
 - A new CLI release is packed twice: by the build, and by `checker` (uid 1002) from a checkout, pnpm store and
   node_modules made for it and deleted after, with no install script run. Only when both are the same bytes does the
-  release key sign (`checkRelease` in `runner.mjs`); a deploy that leaves the CLI as it is skips this. It adds the time of a
+  release key sign (`checkRelease` in `runner.mjs`), both compared with the same live release: the site's, or the one this runner last put live when the site still answers with an older one (`liveCli`); a deploy that leaves the CLI as it is skips this. It adds the time of a
   clean install to a deploy that changes the CLI. What it can't tell: a package that is bad in the lockfile itself
   (`minimumReleaseAge` in `pnpm-workspace.yaml` is against that).
 - The pre-push path, for a push from this Mac: Alto's pre-push hook (`scripts/pre-push.sh`, shared by every

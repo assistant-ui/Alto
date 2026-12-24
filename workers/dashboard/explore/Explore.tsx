@@ -3,7 +3,7 @@ import docs from "virtual:docs";
 import legal from "virtual:legal";
 import storeApps from "virtual:store-apps";
 import { Button, Footer, Icon, IconButton, IconSwap, NavBar, SearchDialog } from "./ds";
-import { AppDetails, AppSheet, type App } from "./AppDetails";
+import { AppDetails, AppSheet, type App, type Tool } from "./AppDetails";
 import { AppIcon } from "./AppIcon";
 import { Apps, type Tab } from "./Apps";
 import { Demos, demos } from "./Demos";
@@ -13,7 +13,7 @@ import { PAGES, isLegal, pageAt, type Page } from "./pages";
 import { LANGUAGES, choose, chosen, detected, setTheme, theme } from "./strings";
 import { leave, signIn } from "../src/lib/sign-in";
 import { FOR_EVERYONE } from "../src/lib/public-apps";
-import { SOURCE, SOURCE_OPEN } from "../src/name";
+import { SOURCE, SOURCE_OPEN, STORE_NAME } from "../src/name";
 
 /** Which of the page's own pages is shown, by the address. */
 const shownAt = (): Page => pageAt(location.pathname) ?? "explore";
@@ -37,12 +37,14 @@ export interface InShell {
   go: (path: string) => void;
   /** Goes Home, with one of the apps Home has for everyone back on it if it was taken off. */
   toHome: (app: App) => void;
+  /** Signed out, says that adding this one takes an account, with Sign in. */
+  needsAccount: (app: App) => void;
   /**
-   * The App Store, for whoever has it: whether an app listed here is one of the person's already
-   * (undefined for one the store doesn't have), and what its button does: adds it, or opens the one that is here.
-   * `more`: what the store has for this person and not for everyone (../team-apps.ts), listed among the rest.
+   * Signed in: whether an app is one of the person's already, and what its button does: adds it, or opens the one that is
+   * here. `more`: what is listed for this person and not for everyone, among the rest. `catalog`: where the list is as
+   * data, once it was read. `tools`: what an app's files serve agents, for its details; null for one that says none.
    */
-  store?: { more: App[]; has: (app: App) => boolean | undefined; add: (app: App) => void; open: (app: App) => void };
+  store?: { more: App[]; catalog?: string; has: (app: App) => boolean; /** It is being added now: its button waits. */ adding: (app: App) => boolean; add: (app: App) => void; open: (app: App) => void; tools: (app: App) => Promise<Tool[] | null> };
 }
 
 /** The apps Home has for whoever is there, signed in or not (src/lib/public-apps.ts). */
@@ -60,12 +62,12 @@ export function Explore({ shell }: { shell?: InShell }) {
    * #fragment (a link's key), so it is kept for the shell to put back as it starts (src/lib/sign-in.ts).
    */
   function open(app?: App) {
-    // In the shell, for whoever has the store: the app is added right here, and one that is here opens.
-    const here = app && shell?.store?.has(app);
-    if (here !== undefined) return here ? shell!.store!.open(app!) : shell!.store!.add(app!);
+    // In the shell, signed in: the app is added right here, and one that is here opens.
+    if (app && shell?.store) return shell.store.has(app) ? shell.store.open(app) : shell.store.add(app);
     // Canvas, Stickies and Browse work signed out, on Home as a guest's: their Add goes there, not to sign-in.
     if (app && GUEST_APPS.has(app.did)) return shell ? shell.toHome(app) : go(HOME);
     if (shell?.member) return go(HOME);
+    if (app && shell) return shell.needsAccount(app);
     signIn(HOME + location.hash);
   }
   const [lang, setLang] = useState(() => chosen() ?? detected);
@@ -76,6 +78,7 @@ export function Explore({ shell }: { shell?: InShell }) {
   const closeDetails = () => setDetailed(false);
   /** Whether an app is the person's already, which only the shell knows: its button is a tick, and opens it. */
   const added = (app: App) => shell?.store?.has(app) === true;
+  const adding = (app: App) => shell?.store?.adding(app) === true;
   // The link it was opened by, read as it opens: the shell's page opens again without a page load, at another address.
   const [linked] = useState(docsLink);
   const [doc, setDoc] = useState<Doc | undefined>(() => (linked?.[1] ? docs.find((d) => d.slug === linked[1]) : undefined));
@@ -180,7 +183,7 @@ export function Explore({ shell }: { shell?: InShell }) {
           </>
         }
         brandHref="/explore"
-        links={[link("/explore", t.explore)]}
+        links={[link("/explore", STORE_NAME)]}
         sticky
         search={search}
         actions={[logIn, create]}
@@ -189,14 +192,14 @@ export function Explore({ shell }: { shell?: InShell }) {
       )}
       <Main className="ex-main">
         {page === "explore" ? (
-          <Apps apps={apps} t={t} open={open} onDetails={showDetails} tab={tab} onTab={setTab} docs={<Docs t={t} onOpen={setDoc} />} demos={<Demos t={t} shown={demo} />} added={added} end={shell && <IconButton icon="search-01" label={t.searchAlto} onClick={() => setFinding(true)} />} />
+          <Apps apps={apps} t={t} open={open} onDetails={showDetails} tab={tab} onTab={setTab} docs={<Docs t={t} onOpen={setDoc} />} demos={<Demos t={t} shown={demo} />} added={added} adding={adding} end={shell && <IconButton icon="search-01" label={t.searchAlto} onClick={() => setFinding(true)} />} catalog={shell?.store?.catalog} />
         ) : page === "privacy" || page === "terms" ? (
           // In English in every language: the one text there is.
           <article data-deploy-check="legal" className="ex-prose ex-legal" lang="en" dangerouslySetInnerHTML={{ __html: legal[page].html }} />
         ) : null}
         <DocReader doc={doc} onOpen={setDoc} onClose={() => setDoc(undefined)} />
         <AppSheet open={detailed} onClose={closeDetails} t={t}>
-          {detail && <AppDetails app={detail} t={t} added={added(detail)} add={() => open(detail)} />}
+          {detail && <AppDetails app={detail} t={t} added={added(detail)} adding={adding(detail)} add={() => open(detail)} tools={shell?.store?.tools} />}
         </AppSheet>
       </Main>
       <Footer

@@ -22,6 +22,7 @@ import { AntigravityError, CodexError, migrateConfig, setup, setupDone, setupHar
 import { CLI_VERSION } from "./update.ts";
 import { HOST_HELP, Refused, hostCommand, refusedByCaller, type Out } from "./host.ts";
 import { DRIVE_HELP, driveCommand } from "./drive.ts";
+import { startUpdate, updateNews } from "./self-update.ts";
 import { sessionCommand } from "./agent-session.ts";
 import { DEV_COMMANDS, DEV_HELP, runDevTool } from "./dev-tool.ts";
 import { callToolsWith, followLanesWith } from "./client.ts";
@@ -135,6 +136,29 @@ export function takeRe(argv: string[]): { argv: string[]; re?: string } {
   return { argv: [...argv.slice(0, at), ...argv.slice(at + (argv[at]!.startsWith("--re=") ? 1 : 2))], re };
 }
 
+/** Run by a harness, or for as long as a session: no update starts beside them, and nothing is said. */
+const UNATTENDED = new Set(["hook", "stream", "monitor", "events", "mcp", "channel"]);
+/** A program reads what they print, stderr too for some: the news waits for another command. */
+const READ = new Set(["headers", "git-credential"]);
+
+/**
+ * What every command does beside its own work, the Board's too, here alone (self-update.ts): starts the CLI's update when
+ * a check is due, at most once an hour and never waited for, and says on stderr what the last one did.
+ */
+function besideCommand(argv: readonly string[], io: Out): void {
+  const [command = "", ...rest] = APPS.has(argv[0] ?? "") ? argv.slice(1) : argv;
+  if (UNATTENDED.has(command)) return;
+  if (command === "update") {
+    // It says itself where the CLI is now: what an earlier one left to say is old.
+    if (!rest.includes("--background")) updateNews();
+    return;
+  }
+  startUpdate();
+  if (READ.has(command) || (command === "session" && rest[0] === "headers") || argv.includes("--json")) return;
+  const news = updateNews();
+  if (news) io.err(news);
+}
+
 export async function alto(given: string[], io: Out = std): Promise<number> {
   const copied = migrateConfig();
   let argv = given;
@@ -190,6 +214,7 @@ export async function alto(given: string[], io: Out = std): Promise<number> {
       return 0;
     }
   }
+  besideCommand(argv, io);
   try {
     if (command === "host" || command === "hosts") return await hostCommand(command, rest, io);
     if (command === "drive") return await driveCommand(rest, io);

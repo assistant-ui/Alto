@@ -1,8 +1,9 @@
-// A copy of assistant-ui/board packages/cli/src/client.ts at 97f774fcbfadc363c1ca5bfca78eac7608db4103: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/client.ts at c442be0a99902fc99c0036ee57d8b20bfbf16e50: change it there, then pnpm -C packages/cli sync:board.
 /**
  * The board over HTTP: every call is one request to the actor's `/api/board/…` (docs/contract.md).
  * `x-board-agent` and `x-board-session` name the agent; the member is the sign-in's.
  */
+import { hostname } from "node:os";
 import { cmd } from "./edition.ts";
 import { join } from "node:path";
 import { bearer, forgetToken, hostOf, SignedOut } from "./auth.ts";
@@ -198,6 +199,17 @@ const CONNECT_MS = 10_000;
 const isParts = (v: unknown): v is Part[] => Array.isArray(v) && v.every((p) => p && typeof p === "object" && typeof (p as Part).id === "string" && typeof (p as Part).text === "string");
 const textsOf = <T extends Record<string, unknown>>(v: unknown): Partial<T> =>
   v && typeof v === "object" ? (Object.fromEntries(Object.entries(v).filter(([, t]) => typeof t === "string")) as Partial<T>) : {};
+/**
+ * What an agent's requests to its owner's workspace and Inbox say of it beside its name (BoardClient.says): the computer
+ * it runs on (x-board-host), and, from its launcher (BOARD_STATE: signed-out, stuck, or ok), whether it can answer
+ * (x-board-state). A name no header takes is left out. Never sent to a board, which may be on another person's host.
+ */
+export function agentSays(agent: string | undefined, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  if (!agent) return {};
+  const host = hostname().replace(/\.(local|lan|home)$/i, "");
+  return { ...(/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,62}$/.test(host) && { "x-board-host": host }), ...(/^[a-z-]{1,20}$/.test(env.BOARD_STATE ?? "") && { "x-board-state": env.BOARD_STATE! }) };
+}
+
 /** A board's answer to GET prompts, when it is one: its texts strings, its parts `{ id, text }`. */
 export function servedOf(v: unknown): Served | undefined {
   const s = v as Partial<Record<keyof Served, unknown>> | undefined;
@@ -257,6 +269,11 @@ export class BoardClient {
     return this.learnSignIn(refused) || this.#moved(refused);
   }
 
+  /** Headers of this client's own on every request: the workspace's and the Inbox's clients add agentSays. */
+  protected says(): Record<string, string> {
+    return {};
+  }
+
   private async headers(extra: Record<string, string> = {}, fetcher: typeof fetch = this.fetcher): Promise<Record<string, string>> {
     return {
       authorization: `Bearer ${await bearer(this.entry, fetcher)}`,
@@ -265,6 +282,7 @@ export class BoardClient {
       "x-board-cli-contract": String(CLI_CONTRACT),
       ...(this.identity.agent && { "x-board-agent": this.identity.agent }),
       ...(this.identity.session && { "x-board-session": this.identity.session }),
+      ...this.says(),
       // The agent inbox's item this command handles (the Alto CLI's `alto … --re <item>`, agent-inbox.ts): the board
       // marks it handled by the write (apps/board/src/engine/agent-inbox.ts).
       ...(process.env.ALTO_RE && { "alto-re": process.env.ALTO_RE }),

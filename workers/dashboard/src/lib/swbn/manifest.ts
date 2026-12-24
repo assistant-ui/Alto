@@ -25,9 +25,9 @@
 // Alto (the "clipboard" permission); the browser still asks the user on the
 // first such request.
 // "alto.apis" lists the Alto APIs the app may use (APIS): a ceiling, not a
-// grant. A manifest without it is from before it, and every API stays open
-// to the app.
-// "alto.roles" names the OS roles the app can fill, such as "ai-gateway" (src/lib/roles.ts): the person may pick
+// grant. A manifest without it is from before it, and leaves the app every API
+// but the few it has only by listing them (LISTED_ONLY).
+// "alto.roles" names the OS roles the app can fill, "ai-gateway" or "assistant" (src/lib/roles.ts): the person may pick
 // it for one in Settings. It grants nothing by itself.
 // "alto.startPage": true says a file-based app draws its own start page (src/start): opened without a file, it runs.
 // "alto.movesIn": true says this build moves in what its frame kept for a file on this device, so the shell may move
@@ -85,7 +85,7 @@ export interface ManifestInfo extends BootManifestInfo {
   placement?: "server";
   /**
    * alto.apis: the Alto APIs the app may use (APIS), in a manifest that declares them; undefined for one from before
-   * alto.apis, which every API stays open to.
+   * alto.apis, which may use every API but LISTED_ONLY's (declares).
    */
   apis?: Api[];
   /** alto.permissions: browser features the app's frame gets (FRAME_PERMISSIONS). */
@@ -156,20 +156,22 @@ export interface ManifestInfo extends BootManifestInfo {
  *               after Alto's question naming the app and the file), "files" (the Open and New dialogs, the app's own list of its
  *               files, the Files app's every-file calls), "install" (handing Alto an app to install, which asks
  *               the person itself) and "file-fetch" (env.alto.files.fetch: a LiveWorker calls another file of its
- *               app as the person whose request it serves, workers/cloud/app-runner.ts platformFileFetch).
+ *               app as the person whose request it serves, workers/cloud/app-runner.ts platformFileFetch), and "drafts"
+ *               (alto.drafts: making apps, for the person's assistant alone, whom they pick, src/lib/app-drafts.ts).
  *   "asked"     an optional permission, asked the first time a feature needs it: "ai" (alto.LanguageModel, and the app's
  *               server's model calls: the cloud's Gateway refuses them without it), "microphone" (alto.voice) and
  *               "notifications" (pushing what its LiveWorkers notify() to the person's devices: Alto asks as the app
  *               opens, signed in; src/lib/push.ts), and "agents" (alto.agents: agent sessions on the person's
  *               Agentbase hosts with the app's file open; every start also takes the person's pick in Alto's own sheet,
- *               src/lib/agent-start.ts). "notifications" and "agents" count only where listed: a manifest from before
- *               alto.apis doesn't have them (declares).
+ *               src/lib/agent-start.ts).
+ * "notifications", "agents" and "drafts" count only where listed: a manifest from before alto.apis doesn't have them
+ * (declares).
  * What other fields declare stays theirs: alto.network, alto.actors (and sharing a file), alto.server,
  * alto.connections, alto.storage, alto.openWeb, alto.mcp, and alto.permissions' clipboard-read and local-network.
  * What every app has needs no entry: its own file (alto.liveFile, liveText), its title, errors, updates, restart,
  * Settings, external links and embeds.
  */
-export const APIS = { ai: "asked", microphone: "asked", notifications: "asked", agents: "asked", files: "declared", install: "declared", "sign-in": "declared", "file-fetch": "declared" } as const;
+export const APIS = { ai: "asked", microphone: "asked", notifications: "asked", agents: "asked", drafts: "declared", files: "declared", install: "declared", "sign-in": "declared", "file-fetch": "declared" } as const;
 export type Api = keyof typeof APIS;
 
 /** alto.apis: the names it knows, once each; anything else is ignored (a newer Alto may know it). One that isn't a list declares none. */
@@ -178,10 +180,12 @@ export function parseApis(v: unknown): Api[] {
 }
 
 /**
- * Whether an app whose manifest lists `apis` (undefined: from before alto.apis: every API but "notifications" and
- * "agents", which an app has only by listing them) may use `api`.
+ * Whether an app whose manifest lists `apis` (undefined: from before alto.apis: every API but LISTED_ONLY's) may use
+ * `api`.
  */
-export const declares = (apis: readonly Api[] | undefined, api: Api): boolean => (!apis && api !== "notifications" && api !== "agents") || !!apis?.includes(api);
+export const declares = (apis: readonly Api[] | undefined, api: Api): boolean => (apis ? apis.includes(api) : !LISTED_ONLY.includes(api));
+/** The APIs an app has only by listing them, whatever its manifest is from. */
+const LISTED_ONLY: readonly Api[] = ["notifications", "agents", "drafts"];
 
 /** What a call to an API the manifest doesn't list answers ("not-declared"): the entry to add. */
 export const notDeclared = (api: Api): string =>

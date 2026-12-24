@@ -10,6 +10,7 @@ import { checkIdentity, IdentityError, parseDid, PublisherUnavailableError, upda
 import { BUNDLE_MAX_BYTES, type UpdateEntry } from "../dashboard/src/lib/swbn/updates";
 import { releaseLess, releaseOf, type Deployed, storedDeployed } from "./deploy";
 import { sha256Hex } from "../dashboard/src/lib/swbn/digest";
+import { fileName } from "../dashboard/src/lib/shown-name";
 import { ROLE_HEADER, isPlatformHeader } from "../dashboard/src/lib/cloud-headers";
 import { compareReleases, releaseLabel, sameRelease, type Release } from "../dashboard/src/lib/swbn/release";
 import { addedHosts, hostsText } from "../dashboard/src/lib/swbn/network";
@@ -20,7 +21,7 @@ import { AgentGrants, isRefusal, type AgentGrant, type AgentView, type Refusal a
 import { capRole, clientHeader, type ClientKind, type Via as OAuthVia } from "./oauth";
 import { LIMITS_ACL, linkForKey, linkKey, linkState, linkUntil, liveLinks, makeLink, type AccessEvent, type AccessType, type Link, type Via } from "./acl";
 import { loggedAlarm } from "./alarm-error";
-import { COMPATIBILITY_DATE, COMPATIBILITY_FLAGS, FACET_ATTACHER, backendModules, configVersion, isUnattached, noMethod } from "./runtime";
+import { CLOUD_BACKEND, COMPATIBILITY_DATE, COMPATIBILITY_FLAGS, FACET_ATTACHER, backendModules, configVersion, isUnattached, noMethod } from "./runtime";
 import { Schedules } from "./schedules";
 import { storageNotice, storageNoticeKey, storageWarning } from "./storage-warning";
 import { appNoticeKey, noticeRecipient, noticeText } from "./push";
@@ -31,7 +32,7 @@ import { MAX_AI_REQUEST } from "../dashboard/src/lib/ai-call";
 import { BLOB_LIMITS, BlobError, Blobs, type BlobInfo, type BlobObjects, type BlobRoom } from "./blobs";
 import { mintCall } from "./mint";
 import { MintError } from "./mint-core";
-import { CUSTOM_REFUSALS, MAX_CUSTOM_PER_FILE, type ConnectionInfo, type ConnectionResult, type RefusalCode } from "./connections";
+import { CUSTOM_REFUSALS, MAX_CUSTOM_PER_FILE, textAnswer, type ConnectionInfo, type ConnectionResult, type RefusalCode } from "./connections";
 import { providerOf } from "./providers";
 import { ROOT, type DriveFile } from "./drive";
 import { addressPath } from "../dashboard/src/lib/address";
@@ -43,6 +44,8 @@ import { cleanImage, cleanName } from "./token";
 import { NO_STORE, fail, json } from "./answers";
 import { forkAsk, forkCaller, forkTarget } from "./fork";
 import { shellOnlyCall } from "../dashboard/src/lib/shell-calls";
+import { EXPORTER, EXPORT_LIMITS, STORED, exportRefusal, readme, type ReaderStub, type SpoolStub, type Stored } from "./export";
+import { streamOf, zip, type ZipEntry } from "./zip";
 import { COPIER, COPIER_CLASS, copyDatabase, type CopierStub, type OwnCopierStub } from "./fork-copy";
 import type { KeysRefusal } from "./app-store";
 import { AGENT_REFUSED } from "./names";
@@ -357,6 +360,8 @@ export class AppRunner extends DurableObject<Env> {
       const known = ["grants", "ever", "profiles"].flatMap((k) => Object.keys(this.#kv.get<Record<string, unknown>>(k) ?? {}));
       this.#kv.put("old-people", [...new Set([this.#meta()!.owner, ...known])]);
     }
+    // A download cut off with the instance before this one.
+    this.#dropSpool(this.#kv.get<string>("exporting"));
   }
 
   // --- People's ids (people.ts): the account's on this side, the app's own on the app's. What goes into the facet, and
@@ -494,7 +499,7 @@ export class AppRunner extends DurableObject<Env> {
       // mid-request: the edge tries a read again (workers/cloud/runner-reset.ts). Not an error of the code's.
       if (isRestart(e) || isOldStore(e)) {
         log("runner-cut", { app: call.app, message: (e as Error).message.slice(0, 200) });
-        return resetAnswer();
+        return resetAnswer(request.method);
       }
       // The app's fetch() or its constructor let the refusal through.
       const full = storageFull(e);
@@ -531,7 +536,8 @@ export class AppRunner extends DurableObject<Env> {
       const refused = fromRefused(call.from, liveWorkerId({ host: "cloud", name: target.className, key: target.name }), target, request);
       if (refused) return refused;
     }
-    if (target.call === "_create" && meta) return fail("exists", "This live file exists already.", 409);
+    // Made already: only by the same create sent again (app-entry.ts ?once), so its owner gets the same answer.
+    if (target.call === "_create" && meta && (meta.deleted !== undefined || meta.owner !== user)) return fail("exists", "This live file exists already.", 409);
     if (!meta) {
       // Only alto.liveWorkers.create() makes a LiveWorker; any other path to one that doesn't exist finds nothing.
       if (target.call !== "_create") return fail("no-actor", "This live file does not exist.", 404);
@@ -540,7 +546,7 @@ export class AppRunner extends DurableObject<Env> {
       const record: Deployed | null = call.client.hash ? await store.get(call.client.hash) : null;
       if (!record) return fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash: call.client.hash ?? "" });
       const ok = await store.claimLiveWorker(target.className, target.name, user);
-      if (!ok) return fail("quota", full(), 429);
+      if (!ok) return fail("quota", full(), 507);
       meta = { app: call.app, className: target.className, name: target.name, owner: user };
       this.#kv.put("old-people", []);
       this.#kv.put("meta", meta);
@@ -605,7 +611,7 @@ export class AppRunner extends DurableObject<Env> {
     // its frames send. A CLI may still move a file to Trash and back.
     const cliTrash = call.via === "cli" && (target.call === "_delete" || target.call === "_restore");
     if (target.call && shellOnlyCall(`/actor/-/${target.call}`, request.method) && !call.shell && !cliTrash) {
-      return fail("shell-only", target.call === "_links" || target.call === "_members" ? SHELL_SHARES : "Only Alto itself makes this call. An app can't delete, restore, fork, join or share a file, or change its web access, storage or agents.", 403);
+      return fail("shell-only", target.call === "_links" || target.call === "_members" ? SHELL_SHARES : "Only Alto itself makes this call. An app can't delete, restore, fork, download, join or share a file, or change its web access, storage or agents.", 403);
     }
     if (meta.deleted !== undefined && !(isOwner && trashCall)) {
       return fail("no-actor", "This file was deleted.", 404);
@@ -674,6 +680,8 @@ export class AppRunner extends DurableObject<Env> {
         return this.#upgradeCall(request, meta, isOwner);
       case "_fork":
         return this.#forkCall(request, meta, call, isOwner);
+      case "_export":
+        return this.#exportCall(request, meta, isOwner);
       case "_blank":
         if (request.method !== "GET") return fail("method", "GET.", 405);
         return json({ blank: await this.#blank(meta).catch(() => false) });
@@ -992,6 +1000,7 @@ export class AppRunner extends DurableObject<Env> {
     } catch {
       // It never ran.
     }
+    this.#dropSpool(this.#kv.get<string>("exporting"));
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
   }
@@ -1334,7 +1343,7 @@ export class AppRunner extends DurableObject<Env> {
 
   // --- Fork: a copy of this file as a new one (fork.ts, fork-copy.ts)
 
-  /** This file's database being read for a fork, or measured (#asCopier): the app's facet doesn't start meanwhile (#facet). */
+  /** This file's database being read for a fork or a download, or measured (#asCopier): the app's facet doesn't start meanwhile (#facet). */
   #copying?: Promise<unknown>;
 
   /** This file's facet as the copier: the platform's own class over the facet's storage, with no app code and no network. */
@@ -1364,13 +1373,13 @@ export class AppRunner extends DurableObject<Env> {
    * ends (its calls in flight fail as a restart does, and are tried again), the copier runs in its place, and the app
    * starts again on the next call once `fn` is done.
    */
-  async #asCopier<T>(fn: (copier: OwnCopierStub) => Promise<T>): Promise<T> {
+  async #asCopier<T, Stub = OwnCopierStub>(fn: (copier: Stub) => Promise<T>, copier: () => unknown = () => this.#copier()): Promise<T> {
     while (this.#copying) await this.#copying.catch(() => {});
     const run = (async () => {
       this.#endFacet(FACET_RESTARTED);
       this.#facetBuild = undefined;
       try {
-        return await fn(this.#copier());
+        return await fn(copier() as Stub);
       } finally {
         this.#stopCopier();
       }
@@ -1566,7 +1575,7 @@ export class AppRunner extends DurableObject<Env> {
     const store = this.#store(meta.app);
     if (!(await store.claimLiveWorker(meta.className, meta.name, meta.owner))) {
       await this.#purge(meta);
-      return { error: "quota", message: full(), status: 429 };
+      return { error: "quota", message: full(), status: 507 };
     }
     const id = this.#id(meta);
     let named: DriveFile;
@@ -1586,6 +1595,120 @@ export class AppRunner extends DurableObject<Env> {
     if (home) await store.setHome(meta.owner, meta.className, meta.name).catch(() => {});
     await this.ctx.exports.Inbox.getByName(meta.owner).noteApp(meta.app).catch(() => {});
     return { title: named.name };
+  }
+
+  // --- Download: a copy of this file as a .zip (export.ts, zip.ts)
+
+  /** One of the exporter's classes over the facet `name`: the platform's own code, with no network. */
+  #exporter(name: string, cls: "Reader" | "Spool"): unknown {
+    return this.ctx.facets.get(name, async () => {
+      const worker = this.env.LOADER.get(`alto-exporter:${configVersion({ EXPORTER })}`, async () => ({
+        compatibilityDate: COMPATIBILITY_DATE,
+        mainModule: "exporter.js",
+        modules: { "exporter.js": { js: EXPORTER } },
+        globalOutbound: null,
+      }));
+      return { class: worker.getDurableObjectClass(cls) };
+    });
+  }
+
+  /** Deletes what the download `id` kept of the file until it was sent: what it hasn't sent yet, it can't. */
+  #dropSpool(id: string | undefined) {
+    if (!id) return;
+    try {
+      this.ctx.facets.delete(`export:${id}`);
+    } catch {
+      // There is none.
+    }
+    if (this.#kv.get("exporting") === id) this.#kv.delete("exporting");
+  }
+
+  /** GET _export (export.ts): this file is only read. A new download ends the one before, whose reader may be gone without a word. */
+  async #exportCall(request: Request, meta: Meta, isOwner: boolean): Promise<Response> {
+    const running = this.#running();
+    const refused = exportRefusal(request.method, isOwner, running);
+    if (refused) return fail(refused.code, refused.message, refused.status);
+    this.#dropSpool(this.#kv.get<string>("exporting"));
+    const id = randomId(12);
+    this.#kv.put("exporting", id);
+    try {
+      const blobs = await this.#blobs();
+      const held: BlobInfo[] = [];
+      for (let page = blobs.list(); page.length; page = blobs.list({ after: page.at(-1) })) held.push(...page);
+      if (held.reduce((n, b) => n + b.size, 0) > EXPORT_LIMITS.blobBytes || held.reduce((n, b) => n + b.parts, 0) > EXPORT_LIMITS.blobParts) {
+        this.#dropSpool(id);
+        return fail("too-big", "This file has more than 1 GB of attachments, or too many of them, to download in one piece yet.", 413);
+      }
+      const title = (await this.#named(meta))?.name ?? meta.className;
+      const spool = this.#exporter(`export:${id}`, "Spool") as SpoolStub;
+      await this.#asCopier<void, ReaderStub>(
+        async (reader) => {
+          for (const part of STORED) for (let bytes = await reader.read(part); bytes; bytes = await reader.read(part)) await spool.put(part, bytes);
+        },
+        () => this.#exporter("app", "Reader"),
+      );
+      const made = new Date();
+      const file = {
+        format: "alto-file-copy",
+        formatVersion: 1,
+        made: made.toISOString(),
+        file: { title, id: this.#id(meta), class: meta.className },
+        app: { did: await publicDid(this.ctx.exports, meta.app), version: running!.version, ...(running!.build !== undefined ? { build: running!.build } : {}), bundleHash: running!.bundleHash },
+        // The owner's id in this app, as its data names them.
+        you: (await this.#idsOf([meta.owner]))[meta.owner],
+      };
+      const body = streamOf(this.#sent(id, zip(this.#exported(file, readme(title, file.app.did, file.made), blobs, held, spool), made)));
+      log("file-exported", { app: meta.app, class: meta.className, blobs: held.length });
+      return new Response(body, { headers: { "content-type": "application/zip", ...NO_STORE } });
+    } catch (e) {
+      this.#dropSpool(id);
+      throw e;
+    }
+  }
+
+  /** `bytes` as they are sent; however that ends, the spool goes with it. */
+  async *#sent(id: string, bytes: AsyncGenerator<Uint8Array>): AsyncGenerator<Uint8Array> {
+    try {
+      yield* bytes;
+    } catch (e) {
+      log("export-failed", { app: this.#meta()?.app, error: e instanceof Error ? e.name : "unknown" });
+      throw e;
+    } finally {
+      this.#dropSpool(id);
+    }
+  }
+
+  /** What is in a download, in order. */
+  async *#exported(file: object, words: string, blobs: Blobs, held: BlobInfo[], spool: SpoolStub): AsyncGenerator<ZipEntry> {
+    const text = (name: string, s: string): ZipEntry => ({ name, bytes: (async function* () { yield new TextEncoder().encode(s); })() });
+    const stored = async function* (part: Stored) {
+      for (let n = 0, bytes = await spool.get(part, 0); bytes; bytes = await spool.get(part, ++n)) yield bytes;
+    };
+    yield text("README.txt", words);
+    yield text("file.json", `${JSON.stringify(file, null, 2)}\n`);
+    for (const part of STORED) yield { name: part, bytes: stored(part) };
+    const kept: object[] = [];
+    for (const { key } of held) {
+      // As it is now, and at that version to its end (Blobs.part throws once it is replaced).
+      const info = blobs.head({ read: key });
+      const at = { read: key, version: info?.version };
+      const first = info && (await blobs.part(at, 0));
+      if (!first) continue;
+      yield {
+        name: `blobs/${key}`,
+        stored: true,
+        bytes: (async function* () {
+          yield first;
+          for (let n = 1; n < info.parts; n++) {
+            const part = await blobs.part(at, n);
+            if (!part) throw new Error("An attachment is missing a part.");
+            yield part;
+          }
+        })(),
+      };
+      kept.push({ key, type: info.type, size: info.size, added: new Date(info.at).toISOString() });
+    }
+    yield text("blobs.json", `${JSON.stringify(kept, null, 2)}\n`);
   }
 
   // --- The facet
@@ -1642,7 +1765,7 @@ export class AppRunner extends DurableObject<Env> {
    * running facet without its supervisor asks here first, once a minute (runtime.ts #whenAttached, platformAttach).
    */
   async #facet(): Promise<FacetStub> {
-    // A fork is reading this file's database (#asCopier): the app starts again once it is done.
+    // A fork or a download is reading this file's database (#asCopier): the app starts again once it is done.
     while (this.#copying) await this.#copying.catch(() => {});
     await this.#keysHold(this.#mayRun().running);
     const { meta, running } = this.#mayRun();
@@ -1650,7 +1773,7 @@ export class AppRunner extends DurableObject<Env> {
       compatibilityDate: COMPATIBILITY_DATE,
       compatibilityFlags: [...COMPATIBILITY_FLAGS],
       mainModule: "alto.js",
-      modules: backendModules(code, running.backend?.classes ?? [], { attachFirst: true, storageBytes: LIMITS.storageBytes }),
+      modules: backendModules(code, running.backend?.classes ?? [], { ...CLOUD_BACKEND, storageBytes: LIMITS.storageBytes }),
       limits: { cpuMs: LIMITS.cpuMs, subRequests: FACET_BUDGET.subRequests },
     });
     // The build a facet runs is its runtime's config and the app's bundle: a facet that outlived a deploy of another
@@ -2160,7 +2283,7 @@ export class AppRunner extends DurableObject<Env> {
   async #sendInvite(meta: Meta, who: string, role: GrantRole): Promise<Response | undefined> {
     const all = this.#invites();
     const had = all[who];
-    if (!had && Object.keys(this.#grants().grants).length + Object.keys(all).length >= LIMITS.membersPerLiveWorker) return fail("quota", `This file has reached its limit of ${LIMITS.membersPerLiveWorker} people.`, 429);
+    if (!had && Object.keys(this.#grants().grants).length + Object.keys(all).length >= LIMITS.membersPerLiveWorker) return fail("quota", `This file has reached its limit of ${LIMITS.membersPerLiveWorker} people.`, 507);
     if (!(await this.ctx.exports.Inbox.getByName(meta.owner).sendInvite())) return fail("rate-limited", `At most ${LIMITS.invitesPerHour} invites an hour.`, 429);
     const id = this.#id(meta);
     const directory = this.ctx.exports.Directory.getByName("all");
@@ -2194,9 +2317,9 @@ export class AppRunner extends DurableObject<Env> {
       for (const i of stale) await inbox.removeInvite(i.app, i.id);
       if (stale.length) put = await inbox.addInvite(invite);
     }
-    if (!put) return fail("too-many-invites", `They have ${LIMITS.invitesPendingFromOne} of your invites waiting already: wait for their answer.`, 429);
+    if (!put) return fail("too-many-invites", `They have ${LIMITS.invitesPendingFromOne} of your invites waiting already: wait for their answer.`, 409);
     this.#kv.put("invites", { ...this.#invites(), [who]: { role, at, expiresAt, ...(handle ? { handle } : {}), ...(profile?.name ? { name: profile.name } : {}) } });
-    if (!had) await inbox.add({ app: meta.app, key: inviteNoticeKey(meta.app, id), title: `${ownerHandle ? `@${ownerHandle}` : "Someone"} invited you to ${title ? `“${noticeText(title)}”` : "a file"}`, body: "Accept or decline it in Alto Home.", path: "/", at: now } satisfies Notice);
+    if (!had) await inbox.add({ app: meta.app, key: inviteNoticeKey(meta.app, id), title: `${ownerHandle ? `@${ownerHandle}` : "Someone"} invited you to ${fileName(title) ? `“${fileName(title)}”` : "a file"}`, body: "Accept or decline it in Alto Home.", path: "/", at: now } satisfies Notice);
     return undefined;
   }
 
@@ -2236,7 +2359,7 @@ export class AppRunner extends DurableObject<Env> {
     }
     await this.#endInvite(meta, user);
     if (!accept) return { ok: true };
-    if (Object.keys(this.#grants().grants).length >= LIMITS.membersPerLiveWorker) return { error: "quota", message: `This file has reached its limit of ${LIMITS.membersPerLiveWorker} people.`, status: 429 };
+    if (Object.keys(this.#grants().grants).length >= LIMITS.membersPerLiveWorker) return { error: "quota", message: `This file has reached its limit of ${LIMITS.membersPerLiveWorker} people.`, status: 507 };
     // As the owner's grant does (#membersCall): an editor role lifts a cap they had from before.
     const caps = this.#joinCaps();
     if (invite.role === "editor") delete caps[user];
@@ -2371,7 +2494,7 @@ export class AppRunner extends DurableObject<Env> {
     if (unsaved) return unsaved;
     const role = body?.role ?? "editor";
     if (!isGrantRole(role)) return fail("bad-role", 'role is "editor" or "viewer".', 400);
-    if (liveLinks(links, now).length >= LIMITS_ACL.liveLinks) return fail("quota", `A file has at most ${LIMITS_ACL.liveLinks} live links; revoke one first.`, 429);
+    if (liveLinks(links, now).length >= LIMITS_ACL.liveLinks) return fail("quota", `A file has at most ${LIMITS_ACL.liveLinks} live links; revoke one first.`, 507);
     // expiresIn (ms, up to a year): a shorter or longer life than the 7 days.
     const ttl = typeof body?.expiresIn === "number" && body.expiresIn >= 1000 && body.expiresIn <= 365 * 86400_000 ? body.expiresIn : undefined;
     const made = await makeLink(this.#linkSecret(), role, user, now, undefined, ttl);
@@ -2407,7 +2530,7 @@ export class AppRunner extends DurableObject<Env> {
     const role = cap ?? link.role;
     const meta = this.#meta()!;
     const g = this.#grants();
-    if (Object.keys(g.grants).length >= LIMITS.membersPerLiveWorker) return fail("quota", `This file has reached its limit of ${LIMITS.membersPerLiveWorker} people.`, 429);
+    if (Object.keys(g.grants).length >= LIMITS.membersPerLiveWorker) return fail("quota", `This file has reached its limit of ${LIMITS.membersPerLiveWorker} people.`, 507);
     await this.#agree(user);
     await this.#setRole(meta, user, role, { via: link.id });
     log("joined", { app: meta.app, role });
@@ -2989,7 +3112,7 @@ export class AppRunner extends DurableObject<Env> {
     const owner = provider ? held.user : typeof i.id === "string" && Object.hasOwn(bound, i.id) ? bound[i.id] : undefined;
     if (!owner) return refused("not-found");
     const by = { id: held.user, ...(name ? { name } : {}) };
-    const r: ConnectionResult = await account(owner).call({ app: meta.app, declared, ...(provider ? {} : { liveWorker, by }) }, i.id, i.request);
+    const r = await textAnswer(await account(owner).call({ app: meta.app, declared, ...(provider ? {} : { liveWorker, by }) }, i.id, i.request, true), provider?.refusals);
     log("connection", { app: meta.app, provider: provider?.id ?? "custom", via: "liveworker", ...("ok" in r ? { status: r.ok.status } : { refused: r.refused }) });
     return r;
   }
@@ -3262,7 +3385,7 @@ export class AppRunner extends DurableObject<Env> {
       // A deploy's reset or a dropped connection: the sender retries a 503 (workers/cloud/runner-reset.ts).
       const cut = isRestart(e);
       log(cut ? "webhook-cut" : "webhook-error", { app: meta.app, message: e instanceof Error ? e.message.slice(0, cut ? 200 : undefined) : String(e) });
-      res = cut ? resetAnswer() : fail("backend-error", "The LiveWorker's webhook handler failed.", 500);
+      res = cut ? resetAnswer(request.method) : fail("backend-error", "The LiveWorker's webhook handler failed.", 500);
     }
     log("request", { app: meta.app, kind: "webhook", class: meta.className, status: res.status, ms: Date.now() - started });
     // The sender learns the status and a short body; nothing the app set in headers goes out. Only that much of the

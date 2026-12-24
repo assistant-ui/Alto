@@ -125,7 +125,7 @@ jobs:
     if: ${{ !cancelled() && needs.check.result == 'success' && (needs.check.outputs.person == 'false' || needs.approve.result == 'success') && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
     environment: npm-publish
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
       contents: read
       id-token: write
@@ -169,11 +169,11 @@ jobs:
           # when it never comes, so a publish npm took but never released isn't a green run.
           name=$(tar -xOzf "$RUNNER_TEMP"/pack/*.tgz package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).name')
           version=$(tar -xOzf "$RUNNER_TEMP"/pack/*.tgz package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).version')
-          # At most 5 minutes, well inside the job's timeout-minutes, so a version that never shows ends on this error, not
+          # At most 20 minutes, well inside the job's timeout-minutes, so a version that never shows ends on this error, not
           # as a cancelled run.
-          for _ in $(seq 1 20); do
+          for _ in $(seq 1 80); do
             if [ "$(npm view "$name@$version" version 2>/dev/null)" = "$version" ]; then echo "$name@$version is on npm."; exit 0; fi
             sleep 15
           done
-          echo "::error::npm took $name@$version (exit 0) but doesn't list it after 5 minutes. Look at the package on npmjs.com: a staged version waits for a person to release it."
+          echo "::error::npm took $name@$version (exit 0) but doesn't list it after 20 minutes. Look at the package on npmjs.com: a staged version waits for a person to release it."
           exit 1

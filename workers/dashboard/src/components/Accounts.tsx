@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { Avatar } from "./Avatar";
 import { CLOUD_NAME, useAccounts, type ShellAccount } from "../lib/accounts";
-import { allowedShells, endFileAgent, fileAgents, myHandle, removeShell, setMyHandle, signOut, type AllowedShell, type FileAgent } from "../lib/cloud";
+import { allowedShells, endFileAgent, fileAgents, isUnread, myHandle, removeShell, setMyHandle, signOut, type AllowedShell, type FileAgent } from "../lib/cloud";
 import { signIn } from "../lib/sign-in";
 import { CLOUD } from "../lib/live-workers/model";
 import { addHost, endHostLogin, finishAddHost, hostLogins, removeHost, setDefaultHost } from "../lib/live-workers/saved-hosts";
@@ -95,7 +95,7 @@ export function Accounts({ onClose }: { /** Closes Settings. */ onClose: () => v
             ))}
           </ul>
         ))}
-      {ready && adding && <AddAccount cloudState={cloud.status} onCancel={() => setAdding(false)} onError={setError} />}
+      {ready && adding && <AddAccount cloudState={isUnread(cloud) ? "unread" : cloud.status} onCancel={() => setAdding(false)} onError={setError} />}
       <p className={`${settingsHint} accounts-legal flex gap-3 [&_a]:text-inherit`}>
         <LegalLinks />
       </p>
@@ -327,7 +327,7 @@ function AddAccount({
   onCancel,
   onError,
 }: {
-  cloudState: "signed-in" | "signed-out" | "unavailable" | "loading";
+  cloudState: "signed-in" | "signed-out" | "unavailable" | "unread" | "loading";
   onCancel: () => void;
   onError: (message: string | undefined) => void;
 }) {
@@ -347,7 +347,7 @@ function AddAccount({
       setBusy(false);
     });
   };
-  const cloudNote = cloudState === "signed-in" ? "Signed in" : cloudState === "unavailable" ? "Not available here" : location.host;
+  const cloudNote = cloudState === "signed-in" ? "Signed in" : cloudState === "unread" ? "Can't check your sign-in right now" : cloudState === "unavailable" ? "Not available here" : location.host;
   return (
     <section className="add-account mt-0 mx-0 mb-8 p-4 border border-border rounded-md [.settings_&]:border-t [.settings_&]:border-t-border [&_h2]:mt-0 [&_h2]:mx-0 [&_h2]:mb-1" aria-labelledby="add-account">
       <h2 id="add-account">Add account</h2>

@@ -14,7 +14,7 @@
 //   Events  changed   the artifact made, written or renamed, on the page or by an agent
 //
 // A write says which version of the HTML it changed. When that isn't the artifact's any more, nothing is replaced
-// unseen: it is merged with what changed since, line by line (alto-ui/merge-lines), or refused with the HTML there is
+// unseen: it is merged with what changed since, line by line (alto-ui/given-texts), or refused with the HTML there is
 // now when both changed the same lines. An edit names the text it replaces, so it needs no version.
 //
 // Its events live in the file's SQLite too (@alto-os/sdk/statewire's fileEvents), so a cursor resumes after the
@@ -24,37 +24,41 @@
 import { resource } from "@assistant-ui/tap";
 import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "@alto-os/sdk/statewire";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
-import { mergeLines } from "alto-ui/merge-lines";
+import { GivenTexts } from "alto-ui/given-texts";
 import { useEffect } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { cleanTitle, htmlProblem, KINDS, MAX_CHARS, MAX_TITLE, titleProblem, type Kind, type Problem } from "./kinds";
 
 /** The artifact as the page lists it. `at`: when it was last written. `version`: names this text of its HTML, and no other. */
 export type Artifact = { title: string; kind: Kind; at: number; version: string };
-export type State = { artifact: Artifact | null };
+/** `unfiled`: the artifact was given another title since the file was last named, so its owner's page has yet to name the file so. */
+export type State = { artifact: Artifact | null; unfiled: boolean };
 export type Commands = {
   /** What an empty file holds from now on. One already made answers as made. */
   make(title: string, kind: Kind, html: string): { version: string };
   /** `version`: the one `html` was changed from. Refused as `stale` when the artifact has another. */
   write(html: string, version: string): { version: string };
   rename(title: string): { title: string };
+  /** The file has this title as its name now. */
+  filed(title: string): void;
 };
 /** The artifact's HTML at a version: what the page asks for, and what an agent is given. */
 export type Page = { html: string; version: string };
-
-/** How many of the texts agents were given last are kept, to merge what they write from one. */
-const MAX_GIVEN = 20;
 
 type Sql = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 
 /** The file's artifact, in its SQLite: one row, once it is made. */
 export class Store {
   readonly #sql: Sql;
+  /** The HTML agents were given last. */
+  readonly given: GivenTexts;
 
   constructor(sql: Sql) {
     this.#sql = sql;
     sql(`CREATE TABLE IF NOT EXISTS artifact (one INTEGER PRIMARY KEY CHECK (one = 1), title TEXT NOT NULL, kind TEXT NOT NULL, html TEXT NOT NULL, version TEXT NOT NULL, at INTEGER NOT NULL)`);
-    sql(`CREATE TABLE IF NOT EXISTS given (n INTEGER PRIMARY KEY AUTOINCREMENT, version TEXT NOT NULL UNIQUE, html TEXT NOT NULL)`);
+    // A row while the file's name is behind the title (State.unfiled).
+    sql(`CREATE TABLE IF NOT EXISTS unfiled (one INTEGER PRIMARY KEY CHECK (one = 1))`);
+    this.given = new GivenTexts(sql, "html");
   }
 
   /** The artifact; undefined while the file holds none. */
@@ -78,20 +82,17 @@ export class Store {
     this.#sql(`UPDATE artifact SET html = ?, version = ?, at = ?`, html, version, at);
   }
 
-  rename(title: string) {
+  /** `filed`: the file was named so first. */
+  rename(title: string, filed: boolean) {
     this.#sql(`UPDATE artifact SET title = ?`, title);
+    this.file(filed);
   }
 
-  /** Keeps a text an agent has now, by its version. */
-  give({ html, version }: Page) {
-    this.#sql(`INSERT OR REPLACE INTO given (version, html) VALUES (?, ?)`, version, html);
-    this.#sql(`DELETE FROM given WHERE n <= (SELECT MAX(n) FROM given) - ?`, MAX_GIVEN);
+  file(filed: boolean) {
+    this.#sql(filed ? `DELETE FROM unfiled` : `INSERT OR IGNORE INTO unfiled (one) VALUES (1)`);
   }
-
-  /** The text an agent was given as `version`; undefined once it is too long ago. */
-  given(version: string): string | undefined {
-    const [row] = this.#sql(`SELECT html FROM given WHERE version = ?`, version);
-    return row && String(row.html);
+  unfiled(): boolean {
+    return this.#sql(`SELECT one FROM unfiled`).length > 0;
   }
 }
 
@@ -143,7 +144,7 @@ export function kindOf(kind: unknown): Kind {
 }
 
 const ArtifactsHost = resource((file: File) => {
-  const [state] = useStatewireState<State>(() => ({ artifact: file.store.artifact() ?? null }));
+  const [state] = useStatewireState<State>(() => ({ artifact: file.store.artifact() ?? null, unfiled: file.store.unfiled() }));
   const changed = useMcpEvent({ description: "The artifact made, written or renamed, on the page or by an agent.", payload: CHANGED });
   const { emit } = changed;
   useEffect(() => file.events.attach({ changed: emit }), [file, emit]);
@@ -182,14 +183,22 @@ const ArtifactsHost = resource((file: File) => {
     },
     rename(title: string) {
       // The file itself asks for whoever renamed it, once it knows they may (index.ts rename).
-      if (this.caller !== commands.self) writer(this);
+      const filed = this.caller === commands.self;
+      if (!filed) writer(this);
       const artifact = made();
       const to = titleOf(title);
       if (artifact.title === to) return { title: to };
-      file.store.rename(to);
+      file.store.rename(to, filed);
       artifact.title = to;
+      state.unfiled = !filed;
       file.events.emit("changed", told(artifact, "renamed"), this.caller);
       return { title: to };
+    },
+    filed(title: string) {
+      writer(this);
+      if (made().title !== title) return;
+      file.store.file(true);
+      state.unfiled = false;
     },
   });
 
@@ -213,7 +222,7 @@ const ArtifactsHost = resource((file: File) => {
         execute: () => {
           if (!state.artifact) return { empty: true };
           const { artifact, page } = found();
-          file.store.give(page);
+          file.store.given.give({ version: page.version, text: page.html });
           return { title: artifact.title, kind: artifact.kind, ...page };
         },
       }),
@@ -223,7 +232,7 @@ const ArtifactsHost = resource((file: File) => {
         annotations: { idempotentHint: true },
         execute: async ({ title, kind, html }, { caller }) => {
           const answer = await commands.as(caller).make(title, kind as Kind, html);
-          file.store.give(file.store.page()!);
+          file.store.given.give({ version: answer.version, text: file.store.page()!.html });
           return answer;
         },
       }),
@@ -235,22 +244,19 @@ const ArtifactsHost = resource((file: File) => {
           writer({ caller } as StatewireHost.Ctx);
           const { artifact, page } = found();
           htmlOf(html);
-          /** Refuses the write, with the HTML to make it in: in the words, as not every agent sees more of an error. */
-          const refuse = (why: string) => {
-            file.store.give(page);
-            return new StatewireReject(`${why} Nothing was written. Make your change in the HTML below and write it with version ${page.version}.\n\n${page.html}`, { code: "stale", payload: { version: page.version } });
-          };
-          let next = html;
-          if (html !== page.html && version !== page.version) {
-            if (!version) throw refuse(`This write doesn't say which version of ${artifact.title} was changed.`);
-            const base = file.store.given(version);
-            if (base === undefined) throw refuse(`${artifact.title} has changed, and version ${version} isn't one kept here.`);
-            const both = mergeLines(base, html, page.html);
-            if (both.clash) throw refuse(`Someone else changed the same lines of ${artifact.title} since version ${version}.`);
-            next = both.text;
+          const made = file.store.given.merge(html, version, { version: page.version, text: page.html });
+          if ("refused" in made) {
+            const why = {
+              "no-version": `This write doesn't say which version of ${artifact.title} was changed.`,
+              unknown: `${artifact.title} has changed, and version ${version} isn't one kept here.`,
+              "same-lines": `Someone else changed the same lines of ${artifact.title} since version ${version}.`,
+            }[made.refused];
+            // With the HTML to make it in: in the words, as not every agent sees more of an error.
+            throw new StatewireReject(`${why} Nothing was written. Make your change in the HTML below and write it with version ${page.version}.\n\n${page.html}`, { code: "stale", payload: { version: page.version } });
           }
+          const next = made.text;
           const written = await commands.as(caller).write(next, page.version);
-          file.store.give({ html: next, version: written.version });
+          file.store.given.give({ version: written.version, text: next });
           return { ...written, ...(next !== html && { merged: true, html: next }) };
         },
       }),
@@ -269,7 +275,7 @@ const ArtifactsHost = resource((file: File) => {
           }
           const next = page.html.replace(old_text, () => new_text);
           const written = await commands.as(caller).write(next, page.version);
-          file.store.give({ html: next, version: written.version });
+          file.store.given.give({ version: written.version, text: next });
           return written;
         },
       }),

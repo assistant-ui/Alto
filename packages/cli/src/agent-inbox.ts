@@ -1,6 +1,6 @@
-// A copy of assistant-ui/board packages/cli/src/agent-inbox.ts at 97f774fcbfadc363c1ca5bfca78eac7608db4103: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/agent-inbox.ts at c442be0a99902fc99c0036ee57d8b20bfbf16e50: change it there, then pnpm -C packages/cli sync:board.
 /**
- * The agent inbox (assistant-ui/alto packages/cli, "Handled"; the Alto CLI only, edition.ts): what waits on this agent, as its boards keep it (`GET <board>/agent/
+ * The agent inbox (assistant-ui/alto packages/cli README, "What waits, and when it is handled"; the Alto CLI only, edition.ts): what waits on this agent, as its boards keep it (`GET <board>/agent/
  * inbox`, apps/board/src/engine/agent-inbox.ts). An item closes only with a write tied to it: the board's own rule, a
  * command that names it (`--re <item>`: the `alto-re` header, client.ts), or `alto dismiss <item> '<why>'`.
  *   - `alto inbox`: what waits, any time.

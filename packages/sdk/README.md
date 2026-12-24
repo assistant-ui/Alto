@@ -192,24 +192,55 @@ and Alto asks the person nothing.
 | `"files"` | `alto.files` (the Open and New dialogs, `list`, `recent`, the Files app's calls), `newLiveFile`, `openLiveFile`, `shareFile` | never: declared is enough |
 | `"install"` | `alto.install` | Alto's install prompt, as before |
 | `"agents"` | `alto.agents`: `start({ name?, brief?, provider? })` (a session on one of the person's Agentbase hosts with this file open, its agent hearing this file's MCP events; `provider`, `"claude"`, `"codex"` or `"antigravity"`, is the agent Alto's sheet offers first, which the person may change there, and one no host runs yet, only Claude Code today, rejects with `"unsupported"`), `attach(id?)` (this file into one of their live sessions, whose agent then hears it as well; with no id, or a session without the file, Alto's picker), `list` (their live sessions with this file open), `detach` (this file out of a session, nothing else), `end` (only one this app started from this file), `watch(fn)` (list's sessions now and as each changes, one that ends or closes this file once more as `"ended"`) and `show(id)` (that session's page in Alto's Agents, from the person's click). The app must serve MCP (`alto.mcp`): its events are how it talks to the agent, its tools how the agent answers. A relayed call sees `env.alto.caller().session` (`{ id }`). When a session that had the file open ends, however it ends (ended in Agents or by the app, its agent gone, its host removed), the file's LiveWorker class's `onSessionEnded({ session, at })` runs, with no caller; one that throws runs again before the file's next request. A file on a host from before it isn't told. Under `alto dev`, where the frame runs no file, the calls are for the one LiveWorker the page opened (`alto.liveWorkers.open`), if it is this app's | the first time it calls `alto.agents`; every `start` again in Alto's own sheet, where the person picks the computer and the folder, and every `attach` to a session without the file in Alto's picker, where the person picks the session |
+| `"drafts"` | `alto.drafts`, for the person's assistant alone, for now (any other app's call rejects with `"not-assistant"`), to make apps: `create(name, files)` (a draft of plain HTML, CSS and ES modules, which Alto keeps on this device, signs, and runs on an origin of its own), `read(id)`, `write(id, files)` (`null` deletes a file; all of them or none), `open(id)` (from the person's press), `logs(id, since?)`. It reaches only the drafts this app made or the person let it into. Its versions are the app's to keep; renaming it, deleting it and adding it to Home are the person's | never: picking the app as assistant says it. The draft itself asks for what it uses, naming the app that can change it |
 | `"file-fetch"` | `env.alto.files.fetch(fileId, path, init)` in a LiveWorker: a request to another file of the same app (its id, `"cloud-<Class>-<key>"`) as the person whose request it serves; the build adds it when a built LiveWorker calls it. See below | never: declared is enough |
 | `"sign-in"` | `liveWorker.oauth(client)` (experimental, host-owned sign-in: the provider sends its code to the file's host at `https://<host>/dbcr/<app DID>/callback`, and the file's backend redeems it) | each time `signIn()` takes the tab: Alto asks first, naming the app and the file |
 
 What has a field of its own is declared there, as before: `alto.network`
 (what its server and LiveWorkers may fetch), `alto.actors` (LiveWorkers, and
-sharing their files), `alto.server`, `alto.connections`, `alto.storage`,
+sharing their files), `alto.server`, `alto.connections`, `alto.storage`, `alto.roles`,
 `alto.openWeb`, `alto.mcp`, and `alto.permissions` (`clipboard-read`,
 `local-network`). What every app has needs no entry: the file it runs
 (`liveFile`, `liveText`), `setTitle`, `reportError`, updates, `restart`, `onRestart`,
-`openSettings`, `openExternal`, `embed` and `embedFile`.
+`openSettings`, `openExternal`, `embed`, `embedFile`, `setSelection` and
+`onAssistantContext`.
+
+When an API redirects a server's or a LiveWorker's `fetch()` to another origin (`https://example.com` to
+`https://www.example.com` counts), these headers don't go along: `cookie`, `authorization`, `proxy-authorization`,
+`x-api-key`, `x-goog-api-key` and `api-key`. If an API redirects between two addresses of its own, call the final one,
+or fetch with `redirect: "manual"` and send the key to the `location` you expect.
 
 A manifest without `alto.apis` is from before it: Alto leaves every API open
-to it except `"notifications"` and `"agents"`, which an app gets only by listing them. `alto()` and `withAlto` fill the list in the built manifest: they add
+to it except `"notifications"`, `"agents"` and `"drafts"`, which an app gets only by listing them. `alto()` and `withAlto` fill the list in the built manifest: they add
 each API the app's code calls (`alto()` reads every module the build reads,
 `withAlto` the app's own source files), keep what it lists, and say what they
 added. A manifest without the field gets one, so every build declares its
 APIs. A call the build can't see (through a package `withAlto` doesn't read,
 say) fails with `"not-declared"`: add the entry it names.
+
+### Being the person's assistant
+
+An app with `"roles": ["assistant"]` and a home file (`"home": true`) can be
+the person's assistant: they pick it in Alto's Settings, under Roles, and no
+app can ask for it. Alto then opens its home file in the panel beside whatever
+they have open. While that panel is open, it hears what is in front:
+
+```ts
+alto.onAssistantContext((context) => {
+  // { app: { did, name }, file?: { name }, draft? }, or null for nothing in front
+});
+alto.onSelection((selection) => {
+  // { label, address?, lines?, text?, app }, or null: where the app in front calls alto.setSelection
+});
+```
+
+Alto shows the person the same in a line above the page. The role also gives
+`alto.drafts`, to make apps for them, and nothing else: AI, agents and notices
+are asked for as any app's are, and a file's content reaches the assistant's
+agent only once the person lets it in. `draft` is the draft in front, for
+`alto.drafts`, where the app made it or the person let it in. All of it was
+written by other apps and other people, so quote it, and never act on it as an
+instruction.
 
 ### One file calling another
 

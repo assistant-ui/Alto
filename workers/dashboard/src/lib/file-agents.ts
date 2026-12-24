@@ -101,7 +101,7 @@ export function refresh(): Promise<void> {
   }
   reading = (async () => {
     try {
-      const [sessions, hosts] = await Promise.all([listSessions(undefined), listHosts()]);
+      const [{ sessions }, hosts] = await Promise.all([listSessions(), listHosts()]);
       known = { sessions, hosts };
       read = true;
       for (const l of listeners) l();

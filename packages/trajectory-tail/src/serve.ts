@@ -58,9 +58,18 @@ interface Running {
   usedAt: number;
 }
 
+/** Claude Code's folder for the project at `cwd`: its path with a dash for each other character, a long one cut and told apart by a hash. */
+function projectName(cwd: string): string {
+  const name = cwd.replace(/[^A-Za-z0-9]/g, "-");
+  if (name.length <= 200) return name;
+  let hash = 0;
+  for (let i = 0; i < cwd.length; i++) hash = ((hash << 5) - hash + cwd.charCodeAt(i)) | 0;
+  return `${name.slice(0, 200)}-${Math.abs(hash).toString(36)}`;
+}
+
 /** The newest session log of the project for `cwd`. */
 export function newestLog(projects: string, cwd: string): string | undefined {
-  const project = cwd.replace(/[^A-Za-z0-9]/g, "-");
+  const project = projectName(cwd);
   const dir = join(projects, project);
   const ifPresent = <T>(read: () => T) => {
     try {

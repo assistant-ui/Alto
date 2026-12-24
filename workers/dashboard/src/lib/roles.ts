@@ -5,12 +5,16 @@
 //   nothing.
 // - One app holds each role per person, or none, and then Alto's built-in one serves it. The person picks it in
 //   Alto's Settings, under Roles, and nowhere else: no app can ask for a role or prompt for one.
-// - Only the apps ROLE_APPS lists for a role, by their exact DID, may hold it. A holder it doesn't list (one picked
-//   while Alto had a developer mode) reads as none: Alto's own serves the role.
+// - ROLE_APPS says who may hold each role: the apps it lists, by their exact DID, or any app. A holder that may not
+//   (one picked while Alto had a developer mode) reads as none: Alto's own serves the role.
 //
 // "ai-gateway": the app that serves other apps' AI calls with the person's provider keys. The host sends it each call
 // in the AI SDK gateway's wire protocol (workers/cloud/ai.ts), with the calling app's identity, which the host proves
 // and the shell never sets (workers/cloud/roles.ts).
+//
+// "assistant": the app Alto opens where it opens its own chat, in the panel beside what is open (assistant.ts). The role
+// gives it that place, while the panel is open a glance at what is in front, and alto.drafts (app-drafts.ts), which makes
+// apps for the person. The cloud never calls it.
 
 export const ROLES = {
   "ai-gateway": {
@@ -19,6 +23,12 @@ export const ROLES = {
     builtIn: "Alto",
     hint: "Serves every app's AI calls with your provider keys. The apps that call it never see the keys.",
   },
+  assistant: {
+    /** The one place that names it: every other line that says the word reads it from here. */
+    title: "Assistant",
+    builtIn: "Alto",
+    hint: "Opens from the dock, the top bar and a key (⌘. or Ctrl+.). While it is open, it sees which app and file you have in front, and what you select where the app says it. It can make apps for you, as drafts.",
+  },
 } as const;
 
 export type RoleName = keyof typeof ROLES;
@@ -26,20 +36,34 @@ export type RoleName = keyof typeof ROLES;
 export const isRole = (v: unknown): v is RoleName => typeof v === "string" && Object.hasOwn(ROLES, v);
 
 /**
- * The first-party apps that may hold each role, by exact DID. Not a prefix: Mint gives every
- * store's apps DIDs on Alto's own host (did:web:<host>:mint:<store>:<app>), so a host prefix would let any Mint
- * publisher's app hold a role, and an AI gateway sees every app's prompts.
+ * Who may hold each role: "any" app that says it can, or only these first-party ones, by exact DID. Not a prefix: Mint
+ * gives every store's apps DIDs on Alto's own host (did:web:<host>:mint:<store>:<app>), so a host prefix would let any
+ * Mint publisher's app hold a role, and an AI gateway sees every app's prompts. An assistant sees no more than the
+ * glance (assistant.ts), so anyone's app may be one.
  */
-export const ROLE_APPS: Record<RoleName, readonly string[]> = {
+export const ROLE_APPS: Record<RoleName, readonly string[] | "any"> = {
   "ai-gateway": [
     "did:web:appos.assistant-ui.workers.dev:apps:aigateway",
     "did:web:alto-os.com:apps:aigateway",
   ],
+  assistant: "any",
 };
 
-/** Whether `did` may hold `role`: one ROLE_APPS lists for it. */
+/** Whether `did` may hold `role` (ROLE_APPS). */
 export function mayHoldRole(role: RoleName, did: string): boolean {
-  return ROLE_APPS[role].includes(did);
+  const apps = ROLE_APPS[role];
+  return apps === "any" || apps.includes(did);
+}
+
+/** What a role may need of an app besides naming it: the assistant's panel runs the app's home file. */
+export const lacksHome = (role: RoleName, app: { home?: true }): boolean => role === "assistant" && !app.home;
+
+/**
+ * Whether this device offers `app` for `role` in Settings, and runs it as the assistant: it says it can, it may, and,
+ * for the assistant, it has a home file and the person added it themselves (a link didn't bring it, first-open.ts).
+ */
+export function canHoldRole(role: RoleName, app: { bundleId: string; roles?: RoleName[]; home?: true; fromLink?: string }): boolean {
+  return app.bundleId.startsWith("did:") && !!app.roles?.includes(role) && mayHoldRole(role, app.bundleId) && !lacksHome(role, app) && !(role === "assistant" && app.fromLink);
 }
 
 /** The holders as stored, but only the ones that may hold their role: any other reads as unset (Alto's own). */

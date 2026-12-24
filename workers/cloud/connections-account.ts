@@ -25,6 +25,7 @@ import {
   asRefused,
   customRefusal,
   grantedScopes,
+  textAnswer,
   type ConnectionInfo,
   type ConnectionResult,
   type Provider,
@@ -38,6 +39,7 @@ import {
   type CustomSummary,
   type ProviderSummary,
   type SharedSummary,
+  type StreamedResult,
 } from "./connections";
 import { CustomConnections, type CustomInput, type Sealed } from "./custom-connections";
 import { checkEgress } from "./egress";
@@ -247,7 +249,7 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     return out;
   }
 
-  async #callProvider(p: Provider, caller: Caller, request: unknown): Promise<ConnectionResult> {
+  async #callProvider(p: Provider, caller: Caller, request: unknown): Promise<StreamedResult> {
     const refuse = (code: RefusalCode) => new Refusal(code, p.refusals[code]);
     const session = this.#session(p);
     if (!session) throw refuse("not-configured");
@@ -258,12 +260,13 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     if (!who || !this.#kv.get(this.#key(p.id, "token"))) throw refuse("not-connected");
     if (!policy) throw refuse("ask");
     if (!policy.allowed) throw refuse("denied");
-    const res = await session.send(p.check(request, grantedScopes(declared, policy.scopes), who)).catch((e) => {
+    const req = p.check(request, grantedScopes(declared, policy.scopes), who);
+    const res = await session.send(req).catch((e) => {
       // The provider no longer takes the sign-in: it is gone here too, and the user connects again.
       if (e instanceof Refusal && e.code === "reconnect") this.#forget(p);
       throw e;
     });
-    return { ok: await answerOf(res, p.answerHeader, () => refuse("too-large")) };
+    return { ok: await answerOf(req.method, res, p.answerHeader, () => refuse("too-large")) };
   }
 
   // --- Custom connections (custom-connections.ts)
@@ -320,16 +323,15 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
 
   /**
    * One call of an app's through connection `id`: checked against what the app declares and what the user allowed
-   * it, then made with the user's credential. A provider's id is its name ("github").
+   * it, then made with the user's credential. A provider's id is its name ("github"). The answer's body is passed on as
+   * it arrives (textAnswer reads it): this object serves all of the person's apps, and a few large answers collected
+   * here at once would pass its 128 MB and end every call in it. Without `passOn` the body is text: a caller still on
+   * the version before this, for the minutes after a deploy, can't read any other.
    */
-  async call(caller: Caller, id: unknown, request: unknown): Promise<ConnectionResult> {
-    try {
-      const p = typeof id === "string" ? providerOf(id) : undefined;
-      if (p) return await this.#callProvider(p, caller, request);
-    } catch (e) {
-      return asRefused(e);
-    }
-    return this.#customs.call(caller, id, request);
+  async call(caller: Caller, id: unknown, request: unknown, passOn?: true): Promise<StreamedResult | ConnectionResult> {
+    const p = typeof id === "string" ? providerOf(id) : undefined;
+    const r = p ? await this.#callProvider(p, caller, request).catch(asRefused) : await this.#customs.stream(caller, id, request);
+    return passOn ? r : textAnswer(r, p?.refusals);
   }
 
   /**

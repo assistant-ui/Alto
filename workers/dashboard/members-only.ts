@@ -1,7 +1,7 @@
 // Alto for members only (workers/dashboard/wrangler.jsonc ALTO_MEMBERS_ONLY, set in production for now; AUI-602): signing
 // in and the signed-in cloud routes are for App Store members (workers/dashboard/store.ts). Someone signed out is a
-// guest: Home (/), Explore (/explore), the privacy policy and the terms are the shell as it is with no account, with the
-// code it runs on (worker.ts shellFile). Any other page of the shell offers a guest sign-in, and someone signed in who is
+// guest: Home (/), Explore (/explore), the privacy policy, the terms and the pages of what is on the device
+// (src/lib/shell-paths.ts GUEST_PAGES) are the shell as it is with no account, with the code it runs on (worker.ts shellFile). Any other page of the shell offers a guest sign-in, and someone signed in who is
 // no member gets a page that says so (and at those three addresses the landing page's own), or 403 for a file. A CLI's sign-in is checked by the cloud, which the dashboard asks to (worker.ts
 // membersOnly): 403 not-a-member.
 //
@@ -10,6 +10,7 @@
 // live files by link, app backends by app token, agents' OAuth, files' addresses, and the files below.
 import type { Session } from "aui-auth";
 import { pageAt } from "./explore/pages";
+import { STORE_NAME } from "./src/name";
 import { isStoreMember, normalize } from "./store";
 
 /**
@@ -89,9 +90,9 @@ export function refusal(request: Request, session: Session | null | undefined, e
   }
   if (session) {
     const who = session.user.email ? escape(session.user.email) : "This account";
-    return page(403, `<p>Alto is private for now. ${who} has no access.</p>\n<nav><a href="/explore">Explore</a><form method="post" action="/api/auth/logout"><button>Sign out</button></form></nav>`);
+    return page(403, `<p>Alto is private for now. ${who} has no access yet. Signed out, Alto works on this device.</p>\n<nav><a href="/explore">${STORE_NAME}</a><form method="post" action="/api/auth/logout"><button>Sign out</button></form></nav>`);
   }
   const url = new URL(request.url);
   const back = encodeURIComponent(url.pathname + url.search);
-  return page(401, `<p>Alto is private for now. Sign in with an account that has access.</p>\n<nav><a href="/explore">Explore</a><a id="sign-in" data-deploy-check="refused" href="/api/auth/login?return=${back}">Sign in</a></nav>\n<script type="module" src="${SIGN_IN_SCRIPT}"></script>`);
+  return page(401, `<p>Alto is private for now: a new account has no access yet. Without an account, Alto works on this device.</p>\n<nav><a href="/">Go to Home</a><a id="sign-in" data-deploy-check="refused" href="/api/auth/login?return=${back}">Sign in</a></nav>\n<script type="module" src="${SIGN_IN_SCRIPT}"></script>`);
 }

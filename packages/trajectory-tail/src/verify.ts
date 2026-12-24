@@ -151,7 +151,9 @@ function foldLog(bytes: Buffer, config: ClaudeCodeFoldOptions, { rewind, revive 
     }
     if (revive && tip) {
       append(prompt(tip, "(trajectory-tail verify: back)"));
-      if (!keepsPrefix() || whole.steps.length !== before.length + 1)
+      // Their number alone: the fold keeps the board owner's name over a replay, so a message from before it was known
+      // has it now. What is in them, the chunked runs compare.
+      if (whole.steps.length !== before.length + 1)
         throw new Error("--revive could not restore the original steps after the rewind.");
     }
     const added = Buffer.from(`${lines.slice(originalLines).join("\n")}\n`);

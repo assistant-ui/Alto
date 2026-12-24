@@ -145,6 +145,11 @@ function isTokenCookie(setCookie: string, names: TokenNames): boolean {
   return isTokenName(pair.slice(0, pair.indexOf("=")).trim(), names);
 }
 
+/** Whether a Set-Cookie list takes a sign-in's token cookie away: accounts refused it, or it was nothing's. */
+export function dropsToken(setCookies: string[], names: TokenNames): boolean {
+  return setCookies.some((c) => isTokenCookie(c, names) && /^[^=]*=\s*(;|$)/.test(c));
+}
+
 /** Whether an access token verifies (aui-auth's verifier): its signature, issuer and audience. */
 export type Verify = (accessToken: string) => Promise<boolean>;
 
@@ -230,7 +235,7 @@ const underway = new Map<string, Promise<string[]>>();
  * Resolves a request's session (`run`, aui-auth) with renewals done once: a request that would renew with a token
  * another request in this isolate is renewing waits for it and goes on with its new cookies; one that would renew
  * with a token already exchanged is answered from the record (`prepare`); a renewal is written down (`record`).
- * Answers what `run` answered and the Set-Cookies to send.
+ * Answers what `run` answered, the Set-Cookies to send, and `stale`: the request is older than the browser's cookies.
  */
 export async function renewOnce<T>(
   request: Request,
@@ -239,7 +244,7 @@ export async function renewOnce<T>(
   verify: Verify,
   run: (request: Request) => Promise<T>,
   setCookiesOf: (result: T) => string[],
-): Promise<{ result: T; setCookies: string[] }> {
+): Promise<{ result: T; setCookies: string[]; stale: boolean }> {
   // Whatever reads the cookies from here on (this file, aui-auth) reads the same ones, none a planted __Host- look-alike.
   request = withPlainCookies(request);
   const due = await renewalDue(request, names, verify);
@@ -251,7 +256,7 @@ export async function renewOnce<T>(
       const others = cookiePairs(request.headers.get("cookie")).filter(([name]) => !isTokenName(name, names));
       const header = [...others.map(([n, v]) => `${n}=${v}`), ...[...fresh].map(([n, v]) => `${n}=${v}`)].join("; ");
       const result = await run(withCookieHeader(request, header));
-      return { result, setCookies: [...set.filter((c) => isTokenCookie(c, names)), ...setCookiesOf(result)] };
+      return { result, setCookies: [...set.filter((c) => isTokenCookie(c, names)), ...setCookiesOf(result)], stale: false };
     }
   }
   // The first request to renew with a token here leads; later ones (above) take its cookies.
@@ -264,7 +269,7 @@ export async function renewOnce<T>(
     await record(store, prepared.spends, set, names).catch((e) => console.error("renewal-record", e instanceof Error ? e.message : String(e)));
     const answer = answerCookies(prepared, set, names);
     finish?.(answer);
-    return { result, setCookies: answer };
+    return { result, setCookies: answer, stale: prepared.stale };
   } finally {
     if (finish) {
       finish([]);

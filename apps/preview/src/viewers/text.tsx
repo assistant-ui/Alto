@@ -12,14 +12,16 @@ const COLORED = 300 * 1024;
 const MARKDOWN = new Set(["md", "markdown"]);
 const PROSE = new Set(["", "txt", "md", "markdown", "log", "tex"]);
 
-export default function Text({ reader, onReady, onFail }: ViewerProps) {
-  const { name, size } = reader.original;
+export default function Text({ reader, name, onReady, onFail }: ViewerProps) {
+  const { size } = reader.original;
   const language = extensionOf(name) || name.toLowerCase();
   const [text, setText] = useState<string>();
   const [Document, setDocument] = useState<ComponentType<{ text: string }>>();
   const [view, setView] = useState<"read" | "source">("read");
   const markdown = MARKDOWN.has(extensionOf(name)) && size <= COLORED;
-  const [wrap, setWrap] = useState(PROSE.has(extensionOf(name)));
+  // Until the person says, by what kind of text its name says it is.
+  const [wraps, setWraps] = useState<boolean>();
+  const wrap = wraps ?? PROSE.has(extensionOf(name));
   const tell = useRef({ onReady, onFail });
   tell.current = { onReady, onFail };
   useEffect(() => {
@@ -60,7 +62,7 @@ export default function Text({ reader, onReady, onFail }: ViewerProps) {
             <>
               <span className="fact">{(text.split("\n").length - (text.endsWith("\n") ? 1 : 0)).toLocaleString()} lines</span>
               <span className="pill-line" />
-              <IconButton icon={TextWrapIcon} label="Wrap lines" side="top" on={wrap} onClick={() => setWrap((w) => !w)} />
+              <IconButton icon={TextWrapIcon} label="Wrap lines" side="top" on={wrap} onClick={() => setWraps(!wrap)} />
             </>
           )}
           <CopyButton text={text} label="Copy all" />

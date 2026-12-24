@@ -11,7 +11,7 @@ import { IconButton, ghostButton } from "./Button";
 import { Icon } from "./Icon";
 import { Dialog } from "./Dialog";
 import { Menu, MenuItem } from "./Menu";
-import { Popover } from "./Popover";
+import { HoverPreview } from "alto-ui/hover-preview";
 import { Tabs } from "./Tabs";
 import { PageSkeleton, Skeleton, SkeletonReveal } from "./SkeletonReveal";
 import { ago } from "alto-ui/ago";
@@ -51,7 +51,7 @@ import {
   updateMode,
   updateStatus,
 } from "../lib/updates";
-import { appInfo, appInfoMore, newApp, newAppCard, newAppCards, newAppClose, newAppScroll } from "./looks";
+import { appInfo, appInfoMore, newApp, newAppCard, newAppCards, newAppClose, newAppScroll, previewPanel } from "./looks";
 
 const aboutTag = "about-tag py-0 px-1.5 rounded-[999px] bg-(color:--start-tile) text-muted-foreground text-[length:12px] leading-[18px]";
 
@@ -656,11 +656,11 @@ function Updates({ app }: { app: AppSummary }) {
     <section>
       <h4>
         Updates
-        <Popover
-          aria-label="Check for updates"
-          aria-busy={busy}
-          disabled={busy}
-          onClick={() => run(() => checkForUpdate(app.id, { manual: true }))}
+        {/* The button isn't disabled as it checks: that would take the focus and the pointer from it, and the preview with them. */}
+        <HoverPreview
+          label="Check for updates"
+          pressShows
+          className={`${previewPanel} [&_p]:mt-0.5 [&_p]:mx-0 [&_p]:mb-0 [&_p]:text-muted-foreground`}
           content={
             <div role="status">
               <strong>{busy ? "Checking" : "Check for updates"}</strong>
@@ -669,8 +669,10 @@ function Updates({ app }: { app: AppSummary }) {
             </div>
           }
         >
-          <Icon name="refresh" />
-        </Popover>
+          <button type="button" aria-label="Check for updates" aria-busy={busy} aria-disabled={busy} onClick={() => busy || run(() => checkForUpdate(app.id, { manual: true }))}>
+            <Icon name="refresh" />
+          </button>
+        </HoverPreview>
       </h4>
       <dl className={aboutFacts}>
         <Fact label="Install updates">

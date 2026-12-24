@@ -105,7 +105,7 @@ export function applyGrant(g: Grants, by: string, user: unknown, role: unknown, 
   if (role === null) delete grants[who];
   else if (!isGrantRole(role)) throw new GrantError("bad-role", 'role is "editor" or "viewer".');
   else {
-    if (!(who in grants) && Object.keys(grants).length >= max) throw new GrantError("quota", `This file has reached its limit of ${max} people.`, 429);
+    if (!(who in grants) && Object.keys(grants).length >= max) throw new GrantError("quota", `This file has reached its limit of ${max} people.`, 507);
     grants[who] = role;
   }
   return { owner: g.owner, grants };

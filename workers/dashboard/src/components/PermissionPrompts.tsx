@@ -32,6 +32,7 @@ import { answerConnectPrompt, type ConnectPrompt } from "../lib/dbat";
 import type { DevicePush } from "../lib/push";
 import { errorLine, noticeLine } from "./looks";
 import { answerAgentAttachPrompt, answerAgentStartPrompt, lastPick, type AgentAttachPrompt, type AgentStartPrompt } from "../lib/agent-start";
+import { altoDesktop } from "../lib/alto-desktop";
 import { listHosts, PROVIDER_NAMES, type AgentbaseHostView } from "../lib/agent-sessions";
 
 const installAddress = "install-address block my-2 mx-0 py-2 px-2.5 border border-border rounded-sm not-italic font-normal text-caption leading-[1.5] font-mono wrap-anywhere whitespace-pre-wrap max-h-[8em] overflow-y-auto";
@@ -789,8 +790,8 @@ function AgentStartDialog({ prompt }: { prompt: AgentStartPrompt }) {
           <blockquote className={installAddress}>{prompt.brief}</blockquote>
         </>
       )}
-      {hosts && !hosts.length && <p className={noticeLine}>No computers yet. Get Agentbase for Mac on the Agents page and sign in to it with Alto, then try again.</p>}
-      {hosts && hosts.length > 0 && !online.length && <p className={noticeLine}>None of your computers is online. Open Agentbase on one, then try again.</p>}
+      {hosts && !hosts.length && <p className={noticeLine}>{altoDesktop() ? "No computers yet. Set up this Mac on the Agents page, then try again." : "No computers yet. Get Agentbase for Mac on the Agents page and sign in to it with Alto, then try again."}</p>}
+      {hosts && hosts.length > 0 && !online.length && <p className={noticeLine}>None of your computers is online. Open {altoDesktop() ? "Alto or Agentbase" : "Agentbase"} on one, then try again.</p>}
       {online.length > 0 && (
         <form
           className="agent-start mt-4 flex flex-col gap-3 [&_label]:flex [&_label]:items-center [&_label]:gap-2"

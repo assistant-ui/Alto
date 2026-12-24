@@ -2,6 +2,7 @@
 // (Layout.tsx PhoneTabs) has the same agent rows for the tab shown.
 import { Menu, MenuItem, MenuSeparator, MenuSub } from "./Menu";
 import { AgentDots } from "./AgentDots";
+import { altoDesktop } from "../lib/alto-desktop";
 import { addToSession, removeFromSession, startWithFile, type FileAgents, type TabFile } from "../lib/file-agents";
 import { OPEN_AGENT_SESSION, type AppAgentSession } from "../lib/agent-start";
 
@@ -35,7 +36,7 @@ export function AgentItems({ file, agents, name }: { file: TabFile; agents: File
           </MenuItem>
         ))}
         {!others.length && !hosts.length && (
-          <MenuItem disabled description="Start Agentbase on a computer of yours">
+          <MenuItem disabled description={altoDesktop() ? "Set up this Mac on the Agents page" : "Start Agentbase on a computer of yours"}>
             No sessions or computers online
           </MenuItem>
         )}

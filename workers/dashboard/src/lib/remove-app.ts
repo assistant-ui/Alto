@@ -1,7 +1,7 @@
-// Removing an installed app as the person asked, from Home's Remove or an app that can no longer open: one path for
-// both. The shell's perf reports get, in fixed words and times only, how long the tap took to take the app off Home
-// ("remove app: off Home"), and apart from it, as work nobody waits for, the erase behind it, whole ("erase removed
-// app") and step by step ("erase removed app: load"). A failed one is filed as remove-failed.
+// Removing an installed app as the person asked: one path for every Remove. The shell's perf reports get, in fixed words
+// and times only, the erase behind it, as work nobody waits for: whole ("erase removed app") and step by step ("erase
+// removed app: load"). Home times its own Remove, from the tap until the app is off it (pages/Dashboard.tsx). A failed
+// one is filed as remove-failed.
 //
 // Remove answers at the tap and erases after (removeApps), so that work outlives the page that asked: which
 // apps are being removed, and a failure not shown yet, live here, below any page, and Home reads them as it mounts
@@ -14,6 +14,7 @@ import { firstPartyDids } from "../../app-moves";
 import { fileRemoveFailed, fileShellTiming } from "./error-filing";
 import { liveFilesOf, removeAppWithFiles } from "./live-files";
 import { eraseAppData, type EraseMark } from "./sandbox";
+import { removedAssistant } from "./assistant";
 
 /** How many apps a Remove erases at once: each waits mostly on its own sandbox page, so ten take about as long as three. */
 const REMOVE_AT_ONCE = 4;
@@ -116,9 +117,6 @@ export function takeRemoveFailure(): void {
  * comes back, with the first failure kept until Home shows it. Resolves once all have tried.
  */
 export async function removeApps(apps: Removal[]): Promise<void> {
-  // From the press itself (its event's time) to the paint that has the apps gone: a frame, and what comes after it.
-  const pressed = window.event?.timeStamp ?? performance.now();
-  requestAnimationFrame(() => setTimeout(() => fileShellTiming("remove app: off Home", performance.now() - pressed, "tap")));
   const fresh = apps.filter((a) => !pending.has(a.id)).map((a) => ({ ...a, at: Date.now() }));
   const done = each(fresh.map((a) => a.id), (id) => removeAppTimed(fresh.find((a) => a.id === id)!));
   // Kept once their locks are asked for: another tab hears of them now, and waits behind this one.
@@ -215,6 +213,7 @@ async function removeAppTimed(request: Removal & Kept): Promise<void> {
   const marks: [EraseMark | "check" | "records", number][] = [["check", started]];
   const mark = (step: (typeof marks)[number][0]) => marks.push([step, performance.now()]);
   let failed = false;
+  const was = await getApp(id);
   try {
     await removeAppWithFiles(id, async (app) => {
       // Kept before anything goes: whoever goes on with it, or says it failed, knows.
@@ -222,6 +221,8 @@ async function removeAppTimed(request: Removal & Kept): Promise<void> {
       await eraseAppData(app, mark);
       mark("records");
     }, { install }, local, begun);
+    // The account out of reach: it keeps the role, which reads as none where the app isn't.
+    if (was) void removedAssistant(was).catch(() => {});
   } catch (e) {
     if ((e as { code?: unknown } | null)?.code === "replaced") throw e;
     failed = true;

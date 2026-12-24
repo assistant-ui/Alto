@@ -12,6 +12,7 @@ import { startWork } from "./work";
 import { HttpRangeSource } from "./swbn/range";
 import { BUNDLE_MAX_BYTES } from "./swbn/updates";
 import { bundleUrl } from "./bundle-url";
+import { noAnswer, readRefusal } from "./cloud-refusal";
 import type { AppRef, HostFile } from "./live-workers/hosts";
 import { CLOUD, type Role } from "./live-workers/model";
 import { dpopProof, dpopThumbprint, newDpopKey } from "./live-workers/host-client";
@@ -19,6 +20,7 @@ import { FILE_KEY_HEADER } from "../livefile/protocol";
 import { forgetKeys } from "./kept";
 import { useSyncExternalStore } from "react";
 import { SESSION_ANSWER_MS } from "../../startup";
+import { fileName } from "./shown-name";
 import { RETURN_HASH } from "./sign-in";
 
 /** How long a signed-in request waits for its answer to start before it is sent again. */
@@ -63,6 +65,11 @@ export type Account =
   | { status: "unavailable"; unreachable?: true }
   | { status: "signed-out" }
   | { status: "signed-in"; user: AccountUser };
+
+/** Whether who is signed in couldn't be read: nobody is said to be signed out then. It is read again by itself. */
+export const isUnread = (a: Account): boolean => a.status === "unavailable" && !!a.unreachable;
+/** What a page that needs the account says then. */
+export const UNREAD_WORDS = "Alto can't check your sign-in right now. It tries again by itself.";
 
 let account: Account = { status: "loading" };
 const listeners = new Set<() => void>();
@@ -121,6 +128,10 @@ function set(next: Account) {
 
 /** A sign-in that couldn't be read is read again by the next ask this long after. */
 const SESSION_RETRY_MS = 3_000;
+/** And by itself, waiting twice as long each time up to this: nothing on the page may ask again. */
+const SESSION_RETRY_MAX_MS = 30_000;
+let wait = SESSION_RETRY_MS;
+let rereading: ReturnType<typeof setTimeout> | undefined;
 
 async function readAccount(): Promise<Account> {
   try {
@@ -151,13 +162,22 @@ export function loadAccount(force = false): Promise<Account> {
     reading = false;
     readAt = Date.now();
     set(next);
+    clearTimeout(rereading);
+    if (next.status === "unavailable" && next.unreachable) {
+      rereading = setTimeout(() => void loadAccount(true), wait);
+      wait = Math.min(wait * 2, SESSION_RETRY_MAX_MS);
+    } else wait = SESSION_RETRY_MS;
     return next;
   });
   loading = run;
   return run;
 }
 
-const subscribeAccount = (fn: () => void) => {
+/** Calls `fn` each time the sign-in is read, until the page goes. */
+export const onAccountChanged = (fn: () => void): void => void listeners.add(fn);
+
+/** Calls `fn` as the sign-in state changes, read here or told by another tab; reads it when nothing has yet. */
+export const onAccount = (fn: () => void) => {
   listeners.add(fn);
   void loadAccount();
   return () => void listeners.delete(fn);
@@ -170,7 +190,7 @@ export const accountNow = () => account;
 
 /** The sign-in state, read once; a read that ends before the component subscribes is seen too. */
 export function useAccount(): Account {
-  return useSyncExternalStore(subscribeAccount, accountNow);
+  return useSyncExternalStore(onAccount, accountNow);
 }
 
 /**
@@ -205,7 +225,9 @@ export function signOut() {
   // SIGN_OUT_PUSH_MS, then the logout goes on regardless. One that didn't end in time ends as the next page starts
   // signed out (startPush), and the account drops it when its next push answers 410.
   const pushEnded = import("./push").then((m) => m.endPushForSignOut()).catch(() => {});
-  void Promise.race([pushEnded, new Promise((r) => setTimeout(r, SIGN_OUT_PUSH_MS))]).then(() => form.submit());
+  // What the account alone has on Home goes with it (home-sync.ts).
+  const left = import("./home-sync").then((m) => m.leaveHome()).catch(() => {});
+  void Promise.race([Promise.all([pushEnded, left]), new Promise((r) => setTimeout(r, SIGN_OUT_PUSH_MS))]).then(() => form.submit());
 }
 const SIGN_OUT_PUSH_MS = 1_500;
 
@@ -223,18 +245,19 @@ export class CloudError extends Error {
   }
 }
 
-/** What to say when a request to the cloud got no answer at all: fetch's own words differ by browser ("Failed to fetch", "Load failed"). */
-export const noAnswer = () => (navigator.onLine ? "Alto can't reach the cloud right now. Try again in a moment." : "You're offline. Try again once you're connected.");
-
 async function cloudJson<T>(path: string, init: RequestInit = {}): Promise<T> {
   return cloudAnswer<T>(await fetch(`/api/cloud${path}`, { credentials: "same-origin", cache: "no-store", ...init }));
 }
 
 async function cloudAnswer<T>(res: Response): Promise<T> {
   const type = res.headers.get("content-type") ?? "";
-  if (!type.includes("json")) throw new CloudError("unavailable", `The Alto cloud didn't answer as expected (${res.status}). Try again.`);
-  const body = (await res.json()) as T & { error?: string; message?: string };
-  if (!res.ok) throw new CloudError(body.error ?? "error", body.message ?? `Something went wrong (${res.status}). Try again.`);
+  // A page where JSON should be: no cloud on this shell ("unavailable"), or with a server error, one that is down.
+  if (!type.includes("json")) throw new CloudError(res.status >= 500 ? "unreachable" : "unavailable", `The Alto cloud didn't answer as expected (${res.status}). Try again.`);
+  const body = (await res.json()) as T;
+  if (!res.ok) {
+    const { code, message } = readRefusal(res.status, body, "unreachable");
+    throw new CloudError(code, message);
+  }
   return body;
 }
 
@@ -438,9 +461,12 @@ export interface CloudTrashed {
   app: AppRef;
 }
 
-type CloudTree = { files: HostFile[]; folders: CloudFolder[]; trash: CloudTrashed[] };
+/** An agent session in the person's Trash (GET /actors' `trashedSessions`): it is no app's. */
+export type TrashedSession = { id: string; name: string; deleted: number };
 
-/** The tree as far as it is read: the folders at once, then each app's files as its store answers. */
+type CloudTree = { files: HostFile[]; folders: CloudFolder[]; trash: CloudTrashed[]; /** Null: they couldn't be read. */ sessions: TrashedSession[] | null };
+
+/** The tree as far as it is read: the folders and trashed sessions at once, then each app's files as its store answers. */
 export interface CloudTreeSoFar extends CloudTree {
   /** The apps the person has files of, by DID. */
   apps: ReadonlySet<string>;
@@ -476,8 +502,8 @@ export function dropCloudTreeCache(): void {
   treeRead = undefined;
 }
 
-/** A line of GET /actors?parts (workers/cloud/file-list.ts): the first has the folders and the apps, each other one an app's files. */
-type TreeLine = { folders: CloudFolder[]; apps: string[]; dids?: Record<string, string[]> } | { app: string; files: HostFile[]; trash: CloudTrashed[] } | { app: string; silent: true };
+/** A line of GET /actors?parts (workers/cloud/file-list.ts): the first has the folders, the agent sessions in Trash (null: unread) and the apps, each other one an app's files. */
+type TreeLine = { folders: CloudFolder[]; trashedSessions: TrashedSession[] | null; apps: string[]; dids?: Record<string, string[]> } | { app: string; files: HostFile[]; trash: CloudTrashed[] } | { app: string; silent: true };
 /** The cloud gives up on a store before this: with nothing heard for so long, the connection is gone. */
 const TREE_QUIET_MS = 20_000;
 
@@ -487,12 +513,12 @@ async function readTree(got: (tree: CloudTreeSoFar) => void): Promise<void> {
   const res = await signedInFetch("/api/cloud/actors?parts", { cache: "no-store" });
   if (!res.ok || !res.body || !res.headers.get("content-type")?.includes("ndjson")) {
     // A refusal, or a cloud from before the parts, for the minutes a deploy takes.
-    const { files, folders, trash } = await cloudAnswer<{ files: HostFile[]; folders?: CloudFolder[]; trash?: CloudTrashed[] }>(res);
-    return got({ files: files.map(abs), folders: folders ?? [], trash: (trash ?? []).map(abs), apps: new Set(files.map((f) => f.app.did)), waiting: new Set(), silent: new Set() });
+    const { files, folders, trash, trashedSessions } = await cloudAnswer<{ files: HostFile[]; folders?: CloudFolder[]; trash?: CloudTrashed[]; trashedSessions?: TrashedSession[] | null }>(res);
+    return got({ files: files.map(abs), folders: folders ?? [], trash: (trash ?? []).map(abs), sessions: trashedSessions ?? null, apps: new Set(files.map((f) => f.app.did)), waiting: new Set(), silent: new Set() });
   }
   let tree: CloudTreeSoFar | undefined;
   const take = (line: TreeLine) => {
-    if ("folders" in line) tree = { files: [], folders: line.folders, trash: [], apps: new Set(line.apps), ...(line.dids ? { dids: new Map(Object.entries(line.dids).flatMap(([app, all]) => all.map((did) => [did, app] as const))) } : {}), waiting: new Set(line.apps), silent: new Set() };
+    if ("folders" in line) tree = { files: [], folders: line.folders, trash: [], sessions: line.trashedSessions, apps: new Set(line.apps), ...(line.dids ? { dids: new Map(Object.entries(line.dids).flatMap(([app, all]) => all.map((did) => [did, app] as const))) } : {}), waiting: new Set(line.apps), silent: new Set() };
     else if (tree) {
       const waiting = new Set(tree.waiting);
       waiting.delete(line.app);
@@ -582,7 +608,7 @@ export async function cloudTree(user: string, enough: Enough): Promise<CloudTree
     look();
     read.whole.then(resolve, reject);
   });
-  return { files: tree.files.slice(), folders: tree.folders.slice(), trash: tree.trash.slice() };
+  return { files: tree.files.slice(), folders: tree.folders.slice(), trash: tree.trash.slice(), sessions: tree.sessions && tree.sessions.slice() };
 }
 
 /** Who is in a shared cloud file, its owner first: the first few, of `peopleCount` (GET /api/cloud/actors/people). */
@@ -637,7 +663,7 @@ export async function ownCloudTree(enough: Enough): Promise<{
 }> {
   const acct = await loadAccount().catch(() => ({ status: "unavailable" as const, unreachable: true }));
   const signedIn = acct.status === "signed-in";
-  const none: CloudTree = { files: [], folders: [], trash: [] };
+  const none: CloudTree = { files: [], folders: [], trash: [], sessions: [] };
   let unread = acct.status === "unavailable" && !!acct.unreachable;
   const { files, folders, trash } = signedIn ? await cloudTree(acct.user.id, enough).catch(() => ((unread = true), none)) : none;
   return {
@@ -759,6 +785,7 @@ export interface Invite {
   by: string;
   /** The sender's handle, their verified account. */
   byHandle?: string;
+  /** The file's name, as it shows. */
   title?: string;
   at: number;
   expiresAt: number;
@@ -766,7 +793,7 @@ export interface Invite {
 
 /** The shares waiting on this person's answer: none where there is no cloud. */
 export async function invites(): Promise<Invite[]> {
-  return (await cloudJson<{ invites: Invite[] }>("/invites")).invites;
+  return (await cloudJson<{ invites: Invite[] }>("/invites")).invites.map((i) => ({ ...i, title: fileName(i.title) }));
 }
 
 /** Accepts (the file is theirs as the role it names) or declines (gone for both sides) one invite. */

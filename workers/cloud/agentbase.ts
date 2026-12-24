@@ -32,7 +32,7 @@
 //
 // A host's session ends in Alto when the host says its agent ended.
 //
-// The socket carries JSON { t, … }. From the host: hello { version, platform, providers, folders, sessions },
+// The socket carries JSON { t, … }. From the host: hello { version, platform, providers, folders, sessions, confirms? },
 // session.state { id, state, conversation?, error? }, and the ping `{"t":"ping"}`, which the runtime answers
 // `{"t":"pong"}` without waking the object. To the host: session.start { id, provider, folder?, prompt? } and
 // session.stop { id }. A start or stop waits in `pending` until the host says the session's state, and goes again
@@ -52,7 +52,7 @@ import { FILE_TOKEN_TYPE, signPlatformJwt } from "./token";
 import { OAUTH } from "./oauth";
 import { SESSION_APP } from "./agent-sessions";
 import { DISCORD_REQUIRED } from "./discord";
-import { AGENTBASE_CLIENT } from "./session-core";
+import { AGENTBASE_CLIENT, type SessionCore } from "./session-core";
 import type { Role } from "../dashboard/src/lib/live-workers/model";
 
 export const HOST_ID = /^ah_[A-Za-z0-9_-]{22}$/;
@@ -95,7 +95,11 @@ export interface Hello {
   platform?: string;
   providers?: { kind: string; installed: boolean; version?: string }[];
   folders?: string[];
+  /** Each start waits there until the person says yes in Alto's app on it (harness-sdk's apps/alto-desktop, daemon/gate.ts). */
+  confirms?: true;
 }
+/** `waits`: its start waits there for the person's yes: the host asks for one, and hasn't said a state yet. */
+export type HostSessionView = HostSession & { waits?: true };
 export interface HostView {
   id: string;
   name: string;
@@ -103,7 +107,7 @@ export interface HostView {
   online: boolean;
   lastSeen?: number;
   hello?: Hello;
-  sessions: HostSession[];
+  sessions: HostSessionView[];
   at: number;
 }
 /** `previousHash`: the token the last rotation replaced, good until the next. `tokenAt`: that rotation (else `at`). */
@@ -190,6 +194,8 @@ export class AgentbaseHost extends DurableObject<Env> {
     if (!h || h.owner !== owner) return null;
     const hello = this.#kv.get<Hello>("hello");
     const seen = this.#lastSeen();
+    // A host that asks its person first says nothing of a start until they answered.
+    const waiting = new Set(hello?.confirms ? this.#pending().flatMap((p) => (p.t === "session.start" ? [p.id] : [])) : []);
     return {
       id: h.id,
       name: h.name,
@@ -197,7 +203,9 @@ export class AgentbaseHost extends DurableObject<Env> {
       online: this.#online(),
       ...(seen ? { lastSeen: seen } : {}),
       ...(hello ? { hello } : {}),
-      sessions: Object.values(this.#sessions()).sort((a, b) => b.at - a.at),
+      sessions: Object.values(this.#sessions())
+        .sort((a, b) => b.at - a.at)
+        .map((s) => (waiting.has(s.id) ? { ...s, waits: true as const } : s)),
       at: h.at,
     };
   }
@@ -217,20 +225,19 @@ export class AgentbaseHost extends DurableObject<Env> {
   /**
    * Stops a session's agent: now, or on the host's next connect. A start the host hasn't said a state for yet goes
    * first, so its next connect never starts the agent; the stop still goes, for a start that reached it meanwhile (a
-   * host that never started it answers that it ended).
+   * host that never started it answers that it ended). The session is no longer this host's: what it says of it later
+   * ends nothing, as the person may have put it back from Trash by then.
    */
   stop(owner: string, id: string): boolean {
     const h = this.#host();
     const sessions = this.#sessions();
     const s = sessions[id];
     if (!h || h.owner !== owner || !s) return false;
-    const pending = this.#pending();
-    if (pending.some((p) => p.t === "session.start" && p.id === id)) {
-      this.#kv.put("pending", pending.filter((p) => !(p.t === "session.start" && p.id === id)));
-      delete sessions[id];
-      this.#keepSessions(sessions);
-    }
+    this.#kv.put("pending", this.#pending().filter((p) => !(p.t === "session.start" && p.id === id)));
+    delete sessions[id];
+    this.#keepSessions(sessions);
     this.#ask({ t: "session.stop", id });
+    this.#changed();
     return true;
   }
 
@@ -242,7 +249,7 @@ export class AgentbaseHost extends DurableObject<Env> {
     const h = this.#host();
     if (!h || h.owner !== owner) return false;
     // Its sessions end with it (their files are told), since no agent of theirs runs anywhere now.
-    await Promise.allSettled(Object.keys(this.#sessions()).map((id) => this.ctx.exports.AgentSession.getByName(id).end(owner)));
+    await Promise.all(Object.keys(this.#sessions()).map((id) => this.#end(id, owner)));
     for (const ws of this.ctx.getWebSockets()) {
       try {
         ws.close(REVOKED, "removed");
@@ -306,7 +313,7 @@ export class AgentbaseHost extends DurableObject<Env> {
     if (m.t === "hello") {
       const providers = Array.isArray(m.providers) ? m.providers.slice(0, 8).map((p: Record<string, unknown>) => ({ kind: str(p?.kind, 32) ?? "?", installed: p?.installed === true, ...(str(p?.version, 32) ? { version: str(p.version, 32) } : {}) })) : [];
       const folders = Array.isArray(m.folders) ? m.folders.slice(0, 16).flatMap((f) => (typeof f === "string" ? [f.slice(0, 512)] : [])) : [];
-      this.#kv.put("hello", { version: str(m.version, 32), platform: str(m.platform, 32), providers, folders } satisfies Hello);
+      this.#kv.put("hello", { version: str(m.version, 32), platform: str(m.platform, 32), providers, folders, ...(m.confirms === true ? { confirms: true as const } : {}) } satisfies Hello);
       if (Array.isArray(m.sessions)) for (const s of m.sessions.slice(0, MAX_SESSIONS)) this.#state(s as Record<string, unknown>);
       this.#changed();
       // What the host may have missed: each in order, on this socket.
@@ -329,13 +336,12 @@ export class AgentbaseHost extends DurableObject<Env> {
     const sessions = this.#sessions();
     const s = sessions[id];
     if (!s) return false;
-    // An ended session is deleted (agent-sessions-routes.ts): the host forgets it too. Its agent ended here, so the
-    // session ends in Alto, and its grants with it (the Agents page's list then deletes it).
+    // Its agent ended here, so the session ends in Alto and goes to Trash. The host forgets it.
     if (state === "ended") {
       delete sessions[id];
       const owner = this.#host()?.owner;
       // Its watchers hear it once Alto ended it, so a page that reads the sessions again finds it gone.
-      if (owner) this.ctx.waitUntil(this.ctx.exports.AgentSession.getByName(id).end(owner).catch(() => {}).then(() => this.#changed()));
+      if (owner) this.ctx.waitUntil(this.#end(id, owner).then(() => this.#changed()));
     } else {
       const conversation = str(m.conversation, 64);
       const error = str(m.error, 300);
@@ -343,6 +349,11 @@ export class AgentbaseHost extends DurableObject<Env> {
     }
     this.#keepSessions(sessions);
     return state !== "ended";
+  }
+
+  /** Ends a session in Alto. One that couldn't be is logged, and goes on there: the Agents page lists it, on no host, where its person can end it. */
+  async #end(id: string, owner: string): Promise<void> {
+    await twice(() => this.ctx.exports.AgentSession.getByName(id).end(owner)).catch((e: unknown) => log("session-end-failed", { error: errorKind(e) }));
   }
 
   #ask(p: Pending) {
@@ -494,6 +505,7 @@ export class AgentTrace extends DurableObject<Env> {
     return { rows, more: rows.length === 1000 };
   }
 
+  /** Deletes the log, as its session is deleted (AgentSession #purge). */
   async forget(owner: string) {
     if (this.placement(owner)) await this.ctx.storage.deleteAll();
   }
@@ -618,11 +630,89 @@ export async function registerHost(user: string, exports: any, body: { name?: un
   return json({ id, token: `${id}.${secret}`, name }, 201);
 }
 
-/** The person's hosts, each as AgentbaseHost.view says; a host gone is forgotten. */
+/** Ends a session for its person: to Trash (AgentSession.end), its agent stopped on its host. Answers whether it was going on. */
+export async function trashSession(exports: any, user: string, id: string): Promise<boolean> {
+  const ended: boolean = await exports.AgentSession.getByName(id).end(user);
+  const placed: { host: string } | null = ended ? await exports.AgentTrace.getByName(id).placement(user) : null;
+  // Now, or when the host connects again.
+  if (placed && HOST_ID.test(placed.host)) await exports.AgentbaseHost.getByName(placed.host).stop(user, id);
+  return ended;
+}
+
+/** Deletes a session for good, without Trash, whether it goes on or ended: one that never started. Throws when some of it is left, which Alto then tries again. */
+export async function deleteSession(exports: any, user: string, id: string): Promise<void> {
+  await trashSession(exports, user, id);
+  const session = exports.AgentSession.getByName(id);
+  if ((await session.purge(user)) === "later") throw new Error("The session couldn't be deleted yet.");
+  // Gone before, and still listed.
+  if ((await session.view(user)) === null) await forgetGone(exports, user, id);
+}
+
+/** A session that is no more: its agent's log, if one was left, then where its person's Workspace lists it. */
+async function forgetGone(exports: any, user: string, id: string): Promise<void> {
+  await exports.AgentTrace.getByName(id).forget(user);
+  await exports.Workspace.getByName(user).forgetSession(id);
+}
+
+/** What `call` answers, asked again at once where it failed: an object that restarts for a deploy fails what it was doing. */
+export const twice = <T>(call: () => Promise<T>): Promise<T> => call().catch(call);
+
+/** An error by its class alone: its message can hold what people wrote. */
+export const errorKind = (e: unknown) => (e instanceof Error ? e.name : typeof e);
+
+/** A session as the Agents page lists it (SessionCore.view); one that couldn't be read now as it was last read, marked `unread`. */
+type ListedSession = SessionView | (KeptSession & { unread: true });
+type SessionView = NonNullable<ReturnType<SessionCore["view"]>>;
+/** What a person's Workspace keeps of a session: its view without its agents, its log's count and its files' tools, which nothing may take from a copy. */
+export type KeptSession = Omit<SessionView, "agents" | "logCount" | "files"> & { files: Omit<SessionView["files"][number], "off" | "tools" | "readOnlyTools" | "events">[] };
+
+const keptOf = ({ agents: _a, logCount: _n, files, ...v }: SessionView): KeptSession => ({ ...v, files: files.map(({ off: _o, tools: _t, readOnlyTools: _r, events: _e, ...f }) => f) });
+
+/**
+ * Keeps a session as it was just read, in its person's Workspace: for the list to show when the session can't be read
+ * (liveSessions). `was`: what is kept of it now, when that is known. One that couldn't be kept is kept by the next read.
+ */
+export async function keepSession(exports: any, user: string, v: SessionView, was?: KeptSession): Promise<void> {
+  const kept = keptOf(v);
+  if (JSON.stringify(kept) === JSON.stringify(was)) return;
+  await exports.Workspace.getByName(user).keepSession(kept).catch((e: unknown) => log("session-keep-failed", { error: errorKind(e) }));
+}
+
+/**
+ * The person's sessions that go on, newest first. Only one that says it ended, or that is gone, is left out, so who
+ * reads the list may take one that isn't in it for ended. One that couldn't be read is in it as it was last read
+ * (`unread`), however long that lasts; `unread` beside the list has the ids of those nothing is kept of. Never an
+ * error for all: one that is damaged for good would take the others with it. One noted that ended goes to Trash, and
+ * one gone is forgotten.
+ */
+export async function liveSessions(exports: any, user: string): Promise<{ sessions: ListedSession[]; unread: string[] }> {
+  const noted: { id: string; kept?: KeptSession }[] = await exports.Workspace.getByName(user).notedSessions();
+  let error: unknown;
+  const views: (SessionView | null | undefined)[] = await Promise.all(noted.map(({ id }) => twice(() => exports.AgentSession.getByName(id).view(user) as Promise<SessionView | null>).catch((e: unknown) => void (error = e))));
+  const failed = views.filter((v) => v === undefined).length;
+  if (failed) log("session-read-failed", { sessions: failed, error: errorKind(error) });
+  await Promise.all(
+    views.map(async (v, i) => {
+      const { id, kept } = noted[i]!;
+      try {
+        if (v === null) await forgetGone(exports, user, id);
+        else if (v?.ended !== undefined) await exports.AgentSession.getByName(id).trash(user);
+        else if (v) await keepSession(exports, user, v, kept);
+      } catch (e) {
+        // It stays noted: the next read of the list tries again.
+        log("session-trash-failed", { error: errorKind(e) });
+      }
+    }),
+  );
+  return {
+    sessions: views.flatMap((v, i): ListedSession[] => (v === undefined ? (noted[i]!.kept ? [{ ...noted[i]!.kept!, unread: true as const }] : []) : v && v.ended === undefined ? [v] : [])),
+    unread: noted.flatMap(({ id, kept }, i) => (views[i] === undefined && !kept ? [id] : [])),
+  };
+}
+
+/** The person's hosts, each as AgentbaseHost.view says; a host gone is forgotten. Throws when they can't be read: none is an answer. */
 export async function hostViews(exports: any, user: string): Promise<HostView[]> {
-  const ws = exports.Workspace.getByName(user);
-  // Its Workspace may run the build before hosts for a few minutes after a deploy: none yet.
-  const ids: string[] = await ws.agentbaseHosts().catch(() => []);
+  const ids: string[] = await exports.Workspace.getByName(user).agentbaseHosts();
   const views = await Promise.all(ids.map((id) => exports.AgentbaseHost.getByName(id).view(user) as Promise<HostView | null>));
   for (const [i, v] of views.entries()) if (v === null) await forgetHostOf(exports, user, ids[i]!);
   return views.filter((v): v is HostView => v !== null);
@@ -646,6 +736,7 @@ async function notMember(membership: (user: string) => Promise<Membership>, owne
   return m === "not-member" ? fail("not-a-member", "This host's owner isn't a member of Alto now.", 403) : fail("try-again", "Alto couldn't check membership just now: try again in a minute.", 503);
 }
 
+/** One that stays noted is forgotten when the hosts are next read. */
 const forgetHostOf = (exports: any, user: string, id: string) => exports.Workspace.getByName(user).forgetAgentbaseHost(id).catch(() => {});
 
 /** What POST /agents takes to start a session on a host, checked; a string says what is wrong. */

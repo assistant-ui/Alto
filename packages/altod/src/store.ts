@@ -1,11 +1,13 @@
 // altod's own records, in one SQLite file beside (never inside) the boxes' folders: who owns this host, the shells
 // signed in to it, the builds it keeps, and each LiveWorker file.
-import { existsSync, lstatSync, statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, lstatSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { constants } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { altodCommand } from "./commands.ts";
-import { DBAT_TABLES, type DbatSql, type Deployed } from "./kit.ts";
+import { DBAT_TABLES, type DbatSql, type Deployed, type Login } from "./kit.ts";
 
 export interface Owner {
   /** The user id LiveWorkers see as `user`: made once, never shown as a name. */
@@ -54,6 +56,40 @@ export interface ReportRow {
 /** The most error reports kept per app; the oldest go first. */
 const REPORTS_PER_APP = 200;
 const SQLITE_BUSY = 5;
+const SQLITE_FULL = 13;
+const SQLITE_CANTOPEN = 14;
+/** What opening a database again gives on a full disk: no room for its -shm. SQLite's own words are "disk I/O error". */
+const SQLITE_IOERR_SHMSIZE = 4874;
+
+/** Whether a write failed for want of room on the disk, or in the user's quota there (Node has no code for that one). */
+export function diskFull(e: unknown): boolean {
+  const { code, errno, errcode } = e as { code?: string; errno?: number; errcode?: number };
+  return code === "ENOSPC" || errno === -constants.errno.EDQUOT || errcode === SQLITE_FULL || errcode === SQLITE_IOERR_SHMSIZE;
+}
+
+/**
+ * Whether opening a database in `dataDir` failed for want of room. When the disk can't take one more file, SQLite can't
+ * make the -wal or -shm and says only "unable to open database file", as it does for a folder it may not use: writing a
+ * small file here tells them apart. Ask before closing the database, which may free the room it lacked.
+ */
+export function noRoomToOpen(e: unknown, dataDir: string): boolean {
+  if ((e as { errcode?: number }).errcode !== SQLITE_CANTOPEN) return diskFull(e);
+  const probe = join(dataDir, `probe-${randomUUID()}`);
+  try {
+    try {
+      writeFileSync(probe, "altod", { flag: "wx", mode: 0o600 });
+    } finally {
+      rmSync(probe, { force: true });
+    }
+    return false;
+  } catch (refused) {
+    return diskFull(refused);
+  }
+}
+
+/** Why a database in `dir` didn't open: the disk is full, in words of altod's, or the error as it is. */
+const openingFailed = (e: unknown, dir: string) =>
+  noRoomToOpen(e, dir) ? new Error(`${(e as Error).message}: the disk with ${JSON.stringify(dir)} is full. Free some space there, then try again.`, { cause: e }) : e;
 
 export type Store = ReturnType<typeof openStore>;
 
@@ -91,6 +127,32 @@ export function checkPlace(path: string, ifMissing?: Error): void {
 }
 
 /**
+ * Holds the data folder for one running host until closed: two would each run a box on the same file. The hold is an
+ * open transaction on a database of its own, so the system drops it with the process, however that ends, and a file
+ * left behind holds nothing. A start waits up to a second, so that one of several at once gets it.
+ */
+export function holdFolder(dataDir: string): DatabaseSync {
+  let hold: DatabaseSync;
+  try {
+    hold = new DatabaseSync(pathToFileURL(join(dataDir, "lock.sqlite")), { timeout: 1_000 });
+  } catch (e) {
+    throw openingFailed(e, dataDir);
+  }
+  try {
+    // The transaction never writes, so its journal needn't be a file beside it.
+    hold.exec("PRAGMA journal_mode = MEMORY; BEGIN EXCLUSIVE");
+    return hold;
+  } catch (e) {
+    const why = (e as { errcode?: number }).errcode === SQLITE_BUSY ? undefined : openingFailed(e, dataDir);
+    hold.close();
+    if (why) throw why;
+    throw new Error(
+      `Another altod is running on ${JSON.stringify(dataDir)}, or still stopping. Stop it before you start this one, or give this one a --data folder of its own.`,
+    );
+  }
+}
+
+/**
  * Only init may create a database, and only as altod.sqlite: apposd.sqlite opens only where it exists. Other callers
  * pass their error for a missing host. A command waits up to a second for another process's write. The running host
  * (`serving`) doesn't, once it is open: DatabaseSync would hold up every request.
@@ -113,19 +175,20 @@ export function openStore(path: string, ifMissing?: Error, serving = false) {
     db = new DatabaseSync(at, { timeout: 1_000 });
   } catch (e) {
     if (ifMissing && !existsSync(path)) throw ifMissing;
-    throw e;
+    throw openingFailed(e, dir);
   }
   try {
     const store = initializeStore(db);
     if (serving) db.exec("PRAGMA busy_timeout = 0");
     return store;
   } catch (e) {
+    const why = openingFailed(e, dir);
     try {
       db.close();
     } catch {
       // Keep the original setup error if closing also fails.
     }
-    throw e;
+    throw why;
   }
 }
 
@@ -205,6 +268,12 @@ function initializeStore(db: DatabaseSync) {
     kept: r.kept as number,
   });
 
+  /** What an agent's sign-in keeps under `k`, or undefined once `password` isn't the owner's hash. */
+  const agentRecord = <T>(password: string, k: string): T | undefined => {
+    const r = db.prepare(`SELECT v FROM meta WHERE k = ? AND ${OWNER_PASSWORD} = ?`).get(k, password);
+    return r ? (JSON.parse(r.v as string) as T) : undefined;
+  };
+
   return {
     close: () => db.close(),
 
@@ -264,14 +333,15 @@ function initializeStore(db: DatabaseSync) {
       return changes === 1;
     },
     /**
-     * The owner with a new password. Every shell is signed out with it, and every sign-in on the host's pages and every
-     * app token's cookie ends: all of it, or nothing changes.
+     * The owner with a new password. Every shell and every agent is signed out with it, and every sign-in on the host's
+     * pages and every app token's cookie ends: all of it, or nothing changes.
      */
     changePassword(owner: Owner) {
       db.exec("BEGIN IMMEDIATE");
       try {
         db.prepare("UPDATE meta SET v = ? WHERE k = 'owner'").run(JSON.stringify(owner));
         db.exec("DELETE FROM tokens; DELETE FROM sessions; DELETE FROM brokers; DELETE FROM families; DELETE FROM spent; DELETE FROM shells");
+        db.exec("DELETE FROM meta WHERE k IN ('auth:logins', 'auth:devices')");
         db.exec("COMMIT");
       } catch (e) {
         if (db.isTransaction) db.exec("ROLLBACK");
@@ -328,6 +398,44 @@ function initializeStore(db: DatabaseSync) {
       }));
     },
 
+    /**
+     * The records of the kit's sign-in for agents (agents.ts), `auth:` keys in meta: read and written only while the
+     * owner's password is the one whose hash is `password`, so one made for an old password can't write back what
+     * changePassword ended.
+     */
+    agentRecord,
+    /**
+     * Keeps `v` there. An entry of it that is in `known`, read before, and has gone since stays gone: `altod revoke`
+     * runs in another process, and may end a login between the sign-in's read and this write.
+     */
+    keepAgentRecord(password: string, k: string, v: Record<string, unknown>, known: ReadonlySet<string>) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const now = agentRecord<Record<string, unknown>>(password, k) ?? {};
+        const kept = Object.fromEntries(Object.entries(v).filter(([id]) => id in now || !known.has(id)));
+        db.prepare(`INSERT INTO meta (k, v) SELECT ?, ? WHERE ${OWNER_PASSWORD} = ? ON CONFLICT (k) DO UPDATE SET v = excluded.v`).run(k, JSON.stringify(kept), password);
+        db.exec("COMMIT");
+      } catch (e) {
+        if (db.isTransaction) db.exec("ROLLBACK");
+        throw e;
+      }
+    },
+    /** The agents signed in at `now`, oldest first, each with its refresh token's hash. */
+    logins(now: number): (Login & { refresh: string })[] {
+      const r = db.prepare("SELECT v FROM meta WHERE k = 'auth:logins'").get();
+      const all = r ? Object.values(JSON.parse(r.v as string) as Record<string, Login & { refresh: string }>) : [];
+      return all.filter((l) => l.expiresAt > now).sort((a, b) => a.at - b.at);
+    },
+    /** Signs one agent out, and so ends every token made from its login. */
+    endLogin(id: string): boolean {
+      return db.prepare("UPDATE meta SET v = json_remove(v, ?1) WHERE k = 'auth:logins' AND json_type(v, ?1) IS NOT NULL").run(`$."${id}"`).changes === 1;
+    },
+
+    /** The build of `did` kept last. */
+    newestBuild(did: string): BuildRow | undefined {
+      const r = db.prepare("SELECT * FROM builds WHERE did = ? ORDER BY kept DESC LIMIT 1").get(did);
+      return r ? buildOf(r) : undefined;
+    },
     build(hash: string): BuildRow | undefined {
       const r = db.prepare("SELECT * FROM builds WHERE hash = ?").get(hash);
       return r ? buildOf(r) : undefined;
@@ -381,7 +489,17 @@ function initializeStore(db: DatabaseSync) {
     },
     beginFileDeletion(id: string, did: string): boolean {
       // The trigger records the cleanup in the same transaction that takes the file out of view.
-      if (db.prepare("DELETE FROM files WHERE id = ? AND did = ?").run(id, did).changes) return true;
+      const remove = () => db.prepare("DELETE FROM files WHERE id = ? AND did = ?").run(id, did).changes !== 0;
+      let removed: boolean;
+      try {
+        removed = remove();
+      } catch (e) {
+        if (!diskFull(e)) throw e;
+        // Deleting is how the owner makes room: once checkpointed, the -wal is written over from its start, not grown.
+        db.exec("PRAGMA wal_checkpoint");
+        removed = remove();
+      }
+      if (removed) return true;
       return db.prepare("SELECT 1 FROM file_deletions WHERE id = ? AND did = ?").get(id, did) !== undefined;
     },
     pendingFileDeletions(): string[] {

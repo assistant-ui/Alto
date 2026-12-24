@@ -21,20 +21,21 @@ import {
   type ThreadMessage,
   type ToolCallMessagePartProps,
 } from "@assistant-ui/react";
+import type { JSONValue, LanguageModelV4FilePart, LanguageModelV4Message, LanguageModelV4TextPart, LanguageModelV4ToolCallPart, LanguageModelV4ToolResultPart } from "@ai-sdk/provider";
 import { AskAI } from "../components/AskAI";
 import { IconButton } from "../components/Button";
 import { IconSwap, type IconName } from "../components/Icon";
 import { AllowAiCard, SettingsCard } from "../components/SettingsCard";
 import { Trace, TraceStep } from "../components/Trace";
 import type { SettingsPane } from "../lib/sandbox";
-import type { WireMessage } from "../lib/dev-assistant";
 import { deleteChat, getChat, keepMessage, listChats, onChatDeleted, updateChat, type ChatMessage } from "../lib/chats";
 import { someIdeas } from "../lib/dev-ideas";
 import { chatModel, DEFAULT_CHAT_MODEL } from "../lib/dev-models";
 import { loadRoles, onRolesChanged } from "../lib/roles-account";
 import { useKept } from "../lib/use-kept";
 import { NOT_RUN } from "../../../../packages/sdk/src/tool-loop.ts";
-import { chatError, chatShimmer } from "../components/looks";
+import { ShimmerText } from "alto-ui/kit/shimmer-text";
+import { chatError } from "../components/looks";
 
 /**
  * A tool call in words, as the design system's ToolCall says one: what it does while it is on its way, once it ran
@@ -67,20 +68,20 @@ const said = (message: ThreadMessage) => message.content.flatMap((p) => (p.type 
  * The thread as the model reads it (the AI SDK's messages): each question with what was attached to it, and each
  * answer as its steps, a step's tool calls followed by their results. A call a stop left without a result says so.
  */
-function toWire(messages: readonly ThreadMessage[]): WireMessage[] {
-  const wire: WireMessage[] = [];
+function toWire(messages: readonly ThreadMessage[]): LanguageModelV4Message[] {
+  const wire: LanguageModelV4Message[] = [];
   for (const m of messages) {
     if (m.role === "user") {
-      const content = [...m.content, ...m.attachments.flatMap((a) => a.content ?? [])].flatMap((p): unknown[] => {
+      const content = [...m.content, ...m.attachments.flatMap((a) => a.content ?? [])].flatMap((p): (LanguageModelV4TextPart | LanguageModelV4FilePart)[] => {
         if (p.type === "text") return p.text ? [{ type: "text", text: p.text }] : [];
         // A picture is a data: address; the model takes its bytes in base64.
         const data = p.type === "image" ? /^data:([^;,]+);base64,(.*)$/s.exec(p.image) : null;
-        return data ? [{ type: "file", mediaType: data[1], data: data[2] }] : [];
+        return data ? [{ type: "file", mediaType: data[1]!, data: { type: "data", data: data[2]! } }] : [];
       });
       if (content.length) wire.push({ role: "user", content });
     } else if (m.role === "assistant") {
-      let step: unknown[] = [];
-      let results: unknown[] = [];
+      let step: (LanguageModelV4TextPart | LanguageModelV4ToolCallPart)[] = [];
+      let results: LanguageModelV4ToolResultPart[] = [];
       const end = () => {
         if (step.length) wire.push({ role: "assistant", content: step });
         if (results.length) wire.push({ role: "tool", content: results });
@@ -94,11 +95,11 @@ function toWire(messages: readonly ThreadMessage[]): WireMessage[] {
         } else if (p.type === "tool-call") {
           const { toolCallId, toolName, result } = p;
           step.push({ type: "tool-call", toolCallId, toolName, input: p.args });
-          const output =
+          const output: LanguageModelV4ToolResultPart["output"] =
             result === undefined ? { type: "error-text", value: NOT_RUN }
             : p.isError ? { type: "error-text", value: String(result) }
             : typeof result === "string" ? { type: "text", value: result }
-            : { type: "json", value: result };
+            : { type: "json", value: result as JSONValue };
           results.push({ type: "tool-result", toolCallId, toolName, output });
         }
       }
@@ -471,8 +472,8 @@ function Turn() {
         }
       </MessagePrimitive.GroupedParts>
       {thinking && (
-        <p className={chatShimmer} role="status">
-          Thinking
+        <p role="status">
+          <ShimmerText>Thinking</ShimmerText>
         </p>
       )}
       <MessagePrimitive.Error>

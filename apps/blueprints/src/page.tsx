@@ -164,7 +164,7 @@ export function Screen({ header, foot, children }: { header: ReactNode; foot?: R
 /**
  * Tells Alto what is selected in a screen's text as it changes (alto.setSelection), for the composer at the foot: the
  * words, the screen's own address (`/b/writing?p=14`: the blueprint, the change in front) and the lines of its text they
- * are on. A blueprint read whole numbers its source's lines, a diff its new text's (markdown.tsx, alto-ui/diff's DiffRows:
+ * are on, in words too. A blueprint read whole numbers its source's lines, a diff its new text's (markdown.tsx, alto-ui/diff's DiffRows:
  * data-line, data-last). Anything else selected, or nothing, is null.
  */
 export function reportSelection() {
@@ -176,7 +176,8 @@ export function reportSelection() {
     const a = text.trim() ? lineOf(s!.anchorNode) : null;
     const b = a ? lineOf(s!.focusNode) : null;
     const lines = a && b ? [a, b].flatMap((e) => [Number(e.dataset.line), Number(e.dataset.last ?? e.dataset.line)]) : [];
-    const selection = lines.length ? { address: location.pathname + location.search, lines: [Math.min(...lines), Math.max(...lines)] as [number, number], text } : null;
+    const [first, last] = [Math.min(...lines), Math.max(...lines)];
+    const selection = lines.length ? { label: first === last ? `Line ${first}` : `Lines ${first} to ${last}`, address: location.pathname + location.search, lines: [first, last] as [number, number], text } : null;
     const key = JSON.stringify(selection);
     if (key === said) return;
     said = key;

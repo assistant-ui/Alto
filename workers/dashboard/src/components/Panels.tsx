@@ -278,7 +278,8 @@ export function Split({ id, side, at = "left", size, open, onOpenChange, childre
       }}
     >
       {at === "left" && pane}
-      <Panel id={`${id}-main`} className={panelLook} style={{ overflow: "hidden" }}>
+      {/* While `side` is open the window's edge there is its own, and so is that edge's safe area. */}
+      <Panel id={`${id}-main`} className={panelLook} style={{ overflow: "hidden", ...(open && { [`--safe-${at}`]: "0px" }) }}>
         {children}
       </Panel>
       {at === "right" && pane}

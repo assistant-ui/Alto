@@ -14,9 +14,11 @@ import { resumeRemovals } from "./lib/remove-app";
 import { db, storageBlocked } from "./lib/db";
 import { notice } from "./lib/stale-chunks";
 import { listApps } from "./lib/apps";
+import { CHAT_ENTRY } from "./lib/public-apps";
 import { keepDecisions } from "./lib/decisions";
 import { tellUnsaved } from "./lib/unsaved";
 import { listLiveFiles } from "./lib/live-files";
+import { startHomeSync } from "./lib/home-sync";
 import { loadAccount } from "./lib/cloud";
 import { restoreReturnHash, resumeHandoff } from "./lib/sign-in";
 import { syncAi } from "./lib/ai-account";
@@ -27,6 +29,7 @@ import { dbcrReturn } from "./lib/dbcr";
 import "./tailwind.css";
 import { appMessage } from "./components/looks";
 import { DOCS } from "./name";
+import { STORE_PATH } from "./lib/tab-ids";
 
 // The dev server's shell says so in the browser's tab.
 if (import.meta.env.DEV) document.title += " dev";
@@ -42,6 +45,7 @@ function DbcrCallback() {
 const PathOpen = lazy(() => import("./pages/PathOpen").then((m) => ({ default: m.PathOpen })));
 const FileOpen = lazy(() => import("./pages/FileOpen").then((m) => ({ default: m.FileOpen })));
 const Dev = lazy(() => import("./pages/Dev").then((m) => ({ default: m.Dev })));
+const ChatOpen = lazy(() => import("./pages/ChatOpen").then((m) => ({ default: m.ChatOpen })));
 const DevRun = lazy(() => import("./pages/DevRun").then((m) => ({ default: m.DevRun })));
 const ConnectionSignIn = lazy(() => import("./pages/ConnectionSignIn").then((m) => ({ default: m.ConnectionSignIn })));
 const ShareOpen = lazy(() => import("./pages/ShareOpen").then((m) => ({ default: m.ShareOpen })));
@@ -117,6 +121,8 @@ function start() {
                 {/* Home. */}
                 <Route index element={<Dashboard />} />
                 {/* An open file, then the page its app is on (src/lib/app-url.ts). */}
+                {/* The App Store's tab, until Dec 24, 2026. */}
+                <Route path="apps/store" element={<Navigate to={STORE_PATH} replace />} />
                 <Route path="apps/:id/*" element={<AppRoute />} />
                 <Route path="a/:did/:id" element={<ShareOpen />} />
                 <Route path="a/:did" element={<ShareOpen />} />
@@ -127,6 +133,8 @@ function start() {
                 <Route path="agents/hosts/:host" element={<Agents />} />
                 {/* All the person's apps and files (src/pages/Library.tsx). Reserved, as "agents" is. */}
                 <Route path="library/at/:host/:folder?" element={<Library />} />
+                {/* The unpublished apps are in the store, for who may see them. */}
+                <Route path="library/unpublished" element={<Navigate to={STORE_PATH} replace />} />
                 <Route path="library/:tab?" element={<Library />} />
                 {/* The files the person deleted (src/pages/Trash.tsx). Reserved too. */}
                 <Route path="trash" element={<Trash />} />
@@ -136,8 +144,8 @@ function start() {
                 <Route path="terms" element={<Explore page="terms" />} />
                 {/* The docs as someone types them (worker.ts redirects a page load the same way). */}
                 <Route path="docs/:slug?" element={<DocsMoved />} />
-                {/* Chat: a conversation with the assistant, and /chat/<thread> one already begun (src/pages/Dev.tsx). The same page as a draft's, so the assistant stays as it is across them. Reserved, as "agents" is. */}
-                <Route path="chat/:thread?" element={<Dev />} />
+                {/* Chat: the person's assistant in a tab (src/pages/ChatOpen.tsx), or while that app is switched off, Alto's own chat, and /chat/<thread> one already begun (src/pages/Dev.tsx). The same page as a draft's, so the assistant stays as it is across them. Reserved, as "agents" is. */}
+                <Route path="chat/:thread?" element={CHAT_ENTRY ? <ChatOpen /> : <Dev />} />
                 {/* Where Chat was: Developer's home, and /dev/chat. The drafts and the unpublished apps Developer listed are in Library. */}
                 <Route path="dev" element={<Navigate to="/chat" replace />} />
                 <Route path="dev/chat/:thread?" element={<ChatMoved />} />
@@ -170,6 +178,7 @@ function start() {
   requestAnimationFrame(() => {
     startUpdateChecks();
     void startHosts();
+    startHomeSync();
     // Signed in: this device's AI key and each app's AI grant and limit reach the account.
     void loadAccount().then((a) => {
       if (a.status === "signed-in") void syncAi();

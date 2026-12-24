@@ -4,7 +4,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { validateHeaderValue } from "node:http";
 import { checkedGet, systemLookup, type Lookup } from "./egress.ts";
-import { b64url, dpopKey, sha256, type ReplayStore } from "./dpop.ts";
+import { b64url, clocksDiffer, dpopKey, sha256, type ReplayStore } from "./dpop.ts";
 import { HOST_API, cookieOf } from "./kit.ts";
 import { checkPassword, lockout } from "./password.ts";
 import type { Sessions } from "./session.ts";
@@ -41,6 +41,7 @@ export interface SignInOptions {
   signedIn?: (request: Request, sid: string) => Promise<string[]>;
   /** Cookies to set at sign-out. */
   signedOut?: (request: Request) => Promise<string[]>;
+  log: (line: string) => void;
 }
 
 interface Client {
@@ -69,6 +70,7 @@ interface Code {
 }
 
 export type Authorized = { hash: string; row: TokenRow };
+export type SignIn = ReturnType<typeof createSignIn>;
 
 const isLoopback = (host: string) => host === "localhost" || host === "127.0.0.1" || host === "[::1]";
 
@@ -102,26 +104,27 @@ export function createSignIn(options: SignInOptions) {
     return own;
   };
 
+  /** Checks the password typed on one of the host's pages against `password`, the owner's hash. Undefined when it's right, else what the page answers. */
+  async function wrongPassword(request: Request, typed: string | null, password: string): Promise<{ status: number; error: string } | undefined> {
+    const guard = guardOf(request);
+    const refused = await guard.take();
+    if (refused) return { status: 429, error: refused };
+    let right = false;
+    try {
+      right = await checkPassword(typed ?? "", password);
+    } finally {
+      if (right) guard.right();
+      else guard.wrong();
+    }
+    return right ? undefined : { status: 401, error: "That isn't the password." };
+  }
+
   const prune = () => {
     const t = now();
     for (const [k, c] of codes) if (c.expires <= t) codes.delete(k);
   };
 
-  const mac = (body: string) => createHmac("sha256", requestKey).update(body).digest();
-  const seal = (p: Pending) => {
-    const body = Buffer.from(JSON.stringify(p)).toString("base64url");
-    return `${body}.${mac(body).toString("base64url")}`;
-  };
-  /** The request a form names, if this process signed it and it hasn't expired. */
-  const unseal = (sealed: string): Pending | undefined => {
-    const [body, sig] = sealed.split(".");
-    if (!body || !sig || sealed.length > 8 * 1024) return undefined;
-    const got = Buffer.from(sig, "base64url");
-    const want = mac(body);
-    if (got.length !== want.length || !timingSafeEqual(got, want)) return undefined;
-    const p = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as Pending;
-    return p.expires > now() ? p : undefined;
-  };
+  const { seal, open: unseal } = sealer<Pending>(now);
 
   async function clientOf(clientId: string): Promise<Client> {
     const cached = clients.get(clientId);
@@ -245,17 +248,8 @@ export function createSignIn(options: SignInOptions) {
     if (form.get("decision") === "deny") return back(p.redirectUri, { error: "access_denied", state: p.state });
     const owner = store.owner();
     if (!owner) return page(503, errorPage("This host has no owner yet. README.md says how to set it up."));
-    const guard = guardOf(request);
-    const refused = await guard.take();
-    if (refused) return page(429, approvePage(id, p.client, owner.name, refused), new URL(p.redirectUri).origin);
-    let right = false;
-    try {
-      right = await checkPassword(form.get("password") ?? "", owner.password);
-    } finally {
-      if (right) guard.right();
-      else guard.wrong();
-    }
-    if (!right) return page(401, approvePage(id, p.client, owner.name, "That isn't the password."), new URL(p.redirectUri).origin);
+    const wrong = await wrongPassword(request, form.get("password"), owner.password);
+    if (wrong) return page(wrong.status, approvePage(id, p.client, owner.name, wrong.error), new URL(p.redirectUri).origin);
     // The owner typed the password on this host's own page: signed in here too, so the shell's apps get their tokens.
     const cookies = await signInHere(request, owner.password);
     if (!cookies) return page(401, approvePage(id, p.client, owner.name, PASSWORD_CHANGED), new URL(p.redirectUri).origin);
@@ -296,17 +290,8 @@ export function createSignIn(options: SignInOptions) {
     const to = returnPath(form.get("return"));
     const owner = store.owner();
     if (!owner) return page(503, errorPage("This host has no owner yet. README.md says how to set it up."));
-    const guard = guardOf(request);
-    const refused = await guard.take();
-    if (refused) return page(429, loginPage(to, owner.name, refused));
-    let right = false;
-    try {
-      right = await checkPassword(form.get("password") ?? "", owner.password);
-    } finally {
-      if (right) guard.right();
-      else guard.wrong();
-    }
-    if (!right) return page(401, loginPage(to, owner.name, "That isn't the password."));
+    const wrong = await wrongPassword(request, form.get("password"), owner.password);
+    if (wrong) return page(wrong.status, loginPage(to, owner.name, wrong.error));
     const cookies = await signInHere(request, owner.password);
     if (!cookies) return page(401, loginPage(to, owner.name, PASSWORD_CHANGED));
     return seeOther(`${origin}${to}`, cookies);
@@ -334,8 +319,8 @@ export function createSignIn(options: SignInOptions) {
     // A code is good once, whatever happens next.
     codes.delete(code);
     if (!entry || entry.expires <= now()) return fail("invalid_grant", "The code is unknown, used or expired.");
-    const jkt = await dpopKey({ proof: request.headers.get("dpop"), method: "POST", url: `${origin}${HOST_API}/token`, now: now() }, replay);
-    if (!jkt) return fail("invalid_dpop_proof", "Send a DPoP proof (ES256) for this request.");
+    const proof = await dpopKey({ proof: request.headers.get("dpop"), method: "POST", url: `${origin}${HOST_API}/token`, now: now() }, replay);
+    if (!proof || "aheadS" in proof) return fail("invalid_dpop_proof", proof ? clocksDiffer(proof.aheadS) : "Send a DPoP proof (ES256) for this request.");
     if (form.get("client_id") !== entry.clientId || form.get("redirect_uri") !== entry.redirectUri)
       return fail("invalid_grant", "The code was issued to another client or redirect_uri.");
     const clientOrigin = new URL(entry.clientId).origin;
@@ -344,7 +329,7 @@ export function createSignIn(options: SignInOptions) {
     if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) || (await sha256(verifier)) !== entry.challenge)
       return fail("invalid_grant", "The code_verifier doesn't match.");
     const accessToken = b64url(randomBytes(32));
-    if (!store.addToken(entry.password, await sha256(accessToken), { jkt, clientId: entry.clientId, clientOrigin, created: now() }))
+    if (!store.addToken(entry.password, await sha256(accessToken), { jkt: proof.jkt, clientId: entry.clientId, clientOrigin, created: now() }))
       return fail("invalid_grant", "This host's password changed after the sign-in was approved. Sign in again.");
     const name = store.owner()?.name;
     return Response.json(
@@ -364,16 +349,22 @@ export function createSignIn(options: SignInOptions) {
     const row = store.token(hash);
     if (!row) return refuse(401, "invalid_token", "This host no longer takes this sign-in. Sign in to it again from Alto.");
     const path = new URL(request.url).pathname;
-    const jkt = await dpopKey(
+    const proof = await dpopKey(
       { proof: request.headers.get("dpop"), method: request.method, url: `${origin}${path}`, accessToken, jkt: row.jkt, now: now() },
       replay,
     );
-    if (!jkt) return refuse(401, "invalid_dpop_proof", "Send a fresh DPoP proof for this request from the key this sign-in is bound to.");
+    if (!proof || "aheadS" in proof)
+      return refuse(401, "invalid_dpop_proof", proof ? clocksDiffer(proof.aheadS) : "Send a fresh DPoP proof for this request from the key this sign-in is bound to.");
     if (request.headers.get("origin") !== row.clientOrigin) return refuse(403, "wrong-origin", `This sign-in serves ${row.clientOrigin} only.`);
     const t = now();
     if (t - (lastUsed.get(hash) ?? 0) > 60_000) {
       lastUsed.set(hash, t);
-      store.usedToken(hash, t);
+      try {
+        store.usedToken(hash, t);
+      } catch (e) {
+        // Only `altod devices` shows it, so a full disk doesn't fail the call. The next try, and log line, is a minute away.
+        options.log(`could not record when a device was last used: ${(e as Error).message}`);
+      }
     }
     return { hash, row };
   }
@@ -387,10 +378,35 @@ export function createSignIn(options: SignInOptions) {
     logout,
     token,
     verify,
+    wrongPassword,
     revoke: (auth: Authorized) => {
       store.revokeToken(auth.hash);
       lastUsed.delete(auth.hash);
       return new Response(null, { status: 204, headers: cors() });
+    },
+  };
+}
+
+/**
+ * Requests anyone may make, handed back to them signed by this process, so the host holds none of them however many are
+ * made. `open` gives one back if this sealer signed it and it hasn't expired.
+ */
+export function sealer<T extends { expires: number }>(now: () => number) {
+  const key = randomBytes(32);
+  const mac = (body: string) => createHmac("sha256", key).update(body).digest();
+  return {
+    seal(v: T): string {
+      const body = Buffer.from(JSON.stringify(v)).toString("base64url");
+      return `${body}.${mac(body).toString("base64url")}`;
+    },
+    open(sealed: string): T | undefined {
+      const [body, sig] = sealed.split(".");
+      if (!body || !sig || sealed.length > 8 * 1024) return undefined;
+      const got = Buffer.from(sig, "base64url");
+      const want = mac(body);
+      if (got.length !== want.length || !timingSafeEqual(got, want)) return undefined;
+      const v = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as T;
+      return v.expires > now() ? v : undefined;
     },
   };
 }
@@ -429,7 +445,7 @@ export async function readBytes(source: Request | Response, max: number): Promis
   return out;
 }
 
-const escape = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+export const escape = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** Where /login goes back to: a path on this host, never another site (`//x`, `/\\x`). */
 function returnPath(raw: string | null): string {
@@ -443,13 +459,13 @@ function returnPath(raw: string | null): string {
   }
 }
 
-function seeOther(location: string, cookies: string[]): Response {
+export function seeOther(location: string, cookies: string[]): Response {
   const headers = new Headers({ location, "cache-control": "no-store", "referrer-policy": "no-referrer" });
   for (const c of cookies) headers.append("set-cookie", c);
   return new Response(null, { status: 303, headers });
 }
 
-function page(status: number, body: string, formTarget?: string): Response {
+export function page(status: number, body: string, formTarget?: string): Response {
   return new Response(body, {
     status,
     headers: {
@@ -474,6 +490,7 @@ const STYLE = `
   b { color: #ededed; font-weight: 400; }
   label { display: block; font-size: 13px; color: #929292; margin-bottom: 6px; }
   input { box-sizing: border-box; width: 100%; height: 44px; background: #0a0a0a; color: #ededed; border: 1px solid rgb(255 255 255 / 0.18); border-radius: 4px; padding: 0 12px; font: inherit; }
+  input + label { margin-top: 16px; }
   input:focus-visible, button:focus-visible { outline: 2px solid #ededed; outline-offset: 2px; }
   .row { display: flex; gap: 8px; margin-top: 16px; }
   button { flex: 1; height: 44px; border-radius: 4px; font: inherit; cursor: pointer; transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1); }
@@ -484,7 +501,7 @@ const STYLE = `
   .error { color: #ff8a8a; margin: 12px 0 0; font-size: 13px; }
 `;
 
-function shell(title: string, inner: string): string {
+export function shell(title: string, inner: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)}</title><style>${STYLE}</style></head><body><main>${inner}</main></body></html>`;
 }
 
@@ -530,6 +547,6 @@ function loginPage(to: string, owner: string, error?: string): string {
   );
 }
 
-function errorPage(message: string): string {
+export function errorPage(message: string): string {
   return shell("Sign-in stopped · altod", `<p class="label">altod / Sign in</p><h1>Sign-in stopped.</h1><p>${escape(message)}</p>`);
 }

@@ -4,13 +4,15 @@
 import { randomBytes } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { createWorker } from "@assistant-ui/pinboard";
+import { SandboxError } from "@assistant-ui/pinboard/sandbox";
 import { Hono } from "hono";
+import { createAgents, signInEnded, type AgentCaller } from "./agents.ts";
 import { bundleForDownload, keepBundle, keptBuild } from "./bundles.ts";
 import { altodCommand } from "./commands.ts";
 import { createAppTokens } from "./dbat.ts";
 import { b64url, replayStore } from "./dpop.ts";
 import { systemLookup, type Lookup } from "./egress.ts";
-import { CAPACITY_REFUSAL, REFUSAL_HEADER, boxDir, fileObject, hostDir, type ActiveFile, type BoxLimits } from "./files.ts";
+import { AGENT_HEADER, CAPACITY_REFUSAL, DEFAULT_STORAGE_MB, REFUSAL_HEADER, armSchedules, boxDir, fileObject, hostDir, type ActiveFile, type BoxLimits } from "./files.ts";
 import {
   APP_HEADER,
   BLOB_LIMITS,
@@ -21,6 +23,7 @@ import {
   MAX_BUNDLE_BYTES,
   TokenError,
   appPreflight,
+  cliUrlApp,
   directAppOrigin,
   hostOrigin,
   parseDid,
@@ -37,7 +40,8 @@ import { createSessions } from "./session.ts";
 import { cors, createSignIn, readBytes, type Authorized } from "./signin.ts";
 import { ROLE_CAP_HEADER, roleCapOf } from "../../../workers/dashboard/src/lib/cloud-headers.ts";
 import { releaseLabel } from "../../../workers/dashboard/src/lib/swbn/release.ts";
-import { fileMinute, openStore, storePath, type FileRow, type Store } from "./store.ts";
+import { checkPlace, fileMinute, holdFolder, openStore, storePath, type FileRow, type Store } from "./store.ts";
+import { createWakes, type NotWoken } from "./wakes.ts";
 
 export interface AltodOptions {
   /** Where altod keeps everything: its records, the builds, each file's box folder and the host's folder for it. */
@@ -49,6 +53,8 @@ export interface AltodOptions {
   /** Says it's on the owner's own network (alto_local_network): its apps' frames get the local network. */
   localNetwork?: boolean;
   limits?: Partial<BoxLimits>;
+  /** The most each file's own SQLite may hold: the cloud's 256 MB unless given. */
+  storageBytes?: number;
   /** How long a file's box stays up with no requests. */
   idleTimeoutMs?: number;
   sweepIntervalMs?: number;
@@ -60,16 +66,37 @@ export interface AltodOptions {
   log?: (line: string) => void;
 }
 
-export const DEFAULT_LIMITS: BoxLimits = { callMs: 10_000, memoryMb: 256 };
+/** callMs: over the 25 seconds an agent's wait_for_events may take, as a call past it stops the file's box for everyone on it. */
+export const DEFAULT_LIMITS: BoxLimits = { callMs: 30_000, memoryMb: 256 };
 /** The cloud's cap on an RPC's body. */
 const RPC_BYTES = 1024 * 1024;
 /** The most of a request the host reads for a file's own fetch(). */
 const FETCH_BYTES = 16 * 1024 * 1024;
 const REPORTS_BYTES = 256 * 1024;
+/** What this log takes of the lines each file's app prints and its streams' errors, of each file's schedule errors, and of each app's page errors, in LOG_MS from the first. */
+const LOG_BYTES = 256 * 1024;
+/** The most of one such line, in characters: what Pinboard's sandbox cuts a printed line to. */
+const LOG_LINE = 16_384;
+const LOG_MS = 5 * 60_000;
+/** The most files woken at once for their schedules. One box slot is left to people's calls. */
+const WAKES_AT_ONCE = 4;
 const CLASS_RE = /^[A-Z][A-Za-z0-9_]{0,63}$/;
 const INTERNAL = "http://altod.internal/file";
 /** The door for an app's own calls, with its app token (the spec: `/api/cloud/app/v1/…` on every host). */
 const APP_API = "/api/cloud/app/v1";
+/** The door for an agent's calls to a file, with its login's app token: the address Alto's CLI gives a file on any host. */
+const AGENT_API = "/api/cloud/cli/app";
+
+/** Whether a path inside a file is under its MCP server's segment, /mcp, in any case or percent-encoding (workers/cloud/app-runner.ts isMcpPath). */
+function isMcpPath(first: string): boolean {
+  try {
+    return decodeURIComponent(first).toLowerCase() === "mcp";
+  } catch {
+    return false;
+  }
+}
+/** What a stream whose sign-in has ended fails with. */
+const SIGN_IN_ENDED = new Error("The sign-in this answer was streaming to has ended.");
 
 export type Altod = Awaited<ReturnType<typeof createAltod>>;
 
@@ -115,18 +142,36 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
     callMs: options.limits?.callMs ?? DEFAULT_LIMITS.callMs,
   };
   const now = options.now ?? Date.now;
-  const log = options.log ?? ((line: string) => console.error(`[altod] ${line}`));
+  const print = options.log ?? ((line: string) => console.error(`[altod] ${line}`));
+  // All of altod's and Pinboard's log lines go through here, as any of them may quote an app, a page or a site.
+  const log = (line: string, error?: unknown) => print(printable(line) + (error === undefined ? "" : `: ${printableError(error)}`));
+  const appLog = createAppLog(log);
+  // Apart from what the app prints, which would hide why its schedules failed.
+  const scheduleError = (id: string, line: string) => appLog.line(`schedule error in ${id}`, line);
   const maxBoxes = options.maxBoxes ?? 32;
   const { dataDir } = options;
   const noOwner = new Error(
     `altod has no owner in ${dataDir}. Run: ${altodCommand("init", dataDir)}`,
   );
-  const store = openStore(storePath(dataDir), noOwner, true);
+  const path = storePath(dataDir);
+  // Held before anything there is opened; a folder without a host gets no lock file.
+  checkPlace(path, noOwner);
+  const hold = holdFolder(dataDir);
+  startup.defer(() => hold.close());
+  const store = openStore(path, noOwner, true);
   startup.defer(() => store.close());
   if (!store.owner()) throw noOwner;
   const activeFiles = new Map<string, ActiveFile>();
+  const wakes = createWakes({
+    now,
+    atOnce: Math.max(1, Math.min(WAKES_AT_ONCE, maxBoxes - 1)),
+    wake: wakeFile,
+    log,
+    scheduleError,
+  });
   async function finishDeletion(id: string) {
     if (!parseHostLiveWorkerId(id)) throw new Error("Invalid file id in the deletion queue.");
+    wakes.set(id, null);
     await activeFiles.get(id)?.close();
     await rm(boxDir(dataDir, id), { recursive: true, force: true });
     await rm(hostDir(dataDir, id), { recursive: true, force: true });
@@ -136,7 +181,7 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
     try {
       await finishDeletion(id);
     } catch (e) {
-      log(`could not finish deleting ${printable(id)}: ${printable(String(e))}`);
+      log(`could not finish deleting ${id}: ${String(e)}`);
     }
   }
   const sessions = createSessions({ store, now });
@@ -155,7 +200,9 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
     sessions,
     signedIn: (request, sid) => appTokens.brokerCookies(request, sid),
     signedOut: (request) => appTokens.endCookies(request),
+    log,
   });
+  const agents = await createAgents({ store, dataDir, origin, sessions, signIn, now, log });
 
   // Pinboard's routes are never served: only this process calls them (worker.fetch below), so the attestation local
   // mode turns off guards nothing here, and its "not for production" banner and refusal don't apply.
@@ -170,8 +217,12 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
           origin,
           now,
           limits,
+          storageBytes: options.storageBytes ?? DEFAULT_STORAGE_MB * 1024 * 1024,
           ...(options.lookup ? { lookup: options.lookup } : {}),
-          onLog: options.onLog ?? ((file, line) => log(`${file}: ${printable(line)}`)),
+          onLog: options.onLog ?? ((file, line) => log(`${file}: ${line}`)),
+          onAppLog: options.onLog ?? appLog.line,
+          onScheduleError: options.onLog ?? scheduleError,
+          setWake: wakes.set,
           appOrigins: (did) => [...(appOrigins.get(did) ?? [])].sort(),
         }),
         idleTimeoutMs: options.idleTimeoutMs ?? 5 * 60_000,
@@ -180,15 +231,22 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
       },
     },
     log: {
-      ...console,
-      warn: (msg: unknown, ...rest: unknown[]) => {
-        if (typeof msg === "string" && msg.startsWith("DEV MODE: pinboard worker local mode")) return;
-        console.warn(msg, ...rest);
+      info: log,
+      warn: (msg: string, error?: unknown) => {
+        if (!msg.startsWith("DEV MODE: pinboard worker local mode")) log(msg, error);
       },
+      error: log,
     },
   });
   startup.defer(() => worker.close());
   worker.start();
+  for (const { id } of store.files()) {
+    try {
+      await armSchedules({ dataDir, now, setWake: wakes.set }, id);
+    } catch (e) {
+      log(`${id}: could not read its schedules: ${String(e)}`);
+    }
+  }
 
   /** How many calls and open streams each file has now; one with none isn't in it. */
   const inUse = new Map<string, number>();
@@ -227,8 +285,24 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
     }
     // Settles once the body has ended, failed or been cancelled, and Pinboard counts it as over too.
     const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
-    void res.body.pipeTo(writable).then(ended, ended);
+    void res.body.pipeTo(writable).then(ended, (e: unknown) => {
+      ended();
+      // A box altod stopped (its file deleted or moved to a new build) is no fault.
+      if (e instanceof SandboxError && e.code !== "stopped") appLog.line(id, `an answer was cut short: ${e.message}`);
+    });
     return new Response(readable, res);
+  }
+
+  /** Runs a file's due schedules, on the build it has: only the owner's own call moves a file to a newer one (gate). */
+  async function wakeFile(id: string): Promise<NotWoken | undefined> {
+    if (!store.file(id)) return;
+    const res = classGone(id) ?? (await callFile(id, new Request(`${INTERNAL}/${id}/control/wake`, { method: "POST" })));
+    if (res.ok) return;
+    const { message } = (await res.json().catch(() => ({}))) as { message?: string };
+    // Deleted meanwhile.
+    if (!store.file(id)) return;
+    if (res.headers.get(REFUSAL_HEADER) === CAPACITY_REFUSAL) return { why: `all ${maxBoxes} box slots are in use (--max-boxes).`, busy: true };
+    return { why: message ?? `its box answered ${res.status}.`, busy: false };
   }
 
   const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => Response.json(body, { status, headers: { ...cors(), ...headers } });
@@ -357,20 +431,30 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
           return fail(404, "not-on-host", `${first} isn't on this host.`);
       }
     }
-    if (first.toLowerCase() === "mcp") return fail(404, "no-mcp", "This host serves no MCP yet.");
-    if ((request.headers.get("upgrade") ?? "").toLowerCase() === "websocket") {
-      return fail(501, "no-sockets", "Live sockets to files on this host aren't supported yet.");
-    }
+    if (isMcpPath(first)) return fail(404, "no-mcp", "This host serves a file's MCP to signed-in agents only (alto attach).");
+    if (isUpgrade(request)) return noSockets();
     const refused = (await gate(file, request.headers.get("x-alto-client-hash"), !cap)) ?? classGone(id);
     if (refused) return refused;
-    const body = method === "GET" || method === "HEAD" ? undefined : await readBytes(request, FETCH_BYTES);
+    return toApp(request, id, rest, FETCH_BYTES);
+  }
+
+  const isUpgrade = (request: Request) => (request.headers.get("upgrade") ?? "").toLowerCase() === "websocket";
+  const noSockets = () => fail(501, "no-sockets", "Live sockets to files on this host aren't supported yet.");
+
+  /** A request for the app's own code, at the file's path `rest`, with a body of at most `max` bytes. `agent`: the agent of the owner's it is from. */
+  async function toApp(request: Request, id: string, rest: string[], max: number, agent?: AgentCaller): Promise<Response> {
+    const method = request.method;
+    const body = method === "GET" || method === "HEAD" ? undefined : await readBytes(request, max);
     if (body === undefined && method !== "GET" && method !== "HEAD")
-      return fail(413, "too-big", `Request bodies to a live file here are capped at ${FETCH_BYTES / 1024 / 1024} MB.`);
-    // What the shell sent for the host stays with the host: the app never sees its token or proof. Pinboard's own
-    // headers (pinboard-epoch tears an instance down) are for this process to set, never a caller.
+      return fail(413, "too-big", `Request bodies to a live file here are capped at ${max / 1024 / 1024} MB.`);
+    // A body can take minutes to arrive, and its agent's sign-in may have ended meanwhile.
+    if (agent && !agent.live()) return signInEnded();
+    // What the caller sent for the host stays with the host: the app never sees its token or proof. Pinboard's own
+    // headers (pinboard-epoch tears an instance down) are for this process to set, never a caller, and so is the agent.
     const headers = new Headers(request.headers);
-    for (const k of ["authorization", "dpop", "cookie", "host"]) headers.delete(k);
+    for (const k of ["authorization", "dpop", "cookie", "host", AGENT_HEADER]) headers.delete(k);
     for (const k of Array.from(headers.keys())) if (k.startsWith("pinboard-") || k.startsWith("pinned-")) headers.delete(k);
+    if (agent) headers.set(AGENT_HEADER, agent.agent);
     // The file's own path, as the shell sent it (already free of dot segments): never decoded and encoded again, which
     // would turn %252e%252e into a ".." the internal URL resolves. The URL it makes must stay inside this file.
     const url = new URL(request.url);
@@ -405,9 +489,8 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
           const { done, value } = await reader.read();
           if (done) return c.close();
           if (valid()) return c.enqueue(value);
-          const ended = new Error("The sign-in this answer was streaming to has ended.");
-          c.error(ended);
-          await reader.cancel(ended);
+          c.error(SIGN_IN_ENDED);
+          await reader.cancel(SIGN_IN_ENDED);
         },
         cancel: (reason) => reader.cancel(reason),
       },
@@ -442,16 +525,54 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
       return answer(fail(403, "shell-only", "Only Alto itself deletes, restores and shares files, opens them to the web and manages their agents."));
     const segments = path.slice(1).split("/");
     if (segments[0] !== "actor" || segments.length < 3) return answer(fail(404, "not-found", "This host answers an app's own calls to its files only."));
-    // The full id, host part included (the app names the file as Alto does): this host's files only.
-    let ref: ReturnType<typeof parseLiveWorkerId>;
-    try {
-      ref = parseLiveWorkerId(decodeURIComponent(segments[1]!));
-    } catch {
-      ref = undefined;
-    }
-    if (!ref || ref.host !== hostName) return answer(fail(404, "no-actor", "There's no such live file here."));
-    const res = await actor(request, claims.aud, [`${ref.name}-${ref.key}`, ...segments.slice(2)]);
+    const id = ownId(segments[1]!);
+    if (!id) return answer(fail(404, "no-actor", "There's no such live file here."));
+    const res = await actor(request, claims.aud, [id, ...segments.slice(2)]);
     return answer(whileValid(res, () => claims.exp * 1000 > now()));
+  }
+
+  /** This host's own id for a file named in full, host part included, as Alto names it to apps and agents. */
+  function ownId(segment: string): string | undefined {
+    try {
+      const ref = parseLiveWorkerId(decodeURIComponent(segment));
+      return ref?.host === hostName ? `${ref.name}-${ref.key}` : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * An agent's call to a file of its sign-in's app: where the file's MCP server is (GET <file>/agent, as the cloud
+   * answers it), or a request to that server (<file>/mcp). The rest of a file is the shell's and the app's own page's.
+   * It runs on the build the file is on, whatever build the call names: only the owner, in Alto, moves a file to another.
+   */
+  async function agentCall(request: Request): Promise<Response> {
+    const agent = await agents.caller(request);
+    if (agent instanceof Response) return agent;
+    const [, kind, name, ...rest] = new URL(request.url).pathname.slice(AGENT_API.length + 1).split("/");
+    const id = kind === "actor" && ownId(name ?? "");
+    const file = id ? store.file(id) : undefined;
+    // Another app's file, or its own under another app's name, is no file at all to it.
+    if (!file || file.did !== agent.app || cliUrlApp(request.url) !== agent.app) return fail(404, "no-actor", "There's no such live file here.");
+    const path = rest.join("/");
+    if (path !== "agent" && !isMcpPath(rest[0] ?? "")) return fail(404, "not-on-host", "An agent reaches a file's /agent and /mcp on this host, nothing else of it.");
+    const gone = classGone(file.id);
+    if (gone) return gone;
+    if ((path !== "agent" && path !== "mcp") || !store.build(file.build)?.record.mcp) return fail(404, "no-mcp", "This app serves no MCP here (alto.mcp, at /mcp).");
+    if (path === "agent") return request.method === "GET" ? json({ surface: "mcp" }) : fail(405, "method", "GET.");
+    if (isUpgrade(request)) return noSockets();
+    if (!(await keptBuild({ store, dataDir }, file.build))) return fail(409, "build-gone", "The files of this file's build are gone from this host. Open the file in Alto, which sends the build again.");
+    const answered = await toApp(request, file.id, rest, RPC_BYTES, agent);
+    if (!agent.live()) {
+      await answered.body?.cancel();
+      return signInEnded();
+    }
+    const res = whileValid(answered, agent.live);
+    // The app's answer on this host's own origin sets no cookie there, and nothing keeps it (the cloud's sealAnswer).
+    res.headers.delete("set-cookie");
+    res.headers.set("cache-control", "no-store");
+    res.headers.set("x-content-type-options", "nosniff");
+    return res;
   }
 
   async function api(request: Request, auth: Authorized): Promise<Response> {
@@ -469,8 +590,10 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
         }),
       });
     }
-    // The person's agents signed in by device login: altod has none to list yet.
-    if (head === "logins") return fail(404, "no-logins", "This host has no agent sign-ins.");
+    // The owner's agents (agents.ts).
+    if (head === "logins" && segments.length === 1 && method === "GET") return json({ logins: agents.list() });
+    if (head === "logins" && segments.length === 2 && method === "DELETE")
+      return agents.end(segments[1]!) ? new Response(null, { status: 204, headers: cors() }) : fail(404, "no-login", "No agent is signed in here with that id.");
 
     const app = request.headers.get(APP_HEADER) ?? "";
     if (!parseDid(app)) return fail(400, "no-app", `Send ${APP_HEADER}: the DID of the app the shell runs.`);
@@ -536,7 +659,7 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
         ];
       });
       store.addReports(app, now(), kept);
-      for (const r of kept) log(`page error in ${app}: ${printable(r.code)}: ${printable(r.message)}${r.count > 1 ? ` (x${r.count})` : ""}`);
+      for (const r of kept) appLog.line(`page error in ${app}`, `${r.code}: ${r.message}${r.count > 1 ? ` (x${r.count})` : ""}`);
       return json({ kept: kept.length }, 202);
     }
     if (head === "actor" && segments.length >= 2) return whileValid(await actor(request, app, segments.slice(1)), () => store.token(auth.hash) !== undefined);
@@ -556,6 +679,12 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
   for (const path of ["/.well-known/openid-configuration", "/.well-known/jwks.json", "/dbat/*"])
     http.all(path, async (c) => (await appTokens.route(c.req.raw)) ?? fail(404, "not-found", "Not a route of this host."));
   http.all(`${APP_API}/*`, (c) => door(c.req.raw));
+  // Agents (agents.ts): their sign-in, the page the owner approves one on, and their calls to files.
+  http.all("/api/auth/*", (c) => agents.route(c.req.raw));
+  http.get("/device", (c) => agents.show(c.req.raw));
+  http.post("/device", (c) => agents.approve(c.req.raw));
+  http.post("/api/cloud/cli/token", (c) => agents.token(c.req.raw));
+  http.all(`${AGENT_API}/*`, (c) => agentCall(c.req.raw));
   // A kept build, by its hash: the `bundle` (and, for an app with no update feed, the `src`) GET /files names, at the
   // path the shell takes as a signed bundle (files.ts bundlePath).
   http.get("/apps/:file", async (c) => {
@@ -584,7 +713,7 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
   });
   http.notFound(() => fail(404, "not-found", "Not a route of this host."));
   http.onError((e) => {
-    log(`error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+    log("error", e);
     return fail(500, "host-error", "altod failed on this request; its log says why.");
   });
 
@@ -593,14 +722,29 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
     store,
     worker,
     fetch: (request: Request) => http.fetch(atOrigin(request, origin)),
+    /** Wakes files for their schedules from now on: call it once the host is serving. */
+    start: () => wakes.start(),
+    /** For the server in front: an answer that failed, unless its sign-in ended or its box did (callFile logs that). */
+    log: {
+      error(line: string, e: unknown) {
+        if (e !== SIGN_IN_ENDED && !(e instanceof SandboxError)) log(line, e);
+      },
+    },
     async close() {
       try {
+        // Its boxes stop under the handlers that run now; those schedules are tried again at the next start.
+        const woken = wakes.stop();
         await worker.close();
+        await woken;
       } catch (e) {
         await closeAfterFailure(() => store.close());
+        await closeAfterFailure(() => hold.close());
         throw e;
+      } finally {
+        appLog.close();
       }
       store.close();
+      hold.close();
     },
   };
 }
@@ -614,6 +758,42 @@ const UNPRINTABLE = /[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u2028\u2029\u202a-
  */
 export function printable(text: string): string {
   return text.replace(UNPRINTABLE, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+/**
+ * The lines apps write to altod's log, each after whose it is (`from`). Past LOG_BYTES in LOG_MS the rest of `from`'s
+ * are dropped, and one line then says how many: nothing trims the log, and an app may print in a loop.
+ */
+function createAppLog(log: (line: string) => void) {
+  const recent = new Map<string, { left: number; dropped: number; timer: NodeJS.Timeout }>();
+  const end = (from: string) => {
+    const { dropped, timer } = recent.get(from)!;
+    clearTimeout(timer);
+    recent.delete(from);
+    if (dropped > 0) log(`${from}: ${dropped} more line${dropped === 1 ? "" : "s"} left out: at most ${LOG_BYTES / 1024} KB is logged in ${LOG_MS / 60_000} minutes.`);
+  };
+  return {
+    line(from: string, line: string) {
+      let r = recent.get(from);
+      if (!r) recent.set(from, (r = { left: LOG_BYTES, dropped: 0, timer: setTimeout(end, LOG_MS, from).unref() }));
+      const text = `${from}: ${line.length > LOG_LINE ? `${line.slice(0, LOG_LINE)} [cut at ${LOG_LINE} characters]` : line}`;
+      if (r.dropped === 0) r.left -= Buffer.byteLength(`[altod] ${printable(text)}\n`);
+      if (r.left < 0) r.dropped++;
+      else log(text);
+    },
+    /** Says now what was left out: altod is stopping. */
+    close() {
+      for (const from of [...recent.keys()]) end(from);
+    },
+  };
+}
+
+/** An error, safe to print: its message, which an app may have written, on one line, and its stack's own lines as they are. */
+function printableError(e: unknown): string {
+  if (!(e instanceof Error)) return printable(String(e));
+  const { message, stack = "", cause } = e;
+  const text = stack.includes(message) ? stack.replace(message, () => printable(message)) : printable(`${String(e)} ${stack}`);
+  return text.split("\n").map(printable).join("\n") + (cause === undefined ? "" : `\ncaused by ${printableError(cause)}`);
 }
 
 /**

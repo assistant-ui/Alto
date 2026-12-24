@@ -36,7 +36,7 @@
     "@atcute/oauth-node-client": "3.0.0",
     "@alto-os/sdk": "workspace:*",
     "alto-ui": "workspace:*",
-    "@assistant-ui/trajectory": "0.1.2",
+    "@assistant-ui/trajectory": "0.1.4",
     "aui-auth": "0.5.3",
     "pdfjs-dist": "6.5.438",
     "react": "19.3.1",

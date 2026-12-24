@@ -25,7 +25,7 @@ import {
 } from "@atcute/identity-resolver";
 import { parseAtproto } from "../dashboard/src/lib/swbn/manifest";
 import { atprotoClientMetadata } from "./atproto-client";
-import { CONNECT_TTL_MS, MAX_REQUEST_BODY, PROVIDER_REFUSALS, Refusal, type CheckedRequest, type ProviderSession, type Provider, type RefusalCode, type SessionStore, type Who } from "./connections";
+import { CONNECT_TTL_MS, MAX_REQUEST_BODY, PROVIDER_REFUSALS, Refusal, noAnswer, type CheckedRequest, type ProviderSession, type Provider, type RefusalCode, type SessionStore, type Who } from "./connections";
 
 const REFUSALS = PROVIDER_REFUSALS.atproto;
 
@@ -152,8 +152,10 @@ function session(store: SessionStore, f: typeof fetch): ProviderSession {
       const k = await kept();
       if (!k) throw refusal("not-connected");
       let res: Response;
+      let sent = false;
       try {
         const s = await client(k.origin).restore(k.session.tokenSet.sub);
+        sent = true;
         res = await s.handle(req.url.pathname, { method: req.method, headers: req.headers, body: req.body });
       } catch (e) {
         // The sign-in is over: it ran out, was revoked, or the account moved behind another authorization server
@@ -161,7 +163,7 @@ function session(store: SessionStore, f: typeof fetch): ProviderSession {
         const moved = e instanceof TypeError && e.message.startsWith("issuer mismatch");
         if (e instanceof TokenRefreshError || e instanceof TokenRevokedError || e instanceof TokenInvalidError || moved) throw refusal("reconnect");
         if (e instanceof Refusal) throw e;
-        throw refusal("unavailable");
+        throw sent ? noAnswer(req.method) : refusal("unavailable");
       }
       // The library already refreshed and tried again: invalid_token now means the PDS no longer takes this sign-in.
       if (res.status === 401 && /error="invalid_token"/.test(res.headers.get("www-authenticate") ?? "")) {

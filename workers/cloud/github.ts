@@ -8,7 +8,7 @@
 // go out and come back, and GitHub's OAuth calls (sign-in, refresh, revoke). `github` at the end is its row of the
 // provider table.
 import { parseGithub, type GithubScope } from "../dashboard/src/lib/swbn/manifest";
-import { CONNECT_TTL_MS, MAX_REQUEST_BODY, PROVIDER_REFUSALS, Refusal, needsRefresh, withCredential, type OAuthApp, type Provider, type ProviderEnv, type ProviderSession, type RefusalCode, type SessionStore, type Tokens } from "./connections";
+import { CONNECT_TTL_MS, MAX_REQUEST_BODY, PROVIDER_REFUSALS, Refusal, needsRefresh, noAnswer, withCredential, type OAuthApp, type Provider, type ProviderEnv, type ProviderSession, type RefusalCode, type SessionStore, type Tokens } from "./connections";
 import { randomId } from "./b64";
 
 const GITHUB_API = "https://api.github.com";
@@ -338,7 +338,7 @@ function githubSession(store: SessionStore, env: ProviderEnv): ProviderSession |
         // The request's own path, at GitHub's API.
         res = await fetch(`${GITHUB_API}${req.url.pathname}${req.url.search}`, { method: req.method, headers, body: req.body, redirect: "manual" });
       } catch {
-        throw refuse("unavailable");
+        throw noAnswer(req.method);
       }
       // GitHub's 401 means the sign-in is gone: the user connects again.
       if (res.status === 401) {

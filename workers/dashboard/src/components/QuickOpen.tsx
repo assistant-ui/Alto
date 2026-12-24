@@ -10,7 +10,6 @@ import { Dialog } from "./Dialog";
 import { FileGlyph } from "./Glyph";
 import { Icon, type IconName } from "./Icon";
 import { listApps, type AppSummary } from "../lib/apps";
-import { useStoreAccess } from "../lib/catalog";
 import { useAccount } from "../lib/cloud";
 import { listDevApps, promotedApp, type DevAppSummary } from "../lib/dev-store";
 import { folderNames, hostLabel, openApp, openHomeFile, unlisted, type HomeFile } from "../lib/files";
@@ -19,7 +18,7 @@ import { hostsThat, useFiles } from "../lib/use-files";
 import { searchName } from "../../former-names";
 import { openSettings, type SettingsPane } from "../lib/sandbox";
 import { SETTINGS_FINDS } from "../lib/settings-panes";
-import { BUILTIN_APPS, STORE_ID } from "../lib/tab-ids";
+import { STORE, STORE_PATH } from "../lib/tab-ids";
 import { PRODUCT_NAME } from "../name";
 
 const findNote = "find-note m-0 p-2.5 text-(color:--find-ink-2) [&.error]:text-danger";
@@ -58,7 +57,6 @@ function HitIcon({ icon, large }: { icon: Hit["icon"]; large?: boolean }) {
 export function QuickOpen({ onClose }: { onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const navigate = useNavigate();
-  const store = useStoreAccess();
   const signedIn = useAccount().status === "signed-in";
   const [apps, setApps] = useState<AppSummary[] | Error>([]);
   const [drafts, setDrafts] = useState<DevAppSummary[]>([]);
@@ -101,14 +99,14 @@ export function QuickOpen({ onClose }: { onClose: () => void }) {
   const kinds: Hit[][] = [
     [
       ...(apps instanceof Error ? [] : apps).map((a): Hit => ({ ...app, key: `app:${a.id}`, name: a.name, finds: searchName(a.name, a.bundleId), meta: a.description && a.description !== a.name ? a.description : "An app.", icon: { name: a.name, icon: a.icon, appKey: a.key }, open: async () => tabOf(await openApp(a.id)) })),
-      // The shell's own App Store (src/store), for the store's members.
-      ...(store ? [{ ...app, key: "app:store", name: BUILTIN_APPS.store.name, meta: "An app.", icon: BUILTIN_APPS.store, open: async () => ({ path: `/apps/${STORE_ID}` }) }] : []),
+      // The store, by the names it had too.
+      { ...app, key: "app:store", name: STORE.name, finds: `${STORE.name} App Store`, meta: "Apps to add to Alto.", icon: STORE, open: async () => ({ path: STORE_PATH }) },
     ],
     // A dev app put on the home screen is that app there (an App hit), not a draft, as Home and Developer count it.
     drafts.filter((d) => !promotedApp(d, installed)).map((d) => ({ key: `draft:${d.id}`, group: "Drafts", name: d.name, meta: "A draft in Dev.", does: "Open in Dev", icon: { name: d.name, icon: d.icon, appKey: d.id }, open: async () => ({ path: `/dev/${d.id}` }) })),
     PLACES.filter((p) => typed || !p.within).map(({ key, name, within, meta, glyph, ...to }) => ({ key: `place:${key}`, group: "Settings", name, within, meta, does: "Open", icon: glyph, open: async () => to })),
     // Trash is the Alto cloud's: its page (pages/Trash.tsx).
-    signedIn ? [{ key: "place:trash", group: "Files", name: "Trash", meta: "Files you deleted, kept 30 days.", does: "Open", icon: "delete-02", open: async () => ({ path: "/trash" }) }] : [],
+    signedIn ? [{ key: "place:trash", group: "Files", name: "Trash", meta: "What you deleted, kept 30 days.", does: "Open", icon: "delete-02", open: async () => ({ path: "/trash" }) }] : [],
     files,
   ];
   // Each kind keeps its own order (Home's for files: the last opened first) until a name is typed, then its best match
@@ -148,7 +146,7 @@ export function QuickOpen({ onClose }: { onClose: () => void }) {
     tree instanceof Error ? `Couldn't list your files: ${tree.message}` : unlisted(loaded) && `Some files aren't here: ${unlisted(loaded)}`,
     error,
   ].map((text, i) => text && (
-    <p key={i} className={i ? `error [.popover.tab-tools_&]:m-1 [.popover.tab-tools_&]:rounded-sm [.popover.tab-tools_&]:text-danger [.popover.tab-tools_&]:bg-danger-soft [.home-invited_&]:basis-full [.home-invited_&]:mt-0 [.home-invited_&]:mx-3 [.home-invited_&]:mb-2 [.home-invited_&]:text-ui ${findNote}` : findNote} role={i ? "alert" : undefined}>
+    <p key={i} className={i ? `error [.home-invited_&]:basis-full [.home-invited_&]:mt-0 [.home-invited_&]:mx-3 [.home-invited_&]:mb-2 [.home-invited_&]:text-ui ${findNote}` : findNote} role={i ? "alert" : undefined}>
       {text}
     </p>
   ));

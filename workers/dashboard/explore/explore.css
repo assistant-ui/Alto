@@ -171,6 +171,33 @@ main {
   gap: var(--space-4);
   min-width: 0;
 }
+/* How many there are, after a tab's word (Apps.tsx): quieter than the word, in figures that keep their width. */
+.ex-tab-count {
+  margin-left: 6px;
+  opacity: 0.55;
+  font-variant-numeric: tabular-nums;
+}
+/* On a phone the words alone fill the row in some languages, and nothing in it wraps or shrinks. */
+@container (max-width: 480px) {
+  .ex-tab-count {
+    display: none;
+  }
+}
+/* Under the apps: the list as data, a quiet link by its file's name. */
+.ex-catalog {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 16px;
+}
+.ex-catalog > a {
+  color: var(--ink-muted);
+  text-decoration: none;
+}
+.ex-catalog > a:is(:hover, :focus-visible) {
+  color: var(--ink);
+  text-decoration: underline;
+}
 /* The title and the line under it are set as the shell's Agents page has them (src/pages/Agents.tsx). */
 .ex-explore h1 {
   margin: 0;
@@ -276,6 +303,12 @@ main {
 .ex-row .hs-iconbtn {
   pointer-events: auto;
 }
+/* A team app's row: its mark, then its button. */
+.ex-row-end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
 /* Focus is the hover look, as everywhere in the design system. */
 .ex-row-open:is(:hover, :focus-visible) + .hs-row .hs-row-title {
   text-decoration: underline;
@@ -304,6 +337,10 @@ main {
 @media (max-width: 360px) {
   .ex-explore {
     padding-inline: var(--space-16);
+  }
+  /* The tabs closer together too: with their longest words (Spanish, French) the search button after them still fits. */
+  .ex-explore .hs-tab {
+    padding: 0 var(--space-12);
   }
 }
 
@@ -497,6 +534,25 @@ body {
 .ex-app dd a {
   color: inherit;
   text-underline-offset: 3px;
+}
+/* A tool a row: its name over what it does. */
+.ex-app-tools {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ex-app-tools li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-10, 10px) 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.ex-app-tools span {
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 20px;
 }
 /* An app's sheet: the dialog along the right edge, which slides in and out over the scrim. */
 .ex-sheet {

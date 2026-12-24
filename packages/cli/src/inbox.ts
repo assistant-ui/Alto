@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/inbox.ts at 97f774fcbfadc363c1ca5bfca78eac7608db4103: change it there, then pnpm -C packages/cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/inbox.ts at c442be0a99902fc99c0036ee57d8b20bfbf16e50: change it there, then pnpm -C packages/cli sync:board.
 /**
  * A person's own Inbox (apps/board/src/actor/inbox.ts): one actor of class `Inbox` per person, in the Board app beside
  * their boards. What they write goes there first; their agent places each entry on a task of the attached board it
@@ -17,7 +17,7 @@
 import { cmd } from "./edition.ts";
 import { join } from "node:path";
 import { Usage } from "./args.ts";
-import { BoardClient, Refused, type Identity } from "./client.ts";
+import { BoardClient, Refused, agentSays, type Identity } from "./client.ts";
 import { boards, configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
 import type { MessageMode } from "./protocol.ts";
 import { when } from "./when.ts";
@@ -79,6 +79,9 @@ export function followPersonal(entry: BoardEntry, to: { url?: string }): BoardEn
 export class InboxClient extends BoardClient {
   protected override readonly area: string = "inbox";
   protected override readonly mcpArea: string = "workspace";
+  protected override says() {
+    return agentSays(this.identity.agent);
+  }
   protected override followMove(to: { url?: string }) {
     return followPersonal(this.entry, to);
   }

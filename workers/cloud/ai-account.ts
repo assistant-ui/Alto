@@ -92,6 +92,8 @@ export class AiAccount extends DurableObject<AiKeyEnv> {
    * Sets (or with null, forgets: ask again) each app's policy, as the person decided it at `at` on the device `by`:
    * only where it stands over the decision held (decided.ts), so the latest click wins whichever device sends last.
    * Answers each app's decision as it stands after, applied or not. A no or a yes without a limit keeps the app's own.
+   * A limit that comes with a grant is decided apart from it, as one sent alone (setLimits): of two made too close to
+   * tell, the lower stands, whichever request came first.
    */
   setPolicies(user: string, patch: Record<string, AiDecision | null>, at: number, by?: By): Record<string, AppPolicy | null> {
     this.#bind(user);
@@ -107,16 +109,22 @@ export class AiAccount extends DurableObject<AiKeyEnv> {
           delete limits.by[did];
         } else {
           const had = all[did];
-          const limit = had ? had.limit : DEFAULT_LIMIT;
-          all[did] = { allowed: p.allowed, limit: p.limit !== undefined && decide(limits, did, { at, by }, had ? stricterLimit(p.limit, limit) : 0) ? p.limit : limit };
+          all[did] = { allowed: p.allowed, limit: had ? had.limit : DEFAULT_LIMIT };
         }
       }
+      if (p?.limit !== undefined) this.#decideLimit(all, limits, did, p.limit, { at, by });
       out[did] = all[did] ?? null;
     }
     this.ctx.storage.kv.put("policies", all);
     this.#setLedger("decided", decided);
     this.#setLedger("limit-decided", limits);
     return out;
+  }
+
+  /** Gives the app `limit` where it stands over the one it has; an app without a policy has none to set. */
+  #decideLimit(all: Record<string, AppPolicy>, limits: Ledger, did: string, limit: SpendLimit, next: { at: number; by?: By }) {
+    const had = all[did];
+    if (had && decide(limits, did, next, stricterLimit(limit, had.limit))) all[did] = { ...had, limit };
   }
 
   /** Sets each app's limit alone, as setPolicies does its grant; an app without a grant has none to set. */
@@ -126,8 +134,7 @@ export class AiAccount extends DurableObject<AiKeyEnv> {
     const limits = this.#limits(all, this.#ledger("decided"));
     const out: Record<string, AppPolicy | null> = {};
     for (const [did, limit] of Object.entries(patch)) {
-      const had = all[did];
-      if (had && decide(limits, did, { at, by }, stricterLimit(limit, had.limit))) all[did] = { ...had, limit };
+      this.#decideLimit(all, limits, did, limit, { at, by });
       out[did] = all[did] ?? null;
     }
     this.ctx.storage.kv.put("policies", all);

@@ -16,8 +16,8 @@ import { hostsText } from "../dashboard/src/lib/swbn/network";
 import { APP_PROTOCOL, API_PREFIX, BEARER_PROTOCOL, DPOP_PROTOCOL, OriginError, bearerOf, checkShell, parseTarget, proofOf, type InstanceTarget } from "./routing";
 import { proofKey } from "./auth";
 import { liveWorkerId, parseLiveWorkerId, type Role } from "../dashboard/src/lib/live-workers/model";
-import { parseResource, parseResourcePath, resourceMetadataUrl, underResource } from "./oauth";
-import { COMPATIBILITY_DATE, configVersion } from "./runtime";
+import { parseResource, parseResourcePath, resourceMetadataUrl, sha256B64, underResource } from "./oauth";
+import { COMPATIBILITY_DATE, configVersion, serverModules } from "./runtime";
 import { toRunner } from "./runner-reset";
 import { leaving, readRequestCapped } from "./bodies";
 import { ALTO_GATEWAY_KEY } from "./ai";
@@ -150,6 +150,9 @@ const DEVICE = /^[0-9a-f-]{36}$/;
 
 /** The shell's own query parameters on an app's WebSocket dial (src/lib/backend.ts), as the x-alto-client-* headers. */
 const CLIENT_PARAMS = new Set(["alto_v", "alto_b", "alto_h", ROLE_CAP_PARAM]);
+
+/** What a create may send as ?once=. */
+const ONCE = /^[A-Za-z0-9_-]{16,128}$/;
 
 export class AppEntry extends WorkerEntrypoint<Env> {
   async fetch(request: Request): Promise<Response> {
@@ -294,7 +297,12 @@ export class AppEntry extends WorkerEntrypoint<Env> {
         if (home) return json({ id: liveWorkerId({ host: "cloud", name: home.className, key: home.name }), name: home.className, role: "owner", home: true });
       }
       if (!(await isOffered(this.ctx.exports, claims.sub, claims.aud))) return fail("not-offered", NOT_OFFERED, 403);
-      instance = { kind: "actor", className: target.className, name: randomId(16), call: "_create", path: "/" };
+      // ?once=<an id the caller made up>: the same create sent again, after one whose answer never came (a deploy cut it
+      // off), finds the file the first one made. Its key is this person's alone, so no one else's id leads to it.
+      const once = url.searchParams.get("once");
+      if (once !== null && !ONCE.test(once)) return fail("bad-request", "once is 16 to 128 letters, digits, - or _.", 400);
+      const name = once === null ? randomId(16) : (await sha256B64(["once", claims.sub, app, target.className, once].join("\n"))).slice(0, 22);
+      instance = { kind: "actor", className: target.className, name, call: "_create", path: "/" };
       // Its Drive entry first, named after its app or what New was told (?name=), in ?folder= (the top when absent or
       // gone), or marked as an unsaved draft (?draft): a Drive that fails then fails the create before any file exists,
       // so no file is ever left unnamed.
@@ -326,11 +334,11 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     // Nothing the frame sent about identity reaches the app.
     const headers = forwardedHeaders(request);
     headers.set("x-alto-call", JSON.stringify(call));
-    // No file after all (the runner wrote no room): its Drive entry goes, so the name is free again.
+    // No file after all: its Drive entry goes, so the name is free again. A file in Trash is one, and keeps its entry; so
+    // does one whose store can't say.
     const unmake = async () => {
       if (target.kind !== "create") return;
-      const made: Role | null = await appStore(this.ctx.exports, app).roleOf(instance.className, instance.name, claims.sub).catch(() => "owner" as const);
-      if (made) return;
+      if (await appStore(this.ctx.exports, app).hasFile(instance.className, instance.name).catch(() => true)) return;
       await this.ctx.exports.Drive.getByName(claims.sub)
         .forget(app, liveWorkerId({ host: "cloud", name: instance.className, key: instance.name }))
         .catch(() => log("drive-forget-failed", { app: claims.aud }));
@@ -632,11 +640,11 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     const secrets: { rev: number; values: Record<string, string> } = await store.secrets();
     // One Worker per user too: its AI gateway serves that user's calls with their key.
     const userTag = (await sha256Hex(new TextEncoder().encode(claims.sub))).slice(0, 32);
-    // The config but the code (its bundle's hash) and the bindings (the secrets' rev, the user) is in the id.
-    const config = { compatibilityDate: COMPATIBILITY_DATE, mainModule: "server.js", limits: { cpuMs: LIMITS.cpuMs, subRequests: LIMITS.subRequests } };
-    const worker = this.env.LOADER.get(`alto-server:${configVersion(config)}:${hash}:${secrets.rev}:${userTag}`, async () => ({
+    // The config, the platform's modules in it, but the app's code (its bundle's hash) and the bindings (the secrets' rev, the user) is in the id.
+    const config = { compatibilityDate: COMPATIBILITY_DATE, mainModule: "alto-server.js", limits: { cpuMs: LIMITS.cpuMs, subRequests: LIMITS.subRequests } };
+    const worker = this.env.LOADER.get(`alto-server:${configVersion({ ...config, modules: serverModules("") })}:${hash}:${secrets.rev}:${userTag}`, async () => ({
       ...config,
-      modules: { "server.js": { js: code } },
+      modules: serverModules(code),
       env: { AI_GATEWAY_API_KEY: ALTO_GATEWAY_KEY, ...secrets.values },
       globalOutbound: this.ctx.exports.Gateway({
         props: { allow: record.network, app: record.did, user: claims.sub, ...(record.apis ? { apis: record.apis } : {}) },

@@ -1,13 +1,13 @@
 // Who an app is by, as Alto checked it: never a name the app gives itself. App info, Home and the tab say it; so do
 // Alto's dialogs that ask the person something for an app (PermissionPrompts), under the app's name.
 
-import type { AppSummary } from "./apps";
+import type { AppSummary, InstalledApp } from "./apps";
 import { canOpenCached, isPlatformHost, parseDid } from "./swbn/identity.ts";
 import { hostedBy } from "./remote.ts";
 import { readMintDid } from "../../../cloud/mint-did.ts";
 
 /** What publisherLabel reads: the app's record, as installed (InstalledApp has every field). */
-export type PublisherOf = Pick<AppSummary, "bundleId" | "signedHere" | "source" | "sandbox" | "provenance" | "trust"> & { verifiedId?: string; remote?: unknown };
+export type PublisherOf = Pick<AppSummary, "bundleId" | "signedHere" | "source" | "sandbox" | "provenance" | "trust"> & Pick<InstalledApp, "changedBy"> & { verifiedId?: string; remote?: unknown };
 
 interface PublisherInfo {
   text: string;
@@ -86,9 +86,10 @@ export function publisherLabel(app: PublisherOf, mintHost: string = globalThis.l
  * The line under an app's name in Alto's dialogs: "By simonfarshid.com ✓" once Alto checked the publisher's DID,
  * "By stripe on Mint, not reviewed by Alto" for a name nobody checked, "By simonfarshid.com, not verified" before, "By simonfarshid.com: its keys changed, not verified" once Alto found
  * them revoked or changed, "Made on this device", "Unsigned, by an unknown publisher", or "By an
- * unverified publisher".
+ * unverified publisher"; for a draft, the apps that may change it.
  */
 export function authorLine(app: PublisherOf): string {
+  if (app.changedBy) return `A draft that ${app.changedBy} can change at any time`;
   const p = publisherLabel(app);
   if (p.keysChanged) return `By ${p.who}: its keys changed, not verified`;
   if (p.who) return p.verified ? `By ${p.who}${p.check ? " ✓" : ""}` : `By ${p.who}, not verified`;

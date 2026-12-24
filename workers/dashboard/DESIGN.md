@@ -17,8 +17,9 @@ Base's hard rules win over everything here.
 4. Parts that do the same job look the same and take the same radius, from a radius token.
 5. Depth comes from tone. Only what floats (a menu, a dialog, a popover) takes a shadow.
 6. One primary button on a view: the ink pill. Everything else is quiet.
-7. A popup menu holds its rows close: 4px of padding, and a row's corner is the panel's less that padding, so the two
-   stay concentric.
+7. A popup menu holds its rows close: 6px of padding, 4px in a submenu beside it (`panel` and `subPanel` in
+   MenuParts.tsx), and a row's corner is the panel's less that padding, so
+   the two stay concentric.
 8. An error is dark red text on a light red ground. A stop button is red.
 9. Anything that can be pressed shows the pointer. Every icon button has a tooltip.
 10. A change of state eases; a popup grows from its trigger and leaves quicker than it came; nothing bounces. Reduced
@@ -90,7 +91,7 @@ layouts change: `max-desk:` is a phone or a narrow window (760px and under), `de
 token covers is written with its name, never a palette value or a number.
 
 - A look used in more than one place is one constant: beside its component when only that file uses it
-  (`menuItem` in Menu.tsx), in `src/components/looks.ts` when several do (`errorLine`, `settingsHint`, `floatBar`).
+  (`row` in MenuParts.tsx), in `src/components/looks.ts` when several do (`errorLine`, `settingsHint`, `floatBar`).
   `looks.ts` imports nothing, so sharing a look never ties one module to another's imports. A component's variants are
   its props (`<Button ghost>`, IconButton's `size`), not classes a caller adds.
 - A state names itself in a variant: `[&.active]:bg-selected`, `aria-expanded:`, `data-[phase=fade]:`, so it wins

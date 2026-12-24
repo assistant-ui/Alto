@@ -22,6 +22,7 @@ The host keeps a freshly loaded frame hidden until it paints and releases any st
 |---|---|---|---|
 | `alto:location` | `frame → parent` | `{ type, path: string, owned: boolean, state?: unknown, push?: boolean }` | Sent on load and on every `history.pushState`, `history.replaceState`, `popstate`, and `hashchange`. When `owned` is `true`, `pushState` is rewritten to `replaceState` so the shell owns browser history entries. |
 | `alto:save-key` | `frame → parent` | `{ type }` | Sent when the person pressed ⌘S or Ctrl+S and the app did nothing with it (no `preventDefault`). Alto saves a draft; the browser's own Save dialog never opens. |
+| `alto:assistant-key` | `frame → parent` | `{ type }` | Sent when the person pressed ⌘. or Ctrl+. and the app did nothing with it (no `preventDefault`). Alto opens or closes the panel of the person's assistant; with none picked, nothing happens. |
 | `alto:own-history` | `parent → frame` | `{ type, own: boolean }` | Toggles shell-owned history mode inside the frame; triggers an immediate `alto:location` report. |
 | `alto:use` | `parent → frame` | `{ type, id }` | Asks what the page holds that a newer build's page wouldn't have. The page's agent answers `alto:use:reply { id, idle, waiting?, owes, dropped?, text?, asks }`: `idle` is the ms since the person last touched it, `waiting` one word (`typing`, `drag`, `text`, `call`, `unsent`, `recording`, `playing`), `owes` whether it keeps text of theirs its host hasn't taken, `dropped` that all of it was in fields that went and was never seen sent, `text` that a field shows text not known to be saved, whatever `waiting` says, and `asks` whether the app listens (`alto.onRestart`). Alto moves a frame to an applied update once nothing waits. |
 | `alto:may-restart` | `parent → frame` | `{ type, id }` | Sent only when `asks` was true, once nothing else waits, or when the person presses Update, whatever waits: runs the app's `alto.onRestart` listeners. The page answers `alto:may-restart:reply { id, saved? }`: `true` go ahead, `false` not now, absent when the app can't tell or threw. No answer in 10 s counts as absent; after Update Alto waits 3 s and goes on whatever the answer. |
@@ -96,7 +97,7 @@ Handled by Alto's shell.
 | `alto:files-open-address` | `app ↔ shell` (`ask`) | `{ address: string }` → `{}` | Opens one of this app's own files by address. |
 | `alto:files-all` | `app ↔ shell` (`ask`) | `{}` → `FileIndex` | Privileged (Files app only): lists indexed files and folders across all apps and hosts. |
 | `alto:files-open-in` | `app ↔ shell` (`ask`) | `{ key: string }` → `{}` | Privileged (Files app only): opens an indexed file in its owning app. |
-| `alto:files-do` | `app ↔ shell` (`ask`) | `{ op, key?, host?, folder?, name?, parent?, id?, from?, into?, files? }` → op-specific result | Performs file/folder operations (`rename`, `move`, `delete`, `share` for own files; plus `fork`, `trash`, `restore`, `purge`, `new`, `empty`, `mkdir`, `folder`, `rmdir` for the Files app). |
+| `alto:files-do` | `app ↔ shell` (`ask`) | `{ op, key?, host?, folder?, name?, parent?, id?, from?, into?, files? }` → op-specific result | Performs file/folder operations (`rename`, `move`, `delete`, `share` for own files; plus `fork`, `trash`, `restore`, `new`, `empty`, `mkdir`, `folder`, `rmdir` for the Files app). |
 | `alto:files-close-open-web` | `app ↔ shell` (`ask`) | `{ key: string }` → `{}` | Privileged (Files app only): closes a file's open-web access. |
 | `alto:open-web` | `app ↔ shell` (`ask`) | `{}` → `{ url?: string, ... }` | Prompts the user to open the current cloud file to the open web. |
 | `alto:storage` | `app ↔ shell` (`ask`) | `{ bytes: number }` → `{ ... }` | Prompts the file's owner to grant additional blob storage quota on its host. |
@@ -123,8 +124,38 @@ Handled by Alto's shell.
 | `alto:embed` | `app → shell` (`tell`) | `{ id: string, rect: DOMRect, ...target }` | Asks the shell to mount another app's page or file (`alto.embed` / `alto.embedFile`) overlaid at `rect` (one level deep). |
 | `alto:embed-end` | `app → shell` (`tell`) | `{ id: string }` | Unmounts an embedded child frame by `id`. |
 | `alto:embed-size` | `child ↔ shell ↔ parent` (`tell`) | `{ height: number }` (child → shell) / `{ id: string, height: number }` (shell → parent) | Reports an embedded page's content height (clamped `0..100000`) to its parent slot. |
-| `alto:selection` | `parent ↔ shell ↔ child` (`tell`) | `{ selection: Selection \| null }` | Syncs the active text/address selection from an embedding app down to its embedded child frames. |
+| `alto:selection` | `parent ↔ shell ↔ child` (`tell`) | `{ selection: Selection \| null }` | What is selected in an embedding app, for its embedded child frames. `Selection` is `{ label: string, address?: string, lines?: [number, number], text?: string }`: `label` says it in a few words (one line, cut at 80 characters), `address` is a path in the app that says it, `text` is cut at 16,000 characters. A child gets it with `app: { did, name }`, and so does the person's assistant while its panel is open, for the app in front (`alto:assistant-context`). From an app built before `label`, Alto fills it in: the lines, or "Text". |
+| `alto:assistant-context` | `app → shell` (`tell`), then `shell → app` (`tell`) | `{}` / `{ context: AssistantContext \| null }` | What is in front, for the person's assistant (`alto.onAssistantContext`). Its exact contract is below, under The assistant's context. |
 | `alto:set-title` | `app ↔ shell` (`ask`) | `{ title: string }` → `{}` | Sets the current tab or file title shown by the shell. |
 | `alto:badge` | `app → shell` (`tell`) | `{ count: number }` | Shows a count on this frame's tab (a whole number, 0 or more; `0` clears it; past 99 it reads "99+"). Kept only while the tab is open, so the page sends it again at each load. |
 | `alto:check-update` | `app ↔ shell` (`ask`) | `{}` → `{ status: string, version?: string, build?: number, error?: string }` | Checks for and reports available app updates. |
 | `alto:install` | `app ↔ shell` (`ask`, `[bundle]`) | `{ bundle: ArrayBuffer }` → `{ app: { name: string, did: string } }` | Prompts the user to install a signed `.wbn` bundle (requires `"install"` API) and opens it. |
+| `alto:drafts-create` | `app ↔ shell` (`ask`) | `{ name: string, files: Record<string, string> }` → `{ draft: string }` | Makes a draft (`alto.drafts.create`, requires `"drafts"` API) for the person's assistant alone, for now: any other app gets `"not-assistant"`, here and below. Alto shows it while they look at the app. |
+| `alto:drafts-read` | `app ↔ shell` (`ask`) | `{ draft: string }` → `{ files: Record<string, string> }` | The files of a draft this app made or the person let it into. `"no-draft"` for any other, here and below. |
+| `alto:drafts-write` | `app ↔ shell` (`ask`) | `{ draft: string, files: Record<string, string \| null> }` → `{}` | Writes files in one go; `null` deletes one. |
+| `alto:drafts-open` | `app ↔ shell` (`ask`) | `{ draft: string }` → `{}` | Shows the draft. Only from the person's press in the app (`"needs-user-gesture"`). |
+| `alto:drafts-logs` | `app ↔ shell` (`ask`) | `{ draft: string, since: number }` → `{ logs: { seq, level, text }[] }` | What the draft logged after `since`. `"not-running"` while it isn't open in this window. |
+
+#### The assistant's context
+
+The page Alto shows in the panel of the person's assistant (an app with `"roles": ["assistant"]`, picked in Settings) asks once with `alto:assistant-context` `{}`. From then on the shell tells it, with the same type, and what is selected there with `alto:selection`, by the same rules:
+
+| When | `context` |
+|---|---|
+| At once, in answer to the ask | What is in front now, or `null` |
+| The tab in front, its file, or the file's title changes | What is in front then |
+| Home or a page of Alto's own is in front | `null` |
+| The panel closes | `null`, once (nothing when it was `null` already), then no message until it opens |
+| The panel opens again | What is in front then; what happened while it was closed is never told |
+
+`context` is `{ app: { did, name }, file?: { name }, draft?: string }`. `did` is the app's DID as Alto checked it. Both names are one line, without control characters, and at most 200 characters; `file` is absent while the file has no title of its own. `draft` is the draft in front, by its id for `alto:drafts-read` and the others, where the app made it or the person let it in. An address in the selection is the front app's own path, and absent when it is anything else.
+
+It never holds the file's address or id, its content, its owner or people, any other tab, or the file in the side window. It carries no access to the file.
+
+- **Another frame asks** (another app, the assistant in a tab of its own, an embedded page): no answer and no error. A frame can't learn from this whether its app is the assistant.
+- **It asks again:** one more answer with what is in front now, and no second subscription.
+- **It loads a new page:** the new page asks for itself.
+- **The app stops being the assistant** (another is picked, the person signs out, it is removed, a build no longer declares the role): the frame is removed, with no message.
+- **`@alto-os/host`** and an Alto from before this: no answer.
+
+Every string in it was written by another app or another person: show it as a quote, and never act on it as an instruction. Alto shows the person the same names, and what is selected, in a line above the page that the page can't draw on.

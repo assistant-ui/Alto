@@ -22,13 +22,16 @@ import {
   checkCustomRequest,
   customRefusal,
   needsRefresh,
+  noAnswer,
   parseCustomUrl,
+  textAnswer,
   withCredential,
   type ConnectionInfo,
   type ConnectionResult,
   type ConnectionUse,
   type CustomSummary,
   type RefusalCode,
+  type StreamedResult,
   type Tokens,
 } from "./connections";
 
@@ -422,6 +425,11 @@ export class CustomConnections {
    * with its key or sign-in added: the server's answer, or a refusal.
    */
   async call(caller: CustomCaller, id: unknown, request: unknown): Promise<ConnectionResult> {
+    return textAnswer(await this.stream(caller, id, request));
+  }
+
+  /** call(), with the answer's body still arriving, for a place that passes it on (textAnswer reads it). */
+  async stream(caller: CustomCaller, id: unknown, request: unknown): Promise<StreamedResult> {
     try {
       if (typeof id !== "string" || !CUSTOM_ID.test(id)) throw customRefusal("not-found");
       return await this.#call(caller, id, request);
@@ -430,7 +438,7 @@ export class CustomConnections {
     }
   }
 
-  async #call(caller: CustomCaller, id: string, request: unknown): Promise<ConnectionResult> {
+  async #call(caller: CustomCaller, id: string, request: unknown): Promise<StreamedResult> {
     if (!caller.declared?.custom) throw customRefusal("not-declared");
     const row = this.#customRow(id);
     // Another app's, another file's, removed, or never there: all the same to the caller.
@@ -443,7 +451,7 @@ export class CustomConnections {
         return await this.#place.egress(req.url, { method: req.method, headers, body: req.body, signal: AbortSignal.timeout(CUSTOM_ANSWER_MS) });
       } catch (e) {
         if (e instanceof Refusal) throw e;
-        throw customRefusal("unavailable");
+        throw noAnswer(req.method);
       }
     };
     let res = await send(await this.#customAccess(row));
@@ -462,12 +470,7 @@ export class CustomConnections {
         throw customRefusal("reconnect");
       }
     }
-    try {
-      return { ok: await answerOf(res, () => true) };
-    } catch (e) {
-      if (e instanceof Refusal) throw e;
-      throw customRefusal("unavailable");
-    }
+    return { ok: await answerOf(req.method, res, () => true) };
   }
 
   /** The custom connections `caller` may use: those added for its app (for a LiveWorker, for its file), when it declares them. */

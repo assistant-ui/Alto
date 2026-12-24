@@ -166,6 +166,8 @@ interface Meta {
   url: string;
   origin: string;
   ended?: number;
+  /** When an ended one went to its person's Trash, which its days there count from. Absent: it isn't there (yet). */
+  trashed?: number;
   /**
    * "Agents can open files" (files.open, and files.list's available files): true for a session made since it exists.
    * Absent: off. A session made before it, whose agents agreed only to the files the person opens, keeps that until
@@ -234,6 +236,8 @@ export interface OpenFile {
   own?: true;
   /** The agent that opened it (files.open), by its name; none: the person did. */
   by?: string;
+  /** Back from Trash with its session (restore), and not asked its events since: nothing else reaches it before that (#askEvents). */
+  unasked?: true;
   /** The person set its switches (setSwitches), whatever they are now: it is theirs to close from then on. */
   touched?: true;
   /** The file's stable MCP URL (its CLI URL + /mcp): what its signed events name as aud. */
@@ -299,6 +303,14 @@ function sseStream(onGone: () => void) {
   };
 }
 
+/** The statuses of an app that has no such method, where it answers no JSON-RPC. */
+const NO_METHOD = new Set([400, 404, 405, 501]);
+/** The codes a file's runner answers with itself on a way to /mcp that ends before the app (app-runner.ts). */
+const RUNNER_REFUSALS = new Set(["no-actor", "no-class", "bad-call"]);
+
+/** What setSwitches takes, unchecked: off never without was. */
+export type SwitchesInput = { readOnly?: unknown; refresh?: unknown } & ({ off: unknown; was: unknown } | { off?: undefined; was?: undefined });
+
 export class SessionCore {
   readonly #place: SessionPlace;
   readonly #kv: Kv;
@@ -330,6 +342,10 @@ export class SessionCore {
   }
   #files(): OpenFile[] {
     return [...this.#kv.list<OpenFile>({ prefix: "file:" })].map(([, f]) => f).sort((a, b) => a.at - b.at);
+  }
+  /** What was open when it ended (end's `keep`), for its page in Trash. */
+  #keptFiles(): OpenFile[] {
+    return [...this.#kv.list<OpenFile>({ prefix: "kept:" })].map(([, f]) => f).sort((a, b) => a.at - b.at);
   }
   #file(alias: string): OpenFile | undefined {
     return this.#kv.get<OpenFile>(`file:${alias}`);
@@ -368,6 +384,7 @@ export class SessionCore {
       at: m.at,
       url: m.url,
       ...(m.ended !== undefined ? { ended: m.ended } : {}),
+      ...(m.trashed !== undefined ? { trashed: m.trashed } : {}),
       // A place without files (a host's session opens connections only): agents never open any.
       agentsOpen: m.agentsOpen === true && !!this.#place.files,
       ...(m.channel !== undefined ? { channel: channelOf(m) } : {}),
@@ -375,7 +392,7 @@ export class SessionCore {
       ...(m.pinned !== undefined ? { pinned: m.pinned } : {}),
       // The call log's rows (log() reads them): the page shows the count on its closed Log row.
       logCount: (this.#sql.exec(`SELECT COUNT(*) AS n FROM calls`).one() as { n: number }).n,
-      files: this.#files().map((f) => ({
+      files: (m.ended === undefined ? this.#files() : this.#keptFiles()).map((f) => ({
         alias: f.alias,
         name: f.name,
         app: f.app,
@@ -456,9 +473,7 @@ export class SessionCore {
     let events: UpEvent[];
     try {
       tools = await this.#listTools(draft);
-      events = (((await this.#rpc(draft, "events/list", {}).catch(() => ({ events: [] }))) as { events?: UpEvent[] }).events ?? []).filter(
-        (e) => typeof e?.name === "string" && /^[A-Za-z0-9_.-]{1,95}$/.test(e.name),
-      ).slice(0, MAX_EVENTS);
+      events = await this.#askEvents(draft);
     } catch (e) {
       // A connection's MCP session made while listing goes with the open that failed.
       if (!this.#file(draft.alias)) this.#kv.delete(`mcpsid:${draft.alias}`);
@@ -490,6 +505,23 @@ export class SessionCore {
     this.#keep();
     this.#place.log("session-file-opened", { tools: tools.length, events: events.length });
     return { file };
+  }
+
+  /**
+   * The events a file or connection offers. A file is asked each time it comes to the session, opened in it or back from
+   * Trash with it, before anything it is asked for an agent: its app may start anew with the session then (the Board
+   * takes back the name its person gave the session). So a file that wasn't reached isn't open: it throws, and the open
+   * or the call is tried again. An app that answers that it has no such method has no events.
+   */
+  async #askEvents(f: OpenFile): Promise<UpEvent[]> {
+    let answer: { events?: UpEvent[] };
+    try {
+      answer = (await this.#rpc(f, "events/list", {})) as { events?: UpEvent[] };
+    } catch (e) {
+      if (!f.kind && !(e instanceof UpstreamError && (e.code !== undefined || NO_METHOD.has(e.status ?? 0)))) throw new UpstreamError(`${f.name} didn't answer, so it isn't open in this session. Try again.`);
+      return [];
+    }
+    return (answer?.events ?? []).filter((e) => typeof e?.name === "string" && /^[A-Za-z0-9_.-]{1,95}$/.test(e.name)).slice(0, MAX_EVENTS);
   }
 
   /** Closes a file: its streams end, its tools go, and no call or event of it follows. */
@@ -526,13 +558,16 @@ export class SessionCore {
    * that is off leaves tools/list, and a call to it is refused. refresh: its tools are read again first, since the
    * server or the app's build may have added or dropped some since it opened. off is the person's decision: it is kept
    * across listings as it is, so a tool a server leaves out of one tools/list and lists again later is still off (a
-   * name not listed matches nothing). A new off sets only the tools listed now.
-   * False: nothing open under that alias. A refusal: its tools couldn't be read, and it keeps the ones it had.
+   * name not listed matches nothing). off comes with was, off as the page had it: only the tools that differ
+   * between the two change, so a page that is behind undoes nothing.
+   * False: nothing open under that alias. A refusal: its tools couldn't be read, or off came without was, and nothing changed.
    */
-  async setSwitches(user: string, alias: string, input: { readOnly?: unknown; off?: unknown; refresh?: unknown }): Promise<boolean | { error: string; message: string; status: number }> {
+  async setSwitches(user: string, alias: string, input: SwitchesInput): Promise<boolean | { error: string; message: string; status: number }> {
     const m = this.#live();
     const opened = m?.owner === user ? this.#file(alias) : undefined;
     if (!opened) return false;
+    const { off, was } = input;
+    if (off !== undefined && !(Array.isArray(off) && Array.isArray(was))) return { error: "old-page", message: "Reload Alto, then set it again: off comes with was, the tools that were off.", status: 409 };
     let tools = opened.tools;
     if (input.refresh === true) {
       try {
@@ -544,15 +579,16 @@ export class SessionCore {
     // Closed (or closed and opened again) meanwhile: nothing to change.
     const f = this.#live() ? this.#file(alias) : undefined;
     if (!f || f.at !== opened.at) return false;
-    const next: OpenFile = { ...f, tools, ...(typeof input.readOnly === "boolean" || Array.isArray(input.off) ? { touched: true as const } : {}) };
+    const next: OpenFile = { ...f, tools, ...(typeof input.readOnly === "boolean" || off !== undefined ? { touched: true as const } : {}) };
     if (typeof input.readOnly === "boolean") {
       if (input.readOnly) next.readOnly = true;
       else delete next.readOnly;
     }
-    // A new off sets the tools listed now; one off that isn't listed now (the page can't show it) stays off.
-    if (Array.isArray(input.off)) {
+    // One off that isn't listed now (the page can't show it) stays off.
+    if (Array.isArray(off) && Array.isArray(was)) {
       const listed = (t: unknown) => tools.some((x) => x.name === t);
-      next.off = [...new Set([...input.off.filter((t): t is string => typeof t === "string" && listed(t)), ...(f.off ?? []).filter((t) => !listed(t))])];
+      const said = (t: string) => listed(t) && off.includes(t) !== was.includes(t);
+      next.off = [...new Set([...off.filter((t): t is string => typeof t === "string" && said(t)), ...(f.off ?? []).filter((t) => !said(t))])];
     }
     this.#kv.put(`file:${alias}`, next);
     this.#listChanged();
@@ -675,15 +711,19 @@ export class SessionCore {
 
   /**
    * Ends the session: session.ended first, then every grant revoked and every file closed, and each file that was open
-   * told (files.ended). Can't be undone.
+   * told (files.ended). `keep`: it goes to Trash, and what was open is kept aside with its switches, for restore().
    */
-  async end(user: string): Promise<boolean> {
+  async end(user: string, keep = false): Promise<boolean> {
     const m = this.#live();
     if (!m || m.owner !== user) return false;
     const open = this.#files().filter((f) => !f.kind);
     this.#publish("session.ended", {});
-    this.#kv.put("meta", { ...m, ended: Date.now() } satisfies Meta);
-    for (const f of this.#files()) this.#kv.delete(`file:${f.alias}`);
+    const now = Date.now();
+    this.#kv.put("meta", { ...m, ended: now, ...(keep ? { trashed: now } : {}) } satisfies Meta);
+    for (const f of this.#files()) {
+      if (keep) this.#kv.put(`kept:${f.alias}`, f);
+      this.#kv.delete(`file:${f.alias}`);
+    }
     for (const [k] of this.#kv.list({ prefix: "cursor:" })) this.#kv.delete(k);
     for (const ac of this.#readers.values()) ac.abort();
     for (const g of this.#agents().revokeUser(m.owner)) this.#gone(g.id);
@@ -697,6 +737,39 @@ export class SessionCore {
     const ended = this.#place.files?.ended;
     const told = ended ? await Promise.allSettled(open.map((f) => ended(f, { id: m.id, owner: m.owner }))) : [];
     this.#place.log("session-ended", { files: open.length, told: told.filter((t) => t.status === "fulfilled").length });
+    return true;
+  }
+
+  /** Whose ended session this is, and since when it is in Trash; undefined while it goes on, or when there is none. */
+  ended(): { id: string; owner: string; name: string; trashed?: number } | undefined {
+    const m = this.#meta();
+    return m?.ended === undefined ? undefined : { id: m.id, owner: m.owner, name: m.name, trashed: m.trashed };
+  }
+
+  /** An ended session is in Trash from now, unless it is already: since when. */
+  trash(): number {
+    const m = this.#meta()!;
+    const trashed = m.trashed ?? Date.now();
+    this.#kv.put("meta", { ...m, trashed } satisfies Meta);
+    return trashed;
+  }
+
+  /**
+   * An ended session goes on: its log, and what end() kept open, with its switches. No agent comes back with it: their
+   * grants are revoked, so each one connects again.
+   */
+  restore(user: string): boolean {
+    const m = this.#meta();
+    if (!m || m.owner !== user || m.ended === undefined) return false;
+    const { ended: _, trashed: _t, hostGrant: _g, ...rest } = m;
+    this.#kv.put("meta", rest satisfies Meta);
+    for (const [k, f] of [...this.#kv.list<OpenFile>({ prefix: "kept:" })]) {
+      this.#kv.put(`file:${f.alias}`, f.kind ? f : { ...f, unasked: true as const });
+      this.#kv.delete(k);
+    }
+    // An agent that connects and reads back must not hear that the session ended. The row stays, so no cursor's place moves.
+    this.#sql.exec(`UPDATE lane SET name = 'session.restored' WHERE name = 'session.ended'`);
+    this.#place.log("session-restored", {});
     return true;
   }
 
@@ -883,6 +956,11 @@ export class SessionCore {
   async #upstream(f: OpenFile, message: unknown, signal?: AbortSignal, by?: { grant: string; client: string; name: string }): Promise<Response> {
     const files = this.#place.files;
     if (!files) throw new UpstreamError("This session opens connections only.");
+    if ((message as Rpc).method !== "events/list" && this.#file(f.alias)?.unasked) {
+      await this.#askEvents(f);
+      const { unasked: _, ...asked } = this.#file(f.alias) ?? f;
+      if (this.#file(f.alias)?.at === f.at) this.#kv.put(`file:${f.alias}`, asked satisfies OpenFile);
+    }
     const m = this.#meta()!;
     return files.upstream(f, message, { id: m.id, owner: m.owner, ...(by ? { by } : {}) }, signal);
   }
@@ -906,7 +984,7 @@ export class SessionCore {
       if (refusal.error === "no-mcp") throw new UpstreamError(`${f.name}'s app serves no agent tools (it doesn't declare alto.mcp), so it can't be opened in a session.`);
       if (refusal.error === "not-member") throw new UpstreamError(`You no longer have access to ${f.name}.`);
       if (refusal.error === "not-started") throw new UpstreamError(`Open ${f.name} in Alto once first, so its app starts in the cloud.`);
-      throw new UpstreamError(refusal.message ?? `${f.name} answered ${res.status}.`);
+      throw new UpstreamError(refusal.message ?? `${f.name} answered ${res.status}.`, undefined, RUNNER_REFUSALS.has(refusal.error ?? "") ? undefined : res.status);
     }
     if (answer.error) throw new UpstreamError(answer.error.message ?? "The file refused the call.", answer.error.code);
     return answer.result;
@@ -1516,7 +1594,10 @@ class RpcError extends Error {
 export class UpstreamError extends Error {
   constructor(
     message: string,
+    /** The JSON-RPC error's, when the server answered with one. */
     readonly code?: number,
+    /** The HTTP status of an answer that was no JSON-RPC: the app's own, never a refusal of Alto's on the way to it. */
+    readonly status?: number,
   ) {
     super(message);
   }

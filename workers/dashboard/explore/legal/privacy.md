@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated December 22, 2026
+Last updated December 24, 2026
 
 Alto is made by AgentbaseAI Inc., a Delaware company in San Francisco. This page says what Alto keeps about you, who else gets it, and what you can do about it. It covers alto-os.com, the Alto cloud and Alto's command line tools. Questions: [privacy@assistant-ui.com](mailto:privacy@assistant-ui.com).
 
@@ -16,7 +16,9 @@ Alto is made by AgentbaseAI Inc., a Delaware company in San Francisco. This page
 
 **Your account.** You sign in with an assistant-ui account. It holds your name, email address, picture, and how you sign in (password as a hash, passkey, Google or Apple). It also records each sign-in: time, IP address, browser, city and country. Alto keeps your email, name, picture and handle. Your handle starts as the part of your email before the @, and you can change it.
 
-**Your files.** What you and your apps put in files, their names and folders, attachments, and who you share them with.
+**Your files.** What you and your apps put in files, their names and folders, attachments, and who you share them with. The Chat app, if you add it, keeps your conversations with it in your account.
+
+**Your Home.** Which apps, and which files and folders in Alto's cloud, are on it, with their names and where they stand, and how Home is shown. Files and folders on a host you run yourself are left out. When you remove something, we keep only a code that tells your other devices it is gone.
 
 **Connections and keys.** The credentials for what you connect: GitHub, an Atmosphere account, other servers, AI keys.
 
@@ -30,7 +32,7 @@ Alto is made by AgentbaseAI Inc., a Delaware company in San Francisco. This page
 
 ## What stays with you
 
-- Your chats with Alto's assistant, drafts of apps you build, some settings, and an ElevenLabs key are stored in your browser.
+- Your chats in Alto's built-in chat, drafts of apps you build, some settings, and an ElevenLabs key are stored in your browser.
 - Files on a host you run yourself are stored there, not with us. Only webhooks sent through our relay wait on our servers, for up to three days.
 
 ## Why we use it
@@ -98,7 +100,8 @@ We are in the United States, and so is our sign-in database. Files in Alto's clo
 - **Files, connections and settings:** until you delete them or your account.
 - **Files in Trash:** 30 days, then they are deleted. You can also delete them at once.
 - **Files without an owner:** deleted after 90 days without anyone opening them.
-- **Agent sessions:** until you end them.
+- **The code for something you removed from Home:** as long as your account, with the time you removed it.
+- **Agent sessions:** until 30 days after they end, in Trash. You can also delete them at once.
 - **Server logs:** up to 7 days.
 - **Error reports:** as long as they help us fix or recognize a problem. There is no fixed date.
 - **Your account and sign-in records:** as long as you have the account.

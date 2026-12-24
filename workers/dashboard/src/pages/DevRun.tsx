@@ -8,7 +8,7 @@ import { launch } from "../lib/sandbox";
 import { ghostButton } from "../components/Button";
 import { appMessage, appStage, appFrame } from "../components/looks";
 
-const devRun = "dev-run relative flex-1 min-w-0 min-h-0 flex flex-col";
+const devRun = "dev-run fills relative flex-1 min-w-0 min-h-0 flex flex-col";
 
 export function DevRun() {
   // The link's key leaves the address bar at once (history, a shared screen); the tab keeps it for a reload.

@@ -9,10 +9,11 @@
 // - Custom connections: a server the person chose, added in Alto's own dialog (ConnectionDialog) when an app asks
 //   (alto.connections.add), removed in Settings.
 import { authorLine, type PublisherOf } from "./publisher";
-import { shownName } from "./shown-name";
+import { fileName as shownFile, shownName } from "./shown-name";
 import { accountResource, decisionPut, type Clicked, signedIn } from "./account-resource";
+import { answeredJson, RefusalError as ConnectionError, type Again } from "./cloud-refusal";
 import { type ProviderCapability } from "./permissions";
-import { parseCustomUrl, type ConnectionAnswer, type ConnectionInfo } from "../../../cloud/connections";
+import { parseCustomUrl, readAnswer, type ConnectionAnswer, type ConnectionInfo } from "../../../cloud/connections";
 import { type ConnectionsInfo } from "./swbn/manifest";
 
 
@@ -30,42 +31,31 @@ import { answerAddPrompt } from "./shell-actions";
 import { standing } from "./ai-account";
 import { hostSessionCall } from "./live-workers/saved-hosts";
 
-export class ConnectionError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+/** What every call here throws: the account's refusal or no answer (cloud-refusal.ts), or the shell's own no. */
+export { ConnectionError };
 
 const connections = accountResource<CloudConnections>("connections");
-const call = connections.call;
-
-async function failure(res: Response): Promise<ConnectionError> {
-  const body = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
-  return new ConnectionError(body?.error ?? "unavailable", body?.message ?? `Something went wrong (${res.status}). Try again.`);
-}
 
 /**
  * `host`: a saved host that runs agent sessions (saved-hosts.ts sessionHosts), whose own custom connections its
  * sessions open (`/alto-host/v1/connections/custom…`, the same bodies); none: the Alto account's.
  */
-async function post<T>(path: string, body: unknown, host?: string): Promise<T> {
-  const res = host ? await hostSessionCall(host, "POST", `/connections${path}`, body) : await call(path, { method: "POST", body: JSON.stringify(body) });
-  if (!res.ok) {
-    if (host && res.status === 401) throw new ConnectionError("not-connected", `${host} no longer takes Alto's sign-in. Sign in to it again in Accounts.`);
-    throw await failure(res);
-  }
-  return (await res.json()) as T;
-}
+const post = <T>(path: string, again: Again, body: unknown, host?: string): Promise<T> =>
+  host ? askHost<T>(host, again, "POST", path, body) : connections.call<T>(again, path, { method: "POST", body: JSON.stringify(body) });
+
+const askHost = <T>(host: string, again: Again, method: string, path: string, body?: unknown): Promise<T> =>
+  answeredJson<T>(
+    again,
+    hostSessionCall(host, method, `/connections${path}`, body).then((res) => {
+      if (res.status === 401) throw new ConnectionError("not-connected", `${host} no longer takes Alto's sign-in. Sign in to it again in Accounts.`);
+      return res;
+    }),
+    host,
+  );
 
 /** A host's custom connections for its agent sessions (`host`: as post's). */
 export async function hostConnections(host: string): Promise<{ id: string; label: string; url: string }[]> {
-  const res = await hostSessionCall(host, "GET", "/connections/custom");
-  if (!res.ok) throw await failure(res);
-  const { custom } = (await res.json()) as { custom: { id: string; label: string; url: string }[] };
-  return custom;
+  return (await askHost<{ custom: { id: string; label: string; url: string }[] }>(host, "repeatable", "GET", "/custom")).custom;
 }
 
 export const onCloudConnectionsChanged = connections.onChanged;
@@ -80,21 +70,20 @@ export const loadCloudProvider = async (provider: ProviderCapability, force = fa
  * is who to sign in as, where the provider must be told (an Atmosphere account's handle).
  */
 export async function startConnect(provider: ProviderCapability, account?: string): Promise<void> {
-  location.assign((await post<{ url: string }>(`/${provider}/connect`, account ? { account } : {})).url);
+  location.assign((await post<{ url: string }>(`/${provider}/connect`, "repeatable", account ? { account } : {})).url);
 }
 
 /** Finishes it with what the provider sent back. */
 export async function finishConnect(provider: ProviderCapability, code: string, state: string, iss?: string): Promise<string> {
-  const { login } = await post<{ login: string }>(`/${provider}/connect`, { code, state, ...(iss ? { iss } : {}) });
+  const { login } = await post<{ login: string }>(`/${provider}/connect`, "once", { code, state, ...(iss ? { iss } : {}) });
   await loadCloudConnections(true);
   return login;
 }
 
 /** Disconnect: the provider ends Alto's authorization, and the account forgets the token. */
 export async function disconnect(provider: ProviderCapability): Promise<void> {
-  const res = await call(`/${provider}`, { method: "DELETE" });
-  if (!res.ok) throw await failure(res);
-  await loadCloudConnections(true);
+  // Read again after a failure too: it may be gone all the same.
+  await connections.call("repeatable", `/${provider}`, { method: "DELETE" }).finally(() => loadCloudConnections(true));
 }
 
 /**
@@ -104,9 +93,7 @@ export async function disconnect(provider: ProviderCapability): Promise<void> {
  * later decision stands there. Resolves with the decision that stands after. Throws the account's refusal.
  */
 export async function pushPolicy(provider: ProviderCapability, did: string, policy: ConnectionPolicy | null, as: string, clicked: Clicked): Promise<ConnectionPolicy | null> {
-  const res = await call(...decisionPut(`/${provider}/apps`, { [did]: policy }, as, clicked));
-  if (!res.ok) throw await failure(res);
-  const stands = standing<ConnectionPolicy>(await res.json().catch(() => null), did, policy);
+  const stands = standing<ConnectionPolicy>(await connections.call("repeatable", ...decisionPut(`/${provider}/apps`, { [did]: policy }, as, clicked)), did, policy);
   // The kept answer takes the decision that stands first: a failed read after it must not show it undone.
   takePolicy(provider, did, stands);
   void loadCloudConnections(true);
@@ -126,21 +113,25 @@ export function takePolicy(provider: ProviderCapability, did: string, policy: Co
 /** One call of an app frame's through connection `id`, made by the cloud as the user. Throws ConnectionError when Alto won't make it. */
 export async function connectionCall(did: string, declared: ConnectionsInfo | undefined, id: string, request: unknown): Promise<ConnectionAnswer> {
   if (!(await signedIn())) throw new ConnectionError("not-connected", "Sign in to Alto first.");
-  return post<ConnectionAnswer>("/call", { app: did, declared: declared ?? {}, id, request });
+  // The call's own method gives the words, not our POST's.
+  const method = (request as { method?: unknown } | null | undefined)?.method;
+  const again = typeof method === "string" && /^(get|head)$/i.test(method) ? "repeatable" : "once";
+  const r = await readAnswer(await connections.open(again, "/call", { method: "POST", body: JSON.stringify({ app: did, declared: declared ?? {}, id, request }) }), method);
+  if ("refused" in r) throw new ConnectionError(r.refused, r.message);
+  return r.ok;
 }
 
 /** The connections an app's page may use now. */
 export async function connectionList(did: string, declared: ConnectionsInfo | undefined): Promise<ConnectionInfo[]> {
   if (!(await signedIn())) return [];
-  return (await post<{ connections: ConnectionInfo[] }>("/list", { app: did, declared: declared ?? {} })).connections;
+  return (await post<{ connections: ConnectionInfo[] }>("/list", "repeatable", { app: did, declared: declared ?? {} })).connections;
 }
 
 /** Removes a custom connection: from Settings, any of the person's, or one somebody else added for a file of theirs; from an app's page (`app`), one added for that app. */
 export async function removeConnection(id: string, app?: string): Promise<boolean> {
-  const res = await call(`/custom/${encodeURIComponent(id)}${app ? `?app=${encodeURIComponent(app)}` : ""}`, { method: "DELETE" });
-  if (!res.ok) throw await failure(res);
-  await loadCloudConnections(true);
-  return ((await res.json()) as { removed: boolean }).removed;
+  // Read again after a failure too: it may be gone all the same.
+  const { removed } = await connections.call<{ removed: boolean }>("repeatable", `/custom/${encodeURIComponent(id)}${app ? `?app=${encodeURIComponent(app)}` : ""}`, { method: "DELETE" }).finally(() => loadCloudConnections(true));
+  return removed;
 }
 
 // --- Adding a custom connection: Alto's own dialog (ConnectionDialog in src/components/PermissionPrompts.tsx).
@@ -194,18 +185,18 @@ export async function requestConnection(app: PublisherOf & { name: string; icon?
   if (!url) throw new ConnectionError("bad-request", "A connection's address is an https URL, such as https://mcp.example.com/mcp.");
   const full: AddTarget = { ...target, app: app.bundleId, url: url.href };
   // Before the dialog opens, the cloud says the file is this app's and this person's to add to, and how the server signs in.
-  const { oauth, signIn } = await post<{ oauth: boolean; signIn?: string }>("/custom/probe", full);
+  const { oauth, signIn } = await post<{ oauth: boolean; signIn?: string }>("/custom/probe", "repeatable", full);
   // The person cancelled another of the app's dialogs while this one's probe ran.
   if (!mayAsk()) return null;
-  const [added] = await prompts.ask({ appName: shownName(app.name, app.bundleId), icon: app.icon, appKey: app.key, publisher: authorLine(app), host: url.hostname, ...(target.liveWorker && fileName ? { fileName } : {}), oauth, ...(signIn ? { signIn } : {}), target: full });
+  const [added] = await prompts.ask({ appName: shownName(app.name, app.bundleId), icon: app.icon, appKey: app.key, publisher: authorLine(app), host: url.hostname, ...(target.liveWorker && shownFile(fileName) ? { fileName: shownFile(fileName) } : {}), oauth, ...(signIn ? { signIn } : {}), target: full });
   return added;
 }
 
 /** The dialog's Connect: with the key the person typed there, or with none. `host`: on that host (post). */
-export const addWithKey = (target: AddTarget, key?: string, host?: string) => post<{ id: string }>("/custom", { ...target, ...(key ? { key } : {}) }, host);
+export const addWithKey = (target: AddTarget, key?: string, host?: string) => post<{ id: string }>("/custom", "once", { ...target, ...(key ? { key } : {}) }, host);
 
 /** Whether the server at `target.url` signs people in itself (MCP's OAuth), before a key is asked for: the Agents page's own add form. */
-export const probeConnection = (target: AddTarget, host?: string) => post<{ oauth: boolean; signIn?: string }>("/custom/probe", target, host);
+export const probeConnection = (target: AddTarget, host?: string) => post<{ oauth: boolean; signIn?: string }>("/custom/probe", "repeatable", target, host);
 
 /** The channel a sign-in's own window tells the dialog's on: { state, id } or { state, error }. */
 const SIGN_IN_CHANNEL = "alto-connection-sign-in";
@@ -225,7 +216,7 @@ export async function addWithSignIn(target: AddTarget, popup: Window, signIn?: s
   let url: URL;
   try {
     // The sign-in host the dialog named: the cloud refuses a server that now sends the person elsewhere.
-    url = new URL((await post<{ url: string }>("/custom/oauth", { ...target, ...(signIn ? { signIn } : {}) }, host)).url);
+    url = new URL((await post<{ url: string }>("/custom/oauth", "repeatable", { ...target, ...(signIn ? { signIn } : {}) }, host)).url);
   } catch (e) {
     popup.close();
     throw e;
@@ -283,7 +274,7 @@ export async function finishSignIn(query: URLSearchParams): Promise<{ ok: boolea
   try {
     const code = query.get("code");
     if (!code) throw new ConnectionError("denied", query.get("error_description") ?? query.get("error") ?? "The server didn't sign you in.");
-    const { id } = await post<{ id: string }>("/custom/oauth", { code, state, ...(query.get("iss") ? { iss: query.get("iss") } : {}) }, signInHost(state));
+    const { id } = await post<{ id: string }>("/custom/oauth", "once", { code, state, ...(query.get("iss") ? { iss: query.get("iss") } : {}) }, signInHost(state));
     channel.postMessage({ state, id });
     return { ok: true, message: "Connected. You can close this window." };
   } catch (e) {

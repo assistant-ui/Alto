@@ -1,4 +1,4 @@
-import { findManifestAt, manifestPaths, readBootManifest } from "./swbn/boot-manifest.ts";
+import { findManifestAt, manifestPaths, openingTags, readBootManifest } from "./swbn/boot-manifest.ts";
 import { equal } from "./swbn/digest.ts";
 import { pathOfUrl, readWbn, wbnText } from "./swbn/wbn.ts";
 import { writeAppBundle, type Exchange } from "./swbn/sections.ts";
@@ -83,7 +83,7 @@ function startupOrder(index: PackFile, hint?: PackFile) {
   const order = new Map<string, number>([["/index.html", 0]]);
   const html = textOf(index);
   for (const path of manifestPaths(html, "/")) order.set(path, 1);
-  for (const tag of html.match(/<(?:script|link)\b[^>]*>/gi) ?? []) {
+  for (const { text: tag } of openingTags(html, "script", "link")) {
     if (/^<link/i.test(tag) && !/\brel\s*=\s*["']?(?:stylesheet|icon|modulepreload|preload)\b/i.test(tag)) continue;
     const url = /\b(?:src|href)\s*=\s*["']?([^"'\s>]+)/i.exec(tag)?.[1];
     if (!url) continue;

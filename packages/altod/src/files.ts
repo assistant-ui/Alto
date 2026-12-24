@@ -1,25 +1,28 @@
 // Each LiveWorker file is a Pinboard instance (pinned by its id), and each instance keeps one box: a walled Node
 // process (@assistant-ui/pinboard/sandbox) running the file's build of the app's class, unchanged, through the kit's
 // boxModules. The box can touch only its own folder; what the host keeps for the file (its blobs' index and bytes, its
-// sealing key) sits in a folder of the host's beside it, which the box never reaches. Pinboard stops an idle file's
-// box, sooner when another file needs its slot (server.ts callFile), and the next request starts it again on the same
-// folder. A deleted file's row is gone before its instance is evicted and its folders removed (server.ts
-// finishDeletion), so an instance started for it after that creates nothing.
+// sealing key, its schedules) sits in a folder of the host's beside it, which the box never reaches. Pinboard stops an
+// idle file's box, sooner when another file needs its slot (server.ts callFile), and the next request, or the next
+// schedule due (wakes.ts), starts it again on the same folder. A deleted file's row is gone before its instance is
+// evicted and its folders removed (server.ts finishDeletion), so an instance started for it after that creates nothing.
 import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { pinned } from "@assistant-ui/pinboard";
+import { pinned, type Pinboard } from "@assistant-ui/pinboard";
 import { SandboxError, createSandbox, type Sandbox } from "@assistant-ui/pinboard/sandbox";
 import { Hono } from "hono";
 import { codePath, keptBuild } from "./bundles.ts";
 import { altodCommand } from "./commands.ts";
 import { boxOutbound, type Lookup } from "./egress.ts";
-import { BOX_PLATFORM, Blobs, NoMethodError, boxModules, boxPlatform, boxedLiveWorker, fileBlobObjects, releaseLess, releaseOf, type BoxedLiveWorker, type Deployed } from "./kit.ts";
-import type { FileRow, Store } from "./store.ts";
+import { BOX_PLATFORM, Blobs, NoMethodError, Schedules, boxModules, boxPlatform, boxedLiveWorker, fileBlobObjects, releaseLess, releaseOf, type BoxedLiveWorker, type Deployed, type ScheduleRuntime } from "./kit.ts";
+import { noRoomToOpen, type FileRow, type Store } from "./store.ts";
 import { isPlatformHeader, roleCapOf } from "../../../workers/dashboard/src/lib/cloud-headers.ts";
+
+/** On an agent's call to a file, from server.ts alone (it drops a caller's own): the agent's name. */
+export const AGENT_HEADER = "x-alto-agent";
 
 export interface BoxLimits {
   /** Wall time for one call into the box, and for starting it. */
@@ -44,8 +47,17 @@ export interface FilesOptions {
   origin: string;
   now: () => number;
   limits: BoxLimits;
+  /** The most a file's own SQLite may hold. */
+  storageBytes: number;
   lookup?: Lookup;
+  /** altod's own lines about a file. */
   onLog?: (file: string, line: string) => void;
+  /** Each line the file's app prints. */
+  onAppLog?: (file: string, line: string) => void;
+  /** Each try of a schedule that failed, with the app's error. */
+  onScheduleError?: (file: string, line: string) => void;
+  /** Wakes the file (its /control/wake) at `at`, in place of any earlier time; null: not at all. */
+  setWake: (file: string, at: number | null) => void;
   /**
    * The origins an app's own page called it from, with a token of its own this host handed that origin (the door's
    * check): env.alto.origins has them beside the shells', so the app's page passes an origin check such as Statewire's.
@@ -56,14 +68,16 @@ export interface FilesOptions {
 
 export const boxDir = (dataDir: string, id: string) => join(dataDir, "boxes", id);
 export const hostDir = (dataDir: string, id: string) => join(dataDir, "host", id);
+/** What the host keeps for a file, in the host's folder for it. */
+const HOST_DATABASE = "host.sqlite";
 /** Pinboard's wire REFUSAL_HEADER: each 503 Pinboard mints itself names its reason here. */
 export const REFUSAL_HEADER = "pinned-refusal";
 /** Pinboard's reason when every box slot is taken. */
 export const CAPACITY_REFUSAL = "instance-capacity";
 /** The LiveWorker's storage in its box's folder (box-entry.ts DATABASE). */
 const BOX_DATABASE = "liveworker.sqlite";
-/** The most a file's own SQLite may hold: the cloud's (workers/cloud/worker.ts LIMITS.storageBytes). */
-const STORAGE_BYTES = 256 * 1024 * 1024;
+/** The most a file's own SQLite may hold, in MB, unless the owner says otherwise (--storage-mb): the cloud's (workers/cloud/worker.ts LIMITS.storageBytes). */
+export const DEFAULT_STORAGE_MB = 256;
 
 /**
  * Where a box's SQLite is in its commits: its header's change counter, which SQLite bumps on each commit and never on a
@@ -86,6 +100,23 @@ function commitsOf(path: string): string {
   }
   const wal = statSync(`${path}-wal`, { throwIfNoEntry: false });
   return `${counter} ${wal ? `${wal.size} ${wal.mtimeMs}` : ""}`;
+}
+
+/** A file's schedules, by the shared rules, in its host SQLite. */
+const schedulesIn = (db: DatabaseSync, id: string, o: Pick<FilesOptions, "now" | "setWake">, log?: ScheduleRuntime["log"]) =>
+  new Schedules({ exec: (q, ...a) => db.prepare(q).all(...a), setAlarm: (at) => o.setWake(id, at), now: o.now, ...(log ? { log } : {}) });
+
+/** Sets the wake for the next schedule a file has kept, before anything runs it: the host's start. */
+export async function armSchedules(o: Pick<FilesOptions, "dataDir" | "now" | "setWake">, id: string): Promise<void> {
+  const path = join(hostDir(o.dataDir, id), HOST_DATABASE);
+  // None yet: the file was never opened.
+  if (!existsSync(path)) return;
+  const db = new DatabaseSync(path);
+  try {
+    await schedulesIn(db, id, o).arm();
+  } finally {
+    db.close();
+  }
 }
 
 /**
@@ -171,7 +202,28 @@ interface Live {
 }
 
 export function fileObject(o: FilesOptions) {
+  const open = openFile(o);
   return pinned(async (ctx) => {
+    try {
+      return await open(ctx);
+    } catch (e) {
+      // Answered here, in altod's words: the 500 Pinboard would give could as well be an app's own.
+      const full = noRoomToOpen(e, o.dataDir);
+      o.onLog?.(ctx.id, `Could not open this file${full ? " (the disk is full)" : ""}: ${messageOf(e)}`);
+      const message = full ? "This host's disk is full, so it can't open this file. Free some space there, then try again." : "altod couldn't open this file; its log says why.";
+      return {
+        fetch() {
+          // The next call opens it anew.
+          ctx.abort();
+          return Response.json({ error: "host-error", message }, { status: 500 });
+        },
+      };
+    }
+  });
+}
+
+function openFile(o: FilesOptions) {
+  return async (ctx: Pinboard.Context) => {
     const id = ctx.id;
     // A request already reading its body can reach Pinboard after the file was deleted.
     if (!o.store.file(id)) {
@@ -188,7 +240,7 @@ export function fileObject(o: FilesOptions) {
     if (!owner) throw new Error(`altod has no owner in ${o.dataDir}. Run: ${altodCommand("init", o.dataDir)}`);
     const own = hostDir(o.dataDir, id);
     mkdirSync(own, { recursive: true, mode: 0o700 });
-    const db = new DatabaseSync(join(own, "host.sqlite"));
+    const db = new DatabaseSync(join(own, HOST_DATABASE));
     const closeDb = () => {
       if (db.isOpen) db.close();
     };
@@ -237,6 +289,11 @@ export function fileObject(o: FilesOptions) {
       }
       tryPersistChange();
     };
+    const schedules = schedulesIn(db, id, o, (_, { attempt, attempts, retryInMs, message }) => {
+      // A handler cut off by a delete or by altod stopping didn't fail.
+      if (stopped) return;
+      o.onScheduleError?.(id, retryInMs === undefined ? `onSchedule failed ${attempts} times, so this schedule is dropped: ${message}` : `onSchedule failed (try ${attempt}, the next in ${Number(retryInMs) / 1000} s): ${message}`);
+    });
     const platform = boxPlatform({
       profiles: () => people,
       members: () => people.map(({ id, role }) => ({ id, role })),
@@ -246,6 +303,8 @@ export function fileObject(o: FilesOptions) {
       blobPart: (key: unknown, n: unknown) => blobs.part(key, n),
       blobDelete: (key: unknown) => blobWrite(blobs.delete(key)),
       blobList: (options?: { after?: unknown; limit?: unknown }) => blobs.list(options),
+      schedule: (at: unknown, data: unknown, options?: unknown) => schedules.schedule(at, data, options),
+      cancelSchedule: (schedule: unknown) => schedules.cancel(schedule),
     });
     /** Who a call is for: the owner, or a viewer when the call says it is one at most (a file shown inside another app). */
     const callerOf = (request: Request) => ({ user: owner.id, roles: [roleCapOf(request) ?? "owner"] });
@@ -278,11 +337,14 @@ export function fileObject(o: FilesOptions) {
       pending = undefined;
     };
 
-    /** How big an update to `build` may make the file: set at its first try, so one that fails and is tried again gets no more. */
+    /**
+     * How big an update to `build` may make the file: the limit and twice the file's size at the first try, so one that
+     * fails and is tried again gets no more, unless the owner raised the limit.
+     */
     const updateRoom = (build: string) => {
       const size = statSync(boxDb, { throwIfNoEntry: false })?.size ?? 0;
-      db.prepare("INSERT INTO update_room (id, build, bytes) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET build = excluded.build, bytes = excluded.bytes WHERE build <> excluded.build").run(build, 2 * size + STORAGE_BYTES);
-      return db.prepare("SELECT bytes FROM update_room").get()!.bytes as number;
+      db.prepare("INSERT INTO update_room (id, build, bytes) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET build = excluded.build, bytes = excluded.bytes WHERE build <> excluded.build").run(build, 2 * size);
+      return (db.prepare("SELECT bytes FROM update_room").get()!.bytes as number) + o.storageBytes;
     };
 
     const start = async (row: FileRow): Promise<Live> => {
@@ -299,12 +361,12 @@ export function fileObject(o: FilesOptions) {
       // An update may copy the whole file and more: refused, it would end half done and keep every call out, deletes included.
       const updating = !!row.ran && row.ran !== row.build;
       const box = await createSandbox({
-        ...boxModules(code, row.className, { storageBytes: updating ? updateRoom(row.build) : STORAGE_BYTES }),
+        ...boxModules(code, row.className, { dropsKeys: true, storageBytes: updating ? updateRoom(row.build) : o.storageBytes }),
         files: boxDir(o.dataDir, id),
         bindings: { [BOX_PLATFORM]: platform },
         outbound: boxOutbound(record.network, o.lookup),
         limits: o.limits,
-        onLog: (line) => o.onLog?.(id, line),
+        onLog: (line) => o.onAppLog?.(id, line),
       });
       try {
         const origins = [...originsOf(row.did)];
@@ -335,7 +397,10 @@ export function fileObject(o: FilesOptions) {
           try {
             await worker.upgrade(from, record.version);
           } catch (e) {
-            throw new FileError("upgrade-failed", `This file's onUpgrade(${from}, ${record.version}) failed: ${messageOf(e)}`, 503);
+            // Every call runs the update first, so there's no removing something, as the box says to. Nor is the box's
+            // limit (updateRoom) the one the owner set.
+            const why = STORAGE_FULL.test(messageOf(e)) ? `the update needs more room than this host gives it. Start altod with a higher --storage-mb (it's ${o.storageBytes / 1024 / 1024} now).` : messageOf(e);
+            throw new FileError("upgrade-failed", `This file's onUpgrade(${from}, ${record.version}) failed: ${why}`, 503);
           }
           pending = { previous: row.ran, build: row.build };
           db.prepare("INSERT INTO pending_upgrade (id, previous, build) VALUES (1, ?, ?)").run(row.ran, row.build);
@@ -446,10 +511,17 @@ export function fileObject(o: FilesOptions) {
       const url = new URL(c.req.url);
       const path = url.pathname.slice("/app".length) || "/";
       const headers = new Headers(c.req.raw.headers);
+      const agent = headers.get(AGENT_HEADER);
       for (const k of Array.from(headers.keys())) if (isPlatformHeader(k)) headers.delete(k);
       const caller = callerOf(c.req.raw);
       headers.set("x-alto-user", caller.user);
       headers.set("x-alto-roles", caller.roles.join(","));
+      // An agent's call is its person's, marked as the cloud marks a CLI's, and named as a host of one's own names it
+      // (runtime.ts caller()).
+      if (agent) {
+        headers.set("x-alto-via", "cli");
+        headers.set("x-alto-agent", agent);
+      }
       const method = c.req.method;
       const body = method === "GET" || method === "HEAD" ? null : await c.req.arrayBuffer();
       const request = new Request(`${o.origin}${path}${url.search}`, { method, headers, body, redirect: "manual" });
@@ -463,8 +535,20 @@ export function fileObject(o: FilesOptions) {
         sawCommits();
       }
     });
+    app.post("/control/wake", async () => {
+      try {
+        // A box that can't start is the host's trouble, not a try of the app's: its schedules wait as they are.
+        await withWorker(async () => {});
+        await schedules.run((...due) => withWorker((worker) => worker.scheduled(...due)), () => !stopped);
+        return new Response(null, { status: 204 });
+      } catch (e) {
+        return answer(e, "wake-failed", 500);
+      } finally {
+        sawCommits();
+      }
+    });
     return app;
-  });
+  };
 }
 
 function attachOf(record: Deployed, row: FileRow, owner: string, origins: string[]) {
@@ -492,6 +576,12 @@ function appAnswer(res: Response): Response {
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/**
+ * A write over the storage quota: it has the platform's code (the cloud's storage-full), also when the app's fetch() or
+ * constructor let it through, which Pinboard gives as its own words and the error's stack.
+ */
+const STORAGE_FULL = /^(?:the box's fetch handler threw: Error: )?storage-full: (.*)/;
+
 /** What the shell gets for a call that failed: the app's own error, the box's end, or the file's. */
 function answer(e: unknown, appCode: string, appStatus: number): Response {
   if (e instanceof FileError) return Response.json({ error: e.code, message: e.message }, { status: e.status });
@@ -500,9 +590,8 @@ function answer(e: unknown, appCode: string, appStatus: number): Response {
     return Response.json({ error: `box-${e.code}`, message: `This file's box ended: ${e.message}` }, { status: 503, headers: { "retry-after": "1" } });
   }
   const message = messageOf(e);
-  // A write over the storage quota keeps the platform's code (the cloud's storage-full), also one the app's fetch() or
-  // constructor let through, which Pinboard gives as its own words and the error's stack.
-  const full = /^(?:the box's fetch handler threw: Error: )?storage-full: (.*)/.exec(message);
-  if (full) return Response.json({ error: "storage-full", message: full[1] }, { status: 507 });
+  const full = STORAGE_FULL.exec(message);
+  // Only the host's owner uses it, so they hear what else they can do.
+  if (full) return Response.json({ error: "storage-full", message: `${full[1]} Or start altod with a higher --storage-mb.` }, { status: 507 });
   return Response.json({ error: appCode, message }, { status: appStatus });
 }

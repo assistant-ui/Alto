@@ -8,6 +8,8 @@
 @import "./shared.css";
 @import "./toasts.css";
 @import "./motion.css";
+@import "./shimmer-text.css";
+@import "./like-button.css";
 @import "./chart.css";
 @import "./panels.css";
 @import "./pieces.css";

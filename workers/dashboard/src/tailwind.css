@@ -11,12 +11,20 @@
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities) source(none);
 /* The kit's tokens the header's bars and menus share with apps (--kit-*, packages/ui/src/kit/shared.css), and the
-   kit's toasts, which Home shows (Dashboard.tsx), its ScrollFade, which Settings' backgrounds scroll in, and its Sidebar (NavSidebar.tsx). The kit
+   kit's toasts, which Home shows (Dashboard.tsx), its ScrollFade, which Settings' backgrounds scroll in, its Sidebar (NavSidebar.tsx), its LikeButton, which is Pin (PinButton.tsx), and its ShimmerText, the chat's step that is running (Trace.tsx). The kit
    is apps' CSS (their own builds don't make utilities), so these stay its stylesheets. */
 @import "alto-ui/kit/shared.css";
 @import "alto-ui/kit/toasts.css";
+@import "alto-ui/kit/like-button.css";
 @import "alto-ui/kit/scroll-fade.css";
+@import "alto-ui/kit/shimmer-text.css";
 @import "alto-ui/kit/sidebar.css";
+/* The kit's dropdown menu and its hover preview, on Radix (alto-ui/dropdown-menu, alto-ui/hover-preview): their utilities are made here, on the shell's tokens. */
+@import "alto-ui/radix.css";
+@source "../../../packages/ui/src/dropdown-menu.tsx";
+@source "../../../packages/ui/src/hover-preview.tsx";
+@source "../../../packages/ui/src/popover.tsx";
+@source "../../../packages/ui/src/classes.ts";
 @source "./";
 @source "../../../node_modules/@assistant-ui/trajectory/dist";
 
@@ -390,8 +398,6 @@ body {
 }
 /* A phone's bars: the pictures alone, each round. Its Home and tabs button keeps its app's name and its chevron. */
 
-/* On a desktop (the app window's frame is there only: .app-host). */
-
 /* A button's default look, in the base layer (src/tailwind.css): every class's rule wins over it, as before, and so do
    Tailwind's utilities and the reset inside .tw. */
 @layer base {
@@ -598,25 +604,6 @@ select:disabled {
     outline-color: transparent;
   }
 }
-/* Pin (components/PinButton.tsx): the kit's like button's pop and rays (alto-ui/kit motion.css). */
-@keyframes like-pop {
-  from {
-    transform: scale(0.4);
-  }
-}
-@keyframes like-ray {
-  0% {
-    opacity: 0;
-    transform: rotate(var(--a)) translateY(-5px);
-  }
-  25% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-    transform: rotate(var(--a)) translateY(calc(var(--d) * -1 - 5px)) scale(0.3);
-  }
-}
 @keyframes select-bar {
   from {
     opacity: 0;
@@ -627,28 +614,6 @@ select:disabled {
   from {
     opacity: 0;
     transform: translateY(8px);
-  }
-}
-@keyframes agent-blink {
-  0%,
-  100% {
-    opacity: 0.5;
-  }
-  50% {
-    opacity: 1;
-  }
-}
-@keyframes agent-wink {
-  0%,
-  100% {
-    opacity: 1;
-    transform: scaleY(1);
-  }
-  12% {
-    transform: scaleY(0.15);
-  }
-  24% {
-    transform: scaleY(1);
   }
 }
 @keyframes home-empty-in {
@@ -665,13 +630,6 @@ select:disabled {
   user-select: none;
 }
 
-/* It opens with a short rise from its button. */
-@keyframes menu-in {
-  from {
-    opacity: 0;
-    transform: translateY(-4px) scale(0.98);
-  }
-}
 @keyframes dialog-in {
   from {
     opacity: 0;
@@ -756,11 +714,6 @@ textarea:focus-visible:where(:not(.explore-page *)) {
 @keyframes chat-spin {
   to {
     transform: rotate(360deg);
-  }
-}
-@keyframes chat-shimmer {
-  to {
-    background-position: 0 0;
   }
 }
 @keyframes chat-thinking-in {

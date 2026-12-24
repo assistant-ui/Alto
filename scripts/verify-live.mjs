@@ -47,8 +47,9 @@ const PAGES = {
   "/explore": { build: "shell", draws: ["explore"] },
   // The landing page's build: the text, then its Explore.
   "/privacy": { build: "landing", program: true, draws: ["legal"], next: "/explore", then: ["explore"] },
-  // Where a stranger is refused: the refusal's plain page (members-only.ts page), or the shell once Alto isn't for members only.
-  "/settings": { draws: ["refused", "shell"] },
+  // Where a stranger is refused, at a link to a file in someone's account: the refusal's plain page (members-only.ts page).
+  // Whoever changes who is refused (wrangler*.jsonc ALTO_MEMBERS_ONLY) changes this with it.
+  "/a/did:web:alto-os.com:apps:canvas/cloud-Deck-deploycheck00000": { draws: ["refused"] },
 };
 /** Which build a page's HTML is of, by the script it names. */
 const buildOf = (html) => (/<script\b[^>]*\bsrc="\/explore\/assets\//.test(html) ? "landing" : "shell");

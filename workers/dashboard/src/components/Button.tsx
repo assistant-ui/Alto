@@ -18,8 +18,8 @@ export const ghostButton = "ghost h-7 inline-flex items-center py-0 px-2.5 borde
 /** Button with `ghost`: the quiet look at the pill's size. */
 const ghostPill = "button ghost inline-flex items-center justify-center gap-1.5 h-7 min-h-8 py-0 px-2.5 border border-transparent rounded-full text-ui leading-ui font-normal bg-transparent text-muted-foreground no-underline flex-none whitespace-nowrap [transition:background-color_150ms_ease-in-out] hover:text-foreground hover:bg-hover focus-visible:[outline:2px_solid_var(--fg)] focus-visible:outline-offset-2 motion-reduce:[transition:none]!";
 
-/** Button with `outlined`: beside a filled one of its size, a line around the page's ground, or around `--button-ground`. */
-const outlinedPill = "button outlined inline-flex items-center justify-center gap-1.5 h-auto py-1.5 px-4 border-0 rounded-full text-ui leading-ui font-book bg-(color:--button-ground,transparent) text-foreground [box-shadow:inset_0_0_0_1px_var(--border)] flex-none min-h-8 whitespace-nowrap [transition:background-color_150ms_ease-in-out] hover:bg-hover focus-visible:[outline:2px_solid_var(--fg)] focus-visible:outline-offset-2 motion-reduce:[transition:none]!";
+/** Button with `outlined`: a line around the page's ground, or around `--button-ground`, its words in the normal weight. */
+const outlinedPill = "button outlined inline-flex items-center justify-center gap-1.5 h-auto py-1.5 px-3.5 border-0 rounded-full text-ui leading-ui font-normal bg-(color:--button-ground,transparent) text-foreground [box-shadow:inset_0_0_0_1px_var(--border)] flex-none min-h-8 whitespace-nowrap [transition:background-color_150ms_ease-in-out] hover:bg-hover focus-visible:[outline:2px_solid_var(--fg)] focus-visible:outline-offset-2 motion-reduce:[transition:none]!";
 
 type ButtonProps = ComponentProps<"button"> & { icon?: IconName; ghost?: boolean; outlined?: boolean };
 

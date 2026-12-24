@@ -4,7 +4,7 @@ import { equal, hex, sha512 } from "./digest.ts";
 import { compressP384, formatKey, parseMultikey, toMultikey, verifySignature, type PublicKey } from "./keys.ts";
 import { decodeResponse, FormatError, isB2, parseAppBundle, sectionNames, SIGNED_LINES, signedText, withSignatures, writeAppBundle, type AppBundleHead, type DecodedResponse, type Exchange } from "./sections.ts";
 import { sha256Sync } from "./sha256.ts";
-import { bootManifestInfo, findManifestAt, liveHtml, type ManifestJson } from "./boot-manifest.ts";
+import { bootManifestInfo, findManifestAt, linkManifest, pageTitle, type ManifestJson } from "./boot-manifest.ts";
 import { pathOfUrl, readWbn, wbnText } from "./wbn.ts";
 import { platformFields, withPlatformFields } from "./platform-key.ts";
 import { decodeCbor, readCbor } from "./cbor.ts";
@@ -203,9 +203,8 @@ function namedAs(unsigned: Uint8Array, primaryPath: string, did: string): Uint8A
   if (html === undefined) throw new Error(`The bundle has no page at ${primaryPath} to name the app in.`);
   const path = read.byPath.has("/manifest.webmanifest") ? "/alto.webmanifest" : "/manifest.webmanifest";
   if (read.byPath.has(path)) throw new Error("The bundle has no manifest, and its manifest's usual paths are taken.");
-  const title = /<title[^>]*>([^<]*)<\/title>/i.exec(liveHtml(html))?.[1]?.replace(/\s+/g, " ").trim();
-  const link = `<link rel="manifest" href="${path}">`;
-  const linked = new TextEncoder().encode(/<head\b[^>]*>/i.test(html) ? html.replace(/<head\b[^>]*>/i, (tag) => tag + link) : link + html);
+  const title = pageTitle(html)?.replace(/\s+/g, " ").trim();
+  const linked = new TextEncoder().encode(linkManifest(html, path));
   // The page, and every copy of it (packFiles serves /index.html at / too).
   const original = page!.body;
   const pages = new Set([page!.path, ...read.responses.filter((r) => r.status === 200 && equal(r.body, original)).map((r) => r.path)]);

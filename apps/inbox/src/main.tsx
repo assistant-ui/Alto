@@ -195,7 +195,7 @@ function Inbox({ state, send, canEdit, connection }: { state: State; send: Send;
    */
   const mayEnd = (t?: Thread) => !!t?.session && sessions.get(t.session.id)?.startedHere === true;
 
-  /** Deletes a thread; the session it started ends with it (the viewer's own: mayEnd), and Alto deletes that. */
+  /** Deletes a thread; the session it started ends with it (the viewer's own: mayEnd), and is in their Trash. */
   async function remove(t: Thread) {
     const s = t.session;
     if (s && mayEnd(t)) {
@@ -336,7 +336,7 @@ function Inbox({ state, send, canEdit, connection }: { state: State; send: Send;
         Archiving now stops it mid-turn and ends its session. The thread moves to Archived.
       </Confirm>
       <Confirm open={!!ending} onOpenChange={(open) => !open && setEnding(undefined)} title="End this session?" action="End session" onAction={() => end(ending!)}>
-        Its agent stops and Alto deletes the session. The thread stays here.
+        Its agent stops, and the session is in Trash for 30 days. The thread stays here.
       </Confirm>
       <Toasts connection={connection} canEdit={canEdit} toasts={toasts} onClose={(id) => setToasts((all) => all.filter((t) => t.id !== id))} />
     </>

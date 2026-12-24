@@ -96,6 +96,7 @@ const PASSIVE = new Set([
   "alto:sign-in",
   "alto:share-sheet",
   "alto:agents-show",
+  "alto:drafts-open",
 ]);
 
 /**

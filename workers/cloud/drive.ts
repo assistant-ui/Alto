@@ -1,4 +1,5 @@
 import { randomId } from "./b64";
+import { fileName } from "../dashboard/src/lib/shown-name";
 import { parseLiveWorkerId, type LiveWorkerRef } from "../dashboard/src/lib/live-workers/model";
 // A person's file tree on this host: their folders, and the name and
 // folder of each file they own. The AppStore of each app stays the truth for which files exist, who holds a
@@ -63,6 +64,9 @@ export class DriveError extends Error {
     super(message);
   }
 }
+
+/** A name in a refusal's words, as Alto shows it. */
+const shown = (name: string) => fileName(name) ?? "Untitled";
 
 /** A name as a person may give it: one line, no "/", at most 120 characters. Throws DriveError bad-name. */
 function cleanName(raw: unknown): string {
@@ -199,7 +203,7 @@ export class Tree {
   #needFile(app: string, id: string, from?: string): DriveFile {
     const f = this.get(app, id);
     if (!f || f.trashed !== undefined) throw new DriveError("That file isn't in your files here.", "no-file", 404);
-    if (from !== undefined && f.name !== from) throw new DriveError(`That file is called ${f.name} now. Nothing was done.`, "changed", 409);
+    if (from !== undefined && f.name !== from) throw new DriveError(`That file is called ${shown(f.name)} now. Nothing was done.`, "changed", 409);
     return f;
   }
 
@@ -223,11 +227,11 @@ export class Tree {
    */
   save(app: string, id: string, raw: unknown, folder: string): DriveFile {
     const f = this.#needFile(app, id);
-    if (!f.draft) throw new DriveError(`This file is saved already, as "${f.name}".`, "saved", 409);
+    if (!f.draft) throw new DriveError(`This file is saved already, as "${shown(f.name)}".`, "saved", 409);
     this.#needFolder(folder);
     const wanted = cleanName(raw);
     if (this.#taken(folder).has(key(wanted))) {
-      throw new DriveError(`There's already "${wanted}" ${folder === ROOT ? "here" : "there"}.`, "name-taken", 409);
+      throw new DriveError(`There's already "${shown(wanted)}" ${folder === ROOT ? "here" : "there"}.`, "name-taken", 409);
     }
     this.sql.exec(`UPDATE files SET folder = ?, name = ?, named = 1, draft = NULL WHERE app = ? AND id = ?`, folder, wanted, app, id);
     return this.get(app, id)!;
@@ -250,7 +254,7 @@ export class Tree {
       return this.get(app, id)!;
     }
     const taken = this.#taken(f.folder, { app, id });
-    if (!auto && taken.has(key(wanted))) throw new DriveError(`There's already "${wanted}" here.`, "name-taken", 409);
+    if (!auto && taken.has(key(wanted))) throw new DriveError(`There's already "${shown(wanted)}" here.`, "name-taken", 409);
     const name = auto ? freeName(wanted, taken) : wanted;
     this.sql.exec(`UPDATE files SET name = ?, named = ? WHERE app = ? AND id = ?`, name, auto ? null : 1, app, id);
     return this.get(app, id)!;
@@ -266,7 +270,7 @@ export class Tree {
     if (f.folder === folder && !f.draft) return f;
     const taken = this.#taken(folder);
     const name = f.draft && !f.named ? freeName(f.name, taken) : f.name;
-    if (taken.has(key(name))) throw new DriveError(`There's already "${f.name}" there.`, "name-taken", 409);
+    if (taken.has(key(name))) throw new DriveError(`There's already "${shown(f.name)}" there.`, "name-taken", 409);
     this.sql.exec(`UPDATE files SET folder = ?, name = ?, draft = NULL WHERE app = ? AND id = ?`, folder, name, app, id);
     return this.get(app, id)!;
   }
@@ -302,7 +306,7 @@ export class Tree {
     this.#needFolder(parent);
     this.#needRoom(parent, 1);
     const n = this.sql.exec(`SELECT count(*) AS n FROM folders`).toArray()[0]!.n as number;
-    if (n >= DRIVE_LIMITS.folders) throw new DriveError(`You can have at most ${DRIVE_LIMITS.folders} folders here.`, "too-many", 429);
+    if (n >= DRIVE_LIMITS.folders) throw new DriveError(`You can have at most ${DRIVE_LIMITS.folders} folders here.`, "too-many", 507);
     const id = newId();
     this.sql.exec(`INSERT INTO folders (id, parent, name, created, color, icon) VALUES (?, ?, ?, ?, ?, ?)`, id, parent, freeName(base, this.#taken(parent)), now, color, icon);
     return this.#folder(id)!;
@@ -320,7 +324,7 @@ export class Tree {
     }
     if (to !== f.parent) this.#needRoom(to, this.#height(id));
     if ((name !== f.name || to !== f.parent) && this.#taken(to, { id }).has(key(name))) {
-      throw new DriveError(`There's already "${name}" ${to === f.parent ? "here" : "there"}.`, "name-taken", 409);
+      throw new DriveError(`There's already "${shown(name)}" ${to === f.parent ? "here" : "there"}.`, "name-taken", 409);
     }
     const color = look.color === undefined ? (f.color ?? null) : cleanLook(look.color);
     const icon = look.icon === undefined ? (f.icon ?? null) : cleanLook(look.icon);

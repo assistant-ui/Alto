@@ -414,6 +414,7 @@ function stubShell(src, by, files) {
 <iframe class="app" src="${src.replace(/"/g, "&quot;")}"></iframe>
 <script type="module">
 import { serveEmbeds } from "/@fs${join(repo, "workers/dashboard/src/lib/embeds.ts")}";
+import { cleanText } from "/@fs${join(repo, "workers/dashboard/src/lib/shown-name.ts")}";
 import { fileToEmbed } from "/@fs${join(repo, "workers/dashboard/src/lib/embed-file.ts")}";
 const by = ${json(by)};
 const files = ${json(files)};
@@ -426,6 +427,7 @@ const shown = new Set();
 const embeds = serveEmbeds(frame, by, post, {
   find: async () => null,
   mount: () => () => {},
+  cleanText,
   report: (text) => console.warn("[stub shell]", text),
   async openFile(box, address, embed, { loaded, refuse }) {
     const url = files[address];

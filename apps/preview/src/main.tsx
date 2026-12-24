@@ -86,13 +86,13 @@ function Preview({ worker }: { worker: LiveWorker }) {
   const take = (file: File | undefined) => file && (original ? setReplacement(file) : void put(file));
 
   const download = async () => {
-    if (!reader) return;
-    const done = say({ text: `Downloading ${reader.original.name}`, busy: true });
+    if (!reader || !original) return;
+    const done = say({ text: `Downloading ${original.name}`, busy: true });
     try {
       const url = URL.createObjectURL(await reader.whole());
       const link = document.createElement("a");
       link.href = url;
-      link.download = original!.name;
+      link.download = original.name;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (e) {
@@ -222,7 +222,7 @@ function Shown({ reader, name, onDownload }: { reader: Reader; name: string; onD
     <div className="viewer">
       <SkeletonReveal loading={!ready} skeleton={<div className={`shape is-${kind}`}><Skeleton width="100%" height="100%" radius={8} /></div>}>
         <Suspense fallback={null}>
-          <View key={kind} reader={reader} onReady={() => setReady(true)} onFail={setWhy} onProgress={setShare} />
+          <View key={kind} reader={reader} name={name} onReady={() => setReady(true)} onFail={setWhy} onProgress={setShare} />
         </Suspense>
       </SkeletonReveal>
       {!ready && share > 0 && reader.original.size > 4 * PART && (

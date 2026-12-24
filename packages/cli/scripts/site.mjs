@@ -26,7 +26,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
-import { RELEASE_KEYS, fingerprint, sha256Of, signRelease, verifyRelease, releaseKeyOf } from "../src/release.ts";
+import { RELEASE_KEYS, fingerprint, pinned, sha256Of, signRelease, verifyRelease, releaseKeyOf } from "../src/release.ts";
 import { cliStamp } from "./stamp.mjs";
 import { createPrivateKey } from "node:crypto";
 
@@ -100,6 +100,8 @@ function importsResolve(dir) {
  * package's name before the Alto rename): built in a folder of its own, its package.json without scripts or devDependencies.
  */
 async function pack() {
+  // A key pasted wrong would leave every CLI of this release without it: the deploy fails instead.
+  pinned(...RELEASE_KEYS);
   const work = mkdtempSync(join(tmpdir(), "alto-cli-pack-"));
   try {
     const dir = join(work, "package");
@@ -138,8 +140,13 @@ async function pack() {
   }
 }
 
-/** The live site's release of `file` (alto-cli.json, or appos-cli.json beside it), or undefined when there's none to read. */
+/**
+ * The live site's release of `file` (alto-cli.json, or appos-cli.json beside it), or undefined when there's none to read.
+ * ALTO_CLI_LIVE, when set, is what the deploy runner knows of both ({ "alto-cli": …, "appos-cli": … }): it packs a new
+ * release twice and compares, and for some seconds after a deploy the site still answers with the release before.
+ */
 async function liveRelease(file) {
+  if (process.env.ALTO_CLI_LIVE) return JSON.parse(process.env.ALTO_CLI_LIVE)[file];
   const live = process.env.ALTO_CLI_LIVE_URL;
   if (!live) return undefined;
   const url = file === "alto-cli" ? live : new URL(`${file}.json`, live).href;

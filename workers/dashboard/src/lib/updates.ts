@@ -63,8 +63,7 @@ import { readCapped } from "./swbn/did-fetch";
 import { readCbor } from "./swbn/cbor";
 import { DEFAULT_CHANNEL, readManifest, type ManifestInfo } from "./swbn/manifest";
 import { compareReleases, releaseLabel, type Release } from "./swbn/release";
-import { LiveWorkerHostClient } from "./live-workers/host-client";
-import { loadHosts } from "./live-workers/saved-hosts";
+import { hostClient, loadHosts } from "./live-workers/saved-hosts";
 import { CLOUD, parseLiveWorkerId } from "./live-workers/model";
 import {
   UpdateError,
@@ -588,7 +587,7 @@ export async function updateToFloor(app: InstalledApp, floor: number | undefined
     try {
       const saved = (await loadHosts()).hosts.find((h) => h.id === ref.host);
       if (!saved) return none;
-      const named = (await new LiveWorkerHostClient(saved).files()).find((f) => f.id === actor)?.app;
+      const named = (await hostClient(saved).files()).find((f) => f.id === actor)?.app;
       const bundle = named?.did === app.bundleId ? named.bundle : undefined;
       // The build here, as appForHostFile knows it: a whole install keeps its bytes, not bundleHash.
       const own = await appHash(app).catch(() => undefined);
@@ -632,7 +631,7 @@ export async function appForHostFile(app: InstalledApp, actor: string): Promise<
   if (app.updates?.pending) return app;
   const saved = (await loadHosts()).hosts.find((h) => h.id === ref.host);
   if (!saved) return app;
-  const named = await new LiveWorkerHostClient(saved).files(AbortSignal.timeout(HOST_BUILD_MS)).then(
+  const named = await hostClient(saved).files(AbortSignal.timeout(HOST_BUILD_MS)).then(
     (files) => files.find((f) => f.id === actor)?.app,
     () => undefined,
   );

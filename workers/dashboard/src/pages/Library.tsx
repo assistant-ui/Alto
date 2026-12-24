@@ -17,27 +17,26 @@ import { SkillBody } from "../components/SkillBody";
 import { Skeleton, SkeletonReveal } from "../components/SkeletonReveal";
 import { Tabs } from "../components/Tabs";
 import { alone, errorLine } from "../components/looks";
-import { getHomeLayout, listApps, onAppsChanged, setHomeHidden, type AppSummary } from "../lib/apps";
-import { loadUnpublished, useStoreAccess, type CatalogApp } from "../lib/catalog";
+import { getHomeLayout, listApps, onAppsChanged, setHomeHidden, type AppSummary, type SavedHome } from "../lib/apps";
+import { awayEntry } from "../lib/catalog";
 import { listDevApps, onDevAppsChanged, promotedApp, type DevAppSummary } from "../lib/dev-store";
 import { SKILLS, type Skill } from "../lib/dev-skills";
 import { DEVICE, fileLocation, hostLabel, openHomeFile, unlisted, type FileTree, type HomeFile, type HostFolder } from "../lib/files";
 import { CLOUD } from "../lib/live-workers/model";
 import { useRemovals } from "../lib/remove-app";
-import { slotKeys, standInKeys } from "../lib/public-apps";
+import { CHAT_ENTRY, slotKeys, standInKeys } from "../lib/public-apps";
 import { listRepoApps, runRepoApp, type RepoApp } from "../lib/repo-apps";
 import { say } from "../lib/say";
 import { hostsThat, useFiles } from "../lib/use-files";
 import { snippet, useOpenApp } from "../lib/use-open-app";
 
-type Tab = "all" | "apps" | "files" | "drafts" | "skills" | "unpublished" | "repository";
+type Tab = "all" | "apps" | "files" | "drafts" | "skills" | "repository";
 const TABS: { value: Tab; label: string }[] = [
   { value: "all", label: "All" },
   { value: "apps", label: "Apps" },
   { value: "files", label: "Files" },
   { value: "drafts", label: "Drafts" },
   { value: "skills", label: "Skills" },
-  { value: "unpublished", label: "Unpublished" },
   { value: "repository", label: "Repository" },
 ];
 
@@ -47,9 +46,8 @@ const at = (host: string, folder = "") => `/library/at/${encodeURIComponent(host
 export function Library() {
   const navigate = useNavigate();
   const { tab: named, host, folder } = useParams();
-  // The unpublished apps are for the store's members, as the store is; the repository's own, for the dev server.
-  const member = useStoreAccess();
-  const tabs = TABS.filter((t) => (member || t.value !== "unpublished") && (import.meta.env.DEV || t.value !== "repository"));
+  // The repository's own apps are for the dev server.
+  const tabs = TABS.filter((t) => (!CHAT_ENTRY || t.value !== "skills") && (import.meta.env.DEV || t.value !== "repository"));
   const tab = tabs.find((t) => t.value === named)?.value ?? "all";
   return (
     // A column down the middle, as Explore's is: the title, a line about it, the tabs, and rows in two columns.
@@ -61,7 +59,7 @@ export function Library() {
       ) : (
         <Tabs label="Library" className="mt-4 overflow-x-auto [scrollbar-width:none]" items={tabs} value={tab} onChange={(to) => navigate(to === "all" ? "/library" : `/library/${to}`, { replace: true })}>
           <div className="mt-8">
-            {tab === "apps" ? <Apps /> : tab === "files" ? <Files top /> : tab === "drafts" ? <Drafts /> : tab === "skills" ? <Skills /> : tab === "unpublished" ? <Unpublished /> : tab === "repository" ? <Repository /> : <Everything />}
+            {tab === "apps" ? <Apps /> : tab === "files" ? <Files top /> : tab === "drafts" ? <Drafts /> : tab === "skills" ? <Skills /> : tab === "repository" ? <Repository /> : <Everything />}
           </div>
         </Tabs>
       )}
@@ -140,7 +138,7 @@ function FileRow({ file, open }: { file: HomeFile; open: (file: HomeFile) => voi
 }
 
 /** An app the person took off Home (`hidden`: the keys its icon is hidden under there) says so, and Add to Home puts it back, under every one of them: Home had its own library for that once. */
-function AppRow({ app, launch, hidden = [] }: { app: AppSummary; launch: (id: string) => void; hidden?: string[] }) {
+function AppRow({ app, launch, hidden = [] }: { app: Pick<AppSummary, "id" | "key" | "name" | "icon" | "description">; launch: (id: string) => void; hidden?: string[] }) {
   return (
     <Row
       media={<AppIcon name={app.name} icon={app.icon} appKey={app.key} />}
@@ -174,6 +172,22 @@ function useHidden(apps: AppSummary[] | Error | undefined): (app: AppSummary) =>
   return (app) => [slots.get(app.id), app.id, ...standInKeys(app.bundleId)].filter((key): key is string => !!key && hidden.has(key));
 }
 
+/** The apps on the person's Home that only their other devices have (lib/home-sync.ts), one hidden there too: a press adds it here. */
+function useAway(): ReactNode[] {
+  const { openFromStore } = useOpenApp(failed);
+  const [away, setAway] = useState<NonNullable<SavedHome["away"]>>([]);
+  useEffect(() => {
+    const read = () => void getHomeLayout().then((home) => setAway(home.away ?? []), () => {});
+    read();
+    return onAppsChanged(read);
+  }, []);
+  return away.map(({ key, off, app }) => (
+    <li key={key}>
+      <AppRow app={{ ...app, id: key, key: app.did }} launch={() => openFromStore(awayEntry(app))} hidden={off ? [key] : []} />
+    </li>
+  ));
+}
+
 /** The person's apps, as they change, without the ones being removed: undefined while they are read. */
 function useApps(): AppSummary[] | Error | undefined {
   const apps = useList<AppSummary>(listApps, onAppsChanged);
@@ -187,6 +201,7 @@ function Everything() {
   const tree = useFiles();
   const apps = useApps();
   const hidden = useHidden(apps);
+  const away = useAway();
   if (tree instanceof Error) return <Problem text={tree.message} />;
   const open = (file: HomeFile) => void openHomeFile(file).then(goFromHere(), failed);
   const files = tree ? tree.files.filter(listed).sort(byOpened) : [];
@@ -212,12 +227,13 @@ function Everything() {
                 </li>
               ))}
             </Kind>
-            <Kind name="Apps" count={Array.isArray(apps) ? apps.length : 0}>
+            <Kind name="Apps" count={Array.isArray(apps) ? apps.length + away.length : 0}>
               {(Array.isArray(apps) ? apps : []).map((a) => (
                 <li key={a.id}>
                   <AppRow app={a} launch={(id) => void launch(id)} hidden={hidden(a)} />
                 </li>
               ))}
+              {away}
             </Kind>
             <Kind name="Files" count={files.length} partly={tree.states.size > 0}>
               {files.map((f) => (
@@ -237,16 +253,18 @@ function Apps() {
   const { launch } = useOpenApp(failed);
   const apps = useApps();
   const hidden = useHidden(apps);
+  const away = useAway();
   if (apps instanceof Error) return <Problem text={apps.message} />;
   return (
     <SkeletonReveal loading={!apps} skeleton={<RowsSkeleton />}>
-      {!apps ? null : apps.length ? (
+      {!apps ? null : apps.length + away.length ? (
         <ul className={rowGrid} aria-label="Apps">
           {apps.map((a) => (
             <li key={a.id}>
               <AppRow app={a} launch={(id) => void launch(id)} hidden={hidden(a)} />
             </li>
           ))}
+          {away}
         </ul>
       ) : (
         <Empty line="No apps yet." create />
@@ -411,33 +429,6 @@ function Skills() {
         </Dialog>
       )}
     </>
-  );
-}
-
-/** The repository's apps the store doesn't list yet: a row adds one and opens it, as the store's own do. One with no build uploaded, and no copy here, has nothing to open. */
-function Unpublished() {
-  const { storeList } = useOpenApp(failed);
-  const apps = useList<CatalogApp>(loadUnpublished);
-  const here = useList<AppSummary>(listApps, onAppsChanged);
-  if (apps instanceof Error) return <Problem text={apps.message} />;
-  const shown = apps ? storeList(apps, Array.isArray(here) ? here : [], "").items : [];
-  return (
-    <SkeletonReveal loading={!apps} skeleton={<RowsSkeleton />}>
-      {!apps ? null : shown.length ? (
-        <ul className={rowGrid} aria-label="Unpublished">
-          {shown.map((s) => {
-            const ready = s.added || Boolean(s.app.latest);
-            return (
-              <li key={s.app.id}>
-                <Row media={<AppIcon name={s.app.name} icon={s.app.icon} appKey={s.app.id} />} name={s.app.name} line={[!ready && "No build yet", s.added && "Added", s.description].filter(Boolean).join(" · ")} onClick={ready ? s.open : undefined} />
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <Empty line="Nothing unpublished." />
-      )}
-    </SkeletonReveal>
   );
 }
 

@@ -18,8 +18,10 @@ export function ActivityGraph({ title, data, end = new Date(), noun }: { title: 
   const weeks = Math.ceil((lead + data.length) / 7);
   const most = Math.max(1, ...data);
   const says = `${data.reduce((sum, n) => sum + n, 0).toLocaleString("en")} in the last ${Math.round(data.length / 7)} weeks`;
-  // A month is named over the first week that starts in it.
+  // A month is named over the first week that starts in it, but for the first column's where the next one is named too:
+  // a name is wider than a column, and they would run together. The newest week's ends with it, so it isn't cut off.
   const month = (week: number) => MONTH.format(first + (week * 7 - lead) * DAY);
+  const named = (week: number) => (week === 0 ? weeks === 1 || month(1) === month(0) : month(week) !== month(week - 1));
   return (
     <div className="activity">
       <div className="activity-head">
@@ -36,7 +38,7 @@ export function ActivityGraph({ title, data, end = new Date(), noun }: { title: 
           <div className="activity-weeks">
             <div className="activity-months" aria-hidden>
               {Array.from({ length: weeks }, (_, week) => (
-                <span key={week}>{(week === 0 || month(week) !== month(week - 1)) && month(week)}</span>
+                <span key={week}>{named(week) && month(week)}</span>
               ))}
             </div>
             <div className="activity-grid" role="img" aria-label={`${title}: ${says}`}>

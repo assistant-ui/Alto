@@ -6,28 +6,43 @@
 //   - files: the person's Alto files, reached through their app runners as the owner's own call (Call.session), and
 //     their Drive for files.list's available files;
 //   - the Cloud log.
+// An ended session is in its person's Trash (their Workspace lists it) for as long as a file is, and then this object
+// deletes it: its agent's log first, itself last, so whatever fails is tried again.
 // Its agents' sign-ins and refreshes are the token endpoint's (oauth-routes.ts runnerOf names this object for a
 // session's grants), and its MCP server is AppEntry's to reach, only with a token it checked (x-alto-session-call).
 import { appRunner, keptDid } from "./did-alias";
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import type { AgentView } from "./agents";
 import type { ClientKind, Via } from "./oauth";
+import { textAnswer } from "./connections";
 import { toRunner } from "./runner-reset";
 import { ROOT } from "./drive";
 import { addressPath } from "../dashboard/src/lib/address";
-import { parseLiveWorkerId, type Role } from "../dashboard/src/lib/live-workers/model";
+import { parseLiveWorkerId, purgeAt, trashExpired, type Role } from "../dashboard/src/lib/live-workers/model";
+import { loggedAlarm } from "./alarm-error";
 import { log, type Call, type Env } from "./worker";
+import { errorKind } from "./agentbase";
 import { fileToOpen } from "./agent-sessions-routes";
 import { SESSION_APP, sessionIdIn } from "./agent-sessions";
-import { SessionCore, UpstreamError, type OpenFile, type SessionCaller, type SessionPlace } from "./session-core";
+import { SessionCore, UpstreamError, type OpenFile, type SessionCaller, type SessionPlace, type SwitchesInput } from "./session-core";
 
 export type { CallRow, OpenFile } from "./session-core";
 
 /** What a custom connection a session uses is bound to (connections-account.ts): the person's account, for their sessions. */
 const SESSION_CALLER = { app: SESSION_APP, declared: { custom: true as const } };
 
+/** How soon a session that couldn't be deleted is tried again. */
+const PURGE_AGAIN_MS = 60 * 60_000;
+
 export class AgentSession extends DurableObject<Env> {
   #core: SessionCore;
+  /** Ending, restoring and deleting, one at a time: each waits on other objects, and the Workspace must list the last one's outcome. */
+  #turn: Promise<unknown> = Promise.resolve();
+  #inTurn<T>(run: () => Promise<T>): Promise<T> {
+    const done = this.#turn.then(run);
+    this.#turn = done.catch(() => {});
+    return done;
+  }
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -39,7 +54,7 @@ export class AgentSession extends DurableObject<Env> {
       log,
       connections: {
         list: (owner) => exports.GithubAccount.getByName(owner).list(SESSION_CALLER, "custom"),
-        call: (owner, connection, request) => exports.GithubAccount.getByName(owner).call(SESSION_CALLER, connection, request),
+        call: async (owner, connection, request) => textAnswer(await exports.GithubAccount.getByName(owner).call(SESSION_CALLER, connection, request, true)),
       },
       files: {
         upstream: (f, message, session, signal) => upstream(exports, f, message, session, signal),
@@ -68,7 +83,7 @@ export class AgentSession extends DurableObject<Env> {
   closeFile(user: string, alias: string) {
     return this.#core.closeFile(user, alias);
   }
-  setSwitches(user: string, alias: string, input: { readOnly?: unknown; off?: unknown; refresh?: unknown }) {
+  setSwitches(user: string, alias: string, input: SwitchesInput) {
     return this.#core.setSwitches(user, alias, input);
   }
   rename(user: string, name: string) {
@@ -86,14 +101,74 @@ export class AgentSession extends DurableObject<Env> {
   disconnect(user: string, grant: string) {
     return this.#core.disconnect(user, grant);
   }
-  end(user: string) {
-    return this.#core.end(user);
+  /** Ends the session, whoever ends it, and moves it to its person's Trash. Again on an ended one: false, and nothing changes. */
+  end(user: string): Promise<boolean> {
+    return this.#inTurn(async () => {
+      if (!(await this.#core.end(user, true))) return false;
+      // Not listed there now: its Workspace still notes it as going on, and the next read of the list moves it (liveSessions).
+      await this.#toTrash().catch((e: unknown) => log("session-trash-failed", { error: errorKind(e) }));
+      return true;
+    });
   }
-  /** Deletes an ended session of `user`'s: everything it kept (its lane, grants and call log) and its alarm. */
-  async forget(user: string): Promise<boolean> {
-    if (this.#core.view(user)?.ended === undefined) return false;
-    await this.ctx.storage.deleteAlarm();
-    await this.ctx.storage.deleteAll();
+  /**
+   * Lists an ended session in Trash: one whose Workspace didn't answer when it ended, or that ended before ending put it
+   * there. That one has all its days from now, however long ago it ended.
+   */
+  trash(user: string): Promise<void> {
+    return this.#inTurn(async () => {
+      if (this.#core.ended()?.owner === user && !this.ctx.storage.kv.get("purge")) await this.#toTrash();
+    });
+  }
+  async #toTrash() {
+    const { id, owner, name } = this.#core.ended()!;
+    const deleted = this.#core.trash();
+    await this.ctx.storage.setAlarm(purgeAt(deleted));
+    await this.ctx.exports.Workspace.getByName(owner).trashSession({ id, name, deleted });
+  }
+  /** Out of Trash: it goes on, with what was open in it. "full": its person has as many sessions as Alto keeps. */
+  restore(user: string): Promise<boolean | "full"> {
+    return this.#inTurn(async () => {
+      const s = this.#core.ended();
+      if (s?.owner !== user || this.ctx.storage.kv.get("purge")) return false;
+      if (!(await this.ctx.exports.Workspace.getByName(user).restoreSession(s.id))) return "full";
+      await this.ctx.storage.deleteAlarm();
+      return this.#core.restore(user);
+    });
+  }
+  /**
+   * Deletes an ended session for good, now. `seen`: since when its person saw it in Trash; one put back and ended again
+   * since stays. "later": it couldn't, and tries again by itself.
+   */
+  purge(user: string, seen?: { trashed: number | undefined }): Promise<boolean | "later" | "not-in-trash" | "trashed-again"> {
+    return this.#inTurn(async () => {
+      const s = this.#core.ended();
+      if (!s) return this.#core.view(user) ? "not-in-trash" : false;
+      if (s.owner !== user) return false;
+      if (seen && seen.trashed !== s.trashed) return "trashed-again";
+      return (await this.#purge()) || "later";
+    });
+  }
+  /**
+   * Its agent's log, then where its person's Workspace lists it, then all it kept here: while anything is left, this
+   * object is too, and its alarm tries again. False when something failed. From the first try on it can't be restored.
+   */
+  async #purge(): Promise<boolean> {
+    const { id, owner } = this.#core.ended()!;
+    this.ctx.storage.kv.put("purge", true);
+    await this.ctx.storage.setAlarm(Date.now() + PURGE_AGAIN_MS);
+    let step = "trace";
+    try {
+      await this.ctx.exports.AgentTrace.getByName(id).forget(owner);
+      step = "list";
+      await this.ctx.exports.Workspace.getByName(owner).forgetSession(id);
+      step = "session";
+      await this.ctx.storage.deleteAll();
+      await this.ctx.storage.deleteAlarm();
+    } catch (e) {
+      log("session-purge-failed", { step, error: errorKind(e) });
+      return false;
+    }
+    log("session-purged", {});
     return true;
   }
   cliGrant(user: string, device: string | undefined) {
@@ -141,8 +216,15 @@ export class AgentSession extends DurableObject<Env> {
     return this.#core.platformAgentEnd(input);
   }
 
-  alarm() {
-    return this.#core.alarm();
+  async alarm() {
+    await loggedAlarm("AgentSession", () =>
+      this.#inTurn(async () => {
+        const s = this.#core.ended();
+        if (!s) return this.#core.alarm();
+        if (this.ctx.storage.kv.get("purge") || (s.trashed !== undefined && trashExpired(s.trashed, Date.now()))) await this.#purge();
+        else await this.#toTrash();
+      }),
+    );
   }
 
   /** The session's MCP server, for a caller AppEntry checked the token of (x-alto-session-call). */

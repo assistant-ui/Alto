@@ -15,7 +15,9 @@ export async function openPiece(piece: string): Promise<void> {
   const name = nameOf(piece)!;
   for (const f of await alto.files.list()) {
     if (!f.actor || !f.name.startsWith(name)) continue;
-    if ((await (await alto.liveWorkers.open(f.actor)).call("piece")) === piece) return alto.files.open(f.address);
+    // Someone else's, shared with them, isn't theirs.
+    const worker = await alto.liveWorkers.open(f.actor);
+    if (worker.roles.includes("owner") && (await worker.call("piece")) === piece) return alto.files.open(f.address);
   }
   const { id } = await alto.liveWorkers.create("Kit");
   await (await alto.liveWorkers.open(id)).call("show", piece);

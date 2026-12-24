@@ -3,7 +3,7 @@ import { useArmed } from "../components/useArmed";
 import { useAccount } from "../lib/cloud";
 import { signIn } from "../lib/sign-in";
 import { listApps } from "../lib/apps";
-import { shownName } from "../lib/shown-name";
+import { fileName, shownName } from "../lib/shown-name";
 
 const consentWarning = "consent-warning m-0 py-2.5 px-3 border border-danger rounded-sm text-danger text-ui";
 
@@ -181,6 +181,7 @@ export function Authorize({ device = false }: { device?: boolean }) {
   } else {
     const { req, appName } = state;
     const agent = req.client.name;
+    const file = fileName(req.file.name) ?? "Untitled";
     // Any client may name itself Alto; only Alto's own (kind "appos") shows as it.
     const who = req.device || agent === "An agent" ? "An agent" : req.client.kind === "appos" ? agent : shownName(agent, req.client.url ?? "");
     const me = req.user.handle ? `@${req.user.handle}` : (req.user.name ?? "you");
@@ -190,11 +191,11 @@ export function Authorize({ device = false }: { device?: boolean }) {
         <p className="consent-lede m-0 wrap-anywhere">
           {req.session ? (
             <>
-              {who} wants to connect to your agent session <strong>{req.file.name}</strong>: {req.file.agentsOpen ? "list and open any of your files in it, up to your own access to each, and use their tools and events." : "use the tools and receive the events of the files you open in it."}
+              {who} wants to connect to your agent session <strong>{file}</strong>: {req.file.agentsOpen ? "list and open any of your files in it, up to your own access to each, and use their tools and events." : "use the tools and receive the events of the files you open in it."}
             </>
           ) : (
             <>
-              {who} wants to act as you in <strong>{req.file.name}</strong>
+              {who} wants to act as you in <strong>{file}</strong>
               {appName ? ` (${appName})` : ""}: {WHAT[req.via]}.
             </>
           )}

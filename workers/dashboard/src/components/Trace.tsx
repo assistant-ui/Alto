@@ -1,6 +1,6 @@
 import { useId, useState, type ReactNode } from "react";
+import { ShimmerText } from "alto-ui/kit/shimmer-text";
 import { Icon, type IconName } from "./Icon";
-import { chatShimmer } from "./looks";
 
 const traceStep = "trace-step flex items-center gap-2 w-fit max-w-full h-auto p-0 border-0 rounded-sm [background:none] text-ink-subtle [font-family:inherit] text-[length:inherit] [font-weight:inherit] [font-style:inherit] leading-[20px] [transition:color_80ms_ease-out] data-[status=failed]:text-danger [&.trace-step]:data-[status=waiting]:text-placeholder [&>svg]:flex-none motion-reduce:[&>svg]:[transition:none]!";
 
@@ -28,8 +28,7 @@ export function TraceStep({ icon, title, status, open, onOpenChange, children }:
   const line = (
     <>
       {icon && <Icon name={icon} />}
-      {/* ShimmerText: a band of ink passing over quiet text. */}
-      <span className={status === "running" ? `${traceTitle} ${chatShimmer}` : traceTitle}>{title}</span>
+      {status === "running" ? <ShimmerText className={traceTitle}>{title}</ShimmerText> : <span className={traceTitle}>{title}</span>}
     </>
   );
   if (!children) return <div className={traceStep} data-status={status}>{line}</div>;

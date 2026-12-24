@@ -1,11 +1,13 @@
 {
   "packages": [
-    "@alto-os/sdk@0.0.1",
-    "@alto-os/host@0.0.1"
+    "@alto-os/sdk@0.0.7",
+    "@alto-os/host@0.0.7"
   ],
   "covered": {
     "@alto-os/sdk": [
+      "AssistantContext",
       "CloudError",
+      "EmbeddedSelection",
       "LanguageModel",
       "alto"
     ],

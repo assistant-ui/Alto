@@ -105,6 +105,17 @@ const paths = git("ls-tree", "-r", "--name-only", commit, "--", "packages/cli/sr
   .filter(Boolean)
   .map((p) => p.slice("packages/cli/".length));
 
+// A copy may name only the docs copied beside it: another of the Board's is not here, so it needs its full URL.
+const missing = paths.flatMap((path) => {
+  if (!placeOf(path)) return [];
+  const named = git("show", `${commit}:packages/cli/${path}`).toString().match(/(?<![\w/])docs\/[\w-]+\.md(?!\]\(https:)/g) ?? [];
+  return [...new Set(named)].filter((doc) => !DOCS.has(doc)).map((doc) => `${path} names ${doc}`);
+});
+if (missing.length) {
+  console.error(`Not copied: ${missing.join(", ")}, which this CLI doesn't have. Name it by its full URL in the Board (packages/cli), then run this again.`);
+  process.exit(1);
+}
+
 const before = existsSync(MANIFEST) ? JSON.parse(readFileSync(MANIFEST, "utf8")).files : {};
 const files = {};
 for (const path of paths) {

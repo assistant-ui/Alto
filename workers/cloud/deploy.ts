@@ -53,7 +53,7 @@ export interface Deployed {
   /**
    * alto.apis: the Alto APIs the build may use (workers/dashboard/src/lib/swbn/manifest.ts APIS); its server's model
    * calls are refused without "ai" (Gateway). Absent for a manifest without the field, and for a build kept before it:
-   * every API.
+   * every API but the few an app has only by listing them (declares, there).
    */
   apis?: Api[];
   /** alto.openWeb: its files' owners may open one to the open web, with this largest body. */

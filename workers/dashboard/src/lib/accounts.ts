@@ -1,8 +1,8 @@
 // The accounts this shell is signed in to, one list for the shell (Manage
 // accounts, src/components/Accounts.tsx): the Alto Cloud sign-in (src/lib/cloud.ts)
 // and one account per other host (src/lib/live-workers/saved-hosts.ts). Apps
-// never see it: each file names its host, and the shell sends its requests
-// with that host's credential.
+// never see it, but for Alto's own file apps, which are told the first one's name, picture and host (files-app.ts
+// allFiles): each file names its host, and the shell sends its requests with that host's credential.
 import { useEffect, useState } from "react";
 import { useAccount, type Account } from "./cloud";
 import { loadHosts, onHostsChanged, type SavedHosts } from "./live-workers/saved-hosts";

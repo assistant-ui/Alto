@@ -6,7 +6,8 @@
 //       Serves the session at http://127.0.0.1:<port>: a trace host (host.ts) and a tailer (tailer.ts) sending it the
 //       session's files as they grow. With no session, it follows the current folder's newest Claude Code log in
 //       ~/.claude/projects/<project>, switching when a newer log appears. The project name is the absolute path
-//       with each character outside [A-Za-z0-9] replaced by a dash. For example, running `watch`
+//       with each character outside [A-Za-z0-9] replaced by a dash (over 200 characters: the first 200, a dash and a
+//       hash of the path). For example, running `watch`
 //       from ~/.nomos/coordinator shows nom's live session. Read-only: the logs are opened for reading, never
 //       locked or written; nothing of them leaves this machine or is kept on disk.
 //       With --port 0, the OS picks a port once and the viewer keeps that URL across sessions.

@@ -16,7 +16,7 @@ import { fail } from "./answers";
 import { readRequestCapped } from "./bodies";
 import { isPlatformHeader } from "../dashboard/src/lib/cloud-headers";
 import { type Call, log } from "./worker";
-import { AI_GATEWAY_PATH, OLD_AI_GATEWAY_PATH, isRole, mayHoldRole, type RoleName, type RolesState } from "../dashboard/src/lib/roles";
+import { AI_GATEWAY_PATH, OLD_AI_GATEWAY_PATH, ROLES, isRole, lacksHome, mayHoldRole, type RoleName, type RolesState } from "../dashboard/src/lib/roles";
 import { MAX_AI_REQUEST } from "../dashboard/src/lib/ai-call";
 import { parseDid } from "../dashboard/src/lib/swbn/identity";
 import type { Deployed } from "./deploy";
@@ -28,7 +28,7 @@ export function rolesOf(exports: any, user: string): Promise<RolesState> {
 
 /**
  * Settings' PUT /roles { role, app } (app null: the built-in one): `app` must be a DID whose newest build in the cloud
- * declares the role (alto.roles), and one Alto lists for the role (mayHoldRole). Answers the roles after, or a
+ * declares the role (alto.roles), and one that may hold it (mayHoldRole, lacksHome). Answers the roles after, or a
  * refusal.
  */
 export async function pickHolder(exports: any, user: string, role: unknown, app: unknown): Promise<RolesState | Response> {
@@ -40,6 +40,7 @@ export async function pickHolder(exports: any, user: string, role: unknown, app:
   const latest: Deployed | null = await appStore(exports, await storageDid(exports, app)).latest();
   if (!latest) return fail("not-uploaded", "Open this app in Alto once, signed in, so the cloud has it.", 409);
   if (!latest.roles?.includes(role)) return fail("not-declared", "This app doesn't say it can fill that role (alto.roles).", 403);
+  if (lacksHome(role, latest)) return fail("no-home", `This app has no home file, so it can't be the ${ROLES[role].title.toLowerCase()}.`, 403);
   return workspace.setRole(role, app);
 }
 

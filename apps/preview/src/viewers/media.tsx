@@ -69,7 +69,7 @@ export default function Media(props: ViewerProps & { audio?: boolean }) {
           playsInline
           muted={muted}
           hidden={audio}
-          aria-label={reader.original.name}
+          aria-label={props.name}
           onClick={toggle}
           onLoadedMetadata={(e) => {
             const m = e.currentTarget;

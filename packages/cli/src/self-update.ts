@@ -5,7 +5,8 @@
  * no alto-cli.json): `{ name, version, stamp?, build, sha256, signature }` (scripts/site.mjs writes both as the deploy
  * builds the site). So a deploy is all it takes to ship a CLI change:
  *   - At most once an hour, and when `alto agent` starts, a command starts `alto update --background` beside itself
- *     (detached: the command never waits for it). That asks the site which CLI it serves and installs it when it is
+ *     (detached: the command never waits for it): any command, the Board's too, from one place (alto.ts besideCommand),
+ *     but for hooks and event streams. That asks the site which CLI it serves and installs it when it is
  *     newer than the CLI on disk: by version, then by build stamp (scripts/stamp.mjs: the time of the commit that first
  *     packed this package; a deploy that packs the same package serves the live release again, scripts/site.mjs).
  *     Never an older one, whatever the site serves.
@@ -245,7 +246,7 @@ const detached = (command: string, args: string[]) => {
  * `alto agent` start or when a board refused this CLI as too old: a minute). Only a CLI that updates itself. Never
  * waits, never throws; true when it started one.
  */
-export function autoUpdate(options: { force?: boolean } = {}): boolean {
+export function startUpdate(options: { force?: boolean } = {}): boolean {
   // The Claude Code plugin this package ships, once it differs from the copy Claude Code runs (setup.ts refreshPlugin).
   try {
     if (installOf(CLI_DIR).kind === "npm") {
@@ -266,8 +267,8 @@ export function autoUpdate(options: { force?: boolean } = {}): boolean {
   }
 }
 
-/** What the background update left to say, said once by the next command to read it: one line, or undefined. */
-export function newsLine(): string | undefined {
+/** What the background update left to say, said once by the next command to read it (alto.ts besideCommand): one line, or undefined. */
+export function updateNews(): string | undefined {
   const file = newsFile();
   const mine = `${file}.${process.pid}`;
   try {
@@ -282,6 +283,12 @@ export function newsLine(): string | undefined {
   if (news.failed?.version) return `alto: installing the newer Alto CLI ${cliName(news.failed)} failed${news.failed.why ? `: ${news.failed.why}` : ""}. Try it again: alto update`;
   return undefined;
 }
+
+// The Board module (cli.ts, a copy) starts an update and says its news around each of its commands, its hooks too, as the
+// Board CLI does. In this CLI the front door does both, once for every command (alto.ts besideCommand), so here only the
+// module's forced start is one: alto agent's, and a board's refusal of this CLI as too old.
+export const autoUpdate = (options: { force?: boolean } = {}): boolean => options.force === true && startUpdate(options);
+export const newsLine = (): string | undefined => undefined;
 
 // ── The update ──
 

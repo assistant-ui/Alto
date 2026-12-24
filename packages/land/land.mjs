@@ -15,6 +15,7 @@
 //   3. push what it rebased to main (HEAD moved meanwhile, by a branch switch or a commit, stops it). Main having moved
 //      meanwhile: fetch, rebase and push again, up to 5 times, checking again only what came in touches, and whatever
 //      wasn't checked before
+//   4. say which landed files .github/CODEOWNERS gives to someone else, and to whom (noteOwners); it stops nothing
 // A land that fails at a step (fetch, rebase, install, the check, push) leaves a line in the machine's failure log,
 // ~/.local/state/alto/land-failures.log (nomOS Server reads it as error cases): the repo, the step and the error's
 // first line. It never stashes, force-pushes or skips the pre-push hook.
@@ -27,7 +28,7 @@
 //   run(list)               checks them; throws with what failed
 //   names(list)             the units, as one line
 import { execFile, execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, realpathSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -54,6 +55,26 @@ export async function changedFiles(from, to, cwd) {
   const r = await exec("git", ["diff", "--name-only", "-z", "--no-renames", from, ...(to ? [to] : [])], { cwd });
   if (r.code !== 0) throw new Error(`git diff failed:\n${r.out.trim()}`);
   return r.stdout.split("\0").filter(Boolean);
+}
+
+/** Whether a CODEOWNERS pattern covers a file (as .gitignore's: a slash before its end ties it to the root; a folder covers all in it). */
+function covers(pattern, file) {
+  const path = pattern.replace(/^\//, "").replace(/\/$/, "");
+  const glob = path.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*\/|\*\*|\*|\?/g, (m) => ({ "**/": "(.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]" })[m]);
+  return new RegExp(`^${/\/./.test(pattern) ? "" : "(.*/)?"}${glob}${pattern.endsWith("/") ? "/" : "(/|$)"}`).test(file);
+}
+
+/** The files `login` doesn't own by a CODEOWNERS text, by their owners ("@a @b" → files). The last matching line wins. */
+export function ownedByOthers(codeowners, files, login) {
+  const rules = codeowners.split("\n").map((l) => l.replace(/(^|\s)#.*/, "").trim().split(/\s+/)).filter(([p]) => p);
+  const others = new Map();
+  for (const file of files) {
+    const [, ...owners] = rules.findLast(([p]) => covers(p, file)) ?? [];
+    if (!owners.length || owners.some((o) => o.toLowerCase() === `@${login}`.toLowerCase())) continue;
+    const key = owners.join(" ");
+    others.set(key, [...(others.get(key) ?? []), file]);
+  }
+  return others;
 }
 
 /** One line, with its time, in the machine's land failure log; never throws. Not under tests. */
@@ -215,6 +236,21 @@ export async function land({ name, checks, argv = process.argv.slice(2) }) {
     phase("install", "the lockfile moved");
   }
 
+  /** Says which landed files belong to someone else by CODEOWNERS, and to whom. Only a note: nothing waits or stops for it. */
+  async function noteOwners(base, sha) {
+    try {
+      const text = readFileSync(join(ROOT, ".github/CODEOWNERS"), "utf8");
+      const files = await changedFiles(base, sha, ROOT);
+      const who = await run("gh", ["api", "user", "--jq", ".login"]);
+      const login = who.code === 0 && who.stdout.trim();
+      if (!login) return; // whose land it is isn't known, so neither is which files are someone else's
+      for (const [owners, list] of ownedByOthers(text, files, login)) {
+        const shown = list.slice(0, 5).join(", ") + (list.length > 5 ? ` and ${list.length - 5} more` : "");
+        console.log(`land: note: ${owners} own${owners.includes(" ") ? "" : "s"} ${shown}. It lands all the same; tell them if they should know.`);
+      }
+    } catch {}
+  }
+
   /** Pushes commit `sha` to main: "landed", "moved" (main moved first: try again), or throws. */
   async function push(sha) {
     step = "push";
@@ -270,6 +306,7 @@ export async function land({ name, checks, argv = process.argv.slice(2) }) {
       const result = await push(head);
       if (result === "landed") {
         phase("push", attempt > 1 ? `try ${attempt}` : "");
+        await noteOwners(main, head);
         console.log(`land: landed ${head}`);
         break;
       }

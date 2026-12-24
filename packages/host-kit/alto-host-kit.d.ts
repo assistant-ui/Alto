@@ -60,10 +60,10 @@ export interface Deployed {
    * the service ignores it.
    */
   connections?: { github?: { scopes: ("read" | "write")[] }; atproto?: { scopes: string[] }; custom?: true };
-  /** If alto.apis is absent, the build may use every API except "notifications" and "agents". */
-  apis?: ("ai" | "microphone" | "notifications" | "agents" | "files" | "install" | "sign-in" | "file-fetch")[];
+  /** If alto.apis is absent, the build may use every API except "notifications", "agents" and "drafts". */
+  apis?: ("ai" | "microphone" | "notifications" | "agents" | "drafts" | "files" | "install" | "sign-in" | "file-fetch")[];
   /** alto.roles: the OS roles the build can fill. */
-  roles?: "ai-gateway"[];
+  roles?: ("ai-gateway" | "assistant")[];
   /** SHA-256 of the actor module, hex ("" without LiveWorkers). */
   codeHash: string;
   deployedAt: number;
@@ -76,6 +76,8 @@ export declare function verifyStoredBundle(
 ): Promise<string>;
 /** Kit 41: the file at `path` in a bundle verifyStoredBundle checked (its LiveWorker module, say), or undefined. */
 export declare function bundleFile(bytes: Uint8Array, path: string): Uint8Array | undefined;
+/** Kit 47: the manifest of a bundle verifyStoredBundle checked, found as that check finds it, or undefined. */
+export declare function bundleManifest(bytes: Uint8Array): Record<string, unknown> | undefined;
 /** Sets the response's range headers. A selected range ends at the first byte to exclude. */
 export declare function rangeAnswer(
   rangeHeader: string | null,
@@ -125,6 +127,8 @@ export declare function backendModules(
   options?: {
     /** The host attaches the facet (__altoAttach) before every call; one that reaches it unattached is refused (the cloud's). */
     attachFirst?: boolean;
+    /** Kit 48: the host passes each of the app's requests through withoutKeys, so its fetch() may be marked for it. */
+    dropsKeys?: boolean;
     storageBytes?: number;
   },
 ): Record<string, { js: string }>;
@@ -177,14 +181,16 @@ export interface BoxedLiveWorker {
    * stopped between the hook and its record of it runs it again. Make each step safe to repeat.
    */
   upgrade(from: string, to: string): Promise<unknown>;
+  /** Kit 46: the class's onSchedule(data, { id, attempt }), as the owner: what a host's Schedules delivers. Throws what it threw. */
+  scheduled(id: string, data: unknown, info: { attempt: number }): Promise<unknown>;
 }
 /**
  * The modules, for a box, that run `className` out of `code` (a verified bundle's backend module), with `mainModule`
  * the one to start. The box runs Node 22.18 or later, which loads TypeScript, and starts in its own folder, where the
  * LiveWorker's storage is kept (liveworker.sqlite). Kit 45: `storageBytes`, its storage quota, as backendModules takes
- * it; none without it. It is checked in the box, beside the app's code, which can write its folder's files past it.
+ * it; none without it. Kit 48: `dropsKeys`, as backendModules takes it. The quota is checked in the box, beside the app's code, which can write its folder's files past it.
  */
-export declare function boxModules(code: string, className: string, options?: { storageBytes?: number }): { modules: Record<string, string>; mainModule: string };
+export declare function boxModules(code: string, className: string, options?: { dropsKeys?: boolean; storageBytes?: number }): { modules: Record<string, string>; mainModule: string };
 /**
  * The host's calls into a box that runs boxModules, through `fetch`, the box's own (a sandbox's box.fetch). The box is
  * attached with `attach` before the first call, and again after an attach that failed.
@@ -225,6 +231,12 @@ export type EgressVerdict =
  * another address.
  */
 export declare function checkEgress(url: URL, network: Network, lookup?: (host: string) => Promise<string[]>): Promise<EgressVerdict>;
+/**
+ * Kit 48: the headers of a request from an app run with `dropsKeys`, as they go out to `url`: without the platform's mark
+ * and, once a redirect has left the origin the app called, without cookie, authorization, proxy-authorization, x-api-key,
+ * x-goog-api-key and api-key.
+ */
+export declare function withoutKeys(headers: Headers, url: URL): Headers;
 /**
  * True for an address that isn't on the public internet (or isn't an address at all): loopback, private, link-local,
  * CGNAT and Tailscale, multicast, reserved, and IPv6 forms of them. checkEgress's address rule, for a host's own
@@ -922,6 +934,7 @@ export interface OpenFile {
   viewing?: true;
   own?: true;
   by?: string;
+  unasked?: true;
   touched?: true;
   aud: string;
   at: number;
@@ -975,6 +988,8 @@ export interface CallRow {
 type SessionRefusal = { error: string; message: string; status: number };
 type TokenAnswer = { user: string; role: Role; via: "mcp" | "cli" | "git"; resource: string; refresh: string } | { error: string; description: string };
 /** One agent session, as Alto Cloud runs it: its methods are the Durable Object's, its MCP server is serve(). */
+/** What SessionCore.setSwitches takes, unchecked: off never without was. */
+export type SwitchesInput = { readOnly?: unknown; refresh?: unknown } & ({ off: unknown; was: unknown } | { off?: undefined; was?: undefined });
 export declare class SessionCore {
   constructor(place: SessionPlace);
   create(input: { id: string; owner: string; name: string; origin: string; url: string }): boolean;
@@ -1012,8 +1027,12 @@ export declare class SessionCore {
   openFile(user: string, input: FileToOpen, handle?: string): Promise<{ file: OpenFile } | SessionRefusal>;
   openConnection(user: string, input: { alias?: string; connection: string }): Promise<{ file: OpenFile } | SessionRefusal>;
   closeFile(user: string, alias: string): boolean;
-  /** refresh: its tools are read again first; a refusal when they can't be (it keeps the ones it had). */
-  setSwitches(user: string, alias: string, input: { readOnly?: unknown; off?: unknown; refresh?: unknown }): Promise<boolean | SessionRefusal>;
+  /**
+   * refresh: its tools are read again first; a refusal when they can't be (it keeps the ones it had). off comes with
+   * was, off as the page had it: only the tools that differ change. off without was is refused (409 "old-page"), and
+   * nothing changes.
+   */
+  setSwitches(user: string, alias: string, input: SwitchesInput): Promise<boolean | SessionRefusal>;
   rename(user: string, name: string): boolean;
   setAgentsOpen(user: string, on: boolean): boolean;
   /** Pinned to Alto's top bar, or not. */
@@ -1037,7 +1056,8 @@ export declare class SessionCore {
 /** What a place's files.upstream throws when a file can't be reached: its message goes to the agent or the person. */
 export declare class SessionUpstreamError extends Error {
   readonly code?: number;
-  constructor(message: string, code?: number);
+  readonly status?: number;
+  constructor(message: string, code?: number, status?: number);
 }
 
 // Custom connections
