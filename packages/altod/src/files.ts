@@ -508,6 +508,7 @@ function answer(e: unknown, appCode: string, appStatus: number): Response {
   // A write over the storage quota keeps the platform's code (the cloud's storage-full), also one the app's fetch() or
   // constructor let through, which Pinboard gives as its own words and the error's stack.
   const full = /^(?:the box's fetch handler threw: Error: )?storage-full: (.*)/.exec(message);
-  if (full) return Response.json({ error: "storage-full", message: full[1] }, { status: 507 });
+  // Only the host's owner uses it, so they hear what else they can do.
+  if (full) return Response.json({ error: "storage-full", message: `${full[1]} Or start altod with a higher --storage-mb.` }, { status: 507 });
   return Response.json({ error: appCode, message }, { status: appStatus });
 }
