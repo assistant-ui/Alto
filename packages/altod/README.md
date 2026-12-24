@@ -155,14 +155,14 @@ alto slides add_slide --markdown '# Hello'    # calls one
 
 Open that link and sign in with the host's password. The page shows the code, the app, and what the device calls
 itself. If you started this and the code is the same, name the agent, type the password and approve. That covers every
-file of the app on this host. Another app needs an approval of its own.
+file of the app on this host, also ones made later. Another app needs an approval of its own.
 
 The sign-in lasts until it goes unused for 30 days, or you end it: in Alto's Manage accounts, or with `altod devices`
 and `altod revoke <device>`. Its next request is then refused, and a stream it has open ends at its next chunk.
 
-A tool that waits for a change (`wait_for_events`, up to 25 seconds) can take longer than `--call-ms` allows (10 seconds).
-altod then stops the file's box: the call fails, and pages open on the file reconnect. If your agents use such a tool,
-start altod with `--call-ms 30000`.
+A tool that waits for a change (`wait_for_events`, up to 25 seconds) fits in the default `--call-ms` (30 seconds). Past
+that, altod stops the file's box: the call fails, and pages open on the file reconnect. Keep it above 25000 if your
+agents use such a tool.
 
 ### Recovering an upgrade
 
@@ -378,7 +378,7 @@ Run `node packages/altod/src/cli.ts help` (or `--help`, `-h`) to list the comman
   reach it from the browser. Leave it off for a public address.
 - `--listen` (127.0.0.1) and `--port` (8787): where it listens. For `--port`, enter a number from 1 to 65535 using
   only decimal digits. Keep it on 127.0.0.1 behind a proxy on the same machine.
-- `--box-memory-mb` (256) limits each box's resident memory, and `--call-ms` (10000) how long a box can take to load
+- `--box-memory-mb` (256) limits each box's resident memory, and `--call-ms` (30000) how long a box can take to load
   the app or answer a call. Pinboard's sandbox sets what they may be. `start` runs an empty box with them first, and
   won't serve if the sandbox refuses them or the box can't load and answer within them, saying why.
 - `--max-boxes` (32): how many files run at once.
@@ -419,7 +419,8 @@ lost laptop's apps get no new token. Your other devices stay signed in; their ap
 you out of its pages.
 
 `SIGTERM` (what `systemctl --user stop` and `launchctl bootout` send) stops accepting connections and gives active
-responses up to `--call-ms` to finish. It then disconnects any streams still open, stops every box and keeps every file.
+responses up to `--call-ms`, at most 10 seconds, to finish. It then disconnects any streams still open, stops every box
+and keeps every file.
 
 The shell lists file changes to the minute. The host owns each box's folder and may read it: when a box call ends,
 altod reads the change counter in the header of the box's SQLite (`boxes/<id>/liveworker.sqlite`), which SQLite

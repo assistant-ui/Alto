@@ -239,8 +239,9 @@ async function main(argv: string[]): Promise<number> {
       if (closing) return;
       closing = true;
       console.error("[altod] stopping: every box ends, every file stays.");
-      // Responses get one call window to finish, then open streams are cut; it resolves once every handler settled.
-      await server.close(callMs);
+      // Responses get up to 10 seconds to finish (launchd kills a stopping agent after 20), then open streams are cut; it
+      // resolves once every handler settled.
+      await server.close(Math.min(callMs, 10_000));
       await host.close();
       process.exit(0);
     };

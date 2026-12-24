@@ -239,7 +239,7 @@ export async function createAgents(o: { store: Store; dataDir: string; origin: s
     if (wrong) return page(wrong.status, approvePage(waiting, agent, wrong.error));
     if (!(await signIn.approve(waiting.code, { agent, app: waiting.app }))) return page(404, codePage(NO_CODE));
     o.log(`agent ${agent} may use ${waiting.app}${waiting.device ? `, from a device that says it is ${waiting.device}` : ""}`);
-    return page(200, shell("Approved · altod", `<p class="label">altod / Agents</p><h1>Approved.</h1><p><b>${agent}</b> can use your <b><bdi>${escape(waiting.name)}</bdi></b> files on this host. Go back to where it showed the code.</p>`));
+    return page(200, shell("Approved · altod", `<p class="label">altod / Agents</p><h1>Approved.</h1><p><b>${agent}</b> can use this app's files on this host. Go back to where it showed the code.</p><p class="site">${escape(waiting.app)}</p>`));
   }
 
   return {
@@ -273,16 +273,20 @@ function codePage(error?: string): string {
   );
 }
 
-/** The app's name and the device's are their own words: each quoted and isolated (bdi), the DID on a line of its own (signin.ts approvePage). */
+/**
+ * The app's name and the device's are their own words: each quoted, isolated (bdi) and last in its paragraph, so a quote
+ * mark in one can't pass what follows it off as this page's. The code and the DID, which say what is asked, have lines of their own.
+ */
 function approvePage(w: Waiting, agent: string, error?: string): string {
   return shell(
     "Approve an agent · altod",
     `<p class="label">altod / Agents</p>
-    <h1>Let an agent use your <bdi>${escape(w.name)}</bdi> files?</h1>
+    <h1>Let an agent use one app's files?</h1>
     <p class="site">${w.code}</p>
-    <p>Only if you started this yourself and it shows this same code. ${w.device ? `The device says it is “<b><bdi>${escape(w.device)}</bdi></b>”, which nobody checked.` : "The device didn't say what it is."}</p>
+    <p>Only if you started this yourself and it shows this same code. A code someone sent you lets them in. ${w.device ? `Nobody checked what the device calls itself: “<b><bdi>${escape(w.device)}</bdi></b>”` : "The device didn't say what it is."}</p>
     <p class="site">${escape(w.app)}</p>
-    <p>It can read and change every file of this app on this host as you, until you end it: in Alto's Manage accounts, or with <b>altod revoke</b>.</p>
+    <p>This app calls itself “<b><bdi>${escape(w.name)}</bdi></b>”</p>
+    <p>The agent can read and change every file of this app on this host as you, also ones made later. That lasts until you end it, in Alto's Manage accounts or with <b>altod revoke</b>, or it goes unused for 30 days.</p>
     <form method="post" action="${DEVICE_PATH}">
       <input type="hidden" name="user_code" value="${w.code}">
       <label for="agent">A name for this agent</label>
