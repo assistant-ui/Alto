@@ -4,17 +4,22 @@ import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 const TOOLS = 36;
 const GAP = 12;
 
+/** An action in the bar said in words, and the hairline between its parts. */
+export const selectAct = "select-act [.select-bar_&]:flex [.select-bar_&]:items-center [.select-bar_&]:gap-1 [.select-bar_&]:py-0 [.select-bar_&]:px-1.5 [.select-bar_&]:text-[length:12px] [.select-bar_&]:font-normal [.select-bar_&]:whitespace-nowrap max-[520px]:[&>span]:hidden";
+export const selectLine = "select-line flex-none w-px h-5 my-0 mx-0.5 rounded-[1px] bg-kit-track";
+export const selectCount = "select-count flex-none py-0 pr-1.5 pl-2 text-kit-ink-2 text-[length:12px] whitespace-nowrap";
+
 /**
- * The picked apps' toolbar on Home, as aiellie.apps' Apps floats its own (apps/apps/src/chosen.tsx): over their middle,
- * or under them where there is no room over them, and never off Home, under the header or over the dock. It scrolls
- * with them.
+ * The toolbar of what is picked on Home or a start page, as aiellie.apps' Apps floats its own (apps/apps/src/chosen.tsx):
+ * over its middle, or under it where there is no room over it, and never off the page, under the header or over the
+ * dock. It scrolls with it. `find`: the picked thing with an id, on a page that isn't Home (a start page's files).
  */
-export function SelectBar({ ids, children }: { ids: string[]; children: ReactNode }) {
+export function SelectBar({ ids, children, find = (id) => document.querySelector(`.app-grid > li[data-id="${CSS.escape(id)}"]`) }: { ids: string[]; children: ReactNode; find?: (id: string) => Element | null }) {
   const ref = useRef<HTMLDivElement>(null);
   const place = () => {
     const bar = ref.current!;
     const home = bar.offsetParent!.getBoundingClientRect();
-    const icons = ids.flatMap((id) => document.querySelector(`.app-grid > li[data-id="${CSS.escape(id)}"]`)?.getBoundingClientRect() ?? []);
+    const icons = ids.flatMap((id) => find(id)?.getBoundingClientRect() ?? []);
     if (!icons.length) return;
     const middle = (Math.min(...icons.map((r) => r.left)) + Math.max(...icons.map((r) => r.right))) / 2;
     // The highest it goes: clear of the header. The lowest: clear of the dock.

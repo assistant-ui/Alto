@@ -173,8 +173,9 @@ function tabInfoOf(
     name,
     icon: shown.icon,
     appKey: shown.key,
-    // Not an app's home file, as the sidebar's Recents tells one (NavSidebar.tsx).
-    ...(liveFile && !liveFile.home && { file: { bundleId: shown.bundleId, name: shown.name, extension: shown.extension } }),
+    // Not an app's home file, nor what an app that keeps no files runs as, as the sidebar's Recents tells them
+    // (NavSidebar.tsx isApp): those are the app.
+    ...(liveFile && !liveFile.home && (shown.extension || liveFile.actor || liveFile.actors) && { file: { bundleId: shown.bundleId, name: shown.name, extension: shown.extension } }),
     error: extra?.error ?? undefined,
     dev: isDevBuild(shown),
     title: [

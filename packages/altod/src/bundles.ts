@@ -1,5 +1,5 @@
 // The builds altod keeps: a signed bundle (.wbn) the shell sends, checked as the cloud checks a deploy (the kit's
-// verifyDeploy: signatures, the DID's keys, no downgrade, the actor module), with its LiveWorker module kept beside it.
+// verifyDeploy: signatures, the DID's keys, the actor module), with its LiveWorker module kept beside it.
 // altod runs only code a kept build carries.
 import { createHash, randomBytes } from "node:crypto";
 import { lstatSync, openAsBlob, statSync, type Stats } from "node:fs";
@@ -12,8 +12,6 @@ import {
   MAX_BUNDLE_BYTES,
   bundleFile,
   fetchDidDocument,
-  releaseLess,
-  releaseOf,
   verifyDeploy,
   verifyStoredBundle,
 } from "./kit.ts";
@@ -177,13 +175,6 @@ async function removeIfSame(path: string, stamp: string) {
   if (file && stampOf(path, file) === stamp) await rm(path, { force: true });
 }
 
-/** The newest of an app's kept builds, by release. */
-export function newest(builds: BuildRow[]): BuildRow | undefined {
-  let best: BuildRow | undefined;
-  for (const b of builds) if (!best || releaseLess(releaseOf(best.record), releaseOf(b.record))) best = b;
-  return best;
-}
-
 export async function keepBundle(
   o: { store: Store; dataDir: string; now: number; lookup?: Lookup },
   did: string,
@@ -197,10 +188,10 @@ export async function keepBundle(
   const hasModule = kept && (await moduleMatches(module, kept.record));
   if (kept && hasModule && onDisk(bundle)) return kept;
 
-  // A repair verifies the release already kept at this hash, even if the host has since kept a newer one.
-  const previous = kept ?? newest(o.store.builds(did));
   const lookup = o.lookup ?? systemLookup;
-  const { record, bundle: signed } = await verifyDeploy(bytes, previous?.record, {
+  // No `previous`, as in the cloud: a build older than another kept one is kept too, for a shell that is behind. What a
+  // file may run is gate's (server.ts) and start's (files.ts) to say.
+  const { record, bundle: signed } = await verifyDeploy(bytes, undefined, {
     now: o.now,
     // A did:web app's DID document (asked as /__alto/did?id=<did>), fetched from its publisher at a public address only.
     fetcher: (url) =>

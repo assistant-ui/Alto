@@ -181,9 +181,10 @@ export interface BoxedLiveWorker {
 /**
  * The modules, for a box, that run `className` out of `code` (a verified bundle's backend module), with `mainModule`
  * the one to start. The box runs Node 22.18 or later, which loads TypeScript, and starts in its own folder, where the
- * LiveWorker's storage is kept (liveworker.sqlite).
+ * LiveWorker's storage is kept (liveworker.sqlite). Kit 45: `storageBytes`, its storage quota, as backendModules takes
+ * it; none without it. It is checked in the box, beside the app's code, which can write its folder's files past it.
  */
-export declare function boxModules(code: string, className: string): { modules: Record<string, string>; mainModule: string };
+export declare function boxModules(code: string, className: string, options?: { storageBytes?: number }): { modules: Record<string, string>; mainModule: string };
 /**
  * The host's calls into a box that runs boxModules, through `fetch`, the box's own (a sandbox's box.fetch). The box is
  * attached with `attach` before the first call, and again after an attach that failed.
@@ -669,7 +670,7 @@ export declare function memoryBlobObjects(): BlobObjects & { names(): string[] }
 /** Blob objects as plain files under `dir` (one folder per actor). Node only. */
 export declare function fileBlobObjects(dir: string): BlobObjects;
 
-// --- A file's history (workers/cloud/history.ts), for a host that says alto_history. Kit 46.
+// --- A file's history (workers/cloud/history.ts), for a host that says alto_history. Kit 47.
 /** Whether a file is copied before `build` first runs on it and before a restore. Excludes Forge and apps that use outside services. */
 export declare function keepsCopies(build: Pick<Deployed, "did" | "network" | "connections">): boolean;
 /** Why a call to GET or POST _history is refused, or undefined: only the file's owner, from Alto's own page (shellOnlyCall), while the build it runs is one keepsCopies says yes to. */

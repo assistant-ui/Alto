@@ -12,7 +12,10 @@ import { appFieldError, sheetLook } from "./looks";
 
 const createAppAnother = "create-app-another focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-2 self-start p-0 border-0 [background:none] text-muted-foreground [font-family:inherit] [font-weight:inherit] [font-style:inherit] leading-[inherit] text-ui underline underline-offset-[2px] hover:text-foreground";
 
-const createAppGrid = "create-app-grid [&>button:focus-visible]:[outline:2px_solid_var(--ring)] [&>button:focus-visible]:outline-offset-2 grid grid-cols-[repeat(auto-fill,minmax(36px,1fr))] gap-0.5 max-h-37.5 overflow-y-auto [scrollbar-width:thin] [&>button]:grid [&>button]:place-items-center [&>button]:h-9 [&>button]:p-0 [&>button]:border-0 [&>button]:rounded-md [&>button]:[background:none] [&>button]:text-ink-secondary [&>button]:text-[length:20px] [&>button]:leading-none [&>button:hover]:bg-accent [&&>button[aria-pressed='true']]:bg-selected [&>button[aria-pressed='true']]:text-ink";
+/** A name's field in a dialog: a pill, whose edge says when the name is refused. */
+export const nameField = "app-field flex-1 min-w-0 flex items-center gap-2 h-9 py-0 px-3.5 border border-border rounded-full bg-background text-muted-foreground cursor-text [transition:border-color_150ms_ease-in-out,box-shadow_150ms_ease-in-out] focus-within:border-focus-line [&.app-field]:data-invalid:border-danger data-invalid:[box-shadow:inset_0_0_0_0.5px_var(--danger)] [&.shaking]:[animation:field-shake_400ms_ease-in-out] [&_svg]:flex-none [&_input]:flex-1 [&_input]:min-w-0 [&_input]:h-full [&_input]:p-0 [&_input]:[border:none] [&_input]:[outline:none] [&_input]:[background:none] [&_input]:text-foreground [&_input]:[font-family:inherit] [&_input]:[font-style:inherit] [&_input]:leading-[inherit] [&.app-field]:[&_input]:text-body [&_input]:font-normal [&_input::placeholder]:text-placeholder [&_input::placeholder]:font-normal motion-reduce:[&.shaking]:[animation:none]!";
+
+export const createAppGrid = "create-app-grid [&>button:focus-visible]:[outline:2px_solid_var(--ring)] [&>button:focus-visible]:outline-offset-2 grid grid-cols-[repeat(auto-fill,minmax(36px,1fr))] gap-0.5 max-h-37.5 overflow-y-auto [scrollbar-width:thin] [&>button]:grid [&>button]:place-items-center [&>button]:h-9 [&>button]:p-0 [&>button]:border-0 [&>button]:rounded-md [&>button]:[background:none] [&>button]:text-ink-secondary [&>button]:text-[length:20px] [&>button]:leading-none [&>button:hover]:bg-accent [&&>button[aria-pressed='true']]:bg-selected [&>button[aria-pressed='true']]:text-ink";
 
 type Kind = "glyph" | "emoji" | "svg" | "image";
 
@@ -151,7 +154,7 @@ export default function CreateAppDialog({ onClose, onSubmit }: {
           <AppIcon key={icon} name={name || "A"} icon={icon && devIcon({ [DEV_ICON]: icon })} appKey={id} />
           {/* Create app and Open by URL: on an error the field shakes once, its edge turns red and the message slides
              in. */}
-          <label ref={field} className="app-field flex-1 min-w-0 flex items-center gap-2 h-9 py-0 px-3.5 border border-border rounded-full bg-background text-muted-foreground cursor-text [transition:border-color_150ms_ease-in-out,box-shadow_150ms_ease-in-out] focus-within:border-focus-line [&.app-field]:data-invalid:border-danger data-invalid:[box-shadow:inset_0_0_0_0.5px_var(--danger)] [&.shaking]:[animation:field-shake_400ms_ease-in-out] [&_svg]:flex-none [&_input]:flex-1 [&_input]:min-w-0 [&_input]:h-full [&_input]:p-0 [&_input]:[border:none] [&_input]:[outline:none] [&_input]:[background:none] [&_input]:text-foreground [&_input]:[font-family:inherit] [&_input]:[font-style:inherit] [&_input]:leading-[inherit] [&.app-field]:[&_input]:text-body [&_input]:font-normal [&_input::placeholder]:text-placeholder [&_input::placeholder]:font-normal motion-reduce:[&.shaking]:[animation:none]!" data-invalid={error ? "" : undefined}>
+          <label ref={field} className={nameField} data-invalid={error ? "" : undefined}>
             <input
               type="text"
               autoFocus

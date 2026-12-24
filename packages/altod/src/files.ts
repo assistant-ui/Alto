@@ -2,8 +2,9 @@
 // process (@assistant-ui/pinboard/sandbox) running the file's build of the app's class, unchanged, through the kit's
 // boxModules. The box can touch only its own folder; what the host keeps for the file (its blobs' index and bytes, its
 // sealing key) sits in a folder of the host's beside it, which the box never reaches. Pinboard stops an idle file's
-// box, and the next request starts it again on the same folder. A deleted file's row is gone before its instance is
-// evicted and its folders removed (server.ts finishDeletion), so an instance started for it after that creates nothing.
+// box, sooner when another file needs its slot (server.ts callFile), and the next request starts it again on the same
+// folder. A deleted file's row is gone before its instance is evicted and its folders removed (server.ts
+// finishDeletion), so an instance started for it after that creates nothing.
 import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -14,6 +15,7 @@ import { pinned } from "@assistant-ui/pinboard";
 import { SandboxError, createSandbox, type Sandbox } from "@assistant-ui/pinboard/sandbox";
 import { Hono } from "hono";
 import { codePath, keptBuild } from "./bundles.ts";
+import { altodCommand } from "./commands.ts";
 import { boxOutbound, type Lookup } from "./egress.ts";
 import { BOX_DATABASE, NoRoom, checkRoom, clearStaged, copyDir, dropCopy, marksOf, stageCopy, swapStaged, takeCopy } from "./history.ts";
 import { BOX_PLATFORM, Blobs, NoMethodError, boxModules, boxPlatform, boxedLiveWorker, fileBlobObjects, keepsCopies, releaseLess, releaseOf, shownCopy, type BoxedLiveWorker, type Deployed, type Release } from "./kit.ts";
@@ -27,9 +29,17 @@ export interface BoxLimits {
   memoryMb: number;
 }
 
+/** A file with an instance, so holding a box slot. */
+export interface ActiveFile {
+  /** Stops it at once, for its deletion. */
+  close: () => Promise<void>;
+  /** Stops it once it has no call or open stream. Resolves when its box is gone and its slot is free. */
+  evict: () => Promise<void>;
+}
+
 export interface FilesOptions {
   store: Store;
-  activeFiles: Map<string, () => Promise<void>>;
+  activeFiles: Map<string, ActiveFile>;
   dataDir: string;
   /** The host's origin: the URL a LiveWorker's fetch() sees requests on. */
   origin: string;
@@ -51,6 +61,8 @@ export const hostDir = (dataDir: string, id: string) => join(dataDir, "host", id
 export const REFUSAL_HEADER = "pinned-refusal";
 /** Pinboard's reason when every box slot is taken. */
 export const CAPACITY_REFUSAL = "instance-capacity";
+/** The most a file's own SQLite may hold: the cloud's (workers/cloud/worker.ts LIMITS.storageBytes). */
+const STORAGE_BYTES = 256 * 1024 * 1024;
 
 /**
  * Where a box's SQLite is in its commits: its header's change counter, which SQLite bumps on each commit and never on a
@@ -75,7 +87,6 @@ function commitsOf(path: string): string {
   return `${counter} ${wal ? `${wal.size} ${wal.mtimeMs}` : ""}`;
 }
 
-/** A call the file can't answer: its status and the JSON the shell gets. */
 /**
  * Starts an empty box with the host's limits, calls it and stops it, so limits Pinboard's sandbox refuses, or a machine
  * that can't wall a box in (no bubblewrap, or AppArmor keeping it from making namespaces), say so before the host
@@ -101,6 +112,7 @@ export async function checkBoxes(limits: BoxLimits): Promise<void> {
   }
 }
 
+/** A call the file can't answer: its status and the JSON the shell gets. */
 export class FileError extends Error {
   readonly code: string;
   readonly status: number;
@@ -153,6 +165,8 @@ interface Live {
   origins: readonly string[];
   attach: (origins: string[]) => BoxedLiveWorker;
   dead: boolean;
+  /** Started for an update, with more room than the storage limit: only the update runs in it. */
+  updating: boolean;
 }
 
 export function fileObject(o: FilesOptions) {
@@ -167,8 +181,10 @@ export function fileObject(o: FilesOptions) {
         },
       };
     }
+    // Stop handlers run last-registered first, so this one is last: Pinboard frees the slot right after it, before setImmediate.
+    const gone = new Promise<void>((resolve) => ctx.onStop(() => void setImmediate(resolve)));
     const owner = o.store.owner();
-    if (!owner) throw new Error("altod has no owner: run altod init.");
+    if (!owner) throw new Error(`altod has no owner in ${o.dataDir}. Run: ${altodCommand("init", o.dataDir)}`);
     const own = hostDir(o.dataDir, id);
     mkdirSync(own, { recursive: true, mode: 0o700 });
     const db = new DatabaseSync(join(own, "host.sqlite"));
@@ -181,6 +197,7 @@ export function fileObject(o: FilesOptions) {
       PRAGMA journal_mode = WAL;
       PRAGMA synchronous = NORMAL;
       CREATE TABLE IF NOT EXISTS pending_upgrade (id INTEGER PRIMARY KEY CHECK (id = 1), previous TEXT NOT NULL, build TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS update_room (id INTEGER PRIMARY KEY CHECK (id = 1), build TEXT NOT NULL, bytes INTEGER NOT NULL);
     `);
     let pendingAt: number | undefined;
     const persistChange = () => {
@@ -341,14 +358,21 @@ export function fileObject(o: FilesOptions) {
       else await clearStaged(boxDir(o.dataDir, id)).catch(() => {});
     };
 
+    /** How big an update to `build` may make the file: set at its first try, so one that fails and is tried again gets no more. */
+    const updateRoom = (build: string) => {
+      const size = statSync(boxDb, { throwIfNoEntry: false })?.size ?? 0;
+      db.prepare("INSERT INTO update_room (id, build, bytes) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET build = excluded.build, bytes = excluded.bytes WHERE build <> excluded.build").run(build, 2 * size + STORAGE_BYTES);
+      return db.prepare("SELECT bytes FROM update_room").get()!.bytes as number;
+    };
+
     const start = async (row: FileRow): Promise<Live> => {
       const build = await keptBuild(o, row.build);
       if (!build) throw new FileError("bundle-unknown", "This file's build isn't on this host any more.", 409);
       const { record } = build;
       const previous = row.ran && row.ran !== row.build ? o.store.build(row.ran) : undefined;
-      // A missing bundle can make gate choose an older build before it knows which upgrade finished.
+      // A missing bundle can make gate choose an older build before it knows that a newer one ran.
       if (previous && releaseLess(releaseOf(record), releaseOf(previous.record))) {
-        o.store.setBuild(id, previous.hash, row.updated);
+        o.store.setBuild(id, previous.hash);
         throw new FileError("build-gone", "This file ran a newer build. Open it from an Alto that runs that build to send it again.", 409);
       }
       const code = await readFile(codePath(o.dataDir, row.build), "utf8");
@@ -368,8 +392,10 @@ export function fileObject(o: FilesOptions) {
           o.onLog?.(id, `Could not copy this file before its update to ${record.version}: ${messageOf(e)}`);
         }
       }
+      // An update may copy the whole file and more: refused, it would end half done and keep every call out, deletes included.
+      const updating = !!row.ran && row.ran !== row.build;
       const box = await createSandbox({
-        ...boxModules(code, row.className),
+        ...boxModules(code, row.className, { storageBytes: updating ? updateRoom(row.build) : STORAGE_BYTES }),
         files: boxDir(o.dataDir, id),
         bindings: { [BOX_PLATFORM]: platform },
         outbound: boxOutbound(record.network, o.lookup),
@@ -396,7 +422,7 @@ export function fileObject(o: FilesOptions) {
         const attach = (origins: string[]) =>
           boxedLiveWorker(fetch, attachOf(record, row, owner.id, origins));
         const worker = attach(origins);
-        const live: Live = { box, build: row.build, origins, attach, dead: false, worker };
+        const live: Live = { box, build: row.build, origins, attach, dead: false, updating, worker };
         void box.stopped.then(() => (live.dead = true));
         if (!row.ran) {
           o.store.setRan(id, row.build);
@@ -409,6 +435,7 @@ export function fileObject(o: FilesOptions) {
           }
           pending = { previous: row.ran, build: row.build };
           db.prepare("INSERT INTO pending_upgrade (id, previous, build) VALUES (1, ?, ?)").run(row.ran, row.build);
+          db.exec("DELETE FROM update_room");
         }
         return live;
       } catch (e) {
@@ -434,7 +461,7 @@ export function fileObject(o: FilesOptions) {
         finishUpgrade(row);
         while (current) {
           const origins = originsOf(row.did);
-          const canKeep = !current.dead && current.origins.every((origin) => origins.has(origin));
+          const canKeep = !current.dead && !current.updating && current.origins.every((origin) => origins.has(origin));
           if (canKeep && current.build === row.build) {
             if (current.origins.length !== origins.size) {
               const updated = [...origins];
@@ -458,6 +485,11 @@ export function fileObject(o: FilesOptions) {
           // Own the box before recording the upgrade so a failed write leaves it available for retry and shutdown.
           current = await start(row);
           finishUpgrade(row);
+          if (current.updating) {
+            await current.box.stop();
+            current = undefined;
+            current = await start(row);
+          }
         }
         calls++;
         return current.worker;
@@ -514,15 +546,18 @@ export function fileObject(o: FilesOptions) {
         current = undefined;
       });
     };
-    o.activeFiles.set(id, async () => {
-      await stop();
-      closeDb();
-      ctx.abort();
+    o.activeFiles.set(id, {
+      async close() {
+        await stop();
+        closeDb();
+        ctx.abort();
+      },
+      evict() {
+        ctx.windDown();
+        return gone;
+      },
     });
-    ctx.onStop(async () => {
-      await stop();
-      o.activeFiles.delete(id);
-    });
+    ctx.onStop(() => stop().finally(() => o.activeFiles.delete(id)));
 
     // The legacy index is converted and stop() can now drain the sweep if the file is deleted as it opens.
     await blobs.retryTrashOnOpen();
@@ -601,12 +636,13 @@ const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 function answer(e: unknown, appCode: string, appStatus: number): Response {
   if (e instanceof FileError) return Response.json({ error: e.code, message: e.message }, { status: e.status });
   if (e instanceof NoMethodError) return Response.json({ error: "no-method", message: e.message }, { status: 404 });
-  if (e instanceof SandboxError) {
-    if (e.code === "handler-error") return Response.json({ error: appCode, message: e.message }, { status: appStatus });
+  if (e instanceof SandboxError && e.code !== "handler-error") {
     return Response.json({ error: `box-${e.code}`, message: `This file's box ended: ${e.message}` }, { status: 503, headers: { "retry-after": "1" } });
   }
   const message = messageOf(e);
-  // A write over the storage quota keeps the platform's code (the cloud's storage-full).
-  if (message.startsWith("storage-full: ")) return Response.json({ error: "storage-full", message: message.slice("storage-full: ".length) }, { status: 507 });
+  // A write over the storage quota keeps the platform's code (the cloud's storage-full), also one the app's fetch() or
+  // constructor let through, which Pinboard gives as its own words and the error's stack.
+  const full = /^(?:the box's fetch handler threw: Error: )?storage-full: (.*)/.exec(message);
+  if (full) return Response.json({ error: "storage-full", message: full[1] }, { status: 507 });
   return Response.json({ error: appCode, message }, { status: appStatus });
 }

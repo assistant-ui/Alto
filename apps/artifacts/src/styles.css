@@ -156,6 +156,14 @@
   transform-origin: 0 0;
   pointer-events: none;
 }
+/* A page that is empty without its scripts: its kind's icon, in the middle of what shows of the page. */
+.art-blank {
+  position: absolute;
+  inset: 0 0 32%;
+  display: grid;
+  place-items: center;
+  color: var(--ink-3);
+}
 .art-name {
   min-width: 0;
   overflow: hidden;

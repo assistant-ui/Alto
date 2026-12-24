@@ -4,6 +4,7 @@ import { existsSync, lstatSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { altodCommand } from "./commands.ts";
 import { DBAT_TABLES, keptCopies, type DbatSql, type Deployed, type Release } from "./kit.ts";
 
 export interface Owner {
@@ -116,7 +117,7 @@ export function openStore(path: string, ifMissing?: Error, serving = false) {
   // schema), and each says how to recover (README, "Keep the host's database").
   if (present(OLD_DB) && present("altod.sqlite")) {
     throw new Error(
-      `${JSON.stringify(dir)} holds both apposd.sqlite and altod.sqlite, so altod can't tell which is this host. Stop all hosts and back up the folder, keeping both files. Then, in a copy of the whole folder, move out the database you don't want with its -wal, -shm and -journal files, and check the copy with altod devices --data <copy>. For a new host, pass --data with an empty folder.`,
+      `${JSON.stringify(dir)} holds both apposd.sqlite and altod.sqlite, so altod can't tell which is this host. Stop all hosts and back up the folder, keeping both files. Then, in a copy of the whole folder, move out the database you don't want with its -wal, -shm and -journal files. For a new host, pass --data with an empty folder. To check the copy: ${altodCommand("devices", "<copy>")}`,
     );
   }
   let db: DatabaseSync;
@@ -378,9 +379,6 @@ function initializeStore(db: DatabaseSync) {
       const r = db.prepare("SELECT * FROM builds WHERE hash = ?").get(hash);
       return r ? buildOf(r) : undefined;
     },
-    builds(did: string): BuildRow[] {
-      return db.prepare("SELECT * FROM builds WHERE did = ? ORDER BY kept").all(did).map(buildOf);
-    },
     keepBuild(row: BuildRow) {
       db.prepare("INSERT INTO builds (hash, did, record, kept) VALUES (?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING").run(
         row.hash,
@@ -417,8 +415,9 @@ function initializeStore(db: DatabaseSync) {
         row.updated,
       );
     },
-    setBuild(id: string, build: string, at: number) {
-      db.prepare("UPDATE files SET build = ?, updated = ? WHERE id = ?").run(build, at, id);
+    /** Leaves `updated` alone: a new build isn't a change to the file, and what its onUpgrade writes is seen as one (files.ts). */
+    setBuild(id: string, build: string) {
+      db.prepare("UPDATE files SET build = ? WHERE id = ?").run(build, id);
     },
     setRan(id: string, ran: string) {
       db.prepare("UPDATE files SET ran = ? WHERE id = ?").run(ran, id);

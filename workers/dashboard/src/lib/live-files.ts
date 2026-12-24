@@ -10,6 +10,7 @@
 import { keysOf, listApps, removeApp, replaced, sameInstall, type AppSummary, type InstalledApp } from "./apps";
 import { LIVE_FILES, META, REMOVED_PREFIX, committed, done, req, store } from "./db";
 import { parseLiveWorkerId } from "./live-workers/model";
+import { movePin } from "./pinned";
 import { mayListFiles } from "./public-apps";
 import { tabMemo } from "./tab-memo";
 
@@ -219,6 +220,8 @@ export async function moveLiveFileTo(id: string, actor: string): Promise<LiveFil
   if (!g || g.kind !== "local" || g.live || g.actors) return g;
   const moved: LiveFile = { ...g, kind: "cloud", actor };
   await putLiveFile(moved);
+  // Home and Favorites find it by its id here too (files-app.ts); the sidebar's Pinned by its key alone.
+  movePin(id, actor);
   notifyLiveFilesChanged();
   return moved;
 }

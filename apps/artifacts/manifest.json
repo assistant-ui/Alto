@@ -1,14 +1,15 @@
 {
   "name": "Artifacts",
   "short_name": "Artifacts",
-  "description": "Everything your agents have made for you, in one place: write-ups, small tools, charts, decks and pictures. Each one runs, and your agents add to it.",
+  "description": "Everything your agents have made for you, in one place: write-ups, small tools, charts, decks, games and pictures. Each one is a file of its own that runs, and your agents write it.",
   "start_url": "/",
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
   "alto": {
     "apis": ["files"],
     "did": "did:web:alto-os.com:apps:artifacts",
-    "home": true,
+    "extension": "artifact",
+    "startPage": true,
     "update": "https://alto-os.com/apps/artifacts/feed.json",
     "actors": { "Artifacts": { "main": "backend.js" } },
     "mcp": true,

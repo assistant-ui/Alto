@@ -21,6 +21,9 @@ Then in Alto: **Manage accounts → Add account → Custom**, type `http://local
 that opens. `start` prints the exact address to type. To use it from your other devices, put HTTPS in front of it:
 [on Linux](#run-it-on-linux-a-vm-a-server-or-a-machine-at-home), [on a Mac](#run-it-on-a-mac).
 
+Nothing installs an `altod` command: `altod <command>` here is short for `node packages/altod/src/cli.ts <command>`,
+run in the checkout.
+
 It needs Node 24 or later and pnpm 11. On Linux, it also needs bubblewrap. altod runs the kit `pnpm host:kit` last
 built into `dist-host/`, so build it again after each pull (`pnpm -C packages/altod start` builds it, then starts).
 
@@ -45,8 +48,10 @@ Anything else is refused at `start`, before altod serves.
   shell gets a token bound to its own key (DPoP), and only requests signed with that key, from that shell's origin,
   stand.
 - **Runs only code a signed bundle carries.** Each build the shell sends is checked with Alto's own deploy checks:
-  the signature, the app's DID and its keys (did:key, or did:web fetched from its publisher), and no downgrade.
-  altod runs the LiveWorker module out of that build, and nothing else. A download tries `<hash>.wbn` first.
+  the signature, and the app's DID and its keys (did:key, or did:web fetched from its publisher). A build older than
+  one altod already keeps is kept too, so a device that still has an older version of the app can open its files.
+  The no-downgrade rule is each file's: once a file has run, it never moves to an older build.
+  altod runs the LiveWorker module out of a kept build, and nothing else. A download tries `<hash>.wbn` first.
   If it's missing, damaged or oversized, the same request tries `<hash>.swbn`, the signed copy earlier hosts kept.
   altod checks the 64-digit build hash, signatures and file contents offline using the saved build and keys.
   It restores `<hash>.wbn` from a verified `<hash>.swbn` and leaves the original in place. If neither copy passes,
@@ -63,12 +68,13 @@ Anything else is refused at `start`, before altod serves.
   `<hash>.swbn` again unless that file changes. Any change that can leave a damaged file must also repair the
   hosts already in that state.
   A file whose own build lost its files moves to the build the shell
-  runs, unless that build is older than the newest one the file already ran: then it answers `build-gone` (409) until
-  a shell that runs the file's build sends it again, since older code never runs on data a newer build upgraded.
+  runs, unless the file has run and that build is older than its own: then it answers `build-gone` (409) until a shell
+  that runs the file's build, or a newer one, sends it, since older code never runs on data a newer build upgraded or
+  began to.
 - **Gives each file a Pinboard instance and a box.** The instance (`@assistant-ui/pinboard`) starts on the first RPC
-  or request to the app's `fetch()` and stops after 5 idle minutes. Reading file info (`GET /_info`) uses no box slot
-  and works even when all slots are taken. The box (`@assistant-ui/pinboard/sandbox`) is a Node process the kernel
-  walls in:
+  or request to the app's `fetch()` and stops after 5 idle minutes, or sooner when another file needs its slot
+  (`--max-boxes`). Reading file info (`GET /_info`) uses no box slot and works even when all slots are taken. The box
+  (`@assistant-ui/pinboard/sandbox`) is a Node process the kernel walls in:
   - Its own folder holds its SQLite and is the only one it can touch.
   - `ctx.storage.sql.exec(query, ...values)` takes one value per SQLite parameter slot. Pass `null` for SQL `NULL`.
     Repeated names share a slot, and `?3` uses the third value. Only the last statement can take parameters.
@@ -93,6 +99,11 @@ Anything else is refused at `start`, before altod serves.
     For `Content-Encoding: gzip` or `Content-Encoding: br`, the box reads the decoded body and sees the original
     headers. The box's response limit applies to the decoded bytes.
   - It has memory and time limits. A box that crashes or passes a limit is started again on the next call.
+  - Its SQLite holds at most 256 MB, as in the cloud. A write that would grow it past that is undone and fails with
+    `storage-full` (507). Reads, deletes and writes that don't grow it still work, so a full file can be cleaned up.
+    Blobs don't count towards it; they have a limit of their own (1 GB).
+  - Group writes with `ctx.storage.transactionSync()`. A raw `BEGIN` fails, and a raw `SAVEPOINT` ends with its
+    `exec()` call. The cloud refuses both.
 - **Streams answers.** A body reaches the caller as the app writes it, so Statewire's HTTP transport stays live
   through the shell. An open stream can outlast a call's time limit, and its box makes it on a tenth of a core. A stream ends,
   in an error, at its first chunk after the sign-in it was opened with ends: `altod revoke` or `passwd`, or for an
@@ -103,8 +114,9 @@ Anything else is refused at `start`, before altod serves.
   the box's, which the box can't reach. When a shell or app page adds an origin on the same build, the next call
   updates `env.alto.origins` in the running box. Pending saves and open streams continue. If a shell origin is
   removed, the next call restarts the box without waiting, even if it also switches builds.
-- **Moves a file to a newer build** when the shell runs one. Calls already in the box get until their usual deadline
-  to finish. A streamed answer counts as finished at its headers, so an open stream can disconnect at the switch.
+- **Moves a file to a newer build** when the shell runs one. A new file starts on the build of the shell that makes
+  it, even if altod keeps a newer one. Calls already in the box get until their usual deadline to finish.
+  A streamed answer counts as finished at its headers, so an open stream can disconnect at the switch.
   New calls wait for the switch and the class's `onUpgrade(from, to)`. Even an older shell then gets the newer
   build. See [Recovering an upgrade](#recovering-an-upgrade) if the switch fails. A file shown inside another app
   is never moved from there: its calls get `409 upgrade-pending` until you open the file itself.
@@ -303,7 +315,10 @@ out and after a reboot. `journalctl --user -u altod` shows its log.
 
 Each running file is a Node process of its own, held under `--box-memory-mb` (256), and at most `--max-boxes` (32)
 run at once. On a small VM, pick `--max-boxes` so the two multiplied fit in its memory beside altod itself: on a
-2 GB VM, `--max-boxes 4`. A call past that many waits with `503 host-busy` until a file goes idle.
+2 GB VM, `--max-boxes 4`. When every slot is taken and another file is called, the file that has been idle longest,
+with no call and no open stream, gives up its slot. The call waits for that box to be gone, then starts its own. The
+stopped file keeps its data and starts again on its next call, as after 5 idle minutes. A call or an open stream is
+never cut off for this: when every file is in use, the answer is `503 host-busy` with a `Retry-After` header.
 An app's own `503` streams like any other response and keeps its `Retry-After` header.
 
 ## Run it on a Mac
@@ -346,7 +361,7 @@ paths, then `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.altod.p
 
 ## Options
 
-Run `altod help`, `altod --help`, or `altod -h` to list the commands and their options.
+Run `node packages/altod/src/cli.ts help` (or `--help`, `-h`) to list the commands and their options.
 
 - If two `altod init` commands share a data folder, the first to save the owner succeeds. The other exits with
   code `2` and leaves the owner and password unchanged.
@@ -379,10 +394,12 @@ Run `altod help`, `altod --help`, or `altod -h` to list the commands and their o
   If the names refer to different files, every command stops before changing either database, even if one is empty.
   Keep both originals and work on a copy of the entire
   folder. Once you've identified the database you want, move the other database and any matching `-wal`, `-shm`
-  and `-journal` files out of the copy together. Run `altod devices --data <copy>` to check the sign-ins.
-  For a new host, run `altod init --data <empty-folder>`.
-  If you pass `--data`, the suggested `init`, `start`, `passwd`, `devices`, and `revoke` commands quote the path for a POSIX shell, as in
-  `altod passwd --data 'host data'`.
+  and `-journal` files out of the copy together. Run
+  `node packages/altod/src/cli.ts devices --data '<copy>'` to check the sign-ins.
+  For a new host, run `node packages/altod/src/cli.ts init --data '<empty-folder>'`.
+  The commands altod's messages suggest can be pasted in any folder, once you fill in what is in angle brackets, like
+  revoke's `<device>`. They name altod and your `--data` folder by their full paths, quoted for a POSIX shell, as in
+  `node '/Users/you/Alto/packages/altod/src/cli.ts' passwd --data '/Users/you/host data'`.
 
 `start` prints the address to add in Alto (Settings → Accounts → Add account → Custom). Add it by exactly that
 address: Alto refuses a host whose sign-in names another one, so `127.0.0.1:8787` doesn't add a host that calls itself
@@ -400,9 +417,10 @@ responses up to `--call-ms` to finish. It then disconnects any streams still ope
 The shell lists file changes to the minute. The host owns each box's folder and may read it: when a box call ends,
 altod reads the change counter in the header of the box's SQLite (`boxes/<id>/liveworker.sqlite`), which SQLite
 bumps on each commit, and it records blob-index changes on puts and deletes. A read-only call or a rolled-back
-`storage.transactionSync` leaves the time alone. A commit counts even when the final contents are unchanged, for
-example a raw SQL savepoint rolled back and then released. Writes made after a response has started streaming are
-seen when another box call ends, or when the box stops.
+`storage.transactionSync` leaves the time alone, and so does moving to a newer build whose `onUpgrade` writes
+nothing. A commit counts even when the final contents are unchanged, for example a raw SQL savepoint rolled back and
+then released. Writes made after a response has started streaming are seen when another box call ends, or when the
+box stops.
 
 Deleting a file takes it out of the file list immediately. altod reports success once it has removed the file's
 box and host directories. If disk cleanup fails, correct the filesystem error and retry the delete or restart
@@ -418,7 +436,7 @@ transaction. If either write fails, retrying the batch after fixing the storage 
 | A shell you approved | Act as you on this host, from its own origin, with its own key | Use its token from anywhere else, or without a fresh proof (5 minutes, once) |
 | An app's page, in that shell | Call its own files here with a 10-minute token of its own | Use the token from another origin, reach another app's files, or do what only the shell does |
 | An app's code (in a box) | Its own folder, `env.alto`, https to its listed hosts | Other files' folders, the host's records, your files, sockets, private addresses, Alto's own hosts |
-| Anyone who can reach the port | See the sign-in page | Approve a shell without the password. One password check runs at a time, and after 5 wrong tries each try waits longer, up to 15 minutes. Send more than 16 KB to a sign-in or app token route, or make altod fetch more than 4 client documents at once. |
+| Anyone who can reach the port | See the sign-in page | Approve a shell without the password. One password check runs at a time, with up to 4 more tries waiting their turn, and after 5 wrong tries each try waits longer, up to 15 minutes. Send more than 16 KB to a sign-in or app token route, or make altod fetch more than 4 client documents at once. |
 
 A file shown inside another app (a widget on Alto's Home, `alto.embedFile`) is read-only: Alto marks its calls
 (`x-alto-role-cap: viewer`), and altod runs them as a viewer, whose role the app's code sees. The mark only lowers a
@@ -431,6 +449,14 @@ characters shown as escapes, so it can't write your clipboard or forge a log lin
 
 Known limits:
 
+- The storage limit is checked in the box, beside the app's code. It stops a buggy app, not a hostile one: code in a
+  box can write files of any size in its own folder (with `node:fs`, `node:sqlite` or SQL's `ATTACH`) and fill the
+  disk.
+- A single SQL statement is checked after it runs, so until it's undone it can take more disk than the limit: 3 GB in
+  one test, before `--call-ms` stopped it. After such a stop, the space is freed at the file's next call.
+- While an app's update runs (the new build's constructor and `onUpgrade`), the limit is 256 MB more than twice the
+  file's size. So an update that copies a large table isn't cut off, and a file already over 256 MB can still be
+  updated, opened and cleaned up.
 - A new device can read a kept bundle without signing in at `/apps/<hash>.wbn`. GET serves
   the whole bundle or a single byte range. HEAD gives the full size. Someone who knows a public app's hash can tell
   whether this host keeps it.
