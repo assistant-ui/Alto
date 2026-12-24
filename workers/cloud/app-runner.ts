@@ -183,6 +183,12 @@ type InviteRecords = Record<string, { role: GrantRole; at: number; expiresAt: nu
 /** What a file's grant store answers an agent's token request (AppRunner platformAgentRedeem, platformAgentRefresh). */
 type AgentTokens = { user: string; role: Role; via: OAuthVia; resource: string; refresh: string };
 
+/** The answer to a write over the storage quota (runtime.ts sealCtx) that the app didn't catch: the platform's code. Undefined for another error. */
+function storageFull(e: unknown): Response | undefined {
+  const message = e instanceof Error ? e.message : String(e);
+  return message.startsWith("storage-full: ") ? fail("storage-full", message.slice("storage-full: ".length), 507) : undefined;
+}
+
 /** Whether a path inside a file is under its MCP server's segment, /mcp, in any case or percent-encoding. */
 function isMcpPath(path: string): boolean {
   const first = path.split("/")[1] ?? "";
@@ -490,6 +496,9 @@ export class AppRunner extends DurableObject<Env> {
         log("runner-cut", { app: call.app, message: (e as Error).message.slice(0, 200) });
         return resetAnswer();
       }
+      // The app's fetch() or its constructor let the refusal through.
+      const full = storageFull(e);
+      if (full) return full;
       log("runner-error", { app: call.app, message: e instanceof Error ? e.stack : String(e) });
       return fail(e instanceof UpgradeFailed ? "upgrade-failed" : "backend-error", e instanceof Error ? e.message : String(e), 500);
     });
@@ -716,10 +725,7 @@ export class AppRunner extends DurableObject<Env> {
         return json({ result: result === undefined ? null : result });
       } catch (e) {
         if (e instanceof UpgradeFailed || e instanceof BuildRefused || isRestart(e)) throw e;
-        const message = e instanceof Error ? e.message : String(e);
-        // A write over the storage quota (runtime.ts sealCtx) keeps the platform's code.
-        if (message.startsWith("storage-full: ")) return fail("storage-full", message.slice("storage-full: ".length), 507);
-        return fail("rpc-error", message, 400);
+        return storageFull(e) ?? fail("rpc-error", e instanceof Error ? e.message : String(e), 400);
       }
     }
     const url = new URL(request.url);
@@ -1644,7 +1650,7 @@ export class AppRunner extends DurableObject<Env> {
       compatibilityDate: COMPATIBILITY_DATE,
       compatibilityFlags: [...COMPATIBILITY_FLAGS],
       mainModule: "alto.js",
-      modules: backendModules(code, running.backend?.classes ?? [], { attachFirst: true, storageBytes: LIMITS.storageBytes }),
+      modules: backendModules(code, running.backend?.classes ?? [], { attachFirst: true, storageBytes: LIMITS.storageBytes, updateBytes: LIMITS.updateBytes }),
       limits: { cpuMs: LIMITS.cpuMs, subRequests: FACET_BUDGET.subRequests },
     });
     // The build a facet runs is its runtime's config and the app's bundle: a facet that outlived a deploy of another
@@ -1727,7 +1733,10 @@ export class AppRunner extends DurableObject<Env> {
           tails: [this.ctx.exports.Tail({ props: { app: running.did } })],
         };
       });
-      return { class: worker.getDurableObjectClass(meta.className) };
+      // With an update due (#upgrade), the constructor has its room too (LIMITS.updateBytes).
+      const ran = this.#kv.get<Ran>("ran");
+      const update = !!ran && releaseLess(releaseOf(ran), releaseOf(running));
+      return { class: worker.getDurableObjectClass(meta.className, { props: { update } }) };
     });
     if (!this.#attached) await this.#attach(facet);
     return facet;

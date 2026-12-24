@@ -168,6 +168,8 @@ export const LIMITS = {
   appsPerUser: 200,
   /** A facet's SQLite; above it, writes that grow it are refused (runtime.ts sealCtx). */
   storageBytes: 256 * 1024 * 1024,
+  /** The same while an update runs (a new build's constructor and onUpgrade): room for a full file to copy itself, and storageBytes more. */
+  updateBytes: 3 * 256 * 1024 * 1024,
   /** Per invocation of app code. */
   cpuMs: 5000,
   /** Per request of an app's server. A LiveWorker's facet has FACET_BUDGET (workers/cloud/facet-budget.ts). */
