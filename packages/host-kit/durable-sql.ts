@@ -4,14 +4,40 @@
 // (scripts/app-stub.mjs) and the bench. Where a Durable Object differs, so must this: it refuses a statement of more than
 // 100 bound parameters ("too many SQL variables"; a query of 200 passed on plain node:sqlite and was a 500 on clone in
 // workerd, AUI-449), it runs every statement in a query where node:sqlite runs the first alone, it hands back BLOBs as
-// ArrayBuffer where node:sqlite hands back Uint8Array, and its cursor is read once, by next(), iteration, raw(),
-// toArray() or one(). durableStorage is a whole ctx.storage: that sql, a kv and transactionSync.
+// ArrayBuffer where node:sqlite hands back Uint8Array, its errors name SQLite's code in their message, and its cursor is
+// read once, by next(), iteration, raw(), toArray() or one(). durableStorage is a whole ctx.storage: that sql, a kv and
+// transactionSync.
 import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite";
 import { isArrayBuffer } from "node:util/types";
 import { Deserializer, Serializer } from "node:v8";
 
 /** The most bound parameters a Durable Object's SQLite takes in one statement. */
 const DO_MAX_BINDINGS = 100;
+
+/** SQLite's names for its primary result codes, and for the extended ones of a constraint and an unknown collation. */
+const SQLITE_CODES: Record<number, string> = {
+  1: "ERROR", 2: "INTERNAL", 3: "PERM", 4: "ABORT", 5: "BUSY", 6: "LOCKED", 7: "NOMEM", 8: "READONLY", 9: "INTERRUPT",
+  10: "IOERR", 11: "CORRUPT", 12: "NOTFOUND", 13: "FULL", 14: "CANTOPEN", 15: "PROTOCOL", 16: "EMPTY", 17: "SCHEMA",
+  18: "TOOBIG", 19: "CONSTRAINT", 20: "MISMATCH", 21: "MISUSE", 22: "NOLFS", 23: "AUTH", 24: "FORMAT", 25: "RANGE",
+  26: "NOTADB", 257: "ERROR_MISSING_COLLSEQ", 275: "CONSTRAINT_CHECK", 531: "CONSTRAINT_COMMITHOOK",
+  787: "CONSTRAINT_FOREIGNKEY", 1043: "CONSTRAINT_FUNCTION", 1299: "CONSTRAINT_NOTNULL", 1555: "CONSTRAINT_PRIMARYKEY",
+  1811: "CONSTRAINT_TRIGGER", 2067: "CONSTRAINT_UNIQUE", 2323: "CONSTRAINT_VTAB", 2579: "CONSTRAINT_ROWID",
+  2835: "CONSTRAINT_PINNED", 3091: "CONSTRAINT_DATATYPE",
+};
+
+/** What `run` returns; an error of SQLite's is thrown as workerd's, its code named in the message and not a property. */
+function naming<T>(run: () => T): T {
+  try {
+    return run();
+  } catch (e) {
+    // Node's errcode is the extended code, and its low byte the primary one.
+    const { message, errcode = 0 } = e as Error & { errcode?: number };
+    const code = SQLITE_CODES[errcode & 0xff];
+    if (!code) throw e;
+    const extended = errcode > 0xff && SQLITE_CODES[errcode];
+    throw new Error(`${message}: SQLITE_${code}${extended ? ` (extended: SQLITE_${extended})` : ""}`);
+  }
+}
 
 type Row = Record<string, unknown>;
 interface Cursor extends Iterator<Row>, Iterable<Row>, Disposable {
@@ -169,7 +195,7 @@ export function durableSql(db: DatabaseSync, opts: { cache?: boolean } = {}): Du
   const prepare = (query: string) => {
     const cached = prepared?.get(query);
     if (cached) return cached;
-    const st = db.prepare(query);
+    const st = naming(() => db.prepare(query));
     st.setAllowBareNamedParameters(false);
     // Node throws on integers outside the safe range. Read them exactly, then round to numbers as workerd does.
     st.setReadBigInts(true);
@@ -188,7 +214,7 @@ export function durableSql(db: DatabaseSync, opts: { cache?: boolean } = {}): Du
           throw new Error(
             "When executing multiple SQL statements in a single call, only the last statement can have parameters.",
           );
-        st.run();
+        naming(() => st.run());
         ({ st, slots } = prepare(rest));
       }
       if (bindings.length !== slots.length)
@@ -210,7 +236,7 @@ export function durableSql(db: DatabaseSync, opts: { cache?: boolean } = {}): Du
       st.setReturnArrays(true);
       // Only the final statement belongs to the cursor. Its change in total_changes() includes writes with RETURNING.
       const before = totalChanges();
-      const rows = st.all(named, ...positional) as unknown as unknown[][];
+      const rows = naming(() => st.all(named, ...positional)) as unknown as unknown[][];
       const rowsWritten = Number(totalChanges() - before);
       // SQLite recompiles a cached statement on execution after a schema change, even if it returns no rows.
       const columnNames = st.columns().map((c) => c.name);
@@ -355,7 +381,7 @@ export function durableStorage(db: DatabaseSync) {
       db.exec("SAVEPOINT transaction_sync");
       try {
         const out = fn();
-        db.exec("RELEASE transaction_sync");
+        naming(() => db.exec("RELEASE transaction_sync"));
         return out;
       } catch (e) {
         // SQLite may have rolled it all back itself (a full disk, OR ROLLBACK): the error is that one, not a second rollback's.
