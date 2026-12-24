@@ -65,6 +65,8 @@ export type BoxedLiveWorker = {
   rpc(method: string, args: readonly unknown[], caller: BoxCaller): Promise<unknown>;
   /** The class's onUpgrade(from, to), once the host runs a new version of the backend. */
   upgrade(from: string, to: string): Promise<unknown>;
+  /** The class's onSchedule(data, { id, attempt }), as the owner: what a host's Schedules delivers. Throws what it threw. */
+  scheduled(id: string, data: unknown, info: { attempt: number }): Promise<unknown>;
 };
 
 /**
@@ -123,6 +125,10 @@ export function boxedLiveWorker(fetch: (request: Request) => Promise<Response>, 
     async upgrade(from, to) {
       await attached();
       return call("upgrade", [from, to]);
+    },
+    async scheduled(id, data, info) {
+      await attached();
+      return call("scheduled", [id, data, info]);
     },
   };
 }
