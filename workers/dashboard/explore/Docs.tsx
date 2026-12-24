@@ -15,6 +15,8 @@ const CATEGORIES = [
   { key: "api", icon: "computer-terminal-01" },
   { key: "examples", icon: "browser" },
 ] as const;
+/** How many pages the Docs tab shows, for the number on its tab (Apps.tsx). */
+export const docCount = docs.filter((doc) => CATEGORIES.some((c) => c.key === doc.category)).length;
 export const docIcon = (doc: Doc) => CATEGORIES.find((c) => c.key === doc.category)!.icon;
 
 /** A page's name where its section isn't said: an api page's folder or an example's area, then its title. */

@@ -12,7 +12,7 @@ import { asQueued, downloadApp, getApp, isDevBuild, onAppsChanged, type Installe
 import { loadOwnFiles, ownFolders, startLists, type Own, type OwnFiles } from "../lib/app-files";
 import { canRename, changeFile } from "../lib/change-file";
 import { filesUnread, useAccount } from "../lib/cloud";
-import { DEVICE, hostInSentence, liveFileForLiveWorker, newOf, newPlace, openHomeFile, openMakesFile } from "../lib/files";
+import { DEVICE, hostInSentence, keepsFilesOnHosts, liveFileForLiveWorker, newOf, newPlace, openApp, openHomeFile, openMakesFile } from "../lib/files";
 import { deleteAsk, deleteGuards } from "../lib/delete-question";
 import { ConfirmDialog } from "../components/HomeSheets";
 import { RenameDialog } from "../components/RenameDialog";
@@ -22,7 +22,8 @@ import { setPinned, usePinned } from "../lib/pinned";
 import { noteAppOpened } from "../lib/opened-apps";
 import { onLiveFilesChanged } from "../lib/live-files";
 import { onHostsChanged } from "../lib/live-workers/saved-hosts";
-import { pickFiles, saveFile } from "../lib/picker";
+import { accountNeeded, pickFiles, saveFile } from "../lib/picker";
+import { signIn } from "../lib/sign-in";
 import { askHostsAgain } from "../lib/live-workers/hosts";
 import { CLOUD } from "../lib/live-workers/model";
 import { launch, markOpenStart } from "../lib/sandbox";
@@ -100,7 +101,8 @@ const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
  * tab into the file, in its place. Under the pointer a card has a box to select it and More: Share, Rename, Move to
  * folder and Delete (which asks first), as the Files app does them; selected cards are moved or deleted together, from the bar that shows
  * then. `onPick`: the page is shown outside a tab (Developer's preview), which gets the
- * file picked instead. An app that draws its own start page (alto.startPage) runs here instead, without a file.
+ * file picked instead. An app that draws its own start page (alto.startPage) runs here instead, without a file, unless it
+ * has nowhere for one signed out.
  */
 export function StartPane({ id, active, side, onPick }: { id: string; active: boolean; side?: boolean; onPick?: (file: string) => void }) {
   const appId = startAppId(id);
@@ -253,24 +255,33 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
     (pane.current?.querySelector<HTMLElement>(".start-card[data-home]") ?? pane.current?.querySelector<HTMLElement>(".start-card[data-file]"))?.focus({ preventScroll: true });
   }, [active, own, busy]);
 
+  // Signed out, an app that keeps its files on hosts alone has nowhere for one: the page says so, with Sign in, which comes
+  // back here.
+  const needsAccount = !!app && where === DEVICE && account.status === "signed-out" && keepsFilesOnHosts(app);
+
   // Opened with no files yet, on any host, an app whose files start as drafts (drafts.ts) goes straight to a new one.
   // Only for the first list this page gets: deleting the last file here leaves the page as it is.
   useEffect(() => {
     if (!active || onPick || !app || !own || waiting.length || busy || autoOpened.current) return;
+    if (needsAccount) return setStays(true);
     autoOpened.current = true;
+    // One that isn't file-based is here only for want of an account (files.ts newFile): with one, it opens as Home opens it.
+    if (!app.extension) return run(async () => (await openApp(app.id)) ?? null);
     // `listError`: a host didn't answer, and may have some.
     if (!own.length && !listError && openMakesFile(app) && (where === CLOUD || where === DEVICE)) run(() => newOf(app));
     else setStays(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, onPick, app, own, waiting, busy]);
+  }, [active, onPick, app, own, waiting, busy, needsAccount]);
 
-  const settled = !app?.startPage && (stays || !!own?.length || !!listError || app === null);
+  const settled = (!app?.startPage || needsAccount) && (stays || !!own?.length || !!listError || app === null);
   useEffect(() => {
     if (settled) return ready(id);
   }, [id, settled]);
 
   /** This tab becomes the file, where it is: its tab, the side window, the URL. */
   const become = (file: string) => {
+    // Signed out meanwhile: this page is what there is.
+    if (file === id) return setBusy(false), setStays(true);
     if (onPick) {
       setBusy(false);
       return onPick(file);
@@ -421,7 +432,7 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
             Close tab
           </Link>
         </div>
-      ) : app?.startPage ? (
+      ) : app?.startPage && !needsAccount ? (
         <OwnStart id={id} app={app} />
       ) : (
         app && (
@@ -444,8 +455,8 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
                 <IconButton icon="more-horizontal" label={`More for ${app.name}`} tip="More" aria-haspopup="menu" aria-expanded={!!appMenu} onClick={(e) => setAppMenu(appMenu ? null : e.currentTarget)} />
                 {/* One button: Open…, whose dialog has New in it. That dialog has hosts' files alone, so where new files go
                    to this device (signed out, or an app with no files on hosts) it is New. Its place is kept till that is known. */}
-                <Button className={where ? undefined : "invisible"} disabled={busy} onClick={() => (where === DEVICE ? newOne(app) : openOne(app))}>
-                  {where === DEVICE ? "New" : "Open…"}
+                <Button className={where ? undefined : "invisible"} disabled={busy} onClick={() => (needsAccount ? signIn(`/apps/${id}`) : where === DEVICE ? newOne(app) : openOne(app))}>
+                  {needsAccount ? "Sign in" : where === DEVICE ? "New" : "Open…"}
                 </Button>
               </div>
             </header>
@@ -526,7 +537,7 @@ export function StartPane({ id, active, side, onPick }: { id: string; active: bo
                   {shown.map((o) => card(app, o))}
                 </ul>
                 <FileWidgets widgets={widgets} paused={false} onState={onPreview} />
-                {shown.length === 0 && !waiting.length && <p className="start-empty mt-4 mx-0 mb-0 text-muted-foreground text-ui">{all.length ? "Nothing matches." : "No files yet."}</p>}
+                {(needsAccount || (shown.length === 0 && !waiting.length)) && <p className="start-empty mt-4 mx-0 mb-0 text-muted-foreground text-ui">{needsAccount ? accountNeeded(app) : all.length ? "Nothing matches." : "No files yet."}</p>}
                 {chosen.length > 0 && (
                   // The selection's bar, as Home's is (components/SelectBar.tsx): over the picked cards, how many, a
                   // hairline, and what happens to them together.

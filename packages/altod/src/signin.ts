@@ -4,7 +4,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { validateHeaderValue } from "node:http";
 import { checkedGet, systemLookup, type Lookup } from "./egress.ts";
-import { b64url, dpopKey, sha256, type ReplayStore } from "./dpop.ts";
+import { b64url, clocksDiffer, dpopKey, sha256, type ReplayStore } from "./dpop.ts";
 import { HOST_API, cookieOf } from "./kit.ts";
 import { checkPassword, lockout } from "./password.ts";
 import type { Sessions } from "./session.ts";
@@ -41,6 +41,7 @@ export interface SignInOptions {
   signedIn?: (request: Request, sid: string) => Promise<string[]>;
   /** Cookies to set at sign-out. */
   signedOut?: (request: Request) => Promise<string[]>;
+  log: (line: string) => void;
 }
 
 interface Client {
@@ -181,9 +182,8 @@ export function createSignIn(options: SignInOptions) {
       if (r.origin !== url.origin || r.hash) throw new Error("a redirect_uri isn't on the client_id's origin.");
       redirectUris.push(u);
     }
-    // The site's own words: one short line, nothing invisible in it (cleanText leaves the letters that draw nothing).
-    const named = typeof doc.client_name === "string" ? doc.client_name.replace(/\p{Default_Ignorable_Code_Point}/gu, "") : "";
-    const name = cleanText(named, 60) ?? url.host;
+    // The site's own words: one short line, nothing invisible in it.
+    const name = cleanText(doc.client_name, 60) ?? url.host;
     const client = { id: clientId, name, origin: url.origin, redirectUris };
     clients.delete(clientId);
     if (clients.size >= MAX_CLIENTS) clients.delete(clients.keys().next().value!);
@@ -336,8 +336,8 @@ export function createSignIn(options: SignInOptions) {
     // A code is good once, whatever happens next.
     codes.delete(code);
     if (!entry || entry.expires <= now()) return fail("invalid_grant", "The code is unknown, used or expired.");
-    const jkt = await dpopKey({ proof: request.headers.get("dpop"), method: "POST", url: `${origin}${HOST_API}/token`, now: now() }, replay);
-    if (!jkt) return fail("invalid_dpop_proof", "Send a DPoP proof (ES256) for this request.");
+    const proof = await dpopKey({ proof: request.headers.get("dpop"), method: "POST", url: `${origin}${HOST_API}/token`, now: now() }, replay);
+    if (!proof || "aheadS" in proof) return fail("invalid_dpop_proof", proof ? clocksDiffer(proof.aheadS) : "Send a DPoP proof (ES256) for this request.");
     if (form.get("client_id") !== entry.clientId || form.get("redirect_uri") !== entry.redirectUri)
       return fail("invalid_grant", "The code was issued to another client or redirect_uri.");
     const clientOrigin = new URL(entry.clientId).origin;
@@ -346,7 +346,7 @@ export function createSignIn(options: SignInOptions) {
     if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) || (await sha256(verifier)) !== entry.challenge)
       return fail("invalid_grant", "The code_verifier doesn't match.");
     const accessToken = b64url(randomBytes(32));
-    if (!store.addToken(entry.password, await sha256(accessToken), { jkt, clientId: entry.clientId, clientOrigin, created: now() }))
+    if (!store.addToken(entry.password, await sha256(accessToken), { jkt: proof.jkt, clientId: entry.clientId, clientOrigin, created: now() }))
       return fail("invalid_grant", "This host's password changed after the sign-in was approved. Sign in again.");
     const name = store.owner()?.name;
     return Response.json(
@@ -366,16 +366,22 @@ export function createSignIn(options: SignInOptions) {
     const row = store.token(hash);
     if (!row) return refuse(401, "invalid_token", "This host no longer takes this sign-in. Sign in to it again from Alto.");
     const path = new URL(request.url).pathname;
-    const jkt = await dpopKey(
+    const proof = await dpopKey(
       { proof: request.headers.get("dpop"), method: request.method, url: `${origin}${path}`, accessToken, jkt: row.jkt, now: now() },
       replay,
     );
-    if (!jkt) return refuse(401, "invalid_dpop_proof", "Send a fresh DPoP proof for this request from the key this sign-in is bound to.");
+    if (!proof || "aheadS" in proof)
+      return refuse(401, "invalid_dpop_proof", proof ? clocksDiffer(proof.aheadS) : "Send a fresh DPoP proof for this request from the key this sign-in is bound to.");
     if (request.headers.get("origin") !== row.clientOrigin) return refuse(403, "wrong-origin", `This sign-in serves ${row.clientOrigin} only.`);
     const t = now();
     if (t - (lastUsed.get(hash) ?? 0) > 60_000) {
       lastUsed.set(hash, t);
-      store.usedToken(hash, t);
+      try {
+        store.usedToken(hash, t);
+      } catch (e) {
+        // Only `altod devices` shows it, so a full disk doesn't fail the call. The next try, and log line, is a minute away.
+        options.log(`could not record when a device was last used: ${(e as Error).message}`);
+      }
     }
     return { hash, row };
   }

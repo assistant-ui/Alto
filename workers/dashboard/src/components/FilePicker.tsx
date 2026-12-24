@@ -5,7 +5,9 @@ import { AppIcon } from "./AppIcon";
 import { HostIcon } from "./Glyph";
 import { Icon } from "./Icon";
 import type { InstalledApp } from "../lib/apps";
-import { filesUnread, type CloudFolder } from "../lib/cloud";
+import { filesUnread, useAccount, type CloudFolder } from "../lib/cloud";
+import { signIn } from "../lib/sign-in";
+import { ConfirmDialog } from "./HomeSheets";
 import { isServerHost, type LiveWorkerEntry } from "../lib/live-workers/hosts";
 import { CLOUD, parseLiveWorkerId } from "../lib/live-workers/model";
 import { hostInSentence, hostLabel } from "../lib/files";
@@ -66,7 +68,13 @@ interface Tree {
 export function FilePicker() {
   const [pick, setPick] = useState<PickRequest | undefined>(currentPick);
   useEffect(() => onPicks(() => setPick(currentPick())), []);
-  return pick ? <PickerDialog key={pick.id} pick={pick} /> : null;
+  const account = useAccount();
+  if (!pick) return null;
+  if (account.status === "signed-out" && newHosts().every((h) => h === CLOUD)) {
+    // The Files app's New (an app's own asks don't come this far, picker.ts mustHaveHosts): no host to make a file on.
+    return <ConfirmDialog key={pick.id} title="New file" text="Files made here are kept in your account. Sign in or create one." action="Sign in" harmless onClose={() => answerPick(pick.id, null)} onConfirm={() => signIn()} />;
+  }
+  return <PickerDialog key={pick.id} pick={pick} />;
 }
 
 /** Where the dialog starts: the Files app's folder, else where this app's last file was made or picked here, else the default host's top. */

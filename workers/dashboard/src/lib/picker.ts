@@ -263,12 +263,21 @@ export async function createAnyFile(at: { host: string; folder: string }): Promi
 /** The name typed in New as the file's title on this device, so the app sees it (alto.liveFile()); none when it is the app's own. */
 const titled = (app: Pick<InstalledApp, "name">, name?: string): { title?: string } => (name && name !== app.name ? { title: name } : {});
 
+/** What an app that keeps its files on hosts alone (files.ts keepsFilesOnHosts) says to someone signed out, beside Sign in. */
+export const accountNeeded = (app: Pick<InstalledApp, "name">) => `${app.name} keeps its files in your account. Sign in or create one.`;
+
+/** The dialogs are of hosts' files alone: with no account and no host there is nothing in them, and the app hears why (sandbox.ts tells the person). */
+async function mustHaveHosts(app: InstalledApp) {
+  if (!liveWorkerHosts().length && (await loadAccount()).status === "signed-out") throw new CloudError("signed-out", accountNeeded(app));
+}
+
 /**
  * The New dialog for `app` (alto.files.create(), alto.newLiveFile()): the file the user made there, now a file on
  * this device too (on Home), or null when they cancelled.
  */
 export async function createFile(app: InstalledApp, { kind }: { kind?: string } = {}): Promise<string | null> {
   checkKind(app, kind);
+  await mustHaveHosts(app);
   const made = await ask(app, { mode: "new", ...(kind ? { kind } : {}) });
   if (!made) return null;
   if (!(await findLiveWorkerLiveFile(app.id, made.ids[0]))) await createLiveFile(app, { kind: "cloud", actor: made.ids[0], from: "new", ...titled(app, made.name) });
@@ -281,6 +290,7 @@ export async function createFile(app: InstalledApp, { kind }: { kind?: string } 
  */
 export async function pickFiles(app: InstalledApp, { multiple = false, kind }: { multiple?: boolean; kind?: string } = {}): Promise<{ ids: string[]; workspace?: string } | null> {
   checkKind(app, kind);
+  await mustHaveHosts(app);
   const picked = await ask(app, { multiple, kind });
   if (!picked) return null;
   const { ids } = picked;

@@ -16,6 +16,7 @@ import { checkUpdateUrl, devUpdateOrigins } from "./swbn/updates";
 import { labelForUrl, labelIn } from "./swbn/identity";
 import { readHosted, saveHosted } from "./hosted";
 import { MAX_ICON_BYTES, iconDataUrl } from "./bundle-meta";
+import { cleanText } from "./shown-name";
 import { readCapped } from "./swbn/did-fetch";
 
 /** A URL whose path ends in .wbn: a signed bundle to read by ranges, not a server. */
@@ -134,8 +135,7 @@ async function readRemoteManifest(base: string): Promise<{ name: string; start: 
   const m = await fetchOnAppServer(base, manifestUrl, "application/manifest+json, application/json");
   const manifest = (await m.json().catch(() => undefined)) as Record<string, unknown> | undefined;
   if (!m.ok || !manifest || typeof manifest !== "object" || Array.isArray(manifest)) throw new Error("The manifest is not JSON.");
-  const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 80) : undefined);
-  const name = text(manifest.name) ?? text(manifest.short_name);
+  const name = cleanText(manifest.name, 80) ?? cleanText(manifest.short_name, 80);
   if (!name) throw new Error("The manifest has no name.");
   let start = new URL(base).pathname;
   try {

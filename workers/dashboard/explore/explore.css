@@ -171,6 +171,33 @@ main {
   gap: var(--space-4);
   min-width: 0;
 }
+/* How many there are, after a tab's word (Apps.tsx): quieter than the word, in figures that keep their width. */
+.ex-tab-count {
+  margin-left: 6px;
+  opacity: 0.55;
+  font-variant-numeric: tabular-nums;
+}
+/* On a phone the words alone fill the row in some languages, and nothing in it wraps or shrinks. */
+@container (max-width: 480px) {
+  .ex-tab-count {
+    display: none;
+  }
+}
+/* Under the apps: the list as data, a quiet link by its file's name. */
+.ex-catalog {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 16px;
+}
+.ex-catalog > a {
+  color: var(--ink-muted);
+  text-decoration: none;
+}
+.ex-catalog > a:is(:hover, :focus-visible) {
+  color: var(--ink);
+  text-decoration: underline;
+}
 /* The title and the line under it are set as the shell's Agents page has them (src/pages/Agents.tsx). */
 .ex-explore h1 {
   margin: 0;
@@ -304,6 +331,10 @@ main {
 @media (max-width: 360px) {
   .ex-explore {
     padding-inline: var(--space-16);
+  }
+  /* The tabs closer together too: with their longest words (Spanish, French) the search button after them still fits. */
+  .ex-explore .hs-tab {
+    padding: 0 var(--space-12);
   }
 }
 

@@ -11,7 +11,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { pinned } from "@assistant-ui/pinboard";
+import { pinned, type Pinboard } from "@assistant-ui/pinboard";
 import { SandboxError, createSandbox, type Sandbox } from "@assistant-ui/pinboard/sandbox";
 import { Hono } from "hono";
 import { codePath, keptBuild } from "./bundles.ts";
@@ -19,7 +19,7 @@ import { altodCommand } from "./commands.ts";
 import { boxOutbound, type Lookup } from "./egress.ts";
 import { BOX_DATABASE, NoRoom, checkRoom, clearStaged, copyDir, dropCopy, marksOf, stageCopy, swapStaged, takeCopy } from "./history.ts";
 import { BOX_PLATFORM, Blobs, NoMethodError, boxModules, boxPlatform, boxedLiveWorker, fileBlobObjects, keepsCopies, releaseLess, releaseOf, shownCopy, type BoxedLiveWorker, type Deployed, type Release } from "./kit.ts";
-import type { CopyRow, FileRow, Store } from "./store.ts";
+import { diskFull, type CopyRow, type FileRow, type Store } from "./store.ts";
 import { isPlatformHeader, roleCapOf } from "../../../workers/dashboard/src/lib/cloud-headers.ts";
 
 export interface BoxLimits {
@@ -45,6 +45,8 @@ export interface FilesOptions {
   origin: string;
   now: () => number;
   limits: BoxLimits;
+  /** The most a file's own SQLite may hold. */
+  storageBytes: number;
   lookup?: Lookup;
   onLog?: (file: string, line: string) => void;
   /**
@@ -61,8 +63,8 @@ export const hostDir = (dataDir: string, id: string) => join(dataDir, "host", id
 export const REFUSAL_HEADER = "pinned-refusal";
 /** Pinboard's reason when every box slot is taken. */
 export const CAPACITY_REFUSAL = "instance-capacity";
-/** The most a file's own SQLite may hold: the cloud's (workers/cloud/worker.ts LIMITS.storageBytes). */
-const STORAGE_BYTES = 256 * 1024 * 1024;
+/** The most a file's own SQLite may hold, in MB, unless the owner says otherwise (--storage-mb): the cloud's (workers/cloud/worker.ts LIMITS.storageBytes). */
+export const DEFAULT_STORAGE_MB = 256;
 
 /**
  * Where a box's SQLite is in its commits: its header's change counter, which SQLite bumps on each commit and never on a
@@ -170,7 +172,28 @@ interface Live {
 }
 
 export function fileObject(o: FilesOptions) {
+  const open = openFile(o);
   return pinned(async (ctx) => {
+    try {
+      return await open(ctx);
+    } catch (e) {
+      // Answered here, in altod's words: the 500 Pinboard would give could as well be an app's own.
+      const full = diskFull(e);
+      o.onLog?.(ctx.id, `Could not open this file${full ? " (the disk is full)" : ""}: ${messageOf(e)}`);
+      const message = full ? "This host's disk is full, so it can't open this file. Free some space there, then try again." : "altod couldn't open this file; its log says why.";
+      return {
+        fetch() {
+          // The next call opens it anew.
+          ctx.abort();
+          return Response.json({ error: "host-error", message }, { status: 500 });
+        },
+      };
+    }
+  });
+}
+
+function openFile(o: FilesOptions) {
+  return async (ctx: Pinboard.Context) => {
     const id = ctx.id;
     // A request already reading its body can reach Pinboard after the file was deleted.
     if (!o.store.file(id)) {
@@ -358,11 +381,14 @@ export function fileObject(o: FilesOptions) {
       else await clearStaged(boxDir(o.dataDir, id)).catch(() => {});
     };
 
-    /** How big an update to `build` may make the file: set at its first try, so one that fails and is tried again gets no more. */
+    /**
+     * How big an update to `build` may make the file: the limit and twice the file's size at the first try, so one that
+     * fails and is tried again gets no more, unless the owner raised the limit.
+     */
     const updateRoom = (build: string) => {
       const size = statSync(boxDb, { throwIfNoEntry: false })?.size ?? 0;
-      db.prepare("INSERT INTO update_room (id, build, bytes) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET build = excluded.build, bytes = excluded.bytes WHERE build <> excluded.build").run(build, 2 * size + STORAGE_BYTES);
-      return db.prepare("SELECT bytes FROM update_room").get()!.bytes as number;
+      db.prepare("INSERT INTO update_room (id, build, bytes) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET build = excluded.build, bytes = excluded.bytes WHERE build <> excluded.build").run(build, 2 * size);
+      return (db.prepare("SELECT bytes FROM update_room").get()!.bytes as number) + o.storageBytes;
     };
 
     const start = async (row: FileRow): Promise<Live> => {
@@ -395,7 +421,7 @@ export function fileObject(o: FilesOptions) {
       // An update may copy the whole file and more: refused, it would end half done and keep every call out, deletes included.
       const updating = !!row.ran && row.ran !== row.build;
       const box = await createSandbox({
-        ...boxModules(code, row.className, { storageBytes: updating ? updateRoom(row.build) : STORAGE_BYTES }),
+        ...boxModules(code, row.className, { storageBytes: updating ? updateRoom(row.build) : o.storageBytes }),
         files: boxDir(o.dataDir, id),
         bindings: { [BOX_PLATFORM]: platform },
         outbound: boxOutbound(record.network, o.lookup),
@@ -604,7 +630,7 @@ export function fileObject(o: FilesOptions) {
       }
     });
     return app;
-  });
+  };
 }
 
 function attachOf(record: Deployed, row: FileRow, owner: string, origins: string[]) {
@@ -643,6 +669,7 @@ function answer(e: unknown, appCode: string, appStatus: number): Response {
   // A write over the storage quota keeps the platform's code (the cloud's storage-full), also one the app's fetch() or
   // constructor let through, which Pinboard gives as its own words and the error's stack.
   const full = /^(?:the box's fetch handler threw: Error: )?storage-full: (.*)/.exec(message);
-  if (full) return Response.json({ error: "storage-full", message: full[1] }, { status: 507 });
+  // Only the host's owner uses it, so they hear what else they can do.
+  if (full) return Response.json({ error: "storage-full", message: `${full[1]} Or start altod with a higher --storage-mb.` }, { status: 507 });
   return Response.json({ error: appCode, message }, { status: appStatus });
 }
