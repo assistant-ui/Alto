@@ -1769,6 +1769,10 @@ export class AppRunner extends DurableObject<Env> {
     while (this.#copying) await this.#copying.catch(() => {});
     await this.#keysHold(this.#mayRun().running);
     const { meta, running } = this.#mayRun();
+    if (this.#updateCut(running)) {
+      if (!this.#copying) await this.#measureCut(running);
+      return this.#facet();
+    }
     const config = (code: string) => ({
       compatibilityDate: COMPATIBILITY_DATE,
       compatibilityFlags: [...COMPATIBILITY_FLAGS],
@@ -1982,6 +1986,23 @@ export class AppRunner extends DurableObject<Env> {
   #updateDue(running: Deployed): boolean {
     const ran = this.#kv.get<Ran>("ran");
     return !!ran && releaseLess(releaseOf(ran), releaseOf(running));
+  }
+
+  /**
+   * Whether an earlier build's update never finished here, and `running` has no room of its own yet: a restart may have
+   * cut that update off, and then nothing measured what it left.
+   */
+  #updateCut(running: Deployed): boolean {
+    const set = this.#kv.get<{ bundleHash: string }>("update-room");
+    return !!set && set.bundleHash !== running.bundleHash && set.bundleHash !== this.#kv.get<Ran>("ran")?.bundleHash && this.#updateDue(running);
+  }
+
+  /** Measures the file with no app code running, and sets `running`'s room by that before anything starts it. */
+  #measureCut(running: Deployed): Promise<void> {
+    return this.#asCopier(async (copier) => {
+      void this.#sized(await copier.size());
+      this.#updateRoom(running);
+    });
   }
 
   /**
