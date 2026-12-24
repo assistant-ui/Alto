@@ -187,7 +187,7 @@ export { Refusal as ConnectionRefusal, type ConnectionAnswer, type ConnectionInf
 export const APP_SANDBOXES = ["https://{key}.apps.auiusercontent.com"] as const;
 
 /** Bumped when the kit's API or wire changes; a host may check it. */
-export const KIT_VERSION = 45;
+export const KIT_VERSION = 46;
 
 /**
  * The cloud's deploy checks, plus one of a host's own: it refuses an app whose backend may reach any public host

@@ -987,7 +987,9 @@ export async function showFileIn(box: HTMLElement, appId: string, liveFile: Live
       frame.allow = frameAllowFor(target.permissions, { ...grants, clipboard: undefined }, target.apis);
       box.append(frame);
       // The app may have moved to another DID while the frame was away: its file is that DID's now.
-      return { frame, stop: launch(frame, target, { onError: on.fail, onAppLoaded: () => on.loaded(true), onHide: () => on.loaded(false) }, { liveFile: { ...liveFile, did: target.bundleId }, embed, persist: false }) };
+      // A file that can't be read here (signed out, say): Home's card says so, not what its app draws without it.
+      const onAccess = (_: AccessProblem | null, unread: boolean) => unread && on.fail("Alto can't open this file here.");
+      return { frame, stop: launch(frame, target, { onError: on.fail, onAppLoaded: () => on.loaded(true), onHide: () => on.loaded(false), onAccess }, { liveFile: { ...liveFile, did: target.bundleId }, embed, persist: false }) };
     },
     { shows: true, onPause: () => on.loaded(false) },
   );

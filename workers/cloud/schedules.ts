@@ -134,7 +134,8 @@ export class Schedules {
     const own = (rows[0]?.at as number | null | undefined) ?? null;
     const retry = this.#delivering.size ? this.#retryAt : null;
     const due = own === null ? retry : retry === null ? own : Math.min(own, retry);
-    const next = due === null ? null : Math.max(due, this.#wokeAt + SCHEDULE_LIMITS.wakeGapMs);
+    // The last wake is never later than now: on a machine whose clock was set back it would hold every schedule until then.
+    const next = due === null ? null : Math.max(due, Math.min(this.#wokeAt, this.#now()) + SCHEDULE_LIMITS.wakeGapMs);
     if (next === this.#armed) return;
     this.#armed = next;
     try {
