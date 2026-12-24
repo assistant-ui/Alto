@@ -21,6 +21,8 @@ import { loadCatalog, storeApp, useStoreAccess, type CatalogApp } from "../lib/c
 import { useAccount } from "../lib/cloud";
 import { standInKeys } from "../lib/public-apps";
 import { say } from "../lib/say";
+import { signIn } from "../lib/sign-in";
+import { ConfirmDialog } from "../components/HomeSheets";
 import { useOpenApp } from "../lib/use-open-app";
 import { onThemeChanged, setTheme, shellScheme } from "../lib/theme";
 
@@ -73,14 +75,22 @@ export function Explore({ page }: { page: Page }) {
       .then((apps) => setHomeHidden([...standInKeys(did), ...(copyOf(apps, did) ? [copyOf(apps, did)!.id] : [])], false))
       .then(() => navigate("/"), failed);
   };
+  /** The app whose + someone signed out pressed: it says why it leaves for sign-in, before it does. */
+  const [wanted, setWanted] = useState<App>();
   const dark = useSyncExternalStore(onThemeChanged, shellScheme) === "dark";
   // Each of the three starts at its top: the shell's page is what scrolls.
   useEffect(() => void document.querySelector(".main")?.scrollTo(0, 0), [page]);
   return (
     // The landing page says of its document that it scrolls and is as tall as the window: here the shell's page scrolls, and this fills it.
     // Its ground runs up under the shell's bars, which float over the page. Each with !, as the page's own styles are outside a layer and would win.
-    <div className="explore-page flex-1 min-w-0 box-border! min-h-[calc(100%_+_var(--header-h))]! overflow-visible! -mt-[var(--header-h)]! pt-[var(--header-h)]!" data-ds-root data-theme={dark ? "dark" : "light"}>
-      <LandingPage shell={{ page, member, dark, setDark: (on) => setTheme(on ? "dark" : "light"), go: (path) => void navigate(path), toHome, store }} />
-    </div>
+    <>
+      <div className="explore-page flex-1 min-w-0 box-border! min-h-[calc(100%_+_var(--header-h))]! overflow-visible! -mt-[var(--header-h)]! pt-[var(--header-h)]!" data-ds-root data-theme={dark ? "dark" : "light"}>
+        <LandingPage shell={{ page, member, dark, setDark: (on) => setTheme(on ? "dark" : "light"), go: (path) => void navigate(path), toHome, needsAccount: setWanted, store }} />
+      </div>
+      {wanted && (
+        // Out of the page above, whose own styles would restyle it.
+        <ConfirmDialog title={`Add ${wanted.name}`} text={`Adding ${wanted.name} takes an account. Sign in or create one.`} action="Sign in" harmless onClose={() => setWanted(undefined)} onConfirm={() => signIn("/explore")} />
+      )}
+    </>
   );
 }

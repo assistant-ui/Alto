@@ -57,7 +57,7 @@ import { takeStoreBoot } from "../lib/store-boot";
 import { opened, openingPath, ready, useOpenings } from "../lib/opening";
 import { PageSkeleton } from "../components/SkeletonReveal";
 import { getLiveFile, isAppItself, liveFileTitle, listLiveFiles, onLiveFilesChanged, removeAppConfirm, updateLiveFile, type LiveFile } from "../lib/live-files";
-import { isBuiltinId, isStartId, isStoreId } from "../lib/tab-ids";
+import { isBuiltinId, isStartId, isStoreId, startId } from "../lib/tab-ids";
 import { forgetAiNotNow, frameAllowFor, grantsOf, onPermissionsChanged, requestPermission, withFileNetwork, type Grants } from "../lib/permissions";
 import { fileOnLocalNetwork } from "../lib/live-workers/saved-hosts";
 import { appUrl, cleanAppPath, moveFor, pageAt, pageStep } from "../lib/app-url";
@@ -66,7 +66,8 @@ import { StartPane } from "../start/StartPane";
 import { StorePane } from "../store/StorePane";
 import { ConfirmDialog } from "../components/HomeSheets";
 import { ForkButton } from "../components/ForkButton";
-import { ghostButton } from "../components/Button";
+import { Button, ghostButton } from "../components/Button";
+import { accountNeeded } from "../lib/picker";
 import { Icon } from "../components/Icon";
 import { background } from "../lib/stale-chunks";
 import { appLoading, appMessage, activeLook, appFrame, appPane } from "../components/looks";
@@ -886,6 +887,13 @@ function AppPane({ id, active, side, behind }: PaneProps) {
           {/* Its publisher can't be reached to check it: the person may make the build that is here their own. */}
           {errorCode === "publisher-unavailable" && app && <ForkButton app={app} />}
         </div>
+      ) : access === "needs-account" && app ? (
+        // Its start page after, which goes on to a new file or the app's own.
+        <div className={appMessage} role="status">
+          <h2>{app.name}</h2>
+          <p>{accountNeeded(app)}</p>
+          <Button onClick={() => signIn(`/apps/${startId(app.id)}`)}>Sign in</Button>
+        </div>
       ) : (
         !loaded && (
           // Over the frame until the app has painted: a page's skeleton (PageSkeleton), never words. It fades in late,
@@ -895,7 +903,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
           </div>
         )
       )}
-      {app && access && (
+      {app && access && access !== "needs-account" && (
         <AccessBar
           problem={access}
           account={account}
@@ -1147,7 +1155,7 @@ function AccessBar({
   onSwitch,
   onRetry,
 }: {
-  problem: AccessProblem;
+  problem: Exclude<AccessProblem, "needs-account">;
   account: Account;
   file: string;
   onSignIn: () => void;

@@ -916,6 +916,7 @@ async function homeOf(app: InstalledApp): Promise<string | undefined> {
         // No host to make the home file on (signed out of the cloud, or no cloud here): the app opens on a file on this
         // device, the one it has or a new one, as New does (newFile), and works there or says why it can't.
         if (!(e instanceof CloudError) || (e.code !== "signed-out" && e.code !== "no-cloud")) throw e;
+        if (e.code === "signed-out" && keepsFilesOnHosts(app)) return startId(app.id);
         const [local] = homeFiles([app], await liveFilesOf(app.id), new Map(), new Set([...(await hiddenLiveWorkers()), ...inTrash]));
         const id = local ? await openHomeFile(local) : (await newLiveFile(app)).id;
         await wentWithout(id, without);
@@ -929,13 +930,24 @@ async function homeOf(app: InstalledApp): Promise<string | undefined> {
   }
 }
 
-/** New: a LiveWorker on `host` (the default one) when the app has LiveWorkers, else a file on this device. Returns the live file id. */
+/**
+ * Whether the app has nowhere to keep a file without an account: its files are LiveWorkers, and it moves none in that
+ * its frame kept on this device (alto.movesIn), so a file there would hold nothing. Signed out, such an app opens on its
+ * start page, which says so (start/StartPane.tsx).
+ */
+export const keepsFilesOnHosts = (app: InstalledApp): boolean => !app.remote && !app.movesIn && !!firstClass(app);
+
+/**
+ * New: a LiveWorker on `host` (the default one) when the app has LiveWorkers, else a file on this device. Returns the live
+ * file id; signed out, for an app that keeps files on hosts alone, its start page's.
+ */
 export async function newFile(app: InstalledApp, host?: string): Promise<string> {
   const cls = app.remote ? undefined : firstClass(app);
   if (!cls) return (await newLiveFile(app)).id;
   try {
     return await liveFileForLiveWorker(app, (await newLiveWorker(backendApp(app), cls, { host })).id, "new");
   } catch (e) {
+    if (e instanceof CloudError && e.code === "signed-out" && keepsFilesOnHosts(app)) return startId(app.id);
     // No host to make it on (signed out of the cloud, or no cloud here): a file on this device, and the app says why.
     if (e instanceof CloudError && (e.code === "signed-out" || e.code === "no-cloud")) return (await newLiveFile(app)).id;
     throw e;
@@ -987,8 +999,8 @@ export async function newPlace(app: InstalledApp): Promise<string> {
 /**
  * New as the shell offers it (alto.newLiveFile(), an app's start page): a draft for an app whose files start as one
  * (drafts.ts) when it goes to the cloud, the one host with drafts: one of theirs left blank, else a new one; else the New dialog (host, folder, name), or a
- * file on this device when the app has no LiveWorkers or there is no host to make one on. The live file id, or null
- * when the person cancelled.
+ * file on this device when the app has no LiveWorkers or there is no host to make one on. The live file id (or what
+ * newFile answers signed out), or null when the person cancelled.
  */
 export async function newOf(app: InstalledApp): Promise<string | null> {
   const place = await newPlace(app);

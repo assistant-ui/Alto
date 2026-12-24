@@ -768,8 +768,11 @@ async function aiRefusedSince(did: string, since: string): Promise<string | null
  * now, or not a member. `liveWorker`: the LiveWorker the call went to. Other refusals say nothing of it. `role`: their
  * role in it now, on an answer that says it (the cloud's x-alto-role; a WebSocket's opening can't).
  */
-/** `server`: the call was to the app's server (a route handler), which needs the person signed in. */
-type Access = { state: "ok" | "signed-out" | "unreachable" | "not-member"; liveWorker?: string; role?: Role; server?: true };
+/**
+ * `server`: the call was to the app's server (a route handler), which needs the person signed in. `making`: it was to make
+ * a file (liveWorkers.create).
+ */
+type Access = { state: "ok" | "signed-out" | "unreachable" | "not-member"; liveWorker?: string; role?: Role; server?: true; making?: true };
 
 const liveWorkerOf = (path: string) => {
   const m = /^\/actor\/([^/?]+)/.exec(path);
@@ -780,7 +783,8 @@ const liveWorkerOf = (path: string) => {
 async function accessOf(res: Response, path: string): Promise<Access | undefined> {
   const liveWorker = liveWorkerOf(path);
   const server = path.startsWith("/server/");
-  const at = (state: Access["state"]): Access => ({ state, ...(liveWorker && { liveWorker }), ...(server && { server: true as const }) });
+  const making = /^\/actors\/[^/?]/.test(path);
+  const at = (state: Access["state"]): Access => ({ state, ...(liveWorker && { liveWorker }), ...(server && { server: true as const }), ...(making && { making: true as const }) });
   if (res.ok || res.status === 101) {
     const role = res.headers.get(ROLE_HEADER);
     return isRole(role) && liveWorker ? { ...at("ok"), role } : at("ok");

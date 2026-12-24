@@ -20,10 +20,10 @@ import { CLOUD, parseLiveWorkerId, type Role } from "./live-workers/model";
 import { NO_ANSWER, liveWorkerHost } from "./live-workers/hosts";
 import { fileAppErrorReport, fileAppPerfReport, fileShellError, noLongerOpens, reportOpenRefusal } from "./error-filing";
 import { ackRemoved, findLiveWorkerLiveFile, getLiveFile, liveFilesOf, liveFileTitle, peekRemoved, takeRemoved, updateLiveFile, type LiveFile } from "./live-files";
-import { DEVICE, hostLabel, moveToHost, newOf, openHomeFile } from "./files";
+import { DEVICE, hostLabel, keepsFilesOnHosts, moveToHost, newOf, openHomeFile } from "./files";
 import { findOwnFile, listOwn, loadOwnFiles, ownFolderId, recentOwn } from "./app-files";
 import { saveTab } from "./drafts";
-import { createFile, isCloudDraft, pickFiles, saveFile } from "./picker";
+import { accountNeeded, createFile, isCloudDraft, pickFiles, saveFile } from "./picker";
 import { addLocation, allFiles, BROWSE_ASKS_AGAIN, BROWSE_PARTS, closeOpenWebOf, DROP, dropListed, FAVORITE, favorite, filesChange, FORK, forkListed, LEAVE, leave, liveFileToOpen, NEW_APP, NEW_LOCATION, OFF_HOME, offHome, REMOVE, removeListed, TOOLS, toolsOf, UNFAVORITE } from "./files-app";
 import { isBrowseApp, mayListFiles } from "./public-apps";
 import { say } from "./say";
@@ -293,7 +293,9 @@ async function cloudRequest(
       const at = window.location.pathname;
       const id = await newOf(current);
       if (!id) throw new CloudError("cancelled", "No file was made.");
-      const made = (await getLiveFile(id))!;
+      const made = await getLiveFile(id);
+      // Signed out, an app that keeps its files on hosts alone (files.ts newFile).
+      if (!made) throw new CloudError("signed-out", accountNeeded(current));
       // Not over another tab the person went to while it was made: the app gets the file either way.
       if (window.location.pathname === at) open(made.id);
       // Not `id`: that names the request its reply answers.
@@ -737,8 +739,13 @@ interface LaunchHandlers {
   onOpenFile?: (id: string) => void;
 }
 
-/** sign-in-required: signed out, and the app's server (its route handlers) answered so: it runs only signed in. */
-export type AccessProblem = "signed-out" | "sign-in-required" | "unreachable" | "not-member";
+/**
+ * sign-in-required: signed out, and the app's server (its route handlers) answered so: it runs only signed in.
+ * needs-account: signed out, and the app asked for a file, which it keeps in accounts alone (files.ts keepsFilesOnHosts).
+ */
+export type AccessProblem = "signed-out" | "sign-in-required" | "unreachable" | "not-member" | "needs-account";
+/** What an app asks for a file with: alto.files.open() and create(), and alto.newLiveFile(). */
+const WANTS_FILE = new Set(["alto:files-open", "alto:files-new", "alto:new-grain"]);
 
 interface LaunchOptions {
   /**
@@ -1469,12 +1476,18 @@ export function launch(
           reply(body);
           // The app asked for its newest build (alto.checkForUpdate) and it is in: this frame goes to it at once.
           if (msg.type === "alto:check-update" && body.status === "updated") onRestart?.();
-        }, (e: unknown) =>
+        }, (e: unknown) => {
+          // It asked for a file and there is no account to have one in: the shell says so, with Sign in. Over the frame only
+          // when it runs none; a file the person is reading (a shared one) stays in sight, under the bar.
+          if (e instanceof CloudError && e.code === "signed-out" && WANTS_FILE.has(String(msg.type))) {
+            if (liveFile?.actor || liveFile?.actors || liveFile?.live) found("signed-out");
+            else if (keepsFilesOnHosts(app)) found("needs-account");
+          }
           reply({
             ...(e instanceof CloudError ? e.details : {}),
             ...told(e),
-          }),
-        )
+          });
+        })
         .finally(() => releaseHold?.());
       return;
     }
@@ -1565,7 +1578,7 @@ export function launch(
               // it (revoked, or they left elsewhere): the page hears each change (alto.onAccess).
               if (access.liveWorker && (access.role || access.state === "not-member")) heard(access.liveWorker, access.role ?? null);
               // And the shell says what's wrong over the frame (AppView): signed out, the wrong account, no answer.
-              // Only about the file's own LiveWorkers (an app that only lists files signed out says nothing); any
+              // Only about the file's own LiveWorkers and one it would make (an app that only lists files signed out says nothing); any
               // answer clears signed out and unreachable, and only one from the file's clears not a member.
               // The app's server (route handlers) isn't the file: it sets and clears only its own sign-in-required,
               // never the file's access (not a member, unreachable), which only the file's own calls decide.
@@ -1576,7 +1589,7 @@ export function launch(
               }
               const own = !!access.liveWorker && [liveFile?.actor, ...(liveFile?.actors ?? [])].includes(access.liveWorker);
               if (access.state !== "ok") {
-                if (own) found(access.state);
+                if (own || (access.making && access.state === "signed-out")) found(access.state);
               } else if (problem !== "not-member" || own) found(null);
             },
             // The app asked to change who a file is shared with: the Share sheet opens for the person instead, through
