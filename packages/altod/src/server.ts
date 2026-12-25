@@ -760,20 +760,19 @@ async function startAltod(options: AltodOptions, startup: AsyncDisposableStack) 
     },
     async close() {
       clearInterval(dropping);
+      const remaining = [appLog, store, hold];
       try {
         // Its boxes stop under the handlers that run now; those schedules are tried again at the next start.
         const woken = wakes.stop();
-        await worker.close();
-        await woken;
+        const stopped = await Promise.allSettled([worker.close(), woken]);
+        for (const result of stopped) {
+          if (result.status === "rejected") throw result.reason;
+        }
+        while (remaining.length) remaining.shift()!.close();
       } catch (e) {
-        await closeAfterFailure(() => store.close());
-        await closeAfterFailure(() => hold.close());
+        for (const resource of remaining) await closeAfterFailure(() => resource.close());
         throw e;
-      } finally {
-        appLog.close();
       }
-      store.close();
-      hold.close();
     },
   };
 }

@@ -1629,22 +1629,27 @@ export class SessionCore {
     const heartbeatMs = Math.min(HEARTBEAT_MS.max, Math.max(HEARTBEAT_MS.min, Number(p.heartbeatMs) || HEARTBEAT_MS.default));
     let timer: ReturnType<typeof setTimeout> | undefined;
     let ended = false;
-    const end = () => {
-      if (ended) return;
+    const cleanup = () => {
+      if (ended) return false;
       ended = true;
       clearTimeout(timer);
       clearTimeout(until);
       this.#listeners.delete(listener);
+      signal.removeEventListener("abort", end);
+      return true;
+    };
+    const end = () => {
+      if (!cleanup()) return;
       out.send(rpcResult(msg.id, { _meta: subMeta }));
       out.close();
     };
-    const out = sseStream(() => {
-      ended = true;
-      clearTimeout(timer);
-      clearTimeout(until);
-      this.#listeners.delete(listener);
-    });
+    const out = sseStream(cleanup);
+    if (signal.aborted) {
+      out.close();
+      return out.response;
+    }
     const send = (method: string, params: Record<string, unknown>) => {
+      if (ended) return;
       clearTimeout(timer);
       const own = params._meta && typeof params._meta === "object" ? (params._meta as Record<string, unknown>) : {};
       out.send({ jsonrpc: "2.0", method, params: { ...params, _meta: { ...own, ...subMeta } } });

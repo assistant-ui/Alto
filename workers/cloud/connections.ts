@@ -485,6 +485,7 @@ export interface CustomSummary {
   /**
    * One added for a file: who of its members now has called through it from there, by user id (#noteUse). Only its
    * adder sees this. Someone who left the file is in it no more: their calls count in `former`, and nothing else of them.
+   * The privacy policy names this record.
    */
   uses?: Record<string, ConnectionUse>;
   /** The calls through it from people who have since left its file, all together. */

@@ -726,8 +726,11 @@ export class AppRunner extends DurableObject<Env> {
         return this.#linksCall(request, meta, user, isOwner);
       case "_people": {
         if (request.method !== "GET") return fail("method", "GET.", 405);
+        // By their account's id and handle, which no app hears (people.ts): an app has _profiles.
+        if (!call.shell) return fail("shell-only", "Only Alto's Share sheet makes this call. An app reads who is on a file with profiles().", 403);
         // With each one's handle, read fresh each time since handles change (the Share sheet shows it).
-        const people = await this.#people();
+        // Who is on it now: someone who left is named to its app alone, for what they wrote there (platformPeople).
+        const people = await this.#profiles();
         const handles: Record<string, string> = await this.ctx.exports.Directory.getByName("all")
           .handlesOf(people.map((p) => p.id))
           .catch(() => ({}));
@@ -2808,7 +2811,7 @@ export class AppRunner extends DurableObject<Env> {
   #joinCaps() {
     return this.#kv.get<Record<string, "viewer" | null>>("join-cap") ?? {};
   }
-  /** Everyone who ever held a role here, with when they first did: people() answers for them. */
+  /** Everyone who ever held a role here, with when they first did: people() answers for them. The privacy policy names this record: what is kept, who sees it and for how long changes there too. */
   #ever() {
     return this.#kv.get<Record<string, number>>("ever") ?? {};
   }
@@ -4324,7 +4327,8 @@ export class AppRunner extends DurableObject<Env> {
   async #agentsCall(request: Request, call: Call, user: string, isOwner: boolean): Promise<Response> {
     if (call.via || call.agent) return fail("forbidden", "Agents are managed in Alto's Share sheet.", 403);
     const agents = this.#agents();
-    if (request.method === "GET") return json({ agents: agents.list().filter((g) => isOwner || g.user === user) });
+    // The owner sees the agents others let in, to revoke them, but not when or on which computer those work.
+    if (request.method === "GET") return json({ agents: agents.list().filter((g) => isOwner || g.user === user).map((g) => (g.user === user ? g : { ...g, used: undefined, device: undefined })) });
     if (request.method !== "DELETE") return fail("method", "GET or DELETE.", 405);
     const body = (await jsonBody(request)) as { id?: unknown } | null;
     const g = typeof body?.id === "string" ? agents.get(body.id) : undefined;
